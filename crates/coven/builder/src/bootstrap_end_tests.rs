@@ -276,87 +276,97 @@ async fn opening_a_published_store_deletes_the_joining_keys_and_code_a_stopped_j
 /// join's check fails with the provider's refusal instead. Ana puts the
 /// marker in the request's place before she takes the access back, so the
 /// test holds that at the provider while Carol's join checks.
-#[tokio::test]
-async fn declined_cancelled_and_expired_requests_finish_without_committing_custody() {
-    // A cancel deletes the request as a decline does; the joiner sees only that.
-    for (provider, ending) in [CloudProvider::S3, CloudProvider::Dropbox]
-        .into_iter()
-        .flat_map(|provider| ["decline", "cancel", "expiry"].map(|ending| (provider, ending)))
-    {
-        let (owner, invite) = Owner::inviting(provider).await;
-        let install = Installation::new();
-        let (_, cancel) = watch::channel(false);
-        let control = JoinControl::new();
-        let (waiting, mut waits) = waiting_for_approval();
-        let joining = install.run(
-            &owner,
-            Installation::join_request(&invite, &control),
-            owner.recipient(),
-            &cancel,
-            waiting,
-        );
-        let takes_back = provider.signs_in_with_oauth();
-        let (revoking, revoked) = tokio::sync::oneshot::channel();
-        let (release, released) = tokio::sync::oneshot::channel();
-        if takes_back {
-            owner.storage.hold_next_access("join@example.com", false, revoking, released).await;
-        }
-        let mut _often = None;
-        let settle = async {
-            waits.wait_for(|waiting| *waiting).await.unwrap();
-            let request = owner.next_join_request().await;
-            match ending {
-                "decline" => owner.handle.decline_join_request(&request).await.unwrap(),
-                "cancel" => owner.handle.cancel_invite(&invite.id).await.unwrap(),
-                _ => owner.clock.set(invite.expires_at),
-            }
-            // The ending is a write that takes the invite off Ana's list: a
-            // decline's or a cancel's own, or the expiry's, which her handle
-            // makes once its clock reaches the invite's end.
-            owner
-                .handle
-                .test_invites()
-                .wait_for(|invites| invites.iter().all(|listed| listed.id != invite.id))
-                .await;
-            // Ana's pass after the ending puts the marker in the request's
-            // place, then may take back the access, which waits at the
-            // provider: its end or that wait shows the marker is there. On
-            // S3 there is no access to take back.
-            let answer = owner.handle.retry_now().await.unwrap();
-            let passed = |outcome| assert!(matches!(outcome, RetryOutcome::Synced { .. }));
-            if takes_back {
-                tokio::select! {
-                    outcome = answer => passed(outcome),
-                    revoking = revoked => revoking.unwrap(),
-                }
-            } else {
-                passed(answer.await);
-            }
-            assert!(
-                crate::tests::no_request(&owner.storage, &crate::tests::request_path(&invite))
-                    .await,
-                "{provider:?} {ending}"
-            );
-            _often = Some(control.check_often(Duration::ZERO));
-        };
-        let (result, ()) = join_with_response(joining, settle).await;
-        assert!(matches!(result, Ok(None)), "{provider:?} {ending}: {result:?}");
-        if takes_back {
-            release.send(()).unwrap();
-        }
-        install.absent(owner.directory.id()).await;
-        assert!(StoreKeychain::new(install.keychain.clone(), owner.directory.id())
-            .invite_code()
-            .unwrap()
-            .is_none());
-        assert!(!install
-            .root
-            .path()
-            .join("stores")
-            .join(owner.directory.id().to_string())
-            .exists());
-        owner.close().await;
+async fn an_ended_request_finishes_without_committing_custody(
+    provider: CloudProvider,
+    ending: &str,
+) {
+    let (owner, invite) = Owner::inviting(provider).await;
+    let install = Installation::new();
+    let (_, cancel) = watch::channel(false);
+    let control = JoinControl::new();
+    let (waiting, mut waits) = waiting_for_approval();
+    let joining = install.run(
+        &owner,
+        Installation::join_request(&invite, &control),
+        owner.recipient(),
+        &cancel,
+        waiting,
+    );
+    let takes_back = provider.signs_in_with_oauth();
+    let (revoking, revoked) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    if takes_back {
+        owner.storage.hold_next_access("join@example.com", false, revoking, released).await;
     }
+    let mut _often = None;
+    let settle = async {
+        waits.wait_for(|waiting| *waiting).await.unwrap();
+        let request = owner.next_join_request().await;
+        match ending {
+            "decline" => owner.handle.decline_join_request(&request).await.unwrap(),
+            "cancel" => owner.handle.cancel_invite(&invite.id).await.unwrap(),
+            _ => owner.clock.set(invite.expires_at),
+        }
+        // The ending is a write that takes the invite off Ana's list: a
+        // decline's or a cancel's own, or the expiry's, which her handle
+        // makes once its clock reaches the invite's end.
+        owner
+            .handle
+            .test_invites()
+            .wait_for(|invites| invites.iter().all(|listed| listed.id != invite.id))
+            .await;
+        // Ana's pass after the ending puts the marker in the request's
+        // place, then may take back the access, which waits at the
+        // provider: its end or that wait shows the marker is there. On
+        // S3 there is no access to take back.
+        let answer = owner.handle.retry_now().await.unwrap();
+        let passed = |outcome| assert!(matches!(outcome, RetryOutcome::Synced { .. }));
+        if takes_back {
+            tokio::select! {
+                outcome = answer => passed(outcome),
+                revoking = revoked => revoking.unwrap(),
+            }
+        } else {
+            passed(answer.await);
+        }
+        assert!(
+            crate::tests::no_request(&owner.storage, &crate::tests::request_path(&invite)).await,
+            "{provider:?} {ending}"
+        );
+        _often = Some(control.check_often(Duration::ZERO));
+    };
+    let (result, ()) = join_with_response(joining, settle).await;
+    assert!(matches!(result, Ok(None)), "{provider:?} {ending}: {result:?}");
+    if takes_back {
+        release.send(()).unwrap();
+    }
+    install.absent(owner.directory.id()).await;
+    assert!(StoreKeychain::new(install.keychain.clone(), owner.directory.id())
+        .invite_code()
+        .unwrap()
+        .is_none());
+    assert!(!install.root.path().join("stores").join(owner.directory.id().to_string()).exists());
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_ended_request_finishes_without_committing_custody;
+    a_declined_s3_request_finishes_without_committing_custody(CloudProvider::S3, "decline");
+    a_cancelled_s3_request_finishes_without_committing_custody(CloudProvider::S3, "cancel");
+    an_expired_s3_request_finishes_without_committing_custody(CloudProvider::S3, "expiry");
+    a_declined_dropbox_request_finishes_without_committing_custody(
+        CloudProvider::Dropbox,
+        "decline"
+    );
+    a_cancelled_dropbox_request_finishes_without_committing_custody(
+        CloudProvider::Dropbox,
+        "cancel"
+    );
+    an_expired_dropbox_request_finishes_without_committing_custody(
+        CloudProvider::Dropbox,
+        "expiry"
+    );
 }
 
 /// Dan's phone mounts Household in his Dropbox, and Dropbox refuses his

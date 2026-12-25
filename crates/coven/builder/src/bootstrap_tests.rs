@@ -18,33 +18,34 @@ mod fixtures;
 use coven_foundation::clock::HANG_GUARD;
 use fixtures::*;
 
-#[tokio::test]
-async fn restore_code_api_never_discloses_storage_credentials() {
-    for provider in [
-        CloudProvider::S3,
-        CloudProvider::Dropbox,
-        CloudProvider::OneDrive,
-        CloudProvider::CloudKit,
-    ] {
-        let owner = Owner::new(provider, false).await;
-        let text = owner.handle.restore_code().await.unwrap();
-        let code = RestoreCode::from_text(&text).unwrap();
-        let bytes = code.to_bytes().unwrap();
-        if let Some(key) = owner.s3_credentials() {
-            let secret = key.secret_access_key.as_str().as_bytes();
-            assert!(!bytes.windows(secret.len()).any(|window| window == secret));
-        }
-        assert_eq!(code.store, owner.directory.id());
-        assert!(!bytes.windows(b"Household".len()).any(|part| part == b"Household"));
-        assert_eq!(code.member, owner.member.member());
-        // The storage part is the location alone.
-        let location = owner.handle.storage_config().await.unwrap().unwrap();
-        assert_eq!(
-            code.storage.as_bytes(),
-            coven_storage::RestoreStorage::location_only(location).encode().unwrap().as_bytes()
-        );
-        owner.close().await;
+async fn a_restore_code_discloses_no_storage_credentials(provider: CloudProvider) {
+    let owner = Owner::new(provider, false).await;
+    let text = owner.handle.restore_code().await.unwrap();
+    let code = RestoreCode::from_text(&text).unwrap();
+    let bytes = code.to_bytes().unwrap();
+    if let Some(key) = owner.s3_credentials() {
+        let secret = key.secret_access_key.as_str().as_bytes();
+        assert!(!bytes.windows(secret.len()).any(|window| window == secret));
     }
+    assert_eq!(code.store, owner.directory.id());
+    assert!(!bytes.windows(b"Household".len()).any(|part| part == b"Household"));
+    assert_eq!(code.member, owner.member.member());
+    // The storage part is the location alone.
+    let location = owner.handle.storage_config().await.unwrap().unwrap();
+    assert_eq!(
+        code.storage.as_bytes(),
+        coven_storage::RestoreStorage::location_only(location).encode().unwrap().as_bytes()
+    );
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_restore_code_discloses_no_storage_credentials;
+    the_s3_restore_code_never_discloses_storage_credentials(CloudProvider::S3);
+    the_dropbox_restore_code_never_discloses_storage_credentials(CloudProvider::Dropbox);
+    the_onedrive_restore_code_never_discloses_storage_credentials(CloudProvider::OneDrive);
+    the_icloud_restore_code_never_discloses_storage_credentials(CloudProvider::CloudKit);
 }
 
 struct JoinClock {
@@ -172,101 +173,100 @@ async fn restore_loads_snapshots_and_later_writes_and_registers_the_device() {
     owner.close().await;
 }
 
-#[tokio::test]
-async fn join_accepts_provider_access_and_approval_then_loads_the_store() {
-    for provider in [
-        CloudProvider::S3,
-        CloudProvider::Dropbox,
-        CloudProvider::OneDrive,
-        CloudProvider::CloudKit,
-    ] {
-        let (owner, invite) = Owner::inviting(provider).await;
-        let install = Installation::new();
-        let (_, cancel) = watch::channel(false);
-        let control = JoinControl::new();
-        let (waiting, mut waits) = waiting_for_approval();
-        let joining = install.run(
-            &owner,
-            Installation::join_request(&invite, &control),
-            owner.recipient(),
-            &cancel,
-            waiting,
-        );
-        let oauth = provider.signs_in_with_oauth();
-        let kept = std::sync::Mutex::new(None);
-        let mut _often = None;
-        let (result, member) = join_with_response(joining, async {
-            waits.wait_for(|waiting| *waiting).await.unwrap();
-            let request = owner.next_join_request().await;
-            assert_eq!(request.device_name, "New phone");
-            // While it waits, a join keeps nothing in custody but a Dropbox
-            // or OneDrive sign-in, beside its code (§13.2).
-            let held = install.only_kept_sign_in(owner.directory.id()).await;
-            assert_eq!(held.is_some(), oauth, "{provider:?}");
-            *kept.lock().unwrap() = held;
-            crate::tests::approve(&owner.handle, &request).await;
-            _often = Some(control.check_often(Duration::ZERO));
-            request.member
-        })
-        .await;
-        let handle = result.unwrap().unwrap();
-        if let Some(kept) = kept.into_inner().unwrap() {
-            // The joined store's credentials are the sign-in the join kept.
-            assert_eq!(
-                install.device_tokens(owner.directory.id()).unwrap().access_token.as_str(),
-                kept.access_token.as_str()
-            );
-        }
-        if provider == CloudProvider::S3 {
-            restore_credentials::assert_key(
-                &install,
-                owner.directory.id(),
-                &S3Credentials {
-                    access_key_id: "invited-key".into(),
-                    secret_access_key: SecretText::new("invited-secret".into()),
-                },
-            );
-        }
-        let restored =
-            coven_sync::read_restore_code(&handle.restore_code().await.unwrap()).unwrap();
-        let location =
-            coven_storage::RestoreStorage::decode(restored.storage.as_bytes()).unwrap().location;
-        match &location {
-            StorageConfig::Dropbox { account_label, .. }
-            | StorageConfig::OneDrive { account_label, .. } => {
-                assert_eq!(account_label.as_deref(), Some("join@example.com"));
-            }
-            _ => assert_eq!(location, owner.storage.config()),
-        }
-        // The device keeps the folder's label beside its location; no code holds it (§20.2).
-        let kept = crate::tests::with_folder_label(&location);
-        assert_eq!(handle.storage_config().await.unwrap(), Some(kept));
+async fn a_join_accepts_access_and_loads_the_store(provider: CloudProvider) {
+    let (owner, invite) = Owner::inviting(provider).await;
+    let install = Installation::new();
+    let (_, cancel) = watch::channel(false);
+    let control = JoinControl::new();
+    let (waiting, mut waits) = waiting_for_approval();
+    let joining = install.run(
+        &owner,
+        Installation::join_request(&invite, &control),
+        owner.recipient(),
+        &cancel,
+        waiting,
+    );
+    let oauth = provider.signs_in_with_oauth();
+    let kept = std::sync::Mutex::new(None);
+    let mut _often = None;
+    let (result, member) = join_with_response(joining, async {
+        waits.wait_for(|waiting| *waiting).await.unwrap();
+        let request = owner.next_join_request().await;
+        assert_eq!(request.device_name, "New phone");
+        // While it waits, a join keeps nothing in custody but a Dropbox
+        // or OneDrive sign-in, beside its code (§13.2).
+        let held = install.only_kept_sign_in(owner.directory.id()).await;
+        assert_eq!(held.is_some(), oauth, "{provider:?}");
+        *kept.lock().unwrap() = held;
+        crate::tests::approve(&owner.handle, &request).await;
+        _often = Some(control.check_often(Duration::ZERO));
+        request.member
+    })
+    .await;
+    let handle = result.unwrap().unwrap();
+    if let Some(kept) = kept.into_inner().unwrap() {
+        // The joined store's credentials are the sign-in the join kept.
         assert_eq!(
-            crate::tests::readable(crate::saved_restore::list(install.keychain.clone()).unwrap())
-                [0]
-            .location,
-            location
+            install.device_tokens(owner.directory.id()).unwrap().access_token.as_str(),
+            kept.access_token.as_str()
         );
-        assert_eq!(restored.member, member);
-        assert_ne!(member, owner.member.member());
-        assert_eq!(
-            handle
-                .read(|sql| Ok::<_, CovenError>(sql.query(
-                    "SELECT id,body FROM notes ORDER BY id",
-                    [],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
-                )?))
-                .await
-                .unwrap(),
-            owner.rows().await
-        );
-        assert_eq!(
-            handle.members().await.unwrap().iter().find(|m| m.is_self).unwrap().devices.len(),
-            1
-        );
-        handle.close().await.unwrap();
-        owner.close().await;
     }
+    if provider == CloudProvider::S3 {
+        restore_credentials::assert_key(
+            &install,
+            owner.directory.id(),
+            &S3Credentials {
+                access_key_id: "invited-key".into(),
+                secret_access_key: SecretText::new("invited-secret".into()),
+            },
+        );
+    }
+    let restored = coven_sync::read_restore_code(&handle.restore_code().await.unwrap()).unwrap();
+    let location =
+        coven_storage::RestoreStorage::decode(restored.storage.as_bytes()).unwrap().location;
+    match &location {
+        StorageConfig::Dropbox { account_label, .. }
+        | StorageConfig::OneDrive { account_label, .. } => {
+            assert_eq!(account_label.as_deref(), Some("join@example.com"));
+        }
+        _ => assert_eq!(location, owner.storage.config()),
+    }
+    // The device keeps the folder's label beside its location; no code holds it (§20.2).
+    let kept = crate::tests::with_folder_label(&location);
+    assert_eq!(handle.storage_config().await.unwrap(), Some(kept));
+    assert_eq!(
+        crate::tests::readable(crate::saved_restore::list(install.keychain.clone()).unwrap())[0]
+            .location,
+        location
+    );
+    assert_eq!(restored.member, member);
+    assert_ne!(member, owner.member.member());
+    assert_eq!(
+        handle
+            .read(|sql| Ok::<_, CovenError>(sql.query(
+                "SELECT id,body FROM notes ORDER BY id",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+            )?))
+            .await
+            .unwrap(),
+        owner.rows().await
+    );
+    assert_eq!(
+        handle.members().await.unwrap().iter().find(|m| m.is_self).unwrap().devices.len(),
+        1
+    );
+    handle.close().await.unwrap();
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_join_accepts_access_and_loads_the_store;
+    a_join_on_s3_accepts_access_and_approval_then_loads_the_store(CloudProvider::S3);
+    a_join_on_dropbox_accepts_access_and_approval_then_loads_the_store(CloudProvider::Dropbox);
+    a_join_on_onedrive_accepts_access_and_approval_then_loads_the_store(CloudProvider::OneDrive);
+    a_join_on_icloud_accepts_access_and_approval_then_loads_the_store(CloudProvider::CloudKit);
 }
 
 #[tokio::test]
@@ -403,32 +403,31 @@ async fn permission_revocation_while_joining_ends_the_join() {
     owner.close().await;
 }
 
-#[tokio::test]
-async fn cancellation_during_restore_and_before_publication_keeps_final_custody_empty() {
-    // Before connecting, while loading, and after loading before publication.
-    for phase in [Phase::Connecting, Phase::Loading, Phase::Loaded] {
-        let owner = Owner::new(CloudProvider::S3, false).await;
-        let install = Installation::new();
-        let (stop, cancel) = watch::channel(false);
-        let result = install
-            .run(
-                &owner,
-                Installation::restore_request(&owner),
-                owner.storage.clone(),
-                &cancel,
-                cancel_at(phase, &stop),
-            )
-            .await;
-        assert!(matches!(result, Err(BootstrapError::Cancelled)), "{phase:?}: {result:?}");
-        install.absent(owner.directory.id()).await;
-        assert!(!install
-            .root
-            .path()
-            .join("stores")
-            .join(owner.directory.id().to_string())
-            .exists());
-        owner.close().await;
-    }
+async fn a_cancelled_restore_keeps_final_custody_empty(phase: Phase) {
+    let owner = Owner::new(CloudProvider::S3, false).await;
+    let install = Installation::new();
+    let (stop, cancel) = watch::channel(false);
+    let result = install
+        .run(
+            &owner,
+            Installation::restore_request(&owner),
+            owner.storage.clone(),
+            &cancel,
+            cancel_at(phase, &stop),
+        )
+        .await;
+    assert!(matches!(result, Err(BootstrapError::Cancelled)), "{phase:?}: {result:?}");
+    install.absent(owner.directory.id()).await;
+    assert!(!install.root.path().join("stores").join(owner.directory.id().to_string()).exists());
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_cancelled_restore_keeps_final_custody_empty;
+    cancelling_a_restore_before_it_connects_keeps_final_custody_empty(Phase::Connecting);
+    cancelling_a_restore_as_it_loads_keeps_final_custody_empty(Phase::Loading);
+    cancelling_a_restore_before_publication_keeps_final_custody_empty(Phase::Loaded);
 }
 
 /// A restore that fails before it records itself has only read storage: it
@@ -695,97 +694,97 @@ async fn a_failed_check_changes_nothing_and_retry_finishes_once() {
     owner.close().await;
 }
 
-#[tokio::test]
-async fn restores_return_session_keys_and_builder_choices_without_reopening() {
-    for from_keychain in [false, true] {
-        for passphrase in [false, true] {
-            let owner = Owner::new(CloudProvider::S3, false).await;
-            let install = Installation::new();
-            let (_, cancel) = watch::channel(false);
-            let builder = install
-                .builder(&owner, owner.storage.clone())
-                .max_concurrent_uploads(NonZeroUsize::new(3).unwrap())
-                .max_concurrent_downloads(NonZeroUsize::new(4).unwrap())
-                .key_custody(if passphrase {
-                    CustodyChoice::Passphrase(Passphrase::new("store password".into()))
-                } else {
-                    CustodyChoice::InMemory
-                })
-                .identity_custody(if passphrase {
-                    CustodyChoice::Passphrase(Passphrase::new("identity password".into()))
-                } else {
-                    CustodyChoice::InMemory
-                });
-            let handle = if from_keychain {
-                PersonEntries::new(install.keychain.clone(), owner.directory.id())
-                    .set_restore_code(&crate::tests::keychain_entry(&owner.code))
-                    .unwrap();
-                restore_from_saved_code(
-                    builder,
-                    &crate::tests::readable(
-                        crate::saved_restore::list(install.keychain.clone()).unwrap(),
-                    )[0],
-                    owner.s3_credentials(),
-                    "Laptop",
-                    |_| {},
-                    &cancel,
-                )
-                .await
-                .unwrap()
-                .unwrap()
-            } else {
-                restore_from_code(
-                    builder,
-                    &owner.code.to_text().unwrap(),
-                    owner.s3_credentials(),
-                    "Laptop",
-                    |_| {},
-                    &cancel,
-                )
-                .await
-                .unwrap()
-            };
-            assert_eq!(handle.transfer_limits().uploads.get(), 3);
-            assert_eq!(handle.transfer_limits().downloads.get(), 4);
-            assert_eq!(
-                handle.restore_code().await.unwrap(),
-                owner.code.to_text().unwrap().as_str()
-            );
-            assert_eq!(handle.store_key_state().unwrap(), StoreKeyState::Available);
-            handle
-                .write(|sql| {
-                    sql.execute("INSERT INTO notes VALUES('new',?1)", params![b"new".to_vec()])?;
-                    Ok::<_, CovenError>(())
-                })
-                .await
-                .unwrap();
-            assert_eq!(install.app.stores().await.unwrap().len(), 1);
-            let directory = install.app.store_dir(&owner.directory.id());
-            assert!(matches!(directory.lock_exclusive(), Err(StoreLockError::AlreadyOpen(_))));
-            let member = coven_sync::read_restore_code(&handle.restore_code().await.unwrap())
-                .unwrap()
-                .member;
-            assert_eq!(member, owner.member.member());
-            handle.close().await.unwrap();
-            if passphrase {
-                // The same files remain usable at their permanent paths after publication.
-                let reopened = install
-                    .builder(&owner, owner.storage.clone())
-                    .key_custody(CustodyChoice::Passphrase(Passphrase::new(
-                        "store password".into(),
-                    )))
-                    .identity_custody(CustodyChoice::Passphrase(Passphrase::new(
-                        "identity password".into(),
-                    )))
-                    .open(directory.id(), |_| ())
-                    .await
-                    .unwrap();
-                assert_eq!(reopened.store_key_state().unwrap(), StoreKeyState::Available);
-                reopened.close().await.unwrap();
-            }
-            owner.close().await;
-        }
+async fn a_restore_returns_session_keys_and_builder_choices(from_keychain: bool, passphrase: bool) {
+    let owner = Owner::new(CloudProvider::S3, false).await;
+    let install = Installation::new();
+    let (_, cancel) = watch::channel(false);
+    let builder = install
+        .builder(&owner, owner.storage.clone())
+        .max_concurrent_uploads(NonZeroUsize::new(3).unwrap())
+        .max_concurrent_downloads(NonZeroUsize::new(4).unwrap())
+        .key_custody(if passphrase {
+            CustodyChoice::Passphrase(Passphrase::new("store password".into()))
+        } else {
+            CustodyChoice::InMemory
+        })
+        .identity_custody(if passphrase {
+            CustodyChoice::Passphrase(Passphrase::new("identity password".into()))
+        } else {
+            CustodyChoice::InMemory
+        });
+    let handle = if from_keychain {
+        PersonEntries::new(install.keychain.clone(), owner.directory.id())
+            .set_restore_code(&crate::tests::keychain_entry(&owner.code))
+            .unwrap();
+        restore_from_saved_code(
+            builder,
+            &crate::tests::readable(crate::saved_restore::list(install.keychain.clone()).unwrap())
+                [0],
+            owner.s3_credentials(),
+            "Laptop",
+            |_| {},
+            &cancel,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    } else {
+        restore_from_code(
+            builder,
+            &owner.code.to_text().unwrap(),
+            owner.s3_credentials(),
+            "Laptop",
+            |_| {},
+            &cancel,
+        )
+        .await
+        .unwrap()
+    };
+    assert_eq!(handle.transfer_limits().uploads.get(), 3);
+    assert_eq!(handle.transfer_limits().downloads.get(), 4);
+    assert_eq!(handle.restore_code().await.unwrap(), owner.code.to_text().unwrap().as_str());
+    assert_eq!(handle.store_key_state().unwrap(), StoreKeyState::Available);
+    handle
+        .write(|sql| {
+            sql.execute("INSERT INTO notes VALUES('new',?1)", params![b"new".to_vec()])?;
+            Ok::<_, CovenError>(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(install.app.stores().await.unwrap().len(), 1);
+    let directory = install.app.store_dir(&owner.directory.id());
+    assert!(matches!(directory.lock_exclusive(), Err(StoreLockError::AlreadyOpen(_))));
+    let member =
+        coven_sync::read_restore_code(&handle.restore_code().await.unwrap()).unwrap().member;
+    assert_eq!(member, owner.member.member());
+    handle.close().await.unwrap();
+    if passphrase {
+        // The same files remain usable at their permanent paths after publication.
+        let reopened = install
+            .builder(&owner, owner.storage.clone())
+            .key_custody(CustodyChoice::Passphrase(Passphrase::new("store password".into())))
+            .identity_custody(CustodyChoice::Passphrase(Passphrase::new(
+                "identity password".into(),
+            )))
+            .open(directory.id(), |_| ())
+            .await
+            .unwrap();
+        assert_eq!(reopened.store_key_state().unwrap(), StoreKeyState::Available);
+        reopened.close().await.unwrap();
     }
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_restore_returns_session_keys_and_builder_choices;
+    a_restore_from_a_code_returns_session_keys_and_builder_choices(false, false);
+    a_restore_from_a_code_under_a_passphrase_returns_session_keys_and_builder_choices(false, true);
+    a_restore_from_a_saved_code_returns_session_keys_and_builder_choices(true, false);
+    a_restore_from_a_saved_code_under_a_passphrase_returns_session_keys_and_builder_choices(
+        true,
+        true
+    );
 }
 
 #[tokio::test]

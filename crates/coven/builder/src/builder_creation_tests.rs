@@ -156,57 +156,54 @@ async fn publication_sync_failure_waits_for_close_and_releases_session_custody()
     drop(error);
 }
 
-#[tokio::test]
-async fn creation_initializes_every_builtin_identity_custody_before_setup() {
-    for custody in [
-        CustodyChoice::Keyring,
-        CustodyChoice::InMemory,
-        CustodyChoice::Passphrase(Passphrase::new("member password".into())),
-    ] {
-        let persisted = !matches!(custody, CustodyChoice::InMemory);
-        let passphrase = matches!(custody, CustodyChoice::Passphrase(_));
-        let root = tempfile::tempdir().unwrap();
-        let app = Coven::in_memory(root.path().into());
-        let storage = Arc::new(MemoryStorage::builder().build().unwrap());
-        let builder = || {
-            app.builder()
-                .synced_tables(vec![])
-                .migrations(vec![])
-                .storage_connector(storage.clone())
+async fn creation_initializes_an_identity_custody(
+    custody: CustodyChoice<coven_crypto::MemberIdentity>,
+) {
+    let persisted = !matches!(custody, CustodyChoice::InMemory);
+    let passphrase = matches!(custody, CustodyChoice::Passphrase(_));
+    let root = tempfile::tempdir().unwrap();
+    let app = Coven::in_memory(root.path().into());
+    let storage = Arc::new(MemoryStorage::builder().build().unwrap());
+    let builder = || {
+        app.builder().synced_tables(vec![]).migrations(vec![]).storage_connector(storage.clone())
+    };
+    let handle = builder()
+        .identity_custody(custody)
+        .create_store("Created", "Test device", "Ana", |_| "Private".into(), &[], |_, _| Ok(()))
+        .await
+        .unwrap();
+    let id = handle.store_id();
+    assert_eq!(
+        app.readable_stores().await,
+        [StoreInfo { id, name: "Created".into(), unfinished: None }]
+    );
+    handle
+        .setup_s3_storage(storage.config(), "key".into(), SecretText::new("secret".into()), |_| {})
+        .await
+        .unwrap();
+    let code = handle.restore_code().await.unwrap();
+    assert_eq!(coven_sync::read_restore_code(&code).unwrap().store, id);
+    handle.close().await.unwrap();
+    if persisted {
+        let custody = if passphrase {
+            CustodyChoice::Passphrase(Passphrase::new("member password".into()))
+        } else {
+            CustodyChoice::Keyring
         };
-        let handle = builder()
-            .identity_custody(custody)
-            .create_store("Created", "Test device", "Ana", |_| "Private".into(), &[], |_, _| Ok(()))
-            .await
-            .unwrap();
-        let id = handle.store_id();
-        assert_eq!(
-            app.readable_stores().await,
-            [StoreInfo { id, name: "Created".into(), unfinished: None }]
-        );
-        handle
-            .setup_s3_storage(
-                storage.config(),
-                "key".into(),
-                SecretText::new("secret".into()),
-                |_| {},
-            )
-            .await
-            .unwrap();
-        let code = handle.restore_code().await.unwrap();
-        assert_eq!(coven_sync::read_restore_code(&code).unwrap().store, id);
-        handle.close().await.unwrap();
-        if persisted {
-            let custody = if passphrase {
-                CustodyChoice::Passphrase(Passphrase::new("member password".into()))
-            } else {
-                CustodyChoice::Keyring
-            };
-            let reopened = builder().identity_custody(custody).open(id, |_| ()).await.unwrap();
-            assert_eq!(reopened.restore_code().await.unwrap(), code);
-            reopened.close().await.unwrap();
-        }
+        let reopened = builder().identity_custody(custody).open(id, |_| ()).await.unwrap();
+        assert_eq!(reopened.restore_code().await.unwrap(), code);
+        reopened.close().await.unwrap();
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    creation_initializes_an_identity_custody;
+    creation_initializes_the_keyrings_identity_custody_before_setup(CustodyChoice::Keyring);
+    creation_initializes_an_in_memory_identity_custody_before_setup(CustodyChoice::InMemory);
+    creation_initializes_a_passphrases_identity_custody_before_setup(
+        CustodyChoice::Passphrase(Passphrase::new("member password".into()))
+    );
 }
 
 struct FailAfterIdentity {
@@ -233,41 +230,45 @@ impl Custody<MemberIdentity> for FailAfterIdentity {
     fn close(&self) {}
 }
 
-#[tokio::test]
-async fn failure_after_identity_creation_never_exposes_an_incomplete_store() {
-    for fail_cleanup in [false, true] {
-        let root = tempfile::tempdir().unwrap();
-        let keychain = Keychain::in_memory("creation-failure").unwrap();
-        let app = Coven::with_keychain(root.path().into(), keychain.clone());
-        let identity = Arc::new(FailAfterIdentity {
-            keychain: keychain.clone(),
-            identity: Mutex::new(None),
-            fail_cleanup,
-        });
-        let builder = || app.builder().synced_tables(vec![]).migrations(vec![]);
-        let expected = StoreId(SequentialIds::new().new_id());
-        let error = builder()
-            .id_source(Arc::new(SequentialIds::new()))
-            .identity_custody(CustodyChoice::Custom(identity.clone()))
-            .create_store("Refused", "Test device", "Ana", |_| "Private".into(), &[], |_, _| Ok(()))
-            .await
-            .unwrap_err();
-        if fail_cleanup {
-            assert!(matches!(error, StoreCreationError::Cleanup { operation, cleanup }
+async fn a_failure_after_identity_creation_exposes_no_store(fail_cleanup: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let keychain = Keychain::in_memory("creation-failure").unwrap();
+    let app = Coven::with_keychain(root.path().into(), keychain.clone());
+    let identity = Arc::new(FailAfterIdentity {
+        keychain: keychain.clone(),
+        identity: Mutex::new(None),
+        fail_cleanup,
+    });
+    let builder = || app.builder().synced_tables(vec![]).migrations(vec![]);
+    let expected = StoreId(SequentialIds::new().new_id());
+    let error = builder()
+        .id_source(Arc::new(SequentialIds::new()))
+        .identity_custody(CustodyChoice::Custom(identity.clone()))
+        .create_store("Refused", "Test device", "Ana", |_| "Private".into(), &[], |_, _| Ok(()))
+        .await
+        .unwrap_err();
+    if fail_cleanup {
+        assert!(matches!(error, StoreCreationError::Cleanup { operation, cleanup }
                 if matches!(*operation, StoreCreationError::Store(CovenError::Key(_)))
                     && matches!(*cleanup, StoreCreationError::Store(CovenError::Key(KeyError::PassphraseAuthentication)))));
-        } else {
-            assert!(matches!(error, StoreCreationError::Store(CovenError::Key(_))), "{error:?}");
-            assert!(identity.identity.lock().unwrap().is_none());
-        }
-        assert!(app.stores().await.unwrap().is_empty());
-        assert!(!app.store_dir(&expected).database_path().exists());
-        assert!(builder().open(expected, |_| ()).await.is_err());
-        assert!(coven_crypto::custody::StoreKeychain::new(keychain, expected)
-            .device_id()
-            .unwrap()
-            .is_none());
+    } else {
+        assert!(matches!(error, StoreCreationError::Store(CovenError::Key(_))), "{error:?}");
+        assert!(identity.identity.lock().unwrap().is_none());
     }
+    assert!(app.stores().await.unwrap().is_empty());
+    assert!(!app.store_dir(&expected).database_path().exists());
+    assert!(builder().open(expected, |_| ()).await.is_err());
+    assert!(coven_crypto::custody::StoreKeychain::new(keychain, expected)
+        .device_id()
+        .unwrap()
+        .is_none());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_failure_after_identity_creation_exposes_no_store;
+    a_failure_after_identity_creation_never_exposes_an_incomplete_store(false);
+    a_failure_whose_cleanup_fails_never_exposes_an_incomplete_store(true);
 }
 
 /// The cleanup half of a creation whose close failed: the connection SQLite
@@ -554,56 +555,54 @@ impl Custody<MemberIdentity> for HeldIdentity {
 /// The app drops the creation future while the member's custody is being
 /// written. Creation runs to its end anyway: it publishes the whole store, or
 /// undoes what it wrote (E1).
-#[tokio::test]
-async fn dropping_the_creation_future_still_finishes_creating_or_undoing_it() {
-    for fail in [false, true] {
-        let root = tempfile::tempdir().unwrap();
-        let app = Coven::in_memory(root.path().into());
-        let (release, wait) = std::sync::mpsc::channel();
-        let identity = Arc::new(HeldIdentity {
-            keys: Mutex::new(None),
-            started: tokio::sync::Notify::new(),
-            release: Mutex::new(wait),
-            fail,
-            forgotten: std::sync::atomic::AtomicBool::new(false),
-            closed: tokio::sync::Notify::new(),
-        });
-        let builder = || app.builder().synced_tables(vec![]).migrations(vec![]);
-        let creation =
-            builder().identity_custody(CustodyChoice::Custom(identity.clone())).create_store(
-                "Household",
-                "Test device",
-                "Ana",
-                |_| "Private".into(),
-                &[],
-                |_, _| Ok(()),
-            );
-        tokio::select! {
-            _ = creation => panic!("creation returned while its custody was held"),
-            () = identity.started.notified() => {}
-        }
-        release.send(()).unwrap();
-        // Creation ends by closing the custody session, whether it published
-        // the store or undid it.
-        tokio::time::timeout(HANG_GUARD, identity.closed.notified()).await.unwrap();
-        if fail {
-            assert!(identity.forgotten.load(std::sync::atomic::Ordering::SeqCst));
-            assert!(identity.keys.lock().unwrap().is_none());
-            assert!(app.stores().await.unwrap().is_empty());
-        } else {
-            let listed = app.stores().await.unwrap();
-            let [ListedStore::Readable(info)] = listed.as_slice() else {
-                panic!("the finished creation lists one store")
-            };
-            assert_eq!(info.name, "Household");
-            let reopened = builder()
-                .identity_custody(CustodyChoice::Custom(identity.clone()))
-                .open(info.id, |_| ())
-                .await
-                .unwrap();
-            reopened.close().await.unwrap();
-        }
+async fn dropping_the_creation_future_still_finishes_it(fail: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let app = Coven::in_memory(root.path().into());
+    let (release, wait) = std::sync::mpsc::channel();
+    let identity = Arc::new(HeldIdentity {
+        keys: Mutex::new(None),
+        started: tokio::sync::Notify::new(),
+        release: Mutex::new(wait),
+        fail,
+        forgotten: std::sync::atomic::AtomicBool::new(false),
+        closed: tokio::sync::Notify::new(),
+    });
+    let builder = || app.builder().synced_tables(vec![]).migrations(vec![]);
+    let creation = builder()
+        .identity_custody(CustodyChoice::Custom(identity.clone()))
+        .create_store("Household", "Test device", "Ana", |_| "Private".into(), &[], |_, _| Ok(()));
+    tokio::select! {
+        _ = creation => panic!("creation returned while its custody was held"),
+        () = identity.started.notified() => {}
     }
+    release.send(()).unwrap();
+    // Creation ends by closing the custody session, whether it published
+    // the store or undid it.
+    tokio::time::timeout(HANG_GUARD, identity.closed.notified()).await.unwrap();
+    if fail {
+        assert!(identity.forgotten.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(identity.keys.lock().unwrap().is_none());
+        assert!(app.stores().await.unwrap().is_empty());
+    } else {
+        let listed = app.stores().await.unwrap();
+        let [ListedStore::Readable(info)] = listed.as_slice() else {
+            panic!("the finished creation lists one store")
+        };
+        assert_eq!(info.name, "Household");
+        let reopened = builder()
+            .identity_custody(CustodyChoice::Custom(identity.clone()))
+            .open(info.id, |_| ())
+            .await
+            .unwrap();
+        reopened.close().await.unwrap();
+    }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    dropping_the_creation_future_still_finishes_it;
+    dropping_the_creation_future_still_finishes_creating_the_store(false);
+    dropping_the_creation_future_still_finishes_undoing_the_store(true);
 }
 
 fn notes(app: &Coven) -> CovenBuilder {

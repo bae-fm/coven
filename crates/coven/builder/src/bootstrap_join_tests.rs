@@ -218,7 +218,7 @@ async fn a_recovery_invite_rebinds_a_lost_member_through_the_public_calls() {
 /// not lost access, so it stored nothing: the retry sends it again and is
 /// approved, instead of reading the absent request as a declined invite
 /// (§13.2). A refusal that says the access is gone ends the join instead
-/// (`a_waiting_join_that_loses_its_access_ends_as_an_ended_invite`).
+/// (`a_waiting_join_that_loses_its_access_ends`).
 #[tokio::test]
 async fn a_refused_join_request_is_sent_again() {
     let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
@@ -476,13 +476,15 @@ async fn cancelling_a_sent_join_keeps_it_for_a_later_call() {
     owner.close().await;
 }
 
-/// Before the request may have been sent, cancelling removes everything, as
-/// for a restore, a Dropbox join's kept sign-in included (§13.2).
-#[tokio::test]
-async fn cancelling_a_join_before_its_request_is_sent_removes_every_local_value() {
-    for provider in [CloudProvider::S3, CloudProvider::Dropbox] {
-        cancel_before_sending(provider).await;
-    }
+// Before the request may have been sent, cancelling removes everything, as
+// for a restore, a Dropbox join's kept sign-in included (§13.2).
+coven_foundation::test_cases! {
+    tokio::test;
+    cancel_before_sending;
+    cancelling_an_s3_join_before_its_request_is_sent_removes_every_local_value(CloudProvider::S3);
+    cancelling_a_dropbox_join_before_its_request_is_sent_removes_every_local_value(
+        CloudProvider::Dropbox
+    );
 }
 
 async fn cancel_before_sending(provider: CloudProvider) {
@@ -766,50 +768,56 @@ fn other_account(owner: &Owner) -> Arc<MemoryStorage> {
     Arc::new(MemoryStorage::for_recipient(&owner.storage, "eve@example.com").unwrap())
 }
 
-#[tokio::test]
-async fn a_join_signed_in_as_another_account_is_refused_and_keeps_nothing() {
-    for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
-        let (owner, invite) = Owner::inviting(provider).await;
-        let install = Installation::new();
-        let store = owner.directory.id();
-        let result = join_with_invite(
-            install.authenticated_builder(&owner, other_account(&owner)).await,
-            invite.shown_code(),
-            crate::tests::carol_joins(invite.shown_code()),
-            crate::tests::CIRCLE,
-            "Carol's phone",
-            |_| {},
-            &JoinControl::new(),
-        )
-        .await;
-        assert!(
-            matches!(&result, Err(BootstrapError::WrongAccount { invited, signed_in })
+async fn a_join_signed_in_as_another_account_is_refused(provider: CloudProvider) {
+    let (owner, invite) = Owner::inviting(provider).await;
+    let install = Installation::new();
+    let store = owner.directory.id();
+    let result = join_with_invite(
+        install.authenticated_builder(&owner, other_account(&owner)).await,
+        invite.shown_code(),
+        crate::tests::carol_joins(invite.shown_code()),
+        crate::tests::CIRCLE,
+        "Carol's phone",
+        |_| {},
+        &JoinControl::new(),
+    )
+    .await;
+    assert!(
+        matches!(&result, Err(BootstrapError::WrongAccount { invited, signed_in })
                 if invited == "join@example.com" && signed_in == "eve@example.com"),
-            "{:?}",
-            result.err()
-        );
-        // Nothing was accepted or sent, and no sign-in was kept.
-        assert!(!owner.storage.joined("join@example.com").await);
-        assert!(!owner.storage.joined("eve@example.com").await);
-        assert!(
-            crate::tests::no_request(&owner.storage, &crate::tests::request_path(&invite)).await
-        );
-        assert!(install.only_kept_sign_in(store).await.is_none());
-        // The join is listed, to resume with another sign-in.
-        let builder = install.builder(&owner, owner.recipient());
-        let listed = builder.unfinished_joins().await.unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].metadata.store_id, store);
-        assert_eq!(
-            listed[0].shared_with.as_ref().map(coven_storage::SharedWith::address),
-            Some("join@example.com")
-        );
-        // Cancelling it removes the installation.
-        builder.discard_unfinished_installation(store).await.unwrap();
-        install.absent(store).await;
-        assert!(saved_code(&install, store).is_none());
-        owner.close().await;
-    }
+        "{:?}",
+        result.err()
+    );
+    // Nothing was accepted or sent, and no sign-in was kept.
+    assert!(!owner.storage.joined("join@example.com").await);
+    assert!(!owner.storage.joined("eve@example.com").await);
+    assert!(crate::tests::no_request(&owner.storage, &crate::tests::request_path(&invite)).await);
+    assert!(install.only_kept_sign_in(store).await.is_none());
+    // The join is listed, to resume with another sign-in.
+    let builder = install.builder(&owner, owner.recipient());
+    let listed = builder.unfinished_joins().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].metadata.store_id, store);
+    assert_eq!(
+        listed[0].shared_with.as_ref().map(coven_storage::SharedWith::address),
+        Some("join@example.com")
+    );
+    // Cancelling it removes the installation.
+    builder.discard_unfinished_installation(store).await.unwrap();
+    install.absent(store).await;
+    assert!(saved_code(&install, store).is_none());
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_join_signed_in_as_another_account_is_refused;
+    a_dropbox_join_signed_in_as_another_account_is_refused_and_keeps_nothing(
+        CloudProvider::Dropbox
+    );
+    a_onedrive_join_signed_in_as_another_account_is_refused_and_keeps_nothing(
+        CloudProvider::OneDrive
+    );
 }
 
 #[tokio::test]
@@ -862,26 +870,34 @@ async fn a_resume_signed_in_as_another_account_is_refused_and_the_kept_sign_in_s
     owner.close().await;
 }
 
-#[tokio::test]
-async fn the_invited_accounts_refused_mount_ends_the_join_with_nothing_left() {
-    for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
-        let (owner, invite) = Owner::inviting(provider).await;
-        let install = Installation::new();
-        let store = owner.directory.id();
-        owner.storage.revoke_access("join@example.com").await.unwrap();
-        let result = join_with_invite(
-            install.authenticated_builder(&owner, owner.recipient()).await,
-            invite.shown_code(),
-            crate::tests::carol_joins(invite.shown_code()),
-            crate::tests::CIRCLE,
-            "Carol's phone",
-            |_| {},
-            &JoinControl::new(),
-        )
-        .await;
-        assert!(matches!(result, Ok(None)), "{provider:?}: {:?}", result.err());
-        assert!(saved_code(&install, store).is_none());
-        install.absent(store).await;
-        owner.close().await;
-    }
+async fn a_refused_mount_ends_the_join(provider: CloudProvider) {
+    let (owner, invite) = Owner::inviting(provider).await;
+    let install = Installation::new();
+    let store = owner.directory.id();
+    owner.storage.revoke_access("join@example.com").await.unwrap();
+    let result = join_with_invite(
+        install.authenticated_builder(&owner, owner.recipient()).await,
+        invite.shown_code(),
+        crate::tests::carol_joins(invite.shown_code()),
+        crate::tests::CIRCLE,
+        "Carol's phone",
+        |_| {},
+        &JoinControl::new(),
+    )
+    .await;
+    assert!(matches!(result, Ok(None)), "{provider:?}: {:?}", result.err());
+    assert!(saved_code(&install, store).is_none());
+    install.absent(store).await;
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_refused_mount_ends_the_join;
+    the_invited_accounts_refused_dropbox_mount_ends_the_join_with_nothing_left(
+        CloudProvider::Dropbox
+    );
+    the_invited_accounts_refused_onedrive_mount_ends_the_join_with_nothing_left(
+        CloudProvider::OneDrive
+    );
 }

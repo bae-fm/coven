@@ -107,35 +107,36 @@ async fn a_restore_that_ends_after_its_registration_landed_is_listed_and_resumes
 /// registration goes on and lands; the restore is listed from before it was
 /// sent, and resumes from the S3 key, the Dropbox or OneDrive sign-in it
 /// kept, or the Apple account (§13.1).
-#[tokio::test]
-async fn a_dropped_restore_is_listed_and_resumes_from_what_it_kept() {
-    for provider in [
-        CloudProvider::S3,
-        CloudProvider::Dropbox,
-        CloudProvider::OneDrive,
-        CloudProvider::CloudKit,
-    ] {
-        let owner = Owner::new(provider, false).await;
-        let install = Installation::new();
-        let (_, cancel) = watch::channel(false);
-        let (started, release) = hold_registration(&owner).await;
-        let builder = install.authenticated_builder(&owner, owner.storage.clone()).await;
-        tokio::time::timeout(HANG_GUARD, async {
-            tokio::select! {
-                result = restoring(&owner, builder, &cancel) => {
-                    panic!("{provider:?}: the restore ended before registering: {result:?}")
-                }
-                started = started => started.unwrap(),
+async fn a_dropped_restore_is_listed_and_resumes(provider: CloudProvider) {
+    let owner = Owner::new(provider, false).await;
+    let install = Installation::new();
+    let (_, cancel) = watch::channel(false);
+    let (started, release) = hold_registration(&owner).await;
+    let builder = install.authenticated_builder(&owner, owner.storage.clone()).await;
+    tokio::time::timeout(HANG_GUARD, async {
+        tokio::select! {
+            result = restoring(&owner, builder, &cancel) => {
+                panic!("{provider:?}: the restore ended before registering: {result:?}")
             }
-        })
-        .await
-        .unwrap();
-        assert_eq!(listed(&install, &owner).await, [owner.directory.id()], "{provider:?}");
-        release.send(()).unwrap();
-        let resumed = tokio::time::timeout(HANG_GUARD, resume(&install, &owner)).await.unwrap();
-        finished(&install, &owner, resumed.unwrap()).await;
-        owner.close().await;
-    }
+            started = started => started.unwrap(),
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(listed(&install, &owner).await, [owner.directory.id()], "{provider:?}");
+    release.send(()).unwrap();
+    let resumed = tokio::time::timeout(HANG_GUARD, resume(&install, &owner)).await.unwrap();
+    finished(&install, &owner, resumed.unwrap()).await;
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_dropped_restore_is_listed_and_resumes;
+    a_dropped_s3_restore_is_listed_and_resumes_from_what_it_kept(CloudProvider::S3);
+    a_dropped_dropbox_restore_is_listed_and_resumes_from_what_it_kept(CloudProvider::Dropbox);
+    a_dropped_onedrive_restore_is_listed_and_resumes_from_what_it_kept(CloudProvider::OneDrive);
+    a_dropped_icloud_restore_is_listed_and_resumes_from_what_it_kept(CloudProvider::CloudKit);
 }
 
 /// Ana cancels the restore while its registration is on its way. The cancel
@@ -352,52 +353,55 @@ async fn a_restore_whose_device_was_removed_ends_and_removes_its_installation() 
 /// is the join's, so the restore is refused before it changes anything:
 /// cancelled, it would remove the installation with the join's saved code
 /// and sign-in, while Ana may still approve Carol's request (§13.4).
-#[tokio::test]
-async fn a_restore_refuses_a_waiting_joins_installation() {
-    for provider in [CloudProvider::S3, CloudProvider::Dropbox] {
-        let (owner, invite) = Owner::inviting(provider).await;
-        let install = Installation::new();
-        let store = owner.directory.id();
-        waiting_join(&owner, &install, &invite).await;
-        let kept = install
+async fn a_restore_refuses_a_joins_installation(provider: CloudProvider) {
+    let (owner, invite) = Owner::inviting(provider).await;
+    let install = Installation::new();
+    let store = owner.directory.id();
+    waiting_join(&owner, &install, &invite).await;
+    let kept = install
+        .only_kept_sign_in(store)
+        .await
+        .map(|tokens| tokens.access_token.as_str().to_owned());
+    let (stop, cancel) = watch::channel(false);
+    let ended = restore_from_code(
+        install.authenticated_builder(&owner, owner.storage.clone()).await,
+        &owner.code.to_text().unwrap(),
+        owner.s3_credentials(),
+        "Ana’s laptop",
+        cancel_at(Phase::Connecting, &stop),
+        &cancel,
+    )
+    .await;
+    assert!(
+        matches!(
+            ended,
+            Err(BootstrapError::Directory(BootstrapDirectoryError::Lock(
+                StoreLockError::BootstrapPending(refused)
+            ))) if refused == store
+        ),
+        "{provider:?}: {ended:?}"
+    );
+    assert_eq!(saved_code(&install, store).unwrap().as_str(), invite.shown_code());
+    assert_eq!(
+        install
             .only_kept_sign_in(store)
             .await
-            .map(|tokens| tokens.access_token.as_str().to_owned());
-        let (stop, cancel) = watch::channel(false);
-        let ended = restore_from_code(
-            install.authenticated_builder(&owner, owner.storage.clone()).await,
-            &owner.code.to_text().unwrap(),
-            owner.s3_credentials(),
-            "Ana’s laptop",
-            cancel_at(Phase::Connecting, &stop),
-            &cancel,
-        )
-        .await;
-        assert!(
-            matches!(
-                ended,
-                Err(BootstrapError::Directory(BootstrapDirectoryError::Lock(
-                    StoreLockError::BootstrapPending(refused)
-                ))) if refused == store
-            ),
-            "{provider:?}: {ended:?}"
-        );
-        assert_eq!(saved_code(&install, store).unwrap().as_str(), invite.shown_code());
-        assert_eq!(
-            install
-                .only_kept_sign_in(store)
-                .await
-                .map(|tokens| tokens.access_token.as_str().to_owned()),
-            kept,
-            "{provider:?}"
-        );
-        let control = JoinControl::new();
-        let resumed =
-            install.builder(&owner, owner.recipient()).resume_join(store, |_| {}, &control);
-        let (result, _) = join_with_response(resumed, owner.approve_join(&control)).await;
-        result.unwrap().unwrap().close().await.unwrap();
-        owner.close().await;
-    }
+            .map(|tokens| tokens.access_token.as_str().to_owned()),
+        kept,
+        "{provider:?}"
+    );
+    let control = JoinControl::new();
+    let resumed = install.builder(&owner, owner.recipient()).resume_join(store, |_| {}, &control);
+    let (result, _) = join_with_response(resumed, owner.approve_join(&control)).await;
+    result.unwrap().unwrap().close().await.unwrap();
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_restore_refuses_a_joins_installation;
+    a_restore_refuses_a_waiting_s3_joins_installation(CloudProvider::S3);
+    a_restore_refuses_a_waiting_dropbox_joins_installation(CloudProvider::Dropbox);
 }
 
 /// Ana's laptop registers while restoring Household, and its call fails

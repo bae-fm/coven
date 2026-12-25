@@ -179,64 +179,67 @@ fn assert_reported(reported: &Reported) {
 /// its device with its own entry, and Ana's pairing ends as added with only
 /// the marker left at the path, on Dropbox, on S3 with the QR code (no key
 /// asked) and on S3 with the code to share (the key entered).
-#[tokio::test]
-async fn a_pairing_restores_the_new_device_and_ends_added() {
-    for (provider, qr) in
-        [(CloudProvider::Dropbox, true), (CloudProvider::S3, true), (CloudProvider::S3, false)]
-    {
-        let scene = Scene::new(provider).await;
-        let mut live = coven_database::test_utils::Followed::new(
-            scene.owner.handle.follow_add_device(scene.pairing.id),
-        );
-        let (status, reported, mut waits) = recording();
-        let joining = scene.join(qr, status);
-        let responding = async {
-            let request = scene.offered(&mut waits).await;
-            // The number Ana compares is the one the laptop shows.
-            let shown = lock_unpoisoned(&reported)
-                .iter()
-                .find_map(|status| match status {
-                    BootstrapStatus::WaitingForApproval { confirmation } => Some(*confirmation),
-                    _ => None,
-                })
-                .unwrap();
-            assert_eq!(request.confirmation, shown);
-            let guard = scene.approve(&request).await;
-            (request, guard)
-        };
-        let (result, (request, _guard)) = join_with_response(joining, responding).await;
-        let handle = result.unwrap().unwrap();
-        let device = handle.device_id();
-        assert_eq!(request.device_name, "Ana’s laptop");
-        assert_reported(&reported);
-        // The laptop's own add-device entry registered it with its name; Ana's
-        // next pass applies it and ends the pairing as added.
-        scene.owner.pass_now().await;
-        let added =
-            AddDeviceStatus::Ended(AddDeviceEnd::Added { device, name: "Ana’s laptop".into() });
-        assert_eq!(scene.status().await, Some(added.clone()), "{provider:?} qr {qr}");
-        live.wait_for(|status| status.as_ref() == Some(&added)).await;
-        scene.owner.pass_now().await;
-        assert!(is_marker(&scene.stored().await), "{provider:?} qr {qr}");
-        let members = scene.owner.handle.members().await.unwrap();
-        let ana = members.iter().find(|member| member.id == scene.owner.member.member()).unwrap();
-        assert!(
-            ana.devices.iter().any(|d| d.id == device
-                && d.name == "Ana’s laptop"
-                && d.state == DeviceState::Active),
-            "{provider:?} qr {qr}: {:?}",
-            ana.devices
-        );
-        // The laptop is a restored device of the store: its code, and on S3
-        // its key, are saved beside the store.
-        assert_eq!(
-            handle.restore_code().await.unwrap(),
-            scene.owner.code.to_text().unwrap().as_str(),
-            "{provider:?} qr {qr}"
-        );
-        handle.close().await.unwrap();
-        scene.close().await;
-    }
+async fn a_pairing_restores_the_device_and_ends_added(provider: CloudProvider, qr: bool) {
+    let scene = Scene::new(provider).await;
+    let mut live = coven_database::test_utils::Followed::new(
+        scene.owner.handle.follow_add_device(scene.pairing.id),
+    );
+    let (status, reported, mut waits) = recording();
+    let joining = scene.join(qr, status);
+    let responding = async {
+        let request = scene.offered(&mut waits).await;
+        // The number Ana compares is the one the laptop shows.
+        let shown = lock_unpoisoned(&reported)
+            .iter()
+            .find_map(|status| match status {
+                BootstrapStatus::WaitingForApproval { confirmation } => Some(*confirmation),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(request.confirmation, shown);
+        let guard = scene.approve(&request).await;
+        (request, guard)
+    };
+    let (result, (request, _guard)) = join_with_response(joining, responding).await;
+    let handle = result.unwrap().unwrap();
+    let device = handle.device_id();
+    assert_eq!(request.device_name, "Ana’s laptop");
+    assert_reported(&reported);
+    // The laptop's own add-device entry registered it with its name; Ana's
+    // next pass applies it and ends the pairing as added.
+    scene.owner.pass_now().await;
+    let added =
+        AddDeviceStatus::Ended(AddDeviceEnd::Added { device, name: "Ana’s laptop".into() });
+    assert_eq!(scene.status().await, Some(added.clone()), "{provider:?} qr {qr}");
+    live.wait_for(|status| status.as_ref() == Some(&added)).await;
+    scene.owner.pass_now().await;
+    assert!(is_marker(&scene.stored().await), "{provider:?} qr {qr}");
+    let members = scene.owner.handle.members().await.unwrap();
+    let ana = members.iter().find(|member| member.id == scene.owner.member.member()).unwrap();
+    assert!(
+        ana.devices
+            .iter()
+            .any(|d| d.id == device && d.name == "Ana’s laptop" && d.state == DeviceState::Active),
+        "{provider:?} qr {qr}: {:?}",
+        ana.devices
+    );
+    // The laptop is a restored device of the store: its code, and on S3
+    // its key, are saved beside the store.
+    assert_eq!(
+        handle.restore_code().await.unwrap(),
+        scene.owner.code.to_text().unwrap().as_str(),
+        "{provider:?} qr {qr}"
+    );
+    handle.close().await.unwrap();
+    scene.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_pairing_restores_the_device_and_ends_added;
+    a_dropbox_pairing_restores_the_new_device_and_ends_added(CloudProvider::Dropbox, true);
+    an_s3_pairing_by_qr_code_restores_the_new_device_and_ends_added(CloudProvider::S3, true);
+    an_s3_pairing_by_shared_code_restores_the_new_device_and_ends_added(CloudProvider::S3, false);
 }
 
 /// A key that S3 needs and the code does not carry is asked for, and the one
@@ -307,30 +310,34 @@ async fn a_declined_pairing_ends_the_call_with_no_installation_left() {
 /// Ana closes the screen before she approves, and again after she approved
 /// but before the laptop read the handover: the marker replaces the request
 /// or the handover, and the laptop's call ends with nothing left.
-#[tokio::test]
-async fn closing_the_screen_before_the_laptop_reads_the_handover_ends_the_call() {
-    for approved in [false, true] {
-        let scene = Scene::new(CloudProvider::S3).await;
-        let (status, _, mut waits) = recording();
-        let joining = scene.join(true, status);
-        let responding = async {
-            let request = scene.offered(&mut waits).await;
-            if approved {
-                scene.owner.handle.approve_add_device(&request).await.unwrap();
-                scene.owner.pass_now().await;
-                // The handover is in the request's place, unread.
-                assert!(Handover::decode(&scene.stored().await).is_ok());
-            }
-            scene.owner.handle.end_add_device(scene.pairing.id).await.unwrap();
+async fn closing_the_screen_ends_the_call(approved: bool) {
+    let scene = Scene::new(CloudProvider::S3).await;
+    let (status, _, mut waits) = recording();
+    let joining = scene.join(true, status);
+    let responding = async {
+        let request = scene.offered(&mut waits).await;
+        if approved {
+            scene.owner.handle.approve_add_device(&request).await.unwrap();
             scene.owner.pass_now().await;
-            assert!(is_marker(&scene.stored().await), "approved {approved}");
-            scene.control.check_often(Duration::ZERO)
-        };
-        let (result, _guard) = join_with_response(joining, responding).await;
-        assert!(matches!(result, Ok(None)), "approved {approved}: {:?}", result.err());
-        scene.install.absent(scene.store()).await;
-        scene.close().await;
-    }
+            // The handover is in the request's place, unread.
+            assert!(Handover::decode(&scene.stored().await).is_ok());
+        }
+        scene.owner.handle.end_add_device(scene.pairing.id).await.unwrap();
+        scene.owner.pass_now().await;
+        assert!(is_marker(&scene.stored().await), "approved {approved}");
+        scene.control.check_often(Duration::ZERO)
+    };
+    let (result, _guard) = join_with_response(joining, responding).await;
+    assert!(matches!(result, Ok(None)), "approved {approved}: {:?}", result.err());
+    scene.install.absent(scene.store()).await;
+    scene.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    closing_the_screen_ends_the_call;
+    closing_the_screen_before_approving_ends_the_laptops_call(false);
+    closing_the_screen_before_the_laptop_reads_the_handover_ends_its_call(true);
 }
 
 /// The laptop cancels after its request was sent: its installation goes, and

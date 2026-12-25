@@ -2,63 +2,59 @@ use super::*;
 use crate::tests::{ConfigureSignIn, SignIn};
 use coven_foundation::clock::HANG_GUARD;
 
-#[tokio::test]
-async fn restore_and_keychain_restore_use_builder_sign_in_without_returning_tokens() {
-    for from_keychain in [false, true] {
-        let owner = Owner::new(CloudProvider::Dropbox, false).await;
-        let install = Installation::new();
-        let sign_in = SignIn::new().await;
-        let mut builder = sign_in.configure(install.builder(&owner, owner.storage.clone()));
-        builder
-            .authenticate(coven_storage::OAuthAccess::Dropbox(
-                coven_storage::DropboxAccess::FullDropbox,
-            ))
-            .await
+async fn a_restore_uses_the_builders_sign_in(from_keychain: bool) {
+    let owner = Owner::new(CloudProvider::Dropbox, false).await;
+    let install = Installation::new();
+    let sign_in = SignIn::new().await;
+    let mut builder = sign_in.configure(install.builder(&owner, owner.storage.clone()));
+    builder
+        .authenticate(coven_storage::OAuthAccess::Dropbox(
+            coven_storage::DropboxAccess::FullDropbox,
+        ))
+        .await
+        .unwrap();
+    install.absent(owner.directory.id()).await;
+    let (_, cancel) = watch::channel(false);
+    let handle = if from_keychain {
+        PersonEntries::new(install.keychain.clone(), owner.directory.id())
+            .set_restore_code(&crate::tests::keychain_entry(&owner.code))
             .unwrap();
-        install.absent(owner.directory.id()).await;
-        let (_, cancel) = watch::channel(false);
-        let handle = if from_keychain {
-            PersonEntries::new(install.keychain.clone(), owner.directory.id())
-                .set_restore_code(&crate::tests::keychain_entry(&owner.code))
-                .unwrap();
-            restore_from_saved_code(
-                builder,
-                &crate::tests::readable(
-                    crate::saved_restore::list(install.keychain.clone()).unwrap(),
-                )[0],
-                None,
-                "Laptop",
-                |_| {},
-                &cancel,
-            )
+        restore_from_saved_code(
+            builder,
+            &crate::tests::readable(crate::saved_restore::list(install.keychain.clone()).unwrap())
+                [0],
+            None,
+            "Laptop",
+            |_| {},
+            &cancel,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    } else {
+        restore_from_code(builder, &owner.code.to_text().unwrap(), None, "Laptop", |_| {}, &cancel)
             .await
             .unwrap()
+    };
+    let scoped = StoreKeychain::new(install.keychain.clone(), owner.directory.id());
+    let StorageCredentials::OAuth(tokens) =
+        StorageCredentials::decode(scoped.storage_credentials().unwrap().unwrap().as_bytes())
             .unwrap()
-        } else {
-            restore_from_code(
-                builder,
-                &owner.code.to_text().unwrap(),
-                None,
-                "Laptop",
-                |_| {},
-                &cancel,
-            )
-            .await
-            .unwrap()
-        };
-        let scoped = StoreKeychain::new(install.keychain.clone(), owner.directory.id());
-        let StorageCredentials::OAuth(tokens) =
-            StorageCredentials::decode(scoped.storage_credentials().unwrap().unwrap().as_bytes())
-                .unwrap()
-        else {
-            panic!("OAuth custody")
-        };
-        assert_eq!(tokens.access_token.as_str(), "access-0");
-        assert_eq!(handle.restore_code().await.unwrap(), owner.code.to_text().unwrap().as_str());
-        assert_eq!(sign_in.presentation_count(), 1);
-        handle.close().await.unwrap();
-        owner.close().await;
-    }
+    else {
+        panic!("OAuth custody")
+    };
+    assert_eq!(tokens.access_token.as_str(), "access-0");
+    assert_eq!(handle.restore_code().await.unwrap(), owner.code.to_text().unwrap().as_str());
+    assert_eq!(sign_in.presentation_count(), 1);
+    handle.close().await.unwrap();
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_restore_uses_the_builders_sign_in;
+    a_restore_from_a_code_uses_the_builders_sign_in_without_returning_tokens(false);
+    a_restore_from_a_saved_code_uses_the_builders_sign_in_without_returning_tokens(true);
 }
 
 #[tokio::test]
@@ -150,73 +146,75 @@ async fn a_join_waiting_past_its_token_refreshes_on_rejection_and_publishes_the_
     owner.close().await;
 }
 
-#[tokio::test]
-async fn restore_replaces_a_codes_label_with_the_members_own_sign_in() {
-    for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
-        for from_keychain in [false, true] {
-            let owner = Owner::new(provider, false).await;
-            let install = Installation::new();
-            let mut code = coven_sync::read_restore_code(&owner.code.to_text().unwrap()).unwrap();
-            let mut location =
-                coven_storage::RestoreStorage::decode(code.storage.as_bytes()).unwrap().location;
-            match &mut location {
-                StorageConfig::Dropbox { account_label, .. }
-                | StorageConfig::OneDrive { account_label, .. } => {
-                    *account_label = Some("old@example.com".into());
-                }
-                _ => unreachable!(),
-            }
-            code.storage =
-                coven_storage::RestoreStorage::location_only(location.clone()).encode().unwrap();
-            owner.storage.rename_folder("Family").await;
-            let builder = install.authenticated_builder(&owner, owner.storage.clone()).await;
-            let (_, cancel) = watch::channel(false);
-            let handle = if from_keychain {
-                PersonEntries::new(install.keychain.clone(), owner.directory.id())
-                    .set_restore_code(&crate::tests::keychain_entry(&code))
-                    .unwrap();
-                let saved = crate::tests::readable(
-                    crate::saved_restore::list(install.keychain.clone()).unwrap(),
-                );
-                assert_eq!(saved[0].location, location);
-                restore_from_saved_code(builder, &saved[0], None, "Laptop", |_| {}, &cancel)
-                    .await
-                    .unwrap()
-                    .unwrap()
-            } else {
-                restore_from_code(
-                    builder,
-                    &code.to_text().unwrap(),
-                    None,
-                    "Laptop",
-                    |_| {},
-                    &cancel,
-                )
-                .await
-                .unwrap()
-            };
-            // The restored device reads the folder's label as it connects:
-            // the name it has now, not the one Ana's laptop recorded.
-            let recorded = owner.handle.storage_config().await.unwrap().unwrap();
-            let expected = crate::tests::folder_renamed(recorded.clone(), "Family");
-            assert_eq!(handle.storage_config().await.unwrap(), Some(expected));
-            // The saved code carries no folder label.
-            let expected = crate::tests::as_coded(recorded);
-            assert_eq!(
-                crate::tests::readable(
-                    crate::saved_restore::list(install.keychain.clone()).unwrap()
-                )[0]
-                .location,
-                expected
-            );
-            assert_eq!(
-                handle.restore_code().await.unwrap(),
-                owner.code.to_text().unwrap().as_str()
-            );
-            handle.close().await.unwrap();
-            owner.close().await;
+async fn a_restore_replaces_a_codes_label(provider: CloudProvider, from_keychain: bool) {
+    let owner = Owner::new(provider, false).await;
+    let install = Installation::new();
+    let mut code = coven_sync::read_restore_code(&owner.code.to_text().unwrap()).unwrap();
+    let mut location =
+        coven_storage::RestoreStorage::decode(code.storage.as_bytes()).unwrap().location;
+    match &mut location {
+        StorageConfig::Dropbox { account_label, .. }
+        | StorageConfig::OneDrive { account_label, .. } => {
+            *account_label = Some("old@example.com".into());
         }
+        _ => unreachable!(),
     }
+    code.storage = coven_storage::RestoreStorage::location_only(location.clone()).encode().unwrap();
+    owner.storage.rename_folder("Family").await;
+    let builder = install.authenticated_builder(&owner, owner.storage.clone()).await;
+    let (_, cancel) = watch::channel(false);
+    let handle = if from_keychain {
+        PersonEntries::new(install.keychain.clone(), owner.directory.id())
+            .set_restore_code(&crate::tests::keychain_entry(&code))
+            .unwrap();
+        let saved =
+            crate::tests::readable(crate::saved_restore::list(install.keychain.clone()).unwrap());
+        assert_eq!(saved[0].location, location);
+        restore_from_saved_code(builder, &saved[0], None, "Laptop", |_| {}, &cancel)
+            .await
+            .unwrap()
+            .unwrap()
+    } else {
+        restore_from_code(builder, &code.to_text().unwrap(), None, "Laptop", |_| {}, &cancel)
+            .await
+            .unwrap()
+    };
+    // The restored device reads the folder's label as it connects:
+    // the name it has now, not the one Ana's laptop recorded.
+    let recorded = owner.handle.storage_config().await.unwrap().unwrap();
+    let expected = crate::tests::folder_renamed(recorded.clone(), "Family");
+    assert_eq!(handle.storage_config().await.unwrap(), Some(expected));
+    // The saved code carries no folder label.
+    let expected = crate::tests::as_coded(recorded);
+    assert_eq!(
+        crate::tests::readable(crate::saved_restore::list(install.keychain.clone()).unwrap())[0]
+            .location,
+        expected
+    );
+    assert_eq!(handle.restore_code().await.unwrap(), owner.code.to_text().unwrap().as_str());
+    handle.close().await.unwrap();
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_restore_replaces_a_codes_label;
+    a_dropbox_restore_from_a_code_replaces_its_label_with_the_members_own_sign_in(
+        CloudProvider::Dropbox,
+        false
+    );
+    a_dropbox_restore_from_a_saved_code_replaces_its_label_with_the_members_own_sign_in(
+        CloudProvider::Dropbox,
+        true
+    );
+    a_onedrive_restore_from_a_code_replaces_its_label_with_the_members_own_sign_in(
+        CloudProvider::OneDrive,
+        false
+    );
+    a_onedrive_restore_from_a_saved_code_replaces_its_label_with_the_members_own_sign_in(
+        CloudProvider::OneDrive,
+        true
+    );
 }
 
 /// On Dropbox the join connects through Carol's own sign-in, which her phone
@@ -256,41 +254,45 @@ async fn a_closed_join_on_dropbox_resumes_with_the_sign_in_it_kept() {
 /// Ben renamed Household's folder after Ana invited Carol. Carol's phone
 /// reads the folder's name and address with her own sign-in once her join
 /// has accepted the share, and records them (§20.2).
-#[tokio::test]
-async fn a_join_records_the_folder_label_once_it_accepted_the_share() {
-    for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
-        let (owner, invite) = Owner::inviting(provider).await;
-        owner.storage.rename_folder("Family").await;
-        let install = Installation::new();
-        let sign_in = SignIn::new().await;
-        let mut builder = sign_in.configure(install.builder(&owner, owner.recipient()));
-        let access = owner.storage.config().oauth_access().unwrap();
-        sign_in_held(&owner, &mut builder, access).await;
-        let control = JoinControl::new();
-        let joining = join_with_invite(
-            builder,
-            invite.shown_code(),
-            carol_joins(invite.shown_code()),
-            crate::tests::CIRCLE,
-            "New phone",
-            |_| {},
-            &control,
-        );
-        let (joined, _) = owner.join_and_approve(joining, &control, |_| async {}).await;
-        let handle = joined.unwrap().unwrap();
-        let recorded = owner.handle.storage_config().await.unwrap().unwrap();
-        let joined = handle.storage_config().await.unwrap().unwrap();
-        let expected = crate::tests::folder_renamed(recorded, "Family");
-        assert!(joined.same_location(&expected));
-        let folder = |location: &StorageConfig| match location {
-            StorageConfig::Dropbox { folder_label, .. }
-            | StorageConfig::OneDrive { folder_label, .. } => folder_label.clone(),
-            _ => unreachable!(),
-        };
-        assert_eq!(folder(&joined), folder(&expected));
-        handle.close().await.unwrap();
-        owner.close().await;
-    }
+async fn a_join_records_the_folder_label(provider: CloudProvider) {
+    let (owner, invite) = Owner::inviting(provider).await;
+    owner.storage.rename_folder("Family").await;
+    let install = Installation::new();
+    let sign_in = SignIn::new().await;
+    let mut builder = sign_in.configure(install.builder(&owner, owner.recipient()));
+    let access = owner.storage.config().oauth_access().unwrap();
+    sign_in_held(&owner, &mut builder, access).await;
+    let control = JoinControl::new();
+    let joining = join_with_invite(
+        builder,
+        invite.shown_code(),
+        carol_joins(invite.shown_code()),
+        crate::tests::CIRCLE,
+        "New phone",
+        |_| {},
+        &control,
+    );
+    let (joined, _) = owner.join_and_approve(joining, &control, |_| async {}).await;
+    let handle = joined.unwrap().unwrap();
+    let recorded = owner.handle.storage_config().await.unwrap().unwrap();
+    let joined = handle.storage_config().await.unwrap().unwrap();
+    let expected = crate::tests::folder_renamed(recorded, "Family");
+    assert!(joined.same_location(&expected));
+    let folder = |location: &StorageConfig| match location {
+        StorageConfig::Dropbox { folder_label, .. }
+        | StorageConfig::OneDrive { folder_label, .. } => folder_label.clone(),
+        _ => unreachable!(),
+    };
+    assert_eq!(folder(&joined), folder(&expected));
+    handle.close().await.unwrap();
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_join_records_the_folder_label;
+    a_dropbox_join_records_the_folder_label_once_it_accepted_the_share(CloudProvider::Dropbox);
+    a_onedrive_join_records_the_folder_label_once_it_accepted_the_share(CloudProvider::OneDrive);
 }
 
 /// Dropbox rejects Carol's token while she waits. Its one refresh is
@@ -445,59 +447,62 @@ async fn a_refused_kept_sign_in_asks_for_a_new_one_and_keeps_the_join() {
 /// still lists, and the next call ends it: from the kept sign-in when
 /// removing that failed, or after a new sign-in when it was already gone
 /// (§13.2).
-#[tokio::test]
-async fn a_join_that_fails_to_end_still_lists_and_the_next_call_ends_it() {
-    for sign_in_removed in [false, true] {
-        let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
-        let install = Installation::new();
-        let store = owner.directory.id();
-        waiting_join(&owner, &install, &invite).await;
-        let request = owner.next_join_request().await;
-        owner.handle.decline_join_request(&request).await.unwrap();
-        let pending = install.app.directories().begin_bootstrap(store, &UuidIds).await.unwrap();
-        // The first deletion that fails: the sign-in's, the sixth keychain
-        // operation, or the code's, the eighth (`delete_device_entries`).
-        install.keychain.fail_operations_after(&[if sign_in_removed { 7 } else { 5 }]);
-        let ended = remove_unfinished(
-            &StoreKeychain::new(install.keychain.clone(), store),
-            &pending,
-            Ok(None::<CovenHandle>),
+async fn a_join_that_fails_to_end_still_lists(sign_in_removed: bool) {
+    let (owner, invite) = Owner::inviting(CloudProvider::Dropbox).await;
+    let install = Installation::new();
+    let store = owner.directory.id();
+    waiting_join(&owner, &install, &invite).await;
+    let request = owner.next_join_request().await;
+    owner.handle.decline_join_request(&request).await.unwrap();
+    let pending = install.app.directories().begin_bootstrap(store, &UuidIds).await.unwrap();
+    // The first deletion that fails: the sign-in's, the sixth keychain
+    // operation, or the code's, the eighth (`delete_device_entries`).
+    install.keychain.fail_operations_after(&[if sign_in_removed { 7 } else { 5 }]);
+    let ended = remove_unfinished(
+        &StoreKeychain::new(install.keychain.clone(), store),
+        &pending,
+        Ok(None::<CovenHandle>),
+    );
+    assert!(matches!(ended, Err(BootstrapError::SecureStorage(_))), "{ended:?}");
+    drop(pending);
+    let builder = install.builder(&owner, owner.recipient());
+    assert_eq!(builder.unfinished_joins().await.unwrap().len(), 1);
+    assert_eq!(install.only_kept_sign_in(store).await.is_none(), sign_in_removed);
+    let sign_in = SignIn::new().await;
+    let control = JoinControl::new();
+    let mut builder = sign_in.configure(builder);
+    if sign_in_removed {
+        let asked = sign_in
+            .configure(install.builder(&owner, owner.recipient()))
+            .resume_join(store, |_| {}, &control)
+            .await;
+        assert!(
+            matches!(
+                asked,
+                Err(BootstrapError::OAuth(OAuthError::Reauthorize(CloudProvider::Dropbox)))
+            ),
+            "{asked:?}"
         );
-        assert!(matches!(ended, Err(BootstrapError::SecureStorage(_))), "{ended:?}");
-        drop(pending);
-        let builder = install.builder(&owner, owner.recipient());
-        assert_eq!(builder.unfinished_joins().await.unwrap().len(), 1);
-        assert_eq!(install.only_kept_sign_in(store).await.is_none(), sign_in_removed);
-        let sign_in = SignIn::new().await;
-        let control = JoinControl::new();
-        let mut builder = sign_in.configure(builder);
-        if sign_in_removed {
-            let asked = sign_in
-                .configure(install.builder(&owner, owner.recipient()))
-                .resume_join(store, |_| {}, &control)
-                .await;
-            assert!(
-                matches!(
-                    asked,
-                    Err(BootstrapError::OAuth(OAuthError::Reauthorize(CloudProvider::Dropbox)))
-                ),
-                "{asked:?}"
-            );
-            sign_in_held(&owner, &mut builder, OAuthAccess::Dropbox(DropboxAccess::FullDropbox))
-                .await;
-        }
-        let result = builder.resume_join(store, check_when_waiting(&control), &control).await;
-        assert!(matches!(result, Ok(None)), "{result:?}");
-        install.absent(store).await;
-        assert!(saved_code(&install, store).is_none());
-        assert!(install
-            .builder(&owner, owner.recipient())
-            .unfinished_joins()
-            .await
-            .unwrap()
-            .is_empty());
-        owner.close().await;
+        sign_in_held(&owner, &mut builder, OAuthAccess::Dropbox(DropboxAccess::FullDropbox)).await;
     }
+    let result = builder.resume_join(store, check_when_waiting(&control), &control).await;
+    assert!(matches!(result, Ok(None)), "{result:?}");
+    install.absent(store).await;
+    assert!(saved_code(&install, store).is_none());
+    assert!(install
+        .builder(&owner, owner.recipient())
+        .unfinished_joins()
+        .await
+        .unwrap()
+        .is_empty());
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_join_that_fails_to_end_still_lists;
+    a_join_that_fails_to_remove_its_sign_in_still_lists_and_the_next_call_ends_it(false);
+    a_join_that_fails_to_remove_its_code_still_lists_and_the_next_call_ends_it(true);
 }
 
 /// A crash during a save of the join left a sealed copy of its identity

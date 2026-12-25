@@ -292,216 +292,214 @@ mod recovery {
         vec![Migration::addition(1, "notes", "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); CREATE TABLE scratch(value TEXT NOT NULL PRIMARY KEY)")]
     }
 
-    #[tokio::test]
-    async fn a_damaged_database_resets_from_setup_credentials_after_checking_them() {
-        for config in [
-            StorageConfig::S3 {
-                bucket: "recovery".into(),
-                region: "us-east-1".into(),
-                endpoint: None,
-                profile: None,
-            },
-            StorageConfig::Dropbox {
-                account_label: None,
-                location: coven_storage::DropboxLocation::SharedFolder {
-                    namespace_id: "recovery".into(),
-                },
-                folder_label: None,
-            },
-            StorageConfig::CloudKit {
-                container: "test".into(),
-                owner: "owner".into(),
-                zone: "recovery".into(),
-            },
-        ] {
-            let root = tempfile::tempdir().unwrap();
-            let app = Coven::in_memory(root.path().into());
-            let directory = crate::tests::closed_store(&app).await;
-            let clock = Arc::new(FixedClock::new(UNIX_EPOCH));
-            let sign_in = crate::tests::SignIn::new().await;
-            let storage = Arc::new(
-                MemoryStorage::builder()
-                    .location(config.clone())
-                    .clock(clock.clone())
-                    .transfer_limits(65536, 65536)
-                    .build()
-                    .unwrap(),
-            );
-            let connector = crate::tests::Connector::new(storage.clone());
-            let builder = || {
-                sign_in.configure(
-                    app.builder()
-                        .synced_tables(recovery_tables())
-                        .migrations(recovery_migrations())
-                        .clock(clock.clone())
-                        .storage_connector(connector.clone()),
-                )
-            };
-            let handle = builder().open(directory.id(), |_| ()).await.unwrap();
-
-            let setup = match config.provider() {
-                CloudProvider::S3 => handle
-                    .setup_s3_storage(
-                        config.clone(),
-                        "owner".into(),
-                        SecretText::new("secret".into()),
-                        |_| {},
-                    )
-                    .await
-                    .unwrap(),
-                CloudProvider::CloudKit => {
-                    handle.setup_cloudkit_storage("test", |_| {}).await.unwrap()
-                }
-                _ => {
-                    handle.authenticate(config.oauth_access().unwrap()).await.unwrap();
-                    handle.setup_oauth_storage(config.clone(), |_| {}).await.unwrap()
-                }
-            };
-            assert_eq!(setup.restore_code.as_str(), handle.restore_code().await.unwrap());
-            let code = coven_sync::read_restore_code(setup.restore_code.as_str()).unwrap();
-            assert_eq!(code.store, directory.id());
-            assert_eq!(
-                coven_storage::RestoreStorage::decode(code.storage.as_bytes()).unwrap().location,
-                crate::tests::as_coded(setup.connection.storage.clone())
-            );
-            connector.stop(&handle).await;
-            handle
-                .write(|sql| {
-                    sql.execute("INSERT INTO notes VALUES('saved','from storage')", [])?;
-                    Ok::<_, CovenError>(())
-                })
-                .await
-                .unwrap();
-            // The clock moves, so the end of the pass that sends the write
-            // moves the last synced time.
-            clock.set(clock.now() + std::time::Duration::from_secs(1));
-            handle.start_sync().await.unwrap();
-            let mut status = handle.test_sync_status();
-            status.wait_for(|s| s.last_synced >= Some(clock.now())).await;
-            connector.stop(&handle).await;
-            handle
-                .write(|sql| {
-                    sql.execute("INSERT INTO notes VALUES('unsent','local only')", [])?;
-                    Ok::<_, CovenError>(())
-                })
-                .await
-                .unwrap();
-            handle.close().await.unwrap();
-            let damaged = b"damaged SQLite";
-            std::fs::write(directory.database_path(), damaged).unwrap();
-            // The provider now rejects the saved token; recovery refreshes it
-            // once and publishes the replacement with the new device.
-            storage.reject_access_token("access-0").await;
-            let scoped = coven_crypto::custody::StoreKeychain::new(
-                builder().keychain().unwrap(),
-                directory.id(),
-            );
-            let credentials = scoped.storage_credentials().unwrap().unwrap();
-            scoped
-                .set_storage_credentials(&SecretBytes::new(b"malformed credentials".to_vec()))
-                .unwrap();
-            assert!(matches!(
-                builder().open(directory.id(), |_| ()).await,
-                Err(CovenError::Database(DbError::DamagedDatabase))
-            ));
-            assert!(matches!(
-                builder()
-                    .reset_device(directory.id(), "Ana’s recovered laptop", |_| ())
-                    .await,
-                Err(BootstrapError::Sync(SyncError::Storage(error)))
-                    if error.failure() == StorageFailure::Encoding
-            ));
-            assert_eq!(std::fs::read(directory.database_path()).unwrap(), damaged);
-            scoped.set_storage_credentials(&credentials).unwrap();
-            storage.set_online(false);
-            let error = builder()
-                .reset_device(directory.id(), "Ana’s recovered laptop", |_| ())
-                .await
-                .unwrap_err();
-            assert!(
-                matches!(
-                    &error,
-                    BootstrapError::Sync(SyncError::Storage(error)) if error.failure() == StorageFailure::Network
-                ),
-                "{error:?}"
-            );
-            // Failed checks move nothing and decide no reset.
-            assert_eq!(std::fs::read(directory.database_path()).unwrap(), damaged);
-            assert_eq!(directory.unfinished_replacement().unwrap(), None);
-            let old_device = directory.settings().unwrap().device_id;
-            storage.set_online(true);
-            let recovered = builder()
-                .reset_device(directory.id(), "Ana’s recovered laptop", |_| ())
-                .await
-                .unwrap();
-            let reset = recovered.device_reset().await.unwrap().unwrap();
-            assert_eq!(reset.old_device, old_device);
-            assert_ne!(reset.new_device, old_device);
-            // The damaged files stay aside for inspection, never as live state.
-            let archive = directory
-                .database_path()
-                .parent()
-                .unwrap()
-                .join(format!("discarded-device-{}", old_device.0));
-            assert_eq!(std::fs::read(archive.join("store.db")).unwrap(), damaged);
-            let title: String = recovered
-                .read(|sql| {
-                    Ok::<_, CovenError>(sql.query_row(
-                        "SELECT title FROM notes WHERE id='saved'",
-                        [],
-                        |row| row.get(0),
-                    )?)
-                })
-                .await
-                .unwrap();
-            assert_eq!(title, "from storage");
-            // Nothing unsent is salvaged from the damaged copy.
-            let unsent: i64 = recovered
-                .read(|sql| {
-                    Ok::<_, CovenError>(sql.query_row(
-                        "SELECT count(*) FROM notes WHERE id='unsent'",
-                        [],
-                        |row| row.get(0),
-                    )?)
-                })
-                .await
-                .unwrap();
-            assert_eq!(unsent, 0);
-            if config.provider() == CloudProvider::Dropbox {
-                assert_eq!(sign_in.presentation_count(), 1, "recovery never opens sign-in UI");
-                assert_eq!(
-                    sign_in.request_count(),
-                    2,
-                    "recovery refreshes the rejected token once"
-                );
-                let coven_storage::StorageCredentials::OAuth(tokens) =
-                    coven_storage::StorageCredentials::decode(
-                        scoped.storage_credentials().unwrap().unwrap().as_bytes(),
-                    )
-                    .unwrap()
-                else {
-                    panic!("OAuth credentials")
-                };
-                assert_eq!(tokens.access_token.as_str(), "access-1");
-            }
-            // Storage is set up and sync isn't running.
-            assert_eq!(recovered.test_sync_status().latest().await.state, SyncState::Synced);
-            assert_eq!(recovered.test_retry_effect().latest().await, RetryEffect::NotSyncing);
-            recovered.close().await.unwrap();
-            let database =
-                DatabaseBuilder::new(directory.clone(), coven_sync::this_build().unwrap())
+    async fn a_damaged_database_resets_from_setup_credentials(config: StorageConfig) {
+        let root = tempfile::tempdir().unwrap();
+        let app = Coven::in_memory(root.path().into());
+        let directory = crate::tests::closed_store(&app).await;
+        let clock = Arc::new(FixedClock::new(UNIX_EPOCH));
+        let sign_in = crate::tests::SignIn::new().await;
+        let storage = Arc::new(
+            MemoryStorage::builder()
+                .location(config.clone())
+                .clock(clock.clone())
+                .transfer_limits(65536, 65536)
+                .build()
+                .unwrap(),
+        );
+        let connector = crate::tests::Connector::new(storage.clone());
+        let builder = || {
+            sign_in.configure(
+                app.builder()
                     .synced_tables(recovery_tables())
                     .migrations(recovery_migrations())
-                    .open()
-                    .await
-                    .unwrap();
-            let device = directory.settings().unwrap().device_id;
-            assert_eq!(
-                database.store_state().await.unwrap().devices[&device].name,
-                "Ana’s recovered laptop"
-            );
-            database.close().await.unwrap();
+                    .clock(clock.clone())
+                    .storage_connector(connector.clone()),
+            )
+        };
+        let handle = builder().open(directory.id(), |_| ()).await.unwrap();
+
+        let setup = match config.provider() {
+            CloudProvider::S3 => handle
+                .setup_s3_storage(
+                    config.clone(),
+                    "owner".into(),
+                    SecretText::new("secret".into()),
+                    |_| {},
+                )
+                .await
+                .unwrap(),
+            CloudProvider::CloudKit => handle.setup_cloudkit_storage("test", |_| {}).await.unwrap(),
+            _ => {
+                handle.authenticate(config.oauth_access().unwrap()).await.unwrap();
+                handle.setup_oauth_storage(config.clone(), |_| {}).await.unwrap()
+            }
+        };
+        assert_eq!(setup.restore_code.as_str(), handle.restore_code().await.unwrap());
+        let code = coven_sync::read_restore_code(setup.restore_code.as_str()).unwrap();
+        assert_eq!(code.store, directory.id());
+        assert_eq!(
+            coven_storage::RestoreStorage::decode(code.storage.as_bytes()).unwrap().location,
+            crate::tests::as_coded(setup.connection.storage.clone())
+        );
+        connector.stop(&handle).await;
+        handle
+            .write(|sql| {
+                sql.execute("INSERT INTO notes VALUES('saved','from storage')", [])?;
+                Ok::<_, CovenError>(())
+            })
+            .await
+            .unwrap();
+        // The clock moves, so the end of the pass that sends the write
+        // moves the last synced time.
+        clock.set(clock.now() + std::time::Duration::from_secs(1));
+        handle.start_sync().await.unwrap();
+        let mut status = handle.test_sync_status();
+        status.wait_for(|s| s.last_synced >= Some(clock.now())).await;
+        connector.stop(&handle).await;
+        handle
+            .write(|sql| {
+                sql.execute("INSERT INTO notes VALUES('unsent','local only')", [])?;
+                Ok::<_, CovenError>(())
+            })
+            .await
+            .unwrap();
+        handle.close().await.unwrap();
+        let damaged = b"damaged SQLite";
+        std::fs::write(directory.database_path(), damaged).unwrap();
+        // The provider now rejects the saved token; recovery refreshes it
+        // once and publishes the replacement with the new device.
+        storage.reject_access_token("access-0").await;
+        let scoped = coven_crypto::custody::StoreKeychain::new(
+            builder().keychain().unwrap(),
+            directory.id(),
+        );
+        let credentials = scoped.storage_credentials().unwrap().unwrap();
+        scoped
+            .set_storage_credentials(&SecretBytes::new(b"malformed credentials".to_vec()))
+            .unwrap();
+        assert!(matches!(
+            builder().open(directory.id(), |_| ()).await,
+            Err(CovenError::Database(DbError::DamagedDatabase))
+        ));
+        assert!(matches!(
+            builder()
+                .reset_device(directory.id(), "Ana’s recovered laptop", |_| ())
+                .await,
+            Err(BootstrapError::Sync(SyncError::Storage(error)))
+                if error.failure() == StorageFailure::Encoding
+        ));
+        assert_eq!(std::fs::read(directory.database_path()).unwrap(), damaged);
+        scoped.set_storage_credentials(&credentials).unwrap();
+        storage.set_online(false);
+        let error = builder()
+            .reset_device(directory.id(), "Ana’s recovered laptop", |_| ())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                BootstrapError::Sync(SyncError::Storage(error)) if error.failure() == StorageFailure::Network
+            ),
+            "{error:?}"
+        );
+        // Failed checks move nothing and decide no reset.
+        assert_eq!(std::fs::read(directory.database_path()).unwrap(), damaged);
+        assert_eq!(directory.unfinished_replacement().unwrap(), None);
+        let old_device = directory.settings().unwrap().device_id;
+        storage.set_online(true);
+        let recovered =
+            builder().reset_device(directory.id(), "Ana’s recovered laptop", |_| ()).await.unwrap();
+        let reset = recovered.device_reset().await.unwrap().unwrap();
+        assert_eq!(reset.old_device, old_device);
+        assert_ne!(reset.new_device, old_device);
+        // The damaged files stay aside for inspection, never as live state.
+        let archive = directory
+            .database_path()
+            .parent()
+            .unwrap()
+            .join(format!("discarded-device-{}", old_device.0));
+        assert_eq!(std::fs::read(archive.join("store.db")).unwrap(), damaged);
+        let title: String = recovered
+            .read(|sql| {
+                Ok::<_, CovenError>(sql.query_row(
+                    "SELECT title FROM notes WHERE id='saved'",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(title, "from storage");
+        // Nothing unsent is salvaged from the damaged copy.
+        let unsent: i64 = recovered
+            .read(|sql| {
+                Ok::<_, CovenError>(sql.query_row(
+                    "SELECT count(*) FROM notes WHERE id='unsent'",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(unsent, 0);
+        if config.provider() == CloudProvider::Dropbox {
+            assert_eq!(sign_in.presentation_count(), 1, "recovery never opens sign-in UI");
+            assert_eq!(sign_in.request_count(), 2, "recovery refreshes the rejected token once");
+            let coven_storage::StorageCredentials::OAuth(tokens) =
+                coven_storage::StorageCredentials::decode(
+                    scoped.storage_credentials().unwrap().unwrap().as_bytes(),
+                )
+                .unwrap()
+            else {
+                panic!("OAuth credentials")
+            };
+            assert_eq!(tokens.access_token.as_str(), "access-1");
         }
+        // Storage is set up and sync isn't running.
+        assert_eq!(recovered.test_sync_status().latest().await.state, SyncState::Synced);
+        assert_eq!(recovered.test_retry_effect().latest().await, RetryEffect::NotSyncing);
+        recovered.close().await.unwrap();
+        let database = DatabaseBuilder::new(directory.clone(), coven_sync::this_build().unwrap())
+            .synced_tables(recovery_tables())
+            .migrations(recovery_migrations())
+            .open()
+            .await
+            .unwrap();
+        let device = directory.settings().unwrap().device_id;
+        assert_eq!(
+            database.store_state().await.unwrap().devices[&device].name,
+            "Ana’s recovered laptop"
+        );
+        database.close().await.unwrap();
+    }
+
+    coven_foundation::test_cases! {
+        tokio::test;
+        a_damaged_database_resets_from_setup_credentials;
+        a_damaged_s3_database_resets_from_setup_credentials_after_checking_them(
+            StorageConfig::S3 {
+            bucket: "recovery".into(),
+            region: "us-east-1".into(),
+            endpoint: None,
+            profile: None,
+        }
+        );
+        a_damaged_dropbox_database_resets_from_setup_credentials_after_checking_them(
+            StorageConfig::Dropbox {
+            account_label: None,
+            location: coven_storage::DropboxLocation::SharedFolder {
+                namespace_id: "recovery".into(),
+            },
+            folder_label: None,
+        }
+        );
+        a_damaged_icloud_database_resets_from_setup_credentials_after_checking_them(
+            StorageConfig::CloudKit {
+            container: "test".into(),
+            owner: "owner".into(),
+            zone: "recovery".into(),
+        }
+        );
     }
 }
 

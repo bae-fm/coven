@@ -367,128 +367,135 @@ fn person_entries(app: &Coven, store: StoreId) -> (Option<Vec<u8>>, Option<Vec<u
 /// directory and every device-only entry, which may already name the new
 /// device. It never touches the person's saved restore code and S3 key
 /// (§13.1, §19.3).
-#[tokio::test]
-async fn discarding_a_store_whose_replacement_stopped_after_its_swap_removes_both_copies() {
-    for by in [ReplacedBy::Reset, ReplacedBy::Restore] {
-        let (network, carol, interrupted) = match by {
-            ReplacedBy::Reset => {
-                let mut network = crate::tests::Network::new(2).await;
-                let carol = network.devices.remove(1).close().await;
-                let interrupted = network
-                    .reopen(&carol)
-                    .interrupt_after_swap()
-                    .reset_device(carol.store, "Carol's laptop", |_| ())
-                    .await;
-                (network, carol, interrupted)
-            }
-            ReplacedBy::Restore => {
-                let (network, replaced) = crate::tests::Network::with_keys_replaced().await;
-                let (_, cancel) = tokio::sync::watch::channel(false);
-                let interrupted = network
-                    .reopen(&replaced.carol)
-                    .interrupt_after_swap()
-                    .restore_device(
-                        replaced.carol.store,
-                        &replaced.keys.code,
-                        Some(S3Credentials {
-                            access_key_id: "member-1".into(),
-                            secret_access_key: SecretText::new("secret".into()),
-                        }),
-                        "Carol's laptop",
-                        |_| Ok(()),
-                        |_| {},
-                        &cancel,
-                    )
-                    .await;
-                (network, replaced.carol, interrupted)
-            }
-        };
-        assert!(matches!(interrupted, Err(BootstrapError::Cancelled)));
-        let store = carol.store;
-        let directory = carol.app.store_dir(&store);
-        let record = directory.unfinished_replacement().unwrap().unwrap();
-        assert_eq!(record.by, by);
-        // As if the keychain already named the new device when it stopped.
-        carol.app.store_keychain(store).set_device_id(record.reset.new_device).unwrap();
-        carol
-            .app
-            .person_entries(store)
-            .set_s3_credentials(&SecretBytes::new(b"Carol's S3 key".to_vec()))
-            .unwrap();
-        let person = person_entries(&carol.app, store);
-        assert!(person.0.is_some());
-        let path = directory.database_path().parent().unwrap().to_owned();
-        // The old installation waits in its archive beside the new one.
-        assert!(path.join(".coven-replacement").exists());
-        assert!(path.join(format!("discarded-device-{}", record.reset.old_device.0)).exists());
-        // Stopped after removing the store keys, before the member keys:
-        // the store is hidden already, and the next listing finishes it.
-        carol.app.fail_keychain_operations_after(&[3]);
-        assert!(matches!(
-            carol.app.discard_store(&directory).await,
-            Err(StoreDeletionError::Key(_))
-        ));
-        assert!(!path.exists());
-        assert!(device_entries_remain(&carol.app, store));
-        // Discarding reaches no person entry: refusing them changes nothing.
-        carol.app.refuse_person_entry_operations(true);
-        assert!(carol.app.stores().await.unwrap().is_empty());
-        carol.app.refuse_person_entry_operations(false);
-        assert!(!path.exists());
-        assert!(carol.app.stores().await.unwrap().is_empty());
-        assert!(!device_entries_remain(&carol.app, store));
-        assert_eq!(person_entries(&carol.app, store), person);
-        carol.app.discard_store(&directory).await.unwrap();
-        network.close().await;
-    }
+async fn discarding_a_replacement_stopped_after_its_swap(by: ReplacedBy) {
+    let (network, carol, interrupted) = match by {
+        ReplacedBy::Reset => {
+            let mut network = crate::tests::Network::new(2).await;
+            let carol = network.devices.remove(1).close().await;
+            let interrupted = network
+                .reopen(&carol)
+                .interrupt_after_swap()
+                .reset_device(carol.store, "Carol's laptop", |_| ())
+                .await;
+            (network, carol, interrupted)
+        }
+        ReplacedBy::Restore => {
+            let (network, replaced) = crate::tests::Network::with_keys_replaced().await;
+            let (_, cancel) = tokio::sync::watch::channel(false);
+            let interrupted = network
+                .reopen(&replaced.carol)
+                .interrupt_after_swap()
+                .restore_device(
+                    replaced.carol.store,
+                    &replaced.keys.code,
+                    Some(S3Credentials {
+                        access_key_id: "member-1".into(),
+                        secret_access_key: SecretText::new("secret".into()),
+                    }),
+                    "Carol's laptop",
+                    |_| Ok(()),
+                    |_| {},
+                    &cancel,
+                )
+                .await;
+            (network, replaced.carol, interrupted)
+        }
+    };
+    assert!(matches!(interrupted, Err(BootstrapError::Cancelled)));
+    let store = carol.store;
+    let directory = carol.app.store_dir(&store);
+    let record = directory.unfinished_replacement().unwrap().unwrap();
+    assert_eq!(record.by, by);
+    // As if the keychain already named the new device when it stopped.
+    carol.app.store_keychain(store).set_device_id(record.reset.new_device).unwrap();
+    carol
+        .app
+        .person_entries(store)
+        .set_s3_credentials(&SecretBytes::new(b"Carol's S3 key".to_vec()))
+        .unwrap();
+    let person = person_entries(&carol.app, store);
+    assert!(person.0.is_some());
+    let path = directory.database_path().parent().unwrap().to_owned();
+    // The old installation waits in its archive beside the new one.
+    assert!(path.join(".coven-replacement").exists());
+    assert!(path.join(format!("discarded-device-{}", record.reset.old_device.0)).exists());
+    // Stopped after removing the store keys, before the member keys:
+    // the store is hidden already, and the next listing finishes it.
+    carol.app.fail_keychain_operations_after(&[3]);
+    assert!(matches!(carol.app.discard_store(&directory).await, Err(StoreDeletionError::Key(_))));
+    assert!(!path.exists());
+    assert!(device_entries_remain(&carol.app, store));
+    // Discarding reaches no person entry: refusing them changes nothing.
+    carol.app.refuse_person_entry_operations(true);
+    assert!(carol.app.stores().await.unwrap().is_empty());
+    carol.app.refuse_person_entry_operations(false);
+    assert!(!path.exists());
+    assert!(carol.app.stores().await.unwrap().is_empty());
+    assert!(!device_entries_remain(&carol.app, store));
+    assert_eq!(person_entries(&carol.app, store), person);
+    carol.app.discard_store(&directory).await.unwrap();
+    network.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    discarding_a_replacement_stopped_after_its_swap;
+    discarding_a_store_whose_reset_stopped_after_its_swap_removes_both_copies(ReplacedBy::Reset);
+    discarding_a_store_whose_restore_stopped_after_its_swap_removes_both_copies(
+        ReplacedBy::Restore
+    );
 }
 
 /// Discarding a store whose last handle was dropped, or whose close has
 /// begun, while blocking work still holds its lock waits for that close to
 /// finish instead of refusing the store as open, as reopening does.
-#[tokio::test]
-async fn discarding_waits_after_the_last_handle_drops_or_close_starts() {
+async fn discarding_waits_for_the_store_to_close(close: bool) {
     use std::{
         future::{poll_fn, Future},
         task::Poll,
     };
-    for close in [false, true] {
-        let root = tempfile::tempdir().unwrap();
-        let app = Coven::in_memory(root.path().into());
-        let directory = app.create_closed_store("Discard", Arc::new(UuidIds)).await.unwrap();
-        let handle = builder(&app).open(directory.id(), |_| ()).await.unwrap();
-        let (entered, entry) = tokio::sync::oneshot::channel();
-        let (release, released) = std::sync::mpsc::channel();
-        let mut read = Box::pin(handle.read(move |_| {
-            entered.send(()).unwrap();
-            released.recv_timeout(HANG_GUARD).unwrap();
-            Ok::<_, CovenError>(())
-        }));
-        tokio::select! {
-            result = &mut read => panic!("held read returned: {result:?}"),
-            result = entry => result.unwrap(),
-        }
-        drop(read);
-        if close {
-            let mut closing = Box::pin(handle.close());
-            poll_fn(|cx| {
-                assert!(closing.as_mut().poll(cx).is_pending());
-                Poll::Ready(())
-            })
-            .await;
-            drop(closing);
-        }
-        drop(handle);
-        let mut discard = Box::pin(app.discard_store(&directory));
+    let root = tempfile::tempdir().unwrap();
+    let app = Coven::in_memory(root.path().into());
+    let directory = app.create_closed_store("Discard", Arc::new(UuidIds)).await.unwrap();
+    let handle = builder(&app).open(directory.id(), |_| ()).await.unwrap();
+    let (entered, entry) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let mut read = Box::pin(handle.read(move |_| {
+        entered.send(()).unwrap();
+        released.recv_timeout(HANG_GUARD).unwrap();
+        Ok::<_, CovenError>(())
+    }));
+    tokio::select! {
+        result = &mut read => panic!("held read returned: {result:?}"),
+        result = entry => result.unwrap(),
+    }
+    drop(read);
+    if close {
+        let mut closing = Box::pin(handle.close());
         poll_fn(|cx| {
-            assert!(discard.as_mut().poll(cx).is_pending(), "discarding refused a closing store");
+            assert!(closing.as_mut().poll(cx).is_pending());
             Poll::Ready(())
         })
         .await;
-        release.send(()).unwrap();
-        discard.await.unwrap();
-        assert!(app.stores().await.unwrap().is_empty());
+        drop(closing);
     }
+    drop(handle);
+    let mut discard = Box::pin(app.discard_store(&directory));
+    poll_fn(|cx| {
+        assert!(discard.as_mut().poll(cx).is_pending(), "discarding refused a closing store");
+        Poll::Ready(())
+    })
+    .await;
+    release.send(()).unwrap();
+    discard.await.unwrap();
+    assert!(app.stores().await.unwrap().is_empty());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    discarding_waits_for_the_store_to_close;
+    discarding_waits_after_the_last_handle_drops(false);
+    discarding_waits_after_close_starts(true);
 }
 
 /// A location read whose runtime shut down is a shutdown, not a file failure (E15).

@@ -270,55 +270,62 @@ async fn a_failed_publication_keeps_the_committed_custody() {
 /// The keychain refuses one of the commit's operations, whichever it is.
 /// The commit keeps what it wrote, and run again it finishes, leaving the
 /// same custody as a commit nothing interrupted (§13.4).
-#[tokio::test]
-async fn a_commit_refused_at_any_keychain_operation_finishes_when_run_again() {
-    for after in 0..9 {
-        let root = tempfile::tempdir().unwrap();
-        let id = StoreId(UuidIds.new_id());
-        let keychain = Keychain::in_memory("commit-test").unwrap();
-        let app = Coven::with_keychain(root.path().into(), keychain.clone());
-        let scoped = StoreKeychain::new(keychain.clone(), id);
-        let person = PersonEntries::new(keychain.clone(), id);
-        scoped
-            .set_storage_credentials(&SecretBytes::new(b"old device credentials".to_vec()))
-            .unwrap();
-        person.set_s3_credentials(&SecretBytes::new(b"old saved S3 key".to_vec())).unwrap();
-        person.set_restore_code(&SecretBytes::new(b"old saved code".to_vec())).unwrap();
-        let (pending, owners, database) =
-            prepared(&app, id, keychain.clone(), CustodyChoice::Keyring, CustodyChoice::Keyring)
-                .await;
-        let code = code(id);
-        let ring = StoreKeyring::new(StoreKey::generate(KeyId(UuidIds.new_id())).unwrap());
-        let run = || {
-            commit(
-                &pending.directory(),
-                &code,
-                &location(),
-                &household(),
-                &credentials(),
-                &SignInCustody::None,
-                &ring,
-                &owners,
-                &pending,
-            )
-        };
-        keychain.fail_operations_after(&[after]);
-        let error = run().unwrap_err();
-        assert!(
-            matches!(
-                error,
-                BootstrapError::SecureStorage(_)
-                    | BootstrapError::Sync(SyncError::SecureStorage(_))
-            ),
-            "operation {after}: {error}"
-        );
-        assert!(app.stores().await.unwrap().is_empty());
-        keychain.fail_operations_after(&[]);
-        assert!(matches!(run(), Ok(None)), "operation {after}");
-        committed(&keychain, &pending, &code, &ring, owners.device);
-        assert_eq!(app.stores().await.unwrap().len(), 1);
-        database.close().await.unwrap();
-    }
+async fn a_commit_refused_at_a_keychain_operation_finishes(after: usize) {
+    let root = tempfile::tempdir().unwrap();
+    let id = StoreId(UuidIds.new_id());
+    let keychain = Keychain::in_memory("commit-test").unwrap();
+    let app = Coven::with_keychain(root.path().into(), keychain.clone());
+    let scoped = StoreKeychain::new(keychain.clone(), id);
+    let person = PersonEntries::new(keychain.clone(), id);
+    scoped.set_storage_credentials(&SecretBytes::new(b"old device credentials".to_vec())).unwrap();
+    person.set_s3_credentials(&SecretBytes::new(b"old saved S3 key".to_vec())).unwrap();
+    person.set_restore_code(&SecretBytes::new(b"old saved code".to_vec())).unwrap();
+    let (pending, owners, database) =
+        prepared(&app, id, keychain.clone(), CustodyChoice::Keyring, CustodyChoice::Keyring).await;
+    let code = code(id);
+    let ring = StoreKeyring::new(StoreKey::generate(KeyId(UuidIds.new_id())).unwrap());
+    let run = || {
+        commit(
+            &pending.directory(),
+            &code,
+            &location(),
+            &household(),
+            &credentials(),
+            &SignInCustody::None,
+            &ring,
+            &owners,
+            &pending,
+        )
+    };
+    keychain.fail_operations_after(&[after]);
+    let error = run().unwrap_err();
+    assert!(
+        matches!(
+            error,
+            BootstrapError::SecureStorage(_) | BootstrapError::Sync(SyncError::SecureStorage(_))
+        ),
+        "operation {after}: {error}"
+    );
+    assert!(app.stores().await.unwrap().is_empty());
+    keychain.fail_operations_after(&[]);
+    assert!(matches!(run(), Ok(None)), "operation {after}");
+    committed(&keychain, &pending, &code, &ring, owners.device);
+    assert_eq!(app.stores().await.unwrap().len(), 1);
+    database.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_commit_refused_at_a_keychain_operation_finishes;
+    a_commit_refused_at_its_first_keychain_operation_finishes_when_run_again(0);
+    a_commit_refused_at_its_second_keychain_operation_finishes_when_run_again(1);
+    a_commit_refused_at_its_third_keychain_operation_finishes_when_run_again(2);
+    a_commit_refused_at_its_fourth_keychain_operation_finishes_when_run_again(3);
+    a_commit_refused_at_its_fifth_keychain_operation_finishes_when_run_again(4);
+    a_commit_refused_at_its_sixth_keychain_operation_finishes_when_run_again(5);
+    a_commit_refused_at_its_seventh_keychain_operation_finishes_when_run_again(6);
+    a_commit_refused_at_its_eighth_keychain_operation_finishes_when_run_again(7);
+    a_commit_refused_at_its_ninth_keychain_operation_finishes_when_run_again(8);
 }
 
 #[tokio::test]
@@ -529,40 +536,43 @@ impl Publish for PanickingPublication<'_> {
 /// Publication panics. Whether the marker went says how far it got: a
 /// published store reports the bug as the failure after publication, and an
 /// unpublished one fails with it. Either keeps its custody (E15, §13.4).
-#[tokio::test]
-async fn a_panicking_publication_settles_by_the_marker() {
-    for after in [false, true] {
-        let root = tempfile::tempdir().unwrap();
-        let id = StoreId(UuidIds.new_id());
-        let keychain = Keychain::in_memory("commit-test").unwrap();
-        let app = Coven::with_keychain(root.path().into(), keychain.clone());
-        let (pending, owners, database) =
-            prepared(&app, id, keychain.clone(), CustodyChoice::Keyring, CustodyChoice::Keyring)
-                .await;
-        let ring = StoreKeyring::new(StoreKey::generate(KeyId(UuidIds.new_id())).unwrap());
-        let code = code(id);
-        let committing = commit(
-            &pending.directory(),
-            &code,
-            &location(),
-            &household(),
-            &credentials(),
-            &SignInCustody::None,
-            &ring,
-            &owners,
-            &PanickingPublication { pending: &pending, after },
-        );
-        match committing {
-            Ok(Some(BootstrapError::Bug(bug))) if after => {
-                assert_eq!(bug.message, "the marker's removal is lost");
-            }
-            Err(BootstrapError::Bug(bug)) if !after => {
-                assert_eq!(bug.message, "the marker's removal is lost");
-            }
-            other => panic!("after {after}: {other:?}"),
+async fn a_panicking_publication_settles(after: bool) {
+    let root = tempfile::tempdir().unwrap();
+    let id = StoreId(UuidIds.new_id());
+    let keychain = Keychain::in_memory("commit-test").unwrap();
+    let app = Coven::with_keychain(root.path().into(), keychain.clone());
+    let (pending, owners, database) =
+        prepared(&app, id, keychain.clone(), CustodyChoice::Keyring, CustodyChoice::Keyring).await;
+    let ring = StoreKeyring::new(StoreKey::generate(KeyId(UuidIds.new_id())).unwrap());
+    let code = code(id);
+    let committing = commit(
+        &pending.directory(),
+        &code,
+        &location(),
+        &household(),
+        &credentials(),
+        &SignInCustody::None,
+        &ring,
+        &owners,
+        &PanickingPublication { pending: &pending, after },
+    );
+    match committing {
+        Ok(Some(BootstrapError::Bug(bug))) if after => {
+            assert_eq!(bug.message, "the marker's removal is lost");
         }
-        committed(&keychain, &pending, &code, &ring, owners.device);
-        assert_eq!(app.stores().await.unwrap().len(), usize::from(after));
-        database.close().await.unwrap();
+        Err(BootstrapError::Bug(bug)) if !after => {
+            assert_eq!(bug.message, "the marker's removal is lost");
+        }
+        other => panic!("after {after}: {other:?}"),
     }
+    committed(&keychain, &pending, &code, &ring, owners.device);
+    assert_eq!(app.stores().await.unwrap().len(), usize::from(after));
+    database.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_panicking_publication_settles;
+    a_publication_that_panics_before_the_marker_goes_fails_the_commit(false);
+    a_publication_that_panics_after_the_marker_went_reports_the_bug(true);
 }

@@ -101,43 +101,44 @@ async fn a_failed_write_of_the_stop_fails_the_pass_and_the_next_pass_records_it(
 /// registers the same entry when finished: the fresh id joins as a new device
 /// and the old id stays active, whether the old installation is still in place
 /// or already moved aside.
-#[tokio::test]
-async fn an_interrupted_reset_of_a_copy_registers_a_new_device_when_it_finishes() {
-    for after_swap in [false, true] {
-        let f = Fixture::with_kept_note().await;
-        let old = restored_behind(&f).await;
-        let handle = reopen(&f).open(f.directory.id(), |_| ()).await.unwrap();
-        handle.start_sync().await.unwrap();
-        last_pass(&handle, in_use).await;
-        handle.close().await.unwrap();
-        let store = f.directory.id();
-        let interrupted = if after_swap {
-            reopen(&f).interrupt_after_swap().reset_device(store, "Restored phone", |_| ()).await
-        } else {
-            reopen(&f)
-                .interrupt_after_registering()
-                .reset_device(store, "Restored phone", |_| ())
-                .await
-        };
-        assert!(matches!(interrupted, Err(BootstrapError::Cancelled)));
-        let decided = f.directory.unfinished_replacement().unwrap().unwrap();
-        let handle = if after_swap {
-            reopen(&f).reset_device(store, "Restored phone", |_| ()).await.unwrap()
-        } else {
-            let (_, cancel) = watch::channel(false);
-            reopen(&f).resume_replacement(store, |_| (), &cancel).await.unwrap()
-        };
-        let reset = handle.device_reset().await.unwrap().unwrap();
-        assert_eq!(reset, decided.reset);
-        assert_eq!(reset.old_device, old);
-        let states = device_states(&handle).await;
-        assert!(states.contains(&(old, coven_database::DeviceState::Active)), "{states:?}");
-        assert!(
-            states.contains(&(reset.new_device, coven_database::DeviceState::Active)),
-            "{states:?}"
-        );
-        handle.close().await.unwrap();
-    }
+async fn an_interrupted_reset_of_a_copy_registers_a_new_device(after_swap: bool) {
+    let f = Fixture::with_kept_note().await;
+    let old = restored_behind(&f).await;
+    let handle = reopen(&f).open(f.directory.id(), |_| ()).await.unwrap();
+    handle.start_sync().await.unwrap();
+    last_pass(&handle, in_use).await;
+    handle.close().await.unwrap();
+    let store = f.directory.id();
+    let interrupted = if after_swap {
+        reopen(&f).interrupt_after_swap().reset_device(store, "Restored phone", |_| ()).await
+    } else {
+        reopen(&f).interrupt_after_registering().reset_device(store, "Restored phone", |_| ()).await
+    };
+    assert!(matches!(interrupted, Err(BootstrapError::Cancelled)));
+    let decided = f.directory.unfinished_replacement().unwrap().unwrap();
+    let handle = if after_swap {
+        reopen(&f).reset_device(store, "Restored phone", |_| ()).await.unwrap()
+    } else {
+        let (_, cancel) = watch::channel(false);
+        reopen(&f).resume_replacement(store, |_| (), &cancel).await.unwrap()
+    };
+    let reset = handle.device_reset().await.unwrap().unwrap();
+    assert_eq!(reset, decided.reset);
+    assert_eq!(reset.old_device, old);
+    let states = device_states(&handle).await;
+    assert!(states.contains(&(old, coven_database::DeviceState::Active)), "{states:?}");
+    assert!(
+        states.contains(&(reset.new_device, coven_database::DeviceState::Active)),
+        "{states:?}"
+    );
+    handle.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_interrupted_reset_of_a_copy_registers_a_new_device;
+    a_reset_of_a_copy_interrupted_before_its_swap_registers_a_new_device_when_it_finishes(false);
+    a_reset_of_a_copy_interrupted_after_its_swap_registers_a_new_device_when_it_finishes(true);
 }
 
 /// Two installations of one device on one store, as a disk clone makes: the

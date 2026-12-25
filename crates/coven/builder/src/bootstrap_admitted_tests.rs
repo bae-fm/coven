@@ -665,41 +665,57 @@ async fn join_losing_access(
 /// of the slots. The join ends as an ended invite, `None`, with its code,
 /// sign-in and installation gone; on S3 the invite's key refused is that
 /// key's access lost (§13.2).
-#[tokio::test]
-async fn a_waiting_join_that_loses_its_access_ends_as_an_ended_invite() {
+async fn a_waiting_join_that_loses_its_access_ends(provider: CloudProvider, point: &str) {
+    let refused = if provider == CloudProvider::S3 {
+        StorageFailure::Authentication
+    } else {
+        StorageFailure::PermissionDenied
+    };
+
     use coven_storage::test_utils::Faults;
-    for provider in [CloudProvider::Dropbox, CloudProvider::S3] {
-        let refused = if provider == CloudProvider::S3 {
-            StorageFailure::Authentication
-        } else {
-            StorageFailure::PermissionDenied
-        };
-        for point in ["request", "marker", "scan"] {
-            let (owner, invite) = Owner::inviting(provider).await;
-            let install = Installation::new();
-            let code = coven_sync::read_invite_code(invite.shown_code()).unwrap();
-            let faults = match point {
-                "request" => Faults {
-                    read_failures: [(crate::tests::request_path(&invite), refused)].into(),
-                    ..Faults::none()
-                },
-                "marker" => Faults {
-                    read_failures: [(
-                        ObjectPath::device_gone(code.store, code.inviting_writer),
-                        refused,
-                    )]
-                    .into(),
-                    ..Faults::none()
-                },
-                _ => Faults { fail_next: 1_000, failure: refused, ..Faults::none() },
-            };
-            let (result, _) = join_losing_access(&owner, &install, &invite, faults).await;
-            assert!(matches!(result, Ok(None)), "{provider:?} {point}: {:?}", result.err());
-            assert!(saved_code(&install, code.store).is_none());
-            install.absent(code.store).await;
-            owner.close().await;
-        }
-    }
+    let (owner, invite) = Owner::inviting(provider).await;
+    let install = Installation::new();
+    let code = coven_sync::read_invite_code(invite.shown_code()).unwrap();
+    let faults = match point {
+        "request" => Faults {
+            read_failures: [(crate::tests::request_path(&invite), refused)].into(),
+            ..Faults::none()
+        },
+        "marker" => Faults {
+            read_failures: [(ObjectPath::device_gone(code.store, code.inviting_writer), refused)]
+                .into(),
+            ..Faults::none()
+        },
+        _ => Faults { fail_next: 1_000, failure: refused, ..Faults::none() },
+    };
+    let (result, _) = join_losing_access(&owner, &install, &invite, faults).await;
+    assert!(matches!(result, Ok(None)), "{provider:?} {point}: {:?}", result.err());
+    assert!(saved_code(&install, code.store).is_none());
+    install.absent(code.store).await;
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_waiting_join_that_loses_its_access_ends;
+    a_waiting_dropbox_join_refused_at_its_request_ends_as_an_ended_invite(
+        CloudProvider::Dropbox,
+        "request"
+    );
+    a_waiting_dropbox_join_refused_at_the_departure_marker_ends_as_an_ended_invite(
+        CloudProvider::Dropbox,
+        "marker"
+    );
+    a_waiting_dropbox_join_refused_at_the_scan_ends_as_an_ended_invite(
+        CloudProvider::Dropbox,
+        "scan"
+    );
+    a_waiting_s3_join_refused_at_its_request_ends_as_an_ended_invite(CloudProvider::S3, "request");
+    a_waiting_s3_join_refused_at_the_departure_marker_ends_as_an_ended_invite(
+        CloudProvider::S3,
+        "marker"
+    );
+    a_waiting_s3_join_refused_at_the_scan_ends_as_an_ended_invite(CloudProvider::S3, "scan");
 }
 
 /// Carol's join sent its request and the app closed. While it was closed her

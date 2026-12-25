@@ -154,78 +154,102 @@ async fn keychain_restore_uses_the_separate_key_or_the_explicit_replacement() {
     owner.close().await;
 }
 
-#[tokio::test]
-async fn missing_invalid_and_wrong_provider_keys_fail_before_bootstrap() {
-    for provider in [
-        CloudProvider::S3,
-        CloudProvider::Dropbox,
-        CloudProvider::OneDrive,
-        CloudProvider::CloudKit,
-    ] {
-        let (code, storage) = code_on(provider);
-        for from_keychain in [false, true] {
-            let install = Installation::new();
-            let store = StoreKeychain::new(install.keychain.clone(), code.store);
-            let text = code.to_text().unwrap();
-            if from_keychain {
-                PersonEntries::new(install.keychain.clone(), code.store)
-                    .set_restore_code(&crate::tests::keychain_entry(&code))
-                    .unwrap();
-            }
-            let supplied = (provider != CloudProvider::S3).then(|| supplied_key("wrong-provider"));
-            let (_, cancel) = watch::channel(false);
-            let builder = install.app.builder().storage_connector(storage.clone());
-            let result = if from_keychain {
-                restore_from_saved_code(
-                    builder,
-                    &crate::tests::readable(
-                        crate::saved_restore::list(install.keychain.clone()).unwrap(),
-                    )[0],
-                    supplied,
-                    "Laptop",
-                    |_| panic!("bootstrap began"),
-                    &cancel,
-                )
-                .await
-            } else {
-                restore_from_code(
-                    builder,
-                    &text,
-                    supplied,
-                    "Laptop",
-                    |_| panic!("bootstrap began"),
-                    &cancel,
-                )
-                .await
-                .map(Some)
-            };
-            assert!(matches!(result, Err(BootstrapError::Sync(SyncError::Storage(error)))
-                if error.failure() == StorageFailure::InvalidConfiguration));
-            assert!(!install.root.path().join("stores").exists());
-            assert!(store.storage_credentials().unwrap().is_none());
-        }
-        if provider == CloudProvider::S3 {
-            for key in [
-                S3Credentials {
-                    access_key_id: String::new(),
-                    secret_access_key: SecretText::new("secret".into()),
-                },
-                S3Credentials {
-                    access_key_id: "key".into(),
-                    secret_access_key: SecretText::new(String::new()),
-                },
-            ] {
-                let install = Installation::new();
-                let (_, cancel) = watch::channel(false);
-                assert!(
-                    matches!(restore_from_code(install.app.builder().storage_connector(storage.clone()),
-                    &code.to_text().unwrap(), Some(key), "Laptop", |_| panic!("bootstrap began"), &cancel).await,
-                    Err(BootstrapError::Sync(SyncError::Storage(error))) if error.failure() == StorageFailure::InvalidConfiguration)
-                );
-                assert!(!install.root.path().join("stores").exists());
-            }
-        }
+async fn a_key_the_provider_cannot_use_fails_before_bootstrap(
+    provider: CloudProvider,
+    from_keychain: bool,
+) {
+    let (code, storage) = code_on(provider);
+
+    let install = Installation::new();
+    let store = StoreKeychain::new(install.keychain.clone(), code.store);
+    let text = code.to_text().unwrap();
+    if from_keychain {
+        PersonEntries::new(install.keychain.clone(), code.store)
+            .set_restore_code(&crate::tests::keychain_entry(&code))
+            .unwrap();
     }
+    let supplied = (provider != CloudProvider::S3).then(|| supplied_key("wrong-provider"));
+    let (_, cancel) = watch::channel(false);
+    let builder = install.app.builder().storage_connector(storage.clone());
+    let result = if from_keychain {
+        restore_from_saved_code(
+            builder,
+            &crate::tests::readable(crate::saved_restore::list(install.keychain.clone()).unwrap())
+                [0],
+            supplied,
+            "Laptop",
+            |_| panic!("bootstrap began"),
+            &cancel,
+        )
+        .await
+    } else {
+        restore_from_code(
+            builder,
+            &text,
+            supplied,
+            "Laptop",
+            |_| panic!("bootstrap began"),
+            &cancel,
+        )
+        .await
+        .map(Some)
+    };
+    assert!(matches!(result, Err(BootstrapError::Sync(SyncError::Storage(error)))
+                if error.failure() == StorageFailure::InvalidConfiguration));
+    assert!(!install.root.path().join("stores").exists());
+    assert!(store.storage_credentials().unwrap().is_none());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_key_the_provider_cannot_use_fails_before_bootstrap;
+    a_restore_from_a_code_without_its_s3_key_fails_before_bootstrap(CloudProvider::S3, false);
+    a_restore_from_a_saved_code_without_its_s3_key_fails_before_bootstrap(CloudProvider::S3, true);
+    a_dropbox_restore_from_a_code_with_an_s3_key_fails_before_bootstrap(
+        CloudProvider::Dropbox,
+        false
+    );
+    a_dropbox_restore_from_a_saved_code_with_an_s3_key_fails_before_bootstrap(
+        CloudProvider::Dropbox,
+        true
+    );
+    a_onedrive_restore_from_a_code_with_an_s3_key_fails_before_bootstrap(
+        CloudProvider::OneDrive,
+        false
+    );
+    a_onedrive_restore_from_a_saved_code_with_an_s3_key_fails_before_bootstrap(
+        CloudProvider::OneDrive,
+        true
+    );
+    an_icloud_restore_from_a_code_with_an_s3_key_fails_before_bootstrap(
+        CloudProvider::CloudKit,
+        false
+    );
+    an_icloud_restore_from_a_saved_code_with_an_s3_key_fails_before_bootstrap(
+        CloudProvider::CloudKit,
+        true
+    );
+}
+
+async fn an_incomplete_s3_key_fails_before_bootstrap(access_key_id: &str, secret: &str) {
+    let key = S3Credentials {
+        access_key_id: access_key_id.into(),
+        secret_access_key: SecretText::new(secret.into()),
+    };
+    let (code, storage) = code_on(CloudProvider::S3);
+    let install = Installation::new();
+    let (_, cancel) = watch::channel(false);
+    assert!(matches!(restore_from_code(install.app.builder().storage_connector(storage.clone()),
+                    &code.to_text().unwrap(), Some(key), "Laptop", |_| panic!("bootstrap began"), &cancel).await,
+                    Err(BootstrapError::Sync(SyncError::Storage(error))) if error.failure() == StorageFailure::InvalidConfiguration));
+    assert!(!install.root.path().join("stores").exists());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_incomplete_s3_key_fails_before_bootstrap;
+    an_s3_key_without_its_id_fails_before_bootstrap("", "secret");
+    an_s3_key_without_its_secret_fails_before_bootstrap("key", "");
 }
 
 #[tokio::test]
@@ -269,25 +293,30 @@ async fn separately_held_key_read_failures_and_malformed_keys_are_visible_before
     owner.close().await;
 }
 
-#[tokio::test]
-async fn non_s3_handles_refuse_a_new_access_key() {
-    for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive, CloudProvider::CloudKit] {
-        let owner = Owner::new(provider, false).await;
-        let before = owner.handle.restore_code().await.unwrap();
-        let result = owner
-            .handle
-            .use_access_key(
-                "key".into(),
-                SecretText::new("secret".into()),
-                &crate::tests::uncancelled(),
-            )
-            .await;
-        assert!(
-            matches!(result, Err(UseAccessKeyError::Sync(SyncError::Storage(error))) if error.failure() == StorageFailure::InvalidConfiguration)
-        );
-        assert_eq!(owner.handle.restore_code().await.unwrap(), before);
-        owner.close().await;
-    }
+async fn a_handle_off_s3_refuses_a_new_access_key(provider: CloudProvider) {
+    let owner = Owner::new(provider, false).await;
+    let before = owner.handle.restore_code().await.unwrap();
+    let result = owner
+        .handle
+        .use_access_key(
+            "key".into(),
+            SecretText::new("secret".into()),
+            &crate::tests::uncancelled(),
+        )
+        .await;
+    assert!(
+        matches!(result, Err(UseAccessKeyError::Sync(SyncError::Storage(error))) if error.failure() == StorageFailure::InvalidConfiguration)
+    );
+    assert_eq!(owner.handle.restore_code().await.unwrap(), before);
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_handle_off_s3_refuses_a_new_access_key;
+    a_dropbox_handle_refuses_a_new_access_key(CloudProvider::Dropbox);
+    a_onedrive_handle_refuses_a_new_access_key(CloudProvider::OneDrive);
+    an_icloud_handle_refuses_a_new_access_key(CloudProvider::CloudKit);
 }
 
 #[tokio::test]
