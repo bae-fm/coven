@@ -18,7 +18,7 @@ use coven_sync::{
 use std::time::Duration;
 
 #[tokio::test]
-async fn stopping_releases_the_provider_and_start_rebuilds_it_once() {
+async fn stopping_releases_the_provider_and_a_new_access_key_connects_one_client() {
     let f = StoreFixture::synced_on_s3().await;
     f.connections.start().await.unwrap();
     assert_eq!(f.connector().clients.lock().unwrap().len(), 1);
@@ -314,8 +314,8 @@ async fn stopping_returns_after_the_running_pass_and_the_release() {
     f.close().await;
 }
 
-/// A start right after a stop connects again: the stop it follows has
-/// released the client, whatever the order the two calls ran in.
+/// A start right after a stop connects again: the stop has released the
+/// client.
 #[tokio::test]
 async fn a_start_right_after_a_stop_connects_a_new_client() {
     let f = StoreFixture::synced_on_s3().await;
