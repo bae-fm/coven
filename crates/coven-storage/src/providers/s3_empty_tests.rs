@@ -203,19 +203,26 @@ mod location {
         assert!(state.objects.is_empty() && state.uploads.is_empty());
     }
 
-    #[tokio::test]
-    async fn a_bucket_holding_other_files_is_refused_before_anything_is_removed() {
-        for other in ["notes.txt", "music/song.flac", "not-a-store/floor"] {
-            let keys = ["coven-location".to_owned(), other.to_owned()];
-            let (state, server) = bucket(&keys).await;
+    async fn a_bucket_holding_another_file_is_refused(other: &str) {
+        let keys = ["coven-location".to_owned(), other.to_owned()];
+        let (state, server) = bucket(&keys).await;
 
-            let error = empty(&server.url).await.unwrap_err();
+        let error = empty(&server.url).await.unwrap_err();
 
-            assert!(matches!(error, EmptyS3BucketError::OtherFiles), "{other}: {error:?}");
-            let state = state.lock().unwrap();
-            assert_eq!(state.objects.len(), 2, "{other}");
-            assert_eq!(state.uploads.len(), 1, "{other}");
-        }
+        assert!(matches!(error, EmptyS3BucketError::OtherFiles), "{other}: {error:?}");
+        let state = state.lock().unwrap();
+        assert_eq!(state.objects.len(), 2, "{other}");
+        assert_eq!(state.uploads.len(), 1, "{other}");
+    }
+
+    coven_foundation::test_cases! {
+        tokio::test;
+        a_bucket_holding_another_file_is_refused;
+        a_bucket_holding_a_file_at_its_root_is_refused_before_anything_is_removed("notes.txt");
+        a_bucket_holding_a_file_in_a_folder_is_refused_before_anything_is_removed("music/song.flac");
+        a_bucket_holding_a_floor_outside_a_store_is_refused_before_anything_is_removed(
+            "not-a-store/floor"
+        );
     }
 
     #[tokio::test]

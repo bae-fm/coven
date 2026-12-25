@@ -8,65 +8,69 @@ fn occupied(error: StorageError) {
     assert_eq!(error.failure(), StorageFailure::OwnLocationRequired);
 }
 
-#[tokio::test]
-async fn concurrent_location_claims_choose_one_store_and_accept_its_retry() {
-    for settings in [
-        profile::PLAIN,
+async fn concurrent_location_claims_choose_one_store(settings: S3Settings) {
+    let state = Arc::new(Mutex::new(Remote::default()));
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let arrivals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let server = TestServer::new(Router::new().fallback({
+        let state = state.clone();
+        move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
+            let (state, barrier, arrivals) = (state.clone(), barrier.clone(), arrivals.clone());
+            async move {
+                if method == Method::PUT
+                    && uri.path() == "/bucket/coven-location"
+                    && arrivals.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2
+                {
+                    barrier.wait().await;
+                }
+                endpoint(State(state), method, uri, headers, body).await
+            }
+        }
+    }))
+    .await;
+    let first = profile_provider(&server.url, settings);
+    let second = StorageConnection::from_provider(first.provider().clone());
+    let (a, b) = tokio::join!(first.claim_location(STORE_ID), second.claim_location(OTHER));
+    let winner = match (a, b) {
+        (Ok(()), Err(error)) => {
+            occupied(error);
+            STORE_ID
+        }
+        (Err(error), Ok(())) => {
+            occupied(error);
+            OTHER
+        }
+        results => panic!("exactly one store must pass: {results:?}"),
+    };
+    first.claim_location(winner).await.unwrap();
+    first.check_location_claim(winner).await.unwrap();
+    let loser = if winner == STORE_ID { OTHER } else { STORE_ID };
+    occupied(first.check_location_claim(loser).await.unwrap_err());
+    let remote = state.lock().unwrap();
+    assert_eq!(
+        remote.objects,
+        BTreeMap::from([(LOCATION_MARKER.into(), winner.to_string().into_bytes()),])
+    );
+    assert!(remote
+        .requests
+        .iter()
+        .all(|(method, uri)| uri.path() != "/bucket/coven-location" || *method != Method::DELETE));
+    assert_eq!(
+        remote.copies,
+        if settings.copy_publication.single_request().is_some() { 3 } else { 0 }
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    concurrent_location_claims_choose_one_store;
+    concurrent_location_claims_that_put_choose_one_store_and_accept_its_retry(profile::PLAIN);
+    concurrent_location_claims_that_copy_choose_one_store_and_accept_its_retry(
         S3Settings {
             copy_publication: S3CopyPublication::Every(S3CopyCondition::IfNoneMatch),
             ..profile::PLAIN
-        },
-    ] {
-        let state = Arc::new(Mutex::new(Remote::default()));
-        let barrier = Arc::new(tokio::sync::Barrier::new(2));
-        let arrivals = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let server = TestServer::new(Router::new().fallback({
-            let state = state.clone();
-            move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
-                let (state, barrier, arrivals) = (state.clone(), barrier.clone(), arrivals.clone());
-                async move {
-                    if method == Method::PUT
-                        && uri.path() == "/bucket/coven-location"
-                        && arrivals.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2
-                    {
-                        barrier.wait().await;
-                    }
-                    endpoint(State(state), method, uri, headers, body).await
-                }
-            }
-        }))
-        .await;
-        let first = profile_provider(&server.url, settings);
-        let second = StorageConnection::from_provider(first.provider().clone());
-        let (a, b) = tokio::join!(first.claim_location(STORE_ID), second.claim_location(OTHER));
-        let winner = match (a, b) {
-            (Ok(()), Err(error)) => {
-                occupied(error);
-                STORE_ID
-            }
-            (Err(error), Ok(())) => {
-                occupied(error);
-                OTHER
-            }
-            results => panic!("exactly one store must pass: {results:?}"),
-        };
-        first.claim_location(winner).await.unwrap();
-        first.check_location_claim(winner).await.unwrap();
-        let loser = if winner == STORE_ID { OTHER } else { STORE_ID };
-        occupied(first.check_location_claim(loser).await.unwrap_err());
-        let remote = state.lock().unwrap();
-        assert_eq!(
-            remote.objects,
-            BTreeMap::from([(LOCATION_MARKER.into(), winner.to_string().into_bytes()),])
-        );
-        assert!(remote.requests.iter().all(
-            |(method, uri)| uri.path() != "/bucket/coven-location" || *method != Method::DELETE
-        ));
-        assert_eq!(
-            remote.copies,
-            if settings.copy_publication.single_request().is_some() { 3 } else { 0 }
-        );
-    }
+        }
+    );
 }
 
 #[tokio::test]

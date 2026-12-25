@@ -125,40 +125,48 @@ fn refused(result: Result<(), StorageError>) -> bool {
 }
 const R2: Option<S3Profile> = Some(S3Profile::Named(S3ProfileName::R2));
 
-#[tokio::test]
-async fn a_bucket_holding_only_this_store_admits_its_creation() {
-    for pages in [
-        vec![],
-        vec![vec![own()]],
-        vec![vec![own()], vec![]],
-        vec![vec!["coven-location".into()], vec![own()]],
-    ] {
-        let fixture = Fixture::new(pages.clone()).await;
-        fixture.check(R2).await.unwrap();
-        // R2's profile lists with V2, following every page.
-        let requests = fixture.requests();
-        assert_eq!(requests.len(), pages.len().max(1));
-        assert!(requests
-            .iter()
-            .all(|uri| query(uri).get("list-type").map(String::as_str) == Some("2")));
-    }
+async fn a_bucket_admits_the_stores_creation(pages: Vec<Vec<String>>) {
+    let fixture = Fixture::new(pages.clone()).await;
+    fixture.check(R2).await.unwrap();
+    // R2's profile lists with V2, following every page.
+    let requests = fixture.requests();
+    assert_eq!(requests.len(), pages.len().max(1));
+    assert!(requests
+        .iter()
+        .all(|uri| query(uri).get("list-type").map(String::as_str) == Some("2")));
 }
 
-#[tokio::test]
-async fn a_bucket_holding_anything_else_refuses_creation_before_any_write() {
-    for pages in [
-        vec![vec![other()]],
-        vec![vec![own(), other()]],
-        vec![vec!["notes.txt".into()]],
-        vec![vec!["coven-location/".into()]],
-        vec![vec!["music/".into()]],
-        vec![vec!["Coven-bucket".into()]],
-        vec![vec![own()], vec![other()]],
-    ] {
-        let fixture = Fixture::new(pages.clone()).await;
-        assert!(refused(fixture.check(R2).await));
-        assert_eq!(fixture.requests().len(), pages.len());
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    a_bucket_admits_the_stores_creation;
+    an_empty_bucket_admits_creation(vec![]);
+    a_bucket_holding_only_this_store_admits_its_creation(vec![vec![own()]]);
+    a_bucket_with_an_empty_later_page_admits_creation(vec![vec![own()], vec![]]);
+    a_bucket_holding_the_marker_and_this_store_admits_creation(
+        vec![vec!["coven-location".into()], vec![own()]]
+    );
+}
+
+async fn a_bucket_holding_something_else_refuses_creation(pages: Vec<Vec<String>>) {
+    let fixture = Fixture::new(pages.clone()).await;
+    assert!(refused(fixture.check(R2).await));
+    assert_eq!(fixture.requests().len(), pages.len());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_bucket_holding_something_else_refuses_creation;
+    a_bucket_holding_another_store_refuses_creation(vec![vec![other()]]);
+    a_bucket_holding_this_store_and_another_refuses_creation(vec![vec![own(), other()]]);
+    a_bucket_holding_another_file_refuses_creation(vec![vec!["notes.txt".into()]]);
+    a_bucket_with_a_folder_named_as_the_marker_refuses_creation(
+        vec![vec!["coven-location/".into()]]
+    );
+    a_bucket_holding_another_folder_refuses_creation(vec![vec!["music/".into()]]);
+    a_bucket_holding_an_upper_case_name_refuses_creation(vec![vec!["Coven-bucket".into()]]);
+    a_bucket_holding_another_store_on_a_later_page_refuses_creation(
+        vec![vec![own()], vec![other()]]
+    );
 }
 
 #[tokio::test]
@@ -195,14 +203,6 @@ async fn a_bucket_refusing_every_signer_reports_the_plain_signers_failure() {
     let error = fixture.check(None).await.unwrap_err();
     assert_eq!(error.failure(), StorageFailure::ContainerNotFound);
 }
-
-/// The services whose keys could once be limited to a folder, each with its
-/// catalogued profile: their buckets are a store's own like any other's.
-const SERVICES: [(Service, S3ProfileName); 3] = [
-    (RUSTFS, S3ProfileName::RustFs),
-    (SEAWEEDFS, S3ProfileName::SeaweedFs),
-    (VERSITY_GW, S3ProfileName::VersityGw),
-];
 
 /// A bucket on the shared in-process server, holding `keys`.
 struct Served {
@@ -276,47 +276,64 @@ fn credentials() -> S3Credentials {
     }
 }
 
-#[tokio::test]
-async fn setup_accepts_an_empty_bucket_and_claims_it() {
-    for service in SERVICES {
-        let served = Served::new(service, &[]).await;
-        served.check_new().await.unwrap();
-        served.connection().claim_location(STORE_ID).await.unwrap();
-        assert_eq!(
-            served.objects(),
-            BTreeMap::from([("coven-location".to_owned(), STORE_ID.to_string().into_bytes())]),
-            "{:?}",
-            served.profile
-        );
-    }
+/// `service`'s keys could once be limited to a folder, and its buckets are a
+/// store's own like any other's.
+async fn setup_claims_an_empty_bucket(service: (Service, S3ProfileName)) {
+    let served = Served::new(service, &[]).await;
+    served.check_new().await.unwrap();
+    served.connection().claim_location(STORE_ID).await.unwrap();
+    assert_eq!(
+        served.objects(),
+        BTreeMap::from([("coven-location".to_owned(), STORE_ID.to_string().into_bytes())]),
+        "{:?}",
+        served.profile
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    setup_claims_an_empty_bucket;
+    setup_accepts_an_empty_rustfs_bucket_and_claims_it((RUSTFS, S3ProfileName::RustFs));
+    setup_accepts_an_empty_seaweedfs_bucket_and_claims_it((SEAWEEDFS, S3ProfileName::SeaweedFs));
+    setup_accepts_an_empty_versity_bucket_and_claims_it((VERSITY_GW, S3ProfileName::VersityGw));
 }
 
 /// The store's objects, a detection run's probes in its folder and its
 /// marker are its own: a reconnect reads the marker alone and passes, and
 /// so does a retried creation.
-#[tokio::test]
-async fn a_librarys_own_objects_dont_block_its_reconnect() {
+async fn a_librarys_own_objects_block_no_reconnect(service: (Service, S3ProfileName)) {
     let own = [
         "coven-location".to_owned(),
         ObjectPath::floor(STORE_ID).as_str().to_owned(),
         ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN).as_str().to_owned(),
         format!("{STORE_ID}/.coven-check/{}/marker-before", uuid::Uuid::from_bytes([7; 16])),
     ];
-    for service in SERVICES {
-        let served = Served::new(service, &own).await;
-        served.state.lock().unwrap().objects.get_mut("coven-location").unwrap().bytes =
-            STORE_ID.to_string().into_bytes();
-        let connection = served.connection();
-        connection.check_location_claim(STORE_ID).await.unwrap();
-        assert_eq!(
-            served.state.lock().unwrap().requests,
-            [(axum::http::Method::GET, "/bucket/coven-location".to_owned())],
-            "{:?}",
-            served.profile
-        );
-        let held = served.objects();
-        served.check_new().await.unwrap();
-        connection.claim_location(STORE_ID).await.unwrap();
-        assert_eq!(served.objects(), held, "{:?}", served.profile);
-    }
+
+    let served = Served::new(service, &own).await;
+    served.state.lock().unwrap().objects.get_mut("coven-location").unwrap().bytes =
+        STORE_ID.to_string().into_bytes();
+    let connection = served.connection();
+    connection.check_location_claim(STORE_ID).await.unwrap();
+    assert_eq!(
+        served.state.lock().unwrap().requests,
+        [(axum::http::Method::GET, "/bucket/coven-location".to_owned())],
+        "{:?}",
+        served.profile
+    );
+    let held = served.objects();
+    served.check_new().await.unwrap();
+    connection.claim_location(STORE_ID).await.unwrap();
+    assert_eq!(served.objects(), held, "{:?}", served.profile);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_librarys_own_objects_block_no_reconnect;
+    a_librarys_own_objects_dont_block_its_reconnect_to_rustfs((RUSTFS, S3ProfileName::RustFs));
+    a_librarys_own_objects_dont_block_its_reconnect_to_seaweedfs(
+        (SEAWEEDFS, S3ProfileName::SeaweedFs)
+    );
+    a_librarys_own_objects_dont_block_its_reconnect_to_versity(
+        (VERSITY_GW, S3ProfileName::VersityGw)
+    );
 }

@@ -759,33 +759,39 @@ mod access_tests;
 #[path = "onedrive_location_tests.rs"]
 mod location_tests;
 
-#[tokio::test]
-async fn missing_container_is_not_an_empty_store_or_a_missing_object() {
-    for (status, expected) in
-        [(404, StorageFailure::ContainerNotFound), (403, StorageFailure::PermissionDenied)]
-    {
-        let server = TestServer::new(Router::new().fallback(move |uri: Uri| async move {
-            if uri.path().ends_with("/root") {
-                response(status, "native-folder-cause")
-            } else if uri.path().ends_with("/files") {
-                reply(json!({"value":[]}))
-            } else {
-                response(status, "native-folder-cause")
-            }
-        }))
-        .await;
-        let storage = provider(&server.url);
-        let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
-        for error in [
-            storage.list(&ObjectPrefix::all(STORE_ID)).await.err().unwrap(),
-            storage.read(&path).await.err().unwrap(),
-            storage.delete(&path).await.err().unwrap(),
-            storage.create(&path, b"first").await.err().unwrap(),
-        ] {
-            assert_eq!(error.failure(), expected);
-            assert!(matches!(error, StorageError::Provider { .. }));
+async fn a_root_that_fails_is_not_an_empty_store(status: u16, expected: StorageFailure) {
+    let server = TestServer::new(Router::new().fallback(move |uri: Uri| async move {
+        if uri.path().ends_with("/root") {
+            response(status, "native-folder-cause")
+        } else if uri.path().ends_with("/files") {
+            reply(json!({"value":[]}))
+        } else {
+            response(status, "native-folder-cause")
         }
+    }))
+    .await;
+    let storage = provider(&server.url);
+    let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
+    for error in [
+        storage.list(&ObjectPrefix::all(STORE_ID)).await.err().unwrap(),
+        storage.read(&path).await.err().unwrap(),
+        storage.delete(&path).await.err().unwrap(),
+        storage.create(&path, b"first").await.err().unwrap(),
+    ] {
+        assert_eq!(error.failure(), expected);
+        assert!(matches!(error, StorageError::Provider { .. }));
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_root_that_fails_is_not_an_empty_store;
+    a_missing_container_is_not_an_empty_store(404, StorageFailure::ContainerNotFound);
+    a_denied_container_is_not_an_empty_store(403, StorageFailure::PermissionDenied);
+}
+
+#[tokio::test]
+async fn an_object_missing_from_its_container_is_not_found() {
     let server = TestServer::new(Router::new().fallback(|uri: Uri| async move {
         if uri.path().ends_with("/root") {
             reply(json!({"id":"root","mimeType":"application/vnd.google-apps.folder","folder":{}}))
@@ -847,25 +853,41 @@ async fn permission_failures_reach_every_object_and_upload_caller() {
     }
 }
 
-#[tokio::test]
-async fn listing_refuses_hostile_links_repeated_pages_and_folder_cycles() {
-    for variant in 0..5 {
-        let server=TestServer::new(Router::new().fallback(move |uri:Uri,headers:HeaderMap| async move {
-            if uri.path().ends_with("/root") || uri.path().ends_with(':') {return reply(json!({"id":"root","folder":{}}));}
-            let page=match variant {
-                0=>json!({"value":[],"@odata.nextLink":"https://another-account.invalid/list"}),
-                1=>json!({"value":[],"@odata.nextLink":format!("http://{}/graph/drives/drive/items/root/children",headers["host"].to_str().unwrap())}),
-                2=>json!({"value":[{"id":"root","name":"files","folder":{}}]}),
-                3=>json!({"value":[{"id":"both","name":"files","folder":{},"file":{}}]}),
-                _=>json!({"value":[{"id":"malformed","name":"files","folder":true}]}),
-            };
-            reply(page)
-        })).await;
-        assert_eq!(
-            provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err().failure(),
-            StorageFailure::Protocol
-        );
-    }
+/// `page` is what the provider at the host it is given answers each listing
+/// with.
+async fn a_listing_refuses_its_page(page: fn(&str) -> Value) {
+    let server =
+        TestServer::new(Router::new().fallback(move |uri: Uri, headers: HeaderMap| async move {
+            if uri.path().ends_with("/root") || uri.path().ends_with(':') {
+                return reply(json!({"id":"root","folder":{}}));
+            }
+            reply(page(headers["host"].to_str().unwrap()))
+        }))
+        .await;
+    assert_eq!(
+        provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err().failure(),
+        StorageFailure::Protocol
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_listing_refuses_its_page;
+    a_listing_refuses_a_link_to_another_host(
+        |_| json!({"value":[],"@odata.nextLink":"https://another-account.invalid/list"})
+    );
+    a_listing_refuses_a_repeated_page(
+        |host| json!({"value":[],"@odata.nextLink":format!("http://{host}/graph/drives/drive/items/root/children")})
+    );
+    a_listing_refuses_a_folder_cycle(
+        |_| json!({"value":[{"id":"root","name":"files","folder":{}}]})
+    );
+    a_listing_refuses_an_item_that_is_a_file_and_a_folder(
+        |_| json!({"value":[{"id":"both","name":"files","folder":{},"file":{}}]})
+    );
+    a_listing_refuses_a_malformed_folder(
+        |_| json!({"value":[{"id":"malformed","name":"files","folder":true}]})
+    );
 }
 
 #[tokio::test]

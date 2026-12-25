@@ -105,34 +105,46 @@ async fn the_app_folder_holds_several_stores_without_a_marker() {
 /// First setup admits a shared folder holding nothing, or only what an
 /// earlier attempt at this store's creation wrote, and refuses anything
 /// else at its root, whatever the case of its name.
-#[tokio::test]
-async fn first_setup_admits_only_the_store_folder_and_the_marker() {
-    let own = format!("/{STORE_ID}/floor");
-    for (objects, folders, admitted) in [
-        (vec![], vec![], true),
-        (vec![own.as_str(), MARKER], vec![], true),
-        (vec![MARKER], vec![format!("/{STORE_ID}")], true),
-        (vec!["/notes.txt"], vec![], false),
-        (vec![own.as_str()], vec!["/music".to_owned()], false),
-        (vec![], vec![format!("/{OTHER}")], false),
-        (vec!["/coven-location/inside"], vec![], false),
-    ] {
-        let state = Arc::new(Mutex::new(Remote::default()));
-        {
-            let mut remote = state.lock().unwrap();
-            remote.objects = objects.iter().map(|path| (path.to_string(), b"x".to_vec())).collect();
-            remote.folders = folders.iter().cloned().collect();
-        }
-        let server =
-            TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
-        let storage = provider(&server.url);
-        assert_eq!(
-            storage.provider().holds_only(STORE_ID).await.unwrap(),
-            admitted,
-            "{objects:?} {folders:?}"
-        );
-        assert!(!state.lock().unwrap().list_recursive);
+async fn first_setup_checks_the_folder(objects: Vec<String>, folders: Vec<String>, admitted: bool) {
+    let state = Arc::new(Mutex::new(Remote::default()));
+    {
+        let mut remote = state.lock().unwrap();
+        remote.objects = objects.iter().map(|path| (path.clone(), b"x".to_vec())).collect();
+        remote.folders = folders.iter().cloned().collect();
     }
+    let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
+    let storage = provider(&server.url);
+    assert_eq!(
+        storage.provider().holds_only(STORE_ID).await.unwrap(),
+        admitted,
+        "{objects:?} {folders:?}"
+    );
+    assert!(!state.lock().unwrap().list_recursive);
+}
+
+/// An object an earlier attempt at this store's creation wrote.
+fn own() -> String {
+    format!("/{STORE_ID}/floor")
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    first_setup_checks_the_folder;
+    first_setup_admits_an_empty_folder(vec![], vec![], true);
+    first_setup_admits_the_stores_objects_and_the_marker(vec![own(), MARKER.into()], vec![], true);
+    first_setup_admits_the_marker_and_the_stores_folder(
+        vec![MARKER.into()],
+        vec![format!("/{STORE_ID}")],
+        true
+    );
+    first_setup_refuses_another_file(vec!["/notes.txt".into()], vec![], false);
+    first_setup_refuses_another_folder(vec![own()], vec!["/music".into()], false);
+    first_setup_refuses_another_stores_folder(vec![], vec![format!("/{OTHER}")], false);
+    first_setup_refuses_a_folder_with_the_markers_name(
+        vec!["/coven-location/inside".into()],
+        vec![],
+        false
+    );
 }
 
 #[tokio::test]

@@ -799,62 +799,63 @@ async fn permission_failures_reach_every_object_and_upload_caller() {
     assert!(errors.iter().all(|error| matches!(error, StorageError::Provider { .. })));
 }
 
-#[tokio::test]
-async fn missing_namespace_and_revoked_membership_keep_the_native_cause() {
-    for (tag, expected) in [
-        ("invalid_root", StorageFailure::ContainerNotFound),
-        ("invalid_namespace_id", StorageFailure::ContainerNotFound),
-        ("not_a_member", StorageFailure::PermissionDenied),
+async fn a_refused_root_keeps_the_native_cause(tag: &str, expected: StorageFailure) {
+    let body = json!({"error":{".tag":tag}}).to_string();
+    let source = body.clone();
+    let server = TestServer::new(Router::new().fallback(move || {
+        let body = body.clone();
+        async move { response(409, body) }
+    }))
+    .await;
+    let storage = provider(&server.url);
+    let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
+    for error in [
+        storage.list(&ObjectPrefix::all(STORE_ID)).await.err().unwrap(),
+        storage.read(&path).await.err().unwrap(),
+        storage.delete(&path).await.err().unwrap(),
+        storage.create(&path, b"first").await.err().unwrap(),
+        storage.grant_access("member").await.err().unwrap(),
     ] {
-        let body = json!({"error":{".tag":tag}}).to_string();
-        let source = body.clone();
-        let server = TestServer::new(Router::new().fallback(move || {
-            let body = body.clone();
-            async move { response(409, body) }
-        }))
-        .await;
-        let storage = provider(&server.url);
-        let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
-        for error in [
-            storage.list(&ObjectPrefix::all(STORE_ID)).await.err().unwrap(),
-            storage.read(&path).await.err().unwrap(),
-            storage.delete(&path).await.err().unwrap(),
-            storage.create(&path, b"first").await.err().unwrap(),
-            storage.grant_access("member").await.err().unwrap(),
-        ] {
-            assert_eq!(error.failure(), expected);
-            let StorageError::Provider { source: native, .. } = error else {
-                panic!("native error lost")
-            };
-            assert_eq!(
-                native
-                    .downcast_ref::<crate::providers::ProviderResponse>()
-                    .unwrap()
-                    .body()
-                    .unwrap(),
-                source.as_bytes()
-            );
-        }
+        assert_eq!(error.failure(), expected);
+        let StorageError::Provider { source: native, .. } = error else {
+            panic!("native error lost")
+        };
+        assert_eq!(
+            native.downcast_ref::<crate::providers::ProviderResponse>().unwrap().body().unwrap(),
+            source.as_bytes()
+        );
     }
 }
 
-#[tokio::test]
-async fn listings_refuse_missing_paging_state_and_empty_or_repeated_cursors() {
-    for page in [
-        json!({"entries":[]}),
-        json!({"entries":[],"has_more":true,"cursor":""}),
-        json!({"entries":[],"has_more":true,"cursor":"repeat"}),
-    ] {
-        let server = TestServer::new(Router::new().fallback(move || {
-            let page = page.clone();
-            async move { reply(page) }
-        }))
-        .await;
-        assert_eq!(
-            provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err().failure(),
-            StorageFailure::Protocol
-        );
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    a_refused_root_keeps_the_native_cause;
+    an_invalid_root_keeps_the_native_cause("invalid_root", StorageFailure::ContainerNotFound);
+    an_invalid_namespace_keeps_the_native_cause(
+        "invalid_namespace_id",
+        StorageFailure::ContainerNotFound
+    );
+    a_revoked_membership_keeps_the_native_cause("not_a_member", StorageFailure::PermissionDenied);
+}
+
+async fn a_listing_refuses_its_paging_state(page: Value) {
+    let server = TestServer::new(Router::new().fallback(move || {
+        let page = page.clone();
+        async move { reply(page) }
+    }))
+    .await;
+    assert_eq!(
+        provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err().failure(),
+        StorageFailure::Protocol
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_listing_refuses_its_paging_state;
+    a_listing_refuses_missing_paging_state(json!({"entries":[]}));
+    a_listing_refuses_an_empty_cursor(json!({"entries":[],"has_more":true,"cursor":""}));
+    a_listing_refuses_a_repeated_cursor(json!({"entries":[],"has_more":true,"cursor":"repeat"}));
 }
 
 #[tokio::test]

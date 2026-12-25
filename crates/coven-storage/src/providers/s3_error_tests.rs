@@ -1,6 +1,8 @@
 use super::*;
 use crate::providers::http::ProviderResponse;
+use crate::RetryAfter;
 use std::error::Error;
+use std::time::Duration;
 
 /// The reply S3 refused a request with, as the error keeps it.
 pub(super) fn native_reply(error: &StorageError) -> &ProviderResponse {
@@ -51,24 +53,29 @@ async fn coded_error_responses_preserve_their_classification_and_cause() {
     assert_eq!(actual, cases);
 }
 
-#[tokio::test]
-async fn status_only_responses_distinguish_quota_from_transient_failures() {
-    for (status, failure, retryable) in [
-        (507, StorageFailure::QuotaExceeded, false),
-        (408, StorageFailure::Network, true),
-        (503, StorageFailure::Network, true),
-        (403, StorageFailure::PermissionDenied, false),
-    ] {
-        let server = TestServer::new(
-            Router::new().fallback(move || async move { response(status, Vec::new()) }),
-        )
-        .await;
-        let error = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
-        assert_eq!(error.failure(), failure, "status {status}");
-        assert_eq!(error.retryable(), retryable);
-        assert!(error.answered(), "status {status} is the provider's answer");
-        assert_eq!(native_reply(&error).status(), status);
-    }
+async fn an_empty_response_is_classified_by_its_status(
+    status: u16,
+    failure: StorageFailure,
+    retryable: bool,
+) {
+    let server = TestServer::new(
+        Router::new().fallback(move || async move { response(status, Vec::new()) }),
+    )
+    .await;
+    let error = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
+    assert_eq!(error.failure(), failure, "status {status}");
+    assert_eq!(error.retryable(), retryable);
+    assert!(error.answered(), "status {status} is the provider's answer");
+    assert_eq!(native_reply(&error).status(), status);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_empty_response_is_classified_by_its_status;
+    an_empty_507_is_a_quota_failure(507, StorageFailure::QuotaExceeded, false);
+    an_empty_408_is_a_network_failure(408, StorageFailure::Network, true);
+    an_empty_503_is_a_network_failure(503, StorageFailure::Network, true);
+    an_empty_403_is_denied(403, StorageFailure::PermissionDenied, false);
 }
 
 #[tokio::test]
@@ -109,38 +116,133 @@ async fn malformed_replies_are_protocol_failures_with_the_original_bytes() {
 /// a load balancer or proxy in front of the service answers with a page of
 /// its own, not S3's XML. The request is retried as that status says, and
 /// the original bytes stay with the cause, never in its text.
-#[tokio::test]
-async fn statuses_that_answer_by_themselves_classify_whatever_their_body() {
-    use StorageFailure::{Network, QuotaExceeded, RateLimited};
-    for (status, failure) in [
-        (500, Network),
-        (502, Network),
-        (503, Network),
-        (504, Network),
-        (408, Network),
-        (429, RateLimited),
-        (507, QuotaExceeded),
-    ] {
-        for body in [
-            "upstream connect error or disconnect/reset before headers. credential-echo",
-            "<!DOCTYPE html><html><head><meta charset=utf-8></head><body>credential-echo",
-            "<html><body>credential-echo Service Unavailable</body></html>",
-        ] {
-            let server = TestServer::new(
-                Router::new().fallback(move || async move { response(status, body) }),
-            )
+async fn a_status_answers_whatever_its_body(
+    status: u16,
+    failure: StorageFailure,
+    body: &'static str,
+) {
+    let server =
+        TestServer::new(Router::new().fallback(move || async move { response(status, body) }))
             .await;
-            let error = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
-            assert_eq!(error.failure(), failure, "status {status}, body {body}");
-            assert_eq!(error.retryable(), failure != QuotaExceeded);
-            assert!(error.answered(), "status {status} is the provider's answer");
-            let native = native_reply(&error);
-            assert_eq!(native.status(), status);
-            assert_eq!(native.body().unwrap(), body.as_bytes());
-            assert!(error.to_string().contains(&format!("HTTP {status}")));
-            assert!(!format!("{error:?} {error}").contains("credential-echo"));
-        }
-    }
+    let error = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
+    assert_eq!(error.failure(), failure, "status {status}, body {body}");
+    assert_eq!(error.retryable(), failure != StorageFailure::QuotaExceeded);
+    assert!(error.answered(), "status {status} is the provider's answer");
+    let native = native_reply(&error);
+    assert_eq!(native.status(), status);
+    assert_eq!(native.body().unwrap(), body.as_bytes());
+    assert!(error.to_string().contains(&format!("HTTP {status}")));
+    assert!(!format!("{error:?} {error}").contains("credential-echo"));
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_status_answers_whatever_its_body;
+    a_500_answers_whatever_a_proxys_text_says(
+        500,
+        StorageFailure::Network,
+        "upstream connect error or disconnect/reset before headers. credential-echo"
+    );
+    a_500_answers_whatever_a_cut_off_page_says(
+        500,
+        StorageFailure::Network,
+        "<!DOCTYPE html><html><head><meta charset=utf-8></head><body>credential-echo"
+    );
+    a_500_answers_whatever_a_whole_page_says(
+        500,
+        StorageFailure::Network,
+        "<html><body>credential-echo Service Unavailable</body></html>"
+    );
+    a_502_answers_whatever_a_proxys_text_says(
+        502,
+        StorageFailure::Network,
+        "upstream connect error or disconnect/reset before headers. credential-echo"
+    );
+    a_502_answers_whatever_a_cut_off_page_says(
+        502,
+        StorageFailure::Network,
+        "<!DOCTYPE html><html><head><meta charset=utf-8></head><body>credential-echo"
+    );
+    a_502_answers_whatever_a_whole_page_says(
+        502,
+        StorageFailure::Network,
+        "<html><body>credential-echo Service Unavailable</body></html>"
+    );
+    a_503_answers_whatever_a_proxys_text_says(
+        503,
+        StorageFailure::Network,
+        "upstream connect error or disconnect/reset before headers. credential-echo"
+    );
+    a_503_answers_whatever_a_cut_off_page_says(
+        503,
+        StorageFailure::Network,
+        "<!DOCTYPE html><html><head><meta charset=utf-8></head><body>credential-echo"
+    );
+    a_503_answers_whatever_a_whole_page_says(
+        503,
+        StorageFailure::Network,
+        "<html><body>credential-echo Service Unavailable</body></html>"
+    );
+    a_504_answers_whatever_a_proxys_text_says(
+        504,
+        StorageFailure::Network,
+        "upstream connect error or disconnect/reset before headers. credential-echo"
+    );
+    a_504_answers_whatever_a_cut_off_page_says(
+        504,
+        StorageFailure::Network,
+        "<!DOCTYPE html><html><head><meta charset=utf-8></head><body>credential-echo"
+    );
+    a_504_answers_whatever_a_whole_page_says(
+        504,
+        StorageFailure::Network,
+        "<html><body>credential-echo Service Unavailable</body></html>"
+    );
+    a_408_answers_whatever_a_proxys_text_says(
+        408,
+        StorageFailure::Network,
+        "upstream connect error or disconnect/reset before headers. credential-echo"
+    );
+    a_408_answers_whatever_a_cut_off_page_says(
+        408,
+        StorageFailure::Network,
+        "<!DOCTYPE html><html><head><meta charset=utf-8></head><body>credential-echo"
+    );
+    a_408_answers_whatever_a_whole_page_says(
+        408,
+        StorageFailure::Network,
+        "<html><body>credential-echo Service Unavailable</body></html>"
+    );
+    a_429_answers_whatever_a_proxys_text_says(
+        429,
+        StorageFailure::RateLimited,
+        "upstream connect error or disconnect/reset before headers. credential-echo"
+    );
+    a_429_answers_whatever_a_cut_off_page_says(
+        429,
+        StorageFailure::RateLimited,
+        "<!DOCTYPE html><html><head><meta charset=utf-8></head><body>credential-echo"
+    );
+    a_429_answers_whatever_a_whole_page_says(
+        429,
+        StorageFailure::RateLimited,
+        "<html><body>credential-echo Service Unavailable</body></html>"
+    );
+    a_507_answers_whatever_a_proxys_text_says(
+        507,
+        StorageFailure::QuotaExceeded,
+        "upstream connect error or disconnect/reset before headers. credential-echo"
+    );
+    a_507_answers_whatever_a_cut_off_page_says(
+        507,
+        StorageFailure::QuotaExceeded,
+        "<!DOCTYPE html><html><head><meta charset=utf-8></head><body>credential-echo"
+    );
+    a_507_answers_whatever_a_whole_page_says(
+        507,
+        StorageFailure::QuotaExceeded,
+        "<html><body>credential-echo Service Unavailable</body></html>"
+    );
 }
 
 /// The codes the SDK retries as throttling or as transient, whatever status
@@ -314,30 +416,33 @@ coven_foundation::test_cases! {
     an_unreadable_wait_alone_is_a_wait_of_unknown_length("soon", None, crate::RetryAfter::NoTimeBasis);
 }
 
-#[tokio::test]
-async fn throttled_responses_retain_retry_after_seconds_dates_and_missing_basis() {
-    use crate::RetryAfter;
-    use std::time::Duration;
-    for (retry, date, expected) in [
-        ("37", None, RetryAfter::Wait(Duration::from_secs(37))),
-        (
-            "Wed, 21 Oct 2026 07:38:00 GMT",
-            Some("Wed, 21 Oct 2026 07:28:00 GMT"),
-            RetryAfter::Wait(Duration::from_secs(600)),
-        ),
-        ("not-a-date", None, RetryAfter::NoTimeBasis),
-    ] {
-        let server = TestServer::new(Router::new().fallback(move || async move {
-            let mut reply = response(429, "<Error><Code>SlowDown</Code></Error>");
-            reply.headers_mut().insert("retry-after", retry.parse().unwrap());
-            if let Some(date) = date {
-                reply.headers_mut().insert("date", date.parse().unwrap());
-            }
-            reply
-        }))
-        .await;
-        let error = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
-        assert_eq!(error.failure(), StorageFailure::RateLimited);
-        assert_eq!(error.retry_after(), Some(expected));
-    }
+async fn a_throttled_response_keeps_its_wait(
+    retry: &'static str,
+    date: Option<&'static str>,
+    expected: RetryAfter,
+) {
+    let server = TestServer::new(Router::new().fallback(move || async move {
+        let mut reply = response(429, "<Error><Code>SlowDown</Code></Error>");
+        reply.headers_mut().insert("retry-after", retry.parse().unwrap());
+        if let Some(date) = date {
+            reply.headers_mut().insert("date", date.parse().unwrap());
+        }
+        reply
+    }))
+    .await;
+    let error = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
+    assert_eq!(error.failure(), StorageFailure::RateLimited);
+    assert_eq!(error.retry_after(), Some(expected));
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_throttled_response_keeps_its_wait;
+    a_throttled_response_keeps_its_seconds("37", None, RetryAfter::Wait(Duration::from_secs(37)));
+    a_throttled_response_keeps_its_date(
+        "Wed, 21 Oct 2026 07:38:00 GMT",
+        Some("Wed, 21 Oct 2026 07:28:00 GMT"),
+        RetryAfter::Wait(Duration::from_secs(600))
+    );
+    a_throttled_response_without_a_time_basis_says_so("not-a-date", None, RetryAfter::NoTimeBasis);
 }

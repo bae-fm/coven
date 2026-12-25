@@ -110,25 +110,30 @@ async fn versioned_uncertified_service_is_refused_even_when_sequential_checks_pa
     fixture.assert_clean();
 }
 
-#[tokio::test]
-async fn unknown_versioning_refuses_setup_and_outages_stop_detection_before_writes() {
-    for status in [403, 501, 503] {
-        let fixture = Fixture::new(RUSTFS).await;
-        fixture.state.lock().unwrap().versioning_failure = Some(status);
-        let result = fixture.detect(None).await;
-        if status == 503 {
-            assert_eq!(result.unwrap_err().failure(), StorageFailure::Network);
-            assert!(fixture.state.lock().unwrap().written.is_empty());
-        } else {
-            let detection = result.unwrap();
-            assert!(detection.versioning.is_err());
-            assert!(matches!(
-                detection.resolve(fixture.location(None)),
-                Err(StorageCheckError::S3VersioningUnknown { .. })
-            ));
-            fixture.assert_clean();
-        }
+async fn an_unread_versioning_state_stops_setup(status: u16) {
+    let fixture = Fixture::new(RUSTFS).await;
+    fixture.state.lock().unwrap().versioning_failure = Some(status);
+    let result = fixture.detect(None).await;
+    if status == 503 {
+        assert_eq!(result.unwrap_err().failure(), StorageFailure::Network);
+        assert!(fixture.state.lock().unwrap().written.is_empty());
+    } else {
+        let detection = result.unwrap();
+        assert!(detection.versioning.is_err());
+        assert!(matches!(
+            detection.resolve(fixture.location(None)),
+            Err(StorageCheckError::S3VersioningUnknown { .. })
+        ));
+        fixture.assert_clean();
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_unread_versioning_state_stops_setup;
+    a_denied_versioning_read_refuses_setup(403);
+    an_unimplemented_versioning_read_refuses_setup(501);
+    an_outage_stops_detection_before_writes(503);
 }
 
 fn refused_check(result: Result<StorageConfig, StorageCheckError>) -> StorageCheck {
@@ -141,41 +146,42 @@ fn refused_check(result: Result<StorageConfig, StorageCheckError>) -> StorageChe
     }
 }
 
-#[tokio::test]
-async fn detection_reproduces_each_catalogued_entry() {
-    for (service, name) in [
-        (AWS, S3ProfileName::Aws),
-        (GCS, S3ProfileName::Gcs),
-        (R2, S3ProfileName::R2),
-        (RUSTFS, S3ProfileName::RustFs),
-        (SEAWEEDFS, S3ProfileName::SeaweedFs),
-        (RUSTFS, S3ProfileName::CephRgw),
-        (VERSITY_GW, S3ProfileName::VersityGw),
-    ] {
-        let fixture = Fixture::new(service).await;
-        let detection =
-            fixture.detect(None).await.unwrap_or_else(|error| panic!("{name:?}: {error:?}"));
-        let entry = profile::CataloguedProfile::named(name).settings;
-        // Detection prefers enforced conditional completion; only the
-        // certification races showed SeaweedFS's racing completions, and a
-        // racing PUT and copy, both succeed, so its entry publishes every
-        // object by copy instead (§20.6).
-        let detected = match name {
-            S3ProfileName::SeaweedFs => {
-                S3Settings { copy_publication: S3CopyPublication::Never, ..entry }
-            }
-            _ => entry,
-        };
-        assert_eq!(detection.settings, detected, "{name:?}");
-        assert_eq!(
-            detection.resolve(fixture.location(None)).unwrap(),
-            fixture.location(Some(S3Profile::Custom(detected)))
-        );
-        // The named profile passes the same safety check at its own server.
-        let named = fixture.location(Some(S3Profile::Named(name)));
-        assert_eq!(detection.resolve(named.clone()).unwrap(), named);
-        fixture.assert_clean();
-    }
+async fn detection_reproduces_a_catalogued_entry(service: Service, name: S3ProfileName) {
+    let fixture = Fixture::new(service).await;
+    let detection =
+        fixture.detect(None).await.unwrap_or_else(|error| panic!("{name:?}: {error:?}"));
+    let entry = profile::CataloguedProfile::named(name).settings;
+    // Detection prefers enforced conditional completion; only the
+    // certification races showed SeaweedFS's racing completions, and a
+    // racing PUT and copy, both succeed, so its entry publishes every
+    // object by copy instead (§20.6).
+    let detected = match name {
+        S3ProfileName::SeaweedFs => {
+            S3Settings { copy_publication: S3CopyPublication::Never, ..entry }
+        }
+        _ => entry,
+    };
+    assert_eq!(detection.settings, detected, "{name:?}");
+    assert_eq!(
+        detection.resolve(fixture.location(None)).unwrap(),
+        fixture.location(Some(S3Profile::Custom(detected)))
+    );
+    // The named profile passes the same safety check at its own server.
+    let named = fixture.location(Some(S3Profile::Named(name)));
+    assert_eq!(detection.resolve(named.clone()).unwrap(), named);
+    fixture.assert_clean();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    detection_reproduces_a_catalogued_entry;
+    detection_reproduces_the_aws_entry(AWS, S3ProfileName::Aws);
+    detection_reproduces_the_gcs_entry(GCS, S3ProfileName::Gcs);
+    detection_reproduces_the_r2_entry(R2, S3ProfileName::R2);
+    detection_reproduces_the_rustfs_entry(RUSTFS, S3ProfileName::RustFs);
+    detection_reproduces_the_seaweedfs_entry(SEAWEEDFS, S3ProfileName::SeaweedFs);
+    detection_reproduces_the_ceph_entry(RUSTFS, S3ProfileName::CephRgw);
+    detection_reproduces_the_versity_entry(VERSITY_GW, S3ProfileName::VersityGw);
 }
 
 #[tokio::test]
@@ -426,49 +432,58 @@ async fn a_detection_failing_before_its_first_write_confirms_only_its_own_run() 
 /// A probe's recorded outcome names no key, endpoint or object: what a
 /// person sees of detection holds only fixed labels, statuses and times
 /// (§20.7).
-#[tokio::test]
-async fn probe_results_name_no_key_endpoint_or_object() {
-    for service in [AWS, GCS, R2, RUSTFS, SEAWEEDFS, VERSITY_GW, OVERWRITES] {
-        let fixture = Fixture::new(service).await;
-        let detection = detect(
-            fixture.location(None),
-            S3Credentials {
-                access_key_id: "AKIADISTINCTIVE7".into(),
-                secret_access_key: SecretText::new("secretDistinctive9".into()),
-            },
-            STORE,
-            &crate::S3DetectionRuns { run: UuidIds.new_id(), earlier: Vec::new() },
-            fixture.clock.clone(),
-            Arc::new(UuidIds),
-            crate::providers::tests::http_client(),
-            &crate::SetupWaits::default(),
-        )
-        .await
-        .detection
-        .unwrap();
-        let address = fixture.server.url.trim_start_matches("http://").to_owned();
-        assert!(!detection.results.is_empty());
-        let mut probes = BTreeSet::new();
-        for result in &detection.results {
-            assert!(probes.insert(format!("{:?}", result.probe)), "{:?} ran twice", result.probe);
-            for forbidden in [
-                "AKIADISTINCTIVE7",
-                "secretDistinctive9",
-                address.as_str(),
-                "bucket",
-                ".coven-check",
-                "probe",
-                &STORE.to_string(),
-            ] {
-                assert!(
-                    !result.detail.contains(forbidden),
-                    "{:?} detail {:?} names {forbidden}",
-                    result.probe,
-                    result.detail
-                );
-            }
+async fn a_probes_results_name_no_key_endpoint_or_object(service: Service) {
+    let fixture = Fixture::new(service).await;
+    let detection = detect(
+        fixture.location(None),
+        S3Credentials {
+            access_key_id: "AKIADISTINCTIVE7".into(),
+            secret_access_key: SecretText::new("secretDistinctive9".into()),
+        },
+        STORE,
+        &crate::S3DetectionRuns { run: UuidIds.new_id(), earlier: Vec::new() },
+        fixture.clock.clone(),
+        Arc::new(UuidIds),
+        crate::providers::tests::http_client(),
+        &crate::SetupWaits::default(),
+    )
+    .await
+    .detection
+    .unwrap();
+    let address = fixture.server.url.trim_start_matches("http://").to_owned();
+    assert!(!detection.results.is_empty());
+    let mut probes = BTreeSet::new();
+    for result in &detection.results {
+        assert!(probes.insert(format!("{:?}", result.probe)), "{:?} ran twice", result.probe);
+        for forbidden in [
+            "AKIADISTINCTIVE7",
+            "secretDistinctive9",
+            address.as_str(),
+            "bucket",
+            ".coven-check",
+            "probe",
+            &STORE.to_string(),
+        ] {
+            assert!(
+                !result.detail.contains(forbidden),
+                "{:?} detail {:?} names {forbidden}",
+                result.probe,
+                result.detail
+            );
         }
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_probes_results_name_no_key_endpoint_or_object;
+    aws_probe_results_name_no_key_endpoint_or_object(AWS);
+    gcs_probe_results_name_no_key_endpoint_or_object(GCS);
+    r2_probe_results_name_no_key_endpoint_or_object(R2);
+    rustfs_probe_results_name_no_key_endpoint_or_object(RUSTFS);
+    seaweedfs_probe_results_name_no_key_endpoint_or_object(SEAWEEDFS);
+    versity_probe_results_name_no_key_endpoint_or_object(VERSITY_GW);
+    overwriting_probe_results_name_no_key_endpoint_or_object(OVERWRITES);
 }
 
 /// Detection pauses for a later server second only while it waits for the

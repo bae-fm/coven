@@ -30,34 +30,39 @@ fn profile_table_records_certification_and_publication_requirements() {
     );
 }
 
-#[tokio::test]
-async fn scope_policy_controls_head_and_get_without_inferring_a_checksum() {
-    for (policy, expected) in
-        [(S3Checksums::ScopeStated, false), (S3Checksums::UnstatedIgnored, true)]
-    {
-        let state = Arc::new(Mutex::new(Remote {
-            response_headers: BTreeMap::from([(
-                "x-amz-checksum-sha256".into(),
-                "J3CJ2RwL308uaGK6fkoHYFEZQx9dE/cm3TUrBvGyBqk=".into(),
-            )]),
-            ..Remote::default()
-        }));
-        let server = TestServer::new(Router::new().fallback(endpoint).with_state(state)).await;
-        let storage = profile_provider(&server.url, S3Settings { checksums: policy, ..PLAIN });
-        let target = ObjectPath::floor(STORE_ID);
-        storage.create(&target, b"bytes").await.unwrap();
-        let head = storage.status(&target).await;
-        let get = storage.read_object(&target, None).await;
-        if expected {
-            assert_eq!(head.unwrap().unwrap().checksum, None);
-            let read = get.unwrap();
-            assert_eq!(read.metadata.checksum, None);
-            assert_eq!(read.bytes, b"bytes");
-        } else {
-            assert_eq!(head.unwrap_err().failure(), StorageFailure::Protocol);
-            assert_eq!(get.unwrap_err().failure(), StorageFailure::Protocol);
-        }
+async fn a_checksum_policy_controls_head_and_get(policy: S3Checksums, expected: bool) {
+    let state = Arc::new(Mutex::new(Remote {
+        response_headers: BTreeMap::from([(
+            "x-amz-checksum-sha256".into(),
+            "J3CJ2RwL308uaGK6fkoHYFEZQx9dE/cm3TUrBvGyBqk=".into(),
+        )]),
+        ..Remote::default()
+    }));
+    let server = TestServer::new(Router::new().fallback(endpoint).with_state(state)).await;
+    let storage = profile_provider(&server.url, S3Settings { checksums: policy, ..PLAIN });
+    let target = ObjectPath::floor(STORE_ID);
+    storage.create(&target, b"bytes").await.unwrap();
+    let head = storage.status(&target).await;
+    let get = storage.read_object(&target, None).await;
+    if expected {
+        assert_eq!(head.unwrap().unwrap().checksum, None);
+        let read = get.unwrap();
+        assert_eq!(read.metadata.checksum, None);
+        assert_eq!(read.bytes, b"bytes");
+    } else {
+        assert_eq!(head.unwrap_err().failure(), StorageFailure::Protocol);
+        assert_eq!(get.unwrap_err().failure(), StorageFailure::Protocol);
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_checksum_policy_controls_head_and_get;
+    a_scope_stated_policy_refuses_a_checksum_without_its_scope(S3Checksums::ScopeStated, false);
+    a_policy_that_ignores_unstated_scopes_reads_without_a_checksum(
+        S3Checksums::UnstatedIgnored,
+        true
+    );
 }
 
 #[tokio::test]

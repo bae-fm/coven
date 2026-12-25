@@ -370,72 +370,81 @@ fn dropbox_category_precedence_preserves_specific_failures() {
     }
 }
 
-#[tokio::test]
-async fn dropbox_native_classification_preserves_provider_wait_and_cause() {
-    use serde_json::json;
+async fn dropbox_classifies_a_native_error(
+    status: u16,
+    body: serde_json::Value,
+    expected: StorageFailure,
+    retryable: bool,
+) {
+    let body = body.to_string();
+    let reply = body.clone();
+    let server = TestServer::new(Router::new().fallback(move || {
+        let reply = reply.clone();
+        async move {
+            axum::http::Response::builder()
+                .status(status)
+                .header("Retry-After", "86400")
+                .header("X-Dropbox-Request-Id", "secret-request-id")
+                .body(axum::body::Body::from(reply))
+                .unwrap()
+        }
+    }))
+    .await;
+    let response = get(&server.url).await.unwrap();
+    let error = checked(CloudProvider::Dropbox, response).await.unwrap_err();
+    assert_eq!(error.failure(), expected, "{body}");
+    assert_eq!(error.retryable(), retryable, "{body}");
+    assert!(!format!("{error} {error:?}").contains("secret-request-id"));
+    let StorageError::Provider { provider, source, .. } = error else {
+        panic!("native response discarded")
+    };
+    assert_eq!(provider, CloudProvider::Dropbox);
+    let response = source.downcast_ref::<ProviderResponse>().unwrap();
+    assert_eq!(response.status(), status);
+    assert_eq!(response.headers()["retry-after"], "86400");
+    assert_eq!(response.headers()["x-dropbox-request-id"], "secret-request-id");
+    assert_eq!(response.body().unwrap(), body.as_bytes());
+}
 
-    for (status, body, expected, retryable) in [
-        (
-            409,
-            json!({"error_summary":"rate_limit/...","error":{".tag":"rate_limit"},"retry_after":86400}),
-            StorageFailure::RateLimited,
-            true,
-        ),
-        (
-            429,
-            json!({"error":{"reason":{".tag":"too_many_requests"},"retry_after":37}}),
-            StorageFailure::RateLimited,
-            true,
-        ),
-        (
-            409,
-            json!({"error":{".tag":"path","path":{".tag":"upload_traffic_limit_reached"}},"retry_after":86400}),
-            StorageFailure::QuotaExceeded,
-            false,
-        ),
-        (
-            403,
-            json!({"error":{".tag":"invalid_account_type","invalid_account_type":{".tag":"feature"}},"retry_after":86400}),
-            StorageFailure::QuotaExceeded,
-            false,
-        ),
-        (401, json!({"error":{".tag":"user_suspended"}}), StorageFailure::PermissionDenied, false),
-        (
-            401,
-            json!({"error":{".tag":"missing_scope","required_scope":"files.content.write"}}),
-            StorageFailure::InvalidConfiguration,
-            false,
-        ),
-    ] {
-        let body = body.to_string();
-        let reply = body.clone();
-        let server = TestServer::new(Router::new().fallback(move || {
-            let reply = reply.clone();
-            async move {
-                axum::http::Response::builder()
-                    .status(status)
-                    .header("Retry-After", "86400")
-                    .header("X-Dropbox-Request-Id", "secret-request-id")
-                    .body(axum::body::Body::from(reply))
-                    .unwrap()
-            }
-        }))
-        .await;
-        let response = get(&server.url).await.unwrap();
-        let error = checked(CloudProvider::Dropbox, response).await.unwrap_err();
-        assert_eq!(error.failure(), expected, "{body}");
-        assert_eq!(error.retryable(), retryable, "{body}");
-        assert!(!format!("{error} {error:?}").contains("secret-request-id"));
-        let StorageError::Provider { provider, source, .. } = error else {
-            panic!("native response discarded")
-        };
-        assert_eq!(provider, CloudProvider::Dropbox);
-        let response = source.downcast_ref::<ProviderResponse>().unwrap();
-        assert_eq!(response.status(), status);
-        assert_eq!(response.headers()["retry-after"], "86400");
-        assert_eq!(response.headers()["x-dropbox-request-id"], "secret-request-id");
-        assert_eq!(response.body().unwrap(), body.as_bytes());
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    dropbox_classifies_a_native_error;
+    a_dropbox_rate_limit_keeps_its_wait_and_cause(
+        409,
+        serde_json::json!({"error_summary":"rate_limit/...","error":{".tag":"rate_limit"},"retry_after":86400}),
+        StorageFailure::RateLimited,
+        true
+    );
+    a_dropbox_request_limit_keeps_its_wait_and_cause(
+        429,
+        serde_json::json!({"error":{"reason":{".tag":"too_many_requests"},"retry_after":37}}),
+        StorageFailure::RateLimited,
+        true
+    );
+    a_dropbox_traffic_limit_is_a_quota_and_keeps_its_cause(
+        409,
+        serde_json::json!({"error":{".tag":"path","path":{".tag":"upload_traffic_limit_reached"}},"retry_after":86400}),
+        StorageFailure::QuotaExceeded,
+        false
+    );
+    a_dropbox_account_type_limit_is_a_quota_and_keeps_its_cause(
+        403,
+        serde_json::json!({"error":{".tag":"invalid_account_type","invalid_account_type":{".tag":"feature"}},"retry_after":86400}),
+        StorageFailure::QuotaExceeded,
+        false
+    );
+    a_suspended_dropbox_user_is_denied_and_keeps_its_cause(
+        401,
+        serde_json::json!({"error":{".tag":"user_suspended"}}),
+        StorageFailure::PermissionDenied,
+        false
+    );
+    a_missing_dropbox_scope_is_a_configuration_failure_and_keeps_its_cause(
+        401,
+        serde_json::json!({"error":{".tag":"missing_scope","required_scope":"files.content.write"}}),
+        StorageFailure::InvalidConfiguration,
+        false
+    );
 }
 
 #[test]
@@ -465,80 +474,88 @@ async fn malformed_success_keeps_the_original_response() {
     assert_eq!(response.body().unwrap(), b"not-json credential-echo");
 }
 
-#[tokio::test]
-async fn throttling_retains_headers_without_printing_them() {
-    for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
-        let server = TestServer::new(Router::new().fallback(|| async {
-            axum::http::Response::builder()
-                .status(429)
-                .header("Retry-After", "37")
-                .header("X-Request-Id", "secret-request-id")
-                .body(axum::body::Body::from("secret-native-cause"))
-                .unwrap()
-        }))
-        .await;
-        let response = get(&server.url).await.unwrap();
-        let error = checked(provider, response).await.unwrap_err();
-        assert_eq!(error.failure(), StorageFailure::RateLimited);
-        assert!(error.retryable());
-        assert!(!format!("{error} {error:?}").contains("secret"));
-        let StorageError::Provider { source, .. } = error else {
-            panic!("native response discarded")
-        };
-        let response = source.downcast_ref::<ProviderResponse>().unwrap();
-        assert_eq!(response.headers()["retry-after"], "37");
-        assert_eq!(response.headers()["x-request-id"], "secret-request-id");
-        assert_eq!(response.body().unwrap(), b"secret-native-cause");
-    }
+async fn throttling_keeps_its_headers_unprinted(provider: CloudProvider) {
+    let server = TestServer::new(Router::new().fallback(|| async {
+        axum::http::Response::builder()
+            .status(429)
+            .header("Retry-After", "37")
+            .header("X-Request-Id", "secret-request-id")
+            .body(axum::body::Body::from("secret-native-cause"))
+            .unwrap()
+    }))
+    .await;
+    let response = get(&server.url).await.unwrap();
+    let error = checked(provider, response).await.unwrap_err();
+    assert_eq!(error.failure(), StorageFailure::RateLimited);
+    assert!(error.retryable());
+    assert!(!format!("{error} {error:?}").contains("secret"));
+    let StorageError::Provider { source, .. } = error else { panic!("native response discarded") };
+    let response = source.downcast_ref::<ProviderResponse>().unwrap();
+    assert_eq!(response.headers()["retry-after"], "37");
+    assert_eq!(response.headers()["x-request-id"], "secret-request-id");
+    assert_eq!(response.body().unwrap(), b"secret-native-cause");
 }
 
-#[tokio::test]
-async fn interrupted_bodies_keep_the_transport_failure() {
+coven_foundation::test_cases! {
+    tokio::test;
+    throttling_keeps_its_headers_unprinted;
+    dropbox_throttling_retains_headers_without_printing_them(CloudProvider::Dropbox);
+    onedrive_throttling_retains_headers_without_printing_them(CloudProvider::OneDrive);
+}
+
+async fn an_interrupted_body_keeps_its_failure(provider: CloudProvider) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut request = [0; 4096];
-            assert!(socket.read(&mut request).await.unwrap() > 0);
-            socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 3-6/8\r\nConnection: close\r\n\r\nx").await.unwrap();
-            socket.shutdown().await.unwrap();
-        });
-        let response = get(&format!("http://{address}")).await.unwrap();
-        let error = read_response(provider, response, Some(ByteRange::new(3, 7).unwrap()))
-            .await
-            .unwrap_err();
-        assert_eq!(error.failure(), StorageFailure::Network);
-        assert!(!error.answered(), "an interrupted body is no usable response");
-        let StorageError::Provider { source, .. } = error else {
-            panic!("transport cause discarded")
-        };
-        assert!(source.source().is_some_and(|cause| cause.is::<reqwest::Error>()));
-        server.await.unwrap();
-    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0; 4096];
+        assert!(socket.read(&mut request).await.unwrap() > 0);
+        socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 3-6/8\r\nConnection: close\r\n\r\nx").await.unwrap();
+        socket.shutdown().await.unwrap();
+    });
+    let response = get(&format!("http://{address}")).await.unwrap();
+    let error =
+        read_response(provider, response, Some(ByteRange::new(3, 7).unwrap())).await.unwrap_err();
+    assert_eq!(error.failure(), StorageFailure::Network);
+    assert!(!error.answered(), "an interrupted body is no usable response");
+    let StorageError::Provider { source, .. } = error else { panic!("transport cause discarded") };
+    assert!(source.source().is_some_and(|cause| cause.is::<reqwest::Error>()));
+    server.await.unwrap();
 }
 
-#[tokio::test]
-async fn ranged_body_must_match_the_entire_requested_interval() {
-    for body in ["abc", "abcde"] {
-        let server = TestServer::new(Router::new().fallback(move || async move {
-            axum::http::Response::builder()
-                .status(206)
-                .header("Content-Range", "bytes 3-6/8")
-                .body(axum::body::Body::from(body))
-                .unwrap()
-        }))
-        .await;
-        let response = get(&server.url).await.unwrap();
-        assert_eq!(
-            read_response(CloudProvider::Dropbox, response, Some(ByteRange::new(3, 7).unwrap()))
-                .await
-                .unwrap_err()
-                .failure(),
-            StorageFailure::Protocol
-        );
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    an_interrupted_body_keeps_its_failure;
+    an_interrupted_dropbox_body_keeps_the_transport_failure(CloudProvider::Dropbox);
+    an_interrupted_onedrive_body_keeps_the_transport_failure(CloudProvider::OneDrive);
+}
+
+async fn a_ranged_body_of_another_length_is_refused(body: &'static str) {
+    let server = TestServer::new(Router::new().fallback(move || async move {
+        axum::http::Response::builder()
+            .status(206)
+            .header("Content-Range", "bytes 3-6/8")
+            .body(axum::body::Body::from(body))
+            .unwrap()
+    }))
+    .await;
+    let response = get(&server.url).await.unwrap();
+    assert_eq!(
+        read_response(CloudProvider::Dropbox, response, Some(ByteRange::new(3, 7).unwrap()))
+            .await
+            .unwrap_err()
+            .failure(),
+        StorageFailure::Protocol
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_ranged_body_of_another_length_is_refused;
+    a_ranged_body_shorter_than_its_interval_is_refused("abc");
+    a_ranged_body_longer_than_its_interval_is_refused("abcde");
 }
 
 #[test]
@@ -812,20 +829,27 @@ fn provider_responses_name_their_fixed_vocabulary_codes() {
 
 /// The signed-in account takes the one spelling member access compares:
 /// trimmed and lowercase. One that is only spaces is empty.
-#[tokio::test]
-async fn the_signed_in_account_is_trimmed_and_lowercase() {
-    for (email, expected) in [(" Owner@Example.TEST ", Some("owner@example.test")), ("  ", None)] {
-        let server = TestServer::new(Router::new().fallback(move || async move {
-            crate::providers::tests::json(serde_json::json!({ "email": email }))
-        }))
-        .await;
-        let session = crate::providers::tests::session(CloudProvider::Dropbox);
-        let account = session.account_at(&server.url).await;
-        match expected {
-            Some(expected) => assert_eq!(account.unwrap(), expected),
-            None => assert_eq!(account.unwrap_err().failure(), StorageFailure::Protocol),
-        }
+async fn the_signed_in_account_takes_one_spelling(email: &'static str, expected: Option<&str>) {
+    let server = TestServer::new(Router::new().fallback(move || async move {
+        crate::providers::tests::json(serde_json::json!({ "email": email }))
+    }))
+    .await;
+    let session = crate::providers::tests::session(CloudProvider::Dropbox);
+    let account = session.account_at(&server.url).await;
+    match expected {
+        Some(expected) => assert_eq!(account.unwrap(), expected),
+        None => assert_eq!(account.unwrap_err().failure(), StorageFailure::Protocol),
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    the_signed_in_account_takes_one_spelling;
+    the_signed_in_account_is_trimmed_and_lowercase(
+        " Owner@Example.TEST ",
+        Some("owner@example.test")
+    );
+    a_signed_in_account_of_spaces_is_a_protocol_error("  ", None);
 }
 
 /// A OneDrive account that replies `me`, with no mail address, is named by

@@ -23,59 +23,63 @@ fn planned_path() -> ObjectPath {
 /// reads the slot instead; finding it empty, it starts fresh beside the stray.
 /// The stray can never publish, since no record names it, and once the slot is
 /// published create-once refuses every other completion (Appendix E.10).
-#[tokio::test]
-async fn a_marked_plan_at_a_shared_slot_starts_fresh_beside_its_stray() {
-    for lost in ["initiation", "part"] {
-        let (_server, storage, state) = planned_fixture().await;
-        let path = planned_path();
-        let mut other = storage.begin_upload(&path, 4).await.unwrap();
-        storage.upload_part(&mut other, b"rival").await.unwrap_err();
-        storage.upload_part(&mut other, b"peer").await.unwrap();
-        let mut upload = storage.begin_upload(&path, 4).await.unwrap();
-        // The caller saves the plan its first part's admission marked.
-        let permit = storage.admit_part(&mut upload, b"ours").unwrap();
-        assert!(permit.marked());
-        let recorded = upload.encode().unwrap();
-        if lost == "initiation" {
-            state.lock().unwrap().lose_initiation_reply = true;
-        } else {
-            state.lock().unwrap().fail_part_reply = true;
-        }
-        assert_eq!(
-            storage
-                .send_part(permit, &mut upload, &ByteProgress::unread())
-                .await
-                .unwrap_err()
-                .failure(),
-            StorageFailure::Network
-        );
-        let mut restored = UploadSession::decode(recorded.as_bytes()).unwrap();
-        let before = state.lock().unwrap().requests.len();
-        storage.abort_upload(&restored).await.unwrap();
-        assert_eq!(
-            storage.upload_part(&mut restored, b"ours").await.unwrap_err().failure(),
-            StorageFailure::SessionMismatch
-        );
-        assert_eq!(state.lock().unwrap().requests.len(), before, "nothing asked of the slot");
-        storage.resume_upload(&mut restored).await.unwrap();
-        {
-            let state = state.lock().unwrap();
-            let requests = &state.requests[before..];
-            assert_eq!(requests.len(), 1, "{requests:?}");
-            assert_eq!(requests[0].0, Method::HEAD);
-            assert_eq!(requests[0].1.path(), format!("/bucket/{}", path.as_str()));
-            assert_eq!(state.uploads.len(), 2, "the peer's upload and the stray remain");
-        }
-        storage.upload_part(&mut restored, b"ours").await.unwrap();
-        assert_eq!(state.lock().unwrap().uploads.len(), 3);
-        storage.finish_upload(&mut restored).await.unwrap();
-        assert_eq!(storage.read(&path).await.unwrap(), b"ours");
-        assert_eq!(
-            storage.finish_upload(&mut other).await.unwrap_err().failure(),
-            StorageFailure::AlreadyExists
-        );
-        assert_eq!(storage.read(&path).await.unwrap(), b"ours");
+async fn a_marked_plan_starts_fresh_beside_its_stray(lost: &str) {
+    let (_server, storage, state) = planned_fixture().await;
+    let path = planned_path();
+    let mut other = storage.begin_upload(&path, 4).await.unwrap();
+    storage.upload_part(&mut other, b"rival").await.unwrap_err();
+    storage.upload_part(&mut other, b"peer").await.unwrap();
+    let mut upload = storage.begin_upload(&path, 4).await.unwrap();
+    // The caller saves the plan its first part's admission marked.
+    let permit = storage.admit_part(&mut upload, b"ours").unwrap();
+    assert!(permit.marked());
+    let recorded = upload.encode().unwrap();
+    if lost == "initiation" {
+        state.lock().unwrap().lose_initiation_reply = true;
+    } else {
+        state.lock().unwrap().fail_part_reply = true;
     }
+    assert_eq!(
+        storage
+            .send_part(permit, &mut upload, &ByteProgress::unread())
+            .await
+            .unwrap_err()
+            .failure(),
+        StorageFailure::Network
+    );
+    let mut restored = UploadSession::decode(recorded.as_bytes()).unwrap();
+    let before = state.lock().unwrap().requests.len();
+    storage.abort_upload(&restored).await.unwrap();
+    assert_eq!(
+        storage.upload_part(&mut restored, b"ours").await.unwrap_err().failure(),
+        StorageFailure::SessionMismatch
+    );
+    assert_eq!(state.lock().unwrap().requests.len(), before, "nothing asked of the slot");
+    storage.resume_upload(&mut restored).await.unwrap();
+    {
+        let state = state.lock().unwrap();
+        let requests = &state.requests[before..];
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert_eq!(requests[0].0, Method::HEAD);
+        assert_eq!(requests[0].1.path(), format!("/bucket/{}", path.as_str()));
+        assert_eq!(state.uploads.len(), 2, "the peer's upload and the stray remain");
+    }
+    storage.upload_part(&mut restored, b"ours").await.unwrap();
+    assert_eq!(state.lock().unwrap().uploads.len(), 3);
+    storage.finish_upload(&mut restored).await.unwrap();
+    assert_eq!(storage.read(&path).await.unwrap(), b"ours");
+    assert_eq!(
+        storage.finish_upload(&mut other).await.unwrap_err().failure(),
+        StorageFailure::AlreadyExists
+    );
+    assert_eq!(storage.read(&path).await.unwrap(), b"ours");
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_marked_plan_starts_fresh_beside_its_stray;
+    a_marked_plan_at_a_shared_slot_starts_fresh_beside_a_lost_initiation("initiation");
+    a_marked_plan_at_a_shared_slot_starts_fresh_beside_a_lost_part("part");
 }
 
 /// A restored marked plan at a shared slot that finds another object there
@@ -152,37 +156,41 @@ impl PublicationGate for CatchingUp {
 /// and sends nothing, and the plan stays unmarked: its recording, restored,
 /// resumes at the shared slot and publishes once the refusal ends (§17.9,
 /// Appendix E.10).
-#[tokio::test]
-async fn a_refused_first_part_leaves_its_plan_unmarked() {
-    for refusal in [StorageFailure::RateLimited, StorageFailure::CatchUpRequired] {
-        let (_server, storage, state) = planned_fixture().await;
-        let cooldown = Arc::new(Cooling::default());
-        let gate = Arc::new(CatchingUp::default());
-        let storage = StorageConnection::with_gate(
-            storage.provider().clone(),
-            crate::test_utils::DEVICE,
-            gate.clone(),
-            cooldown.clone(),
-            Arc::new(crate::TransferBudget::new(crate::TransferLimits::default())),
-            Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH)),
-        );
-        let path = planned_path();
-        let mut upload = storage.begin_upload(&path, 4).await.unwrap();
-        let lever = match refusal {
-            StorageFailure::RateLimited => &cooldown.0,
-            _ => &gate.0,
-        };
-        lever.store(true, std::sync::atomic::Ordering::SeqCst);
-        let refused = storage.admit_part(&mut upload, b"data").err().unwrap();
-        assert_eq!(refused.failure(), refusal);
-        assert!(state.lock().unwrap().requests.is_empty(), "the refusal sent nothing");
-        lever.store(false, std::sync::atomic::Ordering::SeqCst);
-        let mut restored = UploadSession::decode(upload.encode().unwrap().as_bytes()).unwrap();
-        storage.resume_upload(&mut restored).await.unwrap();
-        storage.upload_part(&mut restored, b"data").await.unwrap();
-        storage.finish_upload(&mut restored).await.unwrap();
-        assert_eq!(storage.read(&path).await.unwrap(), b"data");
-    }
+async fn a_refused_first_part_marks_no_plan(refusal: StorageFailure) {
+    let (_server, storage, state) = planned_fixture().await;
+    let cooldown = Arc::new(Cooling::default());
+    let gate = Arc::new(CatchingUp::default());
+    let storage = StorageConnection::with_gate(
+        storage.provider().clone(),
+        crate::test_utils::DEVICE,
+        gate.clone(),
+        cooldown.clone(),
+        Arc::new(crate::TransferBudget::new(crate::TransferLimits::default())),
+        Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH)),
+    );
+    let path = planned_path();
+    let mut upload = storage.begin_upload(&path, 4).await.unwrap();
+    let lever = match refusal {
+        StorageFailure::RateLimited => &cooldown.0,
+        _ => &gate.0,
+    };
+    lever.store(true, std::sync::atomic::Ordering::SeqCst);
+    let refused = storage.admit_part(&mut upload, b"data").err().unwrap();
+    assert_eq!(refused.failure(), refusal);
+    assert!(state.lock().unwrap().requests.is_empty(), "the refusal sent nothing");
+    lever.store(false, std::sync::atomic::Ordering::SeqCst);
+    let mut restored = UploadSession::decode(upload.encode().unwrap().as_bytes()).unwrap();
+    storage.resume_upload(&mut restored).await.unwrap();
+    storage.upload_part(&mut restored, b"data").await.unwrap();
+    storage.finish_upload(&mut restored).await.unwrap();
+    assert_eq!(storage.read(&path).await.unwrap(), b"data");
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_refused_first_part_marks_no_plan;
+    a_first_part_refused_by_a_cooldown_leaves_its_plan_unmarked(StorageFailure::RateLimited);
+    a_first_part_refused_by_a_catch_up_leaves_its_plan_unmarked(StorageFailure::CatchUpRequired);
 }
 
 /// The connection admits a claim's first part, and its plan is saved marked;
@@ -191,47 +199,51 @@ async fn a_refused_first_part_leaves_its_plan_unmarked() {
 /// session the caller saves with the failure is unmarked again: restored, it
 /// resumes at the shared slot and publishes. A start that went out stays
 /// marked, even with its reply lost (§17.9, Appendix E.10).
-#[tokio::test]
-async fn a_start_refused_as_it_goes_out_unmarks_its_plan() {
-    for went_out in [false, true] {
-        let (_server, storage, state) = planned_fixture().await;
-        let gate = Arc::new(CatchingUp::default());
-        let storage = StorageConnection::with_gate(
-            storage.provider().clone(),
-            crate::test_utils::DEVICE,
-            gate.clone(),
-            Arc::new(Cooling::default()),
-            Arc::new(crate::TransferBudget::new(crate::TransferLimits::default())),
-            Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH)),
-        );
-        let path = planned_path();
-        let mut upload = storage.begin_upload(&path, 4).await.unwrap();
-        let permit = storage.admit_part(&mut upload, b"data").unwrap();
-        assert!(permit.marked());
-        if went_out {
-            state.lock().unwrap().lose_initiation_reply = true;
-        } else {
-            gate.0.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-        let failed = storage.send_part(permit, &mut upload, &ByteProgress::unread()).await;
-        let mut restored = UploadSession::decode(upload.encode().unwrap().as_bytes()).unwrap();
-        gate.0.store(false, std::sync::atomic::Ordering::SeqCst);
-        if went_out {
-            assert_eq!(failed.unwrap_err().failure(), StorageFailure::Network);
-            storage.resume_upload(&mut restored).await.unwrap();
-            storage.upload_part(&mut restored, b"data").await.unwrap();
-            storage.finish_upload(&mut restored).await.unwrap();
-            assert_eq!(storage.read(&path).await.unwrap(), b"data");
-            continue;
-        }
-        assert_eq!(failed.unwrap_err().failure(), StorageFailure::CatchUpRequired);
-        assert!(state.lock().unwrap().requests.is_empty(), "the refusal sent nothing");
+async fn a_failed_start_marks_its_plan_if_it_went_out(went_out: bool) {
+    let (_server, storage, state) = planned_fixture().await;
+    let gate = Arc::new(CatchingUp::default());
+    let storage = StorageConnection::with_gate(
+        storage.provider().clone(),
+        crate::test_utils::DEVICE,
+        gate.clone(),
+        Arc::new(Cooling::default()),
+        Arc::new(crate::TransferBudget::new(crate::TransferLimits::default())),
+        Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH)),
+    );
+    let path = planned_path();
+    let mut upload = storage.begin_upload(&path, 4).await.unwrap();
+    let permit = storage.admit_part(&mut upload, b"data").unwrap();
+    assert!(permit.marked());
+    if went_out {
+        state.lock().unwrap().lose_initiation_reply = true;
+    } else {
+        gate.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    let failed = storage.send_part(permit, &mut upload, &ByteProgress::unread()).await;
+    let mut restored = UploadSession::decode(upload.encode().unwrap().as_bytes()).unwrap();
+    gate.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    if went_out {
+        assert_eq!(failed.unwrap_err().failure(), StorageFailure::Network);
         storage.resume_upload(&mut restored).await.unwrap();
-        assert!(state.lock().unwrap().requests.is_empty(), "nothing to look for at the slot");
         storage.upload_part(&mut restored, b"data").await.unwrap();
         storage.finish_upload(&mut restored).await.unwrap();
         assert_eq!(storage.read(&path).await.unwrap(), b"data");
+        return;
     }
+    assert_eq!(failed.unwrap_err().failure(), StorageFailure::CatchUpRequired);
+    assert!(state.lock().unwrap().requests.is_empty(), "the refusal sent nothing");
+    storage.resume_upload(&mut restored).await.unwrap();
+    assert!(state.lock().unwrap().requests.is_empty(), "nothing to look for at the slot");
+    storage.upload_part(&mut restored, b"data").await.unwrap();
+    storage.finish_upload(&mut restored).await.unwrap();
+    assert_eq!(storage.read(&path).await.unwrap(), b"data");
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_failed_start_marks_its_plan_if_it_went_out;
+    a_start_refused_as_it_goes_out_unmarks_its_plan(false);
+    a_start_that_went_out_keeps_its_plan_marked(true);
 }
 
 #[tokio::test]
@@ -254,38 +266,44 @@ async fn restored_planned_session_can_confirm_its_completed_publication() {
 /// restored plan whose initiation's reply was lost, or whose started upload
 /// the device stopped before recording, aborts every upload at that name,
 /// then starts over or is forgotten (Appendix E.10).
-#[tokio::test]
-async fn a_planned_file_upload_aborts_what_its_unrecorded_initiation_left() {
-    for (lost, abandon) in [(true, false), (false, false), (true, true), (false, true)] {
-        let (_server, storage, state) = planned_fixture().await;
-        let object = coven_foundation::id_source::ObjectId(uuid::Uuid::from_u128(9));
-        let path = ObjectPath::file(STORE_ID, crate::test_utils::DEVICE, object);
-        let mut session = storage.begin_upload(&path, 4).await.unwrap();
-        let permit = storage.admit_part(&mut session, b"data").unwrap();
-        let recorded = session.encode().unwrap();
-        state.lock().unwrap().lose_initiation_reply = lost;
-        let sent = storage.send_part(permit, &mut session, &ByteProgress::unread()).await;
-        if lost {
-            assert_eq!(sent.unwrap_err().failure(), StorageFailure::Network);
-        } else {
-            sent.unwrap();
-        }
-        assert_eq!(state.lock().unwrap().uploads.len(), 1);
-        let mut restored = UploadSession::decode(recorded.as_bytes()).unwrap();
-        if abandon {
-            storage.abort_upload(&restored).await.unwrap();
-            assert!(state.lock().unwrap().uploads.is_empty());
-            assert_eq!(storage.status(&path).await.unwrap(), None);
-            continue;
-        }
-        storage.resume_upload(&mut restored).await.unwrap();
-        assert_eq!(restored.confirmed_bytes(), 0);
-        assert!(state.lock().unwrap().uploads.is_empty());
-        storage.upload_part(&mut restored, b"data").await.unwrap();
-        storage.finish_upload(&mut restored).await.unwrap();
-        assert_eq!(storage.read(&path).await.unwrap(), b"data");
-        assert!(state.lock().unwrap().uploads.is_empty());
+async fn a_planned_file_upload_aborts_its_unrecorded_initiation(lost: bool, abandon: bool) {
+    let (_server, storage, state) = planned_fixture().await;
+    let object = coven_foundation::id_source::ObjectId(uuid::Uuid::from_u128(9));
+    let path = ObjectPath::file(STORE_ID, crate::test_utils::DEVICE, object);
+    let mut session = storage.begin_upload(&path, 4).await.unwrap();
+    let permit = storage.admit_part(&mut session, b"data").unwrap();
+    let recorded = session.encode().unwrap();
+    state.lock().unwrap().lose_initiation_reply = lost;
+    let sent = storage.send_part(permit, &mut session, &ByteProgress::unread()).await;
+    if lost {
+        assert_eq!(sent.unwrap_err().failure(), StorageFailure::Network);
+    } else {
+        sent.unwrap();
     }
+    assert_eq!(state.lock().unwrap().uploads.len(), 1);
+    let mut restored = UploadSession::decode(recorded.as_bytes()).unwrap();
+    if abandon {
+        storage.abort_upload(&restored).await.unwrap();
+        assert!(state.lock().unwrap().uploads.is_empty());
+        assert_eq!(storage.status(&path).await.unwrap(), None);
+        return;
+    }
+    storage.resume_upload(&mut restored).await.unwrap();
+    assert_eq!(restored.confirmed_bytes(), 0);
+    assert!(state.lock().unwrap().uploads.is_empty());
+    storage.upload_part(&mut restored, b"data").await.unwrap();
+    storage.finish_upload(&mut restored).await.unwrap();
+    assert_eq!(storage.read(&path).await.unwrap(), b"data");
+    assert!(state.lock().unwrap().uploads.is_empty());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_planned_file_upload_aborts_its_unrecorded_initiation;
+    a_resumed_file_plan_aborts_an_initiation_whose_reply_was_lost(true, false);
+    a_resumed_file_plan_aborts_an_upload_its_record_does_not_name(false, false);
+    an_abandoned_file_plan_aborts_an_initiation_whose_reply_was_lost(true, true);
+    an_abandoned_file_plan_aborts_an_upload_its_record_does_not_name(false, true);
 }
 
 /// A recording with its native id whose upload is gone, and whose destination

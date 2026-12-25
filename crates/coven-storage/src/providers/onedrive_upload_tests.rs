@@ -105,121 +105,148 @@ fn temporary_path(upload: &UploadSession) -> String {
     format!("{STORE_ID}/.coven-uploads/{}/{temporary}", crate::test_utils::DEVICE.0)
 }
 
-#[tokio::test]
-async fn resume_keeps_the_temporary_after_final_part_copy_and_cleanup_reply_loss() {
-    for (failure, record_error_state) in
-        ["part", "copy", "monitor", "delete_refused", "delete_reply"]
-            .into_iter()
-            .flat_map(|failure| [false, true].map(|record| (failure, record)))
-    {
-        let state = remote();
-        let server =
-            TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
-        let storage = provider(&server.url);
-        let mut upload = storage.begin_upload(&path(), 4).await.unwrap();
-        let recorded = upload.encode().unwrap();
-        let temporary = temporary_path(&upload);
-        state.lock().unwrap().fail_reply = failure == "part";
-        let part = storage.upload_part(&mut upload, b"data").await;
-        if failure == "part" {
-            assert_eq!(part.unwrap_err().failure(), StorageFailure::Network);
-        } else {
-            part.unwrap();
-            {
-                let mut state = state.lock().unwrap();
-                state.fail_copy_reply = failure == "copy";
-                state.fail_monitor = failure == "monitor";
-                state.refuse_temporary_delete = failure == "delete_refused";
-                state.lose_temporary_delete_reply = failure == "delete_reply";
-            }
-            assert!(storage.finish_upload(&mut upload).await.is_err());
+/// `failure` names what the upload loses, and `record_error_state` says
+/// whether its session is saved after the failure or before its first part.
+async fn a_resume_keeps_its_temporary(failure: &str, record_error_state: bool) {
+    let state = remote();
+    let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
+    let storage = provider(&server.url);
+    let mut upload = storage.begin_upload(&path(), 4).await.unwrap();
+    let recorded = upload.encode().unwrap();
+    let temporary = temporary_path(&upload);
+    state.lock().unwrap().fail_reply = failure == "part";
+    let part = storage.upload_part(&mut upload, b"data").await;
+    if failure == "part" {
+        assert_eq!(part.unwrap_err().failure(), StorageFailure::Network);
+    } else {
+        part.unwrap();
+        {
+            let mut state = state.lock().unwrap();
+            state.fail_copy_reply = failure == "copy";
+            state.fail_monitor = failure == "monitor";
+            state.refuse_temporary_delete = failure == "delete_refused";
+            state.lose_temporary_delete_reply = failure == "delete_reply";
         }
-        assert!(!upload.is_complete());
-        assert_eq!(state.lock().unwrap().files.contains_key(&temporary), failure != "delete_reply");
-        let listed = storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap();
-        assert_eq!(listed.len(), usize::from(failure != "part"));
-        state.lock().unwrap().refuse_temporary_delete = false;
-        let latest = upload.encode().unwrap();
-        let saved = if record_error_state { latest.as_bytes() } else { recorded.as_bytes() };
-        let mut resumed = UploadSession::decode(saved).unwrap();
-        assert_eq!(temporary_path(&resumed), temporary);
-        storage.resume_upload(&mut resumed).await.unwrap();
-        if resumed.confirmed_bytes() == 0 {
-            storage.upload_part(&mut resumed, b"data").await.unwrap();
-        }
-        storage.finish_upload(&mut resumed).await.unwrap();
-        assert!(resumed.is_complete());
-        assert_eq!(storage.read(&path()).await.unwrap(), b"data");
-        assert!(!state.lock().unwrap().files.contains_key(&temporary));
-        let copies = state.lock().unwrap().copies;
-        storage.finish_upload(&mut resumed).await.unwrap();
-        assert_eq!(state.lock().unwrap().copies, copies);
-        assert_eq!(copies, 1, "resume must not submit another successful copy");
-        let mut stale = UploadSession::decode(recorded.as_bytes()).unwrap();
-        storage.resume_upload(&mut stale).await.unwrap();
-        assert_eq!(stale.confirmed_bytes(), 0);
-        storage.upload_part(&mut stale, b"data").await.unwrap();
-        assert!(stale.is_complete());
+        assert!(storage.finish_upload(&mut upload).await.is_err());
     }
+    assert!(!upload.is_complete());
+    assert_eq!(state.lock().unwrap().files.contains_key(&temporary), failure != "delete_reply");
+    let listed = storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap();
+    assert_eq!(listed.len(), usize::from(failure != "part"));
+    state.lock().unwrap().refuse_temporary_delete = false;
+    let latest = upload.encode().unwrap();
+    let saved = if record_error_state { latest.as_bytes() } else { recorded.as_bytes() };
+    let mut resumed = UploadSession::decode(saved).unwrap();
+    assert_eq!(temporary_path(&resumed), temporary);
+    storage.resume_upload(&mut resumed).await.unwrap();
+    if resumed.confirmed_bytes() == 0 {
+        storage.upload_part(&mut resumed, b"data").await.unwrap();
+    }
+    storage.finish_upload(&mut resumed).await.unwrap();
+    assert!(resumed.is_complete());
+    assert_eq!(storage.read(&path()).await.unwrap(), b"data");
+    assert!(!state.lock().unwrap().files.contains_key(&temporary));
+    let copies = state.lock().unwrap().copies;
+    storage.finish_upload(&mut resumed).await.unwrap();
+    assert_eq!(state.lock().unwrap().copies, copies);
+    assert_eq!(copies, 1, "resume must not submit another successful copy");
+    let mut stale = UploadSession::decode(recorded.as_bytes()).unwrap();
+    storage.resume_upload(&mut stale).await.unwrap();
+    assert_eq!(stale.confirmed_bytes(), 0);
+    storage.upload_part(&mut stale, b"data").await.unwrap();
+    assert!(stale.is_complete());
 }
 
-#[tokio::test]
-async fn abandoned_recording_removes_open_and_assembled_temporaries() {
-    for assembled in [false, true] {
-        let state = remote();
-        let server =
-            TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
-        let storage = provider(&server.url);
-        let total = if assembled { 4 } else { crate::session::ONEDRIVE_PART_SIZE as u64 + 1 };
-        let mut upload = storage.begin_upload(&path(), total).await.unwrap();
-        let recorded = upload.encode().unwrap();
-        let bytes = vec![7; total.min(upload.part_size() as u64) as usize];
-        storage.upload_part(&mut upload, &bytes).await.unwrap();
-        assert_eq!(state.lock().unwrap().files.len(), 1);
-        assert!(storage.status(&path()).await.unwrap().is_none());
-        assert!(storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap().is_empty());
-        let abandoned = UploadSession::decode(recorded.as_bytes()).unwrap();
-        storage.abort_upload(&abandoned).await.unwrap();
-        storage.abort_upload(&abandoned).await.unwrap();
-        assert!(state.lock().unwrap().files.is_empty());
-        // With only the planned record, the native capability was lost. Its
-        // unfinished session can expire, but its visible temporary is removed.
-        assert!(state
-            .lock()
-            .unwrap()
-            .uploads
-            .values()
-            .all(|(name, _)| { name == &temporary_path(&abandoned) }));
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    a_resume_keeps_its_temporary;
+    a_resume_keeps_its_temporary_after_the_final_parts_reply_from_the_first_record("part", false);
+    a_resume_keeps_its_temporary_after_the_final_parts_reply_from_the_latest_record("part", true);
+    a_resume_keeps_its_temporary_after_the_copys_reply_from_the_first_record("copy", false);
+    a_resume_keeps_its_temporary_after_the_copys_reply_from_the_latest_record("copy", true);
+    a_resume_keeps_its_temporary_after_the_copys_monitor_from_the_first_record("monitor", false);
+    a_resume_keeps_its_temporary_after_the_copys_monitor_from_the_latest_record("monitor", true);
+    a_resume_keeps_its_temporary_after_a_refused_cleanup_from_the_first_record(
+        "delete_refused",
+        false
+    );
+    a_resume_keeps_its_temporary_after_a_refused_cleanup_from_the_latest_record(
+        "delete_refused",
+        true
+    );
+    a_resume_keeps_its_temporary_after_the_cleanups_reply_from_the_first_record(
+        "delete_reply",
+        false
+    );
+    a_resume_keeps_its_temporary_after_the_cleanups_reply_from_the_latest_record(
+        "delete_reply",
+        true
+    );
 }
 
-#[tokio::test]
-async fn copy_conflict_preserves_destination_and_deletion_failure_stays_visible() {
-    for refuse_delete in [false, true] {
-        let state = remote();
-        let server =
-            TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
-        let storage = provider(&server.url);
-        storage.create(&path(), b"keep").await.unwrap();
-        let before = storage.status(&path()).await.unwrap().unwrap();
-        let mut upload = storage.begin_upload(&path(), 4).await.unwrap();
-        let temporary = temporary_path(&upload);
-        storage.upload_part(&mut upload, b"else").await.unwrap();
-        state.lock().unwrap().refuse_temporary_delete = refuse_delete;
-        let error = storage.finish_upload(&mut upload).await.unwrap_err();
-        assert_eq!(error.failure(), StorageFailure::AlreadyExists);
-        if refuse_delete {
-            assert!(matches!(error, StorageError::Cleanup { operation, cleanup }
+async fn an_abandoned_recording_removes_its_temporary(assembled: bool) {
+    let state = remote();
+    let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
+    let storage = provider(&server.url);
+    let total = if assembled { 4 } else { crate::session::ONEDRIVE_PART_SIZE as u64 + 1 };
+    let mut upload = storage.begin_upload(&path(), total).await.unwrap();
+    let recorded = upload.encode().unwrap();
+    let bytes = vec![7; total.min(upload.part_size() as u64) as usize];
+    storage.upload_part(&mut upload, &bytes).await.unwrap();
+    assert_eq!(state.lock().unwrap().files.len(), 1);
+    assert!(storage.status(&path()).await.unwrap().is_none());
+    assert!(storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap().is_empty());
+    let abandoned = UploadSession::decode(recorded.as_bytes()).unwrap();
+    storage.abort_upload(&abandoned).await.unwrap();
+    storage.abort_upload(&abandoned).await.unwrap();
+    assert!(state.lock().unwrap().files.is_empty());
+    // With only the planned record, the native capability was lost. Its
+    // unfinished session can expire, but its visible temporary is removed.
+    assert!(state
+        .lock()
+        .unwrap()
+        .uploads
+        .values()
+        .all(|(name, _)| { name == &temporary_path(&abandoned) }));
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_abandoned_recording_removes_its_temporary;
+    an_abandoned_recording_removes_its_open_temporary(false);
+    an_abandoned_recording_removes_its_assembled_temporary(true);
+}
+
+async fn a_copy_conflict_preserves_its_destination(refuse_delete: bool) {
+    let state = remote();
+    let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
+    let storage = provider(&server.url);
+    storage.create(&path(), b"keep").await.unwrap();
+    let before = storage.status(&path()).await.unwrap().unwrap();
+    let mut upload = storage.begin_upload(&path(), 4).await.unwrap();
+    let temporary = temporary_path(&upload);
+    storage.upload_part(&mut upload, b"else").await.unwrap();
+    state.lock().unwrap().refuse_temporary_delete = refuse_delete;
+    let error = storage.finish_upload(&mut upload).await.unwrap_err();
+    assert_eq!(error.failure(), StorageFailure::AlreadyExists);
+    if refuse_delete {
+        assert!(matches!(error, StorageError::Cleanup { operation, cleanup }
                 if operation.failure() == StorageFailure::AlreadyExists && cleanup.failure() == StorageFailure::PermissionDenied));
-        }
-        assert!(!upload.is_complete());
-        assert_eq!(state.lock().unwrap().files.contains_key(&temporary), refuse_delete);
-        assert_eq!(storage.read(&path()).await.unwrap(), b"keep");
-        assert_eq!(storage.status(&path()).await.unwrap().unwrap(), before);
-        state.lock().unwrap().refuse_temporary_delete = false;
-        storage.abort_upload(&upload).await.unwrap();
-        assert_eq!(state.lock().unwrap().files.len(), 1);
     }
+    assert!(!upload.is_complete());
+    assert_eq!(state.lock().unwrap().files.contains_key(&temporary), refuse_delete);
+    assert_eq!(storage.read(&path()).await.unwrap(), b"keep");
+    assert_eq!(storage.status(&path()).await.unwrap().unwrap(), before);
+    state.lock().unwrap().refuse_temporary_delete = false;
+    storage.abort_upload(&upload).await.unwrap();
+    assert_eq!(state.lock().unwrap().files.len(), 1);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_copy_conflict_preserves_its_destination;
+    a_copy_conflict_preserves_the_destination(false);
+    a_copy_conflict_with_a_failed_deletion_reports_both(true);
 }
 
 #[tokio::test]
@@ -389,36 +416,42 @@ async fn expired_copy_monitor_requires_byte_verification_before_completion() {
     assert_eq!(state.lock().unwrap().files.len(), 1);
 }
 
-#[tokio::test]
-async fn a_recorded_copy_refusal_can_restart_after_its_temporary_is_deleted() {
-    for (code, expected) in [
-        ("accessDenied", StorageFailure::PermissionDenied),
-        ("activityLimitReached", StorageFailure::RateLimited),
-    ] {
-        let state = remote();
-        let server =
-            TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
-        let storage = provider(&server.url);
-        let mut upload = storage.begin_upload(&path(), 4).await.unwrap();
-        storage.upload_part(&mut upload, b"data").await.unwrap();
-        let failure = json!({"status":"failed","error":{"code":code}});
-        state.lock().unwrap().monitor_replies.extend([(200, failure.clone()), (200, failure)]);
-        assert_eq!(storage.finish_upload(&mut upload).await.unwrap_err().failure(), expected);
-        assert!(state.lock().unwrap().files.is_empty());
-        let mut resumed = UploadSession::decode(upload.encode().unwrap().as_bytes()).unwrap();
-        assert_eq!(
-            storage.resume_upload(&mut resumed).await.unwrap_err().failure(),
-            StorageFailure::SessionExpired
-        );
-        // Restore access for the new copy; the old job's failure is terminal.
-        state.lock().unwrap().monitor_replies.clear();
-        let mut restarted = storage.restart_upload(&resumed).await.unwrap();
-        storage.upload_part(&mut restarted, b"data").await.unwrap();
-        storage.finish_upload(&mut restarted).await.unwrap();
-        assert!(restarted.is_complete());
-        assert_eq!(storage.read(&path()).await.unwrap(), b"data");
-        assert_eq!(state.lock().unwrap().files.len(), 1);
-    }
+async fn a_refused_copy_can_restart(code: &str, expected: StorageFailure) {
+    let state = remote();
+    let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
+    let storage = provider(&server.url);
+    let mut upload = storage.begin_upload(&path(), 4).await.unwrap();
+    storage.upload_part(&mut upload, b"data").await.unwrap();
+    let failure = json!({"status":"failed","error":{"code":code}});
+    state.lock().unwrap().monitor_replies.extend([(200, failure.clone()), (200, failure)]);
+    assert_eq!(storage.finish_upload(&mut upload).await.unwrap_err().failure(), expected);
+    assert!(state.lock().unwrap().files.is_empty());
+    let mut resumed = UploadSession::decode(upload.encode().unwrap().as_bytes()).unwrap();
+    assert_eq!(
+        storage.resume_upload(&mut resumed).await.unwrap_err().failure(),
+        StorageFailure::SessionExpired
+    );
+    // Restore access for the new copy; the old job's failure is terminal.
+    state.lock().unwrap().monitor_replies.clear();
+    let mut restarted = storage.restart_upload(&resumed).await.unwrap();
+    storage.upload_part(&mut restarted, b"data").await.unwrap();
+    storage.finish_upload(&mut restarted).await.unwrap();
+    assert!(restarted.is_complete());
+    assert_eq!(storage.read(&path()).await.unwrap(), b"data");
+    assert_eq!(state.lock().unwrap().files.len(), 1);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_refused_copy_can_restart;
+    a_denied_copy_can_restart_after_its_temporary_is_deleted(
+        "accessDenied",
+        StorageFailure::PermissionDenied
+    );
+    a_throttled_copy_can_restart_after_its_temporary_is_deleted(
+        "activityLimitReached",
+        StorageFailure::RateLimited
+    );
 }
 
 #[tokio::test]

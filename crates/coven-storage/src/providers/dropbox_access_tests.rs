@@ -13,124 +13,170 @@ async fn removal_result(status: Value) -> Result<Vec<RetainedAccess>, StorageErr
     result
 }
 
-#[tokio::test]
-async fn removal_completion_without_parent_access_is_revoked() {
-    // Dropbox's check_remove_member_job_status example is {".tag":"complete"}.
-    // MemberAccessLevelResult's fields are all optional and live beside the tag.
-    for status in [
-        json!({".tag":"complete"}),
-        json!({".tag":"complete","access_level":null,"warning":null,"access_details":null}),
-        json!({".tag":"complete","warning":"","access_details":[]}),
-    ] {
-        assert_eq!(removal_result(status).await.unwrap(), Vec::<RetainedAccess>::new());
-    }
+/// Dropbox's check_remove_member_job_status example is {".tag":"complete"}.
+/// MemberAccessLevelResult's fields are all optional and live beside the tag.
+async fn a_completion_without_parent_access_is_revoked(status: Value) {
+    assert_eq!(removal_result(status).await.unwrap(), Vec::<RetainedAccess>::new());
 }
 
-#[tokio::test]
-async fn removal_completion_reports_each_documented_parent_access_level() {
-    for level in ["owner", "editor", "viewer", "viewer_no_comment", "traverse", "no_access"] {
-        for details in [None, Some(Value::Null), Some(json!([]))] {
-            let mut status = json!({".tag":"complete","access_level":{".tag":level}});
-            if let Some(details) = details {
-                status["access_details"] = details;
-            }
-            assert_eq!(
-                removal_result(status).await.unwrap(),
-                vec![RetainedAccess {
-                    provider_id: "dbid:member".into(),
-                    reason: RetainedAccessReason::Inherited,
-                }]
-            );
-        }
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    a_completion_without_parent_access_is_revoked;
+    a_bare_completion_is_revoked(json!({".tag":"complete"}));
+    a_completion_with_null_fields_is_revoked(
+        json!({".tag":"complete","access_level":null,"warning":null,"access_details":null})
+    );
+    a_completion_with_empty_fields_is_revoked(
+        json!({".tag":"complete","warning":"","access_details":[]})
+    );
 }
 
-#[tokio::test]
-async fn removal_completion_reports_parent_folders_from_access_details() {
-    // ParentFolderAccessInfo's documented example, repeated for two parents.
-    for level in [None, Some(Value::Null), Some(json!({".tag":"viewer"}))] {
-        let mut status = json!({".tag":"complete","warning":"Access through a parent folder",
-        "access_details":[
-            {"folder_name":"Shared Folder","shared_folder_id":"84528192421","permissions":[],"path":"/Shared Folder"},
-            {"folder_name":"Another Folder","shared_folder_id":"84528192422","permissions":[],"path":"/Another Folder"}
-        ]});
-        if let Some(level) = level {
-            status["access_level"] = level;
-        }
-        assert_eq!(
-            removal_result(status).await.unwrap(),
-            vec![
-                RetainedAccess {
-                    provider_id: "84528192421".into(),
-                    reason: RetainedAccessReason::Inherited
-                },
-                RetainedAccess {
-                    provider_id: "84528192422".into(),
-                    reason: RetainedAccessReason::Inherited
-                },
-            ]
-        );
+async fn a_parent_access_level_is_reported(level: &str, details: Option<Value>) {
+    let mut status = json!({".tag":"complete","access_level":{".tag":level}});
+    if let Some(details) = details {
+        status["access_details"] = details;
     }
+    assert_eq!(
+        removal_result(status).await.unwrap(),
+        vec![RetainedAccess {
+            provider_id: "dbid:member".into(),
+            reason: RetainedAccessReason::Inherited,
+        }]
+    );
 }
 
-#[tokio::test]
-async fn removal_rejects_unknown_or_malformed_completion_results() {
-    for status in [
-        Value::Null,
-        json!("complete"),
-        json!({}),
-        json!({".tag":"unknown"}),
-        json!({".tag":"complete","complete":{}}),
-        json!({".tag":"complete","unexpected":{}}),
-        json!({".tag":"complete","access_level":{".tag":"unknown"}}),
-        json!({".tag":"complete","access_level":{}}),
-        json!({".tag":"complete","access_level":"viewer"}),
-        json!({".tag":"complete","warning":false}),
-        json!({".tag":"complete","access_details":{}}),
-        json!({".tag":"complete","access_details":[{}]}),
-        json!({".tag":"complete","access_details":[{"shared_folder_id":""}]}),
-    ] {
-        assert_eq!(
-            removal_result(status.clone()).await.unwrap_err().failure(),
-            StorageFailure::Protocol,
-            "{status}"
-        );
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    a_parent_access_level_is_reported;
+    a_parents_owner_level_without_details_is_reported("owner", None);
+    a_parents_owner_level_with_null_details_is_reported("owner", Some(Value::Null));
+    a_parents_owner_level_with_empty_details_is_reported("owner", Some(json!([])));
+    a_parents_editor_level_without_details_is_reported("editor", None);
+    a_parents_editor_level_with_null_details_is_reported("editor", Some(Value::Null));
+    a_parents_editor_level_with_empty_details_is_reported("editor", Some(json!([])));
+    a_parents_viewer_level_without_details_is_reported("viewer", None);
+    a_parents_viewer_level_with_null_details_is_reported("viewer", Some(Value::Null));
+    a_parents_viewer_level_with_empty_details_is_reported("viewer", Some(json!([])));
+    a_parents_viewer_no_comment_level_without_details_is_reported("viewer_no_comment", None);
+    a_parents_viewer_no_comment_level_with_null_details_is_reported(
+        "viewer_no_comment",
+        Some(Value::Null)
+    );
+    a_parents_viewer_no_comment_level_with_empty_details_is_reported(
+        "viewer_no_comment",
+        Some(json!([]))
+    );
+    a_parents_traverse_level_without_details_is_reported("traverse", None);
+    a_parents_traverse_level_with_null_details_is_reported("traverse", Some(Value::Null));
+    a_parents_traverse_level_with_empty_details_is_reported("traverse", Some(json!([])));
+    a_parents_no_access_level_without_details_is_reported("no_access", None);
+    a_parents_no_access_level_with_null_details_is_reported("no_access", Some(Value::Null));
+    a_parents_no_access_level_with_empty_details_is_reported("no_access", Some(json!([])));
 }
 
-#[tokio::test]
-async fn removal_launch_requires_the_documented_async_job_id() {
-    // remove_folder_member returns async.LaunchResultBase, with no sync variant:
-    // https://github.com/dropbox/dropbox-api-spec/blob/main/sharing.stone
-    for launch in [
-        Value::Null,
-        json!({}),
-        json!({".tag":"complete"}),
-        json!({".tag":"unknown"}),
-        json!({".tag":"async_job_id"}),
-        json!({".tag":"async_job_id","async_job_id":""}),
-    ] {
-        let state = Arc::new(Mutex::new(Remote::default()));
-        state.lock().unwrap().members.insert("member".into(), "editor".into());
-        let server = TestServer::new(
-            Router::new()
-                .route(
-                    "/2/sharing/remove_folder_member",
-                    axum::routing::post(move || {
-                        let launch = launch.clone();
-                        async move { reply(launch) }
-                    }),
-                )
-                .fallback(endpoint)
-                .with_state(state.clone()),
-        )
-        .await;
-        assert_eq!(
-            provider(&server.url).revoke_access("member").await.unwrap_err().failure(),
-            StorageFailure::Protocol
-        );
-        assert!(state.lock().unwrap().members.contains_key("member"));
+/// ParentFolderAccessInfo's documented example, repeated for two parents.
+async fn a_completion_reports_its_parent_folders(level: Option<Value>) {
+    let mut status = json!({".tag":"complete","warning":"Access through a parent folder",
+    "access_details":[
+        {"folder_name":"Shared Folder","shared_folder_id":"84528192421","permissions":[],"path":"/Shared Folder"},
+        {"folder_name":"Another Folder","shared_folder_id":"84528192422","permissions":[],"path":"/Another Folder"}
+    ]});
+    if let Some(level) = level {
+        status["access_level"] = level;
     }
+    assert_eq!(
+        removal_result(status).await.unwrap(),
+        vec![
+            RetainedAccess {
+                provider_id: "84528192421".into(),
+                reason: RetainedAccessReason::Inherited
+            },
+            RetainedAccess {
+                provider_id: "84528192422".into(),
+                reason: RetainedAccessReason::Inherited
+            },
+        ]
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_completion_reports_its_parent_folders;
+    a_completion_without_a_level_reports_its_parent_folders(None);
+    a_completion_with_a_null_level_reports_its_parent_folders(Some(Value::Null));
+    a_completion_with_a_level_reports_its_parent_folders(Some(json!({".tag":"viewer"})));
+}
+
+async fn a_malformed_completion_is_rejected(status: Value) {
+    assert_eq!(
+        removal_result(status.clone()).await.unwrap_err().failure(),
+        StorageFailure::Protocol,
+        "{status}"
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_malformed_completion_is_rejected;
+    a_null_removal_status_is_rejected(Value::Null);
+    a_bare_text_removal_status_is_rejected(json!("complete"));
+    an_untagged_removal_status_is_rejected(json!({}));
+    an_unknown_removal_status_is_rejected(json!({".tag":"unknown"}));
+    a_completion_with_a_nested_result_is_rejected(json!({".tag":"complete","complete":{}}));
+    a_completion_with_an_unexpected_field_is_rejected(json!({".tag":"complete","unexpected":{}}));
+    a_completion_with_an_unknown_level_is_rejected(
+        json!({".tag":"complete","access_level":{".tag":"unknown"}})
+    );
+    a_completion_with_an_untagged_level_is_rejected(json!({".tag":"complete","access_level":{}}));
+    a_completion_with_a_bare_text_level_is_rejected(
+        json!({".tag":"complete","access_level":"viewer"})
+    );
+    a_completion_with_a_malformed_warning_is_rejected(json!({".tag":"complete","warning":false}));
+    a_completion_with_details_that_are_no_list_is_rejected(
+        json!({".tag":"complete","access_details":{}})
+    );
+    a_completion_with_an_empty_detail_is_rejected(json!({".tag":"complete","access_details":[{}]}));
+    a_completion_with_an_empty_folder_id_is_rejected(
+        json!({".tag":"complete","access_details":[{"shared_folder_id":""}]})
+    );
+}
+
+/// remove_folder_member returns async.LaunchResultBase, with no sync variant:
+/// https://github.com/dropbox/dropbox-api-spec/blob/main/sharing.stone
+async fn a_launch_without_a_job_id_is_rejected(launch: Value) {
+    let state = Arc::new(Mutex::new(Remote::default()));
+    state.lock().unwrap().members.insert("member".into(), "editor".into());
+    let server = TestServer::new(
+        Router::new()
+            .route(
+                "/2/sharing/remove_folder_member",
+                axum::routing::post(move || {
+                    let launch = launch.clone();
+                    async move { reply(launch) }
+                }),
+            )
+            .fallback(endpoint)
+            .with_state(state.clone()),
+    )
+    .await;
+    assert_eq!(
+        provider(&server.url).revoke_access("member").await.unwrap_err().failure(),
+        StorageFailure::Protocol
+    );
+    assert!(state.lock().unwrap().members.contains_key("member"));
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_launch_without_a_job_id_is_rejected;
+    a_null_removal_launch_is_rejected(Value::Null);
+    an_untagged_removal_launch_is_rejected(json!({}));
+    a_removal_launch_that_says_complete_is_rejected(json!({".tag":"complete"}));
+    an_unknown_removal_launch_is_rejected(json!({".tag":"unknown"}));
+    a_removal_launch_without_its_job_id_is_rejected(json!({".tag":"async_job_id"}));
+    a_removal_launch_with_an_empty_job_id_is_rejected(
+        json!({".tag":"async_job_id","async_job_id":""})
+    );
 }
 
 #[tokio::test]

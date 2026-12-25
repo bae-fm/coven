@@ -176,53 +176,58 @@ async fn gcs_multipart_copy_preserves_occupied_bytes_and_removes_temporaries() {
     assert_eq!(state.objects.keys().collect::<Vec<_>>(), vec![path.as_str()]);
 }
 
-#[tokio::test]
-async fn gcs_resume_reuses_its_temporary_after_assembly_copy_or_delete_reply_loss() {
-    for lost in ["assembly", "copy", "delete_refused", "delete_reply"] {
-        let state = Arc::new(Mutex::new(Remote { gcs: true, ..Remote::default() }));
-        let server =
-            TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
-        let storage = gcs_provider(&server.url);
-        let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
-        let mut session = storage.begin_upload(&path, 4).await.unwrap();
-        // The caller saves the plan its first part's admission marked.
-        let permit = storage.admit_part(&mut session, b"data").unwrap();
-        let recorded = session.encode().unwrap();
-        let temporary = storage.provider().session_key(&session).unwrap();
-        assert!(temporary
-            .starts_with(&format!("{STORE_ID}/.coven-uploads/{}/", crate::test_utils::DEVICE.0)));
-        assert_eq!(session.device(), crate::test_utils::DEVICE);
-        assert!(ObjectPath::parse(&temporary).is_err());
-        storage.send_part(permit, &mut session, &ByteProgress::unread()).await.unwrap();
-        {
-            let mut state = state.lock().unwrap();
-            state.fail_completion_reply = lost == "assembly";
-            state.fail_copy_reply = lost == "copy";
-            state.refuse_temporary_delete = lost == "delete_refused";
-            state.lose_temporary_delete_reply = lost == "delete_reply";
-        }
-        assert!(storage.finish_upload(&mut session).await.is_err());
-        assert!(!session.is_complete());
-        assert_eq!(state.lock().unwrap().objects.contains_key(&temporary), lost != "delete_reply");
-        // Listing a store must not treat an unfinished temporary as published bytes.
-        let listed = storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap();
-        assert_eq!(listed.len(), usize::from(lost != "assembly"));
-        state.lock().unwrap().refuse_temporary_delete = false;
-        let mut resumed = UploadSession::decode(recorded.as_bytes()).unwrap();
-        assert_eq!(storage.provider().session_key(&resumed).unwrap(), temporary);
-        storage.resume_upload(&mut resumed).await.unwrap();
-        assert!(resumed.is_complete());
-        assert_eq!(resumed.confirmed_bytes(), 4);
-        assert_eq!(storage.read(&path).await.unwrap(), b"data");
-        assert!(!state.lock().unwrap().objects.contains_key(&temporary));
-        let copies = state.lock().unwrap().copies;
-        storage.finish_upload(&mut resumed).await.unwrap();
-        assert_eq!(state.lock().unwrap().copies, copies);
-        // The recording may precede both publication and deletion.
-        let mut stale = UploadSession::decode(recorded.as_bytes()).unwrap();
-        storage.resume_upload(&mut stale).await.unwrap();
-        assert!(stale.is_complete());
+async fn a_gcs_resume_reuses_its_temporary(lost: &str) {
+    let state = Arc::new(Mutex::new(Remote { gcs: true, ..Remote::default() }));
+    let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
+    let storage = gcs_provider(&server.url);
+    let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
+    let mut session = storage.begin_upload(&path, 4).await.unwrap();
+    // The caller saves the plan its first part's admission marked.
+    let permit = storage.admit_part(&mut session, b"data").unwrap();
+    let recorded = session.encode().unwrap();
+    let temporary = storage.provider().session_key(&session).unwrap();
+    assert!(temporary
+        .starts_with(&format!("{STORE_ID}/.coven-uploads/{}/", crate::test_utils::DEVICE.0)));
+    assert_eq!(session.device(), crate::test_utils::DEVICE);
+    assert!(ObjectPath::parse(&temporary).is_err());
+    storage.send_part(permit, &mut session, &ByteProgress::unread()).await.unwrap();
+    {
+        let mut state = state.lock().unwrap();
+        state.fail_completion_reply = lost == "assembly";
+        state.fail_copy_reply = lost == "copy";
+        state.refuse_temporary_delete = lost == "delete_refused";
+        state.lose_temporary_delete_reply = lost == "delete_reply";
     }
+    assert!(storage.finish_upload(&mut session).await.is_err());
+    assert!(!session.is_complete());
+    assert_eq!(state.lock().unwrap().objects.contains_key(&temporary), lost != "delete_reply");
+    // Listing a store must not treat an unfinished temporary as published bytes.
+    let listed = storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap();
+    assert_eq!(listed.len(), usize::from(lost != "assembly"));
+    state.lock().unwrap().refuse_temporary_delete = false;
+    let mut resumed = UploadSession::decode(recorded.as_bytes()).unwrap();
+    assert_eq!(storage.provider().session_key(&resumed).unwrap(), temporary);
+    storage.resume_upload(&mut resumed).await.unwrap();
+    assert!(resumed.is_complete());
+    assert_eq!(resumed.confirmed_bytes(), 4);
+    assert_eq!(storage.read(&path).await.unwrap(), b"data");
+    assert!(!state.lock().unwrap().objects.contains_key(&temporary));
+    let copies = state.lock().unwrap().copies;
+    storage.finish_upload(&mut resumed).await.unwrap();
+    assert_eq!(state.lock().unwrap().copies, copies);
+    // The recording may precede both publication and deletion.
+    let mut stale = UploadSession::decode(recorded.as_bytes()).unwrap();
+    storage.resume_upload(&mut stale).await.unwrap();
+    assert!(stale.is_complete());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_gcs_resume_reuses_its_temporary;
+    a_gcs_resume_reuses_its_temporary_after_a_lost_assembly_reply("assembly");
+    a_gcs_resume_reuses_its_temporary_after_a_lost_copy_reply("copy");
+    a_gcs_resume_reuses_its_temporary_after_a_refused_delete("delete_refused");
+    a_gcs_resume_reuses_its_temporary_after_a_lost_delete_reply("delete_reply");
 }
 
 #[tokio::test]
@@ -502,41 +507,45 @@ async fn every_object_copy_retry_after_a_crash_removes_the_staged_temporary() {
 /// exists: the first part initiates it. An initiation whose reply was lost
 /// is found under the recording's name and aborted on resume or abort, so
 /// no upload outlives a recording that does not name it (Appendix E.10).
-#[tokio::test]
-async fn a_planned_session_aborts_an_initiation_whose_reply_was_lost() {
-    for abandon in [false, true] {
-        let (_server, state, storage) = every_object_provider().await;
-        let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
-        let mut session = storage.begin_upload(&path, 4).await.unwrap();
-        let permit = storage.admit_part(&mut session, b"data").unwrap();
-        let recorded = session.encode().unwrap();
-        assert!(state.lock().unwrap().requests.is_empty(), "named before any request");
-        state.lock().unwrap().lose_initiation_reply = true;
-        assert_eq!(
-            storage
-                .send_part(permit, &mut session, &ByteProgress::unread())
-                .await
-                .unwrap_err()
-                .failure(),
-            StorageFailure::Network
-        );
-        assert_eq!(state.lock().unwrap().uploads.len(), 1);
-        let mut resumed = UploadSession::decode(recorded.as_bytes()).unwrap();
-        if abandon {
-            storage.abort_upload(&resumed).await.unwrap();
-            assert!(state.lock().unwrap().uploads.is_empty());
-            continue;
-        }
-        storage.resume_upload(&mut resumed).await.unwrap();
-        assert_eq!(resumed.confirmed_bytes(), 0);
+async fn a_planned_session_aborts_its_lost_initiation(abandon: bool) {
+    let (_server, state, storage) = every_object_provider().await;
+    let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
+    let mut session = storage.begin_upload(&path, 4).await.unwrap();
+    let permit = storage.admit_part(&mut session, b"data").unwrap();
+    let recorded = session.encode().unwrap();
+    assert!(state.lock().unwrap().requests.is_empty(), "named before any request");
+    state.lock().unwrap().lose_initiation_reply = true;
+    assert_eq!(
+        storage
+            .send_part(permit, &mut session, &ByteProgress::unread())
+            .await
+            .unwrap_err()
+            .failure(),
+        StorageFailure::Network
+    );
+    assert_eq!(state.lock().unwrap().uploads.len(), 1);
+    let mut resumed = UploadSession::decode(recorded.as_bytes()).unwrap();
+    if abandon {
+        storage.abort_upload(&resumed).await.unwrap();
         assert!(state.lock().unwrap().uploads.is_empty());
-        storage.upload_part(&mut resumed, b"data").await.unwrap();
-        storage.finish_upload(&mut resumed).await.unwrap();
-        assert!(resumed.is_complete());
-        assert_eq!(storage.read(&path).await.unwrap(), b"data");
-        assert!(state.lock().unwrap().uploads.is_empty());
-        assert_eq!(temporaries(&state), 0);
+        return;
     }
+    storage.resume_upload(&mut resumed).await.unwrap();
+    assert_eq!(resumed.confirmed_bytes(), 0);
+    assert!(state.lock().unwrap().uploads.is_empty());
+    storage.upload_part(&mut resumed, b"data").await.unwrap();
+    storage.finish_upload(&mut resumed).await.unwrap();
+    assert!(resumed.is_complete());
+    assert_eq!(storage.read(&path).await.unwrap(), b"data");
+    assert!(state.lock().unwrap().uploads.is_empty());
+    assert_eq!(temporaries(&state), 0);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_planned_session_aborts_its_lost_initiation;
+    a_resumed_session_aborts_an_initiation_whose_reply_was_lost(false);
+    an_abandoned_session_aborts_an_initiation_whose_reply_was_lost(true);
 }
 
 /// A copy request the fake holds before serving it: it reports its arrival
@@ -565,40 +574,44 @@ pub(super) async fn hold_copy(state: &Mutex<Remote>, headers: &HeaderMap) {
 /// published nothing, a conflict whose repeated create publishes (Appendix E.10,
 /// `CopyPublication.Recorded.shared_never_fails`,
 /// `shared_occupied_identical`, `retry_publishes`).
-#[tokio::test]
-async fn every_object_copy_settles_a_copy_whose_shared_temporary_is_gone() {
-    for second_publishes in [true, false] {
-        let (_server, state, storage) = every_object_provider().await;
-        let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
-        let (arrived, arrival) = tokio::sync::oneshot::channel();
-        let (release, released) = tokio::sync::oneshot::channel();
-        state.lock().unwrap().held_copy = Some(HeldCopy { arrived, release: released });
-        let (first, second) = tokio::join!(storage.create(&path, b"bytes"), async {
-            arrival.await.unwrap();
-            state.lock().unwrap().refuse_copy = !second_publishes;
-            let second = storage.create(&path, b"bytes").await;
-            state.lock().unwrap().refuse_copy = false;
-            release.send(()).unwrap();
-            second
-        });
-        assert_eq!(temporaries(&state), 0);
-        if second_publishes {
-            second.unwrap();
-            let first = first.unwrap_err();
-            assert!(!matches!(first, StorageError::Cleanup { .. }));
-            assert_eq!(first.failure(), StorageFailure::AlreadyExists);
-            assert_eq!(storage.read(&path).await.unwrap(), b"bytes");
-            continue;
-        }
-        assert_eq!(second.unwrap_err().failure(), StorageFailure::PermissionDenied);
+async fn a_copy_whose_shared_temporary_is_gone_settles(second_publishes: bool) {
+    let (_server, state, storage) = every_object_provider().await;
+    let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
+    let (arrived, arrival) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    state.lock().unwrap().held_copy = Some(HeldCopy { arrived, release: released });
+    let (first, second) = tokio::join!(storage.create(&path, b"bytes"), async {
+        arrival.await.unwrap();
+        state.lock().unwrap().refuse_copy = !second_publishes;
+        let second = storage.create(&path, b"bytes").await;
+        state.lock().unwrap().refuse_copy = false;
+        release.send(()).unwrap();
+        second
+    });
+    assert_eq!(temporaries(&state), 0);
+    if second_publishes {
+        second.unwrap();
         let first = first.unwrap_err();
-        assert_eq!(first.failure(), StorageFailure::Conflict);
-        assert!(!first.retryable());
-        assert!(storage.status(&path).await.unwrap().is_none());
-        storage.create(&path, b"bytes").await.unwrap();
+        assert!(!matches!(first, StorageError::Cleanup { .. }));
+        assert_eq!(first.failure(), StorageFailure::AlreadyExists);
         assert_eq!(storage.read(&path).await.unwrap(), b"bytes");
-        assert_eq!(temporaries(&state), 0);
+        return;
     }
+    assert_eq!(second.unwrap_err().failure(), StorageFailure::PermissionDenied);
+    let first = first.unwrap_err();
+    assert_eq!(first.failure(), StorageFailure::Conflict);
+    assert!(!first.retryable());
+    assert!(storage.status(&path).await.unwrap().is_none());
+    storage.create(&path, b"bytes").await.unwrap();
+    assert_eq!(storage.read(&path).await.unwrap(), b"bytes");
+    assert_eq!(temporaries(&state), 0);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_copy_whose_shared_temporary_is_gone_settles;
+    a_copy_whose_shared_temporary_was_published_settles_as_occupied(true);
+    a_copy_whose_shared_temporary_was_refused_settles_as_a_conflict(false);
 }
 
 pub(super) fn condition_holds(state: &Remote, key: &str, headers: &HeaderMap) -> bool {

@@ -6,12 +6,10 @@ use axum::{
 };
 use std::{collections::BTreeSet, sync::Mutex};
 
-#[tokio::test]
-async fn cleanup_removes_every_version_and_marker_across_pages_in_both_xml_dialects() {
-    for google in [false, true] {
-        let deleted = Arc::new(Mutex::new(BTreeSet::new()));
-        let requests = deleted.clone();
-        let server = TestServer::new(Router::new().fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
+async fn cleanup_removes_every_version_and_marker_across_pages(google: bool) {
+    let deleted = Arc::new(Mutex::new(BTreeSet::new()));
+    let requests = deleted.clone();
+    let server = TestServer::new(Router::new().fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
             let deleted = requests.clone();
             async move {
                 let q = query(&uri);
@@ -36,14 +34,20 @@ async fn cleanup_removes_every_version_and_marker_across_pages_in_both_xml_diale
                 response(200, format!("<ListVersionsResult>{body}</ListVersionsResult>"))
             }
         })).await;
-        let settings = if google {
-            profile::CataloguedProfile::named(S3ProfileName::Gcs).settings
-        } else {
-            profile::PLAIN
-        };
-        let storage = profile_provider(&server.url, settings);
-        cleanup_versions(storage.provider(), "run/").await.unwrap();
-    }
+    let settings = if google {
+        profile::CataloguedProfile::named(S3ProfileName::Gcs).settings
+    } else {
+        profile::PLAIN
+    };
+    let storage = profile_provider(&server.url, settings);
+    cleanup_versions(storage.provider(), "run/").await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    cleanup_removes_every_version_and_marker_across_pages;
+    cleanup_removes_every_version_and_marker_in_amazons_dialect(false);
+    cleanup_removes_every_version_and_marker_in_googles_dialect(true);
 }
 
 #[tokio::test]

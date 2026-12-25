@@ -578,15 +578,14 @@ async fn listing_retains_server_time_and_size_across_pages_and_retries() {
         .await;
 }
 
-#[tokio::test]
-async fn duplicate_listing_entries_merge_or_fail_before_fetching_another_page() {
+async fn a_duplicate_listing_entry(size: u64, expected_requests: usize) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
-    for (size, expected_requests) in [(4, 2), (5, 1)] {
-        let requests = Arc::new(AtomicUsize::new(0));
-        let received = requests.clone();
-        let key = path.as_str().to_owned();
-        let server = TestServer::new(Router::new().fallback(move || {
+
+    let requests = Arc::new(AtomicUsize::new(0));
+    let received = requests.clone();
+    let key = path.as_str().to_owned();
+    let server = TestServer::new(Router::new().fallback(move || {
             let page = received.fetch_add(1, Ordering::SeqCst);
             let key = key.clone();
             async move {
@@ -598,17 +597,23 @@ async fn duplicate_listing_entries_merge_or_fail_before_fetching_another_page() 
                 response(200, format!("<ListBucketResult>{contents}</ListBucketResult>"))
             }
         })).await;
-        let result = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await;
-        if size == 4 {
-            let listed = result.unwrap();
-            assert_eq!(listed.len(), 1);
-            assert_eq!(listed[0].path, path);
-            assert_eq!(listed[0].size, 4);
-        } else {
-            assert_eq!(result.unwrap_err().failure(), StorageFailure::Protocol);
-        }
-        assert_eq!(requests.load(Ordering::SeqCst), expected_requests);
+    let result = provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await;
+    if size == 4 {
+        let listed = result.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].path, path);
+        assert_eq!(listed[0].size, 4);
+    } else {
+        assert_eq!(result.unwrap_err().failure(), StorageFailure::Protocol);
     }
+    assert_eq!(requests.load(Ordering::SeqCst), expected_requests);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_duplicate_listing_entry;
+    an_equal_duplicate_listing_entry_merges(4, 2);
+    a_different_duplicate_listing_entry_fails_before_another_page(5, 1);
 }
 
 /// S3 can answer a multipart completion with status 200 and an error
@@ -715,42 +720,66 @@ async fn permission_failures_reach_every_object_and_upload_caller() {
     assert!(errors.iter().all(|error| matches!(error, StorageError::Provider { .. })));
 }
 
-#[tokio::test]
-async fn listing_requires_an_explicit_end_or_a_fresh_nonempty_cursor() {
-    for tail in [
-        "",
-        "<IsTruncated>true</IsTruncated>",
-        "<IsTruncated>true</IsTruncated><NextContinuationToken></NextContinuationToken>",
-        "<IsTruncated>true</IsTruncated><NextContinuationToken>repeat</NextContinuationToken>",
-    ] {
-        let server = TestServer::new(Router::new().fallback(move || async move {
-            response(200, format!("<ListBucketResult>{tail}</ListBucketResult>"))
-        }))
-        .await;
-        assert_eq!(
-            provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err().failure(),
-            StorageFailure::Protocol
-        );
-    }
+async fn a_listing_refuses_its_page_end(tail: &'static str) {
+    let server = TestServer::new(Router::new().fallback(move || async move {
+        response(200, format!("<ListBucketResult>{tail}</ListBucketResult>"))
+    }))
+    .await;
+    assert_eq!(
+        provider(&server.url).list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err().failure(),
+        StorageFailure::Protocol
+    );
 }
 
-#[tokio::test]
-async fn multipart_recovery_refuses_incomplete_pages_and_empty_etags_without_advancing() {
-    for tail in ["", "<IsTruncated>true</IsTruncated>", "<IsTruncated>true</IsTruncated><NextPartNumberMarker></NextPartNumberMarker>", "<IsTruncated>true</IsTruncated><NextPartNumberMarker>1</NextPartNumberMarker>", "<IsTruncated>false</IsTruncated><Part><PartNumber>1</PartNumber><Size>4</Size><ETag></ETag></Part>"] {
-        let server=TestServer::new(Router::new().fallback(move |method:Method,uri:Uri|async move {
+coven_foundation::test_cases! {
+    tokio::test;
+    a_listing_refuses_its_page_end;
+    a_listing_refuses_a_page_without_its_end("");
+    a_listing_refuses_a_page_without_its_cursor("<IsTruncated>true</IsTruncated>");
+    a_listing_refuses_an_empty_cursor(
+        "<IsTruncated>true</IsTruncated><NextContinuationToken></NextContinuationToken>"
+    );
+    a_listing_refuses_a_repeated_cursor(
+        "<IsTruncated>true</IsTruncated><NextContinuationToken>repeat</NextContinuationToken>"
+    );
+}
+
+async fn multipart_recovery_refuses_a_page(tail: &'static str) {
+    let server=TestServer::new(Router::new().fallback(move |method:Method,uri:Uri|async move {
             if query(&uri).contains_key("uploads") {response(200,"<InitiateMultipartUploadResult><UploadId>session</UploadId></InitiateMultipartUploadResult>")}
             else if method==Method::PUT {Response::builder().header("etag","").body(Body::empty()).unwrap()}
             else {response(200,format!("<ListPartsResult>{tail}</ListPartsResult>"))}
         })).await;
-        let storage=provider(&server.url);
-        let path=ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
-        let mut upload=storage.begin_upload(&path,4).await.unwrap();
-        assert_eq!(storage.upload_part(&mut upload,b"data").await.unwrap_err().failure(),StorageFailure::Protocol);
-        assert_eq!(upload.confirmed_bytes(),0);
-        assert_eq!(storage.resume_upload(&mut upload).await.unwrap_err().failure(),StorageFailure::Protocol);
-        assert_eq!(upload.confirmed_bytes(),0);
-        UploadSession::decode(upload.encode().unwrap().as_bytes()).unwrap();
-    }
+    let storage = provider(&server.url);
+    let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::MIN);
+    let mut upload = storage.begin_upload(&path, 4).await.unwrap();
+    assert_eq!(
+        storage.upload_part(&mut upload, b"data").await.unwrap_err().failure(),
+        StorageFailure::Protocol
+    );
+    assert_eq!(upload.confirmed_bytes(), 0);
+    assert_eq!(
+        storage.resume_upload(&mut upload).await.unwrap_err().failure(),
+        StorageFailure::Protocol
+    );
+    assert_eq!(upload.confirmed_bytes(), 0);
+    UploadSession::decode(upload.encode().unwrap().as_bytes()).unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    multipart_recovery_refuses_a_page;
+    multipart_recovery_refuses_a_page_without_its_end("");
+    multipart_recovery_refuses_a_page_without_its_next_marker("<IsTruncated>true</IsTruncated>");
+    multipart_recovery_refuses_a_page_with_an_empty_marker(
+        "<IsTruncated>true</IsTruncated><NextPartNumberMarker></NextPartNumberMarker>"
+    );
+    multipart_recovery_refuses_a_page_whose_marker_does_not_advance(
+        "<IsTruncated>true</IsTruncated><NextPartNumberMarker>1</NextPartNumberMarker>"
+    );
+    multipart_recovery_refuses_a_page_with_an_empty_etag(
+        "<IsTruncated>false</IsTruncated><Part><PartNumber>1</PartNumber><Size>4</Size><ETag></ETag></Part>"
+    );
 }
 
 #[tokio::test]
@@ -802,39 +831,40 @@ async fn replacement_key_signs_the_next_request_on_the_existing_client() {
     assert!(signatures[1].contains("Credential=replacement/"));
 }
 
-#[tokio::test]
-async fn provider_check_names_each_failed_operation_and_removes_its_object() {
-    for check in [
-        StorageCheck::Create,
-        StorageCheck::CreateOnce,
-        StorageCheck::Read,
-        StorageCheck::ReadRange,
-        StorageCheck::List,
-        StorageCheck::ConditionalReplace,
-        StorageCheck::Delete,
-    ] {
-        let state = Arc::new(Mutex::new(Remote::default()));
-        let server =
-            TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
-        let storage = provider(&server.url);
-        let path = ObjectPath::file(
-            STORE_ID,
-            coven_foundation::id_source::DeviceId(31),
-            coven_foundation::id_source::ObjectId(uuid::Uuid::from_bytes([0xab; 16])),
-        );
-        state.lock().unwrap().broken_check = Some(check);
-        let error =
-            check_provider(&storage, &path, b"sealed test bytes", || false).await.unwrap_err();
-        assert!(
-            matches!(error, StorageCheckError::ProviderCheck { check: actual, source } if actual == check && source.failure() == if check == StorageCheck::Create {
-                StorageFailure::PermissionDenied
-            } else {
-                StorageFailure::Protocol
-            })
-        );
-        assert_eq!(state.lock().unwrap().objects.len(), usize::from(check == StorageCheck::Delete));
-        assert_eq!(state.lock().unwrap().deletions, 1);
-    }
+async fn the_provider_check_names_its_failed_operation(check: StorageCheck) {
+    let state = Arc::new(Mutex::new(Remote::default()));
+    let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
+    let storage = provider(&server.url);
+    let path = ObjectPath::file(
+        STORE_ID,
+        coven_foundation::id_source::DeviceId(31),
+        coven_foundation::id_source::ObjectId(uuid::Uuid::from_bytes([0xab; 16])),
+    );
+    state.lock().unwrap().broken_check = Some(check);
+    let error = check_provider(&storage, &path, b"sealed test bytes", || false).await.unwrap_err();
+    assert!(
+        matches!(error, StorageCheckError::ProviderCheck { check: actual, source } if actual == check && source.failure() == if check == StorageCheck::Create {
+            StorageFailure::PermissionDenied
+        } else {
+            StorageFailure::Protocol
+        })
+    );
+    assert_eq!(state.lock().unwrap().objects.len(), usize::from(check == StorageCheck::Delete));
+    assert_eq!(state.lock().unwrap().deletions, 1);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    the_provider_check_names_its_failed_operation;
+    the_provider_check_names_a_failed_create_and_removes_its_object(StorageCheck::Create);
+    the_provider_check_names_a_failed_create_once_and_removes_its_object(StorageCheck::CreateOnce);
+    the_provider_check_names_a_failed_read_and_removes_its_object(StorageCheck::Read);
+    the_provider_check_names_a_failed_range_read_and_removes_its_object(StorageCheck::ReadRange);
+    the_provider_check_names_a_failed_listing_and_removes_its_object(StorageCheck::List);
+    the_provider_check_names_a_failed_conditional_replace_and_removes_its_object(
+        StorageCheck::ConditionalReplace
+    );
+    the_provider_check_names_a_failed_delete_and_removes_its_object(StorageCheck::Delete);
 }
 
 #[tokio::test]

@@ -166,22 +166,22 @@ fn open() -> Arc<dyn PublicationGate> {
     Arc::new(crate::test_utils::UnrestrictedPublications)
 }
 
-#[tokio::test]
-async fn a_refused_clock_retries_once_with_the_service_offset_and_keeps_it() {
-    for signing in [S3Signing::AwsSigV4, S3Signing::GoogleHmac] {
-        let f = fixture(signing, Arc::new(NoCooldown), open()).await;
-        f.storage.create(&path(), b"entry").await.unwrap();
-        f.storage.create(&numbered(2), b"next").await.unwrap();
-        let seen = f.remote.lock().unwrap().seen.clone();
-        let dates: Vec<_> = seen.iter().map(|(_, date, _)| *date).collect();
-        // One refusal, its corrected retry, then the next request signs correctly at once.
-        assert_eq!(dates, [SERVER - 24 * 60 * 60, SERVER, SERVER], "{signing:?}");
-        assert_eq!(
-            f.remote.lock().unwrap().objects.len(),
-            2,
-            "{signing:?}: both creates published"
-        );
-    }
+async fn a_refused_clock_retries_once_and_keeps_the_offset(signing: S3Signing) {
+    let f = fixture(signing, Arc::new(NoCooldown), open()).await;
+    f.storage.create(&path(), b"entry").await.unwrap();
+    f.storage.create(&numbered(2), b"next").await.unwrap();
+    let seen = f.remote.lock().unwrap().seen.clone();
+    let dates: Vec<_> = seen.iter().map(|(_, date, _)| *date).collect();
+    // One refusal, its corrected retry, then the next request signs correctly at once.
+    assert_eq!(dates, [SERVER - 24 * 60 * 60, SERVER, SERVER], "{signing:?}");
+    assert_eq!(f.remote.lock().unwrap().objects.len(), 2, "{signing:?}: both creates published");
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_refused_clock_retries_once_and_keeps_the_offset;
+    a_clock_aws_refuses_retries_once_with_the_service_offset_and_keeps_it(S3Signing::AwsSigV4);
+    a_clock_google_refuses_retries_once_with_the_service_offset_and_keeps_it(S3Signing::GoogleHmac);
 }
 
 #[tokio::test]

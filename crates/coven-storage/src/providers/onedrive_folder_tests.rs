@@ -455,19 +455,26 @@ async fn listings_skip_stray_files_and_folders() {
         .is_empty());
 }
 
-#[tokio::test]
-async fn a_root_that_is_no_folder_is_missing_and_another_id_a_protocol_error() {
-    for (root, failure) in [
-        (json!({"id":"root","file":{}}), StorageFailure::ContainerNotFound),
-        (json!({"id":"other","folder":{}}), StorageFailure::Protocol),
-    ] {
-        let server = TestServer::new(Router::new().fallback(move || {
-            let root = root.clone();
-            async move { reply(root) }
-        }))
-        .await;
-        let storage = provider(&server.url);
-        let error = storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
-        assert_eq!(error.failure(), failure);
-    }
+async fn a_wrong_root_fails_the_listing(root: Value, failure: StorageFailure) {
+    let server = TestServer::new(Router::new().fallback(move || {
+        let root = root.clone();
+        async move { reply(root) }
+    }))
+    .await;
+    let storage = provider(&server.url);
+    let error = storage.list(&ObjectPrefix::all(STORE_ID)).await.unwrap_err();
+    assert_eq!(error.failure(), failure);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_wrong_root_fails_the_listing;
+    a_root_that_is_no_folder_is_missing(
+        json!({"id":"root","file":{}}),
+        StorageFailure::ContainerNotFound
+    );
+    a_root_with_another_id_is_a_protocol_error(
+        json!({"id":"other","folder":{}}),
+        StorageFailure::Protocol
+    );
 }

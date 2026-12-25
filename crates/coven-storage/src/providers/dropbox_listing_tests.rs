@@ -53,67 +53,72 @@ fn list_request(folder: &str) -> (String, Value) {
     )
 }
 
-#[tokio::test]
-async fn folder_pages_keep_the_selected_root() {
-    for location in [
-        DropboxLocation::AppFolder,
-        DropboxLocation::SharedFolder { namespace_id: "namespace".into() },
-        DropboxLocation::SharedFolder { namespace_id: "other-namespace".into() },
-    ] {
-        let expected_root = match &location {
-            DropboxLocation::AppFolder => None,
-            DropboxLocation::SharedFolder { namespace_id } => {
-                Some(json!({".tag":"namespace_id","namespace_id":namespace_id}))
+async fn a_listing_keeps_its_root(location: DropboxLocation) {
+    let expected_root = match &location {
+        DropboxLocation::AppFolder => None,
+        DropboxLocation::SharedFolder { namespace_id } => {
+            Some(json!({".tag":"namespace_id","namespace_id":namespace_id}))
+        }
+    };
+    let store = StoreId(uuid::Uuid::from_bytes([0xab; 16]));
+    let path = ObjectPath::file(store, DeviceId(31), ObjectId(uuid::Uuid::from_u128(1)));
+    let item = file_metadata(&path.absolute(), b"entry", &Remote::default());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let received = requests.clone();
+    let handler = move |uri: Uri, headers: HeaderMap, body: Bytes| {
+        let received = received.clone();
+        let item = item.clone();
+        let expected_root = expected_root.clone();
+        async move {
+            let root = headers
+                .get("dropbox-api-path-root")
+                .map(|header| serde_json::from_str::<Value>(header.to_str().unwrap()).unwrap());
+            assert_eq!(root, expected_root);
+            received
+                .lock()
+                .unwrap()
+                .push((uri.path().to_owned(), serde_json::from_slice::<Value>(&body).unwrap()));
+            if uri.path() == "/2/files/list_folder" {
+                reply(json!({
+                    "entries":[{".tag":"folder","path_lower":format!("/{store}/files/31")}],
+                    "has_more":true,
+                    "cursor":"opaque",
+                }))
+            } else {
+                reply(json!({"entries":[item],"has_more":false}))
             }
-        };
-        let store = StoreId(uuid::Uuid::from_bytes([0xab; 16]));
-        let path = ObjectPath::file(store, DeviceId(31), ObjectId(uuid::Uuid::from_u128(1)));
-        let item = file_metadata(&path.absolute(), b"entry", &Remote::default());
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let received = requests.clone();
-        let handler = move |uri: Uri, headers: HeaderMap, body: Bytes| {
-            let received = received.clone();
-            let item = item.clone();
-            let expected_root = expected_root.clone();
-            async move {
-                let root = headers
-                    .get("dropbox-api-path-root")
-                    .map(|header| serde_json::from_str::<Value>(header.to_str().unwrap()).unwrap());
-                assert_eq!(root, expected_root);
-                received
-                    .lock()
-                    .unwrap()
-                    .push((uri.path().to_owned(), serde_json::from_slice::<Value>(&body).unwrap()));
-                if uri.path() == "/2/files/list_folder" {
-                    reply(json!({
-                        "entries":[{".tag":"folder","path_lower":format!("/{store}/files/31")}],
-                        "has_more":true,
-                        "cursor":"opaque",
-                    }))
-                } else {
-                    reply(json!({"entries":[item],"has_more":false}))
-                }
-            }
-        };
-        let server = TestServer::new(Router::new().fallback(handler)).await;
-        let mut storage = DropboxStorage::new(
-            StorageConfig::Dropbox { account_label: None, location, folder_label: None },
-            session(CloudProvider::Dropbox),
-        )
-        .unwrap();
-        storage.api = format!("{}/2", server.url);
-        let storage = StorageConnection::from_provider(Arc::new(storage));
-        let listed = storage.list(&ObjectPrefix::files(store)).await.unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].path, path);
-        assert_eq!(
-            *requests.lock().unwrap(),
-            [
-                list_request(&format!("/{store}/files")),
-                ("/2/files/list_folder/continue".into(), json!({"cursor":"opaque"})),
-            ]
-        );
-    }
+        }
+    };
+    let server = TestServer::new(Router::new().fallback(handler)).await;
+    let mut storage = DropboxStorage::new(
+        StorageConfig::Dropbox { account_label: None, location, folder_label: None },
+        session(CloudProvider::Dropbox),
+    )
+    .unwrap();
+    storage.api = format!("{}/2", server.url);
+    let storage = StorageConnection::from_provider(Arc::new(storage));
+    let listed = storage.list(&ObjectPrefix::files(store)).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].path, path);
+    assert_eq!(
+        *requests.lock().unwrap(),
+        [
+            list_request(&format!("/{store}/files")),
+            ("/2/files/list_folder/continue".into(), json!({"cursor":"opaque"})),
+        ]
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_listing_keeps_its_root;
+    an_app_folders_pages_keep_its_root(DropboxLocation::AppFolder);
+    a_shared_folders_pages_keep_its_root(
+        DropboxLocation::SharedFolder { namespace_id: "namespace".into() }
+    );
+    another_shared_folders_pages_keep_its_root(
+        DropboxLocation::SharedFolder { namespace_id: "other-namespace".into() }
+    );
 }
 
 #[tokio::test]
@@ -227,63 +232,70 @@ async fn empty_folder_succeeds_without_a_namespace_lookup() {
     assert_eq!(*requests.lock().unwrap(), [list_request(&format!("/{STORE_ID}/join-requests"))]);
 }
 
-#[tokio::test]
-async fn failed_continuation_is_not_an_empty_folder_or_partial_success() {
-    for (status, body, failure) in [
-        (
-            409,
-            json!({"error":{".tag":"path","path":{".tag":"not_found"}}}),
-            StorageFailure::NotFound,
-        ),
-        (403, json!({"error":{".tag":"no_permission"}}), StorageFailure::PermissionDenied),
-        (503, json!({}), StorageFailure::Network),
-    ] {
-        let path =
-            ObjectPath::join_request(STORE_ID, DeviceId(1), InviteId(uuid::Uuid::from_u128(1)));
-        let item = file_metadata(&path.absolute(), b"join request", &Remote::default());
-        let replies = Arc::new(Mutex::new(VecDeque::from([
-            (200, json!({"entries":[item.clone()],"has_more":true,"cursor":"next"})),
-            (status, body.clone()),
-            (200, json!({"entries":[item],"has_more":false})),
-        ])));
-        let pending = replies.clone();
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let received = requests.clone();
-        let server = TestServer::new(Router::new().fallback(move |uri: Uri, body: Bytes| {
-            let pending = pending.clone();
-            let received = received.clone();
-            async move {
-                received
-                    .lock()
-                    .unwrap()
-                    .push((uri.path().to_owned(), serde_json::from_slice::<Value>(&body).unwrap()));
-                let (status, body) =
-                    pending.lock().unwrap().pop_front().expect("unexpected request");
-                response(status, body.to_string())
-            }
-        }))
-        .await;
-        let storage = provider(&server.url);
-        let prefix = ObjectPrefix::join_requests(STORE_ID);
-        let error = storage.list(&prefix).await.unwrap_err();
-        assert_eq!(error.failure(), failure);
-        let StorageError::Provider { source, .. } = error else { panic!("native cause missing") };
-        let original = source.downcast_ref::<http::ProviderResponse>().unwrap();
-        assert_eq!(original.status(), status);
-        assert_eq!(serde_json::from_slice::<Value>(original.body().unwrap()).unwrap(), body);
-        let listed = storage.list(&prefix).await.unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].path, path);
-        assert!(replies.lock().unwrap().is_empty());
-        assert_eq!(
-            *requests.lock().unwrap(),
-            [
-                list_request(&format!("/{STORE_ID}/join-requests")),
-                ("/2/files/list_folder/continue".into(), json!({"cursor":"next"})),
-                list_request(&format!("/{STORE_ID}/join-requests")),
-            ]
-        );
-    }
+async fn a_failed_continuation_fails_the_listing(
+    status: u16,
+    body: Value,
+    failure: StorageFailure,
+) {
+    let path = ObjectPath::join_request(STORE_ID, DeviceId(1), InviteId(uuid::Uuid::from_u128(1)));
+    let item = file_metadata(&path.absolute(), b"join request", &Remote::default());
+    let replies = Arc::new(Mutex::new(VecDeque::from([
+        (200, json!({"entries":[item.clone()],"has_more":true,"cursor":"next"})),
+        (status, body.clone()),
+        (200, json!({"entries":[item],"has_more":false})),
+    ])));
+    let pending = replies.clone();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let received = requests.clone();
+    let server = TestServer::new(Router::new().fallback(move |uri: Uri, body: Bytes| {
+        let pending = pending.clone();
+        let received = received.clone();
+        async move {
+            received
+                .lock()
+                .unwrap()
+                .push((uri.path().to_owned(), serde_json::from_slice::<Value>(&body).unwrap()));
+            let (status, body) = pending.lock().unwrap().pop_front().expect("unexpected request");
+            response(status, body.to_string())
+        }
+    }))
+    .await;
+    let storage = provider(&server.url);
+    let prefix = ObjectPrefix::join_requests(STORE_ID);
+    let error = storage.list(&prefix).await.unwrap_err();
+    assert_eq!(error.failure(), failure);
+    let StorageError::Provider { source, .. } = error else { panic!("native cause missing") };
+    let original = source.downcast_ref::<http::ProviderResponse>().unwrap();
+    assert_eq!(original.status(), status);
+    assert_eq!(serde_json::from_slice::<Value>(original.body().unwrap()).unwrap(), body);
+    let listed = storage.list(&prefix).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].path, path);
+    assert!(replies.lock().unwrap().is_empty());
+    assert_eq!(
+        *requests.lock().unwrap(),
+        [
+            list_request(&format!("/{STORE_ID}/join-requests")),
+            ("/2/files/list_folder/continue".into(), json!({"cursor":"next"})),
+            list_request(&format!("/{STORE_ID}/join-requests")),
+        ]
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_failed_continuation_fails_the_listing;
+    a_continuation_of_a_missing_folder_fails_the_listing(
+        409,
+        json!({"error":{".tag":"path","path":{".tag":"not_found"}}}),
+        StorageFailure::NotFound
+    );
+    a_refused_continuation_fails_the_listing(
+        403,
+        json!({"error":{".tag":"no_permission"}}),
+        StorageFailure::PermissionDenied
+    );
+    an_unavailable_continuation_fails_the_listing(503, json!({}), StorageFailure::Network);
 }
 
 #[tokio::test]

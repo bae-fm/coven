@@ -147,66 +147,74 @@ async fn conditional_publication_conflict_restarts_with_identical_bytes() {
     }
 }
 
-#[tokio::test]
-async fn conditional_conflict_abort_failure_preserves_both_causes_and_blocks_reuse() {
-    for gcs in [false, true] {
-        let (_server, storage, remote, faults) = fixture(gcs).await;
-        let mut session = storage.begin_upload(&path(), 4).await.unwrap();
-        storage.upload_part(&mut session, b"data").await.unwrap();
-        faults.lock().unwrap().refuse_abort = true;
-        let error = storage.finish_upload(&mut session).await.unwrap_err();
-        let StorageError::Cleanup { operation, cleanup } = error else {
-            panic!("both causes required")
-        };
-        assert_eq!(operation.failure(), StorageFailure::SessionExpired);
-        assert_eq!(cleanup.failure(), StorageFailure::PermissionDenied);
-        assert_conflict_cause(&operation, conflict_code(gcs));
-        assert_eq!(native_code(&cleanup), Some("AccessDenied"));
-        let mut session = UploadSession::decode(session.encode().unwrap().as_bytes()).unwrap();
-        assert!(storage.resume_upload(&mut session).await.is_err());
-        assert!(storage.finish_upload(&mut session).await.is_err());
-        assert_eq!(
-            storage.upload_part(&mut session, b"data").await.unwrap_err().failure(),
-            StorageFailure::SessionExpired
-        );
-        assert!(storage.restart_upload(&session).await.is_err());
-        assert_eq!(faults.lock().unwrap().publications.len(), 1);
-        assert_eq!(faults.lock().unwrap().parts.len(), 1);
-        assert_eq!(remote.lock().unwrap().next_upload, 1);
-        faults.lock().unwrap().refuse_abort = false;
-        let mut next = storage.restart_upload(&session).await.unwrap();
-        storage.upload_part(&mut next, b"data").await.unwrap();
-        storage.finish_upload(&mut next).await.unwrap();
-        assert_eq!(storage.read(&path()).await.unwrap(), b"data");
-        assert!(remote.lock().unwrap().uploads.is_empty());
-        assert_eq!(remote.lock().unwrap().objects.len(), 1);
-    }
+async fn a_conflict_whose_abort_fails_keeps_both_causes(gcs: bool) {
+    let (_server, storage, remote, faults) = fixture(gcs).await;
+    let mut session = storage.begin_upload(&path(), 4).await.unwrap();
+    storage.upload_part(&mut session, b"data").await.unwrap();
+    faults.lock().unwrap().refuse_abort = true;
+    let error = storage.finish_upload(&mut session).await.unwrap_err();
+    let StorageError::Cleanup { operation, cleanup } = error else {
+        panic!("both causes required")
+    };
+    assert_eq!(operation.failure(), StorageFailure::SessionExpired);
+    assert_eq!(cleanup.failure(), StorageFailure::PermissionDenied);
+    assert_conflict_cause(&operation, conflict_code(gcs));
+    assert_eq!(native_code(&cleanup), Some("AccessDenied"));
+    let mut session = UploadSession::decode(session.encode().unwrap().as_bytes()).unwrap();
+    assert!(storage.resume_upload(&mut session).await.is_err());
+    assert!(storage.finish_upload(&mut session).await.is_err());
+    assert_eq!(
+        storage.upload_part(&mut session, b"data").await.unwrap_err().failure(),
+        StorageFailure::SessionExpired
+    );
+    assert!(storage.restart_upload(&session).await.is_err());
+    assert_eq!(faults.lock().unwrap().publications.len(), 1);
+    assert_eq!(faults.lock().unwrap().parts.len(), 1);
+    assert_eq!(remote.lock().unwrap().next_upload, 1);
+    faults.lock().unwrap().refuse_abort = false;
+    let mut next = storage.restart_upload(&session).await.unwrap();
+    storage.upload_part(&mut next, b"data").await.unwrap();
+    storage.finish_upload(&mut next).await.unwrap();
+    assert_eq!(storage.read(&path()).await.unwrap(), b"data");
+    assert!(remote.lock().unwrap().uploads.is_empty());
+    assert_eq!(remote.lock().unwrap().objects.len(), 1);
 }
 
-#[tokio::test]
-async fn restarted_publication_preserves_an_occupant_for_complete_byte_comparison() {
-    for gcs in [false, true] {
-        for occupant in [b"data", b"else"] {
-            let (_server, storage, _remote, _faults) = fixture(gcs).await;
-            let mut session = storage.begin_upload(&path(), 4).await.unwrap();
-            storage.upload_part(&mut session, b"data").await.unwrap();
-            assert_eq!(
-                storage.finish_upload(&mut session).await.unwrap_err().failure(),
-                StorageFailure::SessionExpired
-            );
-            storage.create(&path(), occupant).await.unwrap();
-            let mut next = storage.restart_upload(&session).await.unwrap();
-            storage.upload_part(&mut next, b"data").await.unwrap();
-            assert_eq!(
-                storage.finish_upload(&mut next).await.unwrap_err().failure(),
-                StorageFailure::AlreadyExists
-            );
-            assert!(!next.is_complete());
-            assert_eq!(storage.read(&path()).await.unwrap(), occupant);
-            storage.abort_upload(&next).await.unwrap();
-            assert_eq!(storage.read(&path()).await.unwrap() == b"data", occupant == b"data");
-        }
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    a_conflict_whose_abort_fails_keeps_both_causes;
+    a_conflict_whose_abort_fails_keeps_both_causes_and_blocks_reuse(false);
+    a_gcs_conflict_whose_abort_fails_keeps_both_causes_and_blocks_reuse(true);
+}
+
+async fn a_restarted_publication_preserves_an_occupant(gcs: bool, occupant: &[u8; 4]) {
+    let (_server, storage, _remote, _faults) = fixture(gcs).await;
+    let mut session = storage.begin_upload(&path(), 4).await.unwrap();
+    storage.upload_part(&mut session, b"data").await.unwrap();
+    assert_eq!(
+        storage.finish_upload(&mut session).await.unwrap_err().failure(),
+        StorageFailure::SessionExpired
+    );
+    storage.create(&path(), occupant).await.unwrap();
+    let mut next = storage.restart_upload(&session).await.unwrap();
+    storage.upload_part(&mut next, b"data").await.unwrap();
+    assert_eq!(
+        storage.finish_upload(&mut next).await.unwrap_err().failure(),
+        StorageFailure::AlreadyExists
+    );
+    assert!(!next.is_complete());
+    assert_eq!(storage.read(&path()).await.unwrap(), occupant);
+    storage.abort_upload(&next).await.unwrap();
+    assert_eq!(storage.read(&path()).await.unwrap() == b"data", occupant == b"data");
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_restarted_publication_preserves_an_occupant;
+    a_restarted_publication_preserves_an_equal_occupant(false, b"data");
+    a_restarted_publication_preserves_a_different_occupant(false, b"else");
+    a_restarted_gcs_publication_preserves_an_equal_occupant(true, b"data");
+    a_restarted_gcs_publication_preserves_a_different_occupant(true, b"else");
 }
 
 #[tokio::test]
@@ -234,27 +242,31 @@ async fn gcs_conflict_cannot_restart_until_temporary_deletion_succeeds() {
     assert_eq!(storage.read(&path()).await.unwrap(), b"data");
 }
 
-#[tokio::test]
-async fn lost_publication_reply_and_failed_abort_keep_both_native_causes() {
-    for gcs in [false, true] {
-        let (_server, mut storage, remote, faults) = fixture(gcs).await;
-        faults.lock().unwrap().conflict_next = false;
-        faults.lock().unwrap().refuse_abort = true;
-        Arc::get_mut(storage.provider_mut()).unwrap().single_request_limit = 3;
-        if gcs {
-            remote.lock().unwrap().fail_copy_reply = true;
-        } else {
-            remote.lock().unwrap().fail_completion_reply = true;
-        }
-        let error = storage.create(&path(), b"data").await.unwrap_err();
-        let StorageError::Cleanup { operation, cleanup } = error else {
-            panic!("both causes required")
-        };
-        assert_eq!(operation.failure(), StorageFailure::Network);
-        assert_eq!(native_code(&operation), Some("ServiceUnavailable"));
-        assert_eq!(native_code(&cleanup), Some("AccessDenied"));
-        assert_eq!(storage.read(&path()).await.unwrap(), b"data");
+async fn a_lost_reply_and_a_failed_abort_keep_both_causes(gcs: bool) {
+    let (_server, mut storage, remote, faults) = fixture(gcs).await;
+    faults.lock().unwrap().conflict_next = false;
+    faults.lock().unwrap().refuse_abort = true;
+    Arc::get_mut(storage.provider_mut()).unwrap().single_request_limit = 3;
+    if gcs {
+        remote.lock().unwrap().fail_copy_reply = true;
+    } else {
+        remote.lock().unwrap().fail_completion_reply = true;
     }
+    let error = storage.create(&path(), b"data").await.unwrap_err();
+    let StorageError::Cleanup { operation, cleanup } = error else {
+        panic!("both causes required")
+    };
+    assert_eq!(operation.failure(), StorageFailure::Network);
+    assert_eq!(native_code(&operation), Some("ServiceUnavailable"));
+    assert_eq!(native_code(&cleanup), Some("AccessDenied"));
+    assert_eq!(storage.read(&path()).await.unwrap(), b"data");
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_lost_reply_and_a_failed_abort_keep_both_causes;
+    a_lost_publication_reply_and_a_failed_abort_keep_both_causes(false);
+    a_lost_gcs_publication_reply_and_a_failed_abort_keep_both_causes(true);
 }
 
 #[tokio::test]
@@ -279,19 +291,23 @@ async fn gcs_copy_conflict_during_recovery_invalidates_the_recorded_session() {
     assert_eq!(storage.read(&path()).await.unwrap(), b"data");
 }
 
-#[tokio::test]
-async fn single_put_conflict_retains_its_class_for_publication_recovery() {
-    for gcs in [false, true] {
-        let (_server, storage, remote, _faults) = fixture(gcs).await;
-        remote.lock().unwrap().forced_error = Some((conflict_code(gcs), 409));
-        let error = storage.create(&path(), b"data").await.unwrap_err();
-        assert_eq!(error.failure(), StorageFailure::Conflict);
-        assert!(!error.retryable());
-        remote.lock().unwrap().forced_error = None;
-        storage.create(&path(), b"data").await.unwrap();
-        assert_eq!(storage.read(&path()).await.unwrap(), b"data");
-        assert_eq!(remote.lock().unwrap().next_upload, 0);
-    }
+async fn a_single_put_conflict_keeps_its_class(gcs: bool) {
+    let (_server, storage, remote, _faults) = fixture(gcs).await;
+    remote.lock().unwrap().forced_error = Some((conflict_code(gcs), 409));
+    let error = storage.create(&path(), b"data").await.unwrap_err();
+    assert_eq!(error.failure(), StorageFailure::Conflict);
+    assert!(!error.retryable());
+    remote.lock().unwrap().forced_error = None;
+    storage.create(&path(), b"data").await.unwrap();
+    assert_eq!(storage.read(&path()).await.unwrap(), b"data");
+    assert_eq!(remote.lock().unwrap().next_upload, 0);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_single_put_conflict_keeps_its_class;
+    a_single_put_conflict_retains_its_class_for_recovery(false);
+    a_gcs_single_put_conflict_retains_its_class_for_recovery(true);
 }
 
 mod sequence {

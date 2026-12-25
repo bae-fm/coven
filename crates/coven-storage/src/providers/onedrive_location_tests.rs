@@ -89,38 +89,41 @@ async fn a_missing_folder_keeps_its_cause() {
 /// First setup admits a folder holding nothing, or only what an earlier
 /// attempt at this store's creation wrote, and refuses anything else among
 /// its children, whatever the case of its name; every page is read.
-#[tokio::test]
-async fn first_setup_admits_only_the_store_folder_and_the_marker() {
-    let own = STORE_ID.to_string();
-    let upper = own.to_uppercase();
-    for (files, dirs, admitted) in [
-        (vec![], vec![], true),
-        (vec![MARKER], vec![own.as_str()], true),
-        (vec!["COVEN-LOCATION"], vec![upper.as_str()], true),
-        (vec![MARKER, "notes.txt"], vec![own.as_str()], false),
-        (vec![], vec![own.as_str(), "music"], false),
-        (vec![], vec![MARKER], false),
-    ] {
-        let state = remote();
-        {
-            let mut remote = state.lock().unwrap();
-            for file in &files {
-                remote.files.insert(file.to_string(), b"x".to_vec());
-                remote.revisions.insert(file.to_string(), 1);
-            }
-            for (index, dir) in dirs.iter().enumerate() {
-                remote.dirs.insert(format!("dir-{index}"), dir.to_string());
-            }
+async fn first_setup_checks_the_folder(files: Vec<&str>, dirs: Vec<String>, admitted: bool) {
+    let state = remote();
+    {
+        let mut remote = state.lock().unwrap();
+        for file in &files {
+            remote.files.insert(file.to_string(), b"x".to_vec());
+            remote.revisions.insert(file.to_string(), 1);
         }
-        let server =
-            TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
-        let storage = provider(&server.url);
-        assert_eq!(
-            storage.provider().holds_only(STORE_ID).await.unwrap(),
-            admitted,
-            "{files:?} {dirs:?}"
-        );
+        for (index, dir) in dirs.iter().enumerate() {
+            remote.dirs.insert(format!("dir-{index}"), dir.to_string());
+        }
     }
+    let server = TestServer::new(Router::new().fallback(endpoint).with_state(state.clone())).await;
+    let storage = provider(&server.url);
+    assert_eq!(
+        storage.provider().holds_only(STORE_ID).await.unwrap(),
+        admitted,
+        "{files:?} {dirs:?}"
+    );
+}
+
+/// The folder this store's objects are in.
+fn own() -> String {
+    STORE_ID.to_string()
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    first_setup_checks_the_folder;
+    first_setup_admits_an_empty_folder(vec![], vec![], true);
+    first_setup_admits_the_store_folder_and_the_marker(vec![MARKER], vec![own()], true);
+    first_setup_admits_them_in_upper_case(vec!["COVEN-LOCATION"], vec![own().to_uppercase()], true);
+    first_setup_refuses_another_file(vec![MARKER, "notes.txt"], vec![own()], false);
+    first_setup_refuses_another_folder(vec![], vec![own(), "music".into()], false);
+    first_setup_refuses_a_folder_with_the_markers_name(vec![], vec![MARKER.into()], false);
 }
 
 #[tokio::test]
