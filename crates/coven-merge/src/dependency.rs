@@ -1,4 +1,7 @@
-//! Original sources consumed by a row change (§9.5, D5).
+//! The original sources a row change consumed, and the rule that drops a
+//! change which used a dropped change's data (§9.5, D5).
+
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The changes one row change used, in role order: the generation source
 /// first, then each replaced setter in the authored column order, then the
@@ -23,50 +26,36 @@ impl<C> Provenance<C> {
     pub fn sources(&self) -> impl Iterator<Item = &C> {
         self.generation.iter().chain(&self.setters).chain(&self.execution).chain(&self.causes)
     }
-}
 
-/// One row change's verdict under the shared rule.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg(test)]
-pub(crate) enum DataVerdict<C> {
-    /// It applies.
-    Retained,
-    /// Its own admission dropped it: a removal cut-off, schema change or
-    /// reset. That policy decides whether it leaves a loss.
-    Dropped,
-    /// It was admitted but used data that does not survive. It becomes a
-    /// frozen loss naming these failed sources in role order, with repeats.
-    Dependent(Vec<C>),
-}
-
-#[cfg(test)]
-impl<C> DataVerdict<C> {
-    /// Whether this change survives as a source for later changes.
-    pub(crate) fn retained(&self) -> bool {
-        matches!(self, Self::Retained)
+    /// The sources that are in `dropped`, in role order, keeping repeats
+    /// (Lean `DataDependency.droppedSources`).
+    pub fn dropped_sources(&self, dropped: &BTreeSet<C>) -> Vec<C>
+    where
+        C: Ord + Clone,
+    {
+        self.sources().filter(|source| dropped.contains(source)).cloned().collect()
     }
 }
 
-/// Classify a change from its own admission and its sources' verdicts.
-/// Sources were decided first: each was authored, and so consumed, earlier.
-/// `retained` answers for one source; an unavailable source is the caller's
-/// wait or refusal, never a guess here.
-#[cfg(test)]
-pub(crate) fn classify<C: Clone, E>(
-    admitted: bool,
-    provenance: &Provenance<C>,
-    mut retained: impl FnMut(&C) -> Result<bool, E>,
-) -> Result<DataVerdict<C>, E> {
-    if !admitted {
-        return Ok(DataVerdict::Dropped);
-    }
-    let mut failed = Vec::new();
-    for source in provenance.sources() {
-        if !retained(source)? {
-            failed.push(source.clone());
+/// Add to `dropped` each of `changes` that used a dropped change's data. The
+/// result is a least closure, so a cycle without a dropped source drops
+/// nothing.
+pub fn drop_dependents<C: Ord + Clone>(
+    changes: &BTreeMap<C, Provenance<C>>,
+    dropped: &mut BTreeSet<C>,
+) {
+    loop {
+        let mut grew = false;
+        for (change, provenance) in changes {
+            if !dropped.contains(change) && provenance.sources().any(|s| dropped.contains(s)) {
+                dropped.insert(change.clone());
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
         }
     }
-    Ok(if failed.is_empty() { DataVerdict::Retained } else { DataVerdict::Dependent(failed) })
 }
 
 #[cfg(test)]

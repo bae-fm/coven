@@ -12,7 +12,7 @@ use coven_format::{
     write::{OriginalRow, RowChange, WriteDisposition, WriteHeader, WritePart},
     write_sources::ChangeId,
 };
-use coven_merge::{Audience, ColumnValue, Operation, Provenance, RowId};
+use coven_merge::{drop_dependents, Audience, ColumnValue, Operation, Provenance, RowId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How a whole part is admitted before its changes are judged (§14.1, §18.6,
@@ -363,13 +363,12 @@ pub fn provenance(record: &OriginalRow) -> Provenance<ChangeId> {
 
 /// Every judged change's verdict (Lean `Admission.guard`): a failed
 /// permission check first, then a fixed admission, then dependence on a
-/// change that does not survive, followed within the write as a least
-/// closure, so a cycle without a failed cause drops nothing.
+/// change that does not survive.
 pub fn verdicts(
     database: &StoreSql,
     header: &WriteHeader,
     judgement: &coven_database_base::judgement::Judgement,
-    mut sources: BTreeMap<RowId, Provenance<ChangeId>>,
+    sources: BTreeMap<RowId, Provenance<ChangeId>>,
     fixed: &BTreeMap<RowId, ChangeVerdict>,
 ) -> Result<BTreeMap<RowId, ChangeVerdict>, DbError> {
     let checked = |row: &RowId| {
@@ -378,60 +377,45 @@ pub fn verdicts(
             .get(row)
             .ok_or(DbError::Invariant { what: "every retained change of a write is judged" })
     };
-    let mut retained = BTreeMap::new();
-    let mut dropped: BTreeSet<RowId> = fixed
+    let change = |row: &RowId| ChangeId { write: header.position, row: row.clone() };
+    let mut dropped: BTreeSet<ChangeId> = fixed
         .iter()
         .filter(|(_, verdict)| !verdict.retained())
-        .map(|(row, _)| row.clone())
+        .map(|(row, _)| change(row))
         .collect();
-    for (row, provenance) in &mut sources {
-        let checked = checked(row)?;
+    let mut asked = BTreeSet::new();
+    let mut judged = BTreeMap::new();
+    for (row, mut provenance) in sources {
+        let checked = checked(&row)?;
         provenance.causes = checked.causes(header.position);
         if checked.check.is_err() {
-            dropped.insert(row.clone());
+            dropped.insert(change(&row));
         }
         for source in provenance.sources() {
-            if source.write != header.position && !retained.contains_key(source) {
-                retained.insert(
-                    source.clone(),
-                    coven_database_domains::history::write_sources::retained(
-                        database, header, source,
-                    )?,
-                );
+            if source.write != header.position
+                && asked.insert(source.clone())
+                && !coven_database_domains::history::write_sources::retained(
+                    database, header, source,
+                )?
+            {
+                dropped.insert(source.clone());
             }
         }
+        judged.insert(change(&row), provenance);
     }
-    let failed = |source: &ChangeId, dropped: &BTreeSet<RowId>| {
-        if source.write == header.position {
-            dropped.contains(&source.row)
-        } else {
-            !retained[source]
-        }
-    };
-    loop {
-        let mut grew = false;
-        for (row, provenance) in &sources {
-            if !dropped.contains(row) && provenance.sources().any(|s| failed(s, &dropped)) {
-                dropped.insert(row.clone());
-                grew = true;
-            }
-        }
-        if !grew {
-            break;
-        }
-    }
+    drop_dependents(&judged, &mut dropped);
     let mut verdicts = BTreeMap::new();
-    for (row, provenance) in sources {
-        let checked = checked(&row)?;
+    for (id, provenance) in judged {
+        let checked = checked(&id.row)?;
         let verdict = match &checked.check {
             Err(reason) => ChangeVerdict::NotAuthorized(reason.clone()),
-            Ok(()) if dropped.contains(&row) => ChangeVerdict::Dependent(
-                provenance.sources().filter(|s| failed(s, &dropped)).cloned().collect(),
-            ),
+            Ok(()) if dropped.contains(&id) => {
+                ChangeVerdict::Dependent(provenance.dropped_sources(&dropped))
+            }
             Ok(()) if checked.derived => ChangeVerdict::Derived(checked.causes(header.position)),
             Ok(()) => ChangeVerdict::Applied,
         };
-        verdicts.insert(row, verdict);
+        verdicts.insert(id.row, verdict);
     }
     Ok(verdicts)
 }

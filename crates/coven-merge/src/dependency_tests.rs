@@ -4,67 +4,37 @@ fn provenance(generation: Option<u8>, setters: &[u8]) -> Provenance<u8> {
     Provenance { generation, setters: setters.to_vec(), execution: Vec::new(), causes: Vec::new() }
 }
 
-fn verdicts(changes: &[(bool, Provenance<u8>)]) -> Vec<DataVerdict<u8>> {
-    let mut verdicts: Vec<DataVerdict<u8>> = Vec::new();
-    for (admitted, provenance) in changes {
-        let verdict = classify(*admitted, provenance, |source: &u8| {
-            Ok::<_, ()>(verdicts[usize::from(*source)].retained())
-        })
-        .unwrap();
-        verdicts.push(verdict);
-    }
-    verdicts
-}
-
-/// A dropped creation freezes the edit that advanced its generation and the
-/// delete replacing its cells, but not an unrelated change; chains follow.
-#[test]
-fn a_failed_source_freezes_its_dependents_and_their_dependents() {
-    let result = verdicts(&[
-        (false, provenance(None, &[])),
-        (true, provenance(Some(0), &[0])),
-        (true, provenance(None, &[])),
-        (true, provenance(Some(1), &[1, 0])),
-        (true, provenance(Some(2), &[2])),
-    ]);
-    assert_eq!(
-        result,
-        [
-            DataVerdict::Dropped,
-            DataVerdict::Dependent(vec![0, 0]),
-            DataVerdict::Retained,
-            DataVerdict::Dependent(vec![1, 1, 0]),
-            DataVerdict::Retained,
-        ]
-    );
-}
-
-/// Only failed sources are named, in generation-then-setter order with
-/// repeats; a dropped change's own policy decides its loss.
+/// Only dropped sources are named, in the order of generation, setters,
+/// execution and causes, with repeats.
 #[test]
 fn failed_sources_keep_role_order_and_repeats() {
-    let result = verdicts(&[
-        (true, provenance(None, &[])),
-        (false, provenance(None, &[])),
-        (true, provenance(Some(1), &[0, 1, 1])),
-        (false, provenance(Some(0), &[])),
-    ]);
-    assert_eq!(result[2], DataVerdict::Dependent(vec![1, 1, 1]));
-    assert_eq!(result[3], DataVerdict::Dropped);
+    let provenance = Provenance {
+        generation: Some(3),
+        setters: vec![0, 2, 3],
+        execution: vec![1, 0],
+        causes: vec![3, 2],
+    };
+    assert_eq!(provenance.dropped_sources(&BTreeSet::from([1, 2, 3])), [3, 2, 3, 1, 3, 2]);
 }
 
-/// A source lookup's failure is the caller's, never a verdict.
+/// A cycle of causes drops only when a dropped change is one of its sources.
 #[test]
-fn an_unavailable_source_is_returned_not_judged() {
-    assert_eq!(
-        classify(true, &provenance(Some(7), &[]), |_: &u8| Err::<bool, _>("missing")),
-        Err("missing")
-    );
+fn a_cycle_with_no_dropped_cause_drops_nothing() {
+    let caused_by = |causes: &[u8]| Provenance { causes: causes.to_vec(), ..provenance(None, &[]) };
+    let mut changes = BTreeMap::from([(0, caused_by(&[1])), (1, caused_by(&[0]))]);
+    let mut dropped = BTreeSet::new();
+    drop_dependents(&changes, &mut dropped);
+    assert_eq!(dropped, BTreeSet::new());
+    changes.insert(1, caused_by(&[0, 2]));
+    dropped.insert(2);
+    drop_dependents(&changes, &mut dropped);
+    assert_eq!(dropped, BTreeSet::from([0, 1, 2]));
 }
 
-/// Lean `DataDependency.retained` and `droppedSources` against [`classify`]
-/// over generated rows: each change has its own admission, an optional
-/// earlier generation source and earlier replaced setters, with repeats.
+/// Lean `DataDependency.retained` and `droppedSources` against
+/// [`drop_dependents`] and [`Provenance::dropped_sources`] over generated
+/// rows: each change has its own admission, an optional earlier generation
+/// source and earlier replaced setters, with repeats.
 #[test]
 #[ignore = "requires COVEN_RECEIVE_LEAN"]
 fn mg_differential_data_dependency() {
@@ -81,42 +51,41 @@ fn mg_differential_data_dependency() {
     let mut cases = Vec::new();
     let mut actual = Vec::new();
     for _ in 0..400 {
-        let length = 1 + next(6) as usize;
-        let mut changes = Vec::new();
+        let length = 1 + next(6) as u8;
+        // Keys run against the authored order, so the rule meets a change
+        // before its sources and must follow a chain back.
+        let key = |index: u8| length - 1 - index;
+        let mut inputs = Vec::new();
+        let mut changes = BTreeMap::new();
+        let mut dropped = BTreeSet::new();
         for index in 0..length {
             let admitted = next(4) != 0;
-            let earlier = |next: &mut dyn FnMut(u64) -> u64| next(index as u64) as u8;
+            let earlier = |next: &mut dyn FnMut(u64) -> u64| next(u64::from(index)) as u8;
             let generation = (index > 0 && next(3) != 0).then(|| earlier(&mut next));
             let setters: Vec<u8> = if index == 0 {
                 Vec::new()
             } else {
                 (0..next(4)).map(|_| earlier(&mut next)).collect()
             };
-            changes.push((admitted, provenance(generation, &setters)));
+            inputs.push(json!({ "base": admitted, "generation": generation, "setters": setters }));
+            let keyed: Vec<u8> = setters.into_iter().map(key).collect();
+            changes.insert(key(index), provenance(generation.map(key), &keyed));
+            if !admitted {
+                dropped.insert(key(index));
+            }
         }
-        let verdicts = verdicts(&changes);
-        cases.push(json!({
-            "check": "dependency",
-            "changes": changes.iter().map(|(admitted, p)| json!({
-                "base": admitted, "generation": p.generation, "setters": p.setters,
-            })).collect::<Vec<_>>(),
-        }));
+        drop_dependents(&changes, &mut dropped);
+        cases.push(json!({ "check": "dependency", "changes": inputs }));
         actual.push(Value::Array(
-            verdicts
-                .iter()
-                .zip(&changes)
-                .map(|(verdict, (_, p))| {
-                    let dropped: Vec<u8> = match verdict {
-                        DataVerdict::Dependent(sources) => sources.clone(),
-                        // A dropped change's own failed sources, as Lean lists them.
-                        DataVerdict::Dropped => p
-                            .sources()
-                            .filter(|s| !verdicts[usize::from(**s)].retained())
-                            .copied()
-                            .collect(),
-                        DataVerdict::Retained => Vec::new(),
-                    };
-                    json!({"retained": verdict.retained(), "dropped": dropped})
+            (0..length)
+                .map(|index| {
+                    // `key` is its own inverse: it turns keys back into indexes.
+                    let sources: Vec<u8> = changes[&key(index)]
+                        .dropped_sources(&dropped)
+                        .into_iter()
+                        .map(key)
+                        .collect();
+                    json!({"retained": !dropped.contains(&key(index)), "dropped": sources})
                 })
                 .collect(),
         ));

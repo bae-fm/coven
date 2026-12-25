@@ -621,8 +621,9 @@ recorded reads alone never make another change count.
 ### B16 Rust differentials
 
 `MergeRunner.lean` compares the core merge, Boolean and entry-named removal,
-frozen losses, and foreign-key permissions. `ReceiveRunner.lean` compares the
-shared per-change data classifier. The check script names each existing Rust
+frozen losses, and foreign-key permissions. `ReceiveRunner.lean` compares
+`drop_dependents`, the rule by which a receiver drops the changes that used a
+dropped change's data. The check script names each existing Rust
 test exactly and fails if any named test is absent.
 
 The merge crate's `lean_differential`, `entry_differential_histories` and

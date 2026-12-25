@@ -18,7 +18,7 @@ mod removal;
 mod state;
 mod timestamp;
 
-pub use dependency::Provenance;
+pub use dependency::{drop_dependents, Provenance};
 pub use error::MergeError;
 #[cfg(test)]
 use history::from_writes;
