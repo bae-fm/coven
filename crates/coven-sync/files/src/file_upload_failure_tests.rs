@@ -371,17 +371,8 @@ async fn a_refusal_arriving_after_a_new_key_holds_nothing() {
     // The run that met the refusal may have tried again itself.
     f.files.inner.drain_uploads().await.unwrap();
     assert!(!f.queued(&file).await);
-    assert_eq!(creates(&f), 2, "the refused request, and the upload's next");
+    assert_eq!(creates(&f).len(), 2, "the refused request, and the upload's next");
     f.close().await;
-}
-
-/// The creates the provider has seen start.
-fn creates(f: &Fixture) -> usize {
-    f.storage
-        .request_trace()
-        .into_iter()
-        .filter(|request| matches!(request, coven_storage::test_utils::MemoryRequest::Create(_)))
-        .count()
 }
 
 /// An upload that the old key's refusal stops goes again at once, and does
@@ -422,7 +413,11 @@ async fn a_refused_upload_goes_again_while_another_upload_runs() {
     tokio::time::timeout(HANG_GUARD, run).await.unwrap().unwrap().unwrap();
     assert!(!f.queued(&first).await);
     assert!(!f.queued(&other).await);
-    assert_eq!(creates(&f), 3, "the refused request, its upload's next, and the other upload");
+    assert_eq!(
+        creates(&f).len(),
+        3,
+        "the refused request, its upload's next, and the other upload"
+    );
     f.close().await;
 }
 

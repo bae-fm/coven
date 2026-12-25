@@ -22,18 +22,6 @@ async fn gated(f: &Fixture, uploads: usize) -> Arc<Semaphore> {
     gate
 }
 
-/// The paths of the creates the provider has seen start, in order.
-fn creates(f: &Fixture) -> Vec<coven_storage::ObjectPath> {
-    f.storage
-        .request_trace()
-        .into_iter()
-        .filter_map(|request| match request {
-            MemoryRequest::Create(path) => Some(path),
-            _ => None,
-        })
-        .collect()
-}
-
 async fn until_creates(f: &Fixture, count: usize) {
     let mut requests = f.storage.subscribe_requests();
     tokio::time::timeout(HANG_GUARD, async {

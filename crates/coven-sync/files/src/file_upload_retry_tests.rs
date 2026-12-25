@@ -205,17 +205,7 @@ async fn completed_catch_up_wakes_a_worker_blocked_between_file_sends() {
     .await
     .unwrap();
     drop(f.files.inner.drain.lock().await);
-    assert_eq!(
-        f.storage
-            .request_trace()
-            .iter()
-            .filter(|request| matches!(
-                request,
-                coven_storage::test_utils::MemoryRequest::Create(_)
-            ))
-            .count(),
-        1
-    );
+    assert_eq!(creates(&f).len(), 1);
     let first = f.database.file_ref(first.id()).await.unwrap();
     let second = f.database.file_ref(second.id()).await.unwrap();
     assert!(!f.queued(&first).await);

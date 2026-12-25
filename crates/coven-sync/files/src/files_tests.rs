@@ -444,6 +444,18 @@ fn files_runner(cases: &[serde_json::Value]) -> Vec<serde_json::Value> {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+/// The paths of the creates the provider has seen start, in order.
+fn creates(f: &Fixture) -> Vec<coven_storage::ObjectPath> {
+    f.storage
+        .request_trace()
+        .into_iter()
+        .filter_map(|request| match request {
+            coven_storage::test_utils::MemoryRequest::Create(path) => Some(path),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A stored file's location.
 fn stored(file: &FileRef) -> &FileLocation {
     match file.place() {
