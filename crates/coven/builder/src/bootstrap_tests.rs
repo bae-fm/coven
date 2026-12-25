@@ -280,10 +280,12 @@ async fn restart_while_waiting_reuses_the_member_device_and_request_bytes() {
     let invite = owner.invite().await;
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
-    let control = JoinControl::new();
     // Interrupt successive await points, including database opening and reads.
     // Each next attempt starts immediately, with no approval-timer barrier.
     for stop_at in 1..=40 {
+        // Each attempt has its own control: after an attempt is dropped in its
+        // wait, that control's `parked_from_now` is ready at once.
+        let control = JoinControl::new();
         let mut joining = Box::pin(join_with_invite(
             install.builder(&owner, owner.recipient()),
             invite.shown_code(),
@@ -312,6 +314,7 @@ async fn restart_while_waiting_reuses_the_member_device_and_request_bytes() {
         }
         drop(joining);
     }
+    let control = JoinControl::new();
     let mut joining = Box::pin(join_with_invite(
         install.builder(&owner, owner.recipient()),
         invite.shown_code(),
