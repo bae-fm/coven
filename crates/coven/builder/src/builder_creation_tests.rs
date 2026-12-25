@@ -898,29 +898,33 @@ async fn a_creating_write_that_fails_leaves_no_store_and_no_custody() {
     assert_nothing_made(&app, &error).await;
 }
 
-/// A name the format refuses (a circle's, the creator's or her private
-/// circle's) fails the creation, whose write would succeed, and leaves no
-/// store and nothing in custody.
-#[tokio::test]
-async fn a_name_the_format_refuses_leaves_no_store_and_no_custody() {
-    let refused = "bad\0name";
-    for (person, private, circle) in
-        [("Ana", "Private", refused), (refused, "Private", "Shared"), ("Ana", refused, "Shared")]
-    {
-        let root = tempfile::tempdir().unwrap();
-        let app = Coven::in_memory(root.path().into());
-        let error = circle_notes(&app)
-            .create_store(
-                "Household",
-                "Ana's laptop",
-                person,
-                move |_| private.to_owned(),
-                &[circle],
-                |_, _| Ok(()),
-            )
-            .await
-            .map(drop)
-            .unwrap_err();
-        assert_nothing_made(&app, &error).await;
-    }
+/// A name the format refuses.
+const REFUSED_NAME: &str = "bad\0name";
+
+/// A name the format refuses fails the creation, whose write would succeed,
+/// and leaves no store and nothing in custody.
+async fn a_refused_name_makes_nothing(person: &str, private: &'static str, circle: &str) {
+    let root = tempfile::tempdir().unwrap();
+    let app = Coven::in_memory(root.path().into());
+    let error = circle_notes(&app)
+        .create_store(
+            "Household",
+            "Ana's laptop",
+            person,
+            move |_| private.to_owned(),
+            &[circle],
+            |_, _| Ok(()),
+        )
+        .await
+        .map(drop)
+        .unwrap_err();
+    assert_nothing_made(&app, &error).await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_refused_name_makes_nothing;
+    a_refused_circle_name_leaves_no_store_and_no_custody("Ana", "Private", REFUSED_NAME);
+    a_refused_creator_name_leaves_no_store_and_no_custody(REFUSED_NAME, "Private", "Shared");
+    a_refused_private_circle_name_leaves_no_store_and_no_custody("Ana", REFUSED_NAME, "Shared");
 }
