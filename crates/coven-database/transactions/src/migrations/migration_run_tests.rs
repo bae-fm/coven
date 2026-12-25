@@ -8,69 +8,68 @@ fn sequence(extra: Vec<Migration>) -> Vec<Migration> {
     std::iter::once(Migration::addition(1, "notes", NOTES)).chain(extra).collect()
 }
 
-#[test]
-fn migrations_leave_unrelated_merge_rows_unloaded_in_a_store_of_150_library_rows() {
+fn a_migration_leaves_unrelated_merge_rows_unloaded(breaking: bool) {
     const SCHEMA: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT,body TEXT); CREATE TABLE library(id TEXT NOT NULL PRIMARY KEY,body BLOB); CREATE TABLE local_cache(id TEXT NOT NULL PRIMARY KEY,body BLOB)";
     // The library has 150 merge rows, more than the 100 steps a migration may
     // spend on merge tables, so a migration that read them all fails.
-    for breaking in [false, true] {
-        let fixture = MigrationStore::new();
-        let tables = || {
-            ["notes", "library"]
-                .into_iter()
-                .map(|t| SyncedTable::new(t, RowIdentity::SharedKey))
-                .collect()
-        };
-        let db = fixture.schema(tables(), SCHEMA).unwrap();
-        db.sql("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<150) INSERT INTO library SELECT printf('%05d',i),zeroblob(256) FROM n; INSERT INTO local_cache SELECT * FROM library; INSERT INTO notes VALUES('n','Title','body')").unwrap();
-        db.close();
-        let mut migrations = vec![
+    let fixture = MigrationStore::new();
+    let tables = || {
+        ["notes", "library"]
+            .into_iter()
+            .map(|t| SyncedTable::new(t, RowIdentity::SharedKey))
+            .collect()
+    };
+    let db = fixture.schema(tables(), SCHEMA).unwrap();
+    db.sql("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<150) INSERT INTO library SELECT printf('%05d',i),zeroblob(256) FROM n; INSERT INTO local_cache SELECT * FROM library; INSERT INTO notes VALUES('n','Title','body')").unwrap();
+    db.close();
+    let mut migrations = vec![
             Migration::addition(1, "initial", SCHEMA),
             Migration::addition(2, "addition", "ALTER TABLE notes ADD COLUMN color TEXT; ALTER TABLE local_cache RENAME COLUMN body TO payload"),
         ];
-        if breaking {
-            migrations.push(Migration::breaking(3, "rename and backfill", "ALTER TABLE notes RENAME COLUMN title TO name; ALTER TABLE notes ADD COLUMN slug TEXT; UPDATE notes SET slug=lower(name)", coven_database_base::OldWrites::Drop, Vec::new()));
-        }
-        let db = fixture.migrate(tables(), migrations).open().unwrap();
-        let loads = db.store.on_writer(|_, call| call.merge_loads());
-        assert!(!loads.contains_key("library"), "untouched merge records were loaded: {loads:?}");
-        if breaking {
-            assert!(
-                loads.values().sum::<usize>() < 32,
-                "migration retained the library: {loads:?}"
-            );
-            assert_eq!(setters(&db, "notes", "n")["name"], 1);
-            assert_eq!(setters(&db, "notes", "n")["slug"], 2);
-        } else {
-            // An addition reads only the merge state of the table it widened.
-            assert!(
-                loads.keys().all(|table| table == "notes"),
-                "an addition read another table's merge state: {loads:?}"
-            );
-        }
-        let statements = db.store.on_writer(|db, _| db.profiled_statements());
-        assert!(
-            !statements.iter().any(|statement| statement.sql.contains("FROM main.\"local_cache\"")),
-            "local rows must never be snapshotted"
-        );
-        for sqlive::ProfiledStatement { sql: statement, fullscan_steps: rows, .. } in &statements {
-            if ["_coven_rows", "_coven_cells", "_coven_references", "_coven_writes"]
-                .iter()
-                .any(|table| statement.contains(table))
-            {
-                assert!(*rows < 100, "migration scanned untouched merge rows: {statement}: {rows}");
-            }
-        }
-        if !breaking {
-            assert!(
-                !statements
-                    .iter()
-                    .any(|statement| statement.sql.contains("_coven_migration_before_")),
-                "an addition must copy no rows: {statements:?}"
-            );
-        }
-        db.close();
+    if breaking {
+        migrations.push(Migration::breaking(3, "rename and backfill", "ALTER TABLE notes RENAME COLUMN title TO name; ALTER TABLE notes ADD COLUMN slug TEXT; UPDATE notes SET slug=lower(name)", coven_database_base::OldWrites::Drop, Vec::new()));
     }
+    let db = fixture.migrate(tables(), migrations).open().unwrap();
+    let loads = db.store.on_writer(|_, call| call.merge_loads());
+    assert!(!loads.contains_key("library"), "untouched merge records were loaded: {loads:?}");
+    if breaking {
+        assert!(loads.values().sum::<usize>() < 32, "migration retained the library: {loads:?}");
+        assert_eq!(setters(&db, "notes", "n")["name"], 1);
+        assert_eq!(setters(&db, "notes", "n")["slug"], 2);
+    } else {
+        // An addition reads only the merge state of the table it widened.
+        assert!(
+            loads.keys().all(|table| table == "notes"),
+            "an addition read another table's merge state: {loads:?}"
+        );
+    }
+    let statements = db.store.on_writer(|db, _| db.profiled_statements());
+    assert!(
+        !statements.iter().any(|statement| statement.sql.contains("FROM main.\"local_cache\"")),
+        "local rows must never be snapshotted"
+    );
+    for sqlive::ProfiledStatement { sql: statement, fullscan_steps: rows, .. } in &statements {
+        if ["_coven_rows", "_coven_cells", "_coven_references", "_coven_writes"]
+            .iter()
+            .any(|table| statement.contains(table))
+        {
+            assert!(*rows < 100, "migration scanned untouched merge rows: {statement}: {rows}");
+        }
+    }
+    if !breaking {
+        assert!(
+            !statements.iter().any(|statement| statement.sql.contains("_coven_migration_before_")),
+            "an addition must copy no rows: {statements:?}"
+        );
+    }
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_migration_leaves_unrelated_merge_rows_unloaded;
+    an_addition_leaves_unrelated_merge_rows_unloaded(false);
+    a_breaking_migration_leaves_unrelated_merge_rows_unloaded(true);
 }
 
 fn setters(db: &Migrated, table: &str, key: &str) -> BTreeMap<String, u64> {
