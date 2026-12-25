@@ -7,18 +7,27 @@ use coven_sync::test_support::group::*;
 use coven_sync_base::DamagedObject;
 use coven_sync_base::Refusal;
 use coven_sync_base::SyncError;
+use coven_sync_sequence::test_support::MadeStores;
 
-/// Ana writes a row and snapshots the store; Ben reads up to it.
+/// Ana has written a row and made a snapshot of the store, and Ben has read
+/// up to it: a copy of the store this test process made.
 async fn snapshotted() -> (Group, Device, Device) {
+    static SNAPSHOTTED: MadeStores = MadeStores::new();
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    insert(ana.database(), "a", "in the snapshot").await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-    ben.sync.pass().await.unwrap();
+    let ([ana, ben], ()) = SNAPSHOTTED
+        .copy_into(&group, |storage| async move {
+            let group = Group::on(storage);
+            let (ana, ben) = (group.device(1).await, group.device(2).await);
+            group.create(&ana).await;
+            group.admit(&ana, &ben).await;
+            insert(ana.database(), "a", "in the snapshot").await;
+            ana.sync.pass().await.unwrap();
+            ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+            ben.sync.pass().await.unwrap();
+            group.made([&ana, &ben], ()).await
+        })
+        .await;
+    let (ana, ben) = (group.open_copy(ana).await, group.open_copy(ben).await);
     (group, ana, ben)
 }
 

@@ -10,10 +10,7 @@ use coven_sync_objects::floor_object::FloorObject;
 #[tokio::test]
 async fn administrative_contention_reuses_the_claim_number() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let counter = ana.database().claim_counter().await.unwrap();
     let (started, observed) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
@@ -54,10 +51,7 @@ async fn administrative_contention_reuses_the_claim_number() {
 #[tokio::test]
 async fn a_stale_create_below_the_floor_is_removed_and_reclaimed_above_it() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "ana", "waiting").await;
     let stale = ana.database().applied_slot().await.unwrap() + 1;
     let path = ObjectPath::slot(group.store, stale.try_into().unwrap());
@@ -101,10 +95,7 @@ async fn a_stale_create_below_the_floor_is_removed_and_reclaimed_above_it() {
 #[tokio::test]
 async fn a_lost_claim_accepts_a_floor_past_the_slots_it_has_read() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     let contested = ana.database().applied_slot().await.unwrap() + 1;
     assert_eq!(ben.database().applied_slot().await.unwrap() + 1, contested);

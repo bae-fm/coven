@@ -8,8 +8,7 @@ macro_rules! part_pass_test {
         #[tokio::test]
         async fn $name() {
             let group = Group::new();
-            let ana = group.device(1).await;
-            group.create(&ana).await;
+            let ana = group.created().await;
             let applied = ana.database().applied_slot().await.unwrap();
             let status = ana.sync.$part().pass().await.unwrap();
             assert!(matches!(status, SequenceStatus::Synced { through } if through == applied));

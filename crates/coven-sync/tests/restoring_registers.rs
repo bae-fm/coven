@@ -9,8 +9,7 @@ use coven_sync::{SequenceStatus, SyncError};
 #[tokio::test]
 async fn a_restored_device_opens_its_copy_loads_the_sequence_and_registers() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     insert(ana.database(), "a", "before restore").await;
     ana.sync.pass().await.unwrap();
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
@@ -32,10 +31,7 @@ async fn a_restored_device_opens_its_copy_loads_the_sequence_and_registers() {
 #[tokio::test]
 async fn an_old_restore_code_cannot_register_after_its_keys_were_replaced() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     let replacement = coven_format::test_utils::keys_from_seed(9).public_keys();
     ben.sync
@@ -73,10 +69,7 @@ async fn an_old_restore_code_cannot_register_after_its_keys_were_replaced() {
 #[tokio::test]
 async fn a_removed_members_code_fails_at_restore() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     ana.sync
         .operations()

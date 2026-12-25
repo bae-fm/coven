@@ -13,10 +13,7 @@ use serde_json::{json, Value};
 // before the reload gate or admitted through a hypothetical gate-free commit.
 async fn reset(count: usize) -> (Value, Value) {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ana.sync.operations().reset(Audience::Store).await.unwrap();
     let applied = ben.database().applied_slot().await.unwrap();
     let loaded_rows = rows(ana.database()).await;
@@ -129,10 +126,7 @@ async fn open_migrated(
 
 async fn breaking_raise() -> (Value, Value) {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "source", "value").await;
     ana.sync.pass().await.unwrap();
     // Ben migrates before reading source; Ana migrates after it. Receiving
@@ -325,8 +319,7 @@ async fn sequence_queue_newly_readable_matches_lean() {
 
 async fn self_replacement() -> (Value, Value) {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     insert(ana.database(), "old", "old binding").await;
     let original = ana.database().waiting_snapshot_headers().await.unwrap().pop().unwrap();
     let (codes, _) =

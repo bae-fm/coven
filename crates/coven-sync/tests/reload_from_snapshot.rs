@@ -12,10 +12,7 @@ use coven_sync_base::SyncError;
 #[tokio::test]
 async fn an_app_reload_rebuilds_from_the_newest_snapshot_and_keeps_waiting_writes() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "in the snapshot").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
@@ -72,10 +69,7 @@ async fn a_reload_settles_a_claim_in_flight_first() {
 async fn a_reload_reopens_with_its_selected_snapshot_and_target() {
     for background in [false, true] {
         let group = Group::new();
-        let ana = group.device(1).await;
-        let ben = group.device(2).await;
-        group.create(&ana).await;
-        group.admit(&ana, &ben).await;
+        let (ana, ben) = group.admitted().await;
         insert(ana.database(), "a", "original snapshot").await;
         ana.sync.pass().await.unwrap();
         let first = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
@@ -145,10 +139,7 @@ async fn a_reload_reopens_with_its_selected_snapshot_and_target() {
 #[tokio::test]
 async fn a_reload_keeps_its_selected_audiences_when_a_later_floor_records_departure() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
         .operations()
@@ -197,10 +188,7 @@ async fn a_reload_keeps_its_selected_audiences_when_a_later_floor_records_depart
 #[tokio::test]
 async fn cancelling_a_reload_keeps_its_selected_target_and_waiting_writes() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "in the snapshot").await;
     ana.sync.pass().await.unwrap();
     let first = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
@@ -243,10 +231,7 @@ async fn cancelling_a_reload_keeps_its_selected_target_and_waiting_writes() {
 async fn a_reload_preserves_a_refused_body_until_an_applicable_update() {
     for explicit in [false, true] {
         let group = Group::new();
-        let ana = group.device(1).await;
-        let ben = group.device(2).await;
-        group.create(&ana).await;
-        group.admit(&ana, &ben).await;
+        let (ana, ben) = group.admitted().await;
         let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
         ben.sync.pass().await.unwrap();
         let snapshot = ben.history().await.announcements[&slot].snapshot.clone();
@@ -294,10 +279,7 @@ const PIN_2: &str = "00000000-0000-4000-8000-000000000002";
 
 async fn blocked_floor(compare: bool) {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
         .operations()
@@ -358,10 +340,7 @@ async fn sequence_blocked_floor_matches_lean() {
 #[tokio::test]
 async fn a_reload_waits_on_a_damaged_newest_snapshot_and_loads_no_older_one() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "in both snapshots").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();

@@ -9,10 +9,7 @@ use serde_json::{json, Value};
 
 async fn newest_with_floor(damaged: bool) -> (Value, Value) {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     group
         .clock

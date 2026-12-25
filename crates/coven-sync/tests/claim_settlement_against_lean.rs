@@ -18,8 +18,7 @@ use std::io::Cursor;
 
 async fn compare(prior: usize, current: usize, offset: u64) -> LeanCase {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     for i in 0..prior {
         ana.hold_key(&format!("prior-{i}")).await;
         ana.sync

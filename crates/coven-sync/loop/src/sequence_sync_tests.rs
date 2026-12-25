@@ -42,10 +42,7 @@ async fn idle_pass_reads_only_the_next_slot_and_floor() {
 #[tokio::test]
 async fn one_slot_carries_the_captured_queue_and_ben_applies_it_in_order() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let before = ana.database.applied_slot().await.unwrap();
     insert(&ana.database, "a", "one").await;
     insert(&ana.database, "b", "two").await;
@@ -61,10 +58,7 @@ async fn one_slot_carries_the_captured_queue_and_ben_applies_it_in_order() {
 #[tokio::test]
 async fn a_blocked_slot_stops_reads_and_sends_but_preserves_app_writes() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(&ben.database, "bad", "first").await;
     ben.sync.pass().await.unwrap();
     let blocked = ben.database.applied_slot().await.unwrap();
@@ -92,10 +86,7 @@ async fn a_blocked_slot_stops_reads_and_sends_but_preserves_app_writes() {
 #[tokio::test]
 async fn a_slot_whose_reload_read_fails_blocks_and_the_next_pass_loads_it() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", gifts, "gift").await;
     ana.sync.pass().await.unwrap();
@@ -153,10 +144,7 @@ async fn a_slot_whose_reload_read_fails_blocks_and_the_next_pass_loads_it() {
 #[tokio::test]
 async fn a_stalled_slot_body_leaves_the_application_writer_available() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let title = "x".repeat(150_000);
     ana.database
         .write(move |sql| {
@@ -188,10 +176,7 @@ async fn a_stalled_slot_body_leaves_the_application_writer_available() {
 #[tokio::test]
 async fn committed_slots_release_their_received_and_local_claim_bytes() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(&ana.database, "a", "applied").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -213,10 +198,7 @@ async fn committed_slots_release_their_received_and_local_claim_bytes() {
 )]
 async fn writes_claimed_after_their_device_removal_are_consumed_and_refused() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(&ben.database, "kept", "before removal").await;
     ben.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();
@@ -275,8 +257,7 @@ async fn writes_claimed_after_their_device_removal_are_consumed_and_refused() {
 #[tokio::test]
 async fn a_slot_this_copy_never_attempted_shows_another_copy_of_its_device_id() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let (ana, copy) = group.copy(ana).await;
     let applied = copy.database.applied_slot().await.unwrap();
     insert(&ana.database, "a", "from the original").await;
@@ -306,8 +287,7 @@ mod differential;
 #[tokio::test]
 async fn a_replacement_connection_keeps_progress_when_the_original_continues() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let replacement = ana.sync.reconnect(Arc::new(ana.storage.clone()));
     insert(ana.database(), "candidate", "applied before custody failure").await;
     replacement.pass().await.unwrap();

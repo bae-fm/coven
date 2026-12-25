@@ -15,10 +15,7 @@ use coven_sync::SyncError;
 #[tokio::test]
 async fn other_audiences_take_writes_while_a_newly_readable_circle_loads() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", circle, "loaded").await;
     ana.sync.pass().await.unwrap();
@@ -62,10 +59,7 @@ async fn other_audiences_take_writes_while_a_newly_readable_circle_loads() {
 #[tokio::test]
 async fn publishing_waits_for_a_retained_reload() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "first").await;
     ana.sync.pass().await.unwrap();
     let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
@@ -104,11 +98,8 @@ async fn publishing_waits_for_a_retained_reload() {
 #[tokio::test]
 async fn a_departed_reader_consumes_old_key_parts_unopened_until_rejoining() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let (ana, ben) = group.admitted().await;
     let cy = group.device(3).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
     group.admit(&ana, &cy).await;
     let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync

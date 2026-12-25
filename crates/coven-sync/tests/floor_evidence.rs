@@ -18,8 +18,7 @@ use std::time::UNIX_EPOCH;
 #[tokio::test]
 async fn a_floor_naming_snapshots_out_of_order_or_below_its_first_kept_slot_is_damaged() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     insert(ana.database(), "a", "in the store").await;
     ana.sync.pass().await.unwrap();
@@ -154,7 +153,7 @@ async fn plant_floor(
     group.storage.plant(&ObjectPath::floor(device.store()), &pointer).await.unwrap();
 }
 
-/// Ana's store with a note of 64 KiB, her laptop and `earlier`, compacted:
+/// Ana's created store with a note of 64 KiB, her laptop and `earlier`, compacted:
 /// past the grace period her pass announces a store snapshot and retention
 /// writes a floor naming it, deleting the oldest slots. `later` is then
 /// admitted, in slots too young and too small to ask for a newer snapshot
@@ -166,7 +165,6 @@ async fn compacted(
     earlier: Option<&Device>,
     later: Option<&Device>,
 ) -> (Slot, u64) {
-    group.create(ana).await;
     ana.database()
         .write(|sql| {
             sql.execute("INSERT INTO notes VALUES('a',?1)", ["a".repeat(64 * 1024)])?;
@@ -228,7 +226,7 @@ async fn restore_refused(
 #[tokio::test]
 async fn a_store_snapshots_original_slots_are_checked_at_their_paths_and_give_the_admin_state() {
     let group = Group::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.device(2).await;
     let (slot, covers) = compacted(&group, &ana, None, Some(&ben)).await;
     let history = ana.history().await;
@@ -334,7 +332,7 @@ async fn a_store_snapshots_original_slots_are_checked_at_their_paths_and_give_th
 #[tokio::test]
 async fn a_floor_whose_signer_or_copies_fail_verification_commits_no_reload() {
     let group = Group::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.device(2).await;
     let carol = group.device(3).await;
     compacted(&group, &ana, Some(&carol), Some(&ben)).await;

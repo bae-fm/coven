@@ -20,10 +20,7 @@ async fn slot_read_failures_keep_their_pass_status_and_retry() {
                 continue;
             }
             let group = Group::new();
-            let ana = group.device(1).await;
-            let ben = group.device(2).await;
-            group.create(&ana).await;
-            group.admit(&ana, &ben).await;
+            let (ana, ben) = group.admitted().await;
             ben.sync.pass().await.unwrap();
             let before = ben.database().applied_slot().await.unwrap();
             insert(ana.database(), "a", "read after retry").await;
@@ -72,10 +69,7 @@ async fn reached(device: &Device, slot: u64) {
 #[tokio::test]
 async fn an_app_commit_wakes_a_pass_and_a_requested_pass_reads_it_elsewhere() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     let (ana_codes, _) = codes(&ana, Keychain::in_memory("sync-loop-ana").unwrap());
     let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
@@ -101,8 +95,7 @@ async fn an_app_commit_wakes_a_pass_and_a_requested_pass_reads_it_elsewhere() {
 #[tokio::test]
 async fn an_ended_operation_wait_does_not_starve_a_requested_pass() {
     let group = Group::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     invite(&ana).await;
     group.clock.set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(5));
     let (ana_codes, _) = codes(&ana, Keychain::in_memory("sync-loop-ana").unwrap());
@@ -120,10 +113,7 @@ async fn an_ended_operation_wait_does_not_starve_a_requested_pass() {
 #[tokio::test]
 async fn a_damaged_slot_shows_the_loop_blocked_on_it() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     insert(&ana.database, "a", "damaged").await;
     ana.sync.pass().await.unwrap();
@@ -168,8 +158,7 @@ async fn a_damaged_slot_shows_the_loop_blocked_on_it() {
 #[tokio::test]
 async fn a_pass_end_that_cant_be_written_fails_the_handle() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let mut status = ana.database.subscribe(
         coven_database::test_utils::LiveSql::of("SELECT last_pass FROM coven_sync_status", |row| {
             row.get::<_, Option<LastPass>>(0)
@@ -257,10 +246,7 @@ async fn a_local_failure_retries_the_pass_on_its_own() {
 #[tokio::test]
 async fn a_removed_device_never_retries_on_a_new_connection() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ana.sync
         .operations()
         .administer(coven_format::admin::StoreChange::RemoveDevice { device: ben.device })
@@ -328,8 +314,7 @@ async fn a_removed_device_never_retries_on_a_new_connection() {
 #[tokio::test]
 async fn another_copy_of_the_device_stops_the_loop_and_records_nothing() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let (ana, copy) = group.copy(ana).await;
     insert(ana.database(), "a", "from the original").await;
     ana.sync.pass().await.unwrap();
@@ -361,10 +346,7 @@ async fn another_copy_of_the_device_stops_the_loop_and_records_nothing() {
 #[tokio::test]
 async fn a_panicking_pass_fails_sync_and_answers_its_retry_with_the_bug() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     let mut last = LastPass::follow(&ben.database);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("sync-loop-ben").unwrap());
@@ -415,10 +397,7 @@ async fn a_command_racing_the_loops_panic_hears_its_bug() {
     type Pausing =
         std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), SyncError>> + Send>>;
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     let mut last = LastPass::follow(&ben.database);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("sync-loop-ben").unwrap());
@@ -466,10 +445,7 @@ async fn a_command_racing_the_loops_panic_hears_its_bug() {
 #[tokio::test]
 async fn a_bug_in_the_loops_own_write_reaches_the_sink_once() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     let mut last = LastPass::follow(&ben.database);
     let (ben_codes, _) = codes(&ben, Keychain::in_memory("sync-loop-ben").unwrap());
@@ -508,8 +484,7 @@ async fn a_bug_in_the_loops_own_write_reaches_the_sink_once() {
 #[tokio::test]
 async fn a_loop_ending_mid_pass_shows_its_failure() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     for panic in [true, false] {
         ana.database().record_moved(coven_database::PassMove::Read).await.unwrap();
         assert_eq!(
@@ -538,10 +513,7 @@ async fn a_loop_ending_mid_pass_shows_its_failure() {
 #[tokio::test]
 async fn a_halt_during_a_pass_ends_the_loop_and_the_pass_writes_nothing_after_it() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     at(&group, 100);
     let mut last = LastPass::follow(&ben.database);
@@ -616,8 +588,7 @@ async fn the_exported_statement_returns_the_row_read_decodes() {
 #[tokio::test]
 async fn the_exported_statement_lists_the_rows_list_decodes() {
     let group = Group::shared();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let by_statement = |sql: coven_database::SqlReadContext<'_>| {
         Ok::<_, coven_database::DbError>(sql.query(Invite::LIST, [], |row| {
             let data: Vec<u8> = row.get(0)?;
@@ -670,8 +641,7 @@ async fn no_pass(device: &Device, worker: &SyncLoop) {
 async fn idle_passes_come_at_the_shortest_interval_held() {
     use std::time::Duration;
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let mut status = follow(&ana);
     let (ana_codes, _) = codes(&ana, Keychain::in_memory("sync-often-ana").unwrap());
     let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
@@ -705,8 +675,7 @@ async fn idle_passes_come_at_the_shortest_interval_held() {
 async fn a_held_interval_honors_the_provider_cooldown() {
     use std::time::Duration;
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let mut status = follow(&ana);
     let (ana_codes, _) = codes(&ana, Keychain::in_memory("sync-often-ana").unwrap());
     let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
@@ -730,8 +699,7 @@ async fn a_held_interval_honors_the_provider_cooldown() {
 #[tokio::test]
 async fn idle_passes_keep_the_state_synced() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let mut status = follow(&ana);
     let mut seen = vec![status.next().await];
     let (ana_codes, _) = codes(&ana, Keychain::in_memory("idle-ana").unwrap());
@@ -755,10 +723,7 @@ async fn idle_passes_keep_the_state_synced() {
 #[tokio::test]
 async fn a_pass_moving_a_slot_shows_syncing_until_it_ends() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     insert(ana.database(), "a", "read").await;
     ana.sync.pass().await.unwrap();
@@ -808,8 +773,7 @@ async fn a_pass_moving_a_slot_shows_syncing_until_it_ends() {
 async fn a_write_while_offline_shows_unsent_changes_with_no_pass() {
     use coven_storage::{test_utils::Faults, StorageFailure};
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let end = ana.database().applied_slot().await.unwrap() + 1;
     let mut faults = Faults::none();
     faults.read_failures.insert(ana.history.path(coven_merge::slot(end)), StorageFailure::Network);
@@ -842,8 +806,7 @@ async fn a_write_while_offline_shows_unsent_changes_with_no_pass() {
 #[tokio::test]
 async fn a_pass_is_owed_from_its_request_until_it_has_run() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let (ana_codes, _) = codes(&ana, Keychain::in_memory("owed-ana").unwrap());
     let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
     assert!(!ana.state.pass_owed(), "a stopped loop owes no pass");
@@ -876,8 +839,7 @@ async fn a_pass_is_owed_from_its_request_until_it_has_run() {
 async fn a_pass_held_by_a_backoff_is_not_owed() {
     use coven_storage::{test_utils::Faults, StorageFailure};
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let end = ana.database().applied_slot().await.unwrap() + 1;
     let mut faults = Faults::none();
     faults.read_failures.insert(ana.history.path(coven_merge::slot(end)), StorageFailure::Network);
@@ -902,11 +864,8 @@ async fn a_slot_waiting_on_a_circle_key_reads_as_a_key_wait() {
     use coven_format::admin::StoreChange;
     use coven_merge::Audience;
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let (ana, ben) = group.admitted().await;
     let carol = group.device(3).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
     let gifts = carol.invites().create_circle("Gifts".into()).await.unwrap();
     carol

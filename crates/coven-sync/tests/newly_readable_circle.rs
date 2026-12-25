@@ -3,6 +3,7 @@
 //! (§15.7, §16.4, §16.5).
 #![cfg(feature = "test-utils")]
 use coven_format::admin::StoreChange;
+use coven_foundation::id_source::CircleId;
 use coven_merge::Audience;
 use coven_storage::{test_utils::Faults, ObjectPath, Storage, StorageFailure};
 use coven_sync::test_support::group::*;
@@ -10,6 +11,27 @@ use coven_sync_base::PendingReason;
 use coven_sync_base::PendingRecord;
 use coven_sync_base::Prerequisite;
 use coven_sync_base::SequenceStatus;
+use coven_sync_sequence::test_support::MadeStores;
+
+/// Ana's circle Gifts holds a pin she hasn't sent, and Ben, an admin, isn't
+/// in the circle: a copy of the store this test process made.
+async fn gifts_before_ben() -> (Group, Device, Device, CircleId) {
+    static GIFTS: MadeStores<CircleId> = MadeStores::new();
+    let group = Group::new();
+    let ([ana, ben], gifts) = GIFTS
+        .copy_into(&group, |storage| async move {
+            let group = Group::on(storage);
+            let (ana, ben) = (group.device(1).await, group.device(2).await);
+            group.create(&ana).await;
+            group.admit(&ana, &ben).await;
+            let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
+            pin(ana.database(), PIN_1, gifts, "before Ben").await;
+            group.made([&ana, &ben], gifts).await
+        })
+        .await;
+    let (ana, ben) = (group.open_copy(ana).await, group.open_copy(ben).await);
+    (group, ana, ben, gifts)
+}
 
 /// Ana adds Ben to Gifts after retention deleted its earlier history and
 /// before she announces Gifts' first snapshot. The floor that follows names
@@ -17,13 +39,7 @@ use coven_sync_base::SequenceStatus;
 /// the common target at its coverage (§16.5, "Newly reading a circle").
 #[tokio::test]
 async fn a_newly_readable_circle_starts_from_the_floor_snapshot_announced_after_it() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
-    pin(ana.database(), PIN_1, gifts, "before Ben").await;
+    let (group, ana, ben, gifts) = gifts_before_ben().await;
     insert(ana.database(), "a", "store").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
@@ -71,13 +87,7 @@ async fn a_newly_readable_circle_starts_from_the_floor_snapshot_announced_after_
 /// §16.5).
 #[tokio::test]
 async fn a_newly_readable_circle_accepts_a_floor_written_past_the_addition() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
-    pin(ana.database(), PIN_1, gifts, "before Ben").await;
+    let (_group, ana, ben, gifts) = gifts_before_ben().await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
@@ -103,13 +113,7 @@ async fn a_newly_readable_circle_accepts_a_floor_written_past_the_addition() {
 /// loads from slot zero when it becomes readable.
 #[tokio::test]
 async fn a_newly_readable_circle_without_snapshot_or_floor_loads_every_slot() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
-    pin(ana.database(), PIN_1, gifts, "before Ben").await;
+    let (_group, ana, ben, gifts) = gifts_before_ben().await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     assert!(pins(ben.database()).await.is_empty());
@@ -135,13 +139,7 @@ const PIN_2: &str = "00000000-0000-4000-8000-000000000002";
 /// stays unwritable for him while the store still takes his writes (§15.7).
 #[tokio::test]
 async fn a_newly_readable_circle_whose_snapshot_is_missing_reports_it() {
-    let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
-    let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
-    pin(ana.database(), PIN_1, gifts, "before Ben").await;
+    let (group, ana, ben, gifts) = gifts_before_ben().await;
     ana.sync.pass().await.unwrap();
     let announced = ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     ben.sync.pass().await.unwrap();

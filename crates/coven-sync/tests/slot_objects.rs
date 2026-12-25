@@ -44,8 +44,7 @@ async fn written(group: &Group) -> (Device, History, ObjectPath, Vec<u8>) {
 #[tokio::test]
 async fn a_bounded_slot_is_hashed_once() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let path = ObjectPath::slot(group.store, NonZeroU64::new(1).unwrap());
     let bytes = coven_storage::Storage::read(&group.storage, &path).await.unwrap();
     let counter = coven_foundation::test_work::Counter::new();
@@ -143,9 +142,8 @@ async fn stored_objects_never_hold_names_values_or_operation_contents() {
 #[tokio::test]
 async fn a_writes_slots_device_claim_and_audiences_are_under_the_store_key() {
     let group = Group::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let reader = group.device(2).await;
-    group.create(&ana).await;
     let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.database()
         .write(move |sql| {

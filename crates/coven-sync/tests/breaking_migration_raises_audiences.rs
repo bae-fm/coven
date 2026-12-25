@@ -11,10 +11,7 @@ use coven_sync::test_support::group::*;
 async fn a_breaking_migration_raises_its_captured_audiences_through_passes() {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "before the raise").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -57,10 +54,7 @@ async fn a_breaking_migration_raises_its_captured_audiences_through_passes() {
 async fn a_raise_covers_every_readable_audience_and_a_member_raises_a_circle_others_cannot_read() {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     insert(ana.database(), "a", "before the raise").await;
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", gifts, "gift").await;

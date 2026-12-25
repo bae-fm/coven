@@ -22,6 +22,7 @@ use coven_sync_retention::Retention;
 use std::sync::Arc;
 
 pub use coven_sync_sequence::test_support::{insert, pin, pins, rows, GroupState};
+use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
 
 pub struct Device {
     pub dependencies: coven_sync_sequence::test_support::Dependencies,
@@ -271,6 +272,42 @@ impl Group {
             work: opened.work,
             keychain,
         }
+    }
+    /// Ana's installation in this new group, after she made the store
+    /// ([`Self::create`]): a copy of the one this test process made.
+    pub async fn created(&self) -> Device {
+        static CREATED: MadeStores = MadeStores::new();
+        let ([ana], ()) = CREATED
+            .copy_into(self, |storage| async move {
+                let group = Self::on(storage);
+                let ana = group.device(1).await;
+                group.create(&ana).await;
+                group.made([&ana], ()).await
+            })
+            .await;
+        self.open_copy(ana).await
+    }
+    /// Ana's and Ben's installations in this new group, after she made the
+    /// store and admitted him ([`Self::admit`]): copies of the ones this test
+    /// process made.
+    pub async fn admitted(&self) -> (Device, Device) {
+        static ADMITTED: MadeStores = MadeStores::new();
+        let ([ana, ben], ()) = ADMITTED
+            .copy_into(self, |storage| async move {
+                let group = Self::on(storage);
+                let (ana, ben) = (group.device(1).await, group.device(2).await);
+                group.create(&ana).await;
+                group.admit(&ana, &ben).await;
+                group.made([&ana, &ben], ()).await
+            })
+            .await;
+        (self.open_copy(ana).await, self.open_copy(ben).await)
+    }
+    /// Open an installation of this group's copy of a made store, at the
+    /// group's schema version.
+    pub async fn open_copy(&self, copied: CopiedInstallation) -> Device {
+        let CopiedInstallation { temp, identity, ring } = copied;
+        self.open_with(temp, identity, Some(ring), self.storage.for_device()).await
     }
     /// Ana makes the store: from her provider account where the provider
     /// shares stores with accounts, with her S3 key on S3.

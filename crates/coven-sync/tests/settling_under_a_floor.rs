@@ -38,10 +38,7 @@ impl SettledUnderFloor {
 /// settles her claim against that floor.
 async fn settle_under_floor(later: usize, compacted: bool, lost: Option<u64>) -> SettledUnderFloor {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     let applied = ana.database().applied_slot().await.unwrap();
     assert_eq!(ben.database().applied_slot().await.unwrap(), applied);

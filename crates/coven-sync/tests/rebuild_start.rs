@@ -21,10 +21,7 @@ fn floor_clock() -> std::time::SystemTime {
 #[tokio::test]
 async fn a_rebuild_whose_history_retention_removed_restarts_under_a_new_marker() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     ben.sync.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
@@ -78,10 +75,7 @@ async fn a_rebuild_whose_history_retention_removed_restarts_under_a_new_marker()
 async fn a_rebuild_starts_the_store_from_a_reset_body() {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     insert(ana.database(), "00000000-0000-4000-8000-0000000000a1", "store row").await;
     ana.sync.pass().await.unwrap();
@@ -132,11 +126,8 @@ async fn a_rebuild_starts_the_store_from_a_reset_body() {
 async fn a_floor_reload_leaves_a_circle_below_the_version_gated_for_its_rebuild() {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let (ana, ben) = group.admitted().await;
     let cy = group.device(3).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
     group.admit(&ana, &cy).await;
     cy.sync.pass().await.unwrap();
     let applied = cy.database().applied_slot().await.unwrap();
@@ -202,11 +193,8 @@ async fn a_floor_reload_leaves_a_circle_below_the_version_gated_for_its_rebuild(
 async fn a_rebuild_starts_the_store_from_a_raise_body() {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let (ana, ben) = group.admitted().await;
     let cy = group.device(3).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
     group.admit(&ana, &cy).await;
     cy.sync.pass().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
@@ -272,10 +260,7 @@ async fn a_rebuild_starts_the_store_from_a_raise_body() {
 async fn a_device_ahead_of_the_stores_raise_rebuilds_and_raises_the_store() {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let cy = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &cy).await;
+    let (ana, cy) = group.admitted().await;
     cy.sync.pass().await.unwrap();
     insert(ana.database(), "00000000-0000-4000-8000-0000000000a1", "before").await;
     ana.sync.pass().await.unwrap();
@@ -329,10 +314,7 @@ async fn a_device_ahead_of_the_stores_raise_rebuilds_and_raises_the_store() {
 async fn a_floor_whose_store_snapshot_is_below_the_version_is_rebuilt() {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let cy = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &cy).await;
+    let (ana, cy) = group.admitted().await;
     let applied = cy.database().applied_slot().await.unwrap();
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let cy = group.reopen(cy).await;
@@ -418,10 +400,7 @@ async fn a_fresh_install_loading_a_floor_below_the_version_rebuilds_and_raises_t
 async fn a_store_reset_below_the_version_is_rebuilt() {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let cy = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &cy).await;
+    let (ana, cy) = group.admitted().await;
     group.version.store(2, std::sync::atomic::Ordering::SeqCst);
     let cy = group.reopen(cy).await;
     insert(ana.database(), "00000000-0000-4000-8000-0000000000a1", "before").await;

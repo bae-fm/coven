@@ -13,10 +13,7 @@ use coven_sync::{OperationRejection, SyncError};
 /// Ana and Ben share the Gifts circle.
 async fn gifts() -> (Group, Device, Device, coven_foundation::id_source::CircleId) {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
         .operations()

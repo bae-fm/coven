@@ -10,10 +10,7 @@ use coven_sync::test_support::group::*;
 #[tokio::test]
 async fn reset_loads_the_announced_body_and_retains_later_eligible_writes() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "before reset").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().reset(coven_merge::Audience::Store).await.unwrap();
@@ -46,10 +43,7 @@ async fn resetting_a_circle_preserves_other_audiences_without_requiring_their_sn
 #[tokio::test]
 async fn the_resetting_devices_own_writes_after_its_capture_are_ignored() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "in the snapshot").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -85,10 +79,7 @@ async fn the_resetting_devices_own_writes_after_its_capture_are_ignored() {
 async fn later_resets_and_raises_apply_in_slot_order_and_keep_the_earlier_entry() {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "first").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().reset(Audience::Store).await.unwrap();
@@ -138,10 +129,7 @@ async fn later_resets_and_raises_apply_in_slot_order_and_keep_the_earlier_entry(
 #[tokio::test]
 async fn of_two_resets_the_first_claim_applies_and_the_other_recaptures() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "ana's").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -201,10 +189,7 @@ async fn of_two_resets_the_first_claim_applies_and_the_other_recaptures() {
 /// from its body, so he loads the store from the floor's snapshot (§16.5).
 async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "before the preparation").await;
     ana.sync.pass().await.unwrap();
     let (ana, ben) = if raise {
@@ -302,10 +287,7 @@ async fn a_reset_whose_suffix_is_below_the_floor_reads_no_deleted_slot() {
 #[tokio::test]
 async fn an_abandoned_preparation_stays_history_and_supplies_no_snapshot() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     insert(ana.database(), "a", "kept").await;
     ana.sync.pass().await.unwrap();
     let ordinary = ana.sync.operations().snapshot(Audience::Store).await.unwrap();

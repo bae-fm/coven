@@ -9,10 +9,7 @@ use coven_sync_base::test_support::run_lean;
 async fn offline_circle_write(compare: bool) {
     use serde_json::json;
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
         .operations()

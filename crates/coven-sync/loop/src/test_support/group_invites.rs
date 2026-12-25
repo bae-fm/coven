@@ -10,6 +10,7 @@ use coven_sync_base::{read_invite_code, InviteAccess, InviteLifetime, JoiningIde
 use coven_sync_invites::Invite;
 
 use coven_sync_invites::test_support::{accepted_invitation, carol_for};
+use coven_sync_sequence::test_support::MadeStores;
 
 pub const CAROL: &str = "carol@example.org";
 
@@ -58,10 +59,25 @@ pub async fn join(group: &Group, invite: &Invite) -> Joining {
     Joining { device, request }
 }
 
-/// Ana's phone makes Household on Dropbox and admits Ben, an admin with his
-/// own account; then
-/// Ana's laptop, holding the same account that holds the store, registers.
+/// Ana's phone, Ben's phone and Ana's laptop in the new group `group`, on
+/// Dropbox, after [`make_household`]: copies of the ones this test process
+/// made.
 pub async fn household(group: &Group) -> (Device, Device, Device) {
+    static HOUSEHOLD: MadeStores = MadeStores::new();
+    let ([phone, ben, laptop], ()) = HOUSEHOLD
+        .copy_into(group, |storage| async move {
+            let group = Group::on(storage);
+            let (phone, ben, laptop) = make_household(&group).await;
+            group.made([&phone, &ben, &laptop], ()).await
+        })
+        .await;
+    (group.open_copy(phone).await, group.open_copy(ben).await, group.open_copy(laptop).await)
+}
+
+/// Ana's phone makes Household on Dropbox and admits Ben, an admin with his
+/// own account; then Ana's laptop, holding the same account that holds the
+/// store, registers.
+async fn make_household(group: &Group) -> (Device, Device, Device) {
     let phone = group.device(1).await;
     let ben = group.device(2).await;
     group.create(&phone).await;

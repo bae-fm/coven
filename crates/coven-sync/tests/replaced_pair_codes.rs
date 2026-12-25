@@ -20,8 +20,7 @@ async fn run_background(ana: &Device, owner: RestoreCodes) {
 #[tokio::test]
 async fn a_failed_code_refresh_keeps_the_replacement_paused_and_resumes_after_reopening() {
     let group = Group::new();
-    let mut ana = group.device(1).await;
-    group.create(&ana).await;
+    let mut ana = group.created().await;
     let keychain = Keychain::in_memory("replacement-code").unwrap();
     let (owner, store) = ana.restore_codes(keychain.clone());
     let old = owner.restore_code().await.unwrap();
@@ -75,8 +74,7 @@ async fn a_failed_code_refresh_keeps_the_replacement_paused_and_resumes_after_re
 #[tokio::test]
 async fn a_background_replacement_refreshes_the_code_before_releasing_writes() {
     let group = Group::new();
-    let mut ana = group.device(1).await;
-    group.create(&ana).await;
+    let mut ana = group.created().await;
     let keychain = Keychain::in_memory("background-replacement-code").unwrap();
     let (owner, store) = ana.restore_codes(keychain.clone());
     store.set_restore_code(&SecretBytes::new(b"old code".to_vec())).unwrap();

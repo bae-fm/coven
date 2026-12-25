@@ -7,12 +7,12 @@ use coven_storage::{ObjectPath, Storage};
 use coven_sync::test_support::group::{insert, rows, Device, Group};
 use coven_sync::{DamagedObject, Refusal, SyncError};
 use coven_sync_objects::snapshot_object;
+use coven_sync_sequence::test_support::MadeStores;
 
 #[tokio::test]
 async fn a_restored_device_opens_the_floor_copies_when_old_slots_are_deleted() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     insert(ana.database(), "a", "covered by the snapshot").await;
     ana.sync.pass().await.unwrap();
     let covered = ana.database().applied_slot().await.unwrap();
@@ -53,8 +53,7 @@ async fn a_restored_device_opens_the_floor_copies_when_old_slots_are_deleted() {
 #[tokio::test]
 async fn a_restored_device_starts_from_a_fresh_snapshot_while_every_slot_is_kept() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     for (id, title) in [("a", "one"), ("b", "two"), ("c", "three")] {
         insert(ana.database(), id, title).await;
         ana.sync.pass().await.unwrap();
@@ -105,22 +104,32 @@ async fn large_notes(db: &coven_database::StoreDatabase) {
 }
 
 /// Ana's store snapshot of her large notes, past the grace period, so the
-/// floor names it and every slot it covers is deleted.
-async fn floor_snapshot_of_large_notes(group: &Group, ana: &Device) {
-    group.create(ana).await;
-    large_notes(ana.database()).await;
-    ana.sync.pass().await.unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
-    group
-        .clock
-        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
-    ana.sync.pass().await.unwrap();
+/// floor names it and every slot it covers is deleted: a copy of the store
+/// this test process made.
+async fn floor_snapshot_of_large_notes(group: &Group) -> Device {
+    static LARGE_NOTES: MadeStores = MadeStores::new();
+    let past_grace =
+        std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1);
+    let ([ana], ()) = LARGE_NOTES
+        .copy_into(group, |storage| async move {
+            let group = Group::on(storage);
+            let ana = group.created().await;
+            large_notes(ana.database()).await;
+            ana.sync.pass().await.unwrap();
+            ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+            group.clock.set(past_grace);
+            ana.sync.pass().await.unwrap();
+            group.made([&ana], ()).await
+        })
+        .await;
+    group.clock.set(past_grace);
     assert!(group
         .storage
         .status(&ObjectPath::slot(group.store, 1.try_into().unwrap()))
         .await
         .unwrap()
         .is_none());
+    group.open_copy(ana).await
 }
 
 /// The store snapshot the floor names, and its size.
@@ -146,8 +155,7 @@ async fn small_budget_newcomer(group: &Group, ana: &Device) -> Device {
 #[tokio::test]
 async fn a_restored_device_loads_a_floor_snapshot_larger_than_its_input_budget() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    floor_snapshot_of_large_notes(&group, &ana).await;
+    let ana = floor_snapshot_of_large_notes(&group).await;
     let (path, size) = floor_store_snapshot(&group, &ana).await;
     let laptop = small_budget_newcomer(&group, &ana).await;
     assert!(
@@ -213,8 +221,7 @@ async fn a_restored_device_loads_a_floor_snapshot_larger_than_its_input_budget()
 #[tokio::test]
 async fn an_interrupted_snapshot_stream_stages_nothing_and_starts_over() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    floor_snapshot_of_large_notes(&group, &ana).await;
+    let ana = floor_snapshot_of_large_notes(&group).await;
     let (path, size) = floor_store_snapshot(&group, &ana).await;
     let laptop = small_budget_newcomer(&group, &ana).await;
     let mut faults = coven_storage::test_utils::Faults::none();
@@ -244,8 +251,7 @@ async fn an_interrupted_snapshot_stream_stages_nothing_and_starts_over() {
 #[tokio::test]
 async fn a_tampered_snapshot_body_is_refused_for_its_digest() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    floor_snapshot_of_large_notes(&group, &ana).await;
+    let ana = floor_snapshot_of_large_notes(&group).await;
     let (path, size) = floor_store_snapshot(&group, &ana).await;
     let laptop = small_budget_newcomer(&group, &ana).await;
     group.storage.corrupt_byte(&path, size as usize / 2).await.unwrap();

@@ -20,10 +20,7 @@ async fn a_retained_reload_ends_when_retention_deletes_its_selection() {
 
 async fn retained_reload(older_circle_coverage: bool, departure: bool) {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     if departure {
         let keeper = ana.invites().create_circle("Private".into()).await.unwrap();
         ana.sync.operations().snapshot(Audience::Circle(keeper)).await.unwrap();

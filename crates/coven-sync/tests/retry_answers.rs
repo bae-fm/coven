@@ -18,8 +18,7 @@ async fn started(device: &Device) -> SyncLoop {
 
 /// Ana's store on one device, its loop started and its first pass ended.
 async fn synced_loop(group: &Group) -> (Device, SyncLoop) {
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let worker = started(&ana).await;
     LastPass::follow(ana.database()).wait_for(|last| *last == Some(LastPass::Synced)).await;
     (ana, worker)
@@ -138,8 +137,7 @@ async fn a_retry_during_a_cooldown_says_when_it_ends() {
 #[tokio::test]
 async fn a_retried_operation_still_waits_out_a_provider_cooldown() {
     let group = Group::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let steps = ana.invites().operation_steps();
     let operation = ana
         .database()

@@ -27,10 +27,7 @@ async fn compare_read_pass(
     corrupt: bool,
 ) -> Option<coven_sync_base::test_support::LeanCase> {
     let group = Group::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.sync.pass().await.unwrap();
     let applied = ben.database().applied_slot().await.unwrap();
     for id in &["a", "b", "c", "d"][..writes] {
