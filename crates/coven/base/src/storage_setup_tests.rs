@@ -519,26 +519,29 @@ async fn concurrent_setups_after_empty_root_listings_admit_exactly_one_store() {
     assert!(own_location_required(&error), "{error:?}");
 }
 
-#[tokio::test]
-async fn a_store_is_created_only_in_a_bucket_of_its_own() {
-    for location in [r2(), aws()] {
-        let storage =
-            Arc::new(MemoryStorage::builder().location(location.clone()).build().unwrap());
-        let first = StoreFixture::on(storage.clone()).await;
-        first.setup().await.unwrap();
-        // Every member's key reaches the whole bucket, so a second store
-        // there is refused before setup writes anything.
-        let second = ClosedStore::another(storage.clone()).await.open().await;
-        let before = storage.request_count();
-        let error = second.setup().await.unwrap_err();
-        assert!(own_location_required(&error), "{location:?}: {error:?}");
-        assert_eq!(storage.request_count(), before);
-        assert_eq!(coven_storage::recorded_config(&second.directory).unwrap(), None);
-        // Reconnecting reads the location marker, without listing the root.
-        first.setup().await.unwrap();
-        first.close().await;
-        second.close().await;
-    }
+async fn a_second_store_is_refused_in_a_stores_bucket(location: StorageConfig) {
+    let storage = Arc::new(MemoryStorage::builder().location(location.clone()).build().unwrap());
+    let first = StoreFixture::on(storage.clone()).await;
+    first.setup().await.unwrap();
+    // Every member's key reaches the whole bucket, so a second store
+    // there is refused before setup writes anything.
+    let second = ClosedStore::another(storage.clone()).await.open().await;
+    let before = storage.request_count();
+    let error = second.setup().await.unwrap_err();
+    assert!(own_location_required(&error), "{location:?}: {error:?}");
+    assert_eq!(storage.request_count(), before);
+    assert_eq!(coven_storage::recorded_config(&second.directory).unwrap(), None);
+    // Reconnecting reads the location marker, without listing the root.
+    first.setup().await.unwrap();
+    first.close().await;
+    second.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_second_store_is_refused_in_a_stores_bucket;
+    a_store_is_created_only_in_an_r2_bucket_of_its_own(r2());
+    a_store_is_created_only_in_an_aws_bucket_of_its_own(aws());
 }
 
 #[tokio::test]

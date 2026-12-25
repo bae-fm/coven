@@ -346,153 +346,204 @@ async fn dropbox_namespaces_follow_cursors_and_refresh_in_the_same_sign_in_used_
     store.f.close().await;
 }
 
-#[tokio::test]
-async fn setup_records_the_account_and_folder_and_signing_in_again_refreshes_only_the_labels() {
-    for location in [dropbox("123"), app_folder(), drive("household")] {
-        let store = OAuthStore::new(location.clone()).await;
-        let f = &store.f;
-        let access = location.oauth_access().unwrap();
-        let mut previous_code = None;
-        // Renamed in Dropbox or OneDrive between the two, the folder's
-        // name follows the second setup.
-        let rounds = [("ana@example.com", "Household"), ("ana@work.example", "Family")];
-        for (token, (label, folder)) in rounds.into_iter().enumerate() {
-            f.connections.authenticate(access).await.unwrap();
-            store.expect_labels(&location, label, folder, token).await;
-            // Labels the app passes are never recorded.
-            let passed = match &location {
-                StorageConfig::Dropbox { location: DropboxLocation::AppFolder, .. } => {
-                    labelled(location.clone(), "untrusted@example.com")
-                }
-                _ => recorded(location.clone(), "untrusted@example.com", "Untrusted"),
-            };
-            let setup = store.setup(passed).await.unwrap();
-            let recorded = recorded(location.clone(), label, folder);
-            assert_eq!(setup.connection.storage, recorded);
-            assert_eq!(f.connections.storage_config().await.unwrap(), Some(recorded));
-            // A code carries the account label and no folder label.
-            let expected = labelled(location.clone(), label);
-            let code = f.codes.restore_code().await.unwrap();
-            let decoded = coven_sync::read_restore_code(&code).unwrap();
-            assert_eq!(
-                coven_storage::RestoreStorage::decode(decoded.storage.as_bytes()).unwrap().location,
-                expected
-            );
-            assert_eq!(saved_location(f), Some(expected));
-            // Display metadata cannot replace the account used for membership.
-            let state = f.database.store_state().await.unwrap();
-            assert_eq!(
-                state.members[&decoded.member].access,
-                Some(coven_format::MemberAccess::ProviderAccount("owner@example.test".into()))
-            );
-            if let Some(previous) = previous_code {
-                assert_ne!(code, previous);
+async fn setup_records_the_account_and_folder(location: StorageConfig) {
+    let store = OAuthStore::new(location.clone()).await;
+    let f = &store.f;
+    let access = location.oauth_access().unwrap();
+    let mut previous_code = None;
+    // Renamed in Dropbox or OneDrive between the two, the folder's
+    // name follows the second setup.
+    let rounds = [("ana@example.com", "Household"), ("ana@work.example", "Family")];
+    for (token, (label, folder)) in rounds.into_iter().enumerate() {
+        f.connections.authenticate(access).await.unwrap();
+        store.expect_labels(&location, label, folder, token).await;
+        // Labels the app passes are never recorded.
+        let passed = match &location {
+            StorageConfig::Dropbox { location: DropboxLocation::AppFolder, .. } => {
+                labelled(location.clone(), "untrusted@example.com")
             }
-            previous_code = Some(code);
-        }
-        // A different folder remains a location change, regardless of its label.
-        let elsewhere = match &location {
-            StorageConfig::Dropbox { .. } => dropbox("other"),
-            StorageConfig::OneDrive { .. } => drive("other"),
-            _ => unreachable!(),
+            _ => recorded(location.clone(), "untrusted@example.com", "Untrusted"),
         };
-        assert!(matches!(
-            store.setup(elsewhere).await,
-            Err(StorageSetupError::LocationChangeUnsupported)
-        ));
-        store.fake.consumed();
-        let directory = f.directory.clone();
-        let _closed = store.f.close().await;
+        let setup = store.setup(passed).await.unwrap();
+        let recorded = recorded(location.clone(), label, folder);
+        assert_eq!(setup.connection.storage, recorded);
+        assert_eq!(f.connections.storage_config().await.unwrap(), Some(recorded));
+        // A code carries the account label and no folder label.
+        let expected = labelled(location.clone(), label);
+        let code = f.codes.restore_code().await.unwrap();
+        let decoded = coven_sync::read_restore_code(&code).unwrap();
         assert_eq!(
-            coven_storage::recorded_config(&directory).unwrap(),
-            Some(recorded(location, "ana@work.example", "Family"))
+            coven_storage::RestoreStorage::decode(decoded.storage.as_bytes()).unwrap().location,
+            expected
         );
+        assert_eq!(saved_location(f), Some(expected));
+        // Display metadata cannot replace the account used for membership.
+        let state = f.database.store_state().await.unwrap();
+        assert_eq!(
+            state.members[&decoded.member].access,
+            Some(coven_format::MemberAccess::ProviderAccount("owner@example.test".into()))
+        );
+        if let Some(previous) = previous_code {
+            assert_ne!(code, previous);
+        }
+        previous_code = Some(code);
     }
+    // A different folder remains a location change, regardless of its label.
+    let elsewhere = match &location {
+        StorageConfig::Dropbox { .. } => dropbox("other"),
+        StorageConfig::OneDrive { .. } => drive("other"),
+        _ => unreachable!(),
+    };
+    assert!(matches!(
+        store.setup(elsewhere).await,
+        Err(StorageSetupError::LocationChangeUnsupported)
+    ));
+    store.fake.consumed();
+    let directory = f.directory.clone();
+    let _closed = store.f.close().await;
+    assert_eq!(
+        coven_storage::recorded_config(&directory).unwrap(),
+        Some(recorded(location, "ana@work.example", "Family"))
+    );
 }
 
-#[tokio::test]
-async fn account_lookup_failure_retains_committed_location_credentials_and_code() {
-    for location in [dropbox("123"), drive("household")] {
-        let store = OAuthStore::new(location.clone()).await;
-        let f = &store.f;
-        let access = location.oauth_access().unwrap();
-        f.connections.authenticate(access).await.unwrap();
+coven_foundation::test_cases! {
+    tokio::test;
+    setup_records_the_account_and_folder;
+    setup_on_dropbox_records_the_account_and_folder_and_signing_in_again_refreshes_only_the_labels(
+        dropbox("123")
+    );
+    setup_on_a_dropbox_app_folder_records_the_account_and_folder_and_signing_in_again_refreshes_only_the_labels(
+        app_folder()
+    );
+    setup_on_onedrive_records_the_account_and_folder_and_signing_in_again_refreshes_only_the_labels(
+        drive("household")
+    );
+}
+
+async fn an_account_lookup_failure_changes_nothing(location: StorageConfig) {
+    let store = OAuthStore::new(location.clone()).await;
+    let f = &store.f;
+    let access = location.oauth_access().unwrap();
+    f.connections.authenticate(access).await.unwrap();
+    store.expect_labels(&location, "ana@example.com", "Household", 0).await;
+    store.setup(location.clone()).await.unwrap();
+    let code = f.codes.restore_code().await.unwrap();
+    let credentials = f.store_keychain().storage_credentials().unwrap().unwrap();
+    let saved = saved_location(f);
+    f.connections.authenticate(access).await.unwrap();
+    let committed = f.connections.storage_config().await.unwrap();
+    store.fake.expect(account_reply(location.provider(), "ignored", 1).status(503));
+    assert_eq!(
+        failure(store.setup(location.clone()).await.unwrap_err()).failure(),
+        StorageFailure::Network
+    );
+    assert_eq!(f.connections.storage_config().await.unwrap(), committed);
+    assert_eq!(f.codes.restore_code().await.unwrap(), code);
+    assert_eq!(saved_location(f), saved);
+    assert_eq!(
+        f.store_keychain().storage_credentials().unwrap().unwrap().as_bytes(),
+        credentials.as_bytes()
+    );
+    store.expect_labels(&location, "ana@work.example", "Family", 1).await;
+    store.setup(location).await.unwrap();
+    store.fake.consumed();
+    store.f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_account_lookup_failure_changes_nothing;
+    a_dropbox_account_lookup_failure_retains_committed_location_credentials_and_code(
+        dropbox("123")
+    );
+    a_onedrive_account_lookup_failure_retains_committed_location_credentials_and_code(
+        drive("household")
+    );
+}
+
+async fn a_malformed_account_fails_setup(location: StorageConfig, value: Value) {
+    let store = OAuthStore::new(location.clone()).await;
+    let f = &store.f;
+    f.connections.authenticate(location.oauth_access().unwrap()).await.unwrap();
+    let mut reply = account_reply(location.provider(), "ignored", 0);
+    reply.value = value;
+    store.fake.expect(reply);
+    assert_eq!(
+        failure(store.setup(location).await.unwrap_err()).failure(),
+        StorageFailure::Protocol
+    );
+    assert_eq!(f.connections.storage_config().await.unwrap(), None);
+    assert_eq!(saved_location(f), None);
+    store.no_credentials();
+    store.fake.consumed();
+    store.f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_malformed_account_fails_setup;
+    a_dropbox_account_without_an_email_fails_before_setup_publishes_anything(
+        dropbox("123"),
+        json!({})
+    );
+    a_dropbox_account_with_an_empty_email_fails_before_setup_publishes_anything(
+        dropbox("123"),
+        json!({"email":""})
+    );
+    a_onedrive_account_whose_mail_is_a_number_fails_before_setup_publishes_anything(
+        drive("household"),
+        json!({"mail":42,"userPrincipalName":"ana@example.com"})
+    );
+    a_onedrive_account_with_no_address_fails_before_setup_publishes_anything(
+        drive("household"),
+        json!({"mail":null})
+    );
+}
+
+async fn a_refresh_during_account_lookup_commits_its_tokens(
+    location: StorageConfig,
+    reconnect: bool,
+) {
+    let store = OAuthStore::new(location.clone()).await;
+    let f = &store.f;
+    f.connections.authenticate(location.oauth_access().unwrap()).await.unwrap();
+    if reconnect {
         store.expect_labels(&location, "ana@example.com", "Household", 0).await;
         store.setup(location.clone()).await.unwrap();
-        let code = f.codes.restore_code().await.unwrap();
-        let credentials = f.store_keychain().storage_credentials().unwrap().unwrap();
-        let saved = saved_location(f);
-        f.connections.authenticate(access).await.unwrap();
-        let committed = f.connections.storage_config().await.unwrap();
-        store.fake.expect(account_reply(location.provider(), "ignored", 1).status(503));
-        assert_eq!(
-            failure(store.setup(location.clone()).await.unwrap_err()).failure(),
-            StorageFailure::Network
-        );
-        assert_eq!(f.connections.storage_config().await.unwrap(), committed);
-        assert_eq!(f.codes.restore_code().await.unwrap(), code);
-        assert_eq!(saved_location(f), saved);
-        assert_eq!(
-            f.store_keychain().storage_credentials().unwrap().unwrap().as_bytes(),
-            credentials.as_bytes()
-        );
-        store.expect_labels(&location, "ana@work.example", "Family", 1).await;
-        store.setup(location).await.unwrap();
-        store.fake.consumed();
-        store.f.close().await;
     }
+    store.fake.expect(account_reply(location.provider(), "ignored", 0).status(401));
+    store.fake.expect(account_reply(location.provider(), "ana@work.example", 1));
+    let setup = store.setup(location.clone()).await.unwrap();
+    assert_eq!(
+        setup.connection.storage,
+        recorded(location.clone(), "ana@work.example", "Household")
+    );
+    assert_eq!(kept_token(f), "access-1");
+    assert_eq!(store.sign_in.request_count(), 2);
+    store.fake.consumed();
+    store.f.close().await;
 }
 
-#[tokio::test]
-async fn malformed_accounts_fail_before_setup_publishes_anything() {
-    for (location, value) in [
-        (dropbox("123"), json!({})),
-        (dropbox("123"), json!({"email":""})),
-        (drive("household"), json!({"mail":42,"userPrincipalName":"ana@example.com"})),
-        (drive("household"), json!({"mail":null})),
-    ] {
-        let store = OAuthStore::new(location.clone()).await;
-        let f = &store.f;
-        f.connections.authenticate(location.oauth_access().unwrap()).await.unwrap();
-        let mut reply = account_reply(location.provider(), "ignored", 0);
-        reply.value = value;
-        store.fake.expect(reply);
-        assert_eq!(
-            failure(store.setup(location).await.unwrap_err()).failure(),
-            StorageFailure::Protocol
-        );
-        assert_eq!(f.connections.storage_config().await.unwrap(), None);
-        assert_eq!(saved_location(f), None);
-        store.no_credentials();
-        store.fake.consumed();
-        store.f.close().await;
-    }
-}
-
-#[tokio::test]
-async fn refreshing_during_account_lookup_commits_the_replacement_tokens() {
-    for location in [dropbox("123"), drive("household")] {
-        for reconnect in [false, true] {
-            let store = OAuthStore::new(location.clone()).await;
-            let f = &store.f;
-            f.connections.authenticate(location.oauth_access().unwrap()).await.unwrap();
-            if reconnect {
-                store.expect_labels(&location, "ana@example.com", "Household", 0).await;
-                store.setup(location.clone()).await.unwrap();
-            }
-            store.fake.expect(account_reply(location.provider(), "ignored", 0).status(401));
-            store.fake.expect(account_reply(location.provider(), "ana@work.example", 1));
-            let setup = store.setup(location.clone()).await.unwrap();
-            assert_eq!(
-                setup.connection.storage,
-                recorded(location.clone(), "ana@work.example", "Household")
-            );
-            assert_eq!(kept_token(f), "access-1");
-            assert_eq!(store.sign_in.request_count(), 2);
-            store.fake.consumed();
-            store.f.close().await;
-        }
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    a_refresh_during_account_lookup_commits_its_tokens;
+    refreshing_during_the_first_dropbox_account_lookup_commits_the_replacement_tokens(
+        dropbox("123"),
+        false
+    );
+    refreshing_during_a_later_dropbox_account_lookup_commits_the_replacement_tokens(
+        dropbox("123"),
+        true
+    );
+    refreshing_during_the_first_onedrive_account_lookup_commits_the_replacement_tokens(
+        drive("household"),
+        false
+    );
+    refreshing_during_a_later_onedrive_account_lookup_commits_the_replacement_tokens(
+        drive("household"),
+        true
+    );
 }
 
 fn rpc(path: &str, body: Value, value: Value) -> Reply {
@@ -737,40 +788,48 @@ fn own_location_required(error: &StorageSetupError) -> bool {
 
 /// Ana creates Household in her shared folder; Ben's Garden is then refused
 /// there before setup writes anything, and Ana's reconnect reads the marker.
-#[tokio::test]
-async fn a_store_is_created_only_in_a_folder_of_its_own() {
-    for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
-        let storage = Arc::new(MemoryStorage::builder().provider(provider).build().unwrap());
-        let location = storage.config();
-        let (household, _household_sign_in) = signed_in(&storage).await;
-        setup_oauth(&household, location.clone()).await.unwrap();
-        let (garden, _garden_sign_in) = another_signed_in(&storage).await;
-        // Setup starts Household's sync; its first pass's requests come first.
-        household.parked().await;
-        let before = storage.request_count();
-        let error = setup_oauth(&garden, location.clone()).await.unwrap_err();
-        assert!(own_location_required(&error), "{provider:?}: {error:?}");
-        assert_eq!(storage.request_count(), before, "{provider:?}");
-        assert_eq!(coven_storage::recorded_config(&garden.directory).unwrap(), None);
-        setup_oauth(&household, location).await.unwrap();
-        household.close().await;
-        garden.close().await;
-    }
+async fn a_second_store_is_refused_in_a_stores_folder(provider: CloudProvider) {
+    let storage = Arc::new(MemoryStorage::builder().provider(provider).build().unwrap());
+    let location = storage.config();
+    let (household, _household_sign_in) = signed_in(&storage).await;
+    setup_oauth(&household, location.clone()).await.unwrap();
+    let (garden, _garden_sign_in) = another_signed_in(&storage).await;
+    // Setup starts Household's sync; its first pass's requests come first.
+    household.parked().await;
+    let before = storage.request_count();
+    let error = setup_oauth(&garden, location.clone()).await.unwrap_err();
+    assert!(own_location_required(&error), "{provider:?}: {error:?}");
+    assert_eq!(storage.request_count(), before, "{provider:?}");
+    assert_eq!(coven_storage::recorded_config(&garden.directory).unwrap(), None);
+    setup_oauth(&household, location).await.unwrap();
+    household.close().await;
+    garden.close().await;
 }
 
-#[tokio::test]
-async fn reconnect_refuses_a_folder_marker_naming_another_store() {
-    for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
-        let storage = Arc::new(MemoryStorage::builder().provider(provider).build().unwrap());
-        let location = storage.config();
-        let (f, _sign_in) = signed_in(&storage).await;
-        setup_oauth(&f, location.clone()).await.unwrap();
-        let other = StoreId(uuid::Uuid::from_bytes([0x20; 16]));
-        storage.plant_location_marker(Some(other.to_string().into_bytes())).await;
-        let error = setup_oauth(&f, location.clone()).await.unwrap_err();
-        assert!(own_location_required(&error), "{provider:?}: {error:?}");
-        f.close().await;
-    }
+coven_foundation::test_cases! {
+    tokio::test;
+    a_second_store_is_refused_in_a_stores_folder;
+    a_store_is_created_only_in_a_dropbox_folder_of_its_own(CloudProvider::Dropbox);
+    a_store_is_created_only_in_a_onedrive_folder_of_its_own(CloudProvider::OneDrive);
+}
+
+async fn reconnect_refuses_another_stores_marker(provider: CloudProvider) {
+    let storage = Arc::new(MemoryStorage::builder().provider(provider).build().unwrap());
+    let location = storage.config();
+    let (f, _sign_in) = signed_in(&storage).await;
+    setup_oauth(&f, location.clone()).await.unwrap();
+    let other = StoreId(uuid::Uuid::from_bytes([0x20; 16]));
+    storage.plant_location_marker(Some(other.to_string().into_bytes())).await;
+    let error = setup_oauth(&f, location.clone()).await.unwrap_err();
+    assert!(own_location_required(&error), "{provider:?}: {error:?}");
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    reconnect_refuses_another_stores_marker;
+    reconnect_refuses_a_dropbox_folder_marker_naming_another_store(CloudProvider::Dropbox);
+    reconnect_refuses_a_onedrive_folder_marker_naming_another_store(CloudProvider::OneDrive);
 }
 
 /// Ana keeps Household and Recipes, neither shared, in her Dropbox App folder.
@@ -791,40 +850,43 @@ async fn the_app_folder_holds_several_stores() {
 /// closed. Her laptop reads the folder's name each time it connects, so the
 /// next launch shows Family (§20.2), and her app's live query of the
 /// location hears the new name as the connection records it (E4).
-#[tokio::test]
-async fn each_connection_reads_the_folders_name_again() {
-    for location in [dropbox("123"), drive("household")] {
-        let store = OAuthStore::new(location.clone()).await;
-        let f = &store.f;
-        f.connections.authenticate(location.oauth_access().unwrap()).await.unwrap();
-        store.expect_labels(&location, "ana@example.com", "Household", 0).await;
-        store.setup(location.clone()).await.unwrap();
-        store.fake.consumed();
-        let OAuthStore { f, storage, fake: _fake, sign_in: _sign_in, connector: _connector } =
-            store;
-        let closed = f.close().await;
-        storage.rename_folder("Family").await;
-        let f = closed.open().await;
-        let mut shown = f.database.subscribe::<_, DbError>(
-            LiveSql::of("SELECT location FROM coven_sync_status", |r| r.get(0)).one(),
-        );
-        let before = recorded(location.clone(), "ana@example.com", "Household");
-        assert_eq!(f.connections.storage_config().await.unwrap(), Some(before.clone()));
-        let first: Option<StorageConfig> =
-            shown.next_inline().await.expect("the live query answers").unwrap();
-        assert_eq!(first, Some(before.clone()));
-        f.connections.unlock().await.unwrap();
-        let after = recorded(location, "ana@example.com", "Family");
-        assert_eq!(f.connections.storage_config().await.unwrap(), Some(after.clone()));
-        // Connecting writes other columns of the row too, which may run the
-        // query again before the new label.
-        let mut renamed = shown.next_inline().await.expect("the live query answers").unwrap();
-        while renamed == Some(before.clone()) {
-            renamed = shown.next_inline().await.expect("the live query answers").unwrap();
-        }
-        assert_eq!(renamed, Some(after.clone()));
-        let directory = f.directory.clone();
-        let _closed = f.close().await;
-        assert_eq!(coven_storage::recorded_config(&directory).unwrap(), Some(after));
+async fn a_connection_reads_the_folders_name_again(location: StorageConfig) {
+    let store = OAuthStore::new(location.clone()).await;
+    let f = &store.f;
+    f.connections.authenticate(location.oauth_access().unwrap()).await.unwrap();
+    store.expect_labels(&location, "ana@example.com", "Household", 0).await;
+    store.setup(location.clone()).await.unwrap();
+    store.fake.consumed();
+    let OAuthStore { f, storage, fake: _fake, sign_in: _sign_in, connector: _connector } = store;
+    let closed = f.close().await;
+    storage.rename_folder("Family").await;
+    let f = closed.open().await;
+    let mut shown = f.database.subscribe::<_, DbError>(
+        LiveSql::of("SELECT location FROM coven_sync_status", |r| r.get(0)).one(),
+    );
+    let before = recorded(location.clone(), "ana@example.com", "Household");
+    assert_eq!(f.connections.storage_config().await.unwrap(), Some(before.clone()));
+    let first: Option<StorageConfig> =
+        shown.next_inline().await.expect("the live query answers").unwrap();
+    assert_eq!(first, Some(before.clone()));
+    f.connections.unlock().await.unwrap();
+    let after = recorded(location, "ana@example.com", "Family");
+    assert_eq!(f.connections.storage_config().await.unwrap(), Some(after.clone()));
+    // Connecting writes other columns of the row too, which may run the
+    // query again before the new label.
+    let mut renamed = shown.next_inline().await.expect("the live query answers").unwrap();
+    while renamed == Some(before.clone()) {
+        renamed = shown.next_inline().await.expect("the live query answers").unwrap();
     }
+    assert_eq!(renamed, Some(after.clone()));
+    let directory = f.directory.clone();
+    let _closed = f.close().await;
+    assert_eq!(coven_storage::recorded_config(&directory).unwrap(), Some(after));
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_connection_reads_the_folders_name_again;
+    each_dropbox_connection_reads_the_folders_name_again(dropbox("123"));
+    each_onedrive_connection_reads_the_folders_name_again(drive("household"));
 }

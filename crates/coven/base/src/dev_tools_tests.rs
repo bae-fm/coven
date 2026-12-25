@@ -90,19 +90,25 @@ async fn a_bucket_holding_only_stores_is_emptied_through_the_production_connecto
     assert_eq!(*deleted.lock().unwrap(), keys);
 }
 
-#[tokio::test]
-async fn a_bucket_holding_other_files_is_refused_before_anything_is_removed() {
-    for root in [vec!["notes.txt"], vec!["music/"], vec!["coven-location", "0f8e/"]] {
-        let root: Vec<String> = root.into_iter().map(str::to_owned).collect();
-        let (endpoint, deleted) = serve(root.clone(), vec!["notes.txt".to_owned()]).await;
-        let (location, credentials) = location(&endpoint);
+async fn a_bucket_holding_another_file_is_refused(root: Vec<&str>) {
+    let root: Vec<String> = root.into_iter().map(str::to_owned).collect();
+    let (endpoint, deleted) = serve(root.clone(), vec!["notes.txt".to_owned()]).await;
+    let (location, credentials) = location(&endpoint);
 
-        let error =
-            empty_s3_bucket(location, credentials, Arc::new(SystemClock), Arc::new(UuidIds))
-                .await
-                .unwrap_err();
+    let error = empty_s3_bucket(location, credentials, Arc::new(SystemClock), Arc::new(UuidIds))
+        .await
+        .unwrap_err();
 
-        assert!(matches!(error, EmptyS3BucketError::OtherFiles), "{root:?}: {error:?}");
-        assert!(deleted.lock().unwrap().is_empty(), "{root:?}");
-    }
+    assert!(matches!(error, EmptyS3BucketError::OtherFiles), "{root:?}: {error:?}");
+    assert!(deleted.lock().unwrap().is_empty(), "{root:?}");
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_bucket_holding_another_file_is_refused;
+    a_bucket_holding_a_file_is_refused_before_anything_is_removed(vec!["notes.txt"]);
+    a_bucket_holding_a_folder_is_refused_before_anything_is_removed(vec!["music/"]);
+    a_bucket_holding_the_marker_and_a_folder_that_names_no_store_is_refused_before_anything_is_removed(
+        vec!["coven-location", "0f8e/"]
+    );
 }
