@@ -1,4 +1,4 @@
-use crate::sqlite::tests::policy_connection;
+use crate::sqlite::tests::coven_tables;
 use crate::sqlite::StoreSql;
 use crate::{DbError, RowIdentity, SyncedTable};
 use sqlive::rusqlite::types::FromSql;
@@ -12,9 +12,7 @@ struct App {
 
 fn app(tables: &[SyncedTable]) -> App {
     let directory = tempfile::tempdir().unwrap();
-    let mut db = policy_connection(&directory.path().join("store.db"), tables);
-    db.transaction(|db| Ok::<_, DbError>(db.batch(&crate::internal_schema::initial_schema())?))
-        .unwrap();
+    let db = coven_tables(&directory.path().join("store.db"), tables);
     App { db, _directory: directory }
 }
 

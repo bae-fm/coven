@@ -29,20 +29,23 @@ pub struct MigrationStore {
     _temporary: tempfile::TempDir,
 }
 
+/// A temporary folder that takes one store.
+fn layout() -> (StoreDirectories, tempfile::TempDir) {
+    let temporary = tempfile::tempdir().unwrap();
+    let bugs = coven_foundation::task::HeardBugs::shared();
+    (StoreDirectories::new(temporary.path().to_owned(), bugs), temporary)
+}
+
 impl MigrationStore {
-    /// A store with no database yet.
+    /// A store whose database holds coven's tables and none of the app's.
     pub fn new() -> Self {
-        let temporary = tempfile::tempdir().unwrap();
-        let layout = StoreDirectories::new(
-            temporary.path().to_owned(),
-            coven_foundation::task::HeardBugs::shared(),
-        );
+        let (layout, temporary) = layout();
         let ids = SequentialIds::new();
         // The id the owners' test stores draw first, so a store's folder
         // names match theirs.
         ids.new_id();
-        let id = store_id();
-        let directory = layout.create_store_dir(id, &ids).unwrap();
+        let directory = layout.create_store_dir(store_id(), &ids).unwrap();
+        coven_database_domains::test_support::copy_coven_tables(&directory.database_path());
         Self { directory, _temporary: temporary }
     }
 

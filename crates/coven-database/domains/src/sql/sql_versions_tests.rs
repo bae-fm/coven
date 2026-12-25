@@ -101,6 +101,7 @@ fn open(path: &Path, functions: &SqlFunctions) -> Result<StoreSql, DbError> {
 /// notes and `schema`: a device-local table, or an index on the notes, which
 /// only that migration may add.
 fn create(path: &Path, schema: &str, functions: &SqlFunctions) -> StoreSql {
+    crate::test_support::copy_coven_tables(path);
     let mut sql = open(path, functions).unwrap();
     sql.transaction(|db| {
         db.app_batch("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)")?;

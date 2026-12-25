@@ -14,7 +14,7 @@ use sqlive::rusqlite::Connection;
 
 #[tokio::test]
 async fn damaged_files_fail_before_migration_or_wal_changes() {
-    let store = TestStore::new();
+    let store = TestStore::without_database();
     let bytes = vec![0xaa; 8192];
     std::fs::write(store.database_path(), &bytes).unwrap();
     for read_only in [false, true] {
@@ -34,7 +34,7 @@ async fn damaged_files_fail_before_migration_or_wal_changes() {
 
 #[tokio::test]
 async fn internal_schema_migrates_on_open_and_preserves_app_data() {
-    let store = TestStore::new();
+    let store = TestStore::without_database();
     let raw = Connection::open(store.database_path()).unwrap();
     raw.execute_batch(
         "CREATE TABLE local(value TEXT NOT NULL PRIMARY KEY); INSERT INTO local VALUES('kept')",
@@ -75,7 +75,7 @@ async fn internal_schema_migrates_on_open_and_preserves_app_data() {
 
 #[tokio::test]
 async fn creating_the_internal_schema_rolls_back_on_failure() {
-    let store = TestStore::new();
+    let store = TestStore::without_database();
     let raw = Connection::open(store.database_path()).unwrap();
     raw.execute_batch(
         "CREATE TABLE coven_files(sentinel TEXT); INSERT INTO coven_files VALUES('kept')",
@@ -101,7 +101,7 @@ async fn creating_the_internal_schema_rolls_back_on_failure() {
 
 #[tokio::test]
 async fn read_only_refuses_a_database_without_coven_tables_and_changes_nothing() {
-    let store = TestStore::new();
+    let store = TestStore::without_database();
     let raw = Connection::open(store.database_path()).unwrap();
     raw.execute_batch(
         "CREATE TABLE local(value TEXT NOT NULL PRIMARY KEY); INSERT INTO local VALUES('kept')",

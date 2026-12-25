@@ -58,14 +58,13 @@ impl AppStore {
     /// of which `tables` declares the ones that sync.
     pub fn open(tables: Vec<SyncedTable>, schema_sql: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("store.db");
+        super::copy_coven_tables(&path);
         let (mut store, ()) = Self::open_at(
-            &directory.path().join("store.db"),
+            &path,
             tables,
             AppStoreSetup::default(),
             |writer, _, tables| -> Result<(Schema, ()), DbError> {
-                crate::sql::sql_versions::prepare_internal_schema(writer).map_err(|error| {
-                    DbError::from(sqlive::rusqlite::Error::ModuleError(error.to_string()))
-                })?;
                 // What the app's migrations and the open do: create the
                 // tables, register their columns and keys, and prepare the
                 // write schema over them.

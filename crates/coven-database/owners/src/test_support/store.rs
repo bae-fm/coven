@@ -23,23 +23,42 @@ pub struct TestStore {
 
 pub use coven_database_domains::test_support::{joined, keys, member, store_id, STORE_NAME};
 
+/// A temporary folder that takes one store.
+fn layout(bugs: coven_foundation::task::BugSinkRef) -> (StoreDirectories, tempfile::TempDir) {
+    let temporary = tempfile::tempdir().unwrap();
+    (StoreDirectories::new(temporary.path().to_owned(), bugs), temporary)
+}
+
 impl TestStore {
+    /// A store whose database holds coven's tables and none of an app's, so
+    /// its first open runs the app's migrations alone.
     pub fn new() -> Self {
         Self::with_ids(&SequentialIds::new())
     }
 
     pub fn with_ids(ids: &dyn IdSource) -> Self {
-        Self::made(ids, coven_foundation::task::HeardBugs::shared())
+        Self::with_coven_tables(ids, coven_foundation::task::HeardBugs::shared())
     }
 
     /// A store whose bugs in work nobody waits for go to `bugs`.
     pub fn reporting_to(bugs: coven_foundation::task::BugSinkRef) -> Self {
-        Self::made(&SequentialIds::new(), bugs)
+        Self::with_coven_tables(&SequentialIds::new(), bugs)
     }
 
-    fn made(ids: &dyn IdSource, bugs: coven_foundation::task::BugSinkRef) -> Self {
-        let temporary = tempfile::tempdir().unwrap();
-        let layout = StoreDirectories::new(temporary.path().to_owned(), bugs);
+    /// A store with no database yet, for a test of what an open makes of a
+    /// file coven did not create.
+    pub fn without_database() -> Self {
+        Self::directory_alone(&SequentialIds::new(), coven_foundation::task::HeardBugs::shared())
+    }
+
+    fn with_coven_tables(ids: &dyn IdSource, bugs: coven_foundation::task::BugSinkRef) -> Self {
+        let store = Self::directory_alone(ids, bugs);
+        coven_database_domains::test_support::copy_coven_tables(&store.database_path());
+        store
+    }
+
+    fn directory_alone(ids: &dyn IdSource, bugs: coven_foundation::task::BugSinkRef) -> Self {
+        let (layout, temporary) = layout(bugs);
         // Every test store is a device of the one fixture store that fixture
         // creation entries name. Drawing an id first keeps device ids unchanged.
         ids.new_id();
