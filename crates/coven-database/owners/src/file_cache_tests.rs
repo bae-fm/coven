@@ -31,13 +31,17 @@ pub(crate) fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     .unwrap();
 }
 
-use crate::database::file_database::{tests::stored, FileDatabase};
+use crate::database::file_database::{
+    tests::{pin_whole, stored},
+    FileDatabase,
+};
 use crate::test_support::files::{complete_uploads, open};
-use crate::test_support::TestStore;
+use crate::test_support::{MadeStores, TestStore};
 use crate::{NamespaceBytes, StoreDatabase};
 use coven_database_base::{DbError, Provenance};
 use coven_database_domains::FileRef;
 use coven_foundation::files::FileName;
+use coven_foundation::id_source::{FileId, SequentialIds};
 
 /// A stored file of these bytes, referenced by row `8`, beside `stored`'s.
 pub(crate) async fn stored_second(db: &StoreDatabase, bytes: Vec<u8>) -> FileRef {
@@ -123,23 +127,33 @@ async fn an_undeclared_namespace_has_no_cached_count() {
     db.close().await.unwrap();
 }
 
+/// A store of two stored files, the first pinned by a whole copy named
+/// `whole`, and the second with no copy.
+async fn pinned_beside_another() -> (TestStore, StoreDatabase, FileRef, FileRef) {
+    static MADE: MadeStores<1, [FileId; 2]> = MadeStores::new();
+    let ([store], [pinned, other]) = MADE
+        .copy(&SequentialIds::new(), async |[store]| {
+            let db = open(store, Provenance::AppProvided).await;
+            let pinned = stored(&db, vec![5; 100]).await;
+            let other = stored_second(&db, vec![6; 2 * 64 * 1024]).await;
+            pin_whole(&db, &pinned, "whole").await.unwrap();
+            let folder = store.database_path().parent().unwrap().to_owned();
+            std::fs::write(folder.join("cache").join("whole"), b"whole file").unwrap();
+            ([db], [pinned.id(), other.id()])
+        })
+        .await;
+    let db = open(&store, Provenance::AppProvided).await;
+    let pinned = db.file_ref(pinned).await.unwrap();
+    let other = db.file_ref(other).await.unwrap();
+    (store, db, pinned, other)
+}
+
 /// A pinned entry's bytes are counted as pinned, not as cached: a published
 /// pin, then the entries trimmed and evicted around it.
 #[tokio::test]
 async fn pinned_bytes_are_counted_apart_from_cached_bytes() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::AppProvided).await;
-    let pinned = stored(&db, vec![5; 100]).await;
-    let other = stored_second(&db, vec![6; 2 * 64 * 1024]).await;
+    let (_store, db, pinned, other) = pinned_beside_another().await;
     let owner = FileDatabase::new(db.clone());
-    let reservation =
-        owner.reserve_cache_file(&pinned, FileName::new("whole").unwrap()).await.unwrap();
-    std::fs::write(
-        store.database_path().parent().unwrap().join("cache").join("whole"),
-        b"whole file",
-    )
-    .unwrap();
-    owner.commit_pin(owner.prepared_pin(vec![reservation], Vec::new()).unwrap()).await.unwrap();
     let (cached, pinned_bytes) = counters(&db);
     assert_eq!(cached, 0);
     assert!(pinned_bytes > 100, "an encrypted copy is larger than its plaintext");
@@ -158,19 +172,8 @@ async fn pinned_bytes_are_counted_apart_from_cached_bytes() {
 /// trims none of the pinned.
 #[tokio::test]
 async fn a_pinned_copy_over_the_budget_crowds_out_no_cached_bytes() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::AppProvided).await;
-    let pinned = stored(&db, vec![5; 100]).await;
-    let other = stored_second(&db, vec![6; 2 * 64 * 1024]).await;
+    let (_store, db, _, other) = pinned_beside_another().await;
     let owner = FileDatabase::new(db.clone());
-    let reservation =
-        owner.reserve_cache_file(&pinned, FileName::new("whole").unwrap()).await.unwrap();
-    std::fs::write(
-        store.database_path().parent().unwrap().join("cache").join("whole"),
-        b"whole file",
-    )
-    .unwrap();
-    owner.commit_pin(owner.prepared_pin(vec![reservation], Vec::new()).unwrap()).await.unwrap();
     db.write(|sql| sql.set_cache_budget("files", 40)).await.unwrap();
     assert!(counters(&db).1 > 40);
     owner.cache_range(&other, 0, 1, FileName::new("first").unwrap(), vec![2; 30]).await.unwrap();
