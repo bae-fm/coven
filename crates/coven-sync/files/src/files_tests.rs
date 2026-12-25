@@ -27,29 +27,6 @@ fn namespaces(provenance: Provenance) -> Vec<Namespace> {
     ]
 }
 
-/// The files of a new device's store with `namespaces`, closed once its
-/// creation applied, at the Unix epoch, which no fixture's clock is before:
-/// every write reads through slot 1 (§7.1).
-async fn made_store(namespaces: Vec<Namespace>) -> StoreFiles {
-    let root = tempfile::tempdir().unwrap();
-    let ids: IdSourceRef = Arc::new(UuidIds);
-    let clock: ClockRef = Arc::new(ClosureClock(|| SystemTime::UNIX_EPOCH));
-    let directory =
-        StoreDirectories::new(root.path().to_owned(), coven_foundation::task::HeardBugs::shared())
-            .create_store_dir(STORE, ids.as_ref())
-            .unwrap();
-    let database = builder(&directory, &ids, &clock, &namespaces).open().await.unwrap();
-    coven_sync_base::test_support::apply_creation(
-        &database,
-        directory.id(),
-        directory.settings().unwrap().device_id,
-        &coven_format::test_utils::identity(),
-    )
-    .await;
-    database.close().await.unwrap();
-    directory.read_files().unwrap()
-}
-
 /// A clock that stays a hundred seconds after the Unix epoch.
 fn still_clock() -> ClockRef {
     Arc::new(ClosureClock(|| SystemTime::UNIX_EPOCH + Duration::from_secs(100)))
@@ -135,22 +112,17 @@ impl Fixture {
         clock: ClockRef,
         storage: coven_storage::test_utils::MemoryStorageBuilder,
     ) -> Self {
-        static APP_PROVIDED: tokio::sync::OnceCell<StoreFiles> = tokio::sync::OnceCell::const_new();
-        static USER_PROVIDED: tokio::sync::OnceCell<StoreFiles> =
-            tokio::sync::OnceCell::const_new();
-        let made = match provenance {
-            Provenance::AppProvided => &APP_PROVIDED,
-            Provenance::UserProvided => &USER_PROVIDED,
-        };
-        let files = made.get_or_init(|| made_store(namespaces(provenance.clone()))).await;
+        static MADE: MadeStores = MadeStores::new();
+        let files = MADE.of(&provenance).await;
         Self::over(files, provenance, clock, storage).await
     }
     /// The fixture of a second device beside another fixture's, on a provider
-    /// of its own. Its store is made for it, since every copy that `new` opens
-    /// is of the same device.
+    /// of its own. Its store is a copy of a second one that this test process
+    /// made, since every copy that `new` opens is of the same device. Two of
+    /// these fixtures are the same device too.
     async fn second_device(provenance: Provenance) -> Self {
-        let files = made_store(namespaces(provenance.clone())).await;
-        Self::of(&files, provenance).await
+        static MADE: MadeStores = MadeStores::new();
+        Self::of(MADE.of(&provenance).await, provenance).await
     }
     /// The fixture `new` gives, whose store is `made`, a closed store's files.
     async fn of(made: &StoreFiles, provenance: Provenance) -> Self {
@@ -636,6 +608,9 @@ async fn sequential_reading_starts_read_ahead_and_streams_the_whole_file() {
 
 #[path = "file_upload_abandoned_tests.rs"]
 mod abandoned_tests;
+#[path = "files_tests/made_stores.rs"]
+mod made_stores;
+use made_stores::MadeStores;
 #[path = "files_tests/viewed_queue.rs"]
 mod viewed_queue;
 use viewed_queue::{queue_of, queue_row, viewed_queue, ViewedQueue, QUEUE};
