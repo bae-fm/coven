@@ -803,22 +803,24 @@ async fn an_upload_listing_without_its_completion_is_a_protocol_failure() {
 /// A create's temporary is named by what the create is: SHA-256 over the
 /// version tag, the path's length as a big-endian u64, the path and the
 /// bytes, its first 16 bytes as a UUID, in the staging device's folder. The
-/// names here were computed apart from coven.
-#[tokio::test]
-async fn a_creates_temporary_is_named_by_its_path_and_bytes() {
-    let (_server, _state, storage) = every_object_provider().await;
-    let device = crate::test_utils::DEVICE;
-    for (slot, bytes, name) in [
-        (1, &b"first bytes"[..], "9c41b121-607f-cfe5-c3f9-753df5c06a0e"),
-        (1, &b"other bytes"[..], "5324f0d9-e264-56fc-754e-a9c02d6a96e8"),
-        (2, &b"first bytes"[..], "fbcb2b4c-33fc-ea19-cdfe-2bba599981a8"),
-    ] {
-        let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::new(slot).unwrap());
-        assert_eq!(
-            storage.provider().create_temporary_key(&path, bytes, device).unwrap(),
-            format!("10101010-1010-1010-1010-101010101010/.coven-uploads/4242/{name}"),
-        );
-    }
+/// names given here were computed apart from coven.
+fn a_creates_temporary_is_named(slot: u64, bytes: &[u8], name: &str) {
+    // Naming sends no request, and nothing listens there.
+    let settings = profile::CataloguedProfile::named(S3ProfileName::SeaweedFs).settings;
+    let storage = profile_provider("http://127.0.0.1:1", settings);
+    let path = ObjectPath::slot(STORE_ID, std::num::NonZeroU64::new(slot).unwrap());
+    assert_eq!(
+        storage.provider().create_temporary_key(&path, bytes, crate::test_utils::DEVICE).unwrap(),
+        format!("10101010-1010-1010-1010-101010101010/.coven-uploads/4242/{name}"),
+    );
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_creates_temporary_is_named;
+    a_creates_temporary_is_named_by_its_path_and_bytes(1, b"first bytes", "9c41b121-607f-cfe5-c3f9-753df5c06a0e");
+    a_creates_temporary_of_other_bytes_has_another_name(1, b"other bytes", "5324f0d9-e264-56fc-754e-a9c02d6a96e8");
+    a_creates_temporary_at_another_slot_has_another_name(2, b"first bytes", "fbcb2b4c-33fc-ea19-cdfe-2bba599981a8");
 }
 
 /// Two attempts of one create stage over one temporary, and both copies are
