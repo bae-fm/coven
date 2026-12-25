@@ -24,7 +24,7 @@ async fn io_differential_download() {
     }) {
         let a = Fixture::new(Provenance::AppProvided).await;
         let file = a.uploaded("download", vec![72; CHUNK]).await;
-        let b = Fixture::new(Provenance::AppProvided).await;
+        let b = Fixture::second_device(Provenance::AppProvided).await;
         connect(&b, &a).await;
         for mut write in a.database.test_queued_writes().await.unwrap() {
             if !hash {

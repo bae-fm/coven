@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 /// A second device that received every write `a` made, including the one
 /// storing its file.
 async fn receiver(a: &Fixture, file: &FileRef) -> (Fixture, FileRef) {
-    let b = Fixture::new(Provenance::AppProvided).await;
+    let b = Fixture::second_device(Provenance::AppProvided).await;
     b.files.set_storage(Some(a.storage.clone()), std::future::ready(Ok(()))).await.unwrap();
     for write in a.database.test_queued_writes().await.unwrap() {
         coven_sync_base::test_support::apply_write(&b.database, write).await.unwrap();
@@ -154,7 +154,7 @@ async fn an_uploading_file_is_judged_locally() {
 #[tokio::test]
 async fn an_uploaders_source_failure_shows_on_it_alone() {
     let a = Fixture::new(Provenance::UserProvided).await;
-    let b = Fixture::new(Provenance::UserProvided).await;
+    let b = Fixture::second_device(Provenance::UserProvided).await;
     a.files.stop_background_for_counts().await;
     a.files.set_storage(None, std::future::ready(Ok(()))).await.unwrap();
     let file = a.original("photo", &[3; 40]).await;
@@ -218,7 +218,7 @@ async fn a_longer_object_is_damage_to_status_and_reads() {
 async fn an_authenticated_object_with_other_content_is_present_but_unreadable() {
     let a = Fixture::new(Provenance::AppProvided).await;
     let file = a.uploaded("photo", vec![63; CHUNK]).await;
-    let b = Fixture::new(Provenance::AppProvided).await;
+    let b = Fixture::second_device(Provenance::AppProvided).await;
     b.files.set_storage(Some(a.storage.clone()), std::future::ready(Ok(()))).await.unwrap();
     // B's record names the same object but expects different content.
     for mut write in a.database.test_queued_writes().await.unwrap() {

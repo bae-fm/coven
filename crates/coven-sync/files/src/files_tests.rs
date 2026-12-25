@@ -8,13 +8,66 @@ use coven_foundation::files::FileLease;
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::{
     clock::{ClockRef, ClosureClock},
-    files::StoreDirectories,
+    files::{StoreDirectories, StoreFiles},
     id_source::{StoreId, UuidIds},
 };
 use coven_storage::test_utils::MemoryStorage;
 use std::time::{Duration, SystemTime};
 
 const CHUNK: usize = 64 * 1024;
+/// The store of every fixture.
+const STORE: StoreId = StoreId(uuid::Uuid::from_u128(1));
+
+/// The namespaces of a fixture whose `files` hold files of `provenance`.
+fn namespaces(provenance: Provenance) -> Vec<Namespace> {
+    vec![
+        Namespace::new("files", provenance, 1 << 30),
+        Namespace::new("other", Provenance::AppProvided, 1 << 30),
+        Namespace::new("covers", Provenance::AppProvided, 1 << 30),
+    ]
+}
+
+/// The files of a new device's store with `namespaces`, closed once its
+/// creation applied, at the Unix epoch, which no fixture's clock is before:
+/// every write reads through slot 1 (§7.1).
+async fn made_store(namespaces: Vec<Namespace>) -> StoreFiles {
+    let root = tempfile::tempdir().unwrap();
+    let ids: IdSourceRef = Arc::new(UuidIds);
+    let clock: ClockRef = Arc::new(ClosureClock(|| SystemTime::UNIX_EPOCH));
+    let directory =
+        StoreDirectories::new(root.path().to_owned(), coven_foundation::task::HeardBugs::shared())
+            .create_store_dir(STORE, ids.as_ref())
+            .unwrap();
+    let database = builder(&directory, &ids, &clock, &namespaces).open().await.unwrap();
+    coven_sync_base::test_support::apply_creation(
+        &database,
+        directory.id(),
+        directory.settings().unwrap().device_id,
+        &coven_format::test_utils::identity(),
+    )
+    .await;
+    database.close().await.unwrap();
+    directory.read_files().unwrap()
+}
+
+/// A clock that stays a hundred seconds after the Unix epoch.
+fn still_clock() -> ClockRef {
+    Arc::new(ClosureClock(|| SystemTime::UNIX_EPOCH + Duration::from_secs(100)))
+}
+
+/// The deterministic provider standing in for `provider`, which takes one
+/// request up to `single_limit` encrypted bytes.
+fn provider_of(
+    provider: coven_storage::CloudProvider,
+    clock: &ClockRef,
+    single_limit: u64,
+) -> coven_storage::test_utils::MemoryStorageBuilder {
+    MemoryStorage::builder()
+        .provider(provider)
+        .clock(clock.clone())
+        .transfer_limits(single_limit, CHUNK)
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     directory: StoreDir,
@@ -46,8 +99,7 @@ impl Fixture {
             .unwrap();
     }
     async fn new(provenance: Provenance) -> Self {
-        let clock: ClockRef =
-            Arc::new(ClosureClock(|| SystemTime::UNIX_EPOCH + Duration::from_secs(100)));
+        let clock = still_clock();
         Self::with_clock(provenance, clock).await
     }
     async fn with_clock(provenance: Provenance, clock: ClockRef) -> Self {
@@ -65,25 +117,50 @@ impl Fixture {
         single_limit: u64,
         provider: coven_storage::CloudProvider,
     ) -> Self {
-        let storage = MemoryStorage::builder()
-            .provider(provider)
-            .clock(clock.clone())
-            .transfer_limits(single_limit, CHUNK);
+        let storage = provider_of(provider, &clock, single_limit);
         Self::with_storage(provenance, clock, storage).await
     }
     /// The deterministic provider standing in for S3, keeping each session's
     /// parts by index, so a file's parts go together (§17.9).
     async fn with_parts_together(provenance: Provenance) -> Self {
-        let clock: ClockRef =
-            Arc::new(ClosureClock(|| SystemTime::UNIX_EPOCH + Duration::from_secs(100)));
-        let storage = MemoryStorage::builder()
-            .provider(coven_storage::CloudProvider::S3)
-            .clock(clock.clone())
-            .transfer_limits(CHUNK as u64, CHUNK)
-            .independent_parts();
+        let clock = still_clock();
+        let storage =
+            provider_of(coven_storage::CloudProvider::S3, &clock, CHUNK as u64).independent_parts();
         Self::with_storage(provenance, clock, storage).await
     }
+    /// The same, over the provider `storage` builds. The store is a copy of
+    /// the one this test process made for `provenance`, opened on `clock`.
     async fn with_storage(
+        provenance: Provenance,
+        clock: ClockRef,
+        storage: coven_storage::test_utils::MemoryStorageBuilder,
+    ) -> Self {
+        static APP_PROVIDED: tokio::sync::OnceCell<StoreFiles> = tokio::sync::OnceCell::const_new();
+        static USER_PROVIDED: tokio::sync::OnceCell<StoreFiles> =
+            tokio::sync::OnceCell::const_new();
+        let made = match provenance {
+            Provenance::AppProvided => &APP_PROVIDED,
+            Provenance::UserProvided => &USER_PROVIDED,
+        };
+        let files = made.get_or_init(|| made_store(namespaces(provenance.clone()))).await;
+        Self::over(files, provenance, clock, storage).await
+    }
+    /// The fixture of a second device beside another fixture's, on a provider
+    /// of its own. Its store is made for it, since every copy that `new` opens
+    /// is of the same device.
+    async fn second_device(provenance: Provenance) -> Self {
+        let files = made_store(namespaces(provenance.clone())).await;
+        Self::of(&files, provenance).await
+    }
+    /// The fixture `new` gives, whose store is `made`, a closed store's files.
+    async fn of(made: &StoreFiles, provenance: Provenance) -> Self {
+        let clock = still_clock();
+        let storage = provider_of(coven_storage::CloudProvider::Dropbox, &clock, CHUNK as u64);
+        Self::over(made, provenance, clock, storage).await
+    }
+    /// The same, on `clock` and over the provider `storage` builds.
+    async fn over(
+        made: &StoreFiles,
         provenance: Provenance,
         clock: ClockRef,
         storage: coven_storage::test_utils::MemoryStorageBuilder,
@@ -91,24 +168,11 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let ids: IdSourceRef = Arc::new(UuidIds);
         let bugs = coven_foundation::task::HeardBugs::shared();
-        let layout = StoreDirectories::new(root.path().to_owned(), bugs.clone());
-        let directory =
-            layout.create_store_dir(StoreId(uuid::Uuid::from_u128(1)), ids.as_ref()).unwrap();
-        let namespaces = vec![
-            Namespace::new("files", provenance, 1 << 30),
-            Namespace::new("other", Provenance::AppProvided, 1 << 30),
-            Namespace::new("covers", Provenance::AppProvided, 1 << 30),
-        ];
+        let directory = StoreDirectories::new(root.path().to_owned(), bugs.clone())
+            .publish_store_files(STORE, made)
+            .unwrap();
+        let namespaces = namespaces(provenance);
         let database = builder(&directory, &ids, &clock, &namespaces).open().await.unwrap();
-        // The store's creation is applied before any write: every write reads
-        // through slot 1 (§7.1).
-        coven_sync_base::test_support::apply_creation(
-            &database,
-            directory.id(),
-            directory.settings().unwrap().device_id,
-            &coven_format::test_utils::identity(),
-        )
-        .await;
         let storage = Arc::new(storage.build().unwrap());
         let send = ready_state();
         let waits = Arc::new(
@@ -498,7 +562,7 @@ async fn budgets_pins_eviction_and_second_device_reads() {
     let f = Fixture::new(Provenance::AppProvided).await;
     let bytes = vec![51; CHUNK * 3 + 21];
     let file = f.uploaded("first", bytes.clone()).await;
-    let second = Fixture::new(Provenance::AppProvided).await;
+    let second = Fixture::second_device(Provenance::AppProvided).await;
     for write in f.database.test_queued_writes().await.unwrap() {
         coven_sync_base::test_support::apply_write(&second.database, write).await.unwrap();
     }
@@ -608,7 +672,7 @@ mod whole_pin;
 async fn whole_reads_and_pins_check_the_records_hash_after_authenticating_chunks() {
     let a = Fixture::new(Provenance::AppProvided).await;
     let uploaded = a.uploaded("hash", vec![73; CHUNK * 2]).await;
-    let b = Fixture::new(Provenance::AppProvided).await;
+    let b = Fixture::second_device(Provenance::AppProvided).await;
     for mut write in a.database.test_queued_writes().await.unwrap() {
         for part in &mut write.parts {
             for row in &mut part.rows {
@@ -725,7 +789,7 @@ async fn a_first_read_from_zero_fetches_the_header_with_the_first_chunks() {
 async fn a_file_is_on_its_device_only_until_its_upload_completes() {
     for provenance in [Provenance::AppProvided, Provenance::UserProvided] {
         let a = Fixture::new(provenance.clone()).await;
-        let b = Fixture::new(provenance.clone()).await;
+        let b = Fixture::second_device(provenance.clone()).await;
         a.files.set_storage(None, std::future::ready(Ok(()))).await.unwrap();
         a.set_uploads_paused(false).await;
         let local = match provenance {

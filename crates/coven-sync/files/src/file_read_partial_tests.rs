@@ -3,7 +3,7 @@
 
 use super::*;
 use coven_foundation::files::FileLease;
-use coven_storage::test_utils::MemoryRequest;
+use coven_storage::test_utils::{MemoryCopy, MemoryRequest};
 
 /// The size of a request to storage, which a download moves in steps of.
 const REQUEST: usize = 1024 * 1024;
@@ -11,6 +11,24 @@ const REQUEST: usize = 1024 * 1024;
 /// Twenty chunks take two requests of up to 1 MiB.
 fn album() -> Vec<u8> {
     (0..CHUNK * 20).map(|i| (i % 251) as u8).collect()
+}
+
+/// A device whose album is stored, and the album's file: a copy of the store
+/// and the storage in which this test process uploaded it once.
+async fn with_album() -> (Fixture, FileRef) {
+    static STORED: tokio::sync::OnceCell<(StoreFiles, MemoryCopy, FileRef)> =
+        tokio::sync::OnceCell::const_new();
+    let (store, storage, file) = STORED
+        .get_or_init(|| async {
+            let f = Fixture::new(Provenance::AppProvided).await;
+            let file = f.uploaded("album", album()).await;
+            f.close().await;
+            (f.directory.read_files().unwrap(), f.storage.copy().await, file)
+        })
+        .await;
+    let f = Fixture::of(store, Provenance::AppProvided).await;
+    f.storage.hold(storage).await;
+    (f, file.clone())
 }
 
 /// The cache file of the partial download kept for `file`, and how many
@@ -53,9 +71,7 @@ async fn stopped_partway(f: &Fixture, file: &FileRef) {
 /// fetches only the rest, and the pin commits the whole file.
 #[tokio::test]
 async fn a_stopped_prepare_continues_from_the_bytes_it_kept() {
-    let f = Fixture::new(Provenance::AppProvided).await;
-    let bytes = album();
-    let file = f.uploaded("album", bytes.clone()).await;
+    let (f, file) = with_album().await;
     f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
     let (_, kept) = partial(&f, &file).await.expect("the stopped prepare kept its bytes");
@@ -71,7 +87,7 @@ async fn a_stopped_prepare_continues_from_the_bytes_it_kept() {
     );
     assert!(partial(&f, &file).await.is_none(), "the pin made the partial the copy");
     assert_eq!(f.database.files_pinned(vec![file.id()]).await.unwrap(), vec![Some(true)]);
-    assert_eq!(f.files.read_file(&file, &FileLease::for_test().await).await.unwrap(), bytes);
+    assert_eq!(f.files.read_file(&file, &FileLease::for_test().await).await.unwrap(), album());
     f.close().await;
 }
 
@@ -79,9 +95,7 @@ async fn a_stopped_prepare_continues_from_the_bytes_it_kept() {
 /// prepare checks it, and the file downloads again from the start.
 #[tokio::test]
 async fn a_partial_that_no_longer_matches_is_deleted_and_the_file_restarts() {
-    let f = Fixture::new(Provenance::AppProvided).await;
-    let bytes = album();
-    let file = f.uploaded("album", bytes.clone()).await;
+    let (f, file) = with_album().await;
     f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
     let (path, _) = partial(&f, &file).await.unwrap();
@@ -94,7 +108,7 @@ async fn a_partial_that_no_longer_matches_is_deleted_and_the_file_restarts() {
     assert_eq!(reads_since(&f, &file, before).len(), 2, "the whole file is fetched again");
     assert!(!path.exists(), "the damaged partial is deleted");
     assert!(partial(&f, &file).await.is_none());
-    assert_eq!(f.files.read_file(&file, &FileLease::for_test().await).await.unwrap(), bytes);
+    assert_eq!(f.files.read_file(&file, &FileLease::for_test().await).await.unwrap(), album());
     f.close().await;
 }
 
@@ -102,8 +116,7 @@ async fn a_partial_that_no_longer_matches_is_deleted_and_the_file_restarts() {
 /// its bytes go.
 #[tokio::test]
 async fn unpinning_a_file_deletes_its_partial_download() {
-    let f = Fixture::new(Provenance::AppProvided).await;
-    let file = f.uploaded("album", album()).await;
+    let (f, file) = with_album().await;
     f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
     let (path, _) = partial(&f, &file).await.unwrap();
@@ -119,8 +132,7 @@ async fn unpinning_a_file_deletes_its_partial_download() {
 /// nothing of the file stays on the device (§17.8).
 #[tokio::test]
 async fn an_unpin_during_a_prepare_fails_it_and_leaves_nothing() {
-    let f = Fixture::new(Provenance::AppProvided).await;
-    let file = f.uploaded("album", album()).await;
+    let (f, file) = with_album().await;
     f.files.stop_background_for_counts().await;
     let id = file.id();
     let (observed, held) = tokio::sync::oneshot::channel();
@@ -149,8 +161,7 @@ async fn an_unpin_during_a_prepare_fails_it_and_leaves_nothing() {
 /// kept, and the next prepare continues from it (§17.8).
 #[tokio::test]
 async fn clearing_the_cache_leaves_a_partial_download() {
-    let f = Fixture::new(Provenance::AppProvided).await;
-    let file = f.uploaded("album", album()).await;
+    let (f, file) = with_album().await;
     f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
     let (path, kept) = partial(&f, &file).await.unwrap();
@@ -177,8 +188,7 @@ async fn clearing_the_cache_leaves_a_partial_download() {
 /// cache's, until the pin's copy replaces them (§17.8).
 #[tokio::test]
 async fn a_stopped_prepares_bytes_are_counted_as_pinning() {
-    let f = Fixture::new(Provenance::AppProvided).await;
-    let file = f.uploaded("album", album()).await;
+    let (f, file) = with_album().await;
     f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
     let (_, kept) = partial(&f, &file).await.unwrap();
@@ -196,8 +206,7 @@ async fn a_stopped_prepares_bytes_are_counted_as_pinning() {
 /// them goes, as the cached copies do.
 #[tokio::test]
 async fn a_partial_download_goes_with_the_last_record_naming_its_bytes() {
-    let f = Fixture::new(Provenance::AppProvided).await;
-    let file = f.uploaded("album", album()).await;
+    let (f, file) = with_album().await;
     f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
     let (path, _) = partial(&f, &file).await.unwrap();
