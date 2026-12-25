@@ -8,8 +8,7 @@ use std::sync::Arc;
 #[tokio::test]
 async fn a_newcomer_without_a_copy_reports_the_key_it_lacks() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let stranger = coven_crypto::MemberIdentity::new(
         coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(77)),
         coven_format::test_utils::keys_from_seed(5),
@@ -30,8 +29,7 @@ async fn a_newcomer_without_a_copy_reports_the_key_it_lacks() {
 #[tokio::test]
 async fn an_installation_whose_custody_lost_its_keys_unlocks_from_its_copies() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     insert(&ana.database, "a", "kept").await;
     ana.sequence.pass().await.unwrap();
     let applied = ana.database.applied_slot().await.unwrap();
@@ -71,8 +69,7 @@ fn slot_reads(storage: &coven_storage::test_utils::MemoryStorage) -> Vec<u64> {
 #[tokio::test]
 async fn a_restore_scan_releases_each_slot_it_reads() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     for id in ["a", "b", "c"] {
         insert(&ana.database, id, "before restore").await;
         ana.sequence.pass().await.unwrap();
@@ -98,8 +95,7 @@ async fn a_restore_scan_releases_each_slot_it_reads() {
 #[tokio::test]
 async fn a_restore_keeps_sixteen_slot_reads_in_flight_with_one_file_download() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     for id in 0..40 {
         ana.database
             .write(move |sql| {
@@ -143,8 +139,7 @@ async fn a_restore_keeps_sixteen_slot_reads_in_flight_with_one_file_download() {
 #[tokio::test]
 async fn a_restore_reads_slots_ahead_and_a_quiet_pass_still_sends_one_miss() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     for id in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"] {
         insert(&ana.database, id, "before restore").await;
         ana.sequence.pass().await.unwrap();
@@ -245,8 +240,7 @@ fn land_during(
 #[tokio::test(flavor = "multi_thread")]
 async fn slots_that_land_while_reading_raise_its_total() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     for id in ["a", "b", "c"] {
         insert(&ana.database, id, "before restore").await;
         ana.sequence.pass().await.unwrap();
@@ -280,8 +274,7 @@ async fn slots_that_land_while_reading_raise_its_total() {
 #[tokio::test]
 async fn a_restore_without_a_floor_reports_finding_its_keys_first() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     for id in ["a", "b", "c"] {
         insert(&ana.database, id, "before restore").await;
         ana.sequence.pass().await.unwrap();
@@ -316,8 +309,7 @@ async fn a_restore_without_a_floor_reports_finding_its_keys_first() {
 #[tokio::test(flavor = "multi_thread")]
 async fn slots_that_land_while_finding_keys_raise_its_total() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     for id in ["a", "b", "c"] {
         insert(&ana.database, id, "before restore").await;
         ana.sequence.pass().await.unwrap();
@@ -348,9 +340,8 @@ async fn slots_that_land_while_finding_keys_raise_its_total() {
 #[tokio::test]
 async fn reads_already_started_past_a_blocked_slot_move_nothing_past_it() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     for i in 0..30u32 {
         let id: &'static str = Box::leak(i.to_string().into_boxed_str());

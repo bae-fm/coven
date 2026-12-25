@@ -8,8 +8,7 @@ use coven_sync_base::{Refusal, SequenceStatus, SyncError, SyncFailure};
 #[tokio::test]
 async fn a_lost_create_reply_settles_exact_bytes_without_a_second_slot() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     insert(ana.database(), "a", "one").await;
     ana.storage.set_faults(Faults { lose_completion_reply: true, ..Faults::none() }).await;
     assert!(matches!(ana.sequence.pass().await, Err(SyncError::Storage(_))));
@@ -32,9 +31,8 @@ async fn a_lost_create_reply_settles_exact_bytes_without_a_second_slot() {
 #[tokio::test]
 async fn queued_writes_leave_the_queue_only_once_their_claim_settles() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ana.sequence.pass().await.unwrap();
     insert(ana.database(), "a", "one").await;
     insert(ana.database(), "b", "two").await;
@@ -58,8 +56,7 @@ async fn queued_writes_leave_the_queue_only_once_their_claim_settles() {
 #[tokio::test]
 async fn contending_writes_slots_apply_the_winner_and_claim_the_next_slot() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let ben = group.laptop(&ana).await;
     ana.sequence.pass().await.unwrap();
     ben.sequence.pass().await.unwrap();
@@ -99,8 +96,7 @@ async fn contending_writes_slots_apply_the_winner_and_claim_the_next_slot() {
 #[tokio::test]
 async fn equal_claim_numbers_from_two_copies_at_one_slot_are_not_contention() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let (ana, copy) = group.copy(ana).await;
     insert(ana.database(), "a", "original").await;
     insert(copy.database(), "b", "copy").await;
@@ -130,8 +126,7 @@ async fn equal_claim_numbers_from_two_copies_at_one_slot_are_not_contention() {
 /// edit arrives. How many rows applying Ben's slot kept aside or put back.
 async fn rows_rebuilt_beside_an_unsent_write(notes: usize) -> usize {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let ben = group.laptop(&ana).await;
     ana.sequence.pass().await.unwrap();
     ana.database
@@ -184,8 +179,7 @@ async fn a_slot_applied_beside_an_unsent_write_rebuilds_only_the_rows_they_reach
 /// How many rows applying her own slot kept aside or put back.
 async fn rows_rebuilt_as_the_next_write_lands(notes: usize) -> usize {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     ana.database
         .write(move |sql| {
             for note in 0..notes {
@@ -353,8 +347,7 @@ async fn a_slot_changes_a_row_an_unsent_removal_reached() {
 #[tokio::test]
 async fn a_slot_past_the_providers_copy_limit_waits_naming_copy_too_large() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let next = ana.database().applied_slot().await.unwrap() + 1;
     let refused = ObjectPath::slot(group.store, next.try_into().unwrap());
     ana.storage
@@ -396,9 +389,8 @@ async fn a_large_writes_slot_is_visible_only_once_complete() {
         .transfer_limits(256, 128)
         .build()
         .unwrap();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     let slot = ana.database().applied_slot().await.unwrap() + 1;
     let path = ObjectPath::slot(group.store, slot.try_into().unwrap());
@@ -460,8 +452,7 @@ async fn a_claim_refused_before_its_first_part_goes_on_from_its_plan() {
         .transfer_limits(256, 128)
         .build()
         .unwrap();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let slot = ana.database().applied_slot().await.unwrap() + 1;
     let path = ObjectPath::slot(group.store, slot.try_into().unwrap());
     let title: &'static str = Box::leak("x".repeat(1000).into_boxed_str());

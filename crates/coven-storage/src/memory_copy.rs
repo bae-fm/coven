@@ -24,7 +24,7 @@ pub(super) struct MemoryChoices {
 /// (`MemoryStorage::copy`): its objects, its uploads in progress, the
 /// accounts it gives access to and the access it retained, its folder's name
 /// and location marker, and the id its next object or upload takes.
-pub(super) struct MemoryCopy {
+pub struct MemoryCopy {
     choices: MemoryChoices,
     location_marker: Option<Vec<u8>>,
     folder_name: String,
@@ -44,7 +44,7 @@ impl MemoryCopy {
 
 impl MemoryStorage {
     /// What this storage durably holds now (`MemoryCopy`).
-    pub(super) async fn copy(&self) -> MemoryCopy {
+    pub async fn copy(&self) -> MemoryCopy {
         let provider = &self.provider;
         let state = provider.state.lock().await;
         MemoryCopy {
@@ -64,21 +64,41 @@ impl MemoryStorage {
     /// requests, faults, gates, holds and sign-ins start as a new storage's
     /// do.
     pub(super) fn from_copy(copy: &MemoryCopy, clock: ClockRef) -> MemoryStorage {
-        let state = MemoryState {
-            location_marker: copy.location_marker.clone(),
-            folder_name: copy.folder_name.clone(),
-            objects: memory_objects::MemoryObjects::holding(copy.objects.clone()),
-            uploads: copy.uploads.clone(),
-            next: copy.next,
-            accounts: copy.accounts.clone(),
-            retained_access: copy.retained_access.clone(),
-            ..MemoryState::new()
-        };
+        let mut state = MemoryState::new();
+        state.hold(copy);
         Self::from_memory(Arc::new(MemoryProvider::new_connection(
             copy.choices.clone(),
             clock,
             Arc::new(Mutex::new(state)),
         )))
+    }
+
+    /// Hold what `copy` holds in this storage, which holds nothing yet and
+    /// keeps its own transfer choices, clock, requests, faults, gates and
+    /// sign-ins: a test that chose these starts from a state its process
+    /// built once. Panics when this storage holds an object or an upload, or
+    /// is at another location than the storage the copy was taken of.
+    pub async fn hold(&self, copy: &MemoryCopy) {
+        assert!(self.serves(copy.config()), "the copy is of storage at {:?}", copy.config());
+        let mut state = self.provider.state.lock().await;
+        assert!(
+            state.objects.held().is_empty() && state.uploads.is_empty(),
+            "storage that holds a copy holds nothing before it"
+        );
+        state.hold(copy);
+    }
+}
+
+impl MemoryState {
+    /// Hold what `copy` holds in place of what this state durably held.
+    fn hold(&mut self, copy: &MemoryCopy) {
+        self.location_marker = copy.location_marker.clone();
+        self.folder_name = copy.folder_name.clone();
+        self.objects = memory_objects::MemoryObjects::holding(copy.objects.clone());
+        self.uploads = copy.uploads.clone();
+        self.next = copy.next;
+        self.accounts = copy.accounts.clone();
+        self.retained_access = copy.retained_access.clone();
     }
 }
 

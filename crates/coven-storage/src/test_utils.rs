@@ -981,3 +981,4 @@ pub use locations::{MemoryLocations, MemoryLocationsCopy};
 #[path = "memory_copy.rs"]
 mod copy;
 use copy::MemoryChoices;
+pub use copy::MemoryCopy;

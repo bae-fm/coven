@@ -14,10 +14,9 @@ use coven_sync_base::*;
 #[tokio::test]
 async fn a_refused_slot_is_rechecked_once_by_another_build() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
     let cal = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     cal.sequence.pass().await.unwrap();
     insert(ana.database(), "a", "refused").await;
@@ -85,10 +84,9 @@ async fn a_refused_slot_is_rechecked_once_by_another_build() {
 async fn a_slot_garbled_on_the_way_is_read_again_not_refused() {
     use coven_storage::test_utils::{Faults, Garble};
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
     let cal = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     cal.sequence.pass().await.unwrap();
     insert(ana.database(), "a", "garbled").await;

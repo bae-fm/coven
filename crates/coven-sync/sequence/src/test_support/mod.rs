@@ -29,6 +29,9 @@ use coven_sync_objects::slot_object;
 use std::io::Cursor;
 use std::sync::Arc;
 
+mod made_store;
+pub use made_store::{CopiedInstallation, MadeStore, MadeStores};
+
 impl Sequence {
     /// `SequenceSync::pass` through this part and the parts below it.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
@@ -293,6 +296,9 @@ pub struct GroupState {
 }
 
 impl GroupState {
+    /// How many ids a new group has made: its store's and its store key's.
+    const NEW_IDS: u64 = 2;
+
     /// A new store whose storage `storage` builds, on the group's clock.
     pub fn new(storage: coven_storage::test_utils::MemoryStorageBuilder) -> Self {
         let ids = Arc::new(SequentialIds::new());
@@ -675,6 +681,27 @@ impl SequenceGroup {
             open_history(&self.ids, clock, directory, database, storage, custody).await;
         let sequence = dependencies.sequence();
         SequenceDevice { _temp: temp, dependencies, sequence, storage, identity, work }
+    }
+
+    /// Ana's installation in this new group, after she made the store
+    /// ([`Self::create`]): a copy of the one this test process made.
+    pub async fn created(&self) -> SequenceDevice {
+        static CREATED: MadeStores = MadeStores::new();
+        let ([ana], ()) = CREATED
+            .copy_into(self, |storage| async move {
+                let group = Self::on(storage);
+                let ana = group.device(1).await;
+                group.create(&ana).await;
+                group.made([&ana], ()).await
+            })
+            .await;
+        self.open_copy(ana).await
+    }
+
+    /// Open an installation of this group's copy of a made store.
+    pub async fn open_copy(&self, copied: CopiedInstallation) -> SequenceDevice {
+        let CopiedInstallation { temp, identity, ring } = copied;
+        self.open_with(temp, identity, Some(ring), self.storage.for_device()).await
     }
 
     /// Ana makes the store: she decides slot 1, claims the storage's

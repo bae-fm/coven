@@ -8,9 +8,8 @@ use coven_sync_base::{PendingReason, PendingSubject, RequiredUpdate, SequenceSta
 #[tokio::test]
 async fn a_device_far_behind_finds_the_end_in_logarithmic_existence_checks() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     let behind = ben.database().applied_slot().await.unwrap();
     for i in 0..40u32 {
@@ -58,9 +57,8 @@ async fn a_device_far_behind_finds_the_end_in_logarithmic_existence_checks() {
 #[tokio::test]
 async fn one_new_note_costs_its_reader_three_reads() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     insert(ana.database(), "added", "one note").await;
     ana.sequence.pass().await.unwrap();
@@ -82,9 +80,8 @@ async fn one_new_note_costs_its_reader_three_reads() {
 #[tokio::test]
 async fn a_read_past_the_end_does_not_hold_back_the_floor_read() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     let applied = ben.database().applied_slot().await.unwrap();
     for id in ["first", "second"] {
@@ -138,9 +135,8 @@ async fn a_read_past_the_end_does_not_hold_back_the_floor_read() {
 #[tokio::test]
 async fn finding_the_sequence_never_lists() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     for i in 0..40u32 {
         let id: &'static str = Box::leak(i.to_string().into_boxed_str());
@@ -169,9 +165,8 @@ async fn finding_the_sequence_never_lists() {
 #[tokio::test]
 async fn locating_the_end_checks_existence_and_applies_nothing() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     let behind = ben.database().applied_slot().await.unwrap();
     // Ana's note takes the next slot, so `rows` below would show it had
@@ -208,9 +203,8 @@ async fn locating_the_end_checks_existence_and_applies_nothing() {
 #[tokio::test]
 async fn a_missing_slot_before_a_known_later_one_is_damage_named_by_its_path() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     let through = ben.database().applied_slot().await.unwrap();
     for i in 0..40u32 {
@@ -254,9 +248,8 @@ async fn a_missing_slot_before_a_known_later_one_is_damage_named_by_its_path() {
 #[tokio::test]
 async fn a_slot_damaged_in_its_last_byte_commits_nothing() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     let through = ben.database().applied_slot().await.unwrap();
     insert(ana.database(), "a", "one").await;
@@ -284,9 +277,8 @@ async fn a_slot_damaged_in_its_last_byte_commits_nothing() {
 #[tokio::test]
 async fn a_failed_floor_read_while_the_next_slot_is_missing_skips_nothing() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     let applied = ben.database().applied_slot().await.unwrap();
     for id in ["a", "b", "c"] {
@@ -353,9 +345,8 @@ async fn sequence_end_search_matches_lean() {
 #[tokio::test]
 async fn a_live_query_reruns_as_a_pass_applies_another_devices_slot() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.reader(&ana).await;
-    group.create(&ana).await;
     ben.sequence.pass().await.unwrap();
     let mut notes = coven_database::test_utils::Followed::<_, coven_database::DbError>::new(
         ben.database().subscribe(coven_database::test_utils::LiveSql::of(

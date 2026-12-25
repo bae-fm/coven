@@ -8,8 +8,7 @@ use crate::test_support::{insert, SequenceGroup};
 #[tokio::test]
 async fn a_resumed_install_that_fails_partway_leaves_history_and_prefix_together() {
     let group = SequenceGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let ben = group.laptop(&ana).await;
     insert(ana.database(), "a", "applied by Ben").await;
     ana.sequence.pass().await.unwrap();

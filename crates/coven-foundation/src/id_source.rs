@@ -197,6 +197,19 @@ impl SequentialIds {
     pub fn new() -> Self {
         Self(std::sync::atomic::AtomicU64::new(1))
     }
+
+    /// How many ids this sequence has made.
+    pub fn made(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed) - 1
+    }
+
+    /// Go on as a sequence that has made `made` ids: the next id is the one
+    /// after them. Panics when this sequence has made more, since it would
+    /// make some of them again.
+    pub fn skip_to(&self, made: u64) {
+        let before = self.0.fetch_max(made + 1, std::sync::atomic::Ordering::Relaxed);
+        assert!(before <= made + 1, "the sequence has made {} ids, past {made}", before - 1);
+    }
 }
 
 #[cfg(feature = "test-utils")]
