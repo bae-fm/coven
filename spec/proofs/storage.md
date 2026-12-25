@@ -412,11 +412,11 @@ which the model takes as truthful, and the length of each delay, which
 [Clocks](#hybrid-timestamps-and-retry-time) bounds. `uploadSessionRunner` runs
 the worker's runs, `run` in the model, against the upload worker over
 coven-storage's in-memory provider through `COVEN_UPLOAD_SESSION_LEAN`, once at
-the device's own place and once at a shared one:
-`files::tests::abandoned_tests::sessions::upload_sessions_match_the_storage_model` in
-coven-sync also gives a new key between runs and, in one case, while a run's
-failing request is out, after which the run tries the upload again. It
-compares, after each run, the queue row, the parts its session
+the device's own place and once at a shared one. The module
+`files::tests::abandoned_tests::sessions` in coven-sync has two tests for each
+case, one at each place. Its cases also give a new key between runs and, in one
+case, while a run's failing request is out, after which the run tries the
+upload again. Each test compares, after each run, the queue row, the parts its session
 records, the provider's live session and its parts, the sessions it began that
 the row never named, the published object, the switched file and the class of
 the pending failure. A run sends the parts its attempt hasn't confirmed one at a

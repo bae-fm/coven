@@ -303,6 +303,9 @@ mod sessions {
     fn event(op: &str) -> Value {
         json!({"op": op})
     }
+    fn elapse() -> Value {
+        event("elapse")
+    }
 
     /// One device with the photo queued, its upload worker run only by the
     /// test, and the provider's parts held at a gate each run sets.
@@ -643,131 +646,158 @@ mod sessions {
         }
     }
 
-    fn cases() -> Vec<Vec<Value>> {
-        let elapse = || event("elapse");
-        vec![
-            vec![plain()],
-            // A lost part reply: the provider holds the part, the record doesn't,
-            // and the resumed session continues after it once the delay passes.
-            vec![after(1, "lost"), plain(), elapse(), plain()],
-            vec![after(1, "dropped"), elapse(), plain()],
-            // The process stops mid-upload, and the session continues.
-            vec![after(1, "crash"), plain()],
-            vec![after(0, "lost"), event("reopen"), plain(), elapse(), plain()],
-            // The first part starts the session, and the process stops before
-            // recording it, or the start's reply is lost: the next attempt, or
-            // the abort of an upload no file waits for, ends it.
-            vec![after(0, "crash"), plain()],
-            vec![after(0, "crash"), event("delete"), plain()],
-            vec![losing_begin(), plain(), elapse(), plain()],
-            // At a shared place each lost start leaves a stray beside the
-            // fresh session that follows it.
-            vec![losing_begin(), elapse(), losing_begin(), elapse(), plain()],
-            vec![losing_begin(), event("delete"), elapse(), plain()],
-            // An expired session starts over from its first part.
-            vec![after(2, "crash"), expiring()],
-            vec![after(1, "lost"), expiring(), elapse(), expiring()],
-            // The provider published, but the reply was lost: nothing is resent.
-            vec![losing_completion(), plain(), elapse(), plain()],
-            // An upload no file waits for aborts its session, once due, then
-            // retires.
-            vec![after(1, "dropped"), event("delete"), plain(), elapse(), plain()],
-            vec![
-                after(1, "crash"),
-                event("delete"),
-                failing("automatic"),
-                plain(),
-                elapse(),
-                plain(),
-            ],
-            vec![
-                after(1, "crash"),
-                event("delete"),
-                failing("appAction"),
-                elapse(),
-                plain(),
-                event("connect"),
-                plain(),
-            ],
-            vec![
-                after(1, "crash"),
-                event("delete"),
-                failing("never"),
-                elapse(),
-                event("connect"),
-                event("reopen"),
-                plain(),
-                retried(),
-            ],
-            vec![after(1, "crash"), event("delete"), expiring()],
-            vec![failing("automatic"), event("delete"), plain()],
-            // Each class retries as §17.9's table says.
-            vec![failing("automatic"), plain(), retried()],
-            vec![failing("appAction"), elapse(), plain(), event("connect"), plain()],
-            vec![failing("appAction"), event("reopen"), plain()],
-            vec![failing("appAction"), event("new_key"), plain()],
-            vec![failing_across_a_new_key("appAction"), plain()],
-            vec![failing("never"), elapse(), event("connect"), event("reopen"), plain(), retried()],
-            vec![after(1, "crash"), failing("automatic"), elapse(), plain()],
-            vec![after(1, "lost"), retried()],
-            // A pause stops the run before its first part: its plan is
-            // unmarked, nothing is at its place, and the next run goes on,
-            // or the abort forgets it, wherever the place is.
-            vec![pausing(), plain()],
-            vec![pausing(), event("delete"), plain()],
-            // The next run's first request is the start. Refused, or its
-            // reply lost, it leaves the plan marked: at the device's own
-            // place the next attempt, or the abort, ends what is there; at a
-            // shared one the attempt reads the destination and starts fresh
-            // beside it, and the abort only forgets the plan.
-            vec![pausing(), failing("automatic"), elapse(), plain()],
-            vec![pausing(), failing("automatic"), event("delete"), elapse(), plain()],
-            vec![pausing(), losing_begin(), elapse(), plain()],
-            // The start is refused as it goes out, having sent nothing: the
-            // plan is unmarked again, and the next run goes on, or the abort
-            // forgets it, wherever the place is.
-            vec![refusing(), elapse(), plain()],
-            vec![refusing(), event("delete"), elapse(), plain()],
-            vec![pausing(), refusing(), elapse(), plain()],
-        ]
+    /// Each case is a module of two tests, one at the device's own place and
+    /// one at a shared place.
+    macro_rules! session_cases {
+        ($($name:ident: [$($event:expr),+ $(,)?];)+) => {
+            $(
+                mod $name {
+                    use super::*;
+
+                    #[tokio::test]
+                    #[ignore = "requires COVEN_UPLOAD_SESSION_LEAN; lean_differential_test builds uploadSessionRunner"]
+                    async fn own_place() {
+                        matches_the_model(true, vec![$($event),+]).await;
+                    }
+
+                    #[tokio::test]
+                    #[ignore = "requires COVEN_UPLOAD_SESSION_LEAN; lean_differential_test builds uploadSessionRunner"]
+                    async fn shared_place() {
+                        matches_the_model(false, vec![$($event),+]).await;
+                    }
+                }
+            )+
+        };
     }
 
-    fn model(owned: bool, cases: &[Vec<Value>]) -> Vec<Value> {
+    /// What the model observes after each of `events`.
+    fn model(owned: bool, events: &[Value]) -> Value {
         use std::{
             io::Write,
             process::{Command, Stdio},
         };
         let runner =
             std::env::var("COVEN_UPLOAD_SESSION_LEAN").expect("Lean upload session runner");
-        let inputs: Vec<Value> = cases
-            .iter()
-            .map(|events| json!({"total": PARTS, "owned": owned, "events": events}))
-            .collect();
+        let input = json!([{"total": PARTS, "owned": owned, "events": events}]);
         let mut child =
             Command::new(runner).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        child.stdin.take().unwrap().write_all(&serde_json::to_vec(&inputs).unwrap()).unwrap();
+        child.stdin.take().unwrap().write_all(&serde_json::to_vec(&input).unwrap()).unwrap();
         let output = child.wait_with_output().unwrap();
         assert!(output.status.success());
-        serde_json::from_slice(&output.stdout).unwrap()
+        let [observed]: [Value; 1] = serde_json::from_slice(&output.stdout).unwrap();
+        observed
     }
 
-    #[tokio::test]
-    #[ignore = "requires COVEN_UPLOAD_SESSION_LEAN; lean_differential_test builds uploadSessionRunner"]
-    async fn upload_sessions_match_the_storage_model() {
-        let cases = cases();
-        for owned in [true, false] {
-            let expected = model(owned, &cases);
-            for (events, expected) in cases.iter().zip(expected) {
-                let mut device = Device::new(owned).await;
-                let mut seen = Vec::new();
-                for event in events {
-                    device.apply(event).await;
-                    seen.push(device.observe().await);
-                }
-                let case = Value::Array(events.clone());
-                assert_eq!(Value::Array(seen), expected, "owned: {owned}, {case}");
-                device.f.close().await;
-            }
+    /// Runs `events` on a new device, at its own place when `owned`, and
+    /// compares what it shows after each with what the model observes.
+    async fn matches_the_model(owned: bool, events: Vec<Value>) {
+        let expected = model(owned, &events);
+        let mut device = Device::new(owned).await;
+        let mut seen = Vec::new();
+        for event in &events {
+            device.apply(event).await;
+            seen.push(device.observe().await);
         }
+        assert_eq!(Value::Array(seen), expected, "{}", Value::Array(events));
+        device.f.close().await;
+    }
+
+    session_cases! {
+        a_file_uploads_in_one_run: [plain()];
+        // A lost part reply: the provider holds the part, the record doesn't,
+        // and the resumed session continues after it once the delay passes.
+        a_lost_part_reply_resumes_after_the_part: [after(1, "lost"), plain(), elapse(), plain()];
+        a_dropped_part_is_sent_again: [after(1, "dropped"), elapse(), plain()];
+        // The process stops mid-upload, and the session continues.
+        a_crash_between_parts_continues_the_session: [after(1, "crash"), plain()];
+        a_lost_first_part_reply_resumes_after_a_reopen: [
+            after(0, "lost"), event("reopen"), plain(), elapse(), plain()
+        ];
+        // The first part starts the session, and the process stops before
+        // recording it, or the start's reply is lost: the next attempt, or
+        // the abort of an upload no file waits for, ends it.
+        a_crash_before_the_start_is_recorded: [after(0, "crash"), plain()];
+        an_abort_ends_an_unrecorded_start: [after(0, "crash"), event("delete"), plain()];
+        a_lost_start_reply_is_ended: [losing_begin(), plain(), elapse(), plain()];
+        // At a shared place each lost start leaves a stray beside the
+        // fresh session that follows it.
+        two_lost_start_replies: [losing_begin(), elapse(), losing_begin(), elapse(), plain()];
+        an_abort_after_a_lost_start_reply: [losing_begin(), event("delete"), elapse(), plain()];
+        // An expired session starts over from its first part.
+        an_expired_session_starts_over: [after(2, "crash"), expiring()];
+        a_session_expired_after_a_lost_part_starts_over: [
+            after(1, "lost"), expiring(), elapse(), expiring()
+        ];
+        // The provider published, but the reply was lost: nothing is resent.
+        a_lost_completion_reply_resends_nothing: [losing_completion(), plain(), elapse(), plain()];
+        // An upload no file waits for aborts its session, once due, then
+        // retires.
+        an_abandoned_session_is_aborted_once_due: [
+            after(1, "dropped"), event("delete"), plain(), elapse(), plain()
+        ];
+        a_failed_abort_is_retried_after_its_delay: [
+            after(1, "crash"), event("delete"), failing("automatic"), plain(), elapse(), plain()
+        ];
+        a_refused_abort_waits_for_a_connection: [
+            after(1, "crash"),
+            event("delete"),
+            failing("appAction"),
+            elapse(),
+            plain(),
+            event("connect"),
+            plain(),
+        ];
+        an_abort_that_failed_for_good_is_not_retried: [
+            after(1, "crash"),
+            event("delete"),
+            failing("never"),
+            elapse(),
+            event("connect"),
+            event("reopen"),
+            plain(),
+            retried(),
+        ];
+        an_abort_of_an_expired_session: [after(1, "crash"), event("delete"), expiring()];
+        an_upload_deleted_after_a_failure: [failing("automatic"), event("delete"), plain()];
+        // Each class retries as §17.9's table says.
+        an_automatic_failure_waits_or_is_retried_by_the_app: [
+            failing("automatic"), plain(), retried()
+        ];
+        a_refusal_waits_for_a_connection: [
+            failing("appAction"), elapse(), plain(), event("connect"), plain()
+        ];
+        a_refusal_is_retried_after_a_reopen: [failing("appAction"), event("reopen"), plain()];
+        a_refusal_is_retried_after_a_new_key: [failing("appAction"), event("new_key"), plain()];
+        a_refusal_across_a_new_key_holds_nothing: [failing_across_a_new_key("appAction"), plain()];
+        a_failure_for_good_is_not_retried: [
+            failing("never"), elapse(), event("connect"), event("reopen"), plain(), retried()
+        ];
+        a_resumed_session_continues_after_a_failure: [
+            after(1, "crash"), failing("automatic"), elapse(), plain()
+        ];
+        the_apps_retry_continues_after_a_lost_part_reply: [after(1, "lost"), retried()];
+        // A pause stops the run before its first part: its plan is
+        // unmarked, nothing is at its place, and the next run goes on,
+        // or the abort forgets it, wherever the place is.
+        a_paused_plan_goes_on: [pausing(), plain()];
+        a_paused_plan_is_forgotten_by_the_abort: [pausing(), event("delete"), plain()];
+        // The next run's first request is the start. Refused, or its
+        // reply lost, it leaves the plan marked: at the device's own
+        // place the next attempt, or the abort, ends what is there; at a
+        // shared one the attempt reads the destination and starts fresh
+        // beside it, and the abort only forgets the plan.
+        a_failed_start_leaves_the_plan_marked: [pausing(), failing("automatic"), elapse(), plain()];
+        an_abort_after_a_failed_start: [
+            pausing(), failing("automatic"), event("delete"), elapse(), plain()
+        ];
+        a_lost_start_reply_leaves_the_plan_marked: [pausing(), losing_begin(), elapse(), plain()];
+        // The start is refused as it goes out, having sent nothing: the
+        // plan is unmarked again, and the next run goes on, or the abort
+        // forgets it, wherever the place is.
+        a_start_refused_unsent_goes_on: [refusing(), elapse(), plain()];
+        a_start_refused_unsent_is_forgotten_by_the_abort: [
+            refusing(), event("delete"), elapse(), plain()
+        ];
+        a_start_refused_unsent_after_a_pause: [pausing(), refusing(), elapse(), plain()];
     }
 }

@@ -249,12 +249,12 @@ place.
    put a stray anywhere else. The work moved into the model's shape. `open_sweeps` loses its "the
    place is the device's own" premise, and `marked_shared_never` goes away. *Committed on a coven
    branch, not landed.*
-2. **The differential test.** `upload_sessions_match_the_storage_model` (coven-sync) runs the real
-   upload worker over coven's in-memory provider and the model's runner on the same histories, once at
-   an owned place and once at a shared one, and compares after each run: the queue row, the parts it
-   records, the provider's sessions and their parts, the strays, the published object and the class of
-   the failure. *Landed, with the shared case expecting the upload to fail for good. Its update, so the
-   shared case expects the strays ended, comes with the code.*
+2. **The differential test.** The module `files::tests::abandoned_tests::sessions` (coven-sync)
+   runs the real upload worker over coven's in-memory provider and the model's runner on the same
+   histories, once at an owned place and once at a shared one, and compares after each run: the queue
+   row, the parts it records, the provider's sessions and their parts, the strays, the published
+   object and the class of the failure. *Landed, with the shared case expecting the upload to fail
+   for good. Its update, so the shared case expects the strays ended, comes with the code.*
 3. **The type.** A profile's `S3CopyPublication` today is `Never` (complete in place), `Multipart`
    (copy objects that go in parts) or `Every` (copy every object). The plan drops completing in place
    from the type, so a new S3 profile can't choose it. *Planned, not started.*
