@@ -89,11 +89,8 @@ async fn compare_rotation(
 #[ignore = "requires COVEN_SEQUENCE_LEAN"]
 async fn sequence_rotation_matches_lean() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
+    let (ana, ben) = group.admitted().await;
     let carol = group.device(3).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
     group.admit(&ana, &carol).await;
     let circle = ana.create_circle("Circle").await.unwrap();
     for recipient in [&ben, &carol] {
@@ -150,8 +147,7 @@ async fn sequence_rotation_matches_lean() {
 #[tokio::test]
 async fn rotation_does_not_need_preceding_circle_material() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let circle = ana.create_circle("Circle").await.unwrap();
     let mut session = ana.history.lock().await;
     let held = ana.dependencies.keys.read().unwrap().unwrap();
@@ -304,10 +300,7 @@ async fn key_custody_preparation_matches_lean() {
 #[tokio::test]
 async fn a_device_with_no_usable_key_rotates_before_sending() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let removal = ana.database().applied_slot().await.unwrap() + 1;
     ana.keys
         .operations
@@ -362,10 +355,7 @@ async fn a_device_with_no_usable_key_rotates_before_sending() {
 #[tokio::test]
 async fn after_a_removal_the_next_write_and_snapshot_open_only_with_the_replacement_keys() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ben.pass().await.unwrap();
     let removed_ring = ben.dependencies.keys.read().unwrap().unwrap();
     let removal = ana.database().applied_slot().await.unwrap() + 1;
@@ -512,10 +502,7 @@ async fn a_member_lacking_an_older_key_gets_a_copy_once() {
 #[tokio::test]
 async fn a_member_added_after_a_rotation_reads_the_circles_history_under_its_earlier_key() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let circle = ana.create_circle("Gifts").await.unwrap();
     pin(ana.database(), PIN_1, circle, "under the first key").await;
     ana.pass().await.unwrap();
@@ -551,10 +538,7 @@ const PIN_2: &str = "00000000-0000-4000-8000-000000000002";
 #[tokio::test]
 async fn a_member_added_back_gets_keys_made_while_out_and_never_sends_with_an_exposed_one() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let circle = ana.create_circle("Gifts").await.unwrap();
     ana.keys
         .operations
@@ -607,10 +591,7 @@ async fn a_member_added_back_gets_keys_made_while_out_and_never_sends_with_an_ex
 #[tokio::test]
 async fn a_removed_circle_member_cannot_open_the_write_made_right_after_the_removal() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let circle = ana.create_circle("Gifts").await.unwrap();
     ana.keys
         .operations
@@ -674,10 +655,7 @@ async fn a_removed_circle_member_cannot_open_the_write_made_right_after_the_remo
 #[tokio::test]
 async fn a_circle_member_cannot_remove_themselves_while_others_stay() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let circle = ana.create_circle("Gifts").await.unwrap();
     ana.keys
         .operations
@@ -701,10 +679,7 @@ async fn a_circle_member_cannot_remove_themselves_while_others_stay() {
 #[tokio::test]
 async fn a_member_removed_from_a_circle_keeps_its_rows_and_keys() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let circle = ana.create_circle("Gifts").await.unwrap();
     ana.keys
         .operations
@@ -741,8 +716,7 @@ async fn a_member_removed_from_a_circle_keeps_its_rows_and_keys() {
 #[tokio::test]
 async fn rotating_a_deleted_circles_key_finds_its_target_gone() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let circle = ana.create_circle("Gifts").await.unwrap();
     ana.keys.operations.administer(StoreChange::DeleteCircle { circle }).await.unwrap();
     let applied = ana.database().applied_slot().await.unwrap();

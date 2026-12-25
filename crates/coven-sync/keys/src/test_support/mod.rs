@@ -16,8 +16,7 @@ use coven_sync_base::{SequenceStatus, SyncError};
 use coven_sync_files::Files;
 use coven_sync_history::Session;
 use coven_sync_operations::Operations;
-use coven_sync_sequence::test_support::Dependencies;
-use coven_sync_sequence::test_support::{SequenceDevice, SequenceGroup};
+use coven_sync_sequence::test_support::{Dependencies, MadeStores, SequenceDevice, SequenceGroup};
 use coven_sync_sequence::Sequence;
 use std::sync::Arc;
 
@@ -210,6 +209,41 @@ impl KeysGroup {
     /// Close `device` and open its installation again.
     pub async fn reopen(&self, device: KeysDevice) -> KeysDevice {
         KeysDevice::over(self.sequence.reopen(device.into_sequence()).await)
+    }
+
+    /// Ana's installation in this new group, after she made the store
+    /// ([`Self::create`]): a copy of the one this test process made.
+    pub async fn created(&self) -> KeysDevice {
+        static CREATED: MadeStores = MadeStores::new();
+        let ([ana], ()) = CREATED
+            .copy_into(self, |storage| async move {
+                let group = Self { sequence: SequenceGroup::on(storage) };
+                let ana = group.device(1).await;
+                group.create(&ana).await;
+                group.made([&ana], ()).await
+            })
+            .await;
+        KeysDevice::over(self.sequence.open_copy(ana).await)
+    }
+
+    /// Ana's and Ben's installations in this new group, after she made the
+    /// store and admitted him ([`Self::admit`]): copies of the ones this test
+    /// process made.
+    pub async fn admitted(&self) -> (KeysDevice, KeysDevice) {
+        static ADMITTED: MadeStores = MadeStores::new();
+        let ([ana, ben], ()) = ADMITTED
+            .copy_into(self, |storage| async move {
+                let group = Self { sequence: SequenceGroup::on(storage) };
+                let (ana, ben) = (group.device(1).await, group.device(2).await);
+                group.create(&ana).await;
+                group.admit(&ana, &ben).await;
+                group.made([&ana, &ben], ()).await
+            })
+            .await;
+        (
+            KeysDevice::over(self.sequence.open_copy(ana).await),
+            KeysDevice::over(self.sequence.open_copy(ben).await),
+        )
     }
 
     /// Ana makes the store: she decides slot 1, claims the storage's

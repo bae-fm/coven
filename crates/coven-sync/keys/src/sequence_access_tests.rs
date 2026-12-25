@@ -14,10 +14,9 @@ use coven_sync_objects::test_support::{account, member, share, Household};
 #[tokio::test]
 async fn only_the_owners_device_records_the_work_a_removal_needs() {
     let group = KeysGroup::shared();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.device(2).await;
     let dan = group.device(3).await;
-    group.create(&ana).await;
     for (device, account) in [(&ben, "ben@example.org"), (&dan, "dan@example.org")] {
         ana.keys
             .operations
@@ -56,10 +55,9 @@ async fn only_the_owners_device_records_the_work_a_removal_needs() {
 #[tokio::test]
 async fn retained_grants_stay_one_record_per_account_whoever_removed_the_member() {
     let group = KeysGroup::shared();
-    let ana = group.device(1).await;
+    let ana = group.created().await;
     let ben = group.device(2).await;
     let dan = group.device(3).await;
-    group.create(&ana).await;
     for (device, role, account) in [
         (&ben, MemberRole::Admin, "ben@example.org"),
         (&dan, MemberRole::Member, "dan@example.org"),

@@ -7,10 +7,7 @@ use coven_sync_base::{CutOffRefusal, SyncError};
 #[tokio::test]
 async fn confirming_is_refused_on_s3() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     ana.keys.operations.administer(StoreChange::RemoveDevice { device: ben.device }).await.unwrap();
     assert!(matches!(
         ana.keys.confirm_device_cut_off(ben.device).await,

@@ -7,10 +7,7 @@ use coven_sync_sequence::test_support::{insert, rows};
 #[tokio::test]
 async fn an_admin_outside_the_targets_circle_can_replace_its_pair() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let circle = ben.create_circle("Ben's").await.unwrap();
     ana.pass().await.unwrap();
     assert_eq!(ana.dependencies.keys.read().unwrap().unwrap().circle_key_ids(circle).count(), 0);
@@ -29,10 +26,7 @@ async fn an_admin_outside_the_targets_circle_can_replace_its_pair() {
 #[tokio::test]
 async fn a_self_replacement_sends_queued_writes_first_and_retires_other_holders_of_the_old_pair() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     laptop.pass().await.unwrap();
     laptop.keys.operations.register_device("Ana's laptop".into(), None).await.unwrap();
@@ -82,10 +76,7 @@ async fn a_self_replacement_sends_queued_writes_first_and_retires_other_holders_
 #[tokio::test]
 async fn an_admin_publishes_a_prepared_pair_with_copies_for_its_member() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let replacement = coven_crypto::MemberIdentity::new(
         ben.identity.member(),
         coven_format::test_utils::keys_from_seed(12),
@@ -111,10 +102,7 @@ async fn an_admin_publishes_a_prepared_pair_with_copies_for_its_member() {
 #[tokio::test]
 async fn a_stopped_device_names_the_device_that_replaced_its_pair() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let before = ben.database().store_state().await.unwrap();
     assert_eq!(before.members[&ana.identity.member()].keys_by, ana.device);
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
@@ -142,10 +130,7 @@ async fn a_stopped_device_names_the_device_that_replaced_its_pair() {
 #[tokio::test]
 async fn a_replaced_pair_stops_at_its_replacement_before_a_slot_it_cannot_open() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    let ben = group.device(2).await;
-    group.create(&ana).await;
-    group.admit(&ana, &ben).await;
+    let (ana, ben) = group.admitted().await;
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
     ana.replace_member_keys_for(ben.identity.member(), keys).await.unwrap();
     ana.pass().await.unwrap();
@@ -467,8 +452,7 @@ async fn a_trailing_upload_stored_during_a_self_replacement_waits_for_its_pause(
 #[tokio::test]
 async fn a_resumed_replacement_past_its_failure_ends_its_wait() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let next = ana.database().applied_slot().await.unwrap() + 1;
     ana.storage
         .set_faults(coven_storage::test_utils::Faults {
@@ -513,8 +497,7 @@ async fn a_resumed_replacement_past_its_failure_ends_its_wait() {
 #[tokio::test]
 async fn an_admin_targeting_themselves_with_replace_for_is_refused() {
     let group = KeysGroup::new();
-    let ana = group.device(1).await;
-    group.create(&ana).await;
+    let ana = group.created().await;
     let slot = ana.database().applied_slot().await.unwrap();
     let before = ana.database().store_state().await.unwrap().members[&ana.identity.member()].keys;
     let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
