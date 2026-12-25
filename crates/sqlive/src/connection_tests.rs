@@ -204,13 +204,13 @@ async fn ordinary_tables_keep_column_and_key_precision() {
         ("TEXT PRIMARY KEY", " WITHOUT ROWID", "'a'", "'b'"),
         ("TEXT PRIMARY KEY", " STRICT", "'a'", "'b'"),
     ] {
-        let db = TestDatabase::open(&format!("CREATE TABLE items(id {key},value INTEGER,extra INTEGER){suffix}; INSERT INTO items VALUES({first},10,0),({second},20,0); CREATE TABLE hook_target(id INTEGER PRIMARY KEY,value TEXT)"));
+        let db = TestDatabase::open(&format!("CREATE TABLE items(id {key},value INTEGER,extra INTEGER){suffix}; INSERT INTO items VALUES({first},10,0),({second},20,0); CREATE TABLE others(id INTEGER PRIMARY KEY,value TEXT)"));
         let sql = format!("SELECT value FROM items WHERE id={first}");
         let mut query = db
             .subscribe_rows(sql, no_values(), |r| r.get::<_, i64>(0))
             .process(crate::tests::first);
         assert_eq!(next(&mut query).await, 10);
-        db.commit(&format!("UPDATE items SET extra=1 WHERE id={first}; UPDATE items SET value=21 WHERE id={second}; INSERT INTO hook_target(value) VALUES('unrelated')"));
+        db.commit(&format!("UPDATE items SET extra=1 WHERE id={first}; UPDATE items SET value=21 WHERE id={second}; INSERT INTO others(value) VALUES('unrelated')"));
         assert!(!query.is_marked_for_rerun(), "{key}{suffix}");
         assert_eq!(query.runs().runs(), 1, "{key}{suffix}");
         db.commit(&format!("UPDATE items SET value=11 WHERE id={first}"));

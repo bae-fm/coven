@@ -432,11 +432,10 @@ async fn joins_on_columns_of_other_collations_compare_as_sqlite_does() {
     db.close();
 }
 
-/// What SQLite counts stepping `sql` once, bound to `parameters`, on a
-/// connection of its own.
-fn steps(plain: &rusqlite::Connection, sql: &str, parameters: &[&str]) -> usize {
+/// What SQLite counts stepping `sql` once, on a connection of its own.
+fn steps(plain: &rusqlite::Connection, sql: &str) -> usize {
     let mut statement = plain.prepare(sql).unwrap();
-    let mut rows = statement.query(rusqlite::params_from_iter(parameters)).unwrap();
+    let mut rows = statement.query([]).unwrap();
     while rows.next().unwrap().is_some() {}
     drop(rows);
     statement.get_status(rusqlite::StatementStatus::VmStep) as usize
@@ -446,8 +445,8 @@ const ALBUM_X: &str =
     "SELECT t.title FROM tracks t JOIN releases r ON t.release = r.id WHERE r.album = 'x' ORDER BY t.id";
 
 /// A live query's run runs its own statement and nothing for its joins. A
-/// write to the joined table runs one lookup: whether album x's releases
-/// hold the release the changed track names.
+/// write to the joined table looks up whether album x's releases hold the
+/// release the changed track names, by the release's key.
 #[tokio::test]
 async fn a_run_reads_nothing_for_its_joins_and_a_write_looks_its_values_up() {
     let db = TestDatabase::open(MUSIC);
@@ -461,16 +460,22 @@ async fn a_run_reads_nothing_for_its_joins_and_a_write_looks_its_values_up() {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .unwrap();
-    assert_eq!(work.app_read_steps, steps(&plain, ALBUM_X, &[]));
+    assert_eq!(work.app_read_steps, steps(&plain, ALBUM_X));
     assert_eq!(work.lookup_steps, 0);
     write(&db, "UPDATE tracks SET title = 'quatre' WHERE id = 4");
     assert!(!query.is_marked_for_rerun());
-    let lookup = steps(
-        &plain,
-        r#"SELECT 1 FROM main."releases" AS r WHERE r."id" = ?2 COLLATE BINARY AND r."album" = ?1 LIMIT 1"#,
-        &["x", "r3"],
-    );
+    let lookup = counter.take().lookup_steps;
     assert!(lookup > 0);
+    // The lookup finds the release by its key, so it takes the same steps
+    // among more releases.
+    write(
+        &db,
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 50) \
+         INSERT INTO releases SELECT 's' || i, 'y', 2004 FROM n",
+    );
+    counter.take();
+    write(&db, "UPDATE tracks SET title = 'cinq' WHERE id = 4");
+    assert!(!query.is_marked_for_rerun());
     assert_eq!(counter.take().lookup_steps, lookup);
     drop(query);
     db.close();
