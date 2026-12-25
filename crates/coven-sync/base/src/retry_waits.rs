@@ -68,7 +68,8 @@ pub struct RetryWaits {
 }
 
 /// Hears a count `RetryWaits` raises move: the waits and actions `rearmed`
-/// counts, or the actions `app_actions_watch` counts.
+/// counts, the actions `app_actions_watch` counts, or the network and retry
+/// reports `network_reports` counts.
 pub struct CountWatch(tokio::sync::watch::Receiver<u64>);
 
 impl CountWatch {

@@ -567,12 +567,10 @@ closed_session_types = [
 # The answer to the person's retry: how the first pass after it ended
 # (api.md E5).
 "coven_sync_base::retry_waits::retry_answer::RetryAnswer" = "coven_sync_base::retry_waits::RetryWaits"
-# Each network or retry report, for an owner waiting on its own timers
-# (§6.7).
-"coven_sync_base::retry_waits::network_report::NetworkReportWatch" = "coven_sync_base::retry_waits::RetryWaits"
-# Each wait a failed attempt arms, so an owner plans again, and each action
-# that may clear a failure a person clears, so the upload worker tries held
-# uploads and pins again (§6.7).
+# Each wait a failed attempt arms, so an owner plans again, each action that
+# may clear a failure a person clears, so the upload worker tries held
+# uploads and pins again, and each network or retry report, for an owner
+# waiting on its own timers (§6.7).
 "coven_sync_base::retry_waits::CountWatch" = "coven_sync_base::retry_waits::RetryWaits"
 # What the store's watch knows of the device's network, for each owner that
 # acts on it (§6.7, §17.9).
