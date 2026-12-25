@@ -426,7 +426,7 @@ THIRD_PARTY_C = {
         "OPT_LEVEL": "3",
     }
     for triple in BINDGEN_TRIPLES
-    for flags in ["/O2 /UDEBUG" if triple.endswith("-msvc") else "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG"]
+    for flags in ["/O2" if triple.endswith("-msvc") else "-ffile-prefix-map=$${pwd}=. -O3 -g0 -UDEBUG"]
 }
 
 # sqlite3-parser's build script compiles the lemon parser generator for the

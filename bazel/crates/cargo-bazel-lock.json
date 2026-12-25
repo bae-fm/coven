@@ -1,5 +1,5 @@
 {
-  "checksum": "ec0c0a5b37221b34dc585a59e7507a15052791fe734d680ab924f3f039a2d0a3",
+  "checksum": "f1220a48bd8071b7dd41fe41f16117e79b842390a5cb90b88a9d416bae5890d6",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -1237,8 +1237,8 @@
               "OPT_LEVEL": "3"
             },
             "x86_64-pc-windows-msvc": {
-              "CFLAGS": "/O2 /UDEBUG",
-              "CXXFLAGS": "/O2 /UDEBUG",
+              "CFLAGS": "/O2",
+              "CXXFLAGS": "/O2",
               "DEBUG": "false",
               "OPT_LEVEL": "3"
             },
@@ -12252,8 +12252,8 @@
               "OPT_LEVEL": "3"
             },
             "x86_64-pc-windows-msvc": {
-              "CFLAGS": "/O2 /UDEBUG",
-              "CXXFLAGS": "/O2 /UDEBUG",
+              "CFLAGS": "/O2",
+              "CXXFLAGS": "/O2",
               "DEBUG": "false",
               "OPT_LEVEL": "3"
             },
@@ -22414,8 +22414,8 @@
               "OPT_LEVEL": "3"
             },
             "x86_64-pc-windows-msvc": {
-              "CFLAGS": "/O2 /UDEBUG",
-              "CXXFLAGS": "/O2 /UDEBUG",
+              "CFLAGS": "/O2",
+              "CXXFLAGS": "/O2",
               "DEBUG": "false",
               "OPT_LEVEL": "3"
             },
