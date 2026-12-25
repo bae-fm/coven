@@ -147,11 +147,11 @@ impl FilesInner {
     pub(super) async fn connection_freed(&self) {
         self.uploads.connections.freed().await;
     }
-    /// Whether the worker last found an upload of `lane` waiting for a
-    /// connection, for a test.
+    /// Wait until the worker finds an upload of `lane` waiting for a
+    /// connection.
     #[cfg(test)]
-    pub(super) fn lane_waiting(&self, lane: Lane) -> bool {
-        self.uploads.connections.waiting(lane)
+    pub(super) async fn until_lane_waits(&self, lane: Lane) {
+        self.uploads.connections.until_waiting(lane).await;
     }
     /// What holds trailing uploads now (§12.3, §17.4, §17.9): the app's
     /// pause, a self-replacement's pause of this device's writes, or a

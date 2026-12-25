@@ -128,13 +128,7 @@ async fn an_upload_waiting_takes_a_freed_connection_before_another_part() {
     until_parts(&f, 3).await;
     let photo = f.attach("files", "photo", vec![4; 100]).await;
     let photo_path = f.location(&photo).await.path(f.directory.id());
-    tokio::time::timeout(HANG_GUARD, async {
-        while !f.files.inner.lane_waiting(super::file_upload_pool::Lane::Trailing) {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("the photo waits for a connection");
+    f.files.inner.until_lane_waits(super::file_upload_pool::Lane::Trailing).await;
     gate.add_permits(1);
     let mut requests = f.storage.subscribe_requests();
     let created = || f.storage.request_trace().contains(&MemoryRequest::Create(photo_path.clone()));

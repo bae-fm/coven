@@ -14,6 +14,9 @@ pub(crate) struct UploadConnections {
     /// A connection an attempt took beside its own ended: an upload waiting
     /// to start may take it.
     freed: Notify,
+    /// Each lane's `waiting`, as the worker last set it.
+    #[cfg(test)]
+    waits: tokio::sync::watch::Sender<[bool; 2]>,
 }
 
 #[derive(Clone, Copy)]
@@ -43,7 +46,12 @@ impl Drop for SpareConnection {
 impl UploadConnections {
     pub(super) fn new() -> Self {
         let unused = LaneUse { attempts: 0, beside: 0, waiting: false };
-        Self { lanes: Mutex::new([unused; 2]), freed: Notify::new() }
+        Self {
+            lanes: Mutex::new([unused; 2]),
+            freed: Notify::new(),
+            #[cfg(test)]
+            waits: tokio::sync::watch::Sender::new([false; 2]),
+        }
     }
     /// The connections `lane`'s attempts took beside their own.
     pub(super) fn beside(&self, lane: Lane) -> usize {
@@ -56,12 +64,18 @@ impl UploadConnections {
     /// Whether an upload of `lane` is ready and waits for a connection.
     pub(super) fn set_waiting(&self, lane: Lane, waiting: bool) {
         lock_unpoisoned(&self.lanes)[lane.index()].waiting = waiting;
+        #[cfg(test)]
+        self.waits.send_modify(|waits| waits[lane.index()] = waiting);
     }
-    /// Whether the worker last found an upload of `lane` waiting for a
-    /// connection, for a test.
+    /// Wait until the worker finds an upload of `lane` waiting for a
+    /// connection.
     #[cfg(test)]
-    pub(super) fn waiting(&self, lane: Lane) -> bool {
-        lock_unpoisoned(&self.lanes)[lane.index()].waiting
+    pub(super) async fn until_waiting(&self, lane: Lane) {
+        let mut waits = self.waits.subscribe();
+        coven_foundation::clock::within(waits.wait_for(|waits| waits[lane.index()]))
+            .await
+            .expect("an upload waits for a connection")
+            .expect("the waits are kept");
     }
     /// Another connection for an attempt in `lane`, if the lane uses fewer
     /// than `limit` and no upload of it waits to start: an upload waiting
