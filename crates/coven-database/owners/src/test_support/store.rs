@@ -3,11 +3,11 @@
 
 use crate::DatabaseBuilder;
 use coven_database_base::{DbError, OpenError, SyncedTable};
-use coven_database_transactions::Migration;
+use coven_database_transactions::{test_support::store_layout, Migration};
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::{StoreDirAccess, StoreLockProbe};
 use coven_foundation::{
-    files::{StoreDir, StoreDirectories, StoreFiles},
+    files::{StoreDir, StoreFiles},
     id_source::{IdSource, SequentialIds, StoreId},
 };
 
@@ -61,12 +61,6 @@ impl<const N: usize, T: Clone> MadeStores<N, T> {
     }
 }
 
-/// A temporary folder that takes one store.
-fn layout(bugs: coven_foundation::task::BugSinkRef) -> (StoreDirectories, tempfile::TempDir) {
-    let temporary = tempfile::tempdir().unwrap();
-    (StoreDirectories::new(temporary.path().to_owned(), bugs), temporary)
-}
-
 impl TestStore {
     /// A store whose database holds coven's tables and none of an app's, so
     /// its first open runs the app's migrations alone.
@@ -96,7 +90,7 @@ impl TestStore {
     }
 
     fn directory_alone(ids: &dyn IdSource, bugs: coven_foundation::task::BugSinkRef) -> Self {
-        let (layout, temporary) = layout(bugs);
+        let (layout, temporary) = store_layout(bugs);
         // Every test store is a device of the one fixture store that fixture
         // creation entries name. Drawing an id first keeps device ids unchanged.
         ids.new_id();
@@ -106,7 +100,7 @@ impl TestStore {
 
     /// A store holding `files`, a closed store's.
     fn holding(files: &StoreFiles) -> Self {
-        let (layout, temporary) = layout(coven_foundation::task::HeardBugs::shared());
+        let (layout, temporary) = store_layout(coven_foundation::task::HeardBugs::shared());
         let directory = layout.publish_store_files(store_id(), files).unwrap();
         Self { directory, _temporary: temporary }
     }

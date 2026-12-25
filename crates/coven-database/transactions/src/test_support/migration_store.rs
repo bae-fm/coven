@@ -19,6 +19,7 @@ use coven_foundation::clock::{ClockRef, SystemClock};
 use coven_foundation::files::{StoreDir, StoreDirAccess, StoreDirectories, StoreFiles};
 use coven_foundation::id_source::{DeviceId, IdSource, SequentialIds};
 use coven_foundation::progress::{ProgressChannel, ProgressReport};
+use coven_foundation::task::{BugSinkRef, HeardBugs};
 use sqlive::{Database, Options};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -46,23 +47,22 @@ impl MadeStore {
             make(&store).close();
             store.directory.read_files().unwrap()
         });
-        let (layout, temporary) = layout();
+        let (layout, temporary) = store_layout(HeardBugs::shared());
         let directory = layout.publish_store_files(store_id(), files).unwrap();
         MigrationStore { directory, _temporary: temporary }
     }
 }
 
-/// A temporary folder that takes one store.
-fn layout() -> (StoreDirectories, tempfile::TempDir) {
+/// A temporary folder that takes one store, whose bugs go to `bugs`.
+pub fn store_layout(bugs: BugSinkRef) -> (StoreDirectories, tempfile::TempDir) {
     let temporary = tempfile::tempdir().unwrap();
-    let bugs = coven_foundation::task::HeardBugs::shared();
     (StoreDirectories::new(temporary.path().to_owned(), bugs), temporary)
 }
 
 impl MigrationStore {
     /// A store whose database holds coven's tables and none of the app's.
     pub fn new() -> Self {
-        let (layout, temporary) = layout();
+        let (layout, temporary) = store_layout(HeardBugs::shared());
         let ids = SequentialIds::new();
         // The id the owners' test stores draw first, so a store's folder
         // names match theirs.
@@ -201,7 +201,7 @@ impl Migrate<'_> {
             host_tables: host_tables.clone(),
             settings: self.settings.clone(),
         };
-        let observer = StoreHandle::recording_all(coven_foundation::task::HeardBugs::shared());
+        let observer = StoreHandle::recording_all(HeardBugs::shared());
         let progress = ProgressChannel::<OpenStep>::new();
         let directory = &self.store.directory;
         let (store, outcomes) = AppStore::open_at(
@@ -249,7 +249,7 @@ impl Migrate<'_> {
     pub fn open_read_only(self) -> Result<ReadOnlyStore, OpenError> {
         let device = DeviceId(1);
         let host_tables = AppHostTables::check(&self.host_tables).map_err(DbError::from)?;
-        let observer = StoreHandle::recording_all(coven_foundation::task::HeardBugs::shared());
+        let observer = StoreHandle::recording_all(HeardBugs::shared());
         let facts = coven_database_domains::sql::memory_facts::ProcessFacts::new(
             observer.clone(),
             &host_tables,
