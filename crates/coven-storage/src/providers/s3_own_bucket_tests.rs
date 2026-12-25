@@ -276,8 +276,8 @@ fn credentials() -> S3Credentials {
     }
 }
 
-/// `service`'s keys could once be limited to a folder, and its buckets are a
-/// store's own like any other's.
+/// Setup on `service` leaves an empty bucket holding the store's location
+/// marker alone.
 async fn setup_claims_an_empty_bucket(service: (Service, S3ProfileName)) {
     let served = Served::new(service, &[]).await;
     served.check_new().await.unwrap();
