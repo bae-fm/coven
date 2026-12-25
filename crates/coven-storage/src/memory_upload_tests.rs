@@ -120,14 +120,27 @@ async fn pointer_case(ops: &[Value]) -> (Value, Value) {
                 let (owner, number) = named(op);
                 let at = op["observed"].as_u64().unwrap() as usize;
                 let exists = storage.status(&body(owner, number)).await.unwrap().is_some();
-                if journaled.contains(&(owner, number)) && exists && at == observed.len() - 1 {
+                if journaled.contains(&(owner, number)) && exists {
                     let bytes = [owner as u8, number as u8];
-                    match &observed[at] {
-                        Some(previous) => storage.replace(previous, &bytes).await.unwrap(),
-                        None => drop(storage.create(&floor, &bytes).await.unwrap()),
+                    let stored = match &observed[at] {
+                        Some(previous) => storage.replace(previous, &bytes).await,
+                        None => storage.create(&floor, &bytes).await.map(drop),
+                    };
+                    if at == observed.len() - 1 {
+                        stored.unwrap();
+                        pointer = Some((owner, number));
+                        observed.push(storage.status(&floor).await.unwrap());
+                    } else {
+                        // The floor changed since its writer observed it.
+                        let refused = stored.unwrap_err();
+                        assert!(
+                            matches!(
+                                refused.failure(),
+                                StorageFailure::AlreadyExists | StorageFailure::Conflict
+                            ),
+                            "{refused:?}"
+                        );
                     }
-                    pointer = Some((owner, number));
-                    observed.push(storage.status(&floor).await.unwrap());
                 }
             }
             "settle" => {
