@@ -191,12 +191,12 @@ impl Blocked {
     }
 }
 
-type Attempt<'a> = BoxFuture<'a, (i64, Result<super::file_upload::Attempted, SyncError>)>;
+type Attempt<'a> =
+    BoxFuture<'a, (i64, AttemptStart, Result<super::file_upload::Attempted, SyncError>)>;
 
-/// What had happened as an attempt started: what it is compared with when it
-/// fails or is held.
-#[derive(Clone, Copy)]
+/// What an attempt started with, which it yields as it ends.
 struct AttemptStart {
+    lane: Lane,
     /// The network reports made.
     network_reports: u64,
     /// The changes a failure a person clears waits for.
@@ -206,10 +206,8 @@ struct AttemptStart {
 /// One run's scheduling state.
 #[derive(Default)]
 struct Run<'a> {
-    /// Attempts in flight, each yielding its queue id and result.
+    /// Attempts in flight, each yielding its queue id, start and result.
     attempts: FuturesUnordered<Attempt<'a>>,
-    /// The start of each attempt in flight.
-    started: BTreeMap<i64, AttemptStart>,
     /// The lane of each attempt in flight.
     lanes: BTreeMap<i64, Lane>,
     /// The bound uploads of the last read of the queue, whose retries wake
@@ -548,8 +546,8 @@ impl FilesInner {
                 && run.room(self.transfers.limits().uploads.get(), self.trailing_held(), self);
             let retry = if open { self.next_upload_retry(&run.bound) } else { None };
             tokio::select! {
-                Some((id, result)) = run.attempts.next(), if !run.attempts.is_empty() => {
-                    self.finished(&mut run, id, result?);
+                Some((id, start, result)) = run.attempts.next(), if !run.attempts.is_empty() => {
+                    self.finished(&mut run, id, start, result?);
                 }
                 () = self.upload_wake.notified() => run.stale = true,
                 // A connection a part took beside its attempt's ended: an
@@ -642,7 +640,7 @@ impl FilesInner {
             }
             // An upload in flight, or one an app retry starts whatever its
             // wait, was evaluated: its ended wait wakes nothing.
-            if run.started.contains_key(&item.id) {
+            if run.lanes.contains_key(&item.id) {
                 self.waits.seen(subject);
             } else if forced.contains(&item.id) {
                 self.waits.seen(subject);
@@ -672,10 +670,10 @@ impl FilesInner {
             run.lanes.insert(id, lane);
             self.set_lane_attempts(lane, run.in_flight(lane));
             let start = AttemptStart {
+                lane,
                 network_reports: self.waits.network_reported(),
                 changes: self.changes_seen(),
             };
-            run.started.insert(id, start);
             // A resumed session starts where the provider confirmed it.
             let progress = coven_database::TransferProgress {
                 bytes_transferred: item.progress.map_or(0, |progress| progress.bytes_confirmed),
@@ -694,7 +692,7 @@ impl FilesInner {
                     // The attempt failed, and so did recording its failure.
                     Err(_) => coven_database::TransferEnd::Failed,
                 });
-                (id, attempted)
+                (id, start, attempted)
             }));
         }
         // An upload waiting for a connection takes the next one freed,
@@ -709,26 +707,28 @@ impl FilesInner {
     /// One attempt ended: its slot is free, and the app retries covering it
     /// count it. Only an upload that stored a file counts as uploaded; one
     /// that retired because no file waited for it any more stored none.
-    fn finished(&self, run: &mut Run<'_>, id: i64, attempted: super::file_upload::Attempted) {
+    fn finished(
+        &self,
+        run: &mut Run<'_>,
+        id: i64,
+        start: AttemptStart,
+        attempted: super::file_upload::Attempted,
+    ) {
         use super::file_upload::Attempted;
-        if let Some(lane) = run.lanes.remove(&id) {
-            self.set_lane_attempts(lane, run.in_flight(lane));
-        }
-        let started = run.started.remove(&id);
+        run.lanes.remove(&id);
+        self.set_lane_attempts(start.lane, run.in_flight(start.lane));
         let stored = attempted == Attempted::Stored;
         match attempted {
             Attempted::Stored => run.uploaded += 1,
             Attempted::Retired => {}
             Attempted::Failed | Attempted::Held => {
-                if let Some(start) = started {
-                    if let Some(ending) = self.waits.reports_since(start.network_reports) {
-                        run.crossed.insert(RetrySubject::Upload(id), ending);
-                    }
-                    // A change since the start may make the upload due, and any
-                    // read of the queue since then passed over it, in flight:
-                    // read the queue again.
-                    run.stale |= start.changes != self.changes_seen();
+                if let Some(ending) = self.waits.reports_since(start.network_reports) {
+                    run.crossed.insert(RetrySubject::Upload(id), ending);
                 }
+                // A change since the start may make the upload due, and any
+                // read of the queue since then passed over it, in flight:
+                // read the queue again.
+                run.stale |= start.changes != self.changes_seen();
             }
         }
         for retry in lock_unpoisoned(&self.app_retries).iter_mut() {
