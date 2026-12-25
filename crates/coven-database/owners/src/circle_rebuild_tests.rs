@@ -427,51 +427,57 @@ async fn a_migration_marker_is_consumed_without_waiting() {
     }
 }
 
-#[tokio::test]
-async fn a_write_ahead_of_its_audience_is_kept_as_a_lost_value_and_the_writes_after_it_still_apply()
-{
-    for audience in [Audience::Store, Audience::Circle(garden())] {
-        let ids = SequentialIds::new();
-        let store = TestStore::with_ids(&ids);
-        let app = open_app(&store).await;
-        let (_source_store, source, circle, store_frames) = version_one_beside_app(&ids).await;
-        let (_newest_store, newest, writes) = newest_writes(&ids, "ahead").await;
-        let ahead = writes
-            .into_iter()
-            .find(|w| {
-                w.header.disposition != coven_format::write::WriteDisposition::Migration
-                    && w.parts.iter().any(|part| part.audience == audience)
-            })
-            .unwrap();
-        let statement = pin(7, &audience);
-        source
-            .write(move |context| {
-                context.execute_batch(&statement)?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-        let after = crate::test_support::records(&source).pop().unwrap();
-        let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
-        let reload =
-            reload_into(&rebuild, &source, [&store_frames, &circle], &[ahead, after]).await;
-        let through = reload.target;
-        rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await.unwrap();
-        assert_eq!(
-            pin_ids(&rebuild),
-            ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000007"],
-            "{audience}: the ahead write's row is absent and the one after it applies"
-        );
-        let ahead_pin = match audience {
-            Audience::Store => "00000000-0000-4000-8000-000000000005",
-            Audience::Circle(_) => "00000000-0000-4000-8000-000000000006",
-        };
-        assert_kept_as_lost_values(&rebuild, &[ahead_pin], 2).await;
-        rebuild.discard().await.unwrap();
-        for db in [newest, source, app] {
-            db.close().await.unwrap();
-        }
+async fn a_write_ahead_of_its_audience_is_kept_as_a_lost_value(audience: Audience) {
+    let ids = SequentialIds::new();
+    let store = TestStore::with_ids(&ids);
+    let app = open_app(&store).await;
+    let (_source_store, source, circle, store_frames) = version_one_beside_app(&ids).await;
+    let (_newest_store, newest, writes) = newest_writes(&ids, "ahead").await;
+    let ahead = writes
+        .into_iter()
+        .find(|w| {
+            w.header.disposition != coven_format::write::WriteDisposition::Migration
+                && w.parts.iter().any(|part| part.audience == audience)
+        })
+        .unwrap();
+    let statement = pin(7, &audience);
+    source
+        .write(move |context| {
+            context.execute_batch(&statement)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let after = crate::test_support::records(&source).pop().unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &[ahead, after]).await;
+    let through = reload.target;
+    rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await.unwrap();
+    assert_eq!(
+        pin_ids(&rebuild),
+        ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000007"],
+        "{audience}: the ahead write's row is absent and the one after it applies"
+    );
+    let ahead_pin = match audience {
+        Audience::Store => "00000000-0000-4000-8000-000000000005",
+        Audience::Circle(_) => "00000000-0000-4000-8000-000000000006",
+    };
+    assert_kept_as_lost_values(&rebuild, &[ahead_pin], 2).await;
+    rebuild.discard().await.unwrap();
+    for db in [newest, source, app] {
+        db.close().await.unwrap();
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_write_ahead_of_its_audience_is_kept_as_a_lost_value;
+    a_store_write_ahead_of_its_audience_is_kept_as_a_lost_value_and_the_writes_after_it_still_apply(
+        Audience::Store
+    );
+    a_circle_write_ahead_of_its_audience_is_kept_as_a_lost_value_and_the_writes_after_it_still_apply(
+        Audience::Circle(garden())
+    );
 }
 
 const GIFTS: &str =

@@ -316,24 +316,44 @@ async fn internal_tables_transaction_control_and_pragmas_remain_protected() {
     database.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn trigger_targets_remain_protected_in_writes() {
-    for (trigger, shared) in [
-        ("CREATE TRIGGER effect AFTER INSERT ON notes BEGIN UPDATE notes SET title='bad'; END;", false),
-        ("CREATE TRIGGER effect AFTER INSERT ON notes WHEN NOT coven_applying() BEGIN INSERT INTO local_rows VALUES('bad'); END;", true),
-    ] {
-        let store = TestStore::new();
-        let declaration = SyncedTable::new("notes", RowIdentity::SharedKey);
-        let declaration = if shared { declaration.shared_trigger("effect") } else { declaration };
-        let database = store.builder(vec![declaration], vec![coven_database_transactions::Migration::addition_with(1, "trigger", move |context| {
-            context.execute_batch(NOTES)?;
-            context.execute_batch(trigger)?;
-            Ok(())
-        })]).open().await.unwrap();
-        assert!(matches!(sql(&database, "INSERT INTO notes VALUES('42','Groceries','')").await, Err(DbError::TriggerTarget { trigger, .. }) if trigger == "effect"));
-        assert_eq!(count(&database, "notes"), 0);
-        database.close().await.unwrap();
-    }
+async fn a_triggers_target_remains_protected_in_a_write(trigger: &'static str, shared: bool) {
+    let store = TestStore::new();
+    let declaration = SyncedTable::new("notes", RowIdentity::SharedKey);
+    let declaration = if shared { declaration.shared_trigger("effect") } else { declaration };
+    let database = store
+        .builder(
+            vec![declaration],
+            vec![coven_database_transactions::Migration::addition_with(
+                1,
+                "trigger",
+                move |context| {
+                    context.execute_batch(NOTES)?;
+                    context.execute_batch(trigger)?;
+                    Ok(())
+                },
+            )],
+        )
+        .open()
+        .await
+        .unwrap();
+    assert!(
+        matches!(sql(&database, "INSERT INTO notes VALUES('42','Groceries','')").await, Err(DbError::TriggerTarget { trigger, .. }) if trigger == "effect")
+    );
+    assert_eq!(count(&database, "notes"), 0);
+    database.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_triggers_target_remains_protected_in_a_write;
+    a_local_triggers_target_remains_protected_in_a_write(
+        "CREATE TRIGGER effect AFTER INSERT ON notes BEGIN UPDATE notes SET title='bad'; END;",
+        false
+    );
+    a_shared_triggers_target_remains_protected_in_a_write(
+        "CREATE TRIGGER effect AFTER INSERT ON notes WHEN NOT coven_applying() BEGIN INSERT INTO local_rows VALUES('bad'); END;",
+        true
+    );
 }
 
 #[tokio::test]

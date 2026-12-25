@@ -135,55 +135,60 @@ async fn owner_tables_refuse_set_default_on_open_and_after_migrating() {
     assert!(matches!(database_error(error), DbError::Schema(found) if found == expected));
 }
 
-#[tokio::test]
-async fn a_set_default_migration_preserves_the_previous_schema_and_rows() {
+async fn a_set_default_migration_preserves_the_previous_database(event: &str) {
     const INITIAL: &str = "CREATE TABLE parent(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE child(id TEXT NOT NULL PRIMARY KEY,p TEXT REFERENCES parent(id) ON DELETE CASCADE)";
-    for event in ["DELETE", "UPDATE"] {
-        let store = TestStore::new();
-        let tables = || vec![shared("parent"), shared("child")];
-        let db = store.schema(tables(), INITIAL).await.unwrap();
-        crate::write::tests::sql(
-            &db,
-            "INSERT INTO parent VALUES('p'); INSERT INTO child VALUES('c','p')",
+
+    let store = TestStore::new();
+    let tables = || vec![shared("parent"), shared("child")];
+    let db = store.schema(tables(), INITIAL).await.unwrap();
+    crate::write::tests::sql(
+        &db,
+        "INSERT INTO parent VALUES('p'); INSERT INTO child VALUES('c','p')",
+    )
+    .await
+    .unwrap();
+    db.close().await.unwrap();
+    let schema = format!("CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,p TEXT REFERENCES parent(id) ON {event} SET DEFAULT); INSERT INTO rebuilt SELECT * FROM child; DROP TABLE child; ALTER TABLE rebuilt RENAME TO child");
+    let error = store
+        .builder(
+            tables(),
+            vec![
+                Migration::addition(1, "schema", INITIAL),
+                Migration::breaking_with(
+                    2,
+                    "change reference",
+                    move |sql| {
+                        sql.execute_batch(&schema)?;
+                        Ok(())
+                    },
+                    coven_database_base::OldWrites::Drop,
+                    tables(),
+                ),
+            ],
         )
+        .open()
         .await
-        .unwrap();
-        db.close().await.unwrap();
-        let schema = format!("CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,p TEXT REFERENCES parent(id) ON {event} SET DEFAULT); INSERT INTO rebuilt SELECT * FROM child; DROP TABLE child; ALTER TABLE rebuilt RENAME TO child");
-        let error = store
-            .builder(
-                tables(),
-                vec![
-                    Migration::addition(1, "schema", INITIAL),
-                    Migration::breaking_with(
-                        2,
-                        "change reference",
-                        move |sql| {
-                            sql.execute_batch(&schema)?;
-                            Ok(())
-                        },
-                        coven_database_base::OldWrites::Drop,
-                        tables(),
-                    ),
-                ],
-            )
-            .open()
-            .await
-            .err()
-            .expect("SET DEFAULT must fail migration");
-        assert!(
-            matches!(database_error(error), DbError::Schema(SchemaError::SetDefault {table, key}) if table == "child" && key == "(\"p\") REFERENCES \"parent\" (\"id\")")
-        );
-        let db = store.schema(tables(), INITIAL).await.unwrap();
-        assert_eq!(db.schema_version().await.unwrap(), 1);
-        db.read(|sql| {
+        .err()
+        .expect("SET DEFAULT must fail migration");
+    assert!(
+        matches!(database_error(error), DbError::Schema(SchemaError::SetDefault {table, key}) if table == "child" && key == "(\"p\") REFERENCES \"parent\" (\"id\")")
+    );
+    let db = store.schema(tables(), INITIAL).await.unwrap();
+    assert_eq!(db.schema_version().await.unwrap(), 1);
+    db.read(|sql| {
             assert_eq!(sql.query_row("SELECT p FROM child WHERE id='c'", [], |r| r.get::<_, String>(0))?, "p");
             assert_eq!(sql.query_row("SELECT sql FROM sqlite_schema WHERE name='child'", [], |r| r.get::<_, String>(0))?, "CREATE TABLE child(id TEXT NOT NULL PRIMARY KEY,p TEXT REFERENCES parent(id) ON DELETE CASCADE)");
             assert_eq!(sql.query_row("SELECT count(*) FROM sqlite_schema WHERE name='rebuilt'", [], |r| r.get::<_, i64>(0))?, 0);
             Ok::<_, DbError>(())
         }).await.unwrap();
-        db.close().await.unwrap();
-    }
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_set_default_migration_preserves_the_previous_database;
+    a_migration_to_set_default_on_delete_preserves_the_previous_schema_and_rows("DELETE");
+    a_migration_to_set_default_on_update_preserves_the_previous_schema_and_rows("UPDATE");
 }
 
 #[tokio::test]
@@ -237,31 +242,36 @@ async fn opening_three_hundred_independent_rows_does_not_scan_app_tables() {
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn unguarded_shared_triggers_are_refused_on_open_and_after_migrating() {
-    for schema in [
-        "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT); CREATE TRIGGER edited AFTER UPDATE ON notes BEGIN SELECT 1; END",
-        "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT); CREATE TRIGGER edited AFTER UPDATE ON notes WHEN NOT coven_applying() OR 1 BEGIN SELECT 1; END",
-    ] {
-        let tables = || vec![independent("notes").shared_trigger("edited")];
-        let expected = SchemaError::SharedTriggerGuard {
-            table: "notes".into(), trigger: "edited".into()
-        };
-        rejects(schema, tables(), expected.clone()).await;
-        let store = TestStore::new();
-        let db = store.builder(vec![], vec![]).open().await.unwrap();
-        db.inspect_writer(|db, _| db.batch(schema).unwrap());
-        db.close().await.unwrap();
-        for read_only in [false, true] {
-            let builder = store.builder(tables(), vec![]);
-            let error = if read_only {
-                builder.open_read_only().await.map(|_| ())
-            } else {
-                builder.open().await.map(|_| ())
-            }.expect_err("unguarded shared trigger must fail open");
-            assert!(matches!(database_error(error), DbError::Schema(found) if found == expected));
+async fn a_shared_trigger_coven_could_fire_is_refused(schema: &'static str) {
+    let tables = || vec![independent("notes").shared_trigger("edited")];
+    let expected =
+        SchemaError::SharedTriggerGuard { table: "notes".into(), trigger: "edited".into() };
+    rejects(schema, tables(), expected.clone()).await;
+    let store = TestStore::new();
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    db.inspect_writer(|db, _| db.batch(schema).unwrap());
+    db.close().await.unwrap();
+    for read_only in [false, true] {
+        let builder = store.builder(tables(), vec![]);
+        let error = if read_only {
+            builder.open_read_only().await.map(|_| ())
+        } else {
+            builder.open().await.map(|_| ())
         }
+        .expect_err("unguarded shared trigger must fail open");
+        assert!(matches!(database_error(error), DbError::Schema(found) if found == expected));
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_shared_trigger_coven_could_fire_is_refused;
+    an_unguarded_shared_trigger_is_refused_on_open_and_after_migrating(
+        "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT); CREATE TRIGGER edited AFTER UPDATE ON notes BEGIN SELECT 1; END"
+    );
+    a_shared_trigger_with_a_weakened_guard_is_refused_on_open_and_after_migrating(
+        "CREATE TABLE notes (id TEXT NOT NULL PRIMARY KEY, title TEXT); CREATE TRIGGER edited AFTER UPDATE ON notes WHEN NOT coven_applying() OR 1 BEGIN SELECT 1; END"
+    );
 }
 
 #[tokio::test]
@@ -300,224 +310,280 @@ async fn opening_an_existing_schema_refuses_an_impossible_local_action() {
     }
 }
 
-#[tokio::test]
-async fn nullable_primary_keys_are_refused_on_open_and_after_migrating() {
-    for (schema, key, column) in [
-        ("CREATE TABLE notes(id TEXT PRIMARY KEY)", vec!["id"], "id"),
-        (
-            "CREATE TABLE notes(id TEXT NOT NULL,seq INT,PRIMARY KEY(id,seq))",
-            vec!["id", "seq"],
-            "seq",
-        ),
-    ] {
-        let store = TestStore::new();
-        let tables = || vec![shared("notes").key_columns(key.clone())];
-        let error =
-            store.schema(tables(), schema).await.err().expect("nullable key must fail migration");
-        assert!(
-            matches!(database_error(error), DbError::Schema(SchemaError::NullableKey { table, column: found }) if table == "notes" && found == column)
-        );
-        let db = store.builder(vec![], vec![]).open().await.unwrap();
-        db.inspect_writer(|db, _| db.batch(schema).unwrap());
-        db.close().await.unwrap();
-        let error = store
-            .builder(tables(), vec![])
-            .open()
-            .await
-            .err()
-            .expect("nullable key must fail open");
-        assert!(
-            matches!(database_error(error), DbError::Schema(SchemaError::NullableKey { table, column: found }) if table == "notes" && found == column)
-        );
-    }
+async fn a_nullable_primary_key_is_refused(
+    schema: &'static str,
+    key: Vec<&'static str>,
+    column: &str,
+) {
+    let store = TestStore::new();
+    let tables = || vec![shared("notes").key_columns(key.clone())];
+    let error =
+        store.schema(tables(), schema).await.err().expect("nullable key must fail migration");
+    assert!(
+        matches!(database_error(error), DbError::Schema(SchemaError::NullableKey { table, column: found }) if table == "notes" && found == column)
+    );
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    db.inspect_writer(|db, _| db.batch(schema).unwrap());
+    db.close().await.unwrap();
+    let error =
+        store.builder(tables(), vec![]).open().await.err().expect("nullable key must fail open");
+    assert!(
+        matches!(database_error(error), DbError::Schema(SchemaError::NullableKey { table, column: found }) if table == "notes" && found == column)
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_nullable_primary_key_is_refused;
+    a_nullable_single_primary_key_is_refused_on_open_and_after_migrating(
+        "CREATE TABLE notes(id TEXT PRIMARY KEY)",
+        vec!["id"],
+        "id"
+    );
+    a_nullable_part_of_a_primary_key_is_refused_on_open_and_after_migrating(
+        "CREATE TABLE notes(id TEXT NOT NULL,seq INT,PRIMARY KEY(id,seq))",
+        vec!["id", "seq"],
+        "seq"
+    );
 }
 
 /// Ben's music app keeps the paths he played recently in a device-local
 /// table. Keyed `path TEXT PRIMARY KEY`, it could hold a row keyed NULL,
 /// which no key names, so coven refuses it as it does a synced table's;
 /// keys that can't hold NULL open (§9.2).
-#[tokio::test]
-async fn device_local_nullable_primary_keys_are_refused_on_open_and_after_migrating() {
-    for (schema, column) in [
-        ("CREATE TABLE recent(path TEXT PRIMARY KEY, played TEXT)", "path"),
-        ("CREATE TABLE recent(path TEXT NOT NULL, seq INT, PRIMARY KEY(path,seq))", "seq"),
-        ("CREATE TABLE recent(id INTEGER PRIMARY KEY DESC, path TEXT)", "id"),
-    ] {
-        let store = TestStore::new();
-        let error = store.schema(vec![], schema).await.err().expect("nullable key must fail");
-        assert!(
-            matches!(database_error(error), DbError::Schema(SchemaError::NullableKey { table, column: found }) if table == "recent" && found == column),
-            "{schema}"
-        );
-        let db = store.builder(vec![], vec![]).open().await.unwrap();
-        db.inspect_writer(|db, _| db.batch(schema).unwrap());
-        db.close().await.unwrap();
-        let error = store.builder(vec![], vec![]).open().await.err().expect("must fail open");
-        assert!(
-            matches!(database_error(error), DbError::Schema(SchemaError::NullableKey { table, column: found }) if table == "recent" && found == column),
-            "{schema}"
-        );
-    }
-    for schema in [
-        "CREATE TABLE recent(path TEXT NOT NULL PRIMARY KEY, played TEXT)",
-        "CREATE TABLE recent(path TEXT PRIMARY KEY, played TEXT) STRICT",
-        "CREATE TABLE recent(path TEXT PRIMARY KEY, played TEXT) WITHOUT ROWID",
-        "CREATE TABLE recent(id INTEGER PRIMARY KEY, path TEXT)",
-        "CREATE TABLE recent(path TEXT NOT NULL PRIMARY KEY, played TEXT)",
-        // A virtual table and its shadow tables are SQLite's own.
-        "CREATE VIRTUAL TABLE recent USING fts5(path)",
-    ] {
-        let store = TestStore::new();
-        let db = store.schema(vec![], schema).await.unwrap_or_else(|e| panic!("{schema}: {e}"));
-        db.close().await.unwrap();
-    }
+async fn a_nullable_local_key_is_refused_on_open_and_after_migrating(
+    schema: &'static str,
+    column: &str,
+) {
+    let store = TestStore::new();
+    let error = store.schema(vec![], schema).await.err().expect("nullable key must fail");
+    assert!(
+        matches!(database_error(error), DbError::Schema(SchemaError::NullableKey { table, column: found }) if table == "recent" && found == column),
+        "{schema}"
+    );
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    db.inspect_writer(|db, _| db.batch(schema).unwrap());
+    db.close().await.unwrap();
+    let error = store.builder(vec![], vec![]).open().await.err().expect("must fail open");
+    assert!(
+        matches!(database_error(error), DbError::Schema(SchemaError::NullableKey { table, column: found }) if table == "recent" && found == column),
+        "{schema}"
+    );
 }
 
-#[tokio::test]
-async fn independent_keys_require_text_affinity_on_open_and_after_migrating() {
-    for kind in ["BLOB", "UUID", "INT", "CHARINT", "REAL", "NUMERIC", ""] {
-        let store = TestStore::new();
-        let schema = format!("CREATE TABLE notes(id {kind} NOT NULL PRIMARY KEY,title TEXT)");
-        let migration_schema = schema.clone();
-        let error = store
-            .builder(
-                notes_tables(),
-                vec![Migration::addition_with(1, "key type", move |sql| {
-                    sql.execute_batch(&migration_schema)?;
-                    Ok(())
-                })],
-            )
-            .open()
-            .await
-            .err()
-            .expect("non-text key must fail migration");
+coven_foundation::test_cases! {
+    tokio::test;
+    a_nullable_local_key_is_refused_on_open_and_after_migrating;
+    a_nullable_local_text_key_is_refused(
+        "CREATE TABLE recent(path TEXT PRIMARY KEY, played TEXT)",
+        "path"
+    );
+    a_nullable_part_of_a_local_key_is_refused(
+        "CREATE TABLE recent(path TEXT NOT NULL, seq INT, PRIMARY KEY(path,seq))",
+        "seq"
+    );
+    a_descending_local_integer_key_is_refused(
+        "CREATE TABLE recent(id INTEGER PRIMARY KEY DESC, path TEXT)",
+        "id"
+    );
+}
+
+async fn a_local_key_that_holds_no_null_opens(schema: &'static str) {
+    let store = TestStore::new();
+    let db = store.schema(vec![], schema).await.unwrap_or_else(|e| panic!("{schema}: {e}"));
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_local_key_that_holds_no_null_opens;
+    a_required_local_key_opens("CREATE TABLE recent(path TEXT NOT NULL PRIMARY KEY, played TEXT)");
+    a_strict_tables_local_key_opens(
+        "CREATE TABLE recent(path TEXT PRIMARY KEY, played TEXT) STRICT"
+    );
+    a_local_key_without_rowids_opens(
+        "CREATE TABLE recent(path TEXT PRIMARY KEY, played TEXT) WITHOUT ROWID"
+    );
+    a_local_integer_key_opens("CREATE TABLE recent(id INTEGER PRIMARY KEY, path TEXT)");
+    a_virtual_table_opens_though_its_shadow_tables_have_nullable_keys(
+        "CREATE VIRTUAL TABLE recent USING fts5(path)"
+    );
+}
+
+async fn an_independent_key_without_text_affinity_is_refused(kind: &str) {
+    let store = TestStore::new();
+    let schema = format!("CREATE TABLE notes(id {kind} NOT NULL PRIMARY KEY,title TEXT)");
+    let migration_schema = schema.clone();
+    let error = store
+        .builder(
+            notes_tables(),
+            vec![Migration::addition_with(1, "key type", move |sql| {
+                sql.execute_batch(&migration_schema)?;
+                Ok(())
+            })],
+        )
+        .open()
+        .await
+        .err()
+        .expect("non-text key must fail migration");
+    assert!(
+        matches!(database_error(error), DbError::Schema(SchemaError::IndependentKeyNotUuid { table }) if table == "notes"),
+        "{kind}"
+    );
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    db.inspect_writer(|writer, call| {
+        assert_eq!(
+            coven_database_base::transaction_constants::schema_version(writer, call).unwrap(),
+            0
+        );
+        assert_eq!(
+            writer
+                .query_row("SELECT count(*) FROM sqlite_schema WHERE name='notes'", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        writer.batch(&schema).unwrap();
+    });
+    db.close().await.unwrap();
+    for read_only in [false, true] {
+        let builder = store.builder(notes_tables(), vec![]);
+        let error = if read_only {
+            builder.open_read_only().await.map(|_| ())
+        } else {
+            builder.open().await.map(|_| ())
+        }
+        .expect_err("non-text key must fail open");
         assert!(
             matches!(database_error(error), DbError::Schema(SchemaError::IndependentKeyNotUuid { table }) if table == "notes"),
             "{kind}"
         );
-        let db = store.builder(vec![], vec![]).open().await.unwrap();
-        db.inspect_writer(|writer, call| {
-            assert_eq!(
-                coven_database_base::transaction_constants::schema_version(writer, call).unwrap(),
-                0
-            );
-            assert_eq!(
-                writer
-                    .query_row("SELECT count(*) FROM sqlite_schema WHERE name='notes'", [], |r| r
-                        .get::<_, i64>(
-                        0
-                    ))
-                    .unwrap(),
-                0
-            );
-            writer.batch(&schema).unwrap();
-        });
-        db.close().await.unwrap();
-        for read_only in [false, true] {
-            let builder = store.builder(notes_tables(), vec![]);
-            let error = if read_only {
-                builder.open_read_only().await.map(|_| ())
-            } else {
-                builder.open().await.map(|_| ())
-            }
-            .expect_err("non-text key must fail open");
-            assert!(
-                matches!(database_error(error), DbError::Schema(SchemaError::IndependentKeyNotUuid { table }) if table == "notes"),
-                "{kind}"
-            );
-        }
-    }
-    for kind in ["TEXT", "VARCHAR(36)", "CLOB", "UUID TEXT"] {
-        let store = TestStore::new();
-        let schema =
-            format!("CREATE TABLE notes(n INT NOT NULL,id {kind} NOT NULL,PRIMARY KEY(n,id))");
-        let db = store
-            .builder(
-                vec![independent("notes").key_columns(["n", "id"])],
-                vec![Migration::addition_with(1, "key type", move |sql| {
-                    sql.execute_batch(&schema)?;
-                    Ok(())
-                })],
-            )
-            .open()
-            .await
-            .unwrap();
-        db.close().await.unwrap();
     }
 }
 
-#[tokio::test]
-async fn nonprimary_references_fail_migration_and_both_open_modes() {
-    for (parent, reference) in [
-        ("id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE", "FOREIGN KEY(x) REFERENCES PaReNt(CoDe)"),
-        (
-            "a TEXT NOT NULL,b TEXT NOT NULL,c TEXT,PRIMARY KEY(a,b),UNIQUE(a,c)",
-            "FOREIGN KEY(x,y) REFERENCES Parent(a,c)",
-        ),
-        (
-            "a TEXT NOT NULL,b TEXT NOT NULL,PRIMARY KEY(a,b),UNIQUE(a)",
-            "FOREIGN KEY(x) REFERENCES Parent(a)",
-        ),
-        (
-            "a TEXT NOT NULL,b TEXT NOT NULL,PRIMARY KEY(a,b),UNIQUE(a,a)",
-            "FOREIGN KEY(x,y) REFERENCES Parent(a,a)",
-        ),
-        ("a TEXT NOT NULL,b TEXT NOT NULL,PRIMARY KEY(a,b)", "FOREIGN KEY(x) REFERENCES Parent"),
-        ("id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE", "FOREIGN KEY(x) REFERENCES Parent(code)"),
-        ("id TEXT NOT NULL PRIMARY KEY", "FOREIGN KEY(x) REFERENCES absent(id)"),
-    ] {
-        let store = TestStore::new();
-        let schema = format!("CREATE TABLE Parent({parent}); CREATE TABLE Child(id TEXT NOT NULL PRIMARY KEY,x TEXT,y TEXT,{reference})");
-        let migration_schema = schema.clone();
-        let error = store
-            .builder(
-                vec![shared("CHILD")],
-                vec![Migration::addition_with(1, "reference", move |sql| {
-                    sql.execute_batch(&migration_schema)?;
-                    Ok(())
-                })],
-            )
-            .open()
-            .await
-            .err()
-            .expect("invalid reference refused");
-        let DbError::Schema(expected @ SchemaError::ForeignKeyNotPrimaryKey { .. }) =
-            database_error(error)
-        else {
-            panic!("expected primary-key reference error for {reference}");
+coven_foundation::test_cases! {
+    tokio::test;
+    an_independent_key_without_text_affinity_is_refused;
+    an_independent_blob_key_is_refused_on_open_and_after_migrating("BLOB");
+    an_independent_uuid_key_is_refused_on_open_and_after_migrating("UUID");
+    an_independent_int_key_is_refused_on_open_and_after_migrating("INT");
+    an_independent_charint_key_is_refused_on_open_and_after_migrating("CHARINT");
+    an_independent_real_key_is_refused_on_open_and_after_migrating("REAL");
+    an_independent_numeric_key_is_refused_on_open_and_after_migrating("NUMERIC");
+    an_independent_untyped_key_is_refused_on_open_and_after_migrating("");
+}
+
+async fn an_independent_key_with_text_affinity_opens(kind: &str) {
+    let store = TestStore::new();
+    let schema = format!("CREATE TABLE notes(n INT NOT NULL,id {kind} NOT NULL,PRIMARY KEY(n,id))");
+    let db = store
+        .builder(
+            vec![independent("notes").key_columns(["n", "id"])],
+            vec![Migration::addition_with(1, "key type", move |sql| {
+                sql.execute_batch(&schema)?;
+                Ok(())
+            })],
+        )
+        .open()
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_independent_key_with_text_affinity_opens;
+    an_independent_text_key_opens("TEXT");
+    an_independent_varchar_key_opens("VARCHAR(36)");
+    an_independent_clob_key_opens("CLOB");
+    an_independent_uuid_text_key_opens("UUID TEXT");
+}
+
+async fn a_reference_not_to_a_primary_key_is_refused(parent: &str, reference: &str) {
+    let store = TestStore::new();
+    let schema = format!("CREATE TABLE Parent({parent}); CREATE TABLE Child(id TEXT NOT NULL PRIMARY KEY,x TEXT,y TEXT,{reference})");
+    let migration_schema = schema.clone();
+    let error = store
+        .builder(
+            vec![shared("CHILD")],
+            vec![Migration::addition_with(1, "reference", move |sql| {
+                sql.execute_batch(&migration_schema)?;
+                Ok(())
+            })],
+        )
+        .open()
+        .await
+        .err()
+        .expect("invalid reference refused");
+    let DbError::Schema(expected @ SchemaError::ForeignKeyNotPrimaryKey { .. }) =
+        database_error(error)
+    else {
+        panic!("expected primary-key reference error for {reference}");
+    };
+    assert!(expected.to_string().contains("Child"));
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    db.inspect_writer(|writer, call| {
+        assert_eq!(
+            coven_database_base::transaction_constants::schema_version(writer, call).unwrap(),
+            0
+        );
+        assert_eq!(
+            writer
+                .query_row(
+                    "SELECT count(*) FROM sqlite_schema WHERE name IN ('Parent','Child')",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
+        );
+        writer.batch(&schema).unwrap();
+    });
+    db.close().await.unwrap();
+    for read_only in [false, true] {
+        let builder = store.builder(vec![shared("CHILD")], vec![]);
+        let result = if read_only {
+            builder.open_read_only().await.map(|_| ())
+        } else {
+            builder.open().await.map(|_| ())
         };
-        assert!(expected.to_string().contains("Child"));
-        let db = store.builder(vec![], vec![]).open().await.unwrap();
-        db.inspect_writer(|writer, call| {
-            assert_eq!(
-                coven_database_base::transaction_constants::schema_version(writer, call).unwrap(),
-                0
-            );
-            assert_eq!(
-                writer
-                    .query_row(
-                        "SELECT count(*) FROM sqlite_schema WHERE name IN ('Parent','Child')",
-                        [],
-                        |r| r.get::<_, i64>(0)
-                    )
-                    .unwrap(),
-                0
-            );
-            writer.batch(&schema).unwrap();
-        });
-        db.close().await.unwrap();
-        for read_only in [false, true] {
-            let builder = store.builder(vec![shared("CHILD")], vec![]);
-            let result = if read_only {
-                builder.open_read_only().await.map(|_| ())
-            } else {
-                builder.open().await.map(|_| ())
-            };
-            assert!(
-                matches!(database_error(result.expect_err("invalid reference refused")), DbError::Schema(error) if error == expected)
-            );
-        }
+        assert!(
+            matches!(database_error(result.expect_err("invalid reference refused")), DbError::Schema(error) if error == expected)
+        );
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_reference_not_to_a_primary_key_is_refused;
+    a_reference_to_a_unique_value_in_another_case_fails_migration_and_both_open_modes(
+        "id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE",
+        "FOREIGN KEY(x) REFERENCES PaReNt(CoDe)"
+    );
+    a_reference_to_a_unique_pair_fails_migration_and_both_open_modes(
+        "a TEXT NOT NULL,b TEXT NOT NULL,c TEXT,PRIMARY KEY(a,b),UNIQUE(a,c)",
+        "FOREIGN KEY(x,y) REFERENCES Parent(a,c)"
+    );
+    a_reference_to_part_of_a_key_fails_migration_and_both_open_modes(
+        "a TEXT NOT NULL,b TEXT NOT NULL,PRIMARY KEY(a,b),UNIQUE(a)",
+        "FOREIGN KEY(x) REFERENCES Parent(a)"
+    );
+    a_reference_repeating_part_of_a_key_fails_migration_and_both_open_modes(
+        "a TEXT NOT NULL,b TEXT NOT NULL,PRIMARY KEY(a,b),UNIQUE(a,a)",
+        "FOREIGN KEY(x,y) REFERENCES Parent(a,a)"
+    );
+    a_reference_with_too_few_columns_fails_migration_and_both_open_modes(
+        "a TEXT NOT NULL,b TEXT NOT NULL,PRIMARY KEY(a,b)",
+        "FOREIGN KEY(x) REFERENCES Parent"
+    );
+    a_reference_to_a_unique_value_fails_migration_and_both_open_modes(
+        "id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE",
+        "FOREIGN KEY(x) REFERENCES Parent(code)"
+    );
+    a_reference_to_an_absent_table_fails_migration_and_both_open_modes(
+        "id TEXT NOT NULL PRIMARY KEY",
+        "FOREIGN KEY(x) REFERENCES absent(id)"
+    );
 }
 
 #[tokio::test]

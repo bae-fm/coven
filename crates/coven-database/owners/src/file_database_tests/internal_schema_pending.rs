@@ -1,4 +1,6 @@
-use crate::test_support::files::{namespaces, tables, SCHEMA};
+use crate::test_support::files::{
+    namespaces, runs_too_early, tables, trigger_is_refused, writes_a_synced_table, SCHEMA,
+};
 use crate::test_support::TestStore;
 use crate::{FileDatabase, StoreDatabase};
 use coven_database_base::{BuildId, DbError, FileWork, MoveId, PendingValue, Provenance};
@@ -209,38 +211,28 @@ async fn a_local_trigger_follows_each_record_coven_writes_changes_and_ends() {
     db.close().await.unwrap();
 }
 
-/// A trigger on `coven_pending` is the app's local trigger, as one on
-/// `coven_moves` is: it runs after the change and writes only local tables.
-/// Coven refuses any other as the migration declaring it ends, and the app
-/// still can't write the table (§9.4).
+// A trigger on `coven_pending` is the app's local trigger, as one on
+// `coven_moves` is: it runs after the change and writes only local tables.
+// Coven refuses any other as the migration declaring it ends, and the app
+// still can't write the table (§9.4).
+coven_foundation::test_cases! {
+    tokio::test;
+    trigger_is_refused;
+    a_pending_trigger_before_the_change_is_refused(
+        SCHEMA,
+        "CREATE TRIGGER skip BEFORE INSERT ON coven_pending BEGIN SELECT RAISE(IGNORE); END",
+        runs_too_early("coven_pending")
+    );
+    a_pending_trigger_writing_a_synced_table_is_refused(
+        SCHEMA,
+        "CREATE TRIGGER title AFTER INSERT ON coven_pending BEGIN UPDATE files SET title='stuck'; END",
+        writes_a_synced_table("title")
+    );
+}
+
+/// The app follows `coven_pending` and writes none of its rows (§9.4).
 #[tokio::test]
-async fn coven_refuses_a_pending_trigger_that_could_break_its_rules() {
-    for (trigger, expected) in [
-        (
-            "CREATE TRIGGER skip BEFORE INSERT ON coven_pending BEGIN SELECT RAISE(IGNORE); END",
-            DbError::Schema(coven_database_base::SchemaError::TriggerTiming {
-                trigger: "skip".into(),
-                table: "coven_pending".into(),
-            }),
-        ),
-        (
-            "CREATE TRIGGER title AFTER INSERT ON coven_pending BEGIN UPDATE files SET title='stuck'; END",
-            DbError::TriggerTarget { trigger: "title".into(), table: "files".into() },
-        ),
-    ] {
-        let store = TestStore::new();
-        let error = store
-            .builder(
-                tables(),
-                vec![Migration::addition(1, "files", SCHEMA), Migration::addition(2, "follow", trigger)],
-            )
-            .open()
-            .await
-            .err()
-            .expect("coven refuses the trigger");
-        let error = crate::test_support::database_error(error);
-        assert_eq!(error.to_string(), expected.to_string(), "{trigger}");
-    }
+async fn the_app_writes_no_pending_record() {
     let store = TestStore::new();
     let db = crate::test_support::files::open(&store, Provenance::AppProvided).await;
     for statement in

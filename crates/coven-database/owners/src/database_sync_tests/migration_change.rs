@@ -141,54 +141,59 @@ async fn reference_renames_and_column_reordering_keep_original_parent_generation
     case.close().await;
 }
 
-#[tokio::test]
-async fn changing_or_adding_a_reference_fails_the_receipt() {
-    for variant in 0..5 {
-        let migration = Migration::breaking(
-            2,
-            "bad reference",
-            "ALTER TABLE children ADD COLUMN added TEXT REFERENCES parents(id) ON DELETE SET NULL",
-            coven_database_base::OldWrites::Convert(std::sync::Arc::new(move |row| {
-                if row.table == "children" {
-                    if variant == 4 {
-                        let mut added =
-                            row.columns.iter().find(|c| c.name == "parent").unwrap().clone();
-                        added.name = "added".into();
-                        row.columns.push(added);
-                    } else if variant == 2 {
-                        row.columns.push(ColumnChange::new("added", types::Value::Null));
-                    } else if variant == 3 {
-                        row.columns.retain(|c| c.name != "parent");
-                        row.columns
-                            .push(ColumnChange::new("parent", types::Value::Text("p".into())));
-                    } else {
-                        let parent = row.columns.iter_mut().find(|c| c.name == "parent").unwrap();
-                        parent.value = if variant == 0 {
-                            types::Value::Text("q".into())
-                        } else {
-                            types::Value::Null
-                        };
-                    }
-                }
-                Ok(())
-            })),
-            reference_tables(),
-        );
-        let case = Case::new(
-            reference_tables,
-            REFERENCES,
-            &["INSERT INTO parents VALUES('p'),('q'); INSERT INTO children VALUES('c','p','value')"],
-            migration,
-        )
-        .await;
-        let original = records(&case.source);
-        assert!(
-            matches!(case.receive().await, Err(DbError::MigrationReference { .. })),
-            "variant {variant}"
-        );
-        case.assert_unchanged(&original).await;
-        case.close().await;
-    }
+/// A conversion whose `convert` changes a reference of a child row fails the
+/// receipt.
+async fn a_converted_reference_fails_the_receipt(convert: fn(&mut RowChange)) {
+    let migration = Migration::breaking(
+        2,
+        "bad reference",
+        "ALTER TABLE children ADD COLUMN added TEXT REFERENCES parents(id) ON DELETE SET NULL",
+        coven_database_base::OldWrites::Convert(std::sync::Arc::new(move |row| {
+            if row.table == "children" {
+                convert(row);
+            }
+            Ok(())
+        })),
+        reference_tables(),
+    );
+    let case = Case::new(
+        reference_tables,
+        REFERENCES,
+        &["INSERT INTO parents VALUES('p'),('q'); INSERT INTO children VALUES('c','p','value')"],
+        migration,
+    )
+    .await;
+    let original = records(&case.source);
+    assert!(matches!(case.receive().await, Err(DbError::MigrationReference { .. })));
+    case.assert_unchanged(&original).await;
+    case.close().await;
+}
+
+fn parent(row: &mut RowChange) -> &mut ColumnChange {
+    row.columns.iter_mut().find(|c| c.name == "parent").unwrap()
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_converted_reference_fails_the_receipt;
+    a_reference_converted_to_another_parent_fails_the_receipt(|row| {
+        parent(row).value = types::Value::Text("q".into());
+    });
+    a_reference_converted_to_null_fails_the_receipt(|row| {
+        parent(row).value = types::Value::Null;
+    });
+    an_added_null_reference_fails_the_receipt(|row| {
+        row.columns.push(ColumnChange::new("added", types::Value::Null));
+    });
+    a_reference_written_again_fails_the_receipt(|row| {
+        row.columns.retain(|c| c.name != "parent");
+        row.columns.push(ColumnChange::new("parent", types::Value::Text("p".into())));
+    });
+    a_copied_reference_fails_the_receipt(|row| {
+        let mut added = parent(row).clone();
+        added.name = "added".into();
+        row.columns.push(added);
+    });
 }
 
 #[tokio::test]
@@ -339,65 +344,80 @@ async fn replacing_a_reference_target_cannot_reuse_the_old_parents_generation() 
     case.close().await;
 }
 
-#[tokio::test]
-async fn invalid_conversions_report_typed_causes_and_commit_nothing() {
+/// A conversion of a note's insert with `convert` fails the receipt for the
+/// cause `expected` accepts, and commits nothing.
+async fn an_invalid_conversion_commits_nothing(
+    convert: fn(&mut RowChange),
+    expected: fn(&DbError) -> bool,
+) {
     const SCHEMA: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT)";
-    for variant in 0..9 {
-        let declarations = || vec![SyncedTable::new("notes", RowIdentity::SharedKey)];
-        let migration = Migration::breaking(2, "conversion", "CREATE TABLE no_key(id INTEGER PRIMARY KEY,title TEXT); CREATE TABLE other(id TEXT NOT NULL PRIMARY KEY,title TEXT); CREATE INDEX titles ON notes(title)", coven_database_base::OldWrites::Convert(std::sync::Arc::new(move |row| {
-            let column = row
-                .columns
-                .iter()
-                .find(|c| c.name == "title")
-                .unwrap()
-                .clone();
-            match variant {
-                0 => row.columns.push(column),
-                1 => row.op = ChangeOp::Update,
-                2 => row.rename_column("title", "absent"),
-                3 => row.key = RowKey(vec!["7".to_owned().into(), "extra".to_owned().into()]),
-                4 => row.table = "missing".into(),
-                5 => row.table = "no_key".into(),
-                6 => row.key = RowKey(vec!["different".to_owned().into()]),
-                7 => row.op = ChangeOp::Delete,
-                8 => row.table = "other".into(),
-                _ => unreachable!(),
-            }
+    let declarations = || vec![SyncedTable::new("notes", RowIdentity::SharedKey)];
+    let migration = Migration::breaking(2, "conversion", "CREATE TABLE no_key(id INTEGER PRIMARY KEY,title TEXT); CREATE TABLE other(id TEXT NOT NULL PRIMARY KEY,title TEXT); CREATE INDEX titles ON notes(title)", coven_database_base::OldWrites::Convert(std::sync::Arc::new(move |row| {
+            convert(row);
             Ok(())
         })), declarations());
-        let case =
-            Case::new(declarations, SCHEMA, &["INSERT INTO notes VALUES('7','before')"], migration)
-                .await;
-        let original = records(&case.source);
-        let error = case.receive().await.unwrap_err();
-        match variant {
-            0 => assert!(
-                matches!(error, DbError::MigrationDuplicateColumn { ref table, ref column } if table == "notes" && column == "title")
-            ),
-            2 => assert!(
-                matches!(error, DbError::MigrationColumnMissing { ref table, ref column } if table == "notes" && column == "absent")
-            ),
-            3 => assert!(
-                matches!(error, DbError::MigrationKeyArity { ref table, expected: 1, actual: 2 } if table == "notes")
-            ),
-            4 => assert!(
-                matches!(error, DbError::MigrationTableMissing { ref table } if table == "missing")
-            ),
-            5 => assert!(
-                matches!(error, DbError::MigrationPrimaryKeyMissing { ref table } if table == "no_key")
-            ),
-            1 | 6..=8 => assert!(matches!(
-                error,
-                DbError::WriteFormat(coven_format::Error::Invalid {
-                    field: "converted row identity or operation",
-                    ..
-                })
-            )),
-            _ => unreachable!(),
-        }
-        case.assert_unchanged(&original).await;
-        case.close().await;
-    }
+    let case =
+        Case::new(declarations, SCHEMA, &["INSERT INTO notes VALUES('7','before')"], migration)
+            .await;
+    let original = records(&case.source);
+    let error = case.receive().await.unwrap_err();
+    assert!(expected(&error), "{error:?}");
+    case.assert_unchanged(&original).await;
+    case.close().await;
+}
+
+fn is_another_change(error: &DbError) -> bool {
+    matches!(
+        error,
+        DbError::WriteFormat(coven_format::Error::Invalid {
+            field: "converted row identity or operation",
+            ..
+        })
+    )
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_invalid_conversion_commits_nothing;
+    a_conversion_that_repeats_a_column_commits_nothing(
+        |row| {
+            let title = row.columns.iter().find(|c| c.name == "title").unwrap().clone();
+            row.columns.push(title);
+        },
+        |error| matches!(error, DbError::MigrationDuplicateColumn { table, column } if table == "notes" && column == "title")
+    );
+    a_conversion_of_an_insert_to_an_update_commits_nothing(
+        |row| row.op = ChangeOp::Update,
+        is_another_change
+    );
+    a_conversion_to_an_absent_column_commits_nothing(
+        |row| row.rename_column("title", "absent"),
+        |error| matches!(error, DbError::MigrationColumnMissing { table, column } if table == "notes" && column == "absent")
+    );
+    a_conversion_to_a_longer_key_commits_nothing(
+        |row| row.key = RowKey(vec!["7".to_owned().into(), "extra".to_owned().into()]),
+        |error| matches!(error, DbError::MigrationKeyArity { table, expected: 1, actual: 2 } if table == "notes")
+    );
+    a_conversion_to_a_missing_table_commits_nothing(
+        |row| row.table = "missing".into(),
+        |error| matches!(error, DbError::MigrationTableMissing { table } if table == "missing")
+    );
+    a_conversion_to_a_table_with_a_generated_key_commits_nothing(
+        |row| row.table = "no_key".into(),
+        |error| matches!(error, DbError::MigrationPrimaryKeyMissing { table } if table == "no_key")
+    );
+    a_conversion_to_another_key_commits_nothing(
+        |row| row.key = RowKey(vec!["different".to_owned().into()]),
+        is_another_change
+    );
+    a_conversion_of_an_insert_to_a_deletion_commits_nothing(
+        |row| row.op = ChangeOp::Delete,
+        is_another_change
+    );
+    a_conversion_to_another_table_commits_nothing(
+        |row| row.table = "other".into(),
+        is_another_change
+    );
 }
 
 /// Two of a converted change's original references that the conversion's

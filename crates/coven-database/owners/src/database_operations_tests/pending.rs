@@ -101,22 +101,20 @@ fn cause(error: DbError) -> std::sync::Arc<DbError> {
     cause
 }
 
-#[tokio::test]
-async fn losing_a_pending_update_fails_all_calls_and_subscriptions_until_reopen() {
-    for statement in ["INSERT", "DELETE", "COMMIT"] {
-        let store = TestStore::new();
-        let db = store.builder(vec![], vec![]).open().await.unwrap();
-        let pending = record(1);
-        db.record_pending(pending.clone()).await.unwrap();
-        let mut live = records(&db);
-        assert_eq!(
-            live.next_inline().await.expect("the live query answers").unwrap(),
-            std::slice::from_ref(&pending)
-        );
-        let mut ordinary =
-            db.subscribe(crate::test_utils::LiveSql::of("SELECT 1", |r| r.get::<_, i64>(0)).one());
-        assert_eq!(ordinary.next_inline().await.expect("the live query answers").unwrap(), 1);
-        db.inspect_writer(|sql, _| {
+async fn losing_a_pending_update_fails_the_handle_until_reopen(statement: &str) {
+    let store = TestStore::new();
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    let pending = record(1);
+    db.record_pending(pending.clone()).await.unwrap();
+    let mut live = records(&db);
+    assert_eq!(
+        live.next_inline().await.expect("the live query answers").unwrap(),
+        std::slice::from_ref(&pending)
+    );
+    let mut ordinary =
+        db.subscribe(crate::test_utils::LiveSql::of("SELECT 1", |r| r.get::<_, i64>(0)).one());
+    assert_eq!(ordinary.next_inline().await.expect("the live query answers").unwrap(), 1);
+    db.inspect_writer(|sql, _| {
             if statement == "COMMIT" {
                 sql.batch("CREATE TEMP TABLE parent(id INTEGER PRIMARY KEY);
                     CREATE TEMP TABLE child(id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);
@@ -125,29 +123,36 @@ async fn losing_a_pending_update_fails_all_calls_and_subscriptions_until_reopen(
                 sql.batch(&format!("CREATE TEMP TRIGGER fail_pending BEFORE {statement} ON _coven_pending BEGIN SELECT RAISE(ABORT,'injected pending failure'); END;")).unwrap();
             }
         });
-        let failed = if statement != "DELETE" {
-            db.record_pending(Record { reason: Reason::Missing, ..pending.clone() }).await
-        } else {
-            db.clear_pending(pending.subject.clone()).await
-        };
-        let original = cause(failed.unwrap_err());
-        let failures = [
-            cause(live.next_inline().await.expect("the live query answers").unwrap_err()),
-            cause(ordinary.next_inline().await.expect("the live query answers").unwrap_err()),
-            cause(db.pending::<Record>().await.unwrap_err()),
-            cause(db.read(|_| Ok(())).await.unwrap_err()),
-            cause(db.write(|_| Ok(())).await.unwrap_err()),
-            cause(db.applied_migrations().unwrap_err()),
-            cause(db.schema_version().await.unwrap_err()),
-            cause(records(&db).next_inline().await.expect("the live query answers").unwrap_err()),
-        ];
-        assert!(failures.iter().all(|error| std::sync::Arc::ptr_eq(&original, error)));
-        db.close().await.unwrap();
-        let db = store.builder(vec![], vec![]).open().await.unwrap();
-        assert_eq!(db.pending::<Record>().await.unwrap(), std::slice::from_ref(&pending));
-        db.clear_pending(pending.subject).await.unwrap();
-        assert!(db.pending::<Record>().await.unwrap().is_empty());
-    }
+    let failed = if statement != "DELETE" {
+        db.record_pending(Record { reason: Reason::Missing, ..pending.clone() }).await
+    } else {
+        db.clear_pending(pending.subject.clone()).await
+    };
+    let original = cause(failed.unwrap_err());
+    let failures = [
+        cause(live.next_inline().await.expect("the live query answers").unwrap_err()),
+        cause(ordinary.next_inline().await.expect("the live query answers").unwrap_err()),
+        cause(db.pending::<Record>().await.unwrap_err()),
+        cause(db.read(|_| Ok(())).await.unwrap_err()),
+        cause(db.write(|_| Ok(())).await.unwrap_err()),
+        cause(db.applied_migrations().unwrap_err()),
+        cause(db.schema_version().await.unwrap_err()),
+        cause(records(&db).next_inline().await.expect("the live query answers").unwrap_err()),
+    ];
+    assert!(failures.iter().all(|error| std::sync::Arc::ptr_eq(&original, error)));
+    db.close().await.unwrap();
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    assert_eq!(db.pending::<Record>().await.unwrap(), std::slice::from_ref(&pending));
+    db.clear_pending(pending.subject).await.unwrap();
+    assert!(db.pending::<Record>().await.unwrap().is_empty());
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    losing_a_pending_update_fails_the_handle_until_reopen;
+    losing_a_pending_insert_fails_all_calls_and_subscriptions_until_reopen("INSERT");
+    losing_a_pending_deletion_fails_all_calls_and_subscriptions_until_reopen("DELETE");
+    losing_a_pending_commit_fails_all_calls_and_subscriptions_until_reopen("COMMIT");
 }
 
 #[tokio::test]
@@ -267,42 +272,46 @@ async fn judgments_clear_only_with_a_committed_changed_reset() {
     assert_eq!(db.pending::<Record>().await.unwrap().len(), 1);
 }
 
-#[tokio::test]
-async fn a_failed_condition_change_rolls_back_its_completed_step() {
-    for statement in ["INSERT", "DELETE"] {
-        let store = TestStore::new();
-        let db = store.builder(vec![], vec![]).open().await.unwrap();
-        let id = db
-            .start_operation(NewOperation {
-                kind: "fixture".into(),
-                data: vec![0],
-                started_by: "test".into(),
-                pauses_writes: false,
-            })
-            .await
-            .unwrap();
-        let original = operation_record(id);
-        db.record_pending(original.clone()).await.unwrap();
-        db.inspect_writer(|sql, _| sql.batch(&format!("CREATE TEMP TRIGGER fail_pending BEFORE {statement} ON _coven_pending BEGIN SELECT RAISE(ABORT,'injected pending failure'); END;")).unwrap());
-        let update = OperationUpdate { id, previous: 0, last_step: 1, data: vec![1] };
-        let error = if statement == "INSERT" {
-            db.advance_operation_pending(
-                update,
-                Record { reason: Reason::Update(2), ..original.clone() },
-            )
-            .await
-            .unwrap_err()
-        } else {
-            db.advance_operation(update).await.unwrap_err()
-        };
-        cause(error);
-        db.close().await.unwrap();
-        let db = store.builder(vec![], vec![]).open().await.unwrap();
-        let operation = db.operation(id).await.unwrap().unwrap();
-        assert_eq!(operation.last_step, 0);
-        assert_eq!(operation.data, [0]);
-        assert_eq!(db.pending::<Record>().await.unwrap(), [original]);
-    }
+async fn a_failed_condition_change_rolls_back_its_step(statement: &str) {
+    let store = TestStore::new();
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    let id = db
+        .start_operation(NewOperation {
+            kind: "fixture".into(),
+            data: vec![0],
+            started_by: "test".into(),
+            pauses_writes: false,
+        })
+        .await
+        .unwrap();
+    let original = operation_record(id);
+    db.record_pending(original.clone()).await.unwrap();
+    db.inspect_writer(|sql, _| sql.batch(&format!("CREATE TEMP TRIGGER fail_pending BEFORE {statement} ON _coven_pending BEGIN SELECT RAISE(ABORT,'injected pending failure'); END;")).unwrap());
+    let update = OperationUpdate { id, previous: 0, last_step: 1, data: vec![1] };
+    let error = if statement == "INSERT" {
+        db.advance_operation_pending(
+            update,
+            Record { reason: Reason::Update(2), ..original.clone() },
+        )
+        .await
+        .unwrap_err()
+    } else {
+        db.advance_operation(update).await.unwrap_err()
+    };
+    cause(error);
+    db.close().await.unwrap();
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    let operation = db.operation(id).await.unwrap().unwrap();
+    assert_eq!(operation.last_step, 0);
+    assert_eq!(operation.data, [0]);
+    assert_eq!(db.pending::<Record>().await.unwrap(), [original]);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_failed_condition_change_rolls_back_its_step;
+    a_failed_condition_insert_rolls_back_its_completed_step("INSERT");
+    a_failed_condition_deletion_rolls_back_its_completed_step("DELETE");
 }
 
 #[tokio::test]

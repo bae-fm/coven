@@ -1,7 +1,10 @@
-use crate::test_support::files::{namespaces, stage, tables};
-use crate::test_support::{database_error, TestStore};
+use crate::test_support::files::{
+    namespaces, reaches_an_internal_table, runs_too_early, stage, tables, trigger_is_refused,
+    writes_a_synced_table,
+};
+use crate::test_support::TestStore;
 use crate::FileDatabase;
-use coven_database_base::{DbError, Provenance, SchemaError};
+use coven_database_base::{DbError, Provenance};
 use coven_database_transactions::Migration;
 
 /// The app's files table, and a local table its triggers keep: how many of
@@ -77,57 +80,38 @@ async fn a_local_trigger_follows_each_file_into_and_out_of_the_queue() {
     db.close().await.unwrap();
 }
 
-/// A trigger on `coven_upload_queue` is the app's local trigger, as one on
-/// `coven_pins` is: it runs after the change, writes only local tables, and
-/// reads only what app SQL may. Coven refuses any other as the migration
-/// declaring it ends, and the app still can't write the table (§9.4).
-#[tokio::test]
-async fn coven_refuses_a_queue_trigger_that_could_break_its_rules() {
-    const FILES: &str = "CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT,title TEXT)";
-    let timing = DbError::Schema(SchemaError::TriggerTiming {
-        trigger: "skip".into(),
-        table: "coven_upload_queue".into(),
-    });
-    for (trigger, expected) in [
-        (
-            "CREATE TRIGGER skip BEFORE INSERT ON coven_upload_queue BEGIN SELECT RAISE(IGNORE); END",
-            timing,
-        ),
-        (
-            "CREATE TRIGGER title AFTER INSERT ON coven_upload_queue BEGIN UPDATE files SET title='queued'; END",
-            DbError::TriggerTarget {
-                trigger: "title".into(),
-                table: "files".into(),
-            },
-        ),
-        // It reads only what app SQL may: the queue's own bookkeeping stays
-        // out of reach.
-        (
-            "CREATE TABLE sources(original BLOB NOT NULL PRIMARY KEY);
+const FILES: &str = "CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT,title TEXT)";
+
+// A trigger on `coven_upload_queue` is the app's local trigger, as one on
+// `coven_pins` is: it runs after the change, writes only local tables, and
+// reads only what app SQL may. Coven refuses any other as the migration
+// declaring it ends, and the app still can't write the table (§9.4).
+coven_foundation::test_cases! {
+    tokio::test;
+    trigger_is_refused;
+    a_queue_trigger_before_the_change_is_refused(
+        FILES,
+        "CREATE TRIGGER skip BEFORE INSERT ON coven_upload_queue BEGIN SELECT RAISE(IGNORE); END",
+        runs_too_early("coven_upload_queue")
+    );
+    a_queue_trigger_writing_a_synced_table_is_refused(
+        FILES,
+        "CREATE TRIGGER title AFTER INSERT ON coven_upload_queue BEGIN UPDATE files SET title='queued'; END",
+        writes_a_synced_table("title")
+    );
+    a_queue_trigger_reading_the_queues_bookkeeping_is_refused(
+        FILES,
+        "CREATE TABLE sources(original BLOB NOT NULL PRIMARY KEY);
              CREATE TRIGGER copy AFTER INSERT ON coven_upload_queue BEGIN
                  INSERT INTO sources SELECT original FROM _coven_file_uploads WHERE id=NEW.position;
              END",
-            DbError::InternalTable {
-                table: "_coven_file_uploads".into(),
-            },
-        ),
-    ] {
-        let store = TestStore::new();
-        let error = store
-            .builder(
-                tables(),
-                vec![
-                    Migration::addition(1, "files", FILES),
-                    Migration::addition(2, "follow", trigger),
-                ],
-            )
-            .open()
-            .await
-            .err()
-            .expect("the trigger is refused");
-        let error = database_error(error);
-        assert_eq!(error.to_string(), expected.to_string(), "{trigger}");
-    }
+        reaches_an_internal_table("_coven_file_uploads")
+    );
+}
+
+/// The app follows `coven_upload_queue` and writes none of its rows (§9.4).
+#[tokio::test]
+async fn the_app_writes_no_queue_entry() {
     let store = TestStore::new();
     let db = open(&store, FOLLOWED).await;
     for statement in

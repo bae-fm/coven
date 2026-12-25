@@ -200,47 +200,50 @@ async fn ordinary_sqlite_can_maintain_a_store_without_coven_functions() {
     assert_eq!(created, 0);
 }
 
-#[tokio::test]
-async fn column_expression_and_partial_unique_identities_keep_each_reason() {
+async fn two_unique_identities_keep_each_reason(partial: bool) {
     use crate::write::tests::sql;
     use coven_format::value::Value;
     use coven_merge::{Rule, UniqueConstraint};
     use std::collections::BTreeSet;
-    for partial in [false, true] {
-        let store = TestStore::new();
-        let db = store.schema(vec![SyncedTable::new("notes", RowIdentity::SharedKey)], if partial {
+    let store = TestStore::new();
+    let db = store.schema(vec![SyncedTable::new("notes", RowIdentity::SharedKey)], if partial {
             "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT UNIQUE,active INT); CREATE UNIQUE INDEX active_title ON notes(title) WHERE active=1"
         } else {
             "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT UNIQUE,active INT); CREATE UNIQUE INDEX folded_title ON notes(lower(title))"
         }).await.unwrap();
-        sql(&db, "INSERT INTO notes VALUES('45','Groceries',1)").await.unwrap();
-        sql(&db, "INSERT INTO notes VALUES('46','Shopping',1)").await.unwrap();
-        let column = UniqueConstraint::from(["title"]);
-        let other = if partial {
-            UniqueConstraint { terms: vec!["title".into()], partial: Some("active=1".into()) }
-        } else {
-            UniqueConstraint::from(["lower(title)"])
-        };
-        let expected: BTreeSet<_> =
-            [Rule::Unique(column.clone()), Rule::Unique(other.clone())].into();
-        crate::test_support::remote_update(
-            &db,
-            "notes",
-            "46",
-            &[("title", Value::Text("Groceries".into()))],
-        )
-        .await;
-        sql(&db, "UPDATE notes SET active=2 WHERE id='45'").await.unwrap();
-        let expected = if partial { [Rule::Unique(column)].into() } else { expected };
-        db.inspect_writer(|db, _| {
+    sql(&db, "INSERT INTO notes VALUES('45','Groceries',1)").await.unwrap();
+    sql(&db, "INSERT INTO notes VALUES('46','Shopping',1)").await.unwrap();
+    let column = UniqueConstraint::from(["title"]);
+    let other = if partial {
+        UniqueConstraint { terms: vec!["title".into()], partial: Some("active=1".into()) }
+    } else {
+        UniqueConstraint::from(["lower(title)"])
+    };
+    let expected: BTreeSet<_> = [Rule::Unique(column.clone()), Rule::Unique(other.clone())].into();
+    crate::test_support::remote_update(
+        &db,
+        "notes",
+        "46",
+        &[("title", Value::Text("Groceries".into()))],
+    )
+    .await;
+    sql(&db, "UPDATE notes SET active=2 WHERE id='45'").await.unwrap();
+    let expected = if partial { [Rule::Unique(column)].into() } else { expected };
+    db.inspect_writer(|db, _| {
             let rules = db.query_row("SELECT replaced_by FROM _coven_lost WHERE table_name='notes' AND column_id IS NULL",[],|r| Ok(coven_format::merge_fields::decode_rules(&r.get::<_,Vec<u8>>(0)?).unwrap())).unwrap();
             assert_eq!(rules,expected);
             let identities:BTreeSet<_> = db.query("SELECT c.identity FROM _coven_claims v JOIN _coven_constraints c ON c.id=v.constraint_id",[],|r| Ok(coven_format::merge_fields::decode_unique_constraint(&r.get::<_,Vec<u8>>(0)?).unwrap())).unwrap().into_iter().collect();
             assert_eq!(identities,[UniqueConstraint::from(["title"]),other].into());
         });
-        sql(&db, "DELETE FROM notes WHERE id='45'").await.unwrap();
-        assert_eq!(crate::write::tests::count(&db, "_coven_claims"), 0);
-        assert_eq!(crate::write::tests::count(&db, "notes"), 1);
-        db.close().await.unwrap();
-    }
+    sql(&db, "DELETE FROM notes WHERE id='45'").await.unwrap();
+    assert_eq!(crate::write::tests::count(&db, "_coven_claims"), 0);
+    assert_eq!(crate::write::tests::count(&db, "notes"), 1);
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    two_unique_identities_keep_each_reason;
+    a_columns_and_an_expressions_unique_identities_keep_each_reason(false);
+    a_columns_and_a_partial_indexs_unique_identities_keep_each_reason(true);
 }

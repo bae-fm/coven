@@ -190,71 +190,100 @@ async fn reference_cycle(store: &TestStore, reference: &str) -> crate::StoreData
     db
 }
 
-#[tokio::test]
-async fn materialization_takes_out_synced_cycles_with_foreign_keys_on() {
-    for action in ["RESTRICT", "NO ACTION", "CASCADE"] {
-        for timing in ["NOT DEFERRABLE", "DEFERRABLE INITIALLY DEFERRED"] {
-            let store = TestStore::new();
-            let db = reference_cycle(
-                &store,
-                &format!("parent TEXT NOT NULL REFERENCES nodes(id) ON DELETE {action} {timing}"),
-            )
-            .await;
-            materialize_cycle(&db).unwrap();
-            assert_eq!(crate::test_support::count(&db, "nodes"), 0, "{action} {timing}");
-            assert_eq!(crate::test_support::count(&db, "_coven_lost"), 2);
-            assert_eq!(crate::test_support::records(&db).len(), 1);
-            db.inspect_writer(|db, _| {
-                assert!(db.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, bool>(0)).unwrap());
-                assert!(db.query("PRAGMA foreign_key_check", [], |_| Ok(())).unwrap().is_empty());
-            });
-            db.close().await.unwrap();
-        }
-    }
+async fn materialization_takes_out_a_synced_cycle(action: &str, timing: &str) {
+    let store = TestStore::new();
+    let db = reference_cycle(
+        &store,
+        &format!("parent TEXT NOT NULL REFERENCES nodes(id) ON DELETE {action} {timing}"),
+    )
+    .await;
+    materialize_cycle(&db).unwrap();
+    assert_eq!(crate::test_support::count(&db, "nodes"), 0, "{action} {timing}");
+    assert_eq!(crate::test_support::count(&db, "_coven_lost"), 2);
+    assert_eq!(crate::test_support::records(&db).len(), 1);
+    db.inspect_writer(|db, _| {
+        assert!(db.query_row("PRAGMA foreign_keys", [], |r| r.get::<_, bool>(0)).unwrap());
+        assert!(db.query("PRAGMA foreign_key_check", [], |_| Ok(())).unwrap().is_empty());
+    });
+    db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn restoration_triggers_cannot_leave_invalid_local_references() {
-    for shape in [
+coven_foundation::test_cases! {
+    tokio::test;
+    materialization_takes_out_a_synced_cycle;
+    materialization_takes_out_a_restrict_cycle_with_foreign_keys_on("RESTRICT", "NOT DEFERRABLE");
+    materialization_takes_out_a_deferred_restrict_cycle_with_foreign_keys_on(
+        "RESTRICT",
+        "DEFERRABLE INITIALLY DEFERRED"
+    );
+    materialization_takes_out_a_no_action_cycle_with_foreign_keys_on("NO ACTION", "NOT DEFERRABLE");
+    materialization_takes_out_a_deferred_no_action_cycle_with_foreign_keys_on(
+        "NO ACTION",
+        "DEFERRABLE INITIALLY DEFERRED"
+    );
+    materialization_takes_out_a_cascade_cycle_with_foreign_keys_on("CASCADE", "NOT DEFERRABLE");
+    materialization_takes_out_a_deferred_cascade_cycle_with_foreign_keys_on(
+        "CASCADE",
+        "DEFERRABLE INITIALLY DEFERRED"
+    );
+}
+
+async fn a_restoration_trigger_cannot_leave_an_invalid_local_reference(shape: &str, suffix: &str) {
+    let store = TestStore::new();
+    let schema=format!("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT UNIQUE); CREATE TABLE local({shape},note TEXT REFERENCES notes(id) ON DELETE CASCADE){suffix}; CREATE TRIGGER restore AFTER INSERT ON notes WHEN coven_applying() BEGIN INSERT INTO local(id,note) VALUES(1,'missing'); END");
+    let db = store
+        .builder(
+            vec![SyncedTable::new("notes", RowIdentity::SharedKey)],
+            vec![coven_database_transactions::Migration::addition_with(1, "schema", move |c| {
+                c.execute_batch(&schema)?;
+                Ok(())
+            })],
+        )
+        .open()
+        .await
+        .unwrap();
+    sql(
+        &db,
+        "INSERT INTO notes VALUES('45','Groceries'); INSERT INTO notes VALUES('46','Shopping')",
+    )
+    .await
+    .unwrap();
+    crate::test_support::remote_update(
+        &db,
+        "notes",
+        "46",
+        &[("title", coven_format::value::Value::Text("Groceries".into()))],
+    )
+    .await;
+    assert!(sql(&db, "DELETE FROM notes WHERE id='45'").await.is_err(), "{shape}{suffix}");
+    assert_eq!(count(&db, "local"), 0);
+    assert_eq!(records(&db).len(), 1);
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_restoration_trigger_cannot_leave_an_invalid_local_reference;
+    a_restoration_trigger_cannot_leave_an_invalid_reference_in_a_plain_local_table(
         "id INT NOT NULL PRIMARY KEY",
+        ""
+    );
+    a_restoration_trigger_cannot_leave_an_invalid_reference_in_a_local_table_without_rowids(
+        "id INT NOT NULL PRIMARY KEY",
+        " WITHOUT ROWID"
+    );
+    a_restoration_trigger_cannot_leave_an_invalid_reference_in_a_local_table_with_columns_named_rowid(
         "id INT NOT NULL PRIMARY KEY,rowid TEXT,oid TEXT,_rowid_ TEXT",
+        ""
+    );
+    a_restoration_trigger_cannot_leave_an_invalid_reference_in_a_local_table_without_rowids_with_columns_named_rowid(
+        "id INT NOT NULL PRIMARY KEY,rowid TEXT,oid TEXT,_rowid_ TEXT",
+        " WITHOUT ROWID"
+    );
+    a_restoration_trigger_cannot_leave_an_invalid_reference_in_a_local_table_whose_first_column_is_named_rowid(
         "rowid TEXT,oid TEXT,_rowid_ TEXT,id INT NOT NULL PRIMARY KEY",
-    ] {
-        for suffix in ["", " WITHOUT ROWID"] {
-            if shape.starts_with("rowid") && !suffix.is_empty() {
-                continue;
-            }
-            let store = TestStore::new();
-            let schema=format!("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT UNIQUE); CREATE TABLE local({shape},note TEXT REFERENCES notes(id) ON DELETE CASCADE){suffix}; CREATE TRIGGER restore AFTER INSERT ON notes WHEN coven_applying() BEGIN INSERT INTO local(id,note) VALUES(1,'missing'); END");
-            let db = store
-                .builder(
-                    vec![SyncedTable::new("notes", RowIdentity::SharedKey)],
-                    vec![coven_database_transactions::Migration::addition_with(
-                        1,
-                        "schema",
-                        move |c| {
-                            c.execute_batch(&schema)?;
-                            Ok(())
-                        },
-                    )],
-                )
-                .open()
-                .await
-                .unwrap();
-            sql(&db,"INSERT INTO notes VALUES('45','Groceries'); INSERT INTO notes VALUES('46','Shopping')").await.unwrap();
-            crate::test_support::remote_update(
-                &db,
-                "notes",
-                "46",
-                &[("title", coven_format::value::Value::Text("Groceries".into()))],
-            )
-            .await;
-            assert!(sql(&db, "DELETE FROM notes WHERE id='45'").await.is_err(), "{shape}{suffix}");
-            assert_eq!(count(&db, "local"), 0);
-            assert_eq!(records(&db).len(), 1);
-            db.close().await.unwrap();
-        }
-    }
+        ""
+    );
 }
 
 #[tokio::test]
@@ -417,66 +446,69 @@ async fn rowid_authorization_does_not_query_metadata_for_each_write_or_trigger()
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn a_failed_rollback_fails_every_later_call_until_reopen() {
-    for internal in [false, true] {
-        let store = TestStore::new();
-        let open = || store.builder(notes_tables(), notes_migrations()).open();
-        let db = open().await.unwrap();
-        let mut notes = db
-            .subscribe(crate::test_utils::LiveSql::of("SELECT title FROM notes", |r| {
-                r.get::<_, String>(0)
-            }));
-        assert!(next(&mut notes).await.is_empty());
-        db.inspect_writer(|writer, _| writer.refuse_transaction_end(true));
-        // Neither transaction changes pending state; each fails after a change
-        // that its refused ROLLBACK leaves on the writer.
-        let error = if internal {
-            db.inspect_writer(|writer, _| {
-                writer.transaction(|writer| {
-                    writer.execute("INSERT INTO notes VALUES('n','held','')", [])?;
-                    Err::<(), _>(DbError::StoreClosed)
-                })
-            })
-        } else {
-            db.write(|sql| {
-                sql.execute("INSERT INTO notes VALUES('n','held','')", [])?;
+async fn a_failed_rollback_fails_later_calls_until_reopen(internal: bool) {
+    let store = TestStore::new();
+    let open = || store.builder(notes_tables(), notes_migrations()).open();
+    let db = open().await.unwrap();
+    let mut notes = db.subscribe(crate::test_utils::LiveSql::of("SELECT title FROM notes", |r| {
+        r.get::<_, String>(0)
+    }));
+    assert!(next(&mut notes).await.is_empty());
+    db.inspect_writer(|writer, _| writer.refuse_transaction_end(true));
+    // Neither transaction changes pending state; each fails after a change
+    // that its refused ROLLBACK leaves on the writer.
+    let error = if internal {
+        db.inspect_writer(|writer, _| {
+            writer.transaction(|writer| {
+                writer.execute("INSERT INTO notes VALUES('n','held','')", [])?;
                 Err::<(), _>(DbError::StoreClosed)
             })
-            .await
-        }
-        .unwrap_err();
-        // An app write's file cleanup then fails too, inside the open transaction.
-        let write = match &error {
-            DbError::FileCleanup { write: Err(write), .. } if !internal => write.as_ref(),
-            error => error,
-        };
-        assert!(
-            matches!(write, DbError::Rollback { operation, .. } if matches!(**operation, DbError::StoreClosed)),
-            "{error:?}"
-        );
-        let held = |db: &crate::StoreDatabase| {
-            db.inspect_writer(|writer, _| {
-                writer.query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0))
-            })
-            .unwrap()
-        };
-        assert_eq!(held(&db), 1, "the writer still holds the uncommitted row");
-        let rollback_failed = |error: DbError| matches!(error, DbError::RollbackFailed);
-        assert!(rollback_failed(db.current_claim().await.unwrap_err()));
-        assert!(rollback_failed(db.write(|_| Ok(())).await.unwrap_err()));
-        assert!(rollback_failed(db.schema_version().await.unwrap_err()));
-        assert!(matches!(db.read(|_| Ok(())).await.unwrap_err(), DbError::RollbackFailed));
-        assert!(matches!(
-            notes.next_inline().await.expect("the live query answers").unwrap_err(),
-            DbError::RollbackFailed
-        ));
-        db.close().await.unwrap();
-        let db = open().await.unwrap();
-        assert_eq!(held(&db), 0);
-        assert!(db.current_claim().await.unwrap().is_none());
-        db.close().await.unwrap();
+        })
+    } else {
+        db.write(|sql| {
+            sql.execute("INSERT INTO notes VALUES('n','held','')", [])?;
+            Err::<(), _>(DbError::StoreClosed)
+        })
+        .await
     }
+    .unwrap_err();
+    // An app write's file cleanup then fails too, inside the open transaction.
+    let write = match &error {
+        DbError::FileCleanup { write: Err(write), .. } if !internal => write.as_ref(),
+        error => error,
+    };
+    assert!(
+        matches!(write, DbError::Rollback { operation, .. } if matches!(**operation, DbError::StoreClosed)),
+        "{error:?}"
+    );
+    let held = |db: &crate::StoreDatabase| {
+        db.inspect_writer(|writer, _| {
+            writer.query_row("SELECT count(*) FROM notes", [], |r| r.get::<_, i64>(0))
+        })
+        .unwrap()
+    };
+    assert_eq!(held(&db), 1, "the writer still holds the uncommitted row");
+    let rollback_failed = |error: DbError| matches!(error, DbError::RollbackFailed);
+    assert!(rollback_failed(db.current_claim().await.unwrap_err()));
+    assert!(rollback_failed(db.write(|_| Ok(())).await.unwrap_err()));
+    assert!(rollback_failed(db.schema_version().await.unwrap_err()));
+    assert!(matches!(db.read(|_| Ok(())).await.unwrap_err(), DbError::RollbackFailed));
+    assert!(matches!(
+        notes.next_inline().await.expect("the live query answers").unwrap_err(),
+        DbError::RollbackFailed
+    ));
+    db.close().await.unwrap();
+    let db = open().await.unwrap();
+    assert_eq!(held(&db), 0);
+    assert!(db.current_claim().await.unwrap().is_none());
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_failed_rollback_fails_later_calls_until_reopen;
+    an_app_writes_failed_rollback_fails_every_later_call_until_reopen(false);
+    an_internal_writes_failed_rollback_fails_every_later_call_until_reopen(true);
 }
 
 /// A callback that fails with its own error while SQLite also fails to roll

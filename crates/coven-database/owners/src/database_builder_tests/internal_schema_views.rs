@@ -117,10 +117,9 @@ async fn the_app_reads_coven_views_but_not_covens_tables() {
     db.close().await.unwrap();
 }
 
-/// Nothing the app runs writes a view, or names an object of its own after
-/// one.
+/// Nothing the app runs writes a view.
 #[tokio::test]
-async fn the_app_writes_no_view_and_makes_no_object_in_its_name() {
+async fn the_app_writes_no_view() {
     let store = TestStore::new();
     let db =
         store.builder(notes(), vec![Migration::addition(1, "notes", NOTES)]).open().await.unwrap();
@@ -145,26 +144,37 @@ async fn the_app_writes_no_view_and_makes_no_object_in_its_name() {
         }
     }
     db.close().await.unwrap();
-    for statement in [
-        "CREATE TRIGGER coven_pins_changed AFTER INSERT ON notes BEGIN SELECT 1; END",
-        "CREATE VIEW coven_files AS SELECT * FROM notes",
-        "CREATE TRIGGER notes_uploads INSTEAD OF DELETE ON coven_uploads BEGIN SELECT 1; END",
-    ] {
-        let store = TestStore::new();
-        let error = store
-            .builder(
-                notes(),
-                vec![
-                    Migration::addition(1, "notes", NOTES),
-                    Migration::addition(2, "reserved", statement),
-                ],
-            )
-            .open()
-            .await
-            .err()
-            .expect("an object in coven's name is refused");
-        assert!(matches!(database_error(error), DbError::InternalTable { .. }), "{statement}");
-    }
+}
+
+/// The app names no object of its own in coven's namespace, and puts no
+/// trigger on the uploads view.
+async fn an_object_on_or_named_as_covens_is_refused(statement: &'static str) {
+    let store = TestStore::new();
+    let error = store
+        .builder(
+            notes(),
+            vec![
+                Migration::addition(1, "notes", NOTES),
+                Migration::addition(2, "reserved", statement),
+            ],
+        )
+        .open()
+        .await
+        .err()
+        .expect("an object in coven's name is refused");
+    assert!(matches!(database_error(error), DbError::InternalTable { .. }), "{statement}");
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_object_on_or_named_as_covens_is_refused;
+    a_trigger_named_with_covens_prefix_is_refused(
+        "CREATE TRIGGER coven_pins_changed AFTER INSERT ON notes BEGIN SELECT 1; END"
+    );
+    a_view_named_as_covens_is_refused("CREATE VIEW coven_files AS SELECT * FROM notes");
+    a_trigger_on_an_unfollowable_view_is_refused(
+        "CREATE TRIGGER notes_uploads INSTEAD OF DELETE ON coven_uploads BEGIN SELECT 1; END"
+    );
 }
 
 /// `coven_key` gives a row's key as coven's views hold it, for one column or

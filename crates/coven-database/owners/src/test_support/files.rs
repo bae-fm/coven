@@ -109,3 +109,42 @@ pub async fn photo_file(db: &StoreDatabase, row: &'static str) -> FileId {
     .await
     .unwrap()
 }
+
+/// Coven refuses, for the reason `expected`, a migration that declares
+/// `trigger` on one of the tables the app may follow, in a store whose app's
+/// tables `schema` makes.
+pub async fn trigger_is_refused(schema: &'static str, trigger: &'static str, expected: DbError) {
+    let store = TestStore::new();
+    let error = store
+        .builder(
+            tables(),
+            vec![
+                Migration::addition(1, "files", schema),
+                Migration::addition(2, "follow", trigger),
+            ],
+        )
+        .open()
+        .await
+        .err()
+        .expect("coven refuses the trigger");
+    let error = crate::test_support::database_error(error);
+    assert_eq!(error.to_string(), expected.to_string(), "{trigger}");
+}
+
+/// The refusal of the trigger `skip` on `table`, which runs before its change.
+pub fn runs_too_early(table: &str) -> DbError {
+    DbError::Schema(coven_database_base::SchemaError::TriggerTiming {
+        trigger: "skip".into(),
+        table: table.into(),
+    })
+}
+
+/// The refusal of `trigger`, which writes the synced table `files`.
+pub fn writes_a_synced_table(trigger: &str) -> DbError {
+    DbError::TriggerTarget { trigger: trigger.into(), table: "files".into() }
+}
+
+/// The refusal of a trigger that reads or writes coven's `table`.
+pub fn reaches_an_internal_table(table: &str) -> DbError {
+    DbError::InternalTable { table: table.into() }
+}

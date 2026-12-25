@@ -1,6 +1,9 @@
-use crate::test_support::files::{complete_uploads, namespaces, stage, tables};
+use crate::test_support::files::{
+    complete_uploads, namespaces, reaches_an_internal_table, runs_too_early, stage, tables,
+    trigger_is_refused, writes_a_synced_table,
+};
 use crate::test_support::{database_error, TestStore};
-use coven_database_base::{DbError, Provenance, SchemaError};
+use coven_database_base::{DbError, Provenance};
 use coven_database_transactions::Migration;
 use coven_foundation::id_source::FileId;
 
@@ -127,57 +130,46 @@ async fn a_local_trigger_follows_each_record_another_device_changes() {
     ben.close().await.unwrap();
 }
 
-/// A trigger on `coven_files` is the app's local trigger, as one on
-/// `coven_pins` is: it runs after the change and writes only local tables,
-/// and it reads only what app SQL may, since it also runs as coven applies
-/// another device's write. Coven refuses any other as the migration
-/// declaring it ends, and the app still can't write the table (§9.4).
-#[tokio::test]
-async fn coven_refuses_a_files_trigger_that_could_break_its_rules() {
-    for (trigger, expected) in [
-        (
-            "CREATE TRIGGER skip BEFORE INSERT ON coven_files BEGIN SELECT RAISE(IGNORE); END",
-            DbError::Schema(SchemaError::TriggerTiming {
-                trigger: "skip".into(),
-                table: "coven_files".into(),
-            }),
-        ),
-        (
-            "CREATE TRIGGER title AFTER UPDATE OF coordinates ON coven_files BEGIN
+// A trigger on `coven_files` is the app's local trigger, as one on
+// `coven_pins` is: it runs after the change and writes only local tables,
+// and it reads only what app SQL may, since it also runs as coven applies
+// another device's write. Coven refuses any other as the migration
+// declaring it ends, and the app still can't write the table (§9.4).
+coven_foundation::test_cases! {
+    tokio::test;
+    trigger_is_refused;
+    a_files_trigger_before_the_change_is_refused(
+        FILES,
+        "CREATE TRIGGER skip BEFORE INSERT ON coven_files BEGIN SELECT RAISE(IGNORE); END",
+        runs_too_early("coven_files")
+    );
+    a_files_trigger_writing_a_synced_table_is_refused(
+        FILES,
+        "CREATE TRIGGER title AFTER UPDATE OF coordinates ON coven_files BEGIN
                  UPDATE files SET title='stored' WHERE file=NEW.id;
              END",
-            DbError::TriggerTarget { trigger: "title".into(), table: "files".into() },
-        ),
-        (
-            "CREATE TRIGGER unpin AFTER DELETE ON coven_files BEGIN
+        writes_a_synced_table("title")
+    );
+    a_files_trigger_unpinning_is_refused(
+        FILES,
+        "CREATE TRIGGER unpin AFTER DELETE ON coven_files BEGIN
                  DELETE FROM coven_pins WHERE file=OLD.id;
              END",
-            DbError::InternalTable { table: "coven_pins".into() },
-        ),
-        (
-            "CREATE TABLE seen(rows INTEGER PRIMARY KEY);
+        reaches_an_internal_table("coven_pins")
+    );
+    a_files_trigger_reading_covens_rows_is_refused(
+        FILES,
+        "CREATE TABLE seen(rows INTEGER PRIMARY KEY);
              CREATE TRIGGER count AFTER INSERT ON coven_files BEGIN
                  INSERT INTO seen SELECT count(*) FROM _coven_rows;
              END",
-            DbError::InternalTable { table: "_coven_rows".into() },
-        ),
-    ] {
-        let store = TestStore::new();
-        let error = store
-            .builder(
-                tables(),
-                vec![
-                    Migration::addition(1, "files", FILES),
-                    Migration::addition(2, "follow", trigger),
-                ],
-            )
-            .open()
-            .await
-            .err()
-            .expect("the trigger is refused");
-        let error = database_error(error);
-        assert_eq!(error.to_string(), expected.to_string(), "{trigger}");
-    }
+        reaches_an_internal_table("_coven_rows")
+    );
+}
+
+/// The app follows `coven_files` and writes none of its rows (§9.4).
+#[tokio::test]
+async fn the_app_writes_no_file_record() {
     let store = TestStore::new();
     let db = open(&store, followed_from_the_start()).await;
     for statement in [

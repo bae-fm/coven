@@ -271,38 +271,101 @@ async fn local_delete_trigger_refuses_only_that_device_and_rolls_back_apply() {
     source.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn local_child_actions_are_checked_transitively_at_open_and_after_migration() {
-    for first_action in ["CASCADE", "SET NULL"] {
-        for (last_column, action, refused) in [
-            ("parent TEXT", "CASCADE", false),
-            ("parent TEXT", "SET NULL", false),
-            ("parent TEXT", "NO ACTION", true),
-            ("parent TEXT", "RESTRICT", true),
-            ("parent TEXT NOT NULL", "SET NULL", true),
-        ] {
-            let store = TestStore::new();
-            let base = format!("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,note TEXT REFERENCES NOTES(id) ON DELETE {first_action}); CREATE TABLE nested(id INTEGER PRIMARY KEY,{last_column} REFERENCES pins(id) ON DELETE {action})");
-            let tables = || vec![SyncedTable::new("notes", RowIdentity::SharedKey)];
-            let result = store
-                .builder(
-                    tables(),
-                    vec![Migration::addition_with(1, "local descendants", move |sql| {
-                        sql.execute_batch(&base)?;
-                        Ok(())
-                    })],
-                )
-                .open()
-                .await;
-            if refused {
-                assert!(
-                    matches!(database_error(result.err().expect("unsafe action")),DbError::Schema(coven_database_base::SchemaError::LocalChildAction {table,column}) if table=="nested" && column=="parent")
-                );
-            } else {
-                result.unwrap().close().await.unwrap();
-            }
-        }
+async fn a_nested_local_childs_action_is_checked(
+    first_action: &str,
+    last_column: &str,
+    action: &str,
+    refused: bool,
+) {
+    let store = TestStore::new();
+    let base = format!("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,note TEXT REFERENCES NOTES(id) ON DELETE {first_action}); CREATE TABLE nested(id INTEGER PRIMARY KEY,{last_column} REFERENCES pins(id) ON DELETE {action})");
+    let tables = || vec![SyncedTable::new("notes", RowIdentity::SharedKey)];
+    let result = store
+        .builder(
+            tables(),
+            vec![Migration::addition_with(1, "local descendants", move |sql| {
+                sql.execute_batch(&base)?;
+                Ok(())
+            })],
+        )
+        .open()
+        .await;
+    if refused {
+        assert!(
+            matches!(database_error(result.err().expect("unsafe action")),DbError::Schema(coven_database_base::SchemaError::LocalChildAction {table,column}) if table=="nested" && column=="parent")
+        );
+    } else {
+        result.unwrap().close().await.unwrap();
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_nested_local_childs_action_is_checked;
+    a_local_child_that_cascades_is_accepted_under_a_cascading_one(
+        "CASCADE",
+        "parent TEXT",
+        "CASCADE",
+        false
+    );
+    a_local_child_that_nulls_is_accepted_under_a_cascading_one(
+        "CASCADE",
+        "parent TEXT",
+        "SET NULL",
+        false
+    );
+    a_local_child_with_no_action_is_refused_under_a_cascading_one(
+        "CASCADE",
+        "parent TEXT",
+        "NO ACTION",
+        true
+    );
+    a_local_child_that_restricts_is_refused_under_a_cascading_one(
+        "CASCADE",
+        "parent TEXT",
+        "RESTRICT",
+        true
+    );
+    a_local_child_that_nulls_a_required_column_is_refused_under_a_cascading_one(
+        "CASCADE",
+        "parent TEXT NOT NULL",
+        "SET NULL",
+        true
+    );
+    a_local_child_that_cascades_is_accepted_under_a_nulling_one(
+        "SET NULL",
+        "parent TEXT",
+        "CASCADE",
+        false
+    );
+    a_local_child_that_nulls_is_accepted_under_a_nulling_one(
+        "SET NULL",
+        "parent TEXT",
+        "SET NULL",
+        false
+    );
+    a_local_child_with_no_action_is_refused_under_a_nulling_one(
+        "SET NULL",
+        "parent TEXT",
+        "NO ACTION",
+        true
+    );
+    a_local_child_that_restricts_is_refused_under_a_nulling_one(
+        "SET NULL",
+        "parent TEXT",
+        "RESTRICT",
+        true
+    );
+    a_local_child_that_nulls_a_required_column_is_refused_under_a_nulling_one(
+        "SET NULL",
+        "parent TEXT NOT NULL",
+        "SET NULL",
+        true
+    );
+}
+
+#[tokio::test]
+async fn an_unsafe_local_child_is_refused_by_both_open_modes() {
     let store = TestStore::new();
     let db = open(&store).await;
     db.inspect_writer(|sql, _| {
@@ -444,109 +507,134 @@ async fn deleted_circle_takes_out_late_downloads_and_deletion_rolls_back_on_trig
     }
 }
 
-#[tokio::test]
-async fn applied_schema_boundaries_exclude_only_uncovered_older_writes() {
+async fn an_applied_schema_boundary_excludes_uncovered_older_writes(
+    version: u32,
+    included: u64,
+    lost: bool,
+) {
     let ids = SequentialIds::new();
     let source_store = TestStore::with_ids(&ids);
     let source = open(&source_store).await;
     sql(&source, "INSERT INTO notes VALUES('n','title','body')").await.unwrap();
     let initial = records(&source).remove(0);
-    for (version, included, lost) in
-        [(2, vec![], true), (2, vec![initial.header.position], false), (1, vec![], false)]
-    {
-        let store = TestStore::with_ids(&ids);
-        let db = if version == 2 { version_two(&store, true).await } else { open(&store).await };
-        let included = included.len() as u64;
-        if included > 0 {
-            db.receive(initial.clone().into()).await.unwrap();
-        }
-        assert!(db
-            .install_schema_fixture(coven_merge::Audience::Store, version, included)
-            .await
-            .unwrap());
-        db.close().await.unwrap();
-        let db = if version == 2 { version_two(&store, true).await } else { open(&store).await };
-        assert!(!db
-            .install_schema_fixture(coven_merge::Audience::Store, version, included)
-            .await
-            .unwrap());
-        assert_eq!(
-            db.receive(initial.clone().into()).await.unwrap(),
-            if included > 0 { ApplyOutcome::AlreadyApplied } else { ApplyOutcome::Applied }
-        );
-        assert_eq!(count(&db, "notes"), i64::from(!lost));
-        assert_eq!(count(&db, "_coven_lost"), i64::from(lost));
-        if lost {
-            assert_eq!(
-                db.lost_values().await.unwrap()[0].replaced_by,
-                coven_database_base::Replacement::SchemaChange { version: 2 }
-            );
-        }
-        db.close().await.unwrap();
+    let store = TestStore::with_ids(&ids);
+    let db = if version == 2 { version_two(&store, true).await } else { open(&store).await };
+    if included > 0 {
+        db.receive(initial.clone().into()).await.unwrap();
     }
+    assert!(db
+        .install_schema_fixture(coven_merge::Audience::Store, version, included)
+        .await
+        .unwrap());
+    db.close().await.unwrap();
+    let db = if version == 2 { version_two(&store, true).await } else { open(&store).await };
+    assert!(!db
+        .install_schema_fixture(coven_merge::Audience::Store, version, included)
+        .await
+        .unwrap());
+    assert_eq!(
+        db.receive(initial.clone().into()).await.unwrap(),
+        if included > 0 { ApplyOutcome::AlreadyApplied } else { ApplyOutcome::Applied }
+    );
+    assert_eq!(count(&db, "notes"), i64::from(!lost));
+    assert_eq!(count(&db, "_coven_lost"), i64::from(lost));
+    if lost {
+        assert_eq!(
+            db.lost_values().await.unwrap()[0].replaced_by,
+            coven_database_base::Replacement::SchemaChange { version: 2 }
+        );
+    }
+    db.close().await.unwrap();
+
     source.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn reset_ignores_unread_uncovered_parts_of_its_audience_only() {
+coven_foundation::test_cases! {
+    tokio::test;
+    an_applied_schema_boundary_excludes_uncovered_older_writes;
+    a_schema_boundary_excludes_an_uncovered_older_write(2, 0, true);
+    a_schema_boundary_keeps_a_covered_older_write(2, 1, false);
+    a_schema_boundary_keeps_a_write_of_its_version(1, 0, false);
+}
+
+fn reset_circle() -> CircleId {
+    CircleId(uuid::Uuid::from_u128(10))
+}
+
+/// A reset ignores a part it doesn't cover, of its audience alone.
+async fn a_reset_ignores_unread_uncovered_parts_of_its_audience_only(
+    audience: Audience,
+    included: u64,
+    skip_first: bool,
+    title: Option<&str>,
+) {
     let ids = SequentialIds::new();
     let source_store = TestStore::with_ids(&ids);
     let source = circle_db(&source_store).await;
-    let circle = CircleId(uuid::Uuid::from_u128(10));
+    let circle = reset_circle();
     source_store.join_circle(&source, circle);
     circle_note(&source, circle, "00000000-0000-4000-8000-000000000002").await;
     sql(&source, "UPDATE notes SET title='late'").await.unwrap();
     let writes = records(&source);
     // Covered originals precede the reset; an uncovered old-prefix part is ignored.
-    for (audience, included, skip_first, title) in [
-        (Audience::Circle(circle), 0, true, None),
-        (Audience::Circle(circle), 1, false, Some("title")),
-        (Audience::Circle(circle), 2, false, Some("late")),
-        (Audience::Store, 0, false, Some("late")),
-    ] {
-        let store = TestStore::with_ids(&ids);
-        let db = circle_db(&store).await;
-        let first = if skip_first {
-            DownloadedWrite {
-                header: writes[0].header.clone(),
-                parts: vec![DownloadedPart::Skipped(Audience::Circle(circle))],
-            }
-        } else {
-            writes[0].clone().into()
-        };
-        db.receive(first).await.unwrap();
-        if included == 2 {
-            db.receive(writes[1].clone().into()).await.unwrap();
+
+    let store = TestStore::with_ids(&ids);
+    let db = circle_db(&store).await;
+    let first = if skip_first {
+        DownloadedWrite {
+            header: writes[0].header.clone(),
+            parts: vec![DownloadedPart::Skipped(Audience::Circle(circle))],
         }
-        let entry = coven_merge::slot(db.applied_slot().await.unwrap() + 1);
-        assert!(db.install_reset_fixture(entry, audience.clone(), included).await.unwrap());
-        db.close().await.unwrap();
-        let db = circle_db(&store).await;
-        assert!(!db.install_reset_fixture(entry, audience, included).await.unwrap());
-        if skip_first {
-            assert_eq!(
-                db.receive(writes[0].clone().into()).await.unwrap(),
-                ApplyOutcome::AlreadyApplied
-            );
-        }
-        assert_eq!(
-            db.receive(writes[1].clone().into()).await.unwrap(),
-            if included == 2 { ApplyOutcome::AlreadyApplied } else { ApplyOutcome::Applied }
-        );
-        assert_eq!(
-            db.read(|sql| Ok::<_, DbError>(
-                sql.query("SELECT title FROM notes", [], |r| r.get::<_, String>(0))?
-            ))
-            .await
-            .unwrap(),
-            title.into_iter().map(String::from).collect::<Vec<_>>()
-        );
-        // A reset ignores the write's part without a loss.
-        assert!(db.lost_values().await.unwrap().is_empty());
-        assert_eq!(db.applied_slot().await.unwrap(), 3);
-        db.close().await.unwrap();
+    } else {
+        writes[0].clone().into()
+    };
+    db.receive(first).await.unwrap();
+    if included == 2 {
+        db.receive(writes[1].clone().into()).await.unwrap();
     }
+    let entry = coven_merge::slot(db.applied_slot().await.unwrap() + 1);
+    assert!(db.install_reset_fixture(entry, audience.clone(), included).await.unwrap());
+    db.close().await.unwrap();
+    let db = circle_db(&store).await;
+    assert!(!db.install_reset_fixture(entry, audience, included).await.unwrap());
+    if skip_first {
+        assert_eq!(
+            db.receive(writes[0].clone().into()).await.unwrap(),
+            ApplyOutcome::AlreadyApplied
+        );
+    }
+    assert_eq!(
+        db.receive(writes[1].clone().into()).await.unwrap(),
+        if included == 2 { ApplyOutcome::AlreadyApplied } else { ApplyOutcome::Applied }
+    );
+    assert_eq!(
+        db.read(|sql| Ok::<_, DbError>(
+            sql.query("SELECT title FROM notes", [], |r| r.get::<_, String>(0))?
+        ))
+        .await
+        .unwrap(),
+        title.into_iter().map(String::from).collect::<Vec<_>>()
+    );
+    // A reset ignores the write's part without a loss.
+    assert!(db.lost_values().await.unwrap().is_empty());
+    assert_eq!(db.applied_slot().await.unwrap(), 3);
+    db.close().await.unwrap();
+
     source.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_reset_ignores_unread_uncovered_parts_of_its_audience_only;
+    a_reset_ignores_an_unread_uncovered_part(Audience::Circle(reset_circle()), 0, true, None);
+    a_reset_ignores_an_uncovered_part_after_a_covered_one(
+        Audience::Circle(reset_circle()),
+        1,
+        false,
+        Some("title")
+    );
+    a_reset_keeps_covered_parts(Audience::Circle(reset_circle()), 2, false, Some("late"));
+    a_reset_keeps_another_audiences_uncovered_parts(Audience::Store, 0, false, Some("late"));
 }
 
 #[tokio::test]

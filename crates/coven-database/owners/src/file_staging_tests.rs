@@ -384,70 +384,74 @@ async fn a_socket_stream_leaves_the_writer_available_and_keeps_its_pending_bytes
 /// harmlessly: a write after close fails `StoreClosed`, dropping them
 /// panics nothing, the reopened store refuses them as staged elsewhere
 /// (`PreparedElsewhere`), and its opening has removed their bytes.
-#[tokio::test(flavor = "current_thread")]
-async fn close_waits_for_staging_and_reopen_removes_bytes_no_write_took() {
-    for cancel in [false, true] {
-        let store = TestStore::new();
-        let db = open(&store, Provenance::AppProvided).await;
-        let (mut producer, reader) = tokio::io::duplex(64);
-        let (entered, reading) = tokio::sync::oneshot::channel();
-        let source = FileSource::Stream(Box::pin(Started { reader, entered: Some(entered) }));
-        let staging = tokio::spawn({
-            let db = db.clone();
-            async move {
-                db.stage_files::<_, _, coven_database_base::DbError>(move |batch| {
-                    Ok(batch.put_file("files", source, coven_database_base::Place::Cloud))
-                })
-                .await
-            }
-        });
-        reading.await.unwrap();
-        let mut closing = std::pin::pin!(db.close());
-        std::future::poll_fn(|cx| {
-            assert!(std::future::Future::poll(closing.as_mut(), cx).is_pending());
-            Poll::Ready(())
-        })
-        .await;
-        let staged = if cancel {
-            staging.abort();
-            assert!(staging.await.unwrap_err().is_cancelled());
-            None
-        } else {
-            producer.write_all(b"bytes").await.unwrap();
-            producer.shutdown().await.unwrap();
-            Some(staging.await.unwrap().unwrap())
-        };
-        tokio::time::timeout(HANG_GUARD, closing).await.unwrap().unwrap();
-        assert_eq!(owned_paths(&store).len(), 1);
-        let sql = sqlive::rusqlite::Connection::open(store.database_path()).unwrap();
-        assert_eq!(
-            sql.query_row("SELECT count(*) FROM _coven_file_removals", [], |r| r.get::<_, i64>(0))
-                .unwrap(),
-            1
-        );
-        drop(sql);
-        let reopened = open(&store, Provenance::AppProvided).await;
-        assert!(owned_paths(&store).is_empty());
-        assert_eq!(count(&reopened, "_coven_file_removals"), 0);
-        if let Some(staged) = staged {
-            assert!(matches!(
-                db.write(|_| Ok(())).await,
-                Err(coven_database_base::DbError::StoreClosed)
-            ));
-            let refused = reopened
-                .write(move |sql| {
-                    let file = sql.put_staged(staged)?;
-                    sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
-                    Ok(())
-                })
-                .await;
-            assert!(
-                matches!(refused, Err(coven_database_base::DbError::PreparedElsewhere)),
-                "{refused:?}"
-            );
+async fn close_waits_for_staging_and_reopen_removes_its_bytes(cancel: bool) {
+    let store = TestStore::new();
+    let db = open(&store, Provenance::AppProvided).await;
+    let (mut producer, reader) = tokio::io::duplex(64);
+    let (entered, reading) = tokio::sync::oneshot::channel();
+    let source = FileSource::Stream(Box::pin(Started { reader, entered: Some(entered) }));
+    let staging = tokio::spawn({
+        let db = db.clone();
+        async move {
+            db.stage_files::<_, _, coven_database_base::DbError>(move |batch| {
+                Ok(batch.put_file("files", source, coven_database_base::Place::Cloud))
+            })
+            .await
         }
-        reopened.close().await.unwrap();
+    });
+    reading.await.unwrap();
+    let mut closing = std::pin::pin!(db.close());
+    std::future::poll_fn(|cx| {
+        assert!(std::future::Future::poll(closing.as_mut(), cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    let staged = if cancel {
+        staging.abort();
+        assert!(staging.await.unwrap_err().is_cancelled());
+        None
+    } else {
+        producer.write_all(b"bytes").await.unwrap();
+        producer.shutdown().await.unwrap();
+        Some(staging.await.unwrap().unwrap())
+    };
+    tokio::time::timeout(HANG_GUARD, closing).await.unwrap().unwrap();
+    assert_eq!(owned_paths(&store).len(), 1);
+    let sql = sqlive::rusqlite::Connection::open(store.database_path()).unwrap();
+    assert_eq!(
+        sql.query_row("SELECT count(*) FROM _coven_file_removals", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    drop(sql);
+    let reopened = open(&store, Provenance::AppProvided).await;
+    assert!(owned_paths(&store).is_empty());
+    assert_eq!(count(&reopened, "_coven_file_removals"), 0);
+    if let Some(staged) = staged {
+        assert!(matches!(
+            db.write(|_| Ok(())).await,
+            Err(coven_database_base::DbError::StoreClosed)
+        ));
+        let refused = reopened
+            .write(move |sql| {
+                let file = sql.put_staged(staged)?;
+                sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
+                Ok(())
+            })
+            .await;
+        assert!(
+            matches!(refused, Err(coven_database_base::DbError::PreparedElsewhere)),
+            "{refused:?}"
+        );
     }
+    reopened.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test(flavor = "current_thread");
+    close_waits_for_staging_and_reopen_removes_its_bytes;
+    close_waits_for_staging_and_reopen_removes_bytes_no_write_took(false);
+    close_waits_for_cancelled_staging_and_reopen_removes_its_bytes(true);
 }
 
 /// Files staged and dropped without a write keep no bytes once the next

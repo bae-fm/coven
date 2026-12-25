@@ -64,59 +64,59 @@ async fn reopen_waits_for_a_cache_reservation_after_its_database_owner_drops() {
     reopened.close().await.unwrap();
 }
 
-#[test]
-fn cancelled_cache_reservations_drop_outside_a_runtime_and_record_cleanup_failures() {
+fn a_cancelled_cache_reservation_drops_outside_a_runtime(refuse_cleanup: bool) {
     use crate::test_support::count;
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let mut panicked = Vec::new();
-    for refuse_cleanup in [false, true] {
-        let store = TestStore::new();
-        let db = runtime.block_on(open(&store, Provenance::AppProvided));
-        let file = runtime.block_on(stored(&db, vec![5; 3]));
-        let owner = FileDatabase::new(db.clone());
-        let name = FileName::new("reserved").unwrap();
-        let reservation = runtime.block_on(owner.reserve_cache_file(&file, name.clone())).unwrap();
-        let path = store.database_path().parent().unwrap().join("cache").join(name.as_str());
-        if refuse_cleanup {
-            std::fs::create_dir(&path).unwrap();
-        } else {
-            std::fs::write(&path, b"unclaimed").unwrap();
-        }
-        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(reservation))).is_err() {
-            panicked.push(refuse_cleanup);
-        }
-        assert_eq!(count(&db, "_coven_file_removals"), 1);
-        runtime.block_on(db.close()).unwrap();
-        let opened = runtime.block_on(
-            store
-                .builder(tables(), vec![Migration::addition(1, "files", SCHEMA)])
-                .namespaces(namespaces(Provenance::AppProvided))
-                .open(),
-        );
-        let reopened = if refuse_cleanup {
-            assert!(matches!(
-                opened,
-                Err(coven_database_base::OpenError::Database(DbError::FileCleanup { .. }))
-            ));
-            store.assert_writer_unlocked();
-            let sql = sqlive::rusqlite::Connection::open(store.database_path()).unwrap();
-            assert_eq!(
-                sql.query_row("SELECT count(*) FROM _coven_file_removals", [], |r| r
-                    .get::<_, u32>(0))
-                    .unwrap(),
-                1
-            );
-            drop(sql);
-            std::fs::remove_dir(&path).unwrap();
-            runtime.block_on(open(&store, Provenance::AppProvided))
-        } else {
-            opened.unwrap()
-        };
-        assert_eq!(count(&reopened, "_coven_file_removals"), 0);
-        assert!(!path.exists());
-        runtime.block_on(reopened.close()).unwrap();
+    let store = TestStore::new();
+    let db = runtime.block_on(open(&store, Provenance::AppProvided));
+    let file = runtime.block_on(stored(&db, vec![5; 3]));
+    let owner = FileDatabase::new(db.clone());
+    let name = FileName::new("reserved").unwrap();
+    let reservation = runtime.block_on(owner.reserve_cache_file(&file, name.clone())).unwrap();
+    let path = store.database_path().parent().unwrap().join("cache").join(name.as_str());
+    if refuse_cleanup {
+        std::fs::create_dir(&path).unwrap();
+    } else {
+        std::fs::write(&path, b"unclaimed").unwrap();
     }
-    assert!(panicked.is_empty(), "cancelling cache reservations needed a runtime: {panicked:?}");
+    // Cancelling the reservation outside a runtime must not panic.
+    drop(reservation);
+    assert_eq!(count(&db, "_coven_file_removals"), 1);
+    runtime.block_on(db.close()).unwrap();
+    let opened = runtime.block_on(
+        store
+            .builder(tables(), vec![Migration::addition(1, "files", SCHEMA)])
+            .namespaces(namespaces(Provenance::AppProvided))
+            .open(),
+    );
+    let reopened = if refuse_cleanup {
+        assert!(matches!(
+            opened,
+            Err(coven_database_base::OpenError::Database(DbError::FileCleanup { .. }))
+        ));
+        store.assert_writer_unlocked();
+        let sql = sqlive::rusqlite::Connection::open(store.database_path()).unwrap();
+        assert_eq!(
+            sql.query_row("SELECT count(*) FROM _coven_file_removals", [], |r| r.get::<_, u32>(0))
+                .unwrap(),
+            1
+        );
+        drop(sql);
+        std::fs::remove_dir(&path).unwrap();
+        runtime.block_on(open(&store, Provenance::AppProvided))
+    } else {
+        opened.unwrap()
+    };
+    assert_eq!(count(&reopened, "_coven_file_removals"), 0);
+    assert!(!path.exists());
+    runtime.block_on(reopened.close()).unwrap();
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_cancelled_cache_reservation_drops_outside_a_runtime;
+    a_cancelled_cache_reservation_drops_outside_a_runtime_and_its_bytes_go(false);
+    a_cancelled_cache_reservation_records_its_cleanup_failure(true);
 }
 
 /// Stage these bytes of either kind for row `7`, inserting or updating it.
@@ -151,8 +151,7 @@ async fn stage_kind(
     }
 }
 
-#[tokio::test]
-async fn chunk_hashes_belong_to_the_queued_upload_whatever_its_rows_become() {
+async fn chunk_hashes_belong_to_the_queued_upload(provenance: Provenance, change: &str) {
     use crate::test_support::count;
     use coven_crypto::ContentHasher;
     use coven_format::chunks::CHUNK_SIZE;
@@ -166,75 +165,83 @@ async fn chunk_hashes_belong_to_the_queued_upload_whatever_its_rows_become() {
             })
             .collect::<Vec<_>>()
     };
-    for provenance in [Provenance::UserProvided, Provenance::AppProvided] {
-        for change in ["none", "retarget", "delete"] {
-            let store = TestStore::new();
-            let db = open(&store, provenance.clone()).await;
-            let originals = tempfile::tempdir().unwrap();
-            let first_bytes = vec![17; CHUNK_SIZE + 1];
-            stage_kind(&db, &provenance, originals.path(), first_bytes.clone(), true)
+    let store = TestStore::new();
+    let db = open(&store, provenance.clone()).await;
+    let originals = tempfile::tempdir().unwrap();
+    let first_bytes = vec![17; CHUNK_SIZE + 1];
+    stage_kind(&db, &provenance, originals.path(), first_bytes.clone(), true).await.unwrap();
+    let first = FileDatabase::new(db.clone()).uploads().await.unwrap().remove(0);
+    // One hash per chunk, recorded with the queue in the staging write.
+    assert_eq!(count(&db, "_coven_file_chunks"), 2);
+    let second_bytes = vec![18; CHUNK_SIZE * 2];
+    match change {
+        "retarget" => {
+            stage_kind(&db, &provenance, originals.path(), second_bytes.clone(), false)
                 .await
                 .unwrap();
-            let first = FileDatabase::new(db.clone()).uploads().await.unwrap().remove(0);
-            // One hash per chunk, recorded with the queue in the staging write.
-            assert_eq!(count(&db, "_coven_file_chunks"), 2);
-            let second_bytes = vec![18; CHUNK_SIZE * 2];
-            match change {
-                "retarget" => {
-                    stage_kind(&db, &provenance, originals.path(), second_bytes.clone(), false)
-                        .await
-                        .unwrap();
-                }
-                "delete" => db
-                    .write(|sql| {
-                        sql.execute("DELETE FROM files", [])?;
-                        Ok(())
-                    })
-                    .await
-                    .unwrap(),
-                _ => {}
-            }
-            // Crash recovery: the queue and its hashes survive reopening.
-            db.close().await.unwrap();
-            let db = open(&store, provenance.clone()).await;
-            let owner = FileDatabase::new(db.clone());
-            for (index, expected) in hashes(&first_bytes).into_iter().enumerate() {
-                assert_eq!(
-                    owner.upload_chunk_hash(&first.location, index as u64).await.unwrap(),
-                    expected
-                );
-            }
-            assert!(owner
-                .open_upload_source(&first, LeasePlace::for_test().await)
-                .await
-                .unwrap()
-                .is_some());
-            if change == "retarget" {
-                let second = owner
-                    .uploads()
-                    .await
-                    .unwrap()
-                    .into_iter()
-                    .find(|upload| upload.id != first.id)
-                    .unwrap();
-                assert_eq!(count(&db, "_coven_file_chunks"), 4);
-                for (index, expected) in hashes(&second_bytes).into_iter().enumerate() {
-                    assert_eq!(
-                        owner.upload_chunk_hash(&second.location, index as u64).await.unwrap(),
-                        expected
-                    );
-                }
-            }
-            owner.complete_upload(first.id, ()).await.unwrap();
-            // Completing one upload cannot delete another's facts.
-            assert_eq!(count(&db, "_coven_file_chunks"), if change == "retarget" { 2 } else { 0 });
-            assert!(matches!(
-                owner.upload_chunk_hash(&first.location, 0).await,
-                Err(DbError::DamagedDatabase)
-            ));
-            db.close().await.unwrap();
+        }
+        "delete" => db
+            .write(|sql| {
+                sql.execute("DELETE FROM files", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap(),
+        _ => {}
+    }
+    // Crash recovery: the queue and its hashes survive reopening.
+    db.close().await.unwrap();
+    let db = open(&store, provenance.clone()).await;
+    let owner = FileDatabase::new(db.clone());
+    for (index, expected) in hashes(&first_bytes).into_iter().enumerate() {
+        assert_eq!(owner.upload_chunk_hash(&first.location, index as u64).await.unwrap(), expected);
+    }
+    assert!(owner
+        .open_upload_source(&first, LeasePlace::for_test().await)
+        .await
+        .unwrap()
+        .is_some());
+    if change == "retarget" {
+        let second = owner
+            .uploads()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|upload| upload.id != first.id)
+            .unwrap();
+        assert_eq!(count(&db, "_coven_file_chunks"), 4);
+        for (index, expected) in hashes(&second_bytes).into_iter().enumerate() {
+            assert_eq!(
+                owner.upload_chunk_hash(&second.location, index as u64).await.unwrap(),
+                expected
+            );
         }
     }
+    owner.complete_upload(first.id, ()).await.unwrap();
+    // Completing one upload cannot delete another's facts.
+    assert_eq!(count(&db, "_coven_file_chunks"), if change == "retarget" { 2 } else { 0 });
+    assert!(matches!(
+        owner.upload_chunk_hash(&first.location, 0).await,
+        Err(DbError::DamagedDatabase)
+    ));
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    chunk_hashes_belong_to_the_queued_upload;
+    a_queued_user_files_hashes_stay_as_its_row_stays(Provenance::UserProvided, "none");
+    a_queued_user_files_hashes_stay_as_its_row_takes_another_file(
+        Provenance::UserProvided,
+        "retarget"
+    );
+    a_queued_user_files_hashes_stay_as_its_row_goes(Provenance::UserProvided, "delete");
+    a_queued_app_files_hashes_stay_as_its_row_stays(Provenance::AppProvided, "none");
+    a_queued_app_files_hashes_stay_as_its_row_takes_another_file(
+        Provenance::AppProvided,
+        "retarget"
+    );
+    a_queued_app_files_hashes_stay_as_its_row_goes(Provenance::AppProvided, "delete");
 }
 
 #[tokio::test]
@@ -273,61 +280,65 @@ async fn a_damaged_queue_row_fails_the_query_instead_of_emptying_it() {
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn a_staged_file_and_its_upload_commit_or_roll_back_together() {
+async fn a_staged_file_commits_or_rolls_back_with_its_upload(provenance: Provenance) {
     use crate::test_support::count;
     use crate::test_support::files::owned_paths;
-    for provenance in [Provenance::AppProvided, Provenance::UserProvided] {
-        let store = TestStore::new();
-        let database = open(&store, provenance.clone()).await;
-        let originals = tempfile::tempdir().unwrap();
-        let owner = FileDatabase::new(database.clone());
-        database.inspect_writer(|sql, _| {
-            sql.fail_at(
-                "_coven_refuse_upload",
-                "BEFORE INSERT ON _coven_file_uploads",
-                "queue unavailable",
-            );
-        });
-        let rejected =
-            stage_kind(&database, &provenance, originals.path(), b"source".to_vec(), true).await;
-        assert!(matches!(rejected, Err(DbError::Sqlite(_))), "{rejected:?}");
-        assert_eq!(count(&database, "files"), 0);
-        assert_eq!(count(&database, "coven_files"), 0);
-        assert_eq!(count(&database, "_coven_device_files"), 0);
-        assert_eq!(count(&database, "_coven_user_files"), 0);
-        assert_eq!(count(&database, "_coven_file_chunks"), 0);
-        assert!(owned_paths(&store).is_empty());
-        assert!(owner.uploads().await.unwrap().is_empty());
-        database.inspect_writer(|sql, _| sql.batch("DROP TRIGGER _coven_refuse_upload").unwrap());
-        let file = stage_kind(&database, &provenance, originals.path(), b"source".to_vec(), true)
-            .await
-            .unwrap();
-        let reference = database.file_ref(file).await.unwrap();
-        assert!(matches!(
-            owner.open_local(&reference, LeasePlace::for_test().await).await.unwrap(),
-            coven_database_domains::Located::Here(_)
-        ));
-        let queued = owner.uploads().await.unwrap();
-        assert_eq!(queued.len(), 1);
-        assert_eq!(queued[0].files, [file]);
-        let queued_id = queued[0].id;
-        database
-            .write(|sql| {
-                sql.execute("UPDATE files SET title='renamed'", [])?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-        assert_eq!(owner.uploads().await.unwrap().len(), 1);
-        database.close().await.unwrap();
-        let database = open(&store, provenance.clone()).await;
-        let queued = FileDatabase::new(database.clone()).uploads().await.unwrap();
-        assert_eq!(queued.len(), 1);
-        assert_eq!(queued[0].id, queued_id);
-        assert_eq!(queued[0].files, [file]);
-        database.close().await.unwrap();
-    }
+    let store = TestStore::new();
+    let database = open(&store, provenance.clone()).await;
+    let originals = tempfile::tempdir().unwrap();
+    let owner = FileDatabase::new(database.clone());
+    database.inspect_writer(|sql, _| {
+        sql.fail_at(
+            "_coven_refuse_upload",
+            "BEFORE INSERT ON _coven_file_uploads",
+            "queue unavailable",
+        );
+    });
+    let rejected =
+        stage_kind(&database, &provenance, originals.path(), b"source".to_vec(), true).await;
+    assert!(matches!(rejected, Err(DbError::Sqlite(_))), "{rejected:?}");
+    assert_eq!(count(&database, "files"), 0);
+    assert_eq!(count(&database, "coven_files"), 0);
+    assert_eq!(count(&database, "_coven_device_files"), 0);
+    assert_eq!(count(&database, "_coven_user_files"), 0);
+    assert_eq!(count(&database, "_coven_file_chunks"), 0);
+    assert!(owned_paths(&store).is_empty());
+    assert!(owner.uploads().await.unwrap().is_empty());
+    database.inspect_writer(|sql, _| sql.batch("DROP TRIGGER _coven_refuse_upload").unwrap());
+    let file = stage_kind(&database, &provenance, originals.path(), b"source".to_vec(), true)
+        .await
+        .unwrap();
+    let reference = database.file_ref(file).await.unwrap();
+    assert!(matches!(
+        owner.open_local(&reference, LeasePlace::for_test().await).await.unwrap(),
+        coven_database_domains::Located::Here(_)
+    ));
+    let queued = owner.uploads().await.unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].files, [file]);
+    let queued_id = queued[0].id;
+    database
+        .write(|sql| {
+            sql.execute("UPDATE files SET title='renamed'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(owner.uploads().await.unwrap().len(), 1);
+    database.close().await.unwrap();
+    let database = open(&store, provenance.clone()).await;
+    let queued = FileDatabase::new(database.clone()).uploads().await.unwrap();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].id, queued_id);
+    assert_eq!(queued[0].files, [file]);
+    database.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_staged_file_commits_or_rolls_back_with_its_upload;
+    an_app_file_and_its_upload_commit_or_roll_back_together(Provenance::AppProvided);
+    a_users_file_and_its_upload_commit_or_roll_back_together(Provenance::UserProvided);
 }
 
 /// One verified range is one cache file and one row; each chunk in it reads

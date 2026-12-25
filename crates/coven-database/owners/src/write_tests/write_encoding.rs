@@ -154,65 +154,66 @@ async fn receive(db: &StoreDatabase, write: &WriteRecord, streamed: bool) -> App
     }
 }
 
-#[tokio::test]
-async fn far_future_writes_wait_only_for_causes_and_advance_stamps_after_clock_rollback() {
-    for streamed in [false, true] {
-        let ids = SequentialIds::new();
-        let source_store = TestStore::with_ids(&ids);
-        let receiver_store = TestStore::with_ids(&ids);
-        let source_clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(365 * 86400)));
-        let receiver_clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1)));
-        let source = open(&source_store, &source_clock).await;
-        let receiver = open(&receiver_store, &receiver_clock).await;
-        sql(&source, "INSERT INTO notes VALUES('n','future','')").await.unwrap();
-        source_clock.set(UNIX_EPOCH - Duration::from_secs(1));
-        sql(&source, "UPDATE notes SET title='after rollback'").await.unwrap();
-        let writes = records(&source);
-        assert!(writes[1].header.timestamp > writes[0].header.timestamp);
-        assert_eq!(
-            receive(&receiver, &writes[1], streamed).await,
-            ApplyOutcome::Waiting(WriteWait::Sources(vec![writes[1].parts[0].rows[0]
-                .sources
-                .generation
-                .clone()
-                .unwrap()]))
-        );
-        sql(&receiver, "INSERT INTO notes VALUES('local','before receiving','')").await.unwrap();
-        assert_eq!(records(&receiver)[0].header.timestamp.milliseconds(), 1_000);
-        receiver_clock.set(UNIX_EPOCH - Duration::from_secs(1));
-        for write in &writes {
-            assert_eq!(receive(&receiver, write, streamed).await, ApplyOutcome::Applied);
-        }
-        assert_eq!(receive(&receiver, &writes[1], streamed).await, ApplyOutcome::AlreadyApplied);
-        assert_eq!(
-            receiver
-                .read(|db| Ok::<_, DbError>(db.query_row(
-                    "SELECT title FROM notes WHERE id='n'",
-                    [],
-                    |r| r.get::<_, String>(0)
-                )?))
-                .await
-                .unwrap(),
-            "after rollback"
-        );
-        receiver.close().await.unwrap();
-        let receiver = open(&receiver_store, &receiver_clock).await;
-        sql(&receiver, "UPDATE notes SET title='received' WHERE id='n'").await.unwrap();
-        let outgoing = records(&receiver).pop().unwrap();
-        assert!(outgoing.header.timestamp > writes[1].header.timestamp);
-        assert_eq!(outgoing.header.read_through, 2);
-        for write in &writes {
-            receive(&source, write, streamed).await;
-        }
-        assert_eq!(receive(&source, &records(&receiver)[0], streamed).await, ApplyOutcome::Applied);
-        assert_eq!(receive(&source, &outgoing, streamed).await, ApplyOutcome::Applied);
-        assert_eq!(
-            frames(&source, Audience::Store).await,
-            frames(&receiver, Audience::Store).await
-        );
-        source.close().await.unwrap();
-        receiver.close().await.unwrap();
+async fn a_far_future_write_waits_only_for_its_causes(streamed: bool) {
+    let ids = SequentialIds::new();
+    let source_store = TestStore::with_ids(&ids);
+    let receiver_store = TestStore::with_ids(&ids);
+    let source_clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(365 * 86400)));
+    let receiver_clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1)));
+    let source = open(&source_store, &source_clock).await;
+    let receiver = open(&receiver_store, &receiver_clock).await;
+    sql(&source, "INSERT INTO notes VALUES('n','future','')").await.unwrap();
+    source_clock.set(UNIX_EPOCH - Duration::from_secs(1));
+    sql(&source, "UPDATE notes SET title='after rollback'").await.unwrap();
+    let writes = records(&source);
+    assert!(writes[1].header.timestamp > writes[0].header.timestamp);
+    assert_eq!(
+        receive(&receiver, &writes[1], streamed).await,
+        ApplyOutcome::Waiting(WriteWait::Sources(vec![writes[1].parts[0].rows[0]
+            .sources
+            .generation
+            .clone()
+            .unwrap()]))
+    );
+    sql(&receiver, "INSERT INTO notes VALUES('local','before receiving','')").await.unwrap();
+    assert_eq!(records(&receiver)[0].header.timestamp.milliseconds(), 1_000);
+    receiver_clock.set(UNIX_EPOCH - Duration::from_secs(1));
+    for write in &writes {
+        assert_eq!(receive(&receiver, write, streamed).await, ApplyOutcome::Applied);
     }
+    assert_eq!(receive(&receiver, &writes[1], streamed).await, ApplyOutcome::AlreadyApplied);
+    assert_eq!(
+        receiver
+            .read(|db| Ok::<_, DbError>(db.query_row(
+                "SELECT title FROM notes WHERE id='n'",
+                [],
+                |r| r.get::<_, String>(0)
+            )?))
+            .await
+            .unwrap(),
+        "after rollback"
+    );
+    receiver.close().await.unwrap();
+    let receiver = open(&receiver_store, &receiver_clock).await;
+    sql(&receiver, "UPDATE notes SET title='received' WHERE id='n'").await.unwrap();
+    let outgoing = records(&receiver).pop().unwrap();
+    assert!(outgoing.header.timestamp > writes[1].header.timestamp);
+    assert_eq!(outgoing.header.read_through, 2);
+    for write in &writes {
+        receive(&source, write, streamed).await;
+    }
+    assert_eq!(receive(&source, &records(&receiver)[0], streamed).await, ApplyOutcome::Applied);
+    assert_eq!(receive(&source, &outgoing, streamed).await, ApplyOutcome::Applied);
+    assert_eq!(frames(&source, Audience::Store).await, frames(&receiver, Audience::Store).await);
+    source.close().await.unwrap();
+    receiver.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_far_future_write_waits_only_for_its_causes;
+    far_future_writes_wait_only_for_causes_and_advance_stamps_after_clock_rollback(false);
+    streamed_far_future_writes_wait_only_for_causes_and_advance_stamps_after_clock_rollback(true);
 }
 
 #[tokio::test]

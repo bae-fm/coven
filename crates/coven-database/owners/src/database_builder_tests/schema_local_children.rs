@@ -15,64 +15,79 @@ const PARENTS: &str = "CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY,code TE
 /// Coven applies a change to a synced non-key value with an UPDATE, so a local
 /// key into it, or into a local value a following key rewrites, must follow
 /// the update; key columns change by delete and insert (§9.1).
-#[tokio::test]
-async fn local_keys_into_values_coven_updates_must_follow_them() {
-    let pins = "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE";
-    for (local, refused) in [
-        (format!("{pins})"), Some("pins")),
-        (format!("{pins} ON UPDATE NO ACTION)"), Some("pins")),
-        (format!("{pins} ON UPDATE RESTRICT)"), Some("pins")),
-        (format!("{pins} ON UPDATE CASCADE)"), None),
-        (format!("{pins} ON UPDATE SET NULL)"), None),
-        (
-            "CREATE TABLE pins(id INTEGER PRIMARY KEY, note TEXT REFERENCES parents(id) ON DELETE CASCADE)".into(),
-            None,
+async fn a_local_key_into_a_value_coven_updates_must_follow_it(local: &str, refused: Option<&str>) {
+    let schema = format!("{PARENTS}; {local}");
+    let check = |result: Result<StoreDatabase, coven_database_base::OpenError>| match refused {
+        Some(table) => assert!(
+            matches!(database_error(result.err().expect("refused")), DbError::Schema(SchemaError::LocalChildUpdate { table: t, column }) if t == table && column == "code"),
+            "{local}"
         ),
-        (
-            format!("{pins} ON UPDATE CASCADE); CREATE TABLE marks(id INTEGER PRIMARY KEY, code TEXT REFERENCES pins(code) ON DELETE CASCADE)"),
-            Some("marks"),
-        ),
-        (
-            format!("{pins} ON UPDATE SET NULL); CREATE TABLE marks(id INTEGER PRIMARY KEY, code TEXT REFERENCES pins(code) ON DELETE CASCADE ON UPDATE RESTRICT)"),
-            Some("marks"),
-        ),
-        (
-            format!("{pins} ON UPDATE CASCADE); CREATE TABLE marks(id INTEGER PRIMARY KEY, code TEXT REFERENCES pins(code) ON DELETE CASCADE ON UPDATE CASCADE)"),
-            None,
-        ),
-        (
-            format!("{pins} ON UPDATE CASCADE); CREATE TABLE marks(id INTEGER PRIMARY KEY, pin TEXT REFERENCES pins(id) ON DELETE CASCADE)"),
-            None,
-        ),
-    ] {
-        let schema = format!("{PARENTS}; {local}");
-        let check = |result: Result<StoreDatabase, coven_database_base::OpenError>| match refused {
-            Some(table) => assert!(
-                matches!(database_error(result.err().expect("refused")), DbError::Schema(SchemaError::LocalChildUpdate { table: t, column }) if t == table && column == "code"),
-                "{local}"
-            ),
-            None => drop(result.expect(&local)),
-        };
-        let store = TestStore::new();
-        let migration = schema.clone();
-        check(
-            store
-                .builder(
-                    vec![shared("parents")],
-                    vec![Migration::addition_with(1, "schema", move |sql| {
-                        sql.execute_batch(&migration)?;
-                        Ok(())
-                    })],
-                )
-                .open()
-                .await,
-        );
-        let store = TestStore::new();
-        let db = store.builder(vec![], vec![]).open().await.unwrap();
-        db.inspect_writer(|writer, _| writer.batch(&schema).unwrap());
-        db.close().await.unwrap();
-        check(store.builder(vec![shared("parents")], vec![]).open().await);
-    }
+        None => drop(result.expect(local)),
+    };
+    let store = TestStore::new();
+    let migration = schema.clone();
+    check(
+        store
+            .builder(
+                vec![shared("parents")],
+                vec![Migration::addition_with(1, "schema", move |sql| {
+                    sql.execute_batch(&migration)?;
+                    Ok(())
+                })],
+            )
+            .open()
+            .await,
+    );
+    let store = TestStore::new();
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    db.inspect_writer(|writer, _| writer.batch(&schema).unwrap());
+    db.close().await.unwrap();
+    check(store.builder(vec![shared("parents")], vec![]).open().await);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_local_key_into_a_value_coven_updates_must_follow_it;
+    a_local_key_naming_no_update_action_is_refused(
+        "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE)",
+        Some("pins")
+    );
+    a_local_key_that_ignores_updates_is_refused(
+        "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE ON UPDATE NO ACTION)",
+        Some("pins")
+    );
+    a_local_key_that_restricts_updates_is_refused(
+        "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE ON UPDATE RESTRICT)",
+        Some("pins")
+    );
+    a_local_key_that_cascades_updates_is_accepted(
+        "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE ON UPDATE CASCADE)",
+        None
+    );
+    a_local_key_that_nulls_on_updates_is_accepted(
+        "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE ON UPDATE SET NULL)",
+        None
+    );
+    a_local_key_into_a_key_column_is_accepted(
+        "CREATE TABLE pins(id INTEGER PRIMARY KEY, note TEXT REFERENCES parents(id) ON DELETE CASCADE)",
+        None
+    );
+    a_local_key_into_a_cascading_local_value_must_follow_it(
+        "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE ON UPDATE CASCADE); CREATE TABLE marks(id INTEGER PRIMARY KEY, code TEXT REFERENCES pins(code) ON DELETE CASCADE)",
+        Some("marks")
+    );
+    a_local_key_into_a_nulling_local_value_must_follow_it(
+        "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE ON UPDATE SET NULL); CREATE TABLE marks(id INTEGER PRIMARY KEY, code TEXT REFERENCES pins(code) ON DELETE CASCADE ON UPDATE RESTRICT)",
+        Some("marks")
+    );
+    a_local_key_following_a_cascading_local_value_is_accepted(
+        "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE ON UPDATE CASCADE); CREATE TABLE marks(id INTEGER PRIMARY KEY, code TEXT REFERENCES pins(code) ON DELETE CASCADE ON UPDATE CASCADE)",
+        None
+    );
+    a_local_key_into_a_following_tables_key_is_accepted(
+        "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE ON UPDATE CASCADE); CREATE TABLE marks(id INTEGER PRIMARY KEY, pin TEXT REFERENCES pins(id) ON DELETE CASCADE)",
+        None
+    );
 }
 
 /// The counterexample `LocalUpdate.stuck_forever`: a local pin added outside
@@ -110,46 +125,53 @@ async fn a_local_key_that_does_not_follow_stops_every_apply() {
 
 /// `LocalUpdate.chain_holds`: accepted keys follow the applied rename through
 /// a chain of local tables.
-#[tokio::test]
-async fn an_applied_rename_reaches_every_following_local_key() {
-    for (action, expected) in [("CASCADE", Some("b")), ("SET NULL", None)] {
-        let store = TestStore::new();
-        let schema = format!("{PARENTS}; CREATE TABLE pins(id INTEGER PRIMARY KEY, code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE ON UPDATE {action}); CREATE TABLE marks(id INTEGER PRIMARY KEY, code TEXT REFERENCES pins(code) ON DELETE CASCADE ON UPDATE CASCADE)");
-        let db = store
-            .builder(
-                vec![shared("parents")],
-                vec![Migration::addition_with(1, "schema", move |sql| {
-                    sql.execute_batch(&schema)?;
-                    Ok(())
-                })],
-            )
-            .open()
-            .await
-            .unwrap();
-        crate::write::tests::sql(
+async fn an_applied_rename_reaches_the_local_keys(
+    action: &'static str,
+    expected: Option<&'static str>,
+) {
+    let store = TestStore::new();
+    let schema = format!("{PARENTS}; CREATE TABLE pins(id INTEGER PRIMARY KEY, code TEXT UNIQUE REFERENCES parents(code) ON DELETE CASCADE ON UPDATE {action}); CREATE TABLE marks(id INTEGER PRIMARY KEY, code TEXT REFERENCES pins(code) ON DELETE CASCADE ON UPDATE CASCADE)");
+    let db = store
+        .builder(
+            vec![shared("parents")],
+            vec![Migration::addition_with(1, "schema", move |sql| {
+                sql.execute_batch(&schema)?;
+                Ok(())
+            })],
+        )
+        .open()
+        .await
+        .unwrap();
+    crate::write::tests::sql(
             &db,
             "INSERT INTO parents VALUES('p','a'); INSERT INTO pins VALUES(NULL,'a'); INSERT INTO marks VALUES(NULL,'a')",
         )
         .await
         .unwrap();
-        remote_update(&db, "parents", "p", &[("code", Value::Text("b".into()))]).await;
-        db.read(move |sql| {
-            for table in ["pins", "marks"] {
-                assert_eq!(
-                    sql.query_row(&format!("SELECT code FROM {table}"), [], |r| {
-                        r.get::<_, Option<String>>(0)
-                    })?
-                    .as_deref(),
-                    expected,
-                    "{action} {table}"
-                );
-            }
-            Ok::<_, DbError>(())
-        })
-        .await
-        .unwrap();
-        db.close().await.unwrap();
-    }
+    remote_update(&db, "parents", "p", &[("code", Value::Text("b".into()))]).await;
+    db.read(move |sql| {
+        for table in ["pins", "marks"] {
+            assert_eq!(
+                sql.query_row(&format!("SELECT code FROM {table}"), [], |r| {
+                    r.get::<_, Option<String>>(0)
+                })?
+                .as_deref(),
+                expected,
+                "{action} {table}"
+            );
+        }
+        Ok::<_, DbError>(())
+    })
+    .await
+    .unwrap();
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_applied_rename_reaches_the_local_keys;
+    an_applied_rename_reaches_every_cascading_local_key("CASCADE", Some("b"));
+    an_applied_rename_nulls_every_nulling_local_key("SET NULL", None);
 }
 
 #[tokio::test]
@@ -191,22 +213,26 @@ async fn set_default_between_local_tables_remains_sqlites_action() {
         .unwrap();
 }
 
-#[tokio::test]
-async fn local_children_can_reference_unique_nonprimary_values() {
-    for synced_parent in [false, true] {
-        let store = TestStore::new();
-        let tables = if synced_parent { vec![shared("parents")] } else { vec![] };
-        let db = store.schema(tables, "CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE); CREATE TABLE children(id INTEGER PRIMARY KEY, parent TEXT REFERENCES parents(code) ON DELETE CASCADE ON UPDATE CASCADE)").await.unwrap();
-        crate::write::tests::sql(&db, "INSERT INTO parents VALUES('p','old'); INSERT INTO children VALUES(NULL,'old'); UPDATE parents SET code='new'").await.unwrap();
-        db.read(|sql| {
-            assert_eq!(
-                sql.query_row("SELECT parent FROM children", [], |r| r.get::<_, String>(0))?,
-                "new"
-            );
-            Ok::<_, DbError>(())
-        })
-        .await
-        .unwrap();
-        db.close().await.unwrap();
-    }
+async fn a_local_child_can_reference_a_unique_value(synced_parent: bool) {
+    let store = TestStore::new();
+    let tables = if synced_parent { vec![shared("parents")] } else { vec![] };
+    let db = store.schema(tables, "CREATE TABLE parents(id TEXT NOT NULL PRIMARY KEY,code TEXT UNIQUE); CREATE TABLE children(id INTEGER PRIMARY KEY, parent TEXT REFERENCES parents(code) ON DELETE CASCADE ON UPDATE CASCADE)").await.unwrap();
+    crate::write::tests::sql(&db, "INSERT INTO parents VALUES('p','old'); INSERT INTO children VALUES(NULL,'old'); UPDATE parents SET code='new'").await.unwrap();
+    db.read(|sql| {
+        assert_eq!(
+            sql.query_row("SELECT parent FROM children", [], |r| r.get::<_, String>(0))?,
+            "new"
+        );
+        Ok::<_, DbError>(())
+    })
+    .await
+    .unwrap();
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_local_child_can_reference_a_unique_value;
+    a_local_child_can_reference_a_local_unique_value(false);
+    a_local_child_can_reference_a_synced_unique_value(true);
 }

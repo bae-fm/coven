@@ -1,7 +1,8 @@
 use super::*;
 use crate::test_support::TestStore;
 use crate::test_utils::{notes_migrations, notes_tables};
-use coven_database_base::OpenError;
+use coven_database_base::{OpenError, OperationId};
+use coven_database_domains::ClaimWork;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::{SettingsError, StoreLockError};
 
@@ -248,44 +249,46 @@ async fn dropped_bootstrap_reopen_waits_for_the_active_read_to_finish() {
     resumed.cancel().unwrap();
 }
 
-#[tokio::test]
-async fn reopening_a_dropped_or_closing_database_waits_for_its_active_read() {
-    use std::{
-        future::{poll_fn, Future},
-        task::Poll,
-    };
-    for close in [false, true] {
-        let store = TestStore::new();
-        let database = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
-        let (entered, entry) = tokio::sync::oneshot::channel();
-        let (release, released) = std::sync::mpsc::channel();
-        let read = database.start_read(move |_| {
-            entered.send(()).unwrap();
-            released.recv_timeout(HANG_GUARD).unwrap();
-            Ok::<_, DbError>(())
-        });
-        entry.await.unwrap();
-        if close {
-            let mut closing = Box::pin(database.close());
-            poll_fn(|cx| {
-                assert!(closing.as_mut().poll(cx).is_pending());
-                Poll::Ready(())
-            })
-            .await;
-            // The close continues even when its caller stops awaiting it.
-            drop(closing);
-        }
-        drop(database);
-        let waits = store.when_open_waits();
-        let mut reopen = Box::pin(store.builder(notes_tables(), notes_migrations()).open());
-        crate::test_support::until_waiting(&mut reopen, waits).await;
-        assert_other_process_refuses_writer(&store);
-        release.send(()).unwrap();
-        read.await.unwrap();
-        let reopened = reopen.await.unwrap();
-        assert_eq!(reopened.schema_version().await.unwrap(), 1);
-        reopened.close().await.unwrap();
+async fn reopening_waits_for_an_active_read(close: bool) {
+    use std::future::{poll_fn, Future};
+    use std::task::Poll;
+    let store = TestStore::new();
+    let database = store.builder(notes_tables(), notes_migrations()).open().await.unwrap();
+    let (entered, entry) = tokio::sync::oneshot::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let read = database.start_read(move |_| {
+        entered.send(()).unwrap();
+        released.recv_timeout(HANG_GUARD).unwrap();
+        Ok::<_, DbError>(())
+    });
+    entry.await.unwrap();
+    if close {
+        let mut closing = Box::pin(database.close());
+        poll_fn(|cx| {
+            assert!(closing.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        // The close continues even when its caller stops awaiting it.
+        drop(closing);
     }
+    drop(database);
+    let waits = store.when_open_waits();
+    let mut reopen = Box::pin(store.builder(notes_tables(), notes_migrations()).open());
+    crate::test_support::until_waiting(&mut reopen, waits).await;
+    assert_other_process_refuses_writer(&store);
+    release.send(()).unwrap();
+    read.await.unwrap();
+    let reopened = reopen.await.unwrap();
+    assert_eq!(reopened.schema_version().await.unwrap(), 1);
+    reopened.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    reopening_waits_for_an_active_read;
+    reopening_a_dropped_database_waits_for_its_active_read(false);
+    reopening_a_closing_database_waits_for_its_active_read(true);
 }
 
 #[tokio::test]
@@ -374,10 +377,8 @@ async fn dropping_a_write_caller_makes_reopen_wait_for_its_commit() {
 
 #[tokio::test]
 async fn cancelling_close_while_file_work_is_held_does_not_cancel_release() {
-    use std::{
-        future::{poll_fn, Future},
-        task::Poll,
-    };
+    use std::future::{poll_fn, Future};
+    use std::task::Poll;
     let store = TestStore::new();
     let database = store.builder(vec![], vec![]).open().await.unwrap();
     let lease = database.writer.file_tasks.clone().read_owned().await;
@@ -488,41 +489,44 @@ async fn a_panicking_migration_fails_the_open_with_its_message() {
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn callback_panics_release_the_writer_and_reserve_nothing() {
-    for work in [
-        coven_database_domains::ClaimWork::Writes(1),
-        coven_database_domains::ClaimWork::Operation(coven_database_base::OperationId(1)),
-    ] {
-        let store = TestStore::new();
-        let db = store.builder(vec![], vec![]).open().await.unwrap();
-        let error = db
-            .begin_claim(
-                work,
-                |_| -> Result<coven_database_domains::ClaimAttempt<std::io::Empty>, DbError> {
-                    panic!("no slot bytes")
-                },
-            )
-            .await
-            .unwrap_err();
-        assert!(matches!(&error, DbError::Bug(bug) if bug.message == "no slot bytes"), "{error:?}");
-        assert!(db.current_claim().await.unwrap().is_none());
-        let claim = db
-            .begin_claim(coven_database_domains::ClaimWork::Writes(1), |_| {
-                Ok::<_, coven_database_base::DbError>(coven_database_domains::ClaimAttempt {
-                    path: coven_format::path::ObjectPath::slot(
-                        crate::test_support::store_id(),
-                        1u64.try_into().unwrap(),
-                    ),
-                    bytes: Box::new(std::io::Cursor::new(vec![7])),
-                })
+async fn a_panicking_claim_releases_the_writer(work: ClaimWork) {
+    let store = TestStore::new();
+    let db = store.builder(vec![], vec![]).open().await.unwrap();
+    let error = db
+        .begin_claim(
+            work,
+            |_| -> Result<coven_database_domains::ClaimAttempt<std::io::Empty>, DbError> {
+                panic!("no slot bytes")
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(&error, DbError::Bug(bug) if bug.message == "no slot bytes"), "{error:?}");
+    assert!(db.current_claim().await.unwrap().is_none());
+    let claim = db
+        .begin_claim(coven_database_domains::ClaimWork::Writes(1), |_| {
+            Ok::<_, coven_database_base::DbError>(coven_database_domains::ClaimAttempt {
+                path: coven_format::path::ObjectPath::slot(
+                    crate::test_support::store_id(),
+                    1u64.try_into().unwrap(),
+                ),
+                bytes: Box::new(std::io::Cursor::new(vec![7])),
             })
-            .await
-            .unwrap();
-        assert_eq!(claim.number, 1);
-        db.write(|_| Ok(())).await.unwrap();
-        db.close().await.unwrap();
-    }
+        })
+        .await
+        .unwrap();
+    assert_eq!(claim.number, 1);
+    db.write(|_| Ok(())).await.unwrap();
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_panicking_claim_releases_the_writer;
+    a_panicking_claim_of_writes_releases_the_writer_and_reserves_nothing(ClaimWork::Writes(1));
+    a_panicking_claim_of_an_operation_releases_the_writer_and_reserves_nothing(
+        ClaimWork::Operation(OperationId(1))
+    );
 }
 
 #[tokio::test]
@@ -640,86 +644,89 @@ async fn a_panicking_write_whose_rollback_fails_keeps_its_bug_and_fails_the_hand
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn a_failed_rollback_after_snapshot_checks_fails_the_handle() {
-    // Checks that pass report the failed ROLLBACK; checks that fail report both.
-    for valid in [true, false] {
-        let store = TestStore::new();
-        let open = || store.builder(notes_tables(), notes_migrations()).open();
-        let db = open().await.unwrap();
-        db.write(|sql| {
-            sql.execute(
-                "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001','kept','')",
-                [],
-            )?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-        let snapshot =
-            crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
-        let (id, prefix, input, author) = snapshot.input();
-        crate::test_support::snapshots::validate_one(
-            &db,
-            id,
-            prefix,
-            input,
-            author,
-            std::sync::Arc::new(crate::test_utils::TestAuthorship),
-        )
-        .await
-        .unwrap();
-        let (id, prefix, input, author) = snapshot.input();
-        let input = if valid {
-            input
-        } else {
-            // Framing is checked before acquiring the writer. This failure
-            // belongs to installation: a cell isn't what SQLite stores.
-            let (header, mut records) = crate::test_support::snapshots::decode(&snapshot);
-            crate::test_support::snapshots::unstored_title(&mut records);
-            let (mut encoder, mut bytes) =
-                coven_format::snapshot::SnapshotEncoder::start(header).unwrap();
-            for record in records {
-                bytes.extend(encoder.record(record).unwrap());
-            }
-            bytes.extend(encoder.finish().unwrap());
-            std::io::Cursor::new(bytes)
-        };
-        db.inspect_writer(|writer, _| writer.refuse_transaction_end(true));
-        let error = crate::test_support::snapshots::validate_one(
-            &db,
-            id,
-            prefix,
-            input,
-            author,
-            std::sync::Arc::new(crate::test_utils::TestAuthorship),
-        )
-        .await
-        .unwrap_err();
-        if valid {
-            assert!(matches!(error, DbError::Sqlite(_)), "{error:?}");
-        } else {
-            assert!(
-                matches!(&error, DbError::Rollback { operation, .. } if !matches!(**operation, DbError::Sqlite(_) | DbError::RollbackFailed)),
-                "{error:?}"
-            );
+/// Checks that pass report the failed ROLLBACK; checks that fail report both.
+async fn a_snapshot_checks_failed_rollback_fails_the_handle(valid: bool) {
+    let store = TestStore::new();
+    let open = || store.builder(notes_tables(), notes_migrations()).open();
+    let db = open().await.unwrap();
+    db.write(|sql| {
+        sql.execute(
+            "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001','kept','')",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
+    let (id, prefix, input, author) = snapshot.input();
+    crate::test_support::snapshots::validate_one(
+        &db,
+        id,
+        prefix,
+        input,
+        author,
+        std::sync::Arc::new(crate::test_utils::TestAuthorship),
+    )
+    .await
+    .unwrap();
+    let (id, prefix, input, author) = snapshot.input();
+    let input = if valid {
+        input
+    } else {
+        // Framing is checked before acquiring the writer. This failure
+        // belongs to installation: a cell isn't what SQLite stores.
+        let (header, mut records) = crate::test_support::snapshots::decode(&snapshot);
+        crate::test_support::snapshots::unstored_title(&mut records);
+        let (mut encoder, mut bytes) =
+            coven_format::snapshot::SnapshotEncoder::start(header).unwrap();
+        for record in records {
+            bytes.extend(encoder.record(record).unwrap());
         }
-        let scratch = db.inspect_writer(|writer, _| {
-            writer
-                .query_row(
-                    "SELECT count(*) FROM temp.sqlite_schema WHERE name='_coven_snapshot_columns'",
-                    [],
-                    |r| r.get::<_, i64>(0),
-                )
-                .unwrap()
-        });
-        assert_eq!(scratch, 1, "the writer is still inside the checks' transaction");
-        assert!(matches!(db.write(|_| Ok(())).await, Err(DbError::RollbackFailed)));
-        db.close().await.unwrap();
-        let db = open().await.unwrap();
-        db.write(|_| Ok(())).await.unwrap();
-        db.close().await.unwrap();
+        bytes.extend(encoder.finish().unwrap());
+        std::io::Cursor::new(bytes)
+    };
+    db.inspect_writer(|writer, _| writer.refuse_transaction_end(true));
+    let error = crate::test_support::snapshots::validate_one(
+        &db,
+        id,
+        prefix,
+        input,
+        author,
+        std::sync::Arc::new(crate::test_utils::TestAuthorship),
+    )
+    .await
+    .unwrap_err();
+    if valid {
+        assert!(matches!(error, DbError::Sqlite(_)), "{error:?}");
+    } else {
+        assert!(
+            matches!(&error, DbError::Rollback { operation, .. } if !matches!(**operation, DbError::Sqlite(_) | DbError::RollbackFailed)),
+            "{error:?}"
+        );
     }
+    let scratch = db.inspect_writer(|writer, _| {
+        writer
+            .query_row(
+                "SELECT count(*) FROM temp.sqlite_schema WHERE name='_coven_snapshot_columns'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+    });
+    assert_eq!(scratch, 1, "the writer is still inside the checks' transaction");
+    assert!(matches!(db.write(|_| Ok(())).await, Err(DbError::RollbackFailed)));
+    db.close().await.unwrap();
+    let db = open().await.unwrap();
+    db.write(|_| Ok(())).await.unwrap();
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_snapshot_checks_failed_rollback_fails_the_handle;
+    a_failed_rollback_after_passing_snapshot_checks_fails_the_handle(true);
+    a_failed_rollback_after_failing_snapshot_checks_fails_the_handle(false);
 }
 
 /// A self-replacement's operation pauses app writes from its insertion until

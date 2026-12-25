@@ -1,9 +1,12 @@
 use crate::test_support::count;
-use crate::test_support::files::{complete_uploads, namespaces, stage, tables};
-use crate::test_support::{database_error, TestStore};
+use crate::test_support::files::{
+    complete_uploads, namespaces, reaches_an_internal_table, runs_too_early, stage, tables,
+    trigger_is_refused, writes_a_synced_table,
+};
+use crate::test_support::TestStore;
 use crate::FileDatabase;
 use coven_database_base::sqlite::StoreSql;
-use coven_database_base::{DbError, Provenance, SchemaError};
+use coven_database_base::{DbError, Provenance};
 use coven_database_transactions::Migration;
 
 /// The app's files table, and a local table its triggers keep: the rows
@@ -199,84 +202,64 @@ async fn a_migration_leaves_each_unchanged_pin_alone() {
     db.close().await.unwrap();
 }
 
-/// A trigger on `coven_pins` is the app's local trigger: it runs after the
-/// change, writes only local tables, itself or through the triggers it
-/// fires, and reads and calls only what app SQL may. Coven refuses any
-/// other as the migration declaring it ends, and the app still can't write
-/// the table (§9.4).
-#[tokio::test]
-async fn coven_refuses_a_pin_trigger_that_could_break_its_rules() {
-    const FILES: &str = "CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT,title TEXT)";
-    let timing = || {
-        DbError::Schema(SchemaError::TriggerTiming {
-            trigger: "skip".into(),
-            table: "coven_pins".into(),
-        })
-    };
-    let target =
-        |trigger: &str| DbError::TriggerTarget { trigger: trigger.into(), table: "files".into() };
-    for (trigger, expected) in [
-        (
-            "CREATE TRIGGER skip BEFORE INSERT ON coven_pins BEGIN SELECT RAISE(IGNORE); END",
-            timing(),
-        ),
-        // A trigger that names no time runs before its change.
-        (
-            "CREATE TRIGGER skip INSERT ON coven_pins BEGIN SELECT 1; END",
-            timing(),
-        ),
-        (
-            "CREATE TRIGGER title AFTER INSERT ON coven_pins BEGIN UPDATE files SET title='pinned'; END",
-            target("title"),
-        ),
-        (
-            "CREATE TABLE seen(file TEXT NOT NULL PRIMARY KEY);
+const FILES: &str = "CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT,title TEXT)";
+
+// A trigger on `coven_pins` is the app's local trigger: it runs after the
+// change, writes only local tables, itself or through the triggers it
+// fires, and reads and calls only what app SQL may. Coven refuses any
+// other as the migration declaring it ends, and the app still can't write
+// the table (§9.4).
+coven_foundation::test_cases! {
+    tokio::test;
+    trigger_is_refused;
+    a_pin_trigger_before_the_change_is_refused(
+        FILES,
+        "CREATE TRIGGER skip BEFORE INSERT ON coven_pins BEGIN SELECT RAISE(IGNORE); END",
+        runs_too_early("coven_pins")
+    );
+    a_pin_trigger_naming_no_time_is_refused(
+        FILES,
+        "CREATE TRIGGER skip INSERT ON coven_pins BEGIN SELECT 1; END",
+        runs_too_early("coven_pins")
+    );
+    a_pin_trigger_writing_a_synced_table_is_refused(
+        FILES,
+        "CREATE TRIGGER title AFTER INSERT ON coven_pins BEGIN UPDATE files SET title='pinned'; END",
+        writes_a_synced_table("title")
+    );
+    a_pin_trigger_reaching_a_synced_table_through_another_is_refused(
+        FILES,
+        "CREATE TABLE seen(file TEXT NOT NULL PRIMARY KEY);
              CREATE TRIGGER seen AFTER DELETE ON coven_pins BEGIN INSERT INTO seen VALUES(OLD.file); END;
              CREATE TRIGGER titled AFTER INSERT ON seen BEGIN UPDATE files SET title='unpinned'; END",
-            target("titled"),
-        ),
-        (
-            coven_database_base::internal_schema::pins::TRIGGER_DELETING_THE_CACHE,
-            DbError::InternalTable {
-                table: "_coven_cache".into(),
-            },
-        ),
-        // It reads only what app SQL may: coven's cache stays out of reach.
-        (
-            "CREATE TABLE cached(path TEXT NOT NULL PRIMARY KEY);
+        writes_a_synced_table("titled")
+    );
+    a_pin_trigger_deleting_the_cache_is_refused(
+        FILES,
+        coven_database_base::internal_schema::pins::TRIGGER_DELETING_THE_CACHE,
+        reaches_an_internal_table("_coven_cache")
+    );
+    a_pin_trigger_reading_the_cache_is_refused(
+        FILES,
+        "CREATE TABLE cached(path TEXT NOT NULL PRIMARY KEY);
              CREATE TRIGGER copy AFTER INSERT ON coven_pins BEGIN
                  INSERT INTO cached SELECT path FROM _coven_cache;
              END",
-            DbError::InternalTable {
-                table: "_coven_cache".into(),
-            },
-        ),
-        (
-            "CREATE TABLE sending(files TEXT NOT NULL PRIMARY KEY);
+        reaches_an_internal_table("_coven_cache")
+    );
+    a_pin_trigger_reading_what_uploads_is_refused(
+        FILES,
+        "CREATE TABLE sending(files TEXT NOT NULL PRIMARY KEY);
              CREATE TRIGGER sent AFTER DELETE ON coven_pins BEGIN
                  INSERT INTO sending SELECT object FROM _coven_sending;
              END",
-            DbError::InternalTable {
-                table: "_coven_sending".into(),
-            },
-        ),
-    ] {
-        let store = TestStore::new();
-        let error = store
-            .builder(
-                tables(),
-                vec![
-                    Migration::addition(1, "files", FILES),
-                    Migration::addition(2, "follow", trigger),
-                ],
-            )
-            .open()
-            .await
-            .err()
-            .expect("the trigger is refused");
-        let error = database_error(error);
-        assert_eq!(error.to_string(), expected.to_string(), "{trigger}");
-    }
+        reaches_an_internal_table("_coven_sending")
+    );
+}
+
+/// The app follows `coven_pins` and writes none of its rows (§9.4).
+#[tokio::test]
+async fn the_app_writes_no_pin() {
     let store = TestStore::new();
     let db = open(&store, vec![Migration::addition(1, "files", FOLLOWED)]).await;
     for statement in ["INSERT INTO coven_pins VALUES('file')", "DELETE FROM coven_pins"] {
