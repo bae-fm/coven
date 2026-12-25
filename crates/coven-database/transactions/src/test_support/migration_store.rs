@@ -30,7 +30,6 @@ pub struct MigrationStore {
 }
 
 /// A store that a test process makes once and each of its tests copies.
-#[derive(Default)]
 pub struct MadeStore(OnceLock<StoreFiles>);
 
 impl MadeStore {

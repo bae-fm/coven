@@ -61,12 +61,6 @@ impl<const N: usize, T: Clone> MadeStores<N, T> {
     }
 }
 
-impl<const N: usize, T: Clone> Default for MadeStores<N, T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// A temporary folder that takes one store.
 fn layout(bugs: coven_foundation::task::BugSinkRef) -> (StoreDirectories, tempfile::TempDir) {
     let temporary = tempfile::tempdir().unwrap();
