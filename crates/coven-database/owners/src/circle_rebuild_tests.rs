@@ -1,8 +1,8 @@
 use super::*;
 use crate::test_support::migrations::connect;
 use crate::test_support::snapshots::{author, frames, SnapshotFrames};
-use crate::test_support::TestStore;
 use crate::test_support::{count, sql};
+use crate::test_support::{MadeStores, TestStore};
 use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_foundation::files::FileArea;
@@ -50,35 +50,57 @@ fn schema_of(rebuild: &RebuildDatabase, table: &'static str) -> String {
     })
 }
 
-/// A device at version 1 holding a pin in Garden, and its snapshots.
+/// A device at version 1 holding a pin in Garden, and its snapshots of the
+/// circle and of the store. Its id is the one each `TestStore::new` takes.
 async fn version_one() -> (TestStore, StoreDatabase, SnapshotFrames, SnapshotFrames) {
-    version_one_with(&SequentialIds::new()).await
+    static MADE: MadeVersionOne = MadeStores::new();
+    copy_version_one(&MADE, &SequentialIds::new()).await
 }
 
-async fn version_one_with(
+/// `version_one` with an id of its own, the one after the app's store that
+/// alone took `ids` before.
+async fn version_one_beside_app(
     ids: &SequentialIds,
 ) -> (TestStore, StoreDatabase, SnapshotFrames, SnapshotFrames) {
-    let store = TestStore::with_ids(ids);
-    let db =
-        store.builder(tables(), vec![Migration::addition(1, "pins", PINS)]).open().await.unwrap();
-    connect(&db).await;
-    store.join_circle(&db, garden());
-    let statement = format!(
-        "INSERT INTO pins VALUES('00000000-0000-4000-8000-000000000001','{}','song')",
-        Audience::Circle(garden())
-    );
-    db.write(move |context| {
-        context.execute_batch(&statement)?;
-        Ok(())
-    })
-    .await
-    .unwrap();
-    let circle = frames(&db, Audience::Circle(garden())).await;
-    let store_frames = crate::test_support::snapshots::capture(
-        &db,
-        crate::test_support::snapshots::id(Audience::Store),
-    )
-    .await;
+    static MADE: MadeVersionOne = MadeStores::new();
+    copy_version_one(&MADE, ids).await
+}
+
+/// The store at version 1, with its circle's and its store's snapshots.
+type MadeVersionOne = MadeStores<1, (SnapshotFrames, SnapshotFrames)>;
+
+async fn copy_version_one(
+    made: &MadeVersionOne,
+    ids: &SequentialIds,
+) -> (TestStore, StoreDatabase, SnapshotFrames, SnapshotFrames) {
+    let open = async |store: &TestStore| {
+        store.builder(tables(), vec![Migration::addition(1, "pins", PINS)]).open().await.unwrap()
+    };
+    let ([store], (circle, store_frames)) = made
+        .copy(ids, async |[store]| {
+            let db = open(store).await;
+            connect(&db).await;
+            store.join_circle(&db, garden());
+            let statement = format!(
+                "INSERT INTO pins VALUES('00000000-0000-4000-8000-000000000001','{}','song')",
+                Audience::Circle(garden())
+            );
+            db.write(move |context| {
+                context.execute_batch(&statement)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            let circle = frames(&db, Audience::Circle(garden())).await;
+            let store_frames = crate::test_support::snapshots::capture(
+                &db,
+                crate::test_support::snapshots::id(Audience::Store),
+            )
+            .await;
+            ([db], (circle, store_frames))
+        })
+        .await;
+    let db = open(&store).await;
     (store, db, circle, store_frames)
 }
 
@@ -295,7 +317,7 @@ async fn writes_above_the_rebuilds_version_are_kept_as_lost_values_not_waited_fo
     let ids = SequentialIds::new();
     let store = TestStore::with_ids(&ids);
     let app = open_app(&store).await;
-    let (_source_store, source, circle, store_frames) = version_one_with(&ids).await;
+    let (_source_store, source, circle, store_frames) = version_one_beside_app(&ids).await;
     // A device on the newest app: its writes carry schema version 3.
     let newest_store = TestStore::with_ids(&ids);
     let newest = open_app(&newest_store).await;
@@ -382,7 +404,7 @@ async fn a_migration_marker_is_consumed_without_waiting() {
     use coven_format::write::WriteDisposition;
     let store = TestStore::with_ids(&ids);
     let app = open_app(&store).await;
-    let (_source_store, source, circle, store_frames) = version_one_with(&ids).await;
+    let (_source_store, source, circle, store_frames) = version_one_beside_app(&ids).await;
     let (_newest_store, newest, writes) = newest_writes(&ids, "ahead").await;
     let marker: Vec<_> = writes
         .into_iter()
@@ -408,11 +430,11 @@ async fn a_migration_marker_is_consumed_without_waiting() {
 #[tokio::test]
 async fn a_write_ahead_of_its_audience_is_kept_as_a_lost_value_and_the_writes_after_it_still_apply()
 {
-    let ids = SequentialIds::new();
     for audience in [Audience::Store, Audience::Circle(garden())] {
+        let ids = SequentialIds::new();
         let store = TestStore::with_ids(&ids);
         let app = open_app(&store).await;
-        let (_source_store, source, circle, store_frames) = version_one_with(&ids).await;
+        let (_source_store, source, circle, store_frames) = version_one_beside_app(&ids).await;
         let (_newest_store, newest, writes) = newest_writes(&ids, "ahead").await;
         let ahead = writes
             .into_iter()
@@ -475,7 +497,7 @@ async fn a_write_into_a_table_the_rebuilds_version_lacks_is_kept_as_a_lost_value
     let ids = SequentialIds::new();
     let store = TestStore::with_ids(&ids);
     let app = open_app_with_gifts(&store).await;
-    let (_source_store, source, circle, store_frames) = version_one_with(&ids).await;
+    let (_source_store, source, circle, store_frames) = version_one_beside_app(&ids).await;
     let newest_store = TestStore::with_ids(&ids);
     let newest = open_app_with_gifts(&newest_store).await;
     newest_store.join_circle(&newest, garden());

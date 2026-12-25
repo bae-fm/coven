@@ -48,10 +48,38 @@ mod fixture {
     use sqlive::rusqlite::{
         fallible_iterator::FallibleIterator, functions::FunctionFlags, Batch, Connection,
     };
+    use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+
+    /// The populated schema, which the test process fills once, lent to one
+    /// test at a time. What the test changes rolls back as it ends.
+    pub(super) struct Populated(MutexGuard<'static, Connection>);
+
+    pub(super) fn populated() -> Populated {
+        static FILLED: LazyLock<Mutex<Connection>> = LazyLock::new(|| Mutex::new(fill()));
+        // A test that failed left nothing behind: its changes rolled back as
+        // it unwound.
+        let db = FILLED.lock().unwrap_or_else(PoisonError::into_inner);
+        db.execute_batch("BEGIN").unwrap();
+        Populated(db)
+    }
+
+    impl std::ops::Deref for Populated {
+        type Target = Connection;
+
+        fn deref(&self) -> &Connection {
+            &self.0
+        }
+    }
+
+    impl Drop for Populated {
+        fn drop(&mut self) {
+            self.0.execute_batch("ROLLBACK").unwrap();
+        }
+    }
 
     /// Thousands of rows, shared devices/audiences, multiple cells per row and
     /// nullable/partial-index cases; singleton tables retain their real constraints.
-    pub(super) fn populated() -> Connection {
+    fn fill() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
         db.create_scalar_function("counter", 1, flags, |ctx| {

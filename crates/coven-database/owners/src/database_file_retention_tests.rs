@@ -1,6 +1,7 @@
 use super::*;
-use crate::test_support::TestStore;
+use crate::test_support::{MadeStores, TestStore};
 use coven_database_base::{FileColumn, RowIdentity, SyncedTable};
+use coven_foundation::id_source::SequentialIds;
 use coven_merge::slot;
 
 pub(crate) use crate::test_support::retention::{files_table, stored, write, FILES};
@@ -105,19 +106,25 @@ async fn written_and_deleted_coordinates_protect_their_stored_files() {
 /// bytes of their own: the record shows device 3's, and device 2's
 /// coordinates are lost. Returns device 2's object.
 async fn file_loss_fixture() -> (TestStore, StoreDatabase, ObjectId) {
-    let store = TestStore::new();
-    let db = store.schema(vec![files_table()], FILES).await.unwrap();
+    static MADE: MadeStores<1> = MadeStores::new();
     let file = ObjectId(uuid::Uuid::from_u128(7));
-    for record in [
-        write(2, 1, stored(2, file, "ab")),
-        write(3, 2, stored(3, ObjectId(uuid::Uuid::from_u128(8)), "cd")),
-    ] {
-        assert_eq!(
-            db.receive(record.into()).await.unwrap(),
-            coven_database_base::ApplyOutcome::Applied
-        );
-    }
-    assert!(!db.lost_values().await.unwrap().is_empty());
+    let ([store], ()) = MADE
+        .copy(&SequentialIds::new(), async |[store]| {
+            let db = store.schema(vec![files_table()], FILES).await.unwrap();
+            for record in [
+                write(2, 1, stored(2, file, "ab")),
+                write(3, 2, stored(3, ObjectId(uuid::Uuid::from_u128(8)), "cd")),
+            ] {
+                assert_eq!(
+                    db.receive(record.into()).await.unwrap(),
+                    coven_database_base::ApplyOutcome::Applied
+                );
+            }
+            assert!(!db.lost_values().await.unwrap().is_empty());
+            ([db], ())
+        })
+        .await;
+    let db = store.schema(vec![files_table()], FILES).await.unwrap();
     (store, db, file)
 }
 

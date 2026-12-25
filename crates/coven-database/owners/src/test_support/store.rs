@@ -7,7 +7,7 @@ use coven_database_transactions::Migration;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::{StoreDirAccess, StoreLockProbe};
 use coven_foundation::{
-    files::{StoreDir, StoreDirectories},
+    files::{StoreDir, StoreDirectories, StoreFiles},
     id_source::{IdSource, SequentialIds, StoreId},
 };
 
@@ -22,6 +22,50 @@ pub struct TestStore {
 }
 
 pub use coven_database_domains::test_support::{joined, keys, member, store_id, STORE_NAME};
+
+/// `N` stores that a test process makes once and each of its tests copies,
+/// with what the making reports of them, such as a snapshot one wrote.
+pub struct MadeStores<const N: usize, T = ()>(tokio::sync::OnceCell<([StoreFiles; N], T)>);
+
+impl<const N: usize, T: Clone> MadeStores<N, T> {
+    /// Stores not yet made.
+    pub const fn new() -> Self {
+        Self(tokio::sync::OnceCell::const_new())
+    }
+
+    /// Closed copies of the stores that `make` fills on the first call and
+    /// returns open. Each copy is the device that `TestStore::with_ids` would
+    /// make next from `ids`, so a store the test makes after them is another
+    /// device; every call passes ids at the same place in their sequence.
+    pub async fn copy(
+        &self,
+        ids: &dyn IdSource,
+        make: impl AsyncFnOnce(&[TestStore; N]) -> ([crate::StoreDatabase; N], T),
+    ) -> ([TestStore; N], T) {
+        let next = std::array::from_fn(|_| TestStore::with_ids(ids));
+        let (files, report) = self
+            .0
+            .get_or_init(|| async {
+                let (databases, report) = make(&next).await;
+                for database in databases {
+                    database.close().await.unwrap();
+                }
+                (next.each_ref().map(|store| store.directory.read_files().unwrap()), report)
+            })
+            .await;
+        let copies = files.each_ref().map(TestStore::holding);
+        for (copy, next) in copies.iter().zip(&next) {
+            assert_eq!(copy.device(), next.device(), "the stores were made from other ids");
+        }
+        (copies, report.clone())
+    }
+}
+
+impl<const N: usize, T: Clone> Default for MadeStores<N, T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// A temporary folder that takes one store.
 fn layout(bugs: coven_foundation::task::BugSinkRef) -> (StoreDirectories, tempfile::TempDir) {
@@ -63,6 +107,13 @@ impl TestStore {
         // creation entries name. Drawing an id first keeps device ids unchanged.
         ids.new_id();
         let directory = layout.create_store_dir(store_id(), ids).unwrap();
+        Self { directory, _temporary: temporary }
+    }
+
+    /// A store holding `files`, a closed store's.
+    fn holding(files: &StoreFiles) -> Self {
+        let (layout, temporary) = layout(coven_foundation::task::HeardBugs::shared());
+        let directory = layout.publish_store_files(store_id(), files).unwrap();
         Self { directory, _temporary: temporary }
     }
 

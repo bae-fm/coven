@@ -1,16 +1,25 @@
 use crate::test_support::snapshots::{frames, id, SnapshotFrames};
-use crate::test_support::TestStore;
 use crate::test_support::{notes, sql, NOTES};
+use crate::test_support::{MadeStores, TestStore};
 use crate::{SnapshotStaging, StoreDatabase};
 use coven_database_base::DbError;
+use coven_foundation::id_source::SequentialIds;
 use coven_merge::Audience;
 use std::io::Cursor;
 
-async fn fixture(store: &TestStore) -> (StoreDatabase, SnapshotFrames) {
+/// A store with one note, open, and its snapshot of the store audience.
+async fn fixture() -> (TestStore, StoreDatabase, SnapshotFrames) {
+    static MADE: MadeStores<1, SnapshotFrames> = MadeStores::new();
+    let ([store], snapshot) = MADE
+        .copy(&SequentialIds::new(), async |[store]| {
+            let db = store.schema(notes(), NOTES).await.unwrap();
+            sql(&db, "INSERT INTO notes VALUES('n','kept','')").await.unwrap();
+            let snapshot = frames(&db, Audience::Store).await;
+            ([db], snapshot)
+        })
+        .await;
     let db = store.schema(notes(), NOTES).await.unwrap();
-    sql(&db, "INSERT INTO notes VALUES('n','kept','')").await.unwrap();
-    let snapshot = frames(&db, Audience::Store).await;
-    (db, snapshot)
+    (store, db, snapshot)
 }
 
 async fn staged(db: &StoreDatabase, snapshot: &SnapshotFrames) -> SnapshotStaging {
@@ -59,8 +68,7 @@ fn reload(
 /// load's own commit (§16.2).
 #[tokio::test]
 async fn a_load_removes_the_records_it_staged() {
-    let store = TestStore::new();
-    let (db, snapshot) = fixture(&store).await;
+    let (_store, db, snapshot) = fixture().await;
     let staged = staged(&db, &snapshot).await;
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
     db.load_snapshots::<crate::test_support::pending::Record, _>(
@@ -79,8 +87,7 @@ async fn a_load_removes_the_records_it_staged() {
 /// the records as any failed load does.
 #[tokio::test]
 async fn a_load_of_a_staging_changed_since_it_ended_fails() {
-    let store = TestStore::new();
-    let (db, snapshot) = fixture(&store).await;
+    let (_store, db, snapshot) = fixture().await;
     let staged = staged(&db, &snapshot).await;
     db.damage_next_staged_read(crate::StagedDamage::Row).await.unwrap();
     assert!(matches!(
@@ -99,8 +106,7 @@ async fn a_load_of_a_staging_changed_since_it_ended_fails() {
 /// their records before it reports the failure.
 #[tokio::test]
 async fn a_failed_load_removes_the_records_it_staged() {
-    let store = TestStore::new();
-    let (db, snapshot) = fixture(&store).await;
+    let (_store, db, snapshot) = fixture().await;
     let first = staged(&db, &snapshot).await;
     let second = staged(&db, &snapshot).await;
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
@@ -122,8 +128,7 @@ async fn a_failed_load_removes_the_records_it_staged() {
 /// that refuses it removes its records.
 #[tokio::test]
 async fn an_unfinished_staging_does_not_load() {
-    let store = TestStore::new();
-    let (db, snapshot) = fixture(&store).await;
+    let (_store, db, snapshot) = fixture().await;
     let bytes = snapshot.concat();
     let mut staging =
         db.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await.unwrap();
@@ -146,8 +151,7 @@ async fn an_unfinished_staging_does_not_load() {
 /// and discarding removes what earlier batches committed.
 #[tokio::test]
 async fn a_failed_batch_ends_its_staging() {
-    let store = TestStore::new();
-    let (db, snapshot) = fixture(&store).await;
+    let (_store, db, snapshot) = fixture().await;
     let bytes = snapshot.concat();
     let half = bytes.len() / 2;
     let mut staging =
@@ -167,8 +171,7 @@ async fn a_failed_batch_ends_its_staging() {
 /// records as it drops.
 #[tokio::test]
 async fn an_abandoned_staging_removes_its_records() {
-    let store = TestStore::new();
-    let (db, snapshot) = fixture(&store).await;
+    let (_store, db, snapshot) = fixture().await;
     let staged = staged(&db, &snapshot).await;
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
     drop(staged);
@@ -183,10 +186,8 @@ async fn an_abandoned_staging_removes_its_records() {
 /// the load that refuses them has their own store remove them.
 #[tokio::test]
 async fn another_store_cannot_load_a_staged_snapshot() {
-    let store = TestStore::new();
-    let other = TestStore::new();
-    let (db, snapshot) = fixture(&store).await;
-    let (elsewhere, _) = fixture(&other).await;
+    let (_store, db, snapshot) = fixture().await;
+    let (_other, elsewhere, _) = fixture().await;
     let staged = staged(&db, &snapshot).await;
     assert!(matches!(
         elsewhere
@@ -206,10 +207,8 @@ async fn another_store_cannot_load_a_staged_snapshot() {
 /// removed, reports both failures (§16.2).
 #[tokio::test]
 async fn a_failed_load_whose_staging_cant_be_removed_keeps_both_failures() {
-    let store = TestStore::new();
-    let other = TestStore::new();
-    let (db, snapshot) = fixture(&store).await;
-    let (elsewhere, _) = fixture(&other).await;
+    let (_store, db, snapshot) = fixture().await;
+    let (_other, elsewhere, _) = fixture().await;
     let staged = staged(&db, &snapshot).await;
     // Only the input database holds the staged records; making it read-only
     // refuses the removal of their tables.

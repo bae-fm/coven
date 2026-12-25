@@ -1,10 +1,11 @@
 //! The migration kinds SQLite derives from a migration's statements, against the
 //! kinds the migration declares and the Lean model's refusal of a mismatch.
 
-use crate::test_support::{database_error, TestStore};
+use crate::test_support::{database_error, MadeStores, TestStore};
 use crate::test_support::{notes, sql, NOTES};
 use coven_database_base::{DbError, OldWrites};
 use coven_database_transactions::Migration;
+use coven_foundation::id_source::SequentialIds;
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -67,6 +68,28 @@ pub const STATEMENTS: [(&str, bool); 9] = [
     ("SELECT 1", false),
 ];
 
+/// A closed store at version 1, with a store made for its device to migrate in,
+/// and when `populated` a note one attempted write inserted and a waiting
+/// write changed.
+async fn version_one(populated: bool) -> TestStore {
+    static EMPTY: MadeStores<1> = MadeStores::new();
+    static POPULATED: MadeStores<1> = MadeStores::new();
+    let made = if populated { &POPULATED } else { &EMPTY };
+    let ([store], ()) = made
+        .copy(&SequentialIds::new(), async |[store]| {
+            let db = store.schema(notes(), NOTES).await.unwrap();
+            crate::test_support::migrations::connect(&db).await;
+            if populated {
+                sql(&db, "INSERT INTO notes VALUES('n','original','body')").await.unwrap();
+                crate::test_support::upload::attempt(&db, 255).await.unwrap();
+                sql(&db, "UPDATE notes SET title='waiting'").await.unwrap();
+            }
+            ([db], ())
+        })
+        .await;
+    store
+}
+
 pub async fn compare(runner: Option<&std::ffi::OsStr>) {
     for statement in 0..STATEMENTS.len() {
         compare_statement(runner, statement).await;
@@ -83,15 +106,7 @@ pub async fn compare_statement(runner: Option<&std::ffi::OsStr>, statement: usiz
                     if actual_breaking && convert {
                         continue;
                     }
-                    let store = TestStore::new();
-                    let db = store.schema(notes(), NOTES).await.unwrap();
-                    crate::test_support::migrations::connect(&db).await;
-                    if populated {
-                        sql(&db, "INSERT INTO notes VALUES('n','original','body')").await.unwrap();
-                        crate::test_support::upload::attempt(&db, 255).await.unwrap();
-                        sql(&db, "UPDATE notes SET title='waiting'").await.unwrap();
-                    }
-                    db.close().await.unwrap();
+                    let store = version_one(populated).await;
                     let before = committed(&store);
                     let body =
                         move |context: &coven_database_transactions::MigrationContext<'_>| {

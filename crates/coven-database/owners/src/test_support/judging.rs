@@ -2,7 +2,7 @@
 //! writes they deliver and the verdicts they record.
 
 use crate::test_support::snapshots::stream;
-use crate::test_support::{count, records, sql, store_row, TestStore};
+use crate::test_support::{count, records, sql, store_row, MadeStores, TestStore};
 use crate::StoreDatabase;
 use coven_database_base::{LostValue, RowIdentity, SyncedTable};
 use coven_database_domains::judging::judge::*;
@@ -50,7 +50,7 @@ pub fn tables() -> Vec<SyncedTable> {
 pub struct Pair {
     pub ana: StoreDatabase,
     pub ben: StoreDatabase,
-    pub _stores: (TestStore, TestStore),
+    pub _stores: [TestStore; 2],
 }
 
 pub const ANA: u8 = 1;
@@ -69,6 +69,30 @@ pub async fn deliver(from: &StoreDatabase, to: &StoreDatabase) {
     }
 }
 
+/// Ben's tracks, keys and album, which Ana applies; then Ana's reviews,
+/// comments, pin, labels and log.
+async fn seed(ana: &StoreDatabase, ben: &StoreDatabase) {
+    sql(
+        ben,
+        "INSERT INTO tracks VALUES('t','Song'),('s','Other'),('w','Watched'),('p','Pinned');
+         INSERT INTO keys VALUES('7'),('9');
+         INSERT INTO albums VALUES('a');",
+    )
+    .await
+    .unwrap();
+    deliver(ben, ana).await;
+    sql(
+        ana,
+        "INSERT INTO reviews VALUES('r','t','good'),('q','s','fine'),('watched','w','seen');
+         INSERT INTO comments VALUES('c','r');
+         INSERT INTO pins VALUES('pin','p');
+         INSERT INTO labels VALUES('l7','7','free'),('l9','9','nine'),('m9',NULL,'other');
+         INSERT INTO logs VALUES('log',0);",
+    )
+    .await
+    .unwrap();
+}
+
 impl Pair {
     /// Ana's and Ben's devices, each knowing both members.
     pub async fn new() -> Self {
@@ -77,47 +101,51 @@ impl Pair {
 
     pub async fn with(tables: Vec<SyncedTable>, schema: &'static str) -> Self {
         let ids = SequentialIds::new();
-        let ana_store = TestStore::with_ids(&ids);
-        let ben_store = TestStore::with_ids(&ids);
-        let ana = ana_store.schema(tables.clone(), schema).await.unwrap();
-        let ben = ben_store.schema(tables, schema).await.unwrap();
-        for db in [&ana, &ben] {
-            TestStore::register(db, ana_store.device(), ANA);
-            TestStore::register(db, ben_store.device(), BEN);
+        let stores = [(); 2].map(|()| TestStore::with_ids(&ids));
+        let [ana, ben] = Self::open(&stores, tables, schema).await;
+        Self::register(&stores, [&ana, &ben]);
+        Self { ana, ben, _stores: stores }
+    }
+
+    async fn open(
+        [ana, ben]: &[TestStore; 2],
+        tables: Vec<SyncedTable>,
+        schema: &'static str,
+    ) -> [StoreDatabase; 2] {
+        [
+            ana.schema(tables.clone(), schema).await.unwrap(),
+            ben.schema(tables, schema).await.unwrap(),
+        ]
+    }
+
+    /// Both devices' members, registered on each device.
+    fn register([ana, ben]: &[TestStore; 2], devices: [&StoreDatabase; 2]) {
+        for db in devices {
+            TestStore::register(db, ana.device(), ANA);
+            TestStore::register(db, ben.device(), BEN);
         }
-        Self { ana, ben, _stores: (ana_store, ben_store) }
     }
 
     pub fn circle(&self, circle: coven_foundation::id_source::CircleId) {
-        self._stores.0.join_circle(&self.ana, circle);
-        self._stores.1.join_circle(&self.ben, circle);
+        let [ana, ben] = &self._stores;
+        ana.join_circle(&self.ana, circle);
+        ben.join_circle(&self.ben, circle);
     }
 
-    /// Ben's tracks, keys and album; Ana's reviews, comments, pin, labels
-    /// and log; both devices hold all of them.
+    /// `seed` on both devices.
     pub async fn seeded() -> Self {
-        let pair = Self::new().await;
-        sql(
-            &pair.ben,
-            "INSERT INTO tracks VALUES('t','Song'),('s','Other'),('w','Watched'),('p','Pinned');
-             INSERT INTO keys VALUES('7'),('9');
-             INSERT INTO albums VALUES('a');",
-        )
-        .await
-        .unwrap();
-        deliver(&pair.ben, &pair.ana).await;
-        sql(
-            &pair.ana,
-            "INSERT INTO reviews VALUES('r','t','good'),('q','s','fine'),('watched','w','seen');
-             INSERT INTO comments VALUES('c','r');
-             INSERT INTO pins VALUES('pin','p');
-             INSERT INTO labels VALUES('l7','7','free'),('l9','9','nine'),('m9',NULL,'other');
-             INSERT INTO logs VALUES('log',0);",
-        )
-        .await
-        .unwrap();
-        deliver(&pair.ana, &pair.ben).await;
-        pair
+        static MADE: MadeStores<2> = MadeStores::new();
+        let (stores, ()) = MADE
+            .copy(&SequentialIds::new(), async |stores| {
+                let [ana, ben] = Self::open(stores, tables(), SCHEMA).await;
+                Self::register(stores, [&ana, &ben]);
+                seed(&ana, &ben).await;
+                deliver(&ana, &ben).await;
+                ([ana, ben], ())
+            })
+            .await;
+        let [ana, ben] = Self::open(&stores, tables(), SCHEMA).await;
+        Self { ana, ben, _stores: stores }
     }
 
     pub async fn close(self) {
@@ -139,7 +167,7 @@ pub struct Devices {
     pub carol: StoreDatabase,
     /// A device of Carol's member that has received nothing.
     pub dan: StoreDatabase,
-    pub _stores: Vec<TestStore>,
+    pub _stores: [TestStore; 5],
     pub ids: SequentialIds,
     pub tables: Vec<SyncedTable>,
     pub schema: &'static str,
@@ -172,66 +200,77 @@ impl Devices {
         schema: &'static str,
     ) -> Self {
         let ids = SequentialIds::new();
-        let stores: Vec<_> = (0..5).map(|_| TestStore::with_ids(&ids)).collect();
-        let ana = stores[0].schema(tables.clone(), schema).await.unwrap();
-        let ben = stores[1].schema(tables.clone(), schema).await.unwrap();
-        let mallory = stores[2].schema(unchecked, schema).await.unwrap();
-        let carol = stores[3].schema(tables.clone(), schema).await.unwrap();
-        let dan = stores[4].schema(tables.clone(), schema).await.unwrap();
-        let devices = Self { ana, ben, mallory, carol, dan, _stores: stores, ids, tables, schema };
-        for db in [&devices.ana, &devices.ben, &devices.mallory, &devices.carol, &devices.dan] {
-            devices.register(db);
-        }
-        devices
+        let stores = [(); 5].map(|()| TestStore::with_ids(&ids));
+        let databases = Self::open(&stores, &tables, &unchecked, schema).await;
+        Self::register(&stores, &databases);
+        Self::of(stores, databases, ids, tables, schema)
     }
 
-    /// Every device's member, registered on `db`.
-    pub fn register(&self, db: &StoreDatabase) {
-        let stores = &self._stores;
-        TestStore::register(db, stores[0].device(), ANA);
-        TestStore::register(db, stores[1].device(), BEN);
-        TestStore::register(db, stores[2].device(), BEN);
-        TestStore::register(db, stores[3].device(), CAROL);
-        TestStore::register(db, stores[4].device(), CAROL);
+    fn of(
+        stores: [TestStore; 5],
+        [ana, ben, mallory, carol, dan]: [StoreDatabase; 5],
+        ids: SequentialIds,
+        tables: Vec<SyncedTable>,
+        schema: &'static str,
+    ) -> Self {
+        Self { ana, ben, mallory, carol, dan, _stores: stores, ids, tables, schema }
+    }
+
+    async fn open(
+        [ana, ben, mallory, carol, dan]: &[TestStore; 5],
+        tables: &[SyncedTable],
+        unchecked: &[SyncedTable],
+        schema: &'static str,
+    ) -> [StoreDatabase; 5] {
+        [
+            ana.schema(tables.to_vec(), schema).await.unwrap(),
+            ben.schema(tables.to_vec(), schema).await.unwrap(),
+            mallory.schema(unchecked.to_vec(), schema).await.unwrap(),
+            carol.schema(tables.to_vec(), schema).await.unwrap(),
+            dan.schema(tables.to_vec(), schema).await.unwrap(),
+        ]
+    }
+
+    /// Every device's member, registered on each of `databases`.
+    fn register([ana, ben, mallory, carol, dan]: &[TestStore; 5], databases: &[StoreDatabase]) {
+        for db in databases {
+            TestStore::register(db, ana.device(), ANA);
+            TestStore::register(db, ben.device(), BEN);
+            TestStore::register(db, mallory.device(), BEN);
+            TestStore::register(db, carol.device(), CAROL);
+            TestStore::register(db, dan.device(), CAROL);
+        }
     }
 
     /// A new device of Carol's member that has received nothing, and its store.
     pub async fn fresh(&self) -> (TestStore, StoreDatabase) {
         let store = TestStore::with_ids(&self.ids);
         let db = store.schema(self.tables.clone(), self.schema).await.unwrap();
-        self.register(&db);
+        Self::register(&self._stores, std::slice::from_ref(&db));
         TestStore::register(&db, store.device(), CAROL);
         (store, db)
     }
 
-    /// Ben's tracks, keys and album; Ana's reviews, comments, pin, labels and
-    /// log; every device holds all of them.
+    /// `seed` on every device but Dan's.
     pub async fn seeded() -> Self {
-        let devices = Self::new().await;
-        sql(
-            &devices.ben,
-            "INSERT INTO tracks VALUES('t','Song'),('s','Other'),('w','Watched'),('p','Pinned');
-             INSERT INTO keys VALUES('7'),('9');
-             INSERT INTO albums VALUES('a');",
-        )
-        .await
-        .unwrap();
-        deliver(&devices.ben, &devices.ana).await;
-        sql(
-            &devices.ana,
-            "INSERT INTO reviews VALUES('r','t','good'),('q','s','fine'),('watched','w','seen');
-             INSERT INTO comments VALUES('c','r');
-             INSERT INTO pins VALUES('pin','p');
-             INSERT INTO labels VALUES('l7','7','free'),('l9','9','nine'),('m9',NULL,'other');
-             INSERT INTO logs VALUES('log',0);",
-        )
-        .await
-        .unwrap();
-        for to in [&devices.ben, &devices.mallory, &devices.carol] {
-            deliver(&devices.ben, to).await;
-            deliver(&devices.ana, to).await;
-        }
-        devices
+        static MADE: MadeStores<5> = MadeStores::new();
+        let (tables, unchecked) = (tables(), unchecked());
+        let ids = SequentialIds::new();
+        let (stores, ()) = MADE
+            .copy(&ids, async |stores| {
+                let databases = Self::open(stores, &tables, &unchecked, SCHEMA).await;
+                Self::register(stores, &databases);
+                let [ana, ben, mallory, carol, _] = &databases;
+                seed(ana, ben).await;
+                for to in [ben, mallory, carol] {
+                    deliver(ben, to).await;
+                    deliver(ana, to).await;
+                }
+                (databases, ())
+            })
+            .await;
+        let databases = Self::open(&stores, &tables, &unchecked, SCHEMA).await;
+        Self::of(stores, databases, ids, tables, SCHEMA)
     }
 
     pub async fn close(self) {

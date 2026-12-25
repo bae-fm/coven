@@ -2,7 +2,7 @@ use super::*;
 use crate::database::circle_rebuild::tests::{garden, rebuild_folder, reload_into};
 use crate::test_support::migrations::connect;
 use crate::test_support::snapshots::SnapshotFrames;
-use crate::test_support::TestStore;
+use crate::test_support::{MadeStores, TestStore};
 use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_format::snapshot::SnapshotRecord;
@@ -168,13 +168,19 @@ fn written_by_another(
     }
 }
 
-/// This device holding Garden and the store at version 1, through slot
-/// `applied`, and what it saw: the snapshots it took early, the slots after
-/// them, and the writes of another device made after `applied` that land
-/// next.
+/// This device holding Garden and the store, which its app migrated after
+/// version 1 had applied the slots `saw` tells of.
 struct Holder {
     store: TestStore,
     db: StoreDatabase,
+    saw: Saw,
+}
+
+/// What the device saw at version 1, through slot `applied`: the snapshots
+/// it took early, the slots after them, and the writes of another device made
+/// after `applied` that land next.
+#[derive(Clone)]
+struct Saw {
     store_snapshot: SnapshotFrames,
     circle_snapshot: SnapshotFrames,
     /// The slots after the snapshots, through `applied`.
@@ -186,8 +192,8 @@ struct Holder {
     applied: u64,
 }
 
-async fn holder() -> Holder {
-    let store = TestStore::with_ids(&SequentialIds::new());
+/// Fill `store` at version 1, and return it open with what it saw.
+async fn hold_garden(store: &TestStore) -> (StoreDatabase, Saw) {
     let db = store
         .builder(filled_tables(), vec![Migration::addition(1, "initial", FILLED_V1)])
         .open()
@@ -229,20 +235,24 @@ async fn holder() -> Holder {
         written_by_another(&db, 10_002, note, applied, &last),
         written_by_another(&db, 10_003, new, applied, &last),
     ];
-    Holder { store, db, store_snapshot, circle_snapshot, counted, late, applied }
+    (db, Saw { store_snapshot, circle_snapshot, counted, late, applied })
 }
 
-impl Holder {
-    /// The holder opened at the newest app, whose migration write is the
-    /// last of its queue.
-    async fn migrated(self, migrations: Vec<Migration>) -> (Self, WriteRecord) {
-        self.db.close().await.unwrap();
-        let db = self.store.builder(filled_tables(), migrations).open().await.unwrap();
-        let marker = records_of(&db).pop().unwrap();
-        assert_eq!(marker.header.disposition, WriteDisposition::Migration);
-        assert_eq!(marker.header.read_through, self.applied);
-        (Self { db, ..self }, marker)
-    }
+/// The holder opened at the newest app, whose migration write is the last of
+/// its queue.
+async fn holder(migrations: Vec<Migration>) -> (Holder, WriteRecord) {
+    static MADE: MadeStores<1, Saw> = MadeStores::new();
+    let ([store], saw) = MADE
+        .copy(&SequentialIds::new(), async |[store]| {
+            let (db, saw) = hold_garden(store).await;
+            ([db], saw)
+        })
+        .await;
+    let db = store.builder(filled_tables(), migrations).open().await.unwrap();
+    let marker = records_of(&db).pop().unwrap();
+    assert_eq!(marker.header.disposition, WriteDisposition::Migration);
+    assert_eq!(marker.header.read_through, saw.applied);
+    (Holder { store, db, saw }, marker)
 }
 
 /// A reload of the slots `writes` after slot `after`, every audience as it
@@ -304,12 +314,15 @@ async fn rebuild_through_applied(app: &StoreDatabase, holder: &Holder) -> Rebuil
     let reload = reload_into(
         &rebuild,
         &holder.db,
-        [&holder.store_snapshot, &holder.circle_snapshot],
-        &holder.counted,
+        [&holder.saw.store_snapshot, &holder.saw.circle_snapshot],
+        &holder.saw.counted,
     )
     .await;
-    assert_eq!(reload.target, holder.applied);
-    rebuild.load::<crate::test_support::pending::Record, _>(reload, holder.applied).await.unwrap();
+    assert_eq!(reload.target, holder.saw.applied);
+    rebuild
+        .load::<crate::test_support::pending::Record, _>(reload, holder.saw.applied)
+        .await
+        .unwrap();
     rebuild
 }
 
@@ -367,11 +380,10 @@ async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_migrated(
     old_writes: OldWrites,
     drops: bool,
 ) {
-    let holder = holder().await;
-    let (holder, marker) = holder.migrated(filled_migrations(FILL, old_writes.clone())).await;
+    let (holder, marker) = holder(filled_migrations(FILL, old_writes.clone())).await;
     // The slots after the holder's: late writes of version 1 around its
     // marker.
-    let [first, second, third] = holder.late.clone();
+    let [first, second, third] = holder.saw.late.clone();
     let next = [first, second, marker.clone(), third];
     for write in &next {
         holder.db.receive(write.clone().into()).await.unwrap();
@@ -383,7 +395,7 @@ async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_migrated(
         store.builder(filled_tables(), filled_migrations(FILL, old_writes)).open().await.unwrap();
     let mut rebuild = rebuild_through_applied(&app, &holder).await;
     rebuild.migrate(marker.header.clone()).await.unwrap();
-    let forward = read_forward(&holder, holder.applied, &next).await;
+    let forward = read_forward(&holder, holder.saw.applied, &next).await;
     let target = forward.target;
     rebuild.load::<crate::test_support::pending::Record, _>(forward, target).await.unwrap();
     let scratch = rebuild.database.as_ref().unwrap();
@@ -454,8 +466,7 @@ async fn rebuilding_app_with(
 
 #[tokio::test]
 async fn a_header_the_rebuilds_store_cannot_make_is_refused_before_any_statement() {
-    let holder = holder().await;
-    let (holder, marker) = holder.migrated(filled_migrations(FILL, OldWrites::Drop)).await;
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop)).await;
     let (store, app) = rebuilding_app(&holder, FILL, OldWrites::Drop).await;
     let good = marker.header.clone();
     let device = good.position.device;
@@ -512,7 +523,7 @@ async fn a_header_the_rebuilds_store_cannot_make_is_refused_before_any_statement
     // A store that read on before migrating has applied more than the
     // header's write read.
     let mut rebuild = rebuild_through_applied(&app, &holder).await;
-    let early = read_forward(&holder, holder.applied, &holder.late[..2]).await;
+    let early = read_forward(&holder, holder.saw.applied, &holder.saw.late[..2]).await;
     let target = early.target;
     rebuild.load::<crate::test_support::pending::Record, _>(early, target).await.unwrap();
     match open_error(rebuild.migrate(good).await.unwrap_err()) {
@@ -528,8 +539,7 @@ async fn a_header_the_rebuilds_store_cannot_make_is_refused_before_any_statement
 #[tokio::test]
 async fn a_migration_that_answers_differently_per_audience_fails_the_rebuild_and_leaves_no_folder()
 {
-    let holder = holder().await;
-    let (holder, marker) = holder.migrated(filled_migrations(FILL, OldWrites::Drop)).await;
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop)).await;
     let random = "ALTER TABLE pins RENAME COLUMN title TO name; ALTER TABLE pins ADD COLUMN note_title TEXT; UPDATE pins SET note_title=CAST(random() AS TEXT)";
     let (store, app) = rebuilding_app(&holder, random, OldWrites::Drop).await;
     let mut rebuild = rebuild_through_applied(&app, &holder).await;
@@ -555,7 +565,7 @@ async fn rebuilt_to_the_end(
 ) -> RebuildDatabase {
     let mut rebuild = rebuild_through_applied(app, holder).await;
     rebuild.migrate(marker.header.clone()).await.unwrap();
-    let forward = read_forward(holder, holder.applied, next).await;
+    let forward = read_forward(holder, holder.saw.applied, next).await;
     let target = forward.target;
     rebuild.load::<crate::test_support::pending::Record, _>(forward, target).await.unwrap();
     rebuild
@@ -571,9 +581,8 @@ fn circle_snapshot_id(holder: &Holder) -> coven_format::admin::SnapshotId {
 
 #[tokio::test]
 async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is_gone() {
-    let holder = holder().await;
-    let (holder, marker) = holder.migrated(filled_migrations(FILL, OldWrites::Drop)).await;
-    let [first, second, third] = holder.late.clone();
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop)).await;
+    let [first, second, third] = holder.saw.late.clone();
     let next = [first, second, marker.clone(), third];
     for write in &next {
         holder.db.receive(write.clone().into()).await.unwrap();
@@ -608,7 +617,7 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
                 },
             ],
             slots: vec![],
-            target: holder.applied + next.len() as u64,
+            target: holder.saw.applied + next.len() as u64,
             state,
             cutoffs: vec![],
             provider_access: Vec::new(),
@@ -633,9 +642,8 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
 
 #[tokio::test]
 async fn a_failed_export_leaves_no_folder_and_no_staged_records() {
-    let holder = holder().await;
-    let (holder, marker) = holder.migrated(filled_migrations(FILL, OldWrites::Drop)).await;
-    let [first, second, third] = holder.late.clone();
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop)).await;
+    let [first, second, third] = holder.saw.late.clone();
     let next = [first, second, marker.clone(), third];
     for write in &next {
         holder.db.receive(write.clone().into()).await.unwrap();
@@ -657,8 +665,7 @@ async fn a_failed_export_leaves_no_folder_and_no_staged_records() {
 
 #[tokio::test]
 async fn a_marker_queued_before_a_later_addition_serves_the_rebuild() {
-    let holder = holder().await;
-    let (holder, marker) = holder.migrated(filled_migrations(FILL, OldWrites::Drop)).await;
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop)).await;
     assert_eq!(marker.header.schema_version, 2);
     let mut migrations = filled_migrations(FILL, OldWrites::Drop);
     migrations.push(Migration::addition(
