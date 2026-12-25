@@ -75,28 +75,30 @@ async fn attach(db: &StoreDatabase, table: &'static str, rows: &[&'static str]) 
 
 /// The facts list the first bound upload sending, the first queued one with
 /// no record and no retry, the first with no record that waits out a retry,
-/// and each one with a record, in id order, and no other: the later queued
-/// ones with no record are left out, though the queue holds them (§19.1).
+/// and each one with a record, in id order, and no other: a later sending
+/// one and the later queued ones with no record are left out, though the queue
+/// holds them (§19.1).
 #[tokio::test]
 async fn the_facts_list_the_first_sending_the_first_waiting_and_each_record() {
     let store = TestStore::new();
     let db = open(&store).await;
-    for row in ["a", "b", "c", "d", "e"] {
+    for row in ["a", "b", "c", "d", "e", "f"] {
         attach(&db, "covers", &[row]).await;
     }
     let owner = FileDatabase::new(db.clone());
     let queue = queue(&owner).await;
     assert_eq!(
         queue.iter().map(|u| (u.id, u.stored)).collect::<Vec<_>>(),
-        [(1, false), (2, false), (3, false), (4, false), (5, false)]
+        [(1, false), (2, false), (3, false), (4, false), (5, false), (6, false)]
     );
-    let sending = &queue[2];
-    let _attempt = db.uploads_in_flight().start(
-        sending.location.uploader(),
-        sending.location.object(),
-        sending.files.clone(),
-        coven_database_base::TransferProgress { bytes_transferred: 0, bytes_total: 1 },
-    );
+    let _attempts = [&queue[2], &queue[5]].map(|sending| {
+        db.uploads_in_flight().start(
+            sending.location.uploader(),
+            sending.location.object(),
+            sending.files.clone(),
+            coven_database_base::TransferProgress { bytes_transferred: 0, bytes_total: 1 },
+        )
+    });
     let record = upload_record(&queue[4]);
     db.inspect_writer(|sql, call| coven_database_base::pending::save(sql, call, &record).unwrap());
     let facts = read_facts(&db).await;
