@@ -920,6 +920,11 @@ pub enum TestStoreError {
 /// locations. A write to a new storage leaves the storage it was copied from as
 /// it was, and its requests, faults, gates, holds and sign-ins start as a new
 /// storage's do: a test process builds a state once and copies it for each test.
+/// MemoryStorage::copy() returns the same data for one storage. hold(copy) puts
+/// it in a storage that a test built with its own choices, such as a clock or a
+/// transfer limit, and the storage keeps those choices. hold panics when the
+/// storage already holds an object or an upload, or when the copy is of storage
+/// at another location.
 /// Faults and BodyFailure inject request and response-body failures, and
 /// MemoryRequest records the attempted calls. Storage supplies reads and listings.
 /// While Faults::refuse_writes is set, each call that would change what the
@@ -998,6 +1003,14 @@ pub struct SequentialIds(/* private */);
 impl SequentialIds {
     /// A sequence whose first UUID's payload and first device id are one.
     pub fn new() -> Self;
+
+    /// How many ids this sequence has made.
+    pub fn made(&self) -> u64;
+
+    /// Go on as a sequence that has made `made` ids: the next id is the one
+    /// after them. Panics when this sequence has made more, since it would
+    /// make some of them again.
+    pub fn skip_to(&self, made: u64);
 }
 
 #[cfg(feature = "test-utils")]
