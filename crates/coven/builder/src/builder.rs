@@ -74,6 +74,10 @@ pub struct CovenBuilder {
     /// its swap, as if the process ended there.
     #[cfg(test)]
     interrupt_after_registering: bool,
+    /// Sent as a replacement has recorded itself, before its fresh device
+    /// registers; the call then waits there until it is dropped.
+    #[cfg(test)]
+    hold_after_replacement_record: Option<tokio::sync::oneshot::Sender<()>>,
     /// Stop the next commit of a new installation's custody right after it
     /// writes the device id, as if the process ended there.
     #[cfg(test)]
@@ -149,6 +153,8 @@ impl CovenBuilder {
             refuse_database_close: false,
             #[cfg(test)]
             interrupt_after_registering: false,
+            #[cfg(test)]
+            hold_after_replacement_record: None,
             #[cfg(test)]
             interrupt_commit: false,
             #[cfg(test)]

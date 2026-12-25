@@ -805,6 +805,11 @@ async fn prepare_and_load(
                                 sign_in.clone(),
                             )
                             .await?;
+                            #[cfg(test)]
+                            if let Some(recorded) = builder.hold_after_replacement_record.take() {
+                                recorded.send(()).expect("the test waits for the record");
+                                std::future::pending::<()>().await;
+                            }
                         }
                         (None, Some(recording)) => {
                             sign_in =

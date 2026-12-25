@@ -36,6 +36,17 @@ impl CovenBuilder {
         self
     }
 
+    /// Hold the next replacement right after it recorded itself, before its
+    /// fresh device registers: `recorded` hears it, and the call then waits
+    /// until it is dropped, as when the app quits there.
+    pub(crate) fn hold_after_replacement_record(
+        mut self,
+        recorded: tokio::sync::oneshot::Sender<()>,
+    ) -> Self {
+        self.hold_after_replacement_record = Some(recorded);
+        self
+    }
+
     /// Make the next commit of a new installation's custody stop right after
     /// it writes the device id, undoing nothing.
     pub(crate) fn interrupt_commit(mut self) -> Self {

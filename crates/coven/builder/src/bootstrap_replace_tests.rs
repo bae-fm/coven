@@ -744,20 +744,15 @@ async fn discarding_a_store_dropped_at_its_restore_record_finds_no_file_open() {
     let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let app = &replaced.carol.app;
-    {
-        let restoring = restore(network.reopen(&replaced.carol), store, &replaced.keys.code);
-        tokio::pin!(restoring);
-        loop {
-            tokio::select! {
-                result = &mut restoring => panic!("the restore finished: {:?}", result.err()),
-                () = tokio::task::yield_now() => {
-                    if replaced.carol.app.readable_stores().await[0].unfinished.is_some() {
-                        break;
-                    }
-                }
-            }
+    let (recorded, recording) = tokio::sync::oneshot::channel();
+    let builder = network.reopen(&replaced.carol).hold_after_replacement_record(recorded);
+    tokio::select! {
+        result = restore(builder, store, &replaced.keys.code) => {
+            panic!("the restore finished: {:?}", result.err());
         }
+        heard = recording => heard.unwrap(),
     }
+    assert!(app.readable_stores().await[0].unfinished.is_some());
     app.store_dir(&store).closed().await.unwrap();
     coven_foundation::files::assert_no_open_files_under(&store_path(&replaced));
     app.discard_store(&app.store_dir(&store)).await.unwrap();
