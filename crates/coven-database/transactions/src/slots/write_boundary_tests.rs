@@ -1,6 +1,6 @@
 use super::{record_coverage, retained, selected, BoundaryRule, WriteBoundary};
 use coven_database_base::{Boundary, DbError, StoreVersion};
-use coven_database_domains::test_support::coven_tables;
+use coven_database_domains::test_support::{coven_connection, coven_tables};
 use coven_format::admin::SnapshotId;
 use coven_format::snapshot_rows::ChangeVerdict;
 use coven_format::write::{WriteDisposition, WriteHeader};
@@ -67,7 +67,7 @@ fn coverage_survives_restart_and_rejects_replacement() {
     assert!(!record_coverage(&sql, &coverage(0)).unwrap());
     assert!(record_coverage(&sql, &coverage(1)).is_err());
     drop(sql);
-    let sql = coven_tables(&path);
+    let sql = coven_connection(&path);
     let boundaries = WriteBoundary::load(&sql).unwrap();
     assert_eq!(boundaries.len(), 1);
     assert_eq!(boundaries[0].rule, BoundaryRule::Reset(slot(1)));

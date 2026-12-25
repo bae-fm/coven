@@ -20,6 +20,8 @@ pub mod lean_test_utils;
 pub mod live_reads;
 pub mod load_step;
 pub mod lost;
+#[cfg(any(test, feature = "test-utils"))]
+pub mod made_database;
 pub mod migration_change;
 pub mod migration_names;
 pub mod migration_records;

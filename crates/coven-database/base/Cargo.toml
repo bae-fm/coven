@@ -7,7 +7,7 @@ repository.workspace = true
 description = "The errors, names and schema readers that the parts of coven-database share."
 
 [features]
-test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils"]
+test-utils = ["coven-format/test-utils", "coven-foundation/test-utils", "sqlive/test-utils", "dep:tempfile"]
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
@@ -24,6 +24,7 @@ thiserror.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "macros", "io-util"] }
 uuid.workspace = true
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 coven-schema = { workspace = true, features = ["compiler"] }

@@ -16,20 +16,16 @@ pub(crate) fn coven_tables(
     path: &std::path::Path,
     tables: &[crate::SyncedTable],
 ) -> crate::sqlite::StoreSql {
-    static MADE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    let made = MADE.get_or_init(|| {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("store.db");
-        let mut connection = policy_connection(&path, &[]);
+    static MADE: crate::made_database::MadeDatabase = crate::made_database::MadeDatabase::new();
+    MADE.copy(path, |path| {
+        let mut connection = policy_connection(path, &[]);
         connection
             .transaction(|db| {
                 Ok::<_, crate::DbError>(db.batch(&crate::internal_schema::initial_schema())?)
             })
             .unwrap();
-        connection.close().unwrap();
-        std::fs::read(path).unwrap()
+        connection
     });
-    std::fs::write(path, made).unwrap();
     policy_connection(path, tables)
 }
 
