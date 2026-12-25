@@ -67,24 +67,12 @@ pub struct RetryWaits {
     halted: tokio::sync::watch::Sender<Option<coven_foundation::task::Bug>>,
 }
 
-/// Hears each wait a failed attempt arms, so an owner waiting on the
-/// earlier schedule plans again (`RetryWaits::rearmed`).
-pub struct RearmWatch(tokio::sync::watch::Receiver<u64>);
+/// Hears a count `RetryWaits` raises move: the waits and actions `rearmed`
+/// counts, or the actions `app_actions_watch` counts.
+pub struct CountWatch(tokio::sync::watch::Receiver<u64>);
 
-impl RearmWatch {
-    /// Resolves once another wait is armed; an error once the schedule is
-    /// gone.
-    pub async fn changed(&mut self) -> Result<(), tokio::sync::watch::error::RecvError> {
-        self.0.changed().await
-    }
-}
-
-/// Hears each action `RetryWaits::app_actions` counts, so the upload worker
-/// tries again what a person may have cleared.
-pub struct AppActionsWatch(tokio::sync::watch::Receiver<u64>);
-
-impl AppActionsWatch {
-    /// Resolves once another action counts; an error once the schedule is
+impl CountWatch {
+    /// Resolves once the count moves again; an error once the schedule is
     /// gone.
     pub async fn changed(&mut self) -> Result<(), tokio::sync::watch::error::RecvError> {
         self.0.changed().await
@@ -283,8 +271,8 @@ impl RetryWaits {
     }
 
     /// Changes whenever a failed attempt arms a new wait or an action counts.
-    pub fn rearmed(&self) -> RearmWatch {
-        RearmWatch(self.rearmed.subscribe())
+    pub fn rearmed(&self) -> CountWatch {
+        CountWatch(self.rearmed.subscribe())
     }
 
     /// How many times what permits a try has changed: new credentials, a
@@ -296,8 +284,8 @@ impl RetryWaits {
     }
 
     /// Hear each action `app_actions` counts.
-    pub fn app_actions_watch(&self) -> AppActionsWatch {
-        AppActionsWatch(self.app_actions.subscribe())
+    pub fn app_actions_watch(&self) -> CountWatch {
+        CountWatch(self.app_actions.subscribe())
     }
 
     /// Count one such action and wake the connection's owner, which plans
