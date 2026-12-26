@@ -74,6 +74,21 @@ BUILD_CHECK_LOAD = "//bazel:mac.bzl"
 # The compiler platform is independent of the generated Cargo resolutions.
 CONFIG_SETTINGS_MACRO = ("//bazel/config:rust_exec.bzl", "rust_exec_settings")
 
+# Targets of a crate's BUILD file that no manifest names: the run of the tests
+# that compile for a Mac alone, for each crate that has such tests. A crate
+# that gets its first such test needs its name here.
+EXTRA = {
+    name: """
+load("//bazel:mac.bzl", "mac_only_test")
+
+mac_only_test(
+    name = "mac_only_tests",
+    tests = ":unit_tests",
+)
+"""
+    for name in ("coven-builder", "coven-crypto", "coven-foundation", "coven-storage")
+}
+
 # Each rust_test keeps its temporary files in memory on Linux, and runs in the
 # shards its file names.
 RUST_TEST_LOAD = "//bazel:rust_test.bzl"

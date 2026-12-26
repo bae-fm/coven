@@ -5,7 +5,6 @@ load("//bazel:rust_test.bzl", "rust_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_rust//rust:defs.bzl", "rust_doc", "rust_doc_test", "rust_library")
-load("//bazel:mac.bzl", "mac_build_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -486,6 +485,13 @@ build_test(
     targets = [":doc"],
     size = "small",
     tags = ["check"],
+)
+
+load("//bazel:mac.bzl", "mac_build_test", "mac_only_test")
+
+mac_only_test(
+    name = "mac_only_tests",
+    tests = ":unit_tests",
 )
 
 mac_build_test(

@@ -60,7 +60,7 @@ jobs:
             cache: linux-tests
             runner: ubuntu-24.04
             run: |
-              coven-bazel test --test_tag_filters=-check --build_tests_only --keep_going \
+              coven-bazel test --test_tag_filters=-check,-mac-build --build_tests_only --keep_going \
                 -- //... -//spec/proofs/... -//crates/sqlive/proofs/...
               if coven-bazel query --output=label 'tests(attr(tags, "[\[ ]ci[,\]]", //...))' > "$RUNNER_TEMP/targets"; then
                 coven-bazel test --build_tests_only --keep_going --target_pattern_file="$RUNNER_TEMP/targets"

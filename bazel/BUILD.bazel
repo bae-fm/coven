@@ -15,6 +15,7 @@ exports_files([
     "rules_python-interpreter-without-what-steps-never-import.patch",
     "rules_rust-exec-groups.patch",
     "run_ignored_tests.sh",
+    "run_mac_only_tests.sh",
     "rust_test_launcher.sh",
 ])
 

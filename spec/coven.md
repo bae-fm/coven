@@ -14644,7 +14644,8 @@ Each check is a Bazel target or a lint of Bazel's check configuration
    dead.
 8. The tests, with all features; and, for each crate whose build without its
    features compiles code the full build lacks, the tests that build changes,
-   with that crate's features off. Among them:
+   with that crate's features off. The tests that compile for a Mac alone run
+   on a Mac. Among them:
    - §2's promises are exercised through app calls where visible: committed
      writes survive dropping the handle and process exits at each point after
      commit, stay queued, and upload after reopening; app reads and writes finish
