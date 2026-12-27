@@ -269,13 +269,15 @@ fn sources() -> BTreeMap<String, Source> {
     // name keys its file; a shared name keys each of its files by its path,
     // so the scan reads their SQL and no lookup by name finds one of them.
     let mut by_name: BTreeMap<String, Vec<std::path::PathBuf>> = BTreeMap::new();
-    for path in super::source_files() {
+    let mut files = super::source_files();
+    files.retain(|path| path.extension().is_some_and(|e| e == "rs"));
+    // What only tests and measurements compile is no statement of the store's.
+    let tests_only: BTreeSet<_> = files.iter().flat_map(|path| tests_only_modules(path)).collect();
+    for path in files {
         let name = path.file_name().unwrap().to_str().unwrap();
         // The scan reasons are this test's own table, not shipping SQL.
-        if path.extension().is_some_and(|e| e == "rs")
+        if !tests_only.contains(&path)
             && !name.ends_with("_tests.rs")
-            && name != "test_utils.rs"
-            && name != "database_test_hooks.rs"
             && name != "internal_schema_scan_reasons.rs"
             && name != "internal_schema_scan_source.rs"
         {
@@ -309,15 +311,50 @@ fn tests_only_lines(item: &syn::Item) -> Option<std::ops::RangeInclusive<usize>>
         syn::Item::Fn(item) => &item.attrs,
         _ => return None,
     };
-    let gated = attributes.iter().any(|attribute| {
+    let span = syn::spanned::Spanned::span(item);
+    tests_only(attributes).then(|| span.start().line..=span.end().line)
+}
+
+/// Whether only a build with `test-utils` compiles what has `attributes`.
+fn tests_only(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
         attribute.path().is_ident("cfg")
             && attribute
                 .meta
                 .require_list()
                 .is_ok_and(|list| list.tokens.to_string().contains("\"test-utils\""))
-    });
-    let span = syn::spanned::Spanned::span(item);
-    gated.then(|| span.start().line..=span.end().line)
+    })
+}
+
+/// The files of the modules that the file at `path` declares for a build with
+/// `test-utils` alone.
+fn tests_only_modules(path: &Path) -> Vec<std::path::PathBuf> {
+    let file = syn::parse_file(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let folder = path.parent().unwrap();
+    // A crate root or a `mod.rs` finds its modules beside it, and any other
+    // file in the folder of its own name.
+    let stem = path.file_stem().unwrap().to_str().unwrap();
+    let children =
+        if matches!(stem, "lib" | "mod") { folder.to_owned() } else { folder.join(stem) };
+    let module_file = |item: &syn::ItemMod| {
+        let Some(named) = item.attrs.iter().find(|attribute| attribute.path().is_ident("path"))
+        else {
+            return children.join(format!("{}.rs", item.ident));
+        };
+        let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(named), .. }) =
+            &named.meta.require_name_value().unwrap().value
+        else {
+            panic!("a module's path is a string");
+        };
+        folder.join(named.value())
+    };
+    file.items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Mod(item) if tests_only(&item.attrs) => Some(module_file(item)),
+            _ => None,
+        })
+        .collect()
 }
 
 fn read_source(path: &Path) -> Source {
