@@ -1441,6 +1441,19 @@ which takes the scan's hash. A pressing linked to another folder doesn't rerun
 the pane. With the link first, for `l.kind = 'pressing'`, it would take no
 values, and any folder's pressing would.
 
+A relation of keys that waits for no table comes before each table it gives
+values to, even one that a table looked up already gives values to. The pane
+names the sheet that each track plays from with `LEFT JOIN (SELECT f.name FROM
+keys JOIN files AS f ON f.path = keys.path WHERE f.role = 'sheet') AS s ON s.name
+= track.sheet`. The tracks give `files` their sheets' names, and a sheet of
+another folder can have the same name. sqlive looks `keys` up before `files`, so
+`files` takes the folder too, and another folder's sheet doesn't rerun the pane.
+With `files` first, it would take the names alone, and `keys` would take its
+values from `files`. A relation counts as one of keys when each of its SELECT
+arms reads no table, or reads another relation of keys that no LEFT JOIN adds, as
+the relation of the keys that the list shows does: `SELECT shown.path FROM
+(SELECT ?1 AS path) AS open JOIN shown ON shown.path = open.path`.
+
 A condition on a table that a LEFT JOIN inside the source adds doesn't count,
 as the join's ON leaves out no row of the source, unless a condition outside the
 ON makes the join an inner join. A source whose only conditions are on such

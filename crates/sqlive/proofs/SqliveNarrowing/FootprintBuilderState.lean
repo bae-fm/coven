@@ -655,6 +655,21 @@ theorem find_orElse_head_mem {l : List Nat} {p : Nat → Bool} {x : Nat}
     simp only [Option.orElse_none] at h
     exact List.mem_of_mem_head? h
 
+/-- The item placed in another's turn is that one or one of the free items. -/
+theorem valuesBefore_mem {s : Statement} {st : PState} {free S : List Nat} {next : Nat}
+    (hfree : ∀ x ∈ free, x ∈ S) (hnext : next ∈ S) : valuesBefore s st free next ∈ S := by
+  unfold valuesBefore
+  split
+  · exact hnext
+  · simp only
+    generalize hf : List.find? _ _ = found
+    cases found with
+    | none => exact hnext
+    | some p =>
+      have := List.find?_some hf
+      simp only [Bool.and_eq_true] at this
+      exact hfree p (List.contains_iff_mem.mp this.1)
+
 /-- A step of placing items finds none left, or places one of those left. -/
 theorem ordered_go_place (s : Statement) (fuel : Nat) (all : List Nat) (st : PState) (order waited : List Nat) :
     (all.filter (fun i => !order.contains i) = [] ∧ ordered.go s (fuel + 1) all st order waited = (st, order)) ∨
@@ -666,7 +681,7 @@ theorem ordered_go_place (s : Statement) (fuel : Nat) (all : List Nat) (st : PSt
   cases R with
   | nil => exact Or.inl ⟨rfl, rfl⟩
   | cons r tail =>
-    refine Or.inr ⟨_, _, ?_, rfl⟩
+    refine Or.inr ⟨_, _, valuesBefore_mem (fun x hx => (List.mem_filter.mp hx).1) ?_, rfl⟩
     split
     · rename_i i _ hfind
       exact (List.mem_filter.mp (find_orElse_head_mem hfind)).1

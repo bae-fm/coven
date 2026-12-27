@@ -55,6 +55,24 @@ fn an_item_that_takes_values_from_a_placed_source_goes_before_one_with_a_term() 
 }
 
 #[test]
+fn a_relation_of_values_goes_before_an_item_a_placed_source_gives_values_to() {
+    // Once a is placed, b takes a.x and k.key, so k goes first, and so does a
+    // relation that reads k.
+    assert_eq!(
+        order("SELECT * FROM a JOIN b ON b.x = a.x JOIN (SELECT 7 AS key) AS k ON k.key = b.y WHERE a.id = 1"),
+        ["a", "k", "b"]
+    );
+    assert_eq!(
+        order(
+            "SELECT * FROM a JOIN b ON b.x = a.x \
+             JOIN (SELECT c.x AS key FROM (SELECT 7 AS key) AS k JOIN c ON c.id = k.key) AS shown \
+               ON shown.key = b.y WHERE a.id = 1"
+        )[..3],
+        ["a", "shown", "b"]
+    );
+}
+
+#[test]
 fn an_item_with_a_term_goes_before_a_table_function() {
     assert_eq!(order("SELECT * FROM json_each('[1]') AS j, a WHERE a.id = 1"), ["a", "j"]);
 }

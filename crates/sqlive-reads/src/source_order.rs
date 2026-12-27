@@ -46,7 +46,8 @@ impl FootprintBuilder<'_, '_> {
     /// from. An item that waited goes as soon as it stops waiting, even
     /// before the rest of the core around its own, and of those that stop
     /// at once, one that takes values from an item placed already goes
-    /// first. Otherwise the items go core by core; within a core,
+    /// first. A relation of values goes before the item it joins whose turn
+    /// it is (`values_before`). Otherwise the items go core by core; within a core,
     /// those an ordered one reaches first, so each takes the values of the
     /// sources the core's narrowing started from, then those that conditions
     /// comparing a column with a value narrow (`narrowed_alone`), then views
@@ -85,6 +86,7 @@ impl FootprintBuilder<'_, '_> {
                 // goes without the values of partners not placed yet.
                 (None, None) => remaining[0],
             };
+            let next = self.values_before(&edges, &placed, &waiting, next);
             let taken: Vec<Edge> = edges.by_member[next]
                 .iter()
                 .map(|edge| &self.edges[*edge])
@@ -118,6 +120,45 @@ impl FootprintBuilder<'_, '_> {
             sorted,
             windows,
         }
+    }
+
+    /// The item to place in `next`'s turn: a relation of values it is joined
+    /// with that neither waits nor is placed, or else `next`. Placed first,
+    /// `next` would take none of the relation's values, though its other
+    /// partners can give it rows of any key.
+    fn values_before(
+        &self,
+        edges: &EdgesOfItems,
+        placed: &[bool],
+        waiting: &[bool],
+        next: usize,
+    ) -> usize {
+        if self.selects_values(next) {
+            return next;
+        }
+        edges.by_member[next]
+            .iter()
+            .map(|edge| self.edges[*edge].partner)
+            .find(|partner| {
+                !placed[*partner] && !waiting[*partner] && self.selects_values(*partner)
+            })
+            .unwrap_or(next)
+    }
+
+    /// Whether `item` is a relation of values: a subquery, CTE or view each of
+    /// whose arms reads no FROM item, as `SELECT ?1 AS key` does, or reads
+    /// another relation of values, other than one a LEFT JOIN adds. The model
+    /// states the rule as `selectsValues`.
+    fn selects_values(&self, item: usize) -> bool {
+        self.items[item].derived.as_ref().is_some_and(|derived| {
+            derived.cores.iter().all(|core| {
+                let items = &self.cores[*core].items;
+                items.is_empty()
+                    || items.iter().any(|&inner| {
+                        self.items[inner].left_on.is_none() && self.selects_values(inner)
+                    })
+            })
+        })
     }
 
     /// The item to place next when none that waited has stopped: one of the

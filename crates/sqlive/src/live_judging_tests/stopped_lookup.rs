@@ -137,6 +137,17 @@ macro_rules! tracks {
 const PLAYED_FILES: &str =
     concat!(drafting!(), " SELECT group_concat(track.place) FROM ", tracks!(), " AS track");
 
+/// The place of the sheet that carves each track of the open folder's draft.
+const TRACK_SHEETS: &str = concat!(
+    drafting!(),
+    " SELECT group_concat(sheet.position) FROM ",
+    tracks!(),
+    " AS track LEFT JOIN (SELECT listed.name, listed.position FROM keys JOIN ",
+    files!(),
+    " AS listed ON listed.key = keys.key WHERE listed.role = 'sheet') AS sheet \
+      ON sheet.name = track.sheet"
+);
+
 /// A scan's write of another folder leaves `sql`, which reads the open
 /// folder's draft, alone, though a lookup of a file's name reads the whole
 /// draft and stops: the file's folder rules it out. A write of the open
@@ -174,4 +185,14 @@ async fn another_folder_leaves_the_played_files_alone() {
 #[tokio::test]
 async fn another_folder_leaves_the_played_files_alone_with_statistics() {
     another_folder_leaves_it_alone(PLAYED_FILES, true).await;
+}
+
+#[tokio::test]
+async fn another_folder_leaves_the_track_sheets_alone() {
+    another_folder_leaves_it_alone(TRACK_SHEETS, false).await;
+}
+
+#[tokio::test]
+async fn another_folder_leaves_the_track_sheets_alone_with_statistics() {
+    another_folder_leaves_it_alone(TRACK_SHEETS, true).await;
 }

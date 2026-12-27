@@ -53,7 +53,9 @@ terms on a column an equality compares to the item on the equality's other
 side, passes a derived item's terms, equalities and ORs into its arms, and places the items so
 each takes values from items placed before it. An item that takes a
 subquery's value waits for the subquery's item, and so does each item a
-waiting derived item could pass that value into. A run binds each item's
+waiting derived item could pass that value into. A relation of values, a
+derived item whose arms select values and read no table (`selectsValues`), goes
+before the item it joins whose turn it is (`valuesBefore`). A run binds each item's
 scope; a table's scope passes a row that any item of the table passes.
 
 [Changes.lean](SqliveNarrowing/Changes.lean) and

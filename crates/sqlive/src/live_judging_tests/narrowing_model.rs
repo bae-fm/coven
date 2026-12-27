@@ -80,6 +80,8 @@ mod unique_order;
 mod unread_column;
 #[path = "narrowing_model/using.rs"]
 mod using;
+#[path = "narrowing_model/value_relation.rs"]
+mod value_relation;
 #[path = "narrowing_model/view.rs"]
 mod view;
 #[path = "narrowing_model/whole.rs"]
@@ -959,6 +961,12 @@ async fn references_match_lean() {
 #[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn carry_derived_matches_lean() {
     differential("carry through subqueries", carry_derived::statement).await;
+}
+
+#[tokio::test]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
+async fn value_relation_matches_lean() {
+    differential("a relation of values", value_relation::statement).await;
 }
 
 #[tokio::test]

@@ -112,6 +112,26 @@ join's ON leaves out none of its rows (`FootprintBuilder::narrowed_alone`). -/
 def narrowedAlone (s : Statement) (st : PState) : Nat → Nat → Bool :=
   foundAlone s st STerm.compares fun j => (st.items j).leftOn.isNone
 
+/-- Whether item `i` is a relation of values: a derived item each of whose arms
+reads no item, as `SELECT ?1 AS key` does, or reads another relation of values
+that is no LEFT JOIN's right side (`FootprintBuilder::selects_values`). -/
+def selectsValues (s : Statement) (st : PState) : Nat → Nat → Bool
+  | 0, _ => false
+  | fuel + 1, i => match (s.item i).kind with
+    | .table _ => false
+    | .derived q _ => (s.query q).arms.all fun k =>
+        (s.core k).items.isEmpty ||
+          (s.core k).items.any fun j => (st.items j).leftOn.isNone && selectsValues s st fuel j
+
+/-- The item to place in `next`'s turn: a relation of values among `free`, the
+items that neither wait nor are placed, that `next` takes values from, or else
+`next` (`FootprintBuilder::values_before`). -/
+def valuesBefore (s : Statement) (st : PState) (free : List Nat) (next : Nat) : Nat :=
+  if selectsValues s st s.fuel next then next
+  else
+    let partners := (st.edges.filter (·.member == next)).map (·.partner)
+    (partners.find? fun p => free.contains p && selectsValues s st s.fuel p).getD next
+
 /-- The items of `remaining` that items giving values reach by edges, either
 way, with none of `waiting` among them: a giver has values to give on its own
 or a partner placed already. -/
@@ -193,6 +213,7 @@ where
               |>.orElse (fun _ => candidates.find? (givesAlone s st (fun _ => true) s.fuel))
               |>.getD first
           | none, [] => r
+        let next := valuesBefore s st free next
         let taken := st.edges.filter fun e => e.member == next && e.placedIn order
         let either := (st.items next).ors.filter fun sides =>
           sides.all fun side => side.edges.all fun e => e.placedIn order
