@@ -11,10 +11,6 @@
 //!   builds bazel test //crates/coven:test_snapshot_size --test_output=all \
 //!     --test_arg=--ignored --test_arg=--nocapture --test_arg=--test-threads=1
 //!
-//! `a_large_value_in_a_snapshot_costs` writes a note of 1 MiB and replaces it
-//! by one of 4 MiB, each in a write of its own with a sync pass after it, so
-//! the snapshot holds a row whose value one change set and another replaced.
-//!
 //! `snapshot_growth_with_edit_history` shows how the bytes grow with a cell's
 //! history: one note's body written once and then edited n times, at a few
 //! sizes, and a note deleted after its edits. The app's tables end the same
@@ -32,23 +28,6 @@ use std::sync::Arc;
 
 #[path = "support/grace_clock.rs"]
 mod grace_clock;
-
-const REPLACED: usize = 1 << 20;
-const WINNING: usize = 4 << 20;
-
-const SECTIONS: [(&str, usize); 11] = [
-    ("applied writes", section::WRITE),
-    ("synced columns", section::COLUMN),
-    ("merge rows", section::MERGE),
-    ("lost values", section::LOSS),
-    ("authored changes", section::AUTHORED),
-    ("creations", section::CREATION),
-    ("write evidence", section::EVIDENCE),
-    ("admin slots", section::ADMIN),
-    ("key-copy slots", section::KEY_COPY),
-    ("announcement slots", section::ANNOUNCEMENT),
-    ("last claims", section::CLAIM),
-];
 
 /// A new store of one synced table, `notes(id, body)`, set up on `storage`
 /// and syncing.
@@ -143,38 +122,6 @@ async fn store_pages(handle: &CovenHandle) -> Vec<(String, i64)> {
         })
         .await
         .unwrap()
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one size measurement, run explicitly"]
-async fn a_large_value_in_a_snapshot_costs() {
-    let storage = Arc::new(MemoryStorage::builder().build().unwrap());
-    let root = tempfile::tempdir().unwrap();
-    let handle = notes_store(&storage, root.path()).await;
-    for (size, statement) in [
-        (REPLACED, "INSERT INTO notes VALUES('note', ?1)"),
-        (WINNING, "UPDATE notes SET body = ?1 WHERE id = 'note'"),
-    ] {
-        write(&handle, statement, size, b'n').await;
-        passed(&handle).await;
-    }
-    passed(&handle).await;
-
-    let sections = handle.test_snapshot_section_bytes().await.unwrap();
-    for (name, at) in SECTIONS {
-        eprintln!("{name:>20}: {:>10} bytes", sections[at]);
-    }
-    eprintln!("{:>20}: {:>10} bytes", "total", sections.iter().sum::<u64>());
-    for object in storage.list(&ObjectPrefix::all(handle.store_id())).await.unwrap() {
-        eprintln!("{:>10} bytes stored at {}", object.size, object.path.as_str());
-    }
-    for (name, bytes) in store_pages(&handle).await.into_iter().take(12) {
-        eprintln!("{bytes:>10} bytes of store.db pages in {name}");
-    }
-    handle.close().await.unwrap();
-    for (size, file) in files(root.path()).into_iter().take(8) {
-        eprintln!("{size:>10} bytes in {}", file.strip_prefix(root.path()).unwrap().display());
-    }
 }
 
 /// The bytes stored under the store's prefix: snapshot bodies, sequence

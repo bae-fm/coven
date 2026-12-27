@@ -11,15 +11,8 @@
 //! a sync pass after each, then 200 small edits. One run gives the tables
 //! triggers that keep a listing and an FTS5 search index, as an app's
 //! device-local projections do; another has none, so the difference is
-//! the triggers' cost; a third declares the library as a music app does,
-//! tracks referencing their release and files their track, with unique
-//! positions and paths and CHECKs, so installing checks each reference,
-//! unique value and CHECK; a fourth has each of those files name a stored
-//! file of its own, as a music app keeps its audio, so installing records
-//! what each file record and each reference to one protects. Each runs with
-//! a floor, as on a store whose snapshots are a week old, and one by
-//! replaying every slot: the store's size triggers write a floor during the
-//! import, so that run removes it from storage first.
+//! the triggers' cost. Each restores from a floor, as on a store whose
+//! snapshots are a week old.
 //!
 //! `snapshot_and_replay_cost_per_byte` measures the two costs that set the
 //! snapshot gap's k (§16.2): installing a snapshot, and replaying slots,
@@ -31,9 +24,8 @@ mod grace_clock;
 use grace_clock::GraceClock;
 
 use coven::{
-    Clock, Coven, CovenBuilder, CovenHandle, CovenResult, CovenWrite, FileColumn, FileId,
-    FileSource, MemoryStorage, Migration, Namespace, ObjectPath, ObjectPrefix, Place, Provenance,
-    RetryOutcome, RowIdentity, S3Credentials, SecretText, Storage, SyncedTable,
+    Clock, Coven, CovenBuilder, CovenHandle, CovenResult, CovenWrite, MemoryStorage, Migration,
+    ObjectPath, ObjectPrefix, RetryOutcome, RowIdentity, S3Credentials, SecretText, Storage, SyncedTable,
 };
 use std::{
     sync::Arc,
@@ -57,28 +49,6 @@ CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY, track_id TEXT NOT NULL, path TE
     };
 }
 
-/// The library's tables with references, unique values and CHECKs; `$content`
-/// adds columns to `files`.
-macro_rules! referencing_tables {
-    ($content:literal) => {
-        concat!(
-            "
-CREATE TABLE releases(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL,
-  year INTEGER CHECK(year IS NULL OR year > 1800), label TEXT, catalog TEXT, created_at INTEGER NOT NULL);
-CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY,
-  release_id TEXT NOT NULL REFERENCES releases(id) ON DELETE CASCADE, title TEXT NOT NULL,
-  position INTEGER NOT NULL CHECK(position > 0), duration_ms INTEGER NOT NULL, created_at INTEGER NOT NULL,
-  UNIQUE(release_id, position));
-CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,
-  track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE, path TEXT NOT NULL UNIQUE,
-  size INTEGER NOT NULL CHECK(size >= 0), format TEXT NOT NULL, created_at INTEGER NOT NULL",
-            $content,
-            ");
-CREATE INDEX files_track ON files(track_id);"
-        )
-    };
-}
-
 /// The app's tables in each measured library.
 #[derive(Clone, Copy, Debug)]
 enum Library {
@@ -86,14 +56,7 @@ enum Library {
     Plain,
     /// The tables with triggers keeping a listing and a search index.
     Projections,
-    /// The tables with references, unique values and CHECKs.
-    Referencing,
-    /// The referencing tables, each file row naming a stored file.
-    Stored,
 }
-
-/// The namespace the stored library's files are in.
-const AUDIO: &str = "audio";
 
 /// Device-local projections kept by triggers on every row, as a library's
 /// listing table and FTS5 search index are.
@@ -128,28 +91,13 @@ END;"
 fn configured(builder: CovenBuilder, library: Library) -> CovenBuilder {
     let tables = ["releases", "tracks", "files"]
         .into_iter()
-        .map(|name| {
-            let table = SyncedTable::new(name, RowIdentity::SharedKey);
-            match (library, name) {
-                (Library::Stored, "files") => table.file_column(FileColumn::new("content")),
-                _ => table,
-            }
-        })
+        .map(|name| SyncedTable::new(name, RowIdentity::SharedKey))
         .collect();
     let sql = match library {
         Library::Plain => tables!(),
         Library::Projections => concat!(tables!(), projections!()),
-        Library::Referencing => referencing_tables!(""),
-        Library::Stored => referencing_tables!(", content TEXT NOT NULL"),
     };
-    let builder =
-        builder.synced_tables(tables).migrations(vec![Migration::addition(1, "library", sql)]);
-    match library {
-        Library::Stored => {
-            builder.namespaces(vec![Namespace::new(AUDIO, Provenance::AppProvided, 1 << 30)])
-        }
-        Library::Plain | Library::Projections | Library::Referencing => builder,
-    }
+    builder.synced_tables(tables).migrations(vec![Migration::addition(1, "library", sql)])
 }
 
 /// One sync pass that starts after this call: the retry's answer comes from
@@ -162,58 +110,17 @@ async fn pass(handle: &CovenHandle, clock: &GraceClock) {
     }
 }
 
-/// Write `releases` releases, ten a write, with a sync pass after each. A
-/// stored library stages each file's bytes in the write that adds its row,
-/// and waits for every upload before it returns.
-async fn import(handle: &CovenHandle, clock: &GraceClock, library: Library, releases: usize) {
+/// Write `releases` releases, ten a write, with a sync pass after each.
+async fn import(handle: &CovenHandle, clock: &GraceClock, releases: usize) {
     for write in 0..releases / RELEASES_PER_WRITE {
         let rows = write * RELEASES_PER_WRITE..(write + 1) * RELEASES_PER_WRITE;
-        match library {
-            Library::Stored => {
-                let releases = rows.clone();
-                let staged = handle
-                    .stage_files(move |batch| {
-                        let mut files = Vec::new();
-                        for release in releases {
-                            for track in 0..TRACKS_PER_RELEASE {
-                                let bytes = format!("audio of track {track} of {release}");
-                                files.push(batch.put_file(
-                                    AUDIO,
-                                    FileSource::Bytes(bytes.into_bytes()),
-                                    Place::Cloud,
-                                ));
-                            }
-                        }
-                        Ok::<_, coven::CovenError>(files)
-                    })
-                    .await
-                    .unwrap();
-                handle
-                    .write(move |sql| {
-                        let files = sql.put_staged(staged)?;
-                        insert_releases(&sql, rows, Some(files.into_iter()))
-                    })
-                    .await
-                    .unwrap();
-            }
-            Library::Plain | Library::Projections | Library::Referencing => {
-                handle.write(move |sql| insert_releases(&sql, rows, None)).await.unwrap();
-            }
-        }
+        handle.write(move |sql| insert_releases(&sql, rows)).await.unwrap();
         pass(handle, clock).await;
-    }
-    if let Library::Stored = library {
-        uploaded(handle).await;
     }
 }
 
 /// Insert `releases`, each before its tracks and each track before its file.
-/// A stored library's file rows each name the next of `files`.
-fn insert_releases(
-    sql: &CovenWrite<'_>,
-    releases: std::ops::Range<usize>,
-    mut files: Option<std::vec::IntoIter<FileId>>,
-) -> CovenResult<()> {
+fn insert_releases(sql: &CovenWrite<'_>, releases: std::ops::Range<usize>) -> CovenResult<()> {
     for release in releases {
         let id = format!("release-{release:05}");
         let created = 1_700_000_000_i64 + release as i64;
@@ -244,38 +151,13 @@ fn insert_releases(
             )?;
             let file_id = format!("{track_id}-file");
             let path = format!("Artist {}/Album {release}/{track:02}.flac", release % 400);
-            match files.as_mut() {
-                Some(files) => sql.execute(
-                    "INSERT INTO files VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    (
-                        file_id,
-                        &track_id,
-                        path,
-                        30_000_000_i64,
-                        "flac",
-                        created,
-                        files.next().expect("a stored file for each track"),
-                    ),
-                )?,
-                None => sql.execute(
-                    "INSERT INTO files VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                    (file_id, &track_id, path, 30_000_000_i64, "flac", created),
-                )?,
-            };
+            sql.execute(
+                "INSERT INTO files VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                (file_id, &track_id, path, 30_000_000_i64, "flac", created),
+            )?;
         }
     }
     Ok(())
-}
-
-/// Wait until the device has uploaded every file it staged.
-async fn uploaded(handle: &CovenHandle) {
-    let mut uploads: coven::LiveQuery<_, coven::CovenError> = handle.subscribe(
-        coven_database::test_utils::LiveSql::of("SELECT count(*) FROM coven_uploads", |r| {
-            r.get::<_, i64>(0)
-        })
-        .one(),
-    );
-    while uploads.next_inline().await.expect("the live query answers").unwrap() != 0 {}
 }
 
 async fn edit(handle: &CovenHandle, clock: &GraceClock) {
@@ -350,42 +232,29 @@ async fn restore(
     (restored, restoring.elapsed())
 }
 
-async fn restore_cost(library: Library, floor: bool) {
+async fn restore_cost(library: Library) {
     let clock = GraceClock::new();
     let storage = Arc::new(MemoryStorage::builder().clock(clock.clone()).build().unwrap());
     let owner_root = tempfile::tempdir().unwrap();
     let handle = create(&storage, &clock, owner_root.path(), library).await;
     let building = Instant::now();
-    import(&handle, &clock, library, RELEASES).await;
-    if floor {
-        // Past retention's week of grace, the next pass writes the floor.
-        clock.pass_grace();
-        pass(&handle, &clock).await;
-        pass(&handle, &clock).await;
-    }
+    import(&handle, &clock, RELEASES).await;
+    // Past retention's week of grace, the next pass writes the floor.
+    clock.pass_grace();
+    pass(&handle, &clock).await;
+    pass(&handle, &clock).await;
     edit(&handle, &clock).await;
-    eprintln!("built the store in {:?} ({library:?}, floor {floor})", building.elapsed());
-    let store = handle.store_id();
+    eprintln!("built the store in {:?} ({library:?})", building.elapsed());
     let code = handle.restore_code().await.unwrap();
     handle.close().await.unwrap();
-    if !floor {
-        // The import's size triggers took snapshots, and the floor names the
-        // newest at once. Without it the new device reads every slot from 1.
-        storage.delete(&ObjectPath::floor(store)).await.unwrap();
-        let (bytes, slots) = slot_bytes(&storage, store).await;
-        eprintln!("replaying {slots} slots of {bytes} bytes");
-    }
 
     let device_root = tempfile::tempdir().unwrap();
     let (restored, restored_in) =
         restore(&storage, &clock, device_root.path(), library, &code).await;
     let tracks = track_count(&restored).await;
     assert_eq!(tracks, (RELEASES * TRACKS_PER_RELEASE) as i64);
-    eprintln!("restored {tracks} tracks in {restored_in:?} ({library:?}, floor {floor})");
-    coven_database::test_utils::report_time(
-        &format!("restore/{library:?}_floor_{floor}"),
-        restored_in,
-    );
+    eprintln!("restored {tracks} tracks in {restored_in:?} ({library:?})");
+    coven_database::test_utils::report_time(&format!("restore/{library:?}_floor_true"), restored_in);
     restored.close().await.unwrap();
 }
 
@@ -454,7 +323,7 @@ async fn snapshot_and_replay_cost(releases: usize) {
     let owner = tempfile::tempdir().unwrap();
     let handle = create(&storage, &clock, owner.path(), Library::Plain).await;
     let store = handle.store_id();
-    import(&handle, &clock, Library::Plain, releases).await;
+    import(&handle, &clock, releases).await;
     let code = handle.restore_code().await.unwrap();
     handle.close().await.unwrap();
 
@@ -513,35 +382,14 @@ fn logs() {
 #[ignore = "one timing measurement, run explicitly in the release profile"]
 async fn a_restore_with_triggers_and_a_floor_costs() {
     logs();
-    restore_cost(Library::Projections, true).await;
+    restore_cost(Library::Projections).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "one timing measurement, run explicitly in the release profile"]
 async fn a_restore_without_triggers_with_a_floor_costs() {
     logs();
-    restore_cost(Library::Plain, true).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn a_restore_with_triggers_and_no_floor_costs() {
-    logs();
-    restore_cost(Library::Projections, false).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn a_restore_of_a_referencing_library_with_a_floor_costs() {
-    logs();
-    restore_cost(Library::Referencing, true).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn a_restore_of_a_library_of_stored_files_with_a_floor_costs() {
-    logs();
-    restore_cost(Library::Stored, true).await;
+    restore_cost(Library::Plain).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
