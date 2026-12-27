@@ -118,6 +118,14 @@ pub(crate) fn host(sql: impl Into<String>, values: Values) -> TestStatement {
     TestStatement { kind: StatementKind::Host(sql.into()), values }
 }
 
+/// Run `sql` as the host's own SQL in one transaction on `writer`, which the
+/// live queries then judge.
+pub(crate) fn commit_on(writer: &mut HostSql<NoPolicy>, sql: &str) {
+    writer
+        .with_profile(|writer| writer.transaction(|writer| writer.batch(sql)))
+        .unwrap_or_else(|error| panic!("{sql} commits: {error}"));
+}
+
 /// No values, for a statement with no parameters.
 pub(crate) fn no_values() -> Values {
     Values::Positional(Vec::new())
@@ -466,13 +474,9 @@ impl TestDatabase {
         })
     }
 
-    /// Run `sql` as the host's own SQL in one transaction on the writer,
-    /// which the live queries then judge.
+    /// Run `sql` as [`commit_on`] does, taking the writer for it.
     pub(crate) fn commit(&self, sql: &str) {
-        self.host(|writer| {
-            writer.with_profile(|writer| writer.transaction(|writer| writer.batch(sql)))
-        })
-        .unwrap_or_else(|error| panic!("{sql} commits: {error}"));
+        self.host(|writer| commit_on(writer, sql));
     }
 
     #[cfg(test)]

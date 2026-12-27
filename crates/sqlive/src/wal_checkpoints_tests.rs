@@ -1,5 +1,5 @@
 use crate::test_database::{
-    first, no_values, QueryError, TestDatabase, TestError, TestOptions, HANG_GUARD,
+    commit_on, first, no_values, QueryError, TestDatabase, TestError, TestOptions, HANG_GUARD,
 };
 use crate::{CheckpointMode, SqliteSettings, WalAutocheckpoint, WalCheckpoint};
 use std::convert::Infallible;
@@ -63,27 +63,24 @@ fn not_copied(db: &TestDatabase) -> u32 {
 /// before sqlive checkpoints it.
 const THRESHOLD: u32 = 100;
 
-/// Commit until the WAL holds `THRESHOLD` frames not yet copied, then wait
-/// for what the checkpointer tells `told` as it checkpoints them, off the
-/// commit path. The checkpointer tells it while holding the writer, so
-/// whatever `told` holds while the test holds the writer came from an earlier
-/// checkpoint, and the checkpoint the last commit woke tells it next.
+/// Insert 120 rows of 4,000 bytes, a page each: more than `THRESHOLD` frames
+/// of the WAL.
+const PAST_THRESHOLD: &str =
+    "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<120)
+     INSERT INTO blobs(body) SELECT randomblob(4000) FROM n";
+
+/// Pass the threshold in one commit, then wait for what the checkpointer tells
+/// `told` of its next checkpoint. The checkpointer tells `told` while holding
+/// the writer. So the test drops what `told` holds and commits under one hold
+/// of the writer, and only a checkpoint that takes the writer after the commit
+/// tells `told` from then on. The test drops no message after that, so it gets
+/// this one even when the checkpointer takes the writer before the test does
+/// anything else.
 async fn checkpointed<T>(db: &TestDatabase, told: &mut UnboundedReceiver<T>) -> T {
-    loop {
-        add(db);
-        let past = db.host(|writer| {
-            let WalCheckpoint::Ran { log_frames, checkpointed_frames, .. } =
-                writer.wal_checkpoint(CheckpointMode::Noop).unwrap()
-            else {
-                panic!("a NOOP checkpoint between writes reads the WAL");
-            };
-            while told.try_recv().is_ok() {}
-            log_frames - checkpointed_frames >= THRESHOLD
-        });
-        if past {
-            break;
-        }
-    }
+    db.host(|writer| {
+        while told.try_recv().is_ok() {}
+        commit_on(writer, PAST_THRESHOLD);
+    });
     tokio::time::timeout(HANG_GUARD, told.recv())
         .await
         .expect("the checkpointer checkpoints a WAL past its threshold")
@@ -168,14 +165,8 @@ async fn a_commit_during_the_copy_is_copied_before_the_checkpoint_holds_the_writ
             Ok(())
         })
     });
-    // Commit until the WAL holds the threshold's frames not yet copied, and
-    // no more, so the first pass copies them all.
-    loop {
-        add(&db);
-        if not_copied(&db) >= THRESHOLD {
-            break;
-        }
-    }
+    // One commit passes the threshold, so the first pass copies all of it.
+    db.commit(PAST_THRESHOLD);
     tokio::time::timeout(HANG_GUARD, copies.recv())
         .await
         .expect("the checkpointer copies a WAL past its threshold")
@@ -345,7 +336,7 @@ fn closing_checkpoints_the_wal() {
 }
 
 /// Settings under which sqlive checkpoints once the WAL holds 100 pages
-/// not yet copied, which some 20 of `add`'s commits pass.
+/// not yet copied.
 fn checkpointed_at_100_pages() -> SqliteSettings {
     SqliteSettings {
         wal_autocheckpoint: Some(WalAutocheckpoint::Pages(NonZeroU32::new(100).unwrap())),
@@ -377,7 +368,7 @@ fn faulted(
     tries
 }
 
-/// Write past the threshold until `fault` fails the checkpoint. Return the
+/// Commit past the threshold, so that `fault` fails the checkpoint. Return the
 /// error a live query reports before it ends, which is the error the handle
 /// holds for every later call.
 async fn checkpointer_failure(
