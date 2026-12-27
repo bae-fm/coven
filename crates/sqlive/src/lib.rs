@@ -52,7 +52,6 @@ mod sqlite_path;
 mod sqlite_settings;
 mod sqlite_temporary;
 #[cfg(any(test, feature = "test-utils"))]
-#[cfg_attr(not(test), expect(dead_code, reason = "the measurements use a part of it"))]
 mod test_database;
 #[cfg(any(test, feature = "test-utils"))]
 mod test_records;

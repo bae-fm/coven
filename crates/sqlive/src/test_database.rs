@@ -11,6 +11,7 @@ use panic_as_error::{Bug, BugSink, BugSinkRef, CarriesBug};
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+#[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -79,7 +80,9 @@ pub(crate) struct TestStatement {
 #[derive(Clone)]
 enum StatementKind {
     App(String),
+    #[cfg(test)]
     Compiled(crate::CompiledStatement),
+    #[cfg(test)]
     Host(String),
 }
 
@@ -88,9 +91,11 @@ impl TestStatement {
         let values = self.values.clone();
         match &self.kind {
             StatementKind::App(sql) => crate::LiveStatement::app(sql, values),
+            #[cfg(test)]
             StatementKind::Compiled(statement) => {
                 crate::LiveStatement::compiled(*statement, values)
             }
+            #[cfg(test)]
             StatementKind::Host(sql) => crate::LiveStatement::host(sql, values),
         }
     }
@@ -101,11 +106,13 @@ pub(crate) fn app(sql: impl Into<String>, values: Values) -> TestStatement {
     TestStatement { kind: StatementKind::App(sql.into()), values }
 }
 
+#[cfg(test)]
 /// The compiled read `statement`, bound to `values`.
 pub(crate) fn compiled_read(statement: crate::CompiledStatement, values: Values) -> TestStatement {
     TestStatement { kind: StatementKind::Compiled(statement), values }
 }
 
+#[cfg(test)]
 /// The host's own SELECT `sql`, bound to `values`.
 pub(crate) fn host(sql: impl Into<String>, values: Values) -> TestStatement {
     TestStatement { kind: StatementKind::Host(sql.into()), values }
@@ -121,12 +128,14 @@ pub(crate) fn at(values: &[&dyn rusqlite::ToSql]) -> Values {
     Values::positional(values).unwrap()
 }
 
+#[cfg(test)]
 /// Each of `values`, bound in order.
 pub(crate) fn each_at<T: rusqlite::ToSql>(values: impl IntoIterator<Item = T>) -> Values {
     let values = values.into_iter().map(|value| crate::SqlValue::of(&value));
     Values::Positional(values.collect::<rusqlite::Result<_>>().unwrap())
 }
 
+#[cfg(test)]
 /// `values`, bound by name.
 pub(crate) fn named(values: &[(&'static str, &dyn rusqlite::ToSql)]) -> Values {
     Values::named(values).unwrap()
@@ -139,6 +148,7 @@ pub(crate) fn first<T>(rows: Vec<T>) -> Result<T, QueryError> {
     Ok(first.ok_or(rusqlite::Error::QueryReturnedNoRows)?)
 }
 
+#[cfg(test)]
 /// `sql` with the footprint `probe` builds of it, as a compiler ships it, when
 /// sqlive can analyze it. The test keeps each for as long as it runs.
 pub(crate) fn compiled(probe: &crate::SchemaProbe, sql: &str) -> Option<crate::CompiledStatement> {
@@ -152,6 +162,7 @@ pub(crate) fn compiled(probe: &crate::SchemaProbe, sql: &str) -> Option<crate::C
 pub(crate) struct HeardBugs(Mutex<Vec<Bug>>);
 
 impl HeardBugs {
+    #[cfg(test)]
     /// The bugs heard so far, which the sink then forgets.
     pub(crate) fn take(&self) -> Vec<Bug> {
         std::mem::take(&mut *lock_unpoisoned(&self.0))
@@ -204,6 +215,7 @@ pub(crate) struct TestOptions {
 }
 
 impl TestOptions {
+    #[cfg(test)]
     /// These options, with an open that checks the database's schema against
     /// the fingerprint of a build of `schema` (`fingerprint`).
     pub(crate) fn checking(self, schema: &str) -> Self {
@@ -211,6 +223,7 @@ impl TestOptions {
         Self { compiled_schema, ..self }
     }
 
+    #[cfg(test)]
     /// The fingerprint of a build of `schema`, as a compiler gives an app
     /// the fingerprint of the schema it compiled the app's statements
     /// against: with a stand-in for every function a test database registers,
@@ -258,9 +271,11 @@ pub(crate) struct TestDatabase {
     handle: Handle<HandleFailure>,
     bugs: Arc<HeardBugs>,
     path: PathBuf,
+    #[cfg(test)]
     /// The pause the next run of a live query `subscribe_paused` made waits
     /// in.
     pause: Arc<Mutex<Option<Pause>>>,
+    #[cfg(test)]
     /// While set, the setup of a connection that opens fails.
     refused: Arc<AtomicBool>,
     // Dropped last: the connections close before their directory goes.
@@ -287,9 +302,13 @@ impl TestDatabase {
             directory.path().canonicalize().expect("the directory exists").join("test.sqlite");
         let bugs = Arc::<HeardBugs>::default();
         let handle = Handle::new(Arc::clone(&bugs) as BugSinkRef, options.unrecorded);
+        #[cfg(test)]
         let pause = Arc::<Mutex<Option<Pause>>>::default();
+        #[cfg(test)]
         let armed = Arc::clone(&pause);
+        #[cfg(test)]
         let refused = Arc::<AtomicBool>::default();
+        #[cfg(test)]
         let refusing = Arc::clone(&refused);
         let (host_tables, collations) = (options.host_tables.clone(), options.collations.clone());
         let functions = options.functions.clone();
@@ -302,6 +321,7 @@ impl TestDatabase {
                 prepare_on_reader: options.prepare_on_reader,
                 policy: Arc::new(|| NoPolicy),
                 setup: Arc::new(move |setup, _| {
+                    #[cfg(test)]
                     if refusing.load(Ordering::Relaxed) {
                         return Err(rusqlite::Error::SqliteFailure(
                             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CANTOPEN),
@@ -326,7 +346,9 @@ impl TestDatabase {
                             *compute,
                         )?;
                     }
+                    #[cfg(test)]
                     let armed = Arc::clone(&armed);
+                    #[cfg(test)]
                     setup.scalar_function(
                         "test_pause",
                         0,
@@ -362,12 +384,15 @@ impl TestDatabase {
             handle,
             bugs,
             path,
+            #[cfg(test)]
             pause,
+            #[cfg(test)]
             refused,
             directory,
         }
     }
 
+    #[cfg(test)]
     /// Set whether the setup of a connection that opens from now on fails.
     pub(crate) fn refuse_new_connections(&self, refused: bool) {
         self.refused.store(refused, Ordering::Relaxed);
@@ -378,11 +403,13 @@ impl TestDatabase {
         &self.path
     }
 
+    #[cfg(test)]
     /// The handle the database's connections serve.
     pub(crate) fn handle(&self) -> &Handle<HandleFailure> {
         &self.handle
     }
 
+    #[cfg(test)]
     /// The bugs the handle heard so far, which it then forgets.
     pub(crate) fn take_bugs(&self) -> Vec<Bug> {
         self.bugs.take()
@@ -431,6 +458,7 @@ impl TestDatabase {
         })
     }
 
+    #[cfg(test)]
     /// Run `sql` as the app's bulk write, which no pre-update hook watches.
     pub(crate) fn bulk(&self, sql: &str) -> Result<(), TestError> {
         self.host(|writer| {
@@ -447,6 +475,7 @@ impl TestDatabase {
         .unwrap_or_else(|error| panic!("{sql} commits: {error}"));
     }
 
+    #[cfg(test)]
     /// The single value `sql` reads on the writer.
     pub(crate) fn value<T: rusqlite::types::FromSql>(&self, sql: &str) -> T {
         self.host(|writer| writer.query_row(sql, [], |row| row.get(0)).expect(sql))
@@ -475,6 +504,7 @@ impl TestDatabase {
         self.subscribe(vec![app(sql, values)], move |_, row| map(row))
     }
 
+    #[cfg(test)]
     /// A live query of the app's SELECT `sql` bound to `values`, as
     /// `subscribe_rows`, whose next run pauses once its snapshot has begun,
     /// before or after `sql` runs as `at` says: the run tells the receiver
@@ -582,6 +612,7 @@ impl TestDatabase {
         directory
     }
 
+    #[cfg(test)]
     /// Close the database, and open its file again with `options`.
     pub(crate) fn reopen(self, options: TestOptions) -> Self {
         Self::open_in(self.close_keeping_file(), "", options)
@@ -598,6 +629,7 @@ impl TestDatabase {
     }
 }
 
+#[cfg(test)]
 /// Where a live query's run pauses (`subscribe_paused`).
 #[derive(Clone, Copy)]
 pub(crate) enum PauseAt {
@@ -608,6 +640,7 @@ pub(crate) enum PauseAt {
     AfterSql,
 }
 
+#[cfg(test)]
 /// A run's pause: whom it tells that it paused, and what it waits on.
 struct Pause {
     entered: tokio::sync::oneshot::Sender<()>,
@@ -629,6 +662,7 @@ where
         .expect("the live query is open")
 }
 
+#[cfg(test)]
 /// Run `query` again, which a commit marked to run again, and return how
 /// many times it has run.
 pub(crate) fn rerun<T>(query: &mut LiveQuery<T, QueryError>) -> u64
