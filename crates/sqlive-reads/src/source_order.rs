@@ -108,6 +108,9 @@ impl FootprintBuilder<'_, '_> {
             placed[next] = true;
             order.push(next);
         }
+        for item in 0..self.items.len() {
+            self.items[item].source.gives_keys = crate::derived::gives_keys(&self, item);
+        }
         let windows = self.cores.iter_mut().filter_map(|core| core.window.take()).collect();
         let inlined = self.inlined;
         Sources {

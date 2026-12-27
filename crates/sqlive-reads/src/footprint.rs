@@ -219,6 +219,10 @@ pub(crate) struct Source {
     /// Whether only a column nothing reads reads it, so the statement
     /// depends on none of its rows (`unread_columns.rs`).
     pub(crate) unread: bool,
+    /// Whether it gives nothing but keys (`derived::gives_keys`), as
+    /// `SELECT ?1 AS key` does: a lookup asks it before it reads another
+    /// partner through a join.
+    pub(crate) gives_keys: bool,
     /// The columns of the table it reads that the statement names through it,
     /// those it reads and those it doesn't (`reference_columns.rs`).
     pub(crate) columns: ReferenceColumns,

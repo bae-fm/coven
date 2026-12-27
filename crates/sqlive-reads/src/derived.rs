@@ -307,6 +307,7 @@ pub(crate) fn read_derived_item<'a>(
                 carried: None,
                 place: None,
                 unread: false,
+                gives_keys: false,
                 columns: Default::default(),
                 either: Vec::new(),
                 memberships: Vec::new(),
@@ -727,6 +728,26 @@ pub(crate) fn passed_around(
         return None;
     };
     Some(passed.clone())
+}
+
+/// Whether `item` gives nothing but keys (SPEC.md section 7, "The keys
+/// first"): it is a table function, or a subquery, CTE or view each of whose
+/// arms reads only items that give nothing but keys, or none, as `SELECT ?1 AS
+/// key` does, or selects nothing but columns of such items. The model states
+/// the rule as `givesKeys`.
+pub(crate) fn gives_keys(builder: &FootprintBuilder, item: usize) -> bool {
+    let found = &builder.items[item];
+    let Some(derived) = &found.derived else {
+        return matches!(found.source.object, Object::Function);
+    };
+    derived.cores.iter().enumerate().all(|(arm, &core)| {
+        builder.cores[core].items.iter().all(|&inner| gives_keys(builder, inner))
+            || derived.rows.as_ref().is_some_and(|rows| {
+                rows[arm].iter().all(|passed| {
+                    passed.as_ref().is_some_and(|(source, _)| gives_keys(builder, *source))
+                })
+            })
+    })
 }
 
 /// The source, and its column, that `item`'s column `column` passes on

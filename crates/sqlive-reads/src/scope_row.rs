@@ -226,6 +226,14 @@ pub(crate) enum RowTest {
 }
 
 impl RowCondition {
+    /// The lookup the condition asks, when it joins its term to a partner.
+    pub(crate) fn lookup(&self) -> Option<&Lookup> {
+        match &self.test {
+            RowTest::Joined(lookup) => Some(lookup),
+            RowTest::Holds | RowTest::Null { .. } | RowTest::Compare { .. } => None,
+        }
+    }
+
     /// The condition as SQL over the row the term's qualifier names, with
     /// the value it compares with bound to the question's next parameter.
     /// `None` when no cast gives that value the term's affinity and keeps it

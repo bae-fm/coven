@@ -77,6 +77,7 @@ pub(crate) fn read_recursive_item<'v>(
         carried: None,
         place: builder.within.clone().map(ReadPlace::Within),
         unread: false,
+        gives_keys: false,
         columns: Default::default(),
         either: Vec::new(),
         memberships: Vec::new(),

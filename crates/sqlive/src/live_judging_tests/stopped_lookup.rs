@@ -196,3 +196,154 @@ async fn another_folder_leaves_the_track_sheets_alone() {
 async fn another_folder_leaves_the_track_sheets_alone_with_statistics() {
     another_folder_leaves_it_alone(TRACK_SHEETS, true).await;
 }
+
+/// Folders and the tracks of the audio each holds, and the open folder's scan,
+/// with 100 tracks.
+const HASHED: &str = "CREATE TABLE scan (path TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE) STRICT;
+CREATE TABLE track (hash TEXT NOT NULL, id INTEGER NOT NULL, disc INTEGER NOT NULL,
+    title TEXT NOT NULL, PRIMARY KEY (hash, id)) STRICT;
+INSERT INTO scan VALUES ('shown', 'h-shown');
+WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 100)
+INSERT INTO track SELECT 'h-shown', id, 1, 'title' FROM n;";
+
+/// Each scan's tracks.
+macro_rules! scan_tracks {
+    () => {
+        "(SELECT scan.path, track.hash, track.id, track.title \
+          FROM scan CROSS JOIN track ON track.hash = scan.hash)"
+    };
+}
+/// How many tracks share each open track's disc, a window whose rows a lookup
+/// reads past its steps.
+macro_rules! discs {
+    () => {
+        "disc(hash, id, tracks) AS (SELECT track.hash, track.id, \
+          COUNT(*) OVER (PARTITION BY track.disc) FROM keys \
+          JOIN scan ON scan.path = keys.path JOIN track ON track.hash = scan.hash)"
+    };
+}
+
+/// A scan's write of another folder leaves `sql`, keyed on the open folder by
+/// `open`, alone, though a lookup that read each of its relations would stop.
+async fn keys_rule_another_folder_out(sql: &'static str, open: &[&str]) {
+    let db = TestDatabase::open(HASHED);
+    let open = open.iter().map(|value| Text((*value).into())).collect();
+    let scanned = "INSERT INTO scan VALUES ('other', 'h-other');
+        WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 100)
+        INSERT INTO track SELECT 'h-other', id, 1, 'title' FROM n";
+    follows(&db, sql, open, &[(scanned, false)]).await;
+    db.close();
+}
+
+/// The lookup of a joined track asks whether its folder is the open one before
+/// it reads the discs and each scan's tracks.
+#[tokio::test]
+async fn a_lookup_asks_the_keys_before_the_partners_relations() {
+    const SQL: &str = concat!(
+        "WITH keys(path) AS (SELECT ?1), ",
+        discs!(),
+        " SELECT t.title, d.tracks FROM keys JOIN ",
+        scan_tracks!(),
+        " AS t ON t.path = keys.path JOIN disc AS d ON d.hash = t.hash AND d.id = t.id \
+          LEFT JOIN ",
+        scan_tracks!(),
+        " AS again ON again.path = t.path AND again.id = t.id"
+    );
+    keys_rule_another_folder_out(SQL, &["shown"]).await;
+}
+
+/// A partner's column that a relation between it and the keys binds is among
+/// the keys too.
+#[tokio::test]
+async fn a_lookup_asks_the_keys_that_bind_a_column_through_another_relation() {
+    const SQL: &str = concat!(
+        "WITH keys(path) AS (SELECT ?1), ",
+        discs!(),
+        " SELECT t.title, d.tracks FROM keys \
+          JOIN (SELECT scan.path FROM keys JOIN scan ON scan.path = keys.path) AS shown \
+          ON shown.path = keys.path JOIN ",
+        scan_tracks!(),
+        " AS t ON t.path = shown.path JOIN disc AS d ON d.hash = t.hash AND d.id = t.id \
+          LEFT JOIN ",
+        scan_tracks!(),
+        " AS again ON again.path = t.path AND again.id = t.id"
+    );
+    keys_rule_another_folder_out(SQL, &["shown"]).await;
+}
+
+/// A column that one join binds to the keys, with another column, is among the
+/// keys on its own.
+#[tokio::test]
+async fn a_lookup_asks_the_keys_that_a_join_of_two_columns_binds() {
+    const SQL: &str = concat!(
+        "WITH keys(path, hash) AS (SELECT ?1, ?2), ",
+        discs!(),
+        " SELECT t.title, d.tracks FROM keys JOIN ",
+        scan_tracks!(),
+        " AS t ON t.path = keys.path AND t.hash = keys.hash \
+          JOIN disc AS d ON d.hash = t.hash AND d.id = t.id LEFT JOIN ",
+        scan_tracks!(),
+        " AS again ON again.path = t.path AND again.id = t.id"
+    );
+    keys_rule_another_folder_out(SQL, &["shown", "h-shown"]).await;
+}
+
+/// A join by two columns that the keys don't bind asks for the partner's row
+/// among the keys before it reads the relations that narrow the partner.
+#[tokio::test]
+async fn a_lookup_by_two_columns_asks_for_a_partner_row_of_the_keys_first() {
+    const SQL: &str = concat!(
+        "WITH keys(path) AS (SELECT ?1), ",
+        discs!(),
+        " SELECT g.label FROM keys JOIN disc AS d \
+          JOIN pick AS p ON p.path = keys.path AND p.id = d.id \
+          JOIN tag AS g ON g.hash = p.hash AND g.id = p.id"
+    );
+    let db = TestDatabase::open(HASHED);
+    db.commit(
+        "CREATE TABLE pick (path TEXT, hash TEXT, id INTEGER, PRIMARY KEY (path, id)) STRICT;
+         CREATE TABLE tag (hash TEXT, id INTEGER, label TEXT, PRIMARY KEY (hash, id)) STRICT;
+         INSERT INTO pick VALUES ('shown', 'h-shown', 1), ('other', 'h-other', 1)",
+    );
+    let counter = crate::ConnectionWorkCounter::new();
+    db.track_work(&counter);
+    let open = vec![Text("shown".into())];
+    follows(&db, SQL, open, &[("INSERT INTO tag VALUES ('h-other', 1, 'x')", false)]).await;
+    db.close();
+}
+
+/// Keys that a table function lists read no table either, so a lookup asks
+/// them first.
+#[tokio::test]
+async fn a_lookup_asks_the_keys_a_table_function_lists_first() {
+    const SQL: &str = concat!(
+        "WITH keys(path) AS (SELECT value FROM json_each(?1)), ",
+        discs!(),
+        " SELECT t.title, d.tracks FROM keys JOIN ",
+        scan_tracks!(),
+        " AS t ON t.path = keys.path JOIN disc AS d ON d.hash = t.hash AND d.id = t.id \
+          LEFT JOIN ",
+        scan_tracks!(),
+        " AS again ON again.path = t.path AND again.id = t.id"
+    );
+    keys_rule_another_folder_out(SQL, &["[\"shown\"]"]).await;
+}
+
+/// A relation of keys can read a table, as one that keeps the open folder only
+/// while it is scanned: it selects nothing but the keys, so a lookup asks it
+/// first too.
+#[tokio::test]
+async fn a_lookup_asks_a_relation_of_keys_that_reads_a_table_first() {
+    const SQL: &str = concat!(
+        "WITH keys(path) AS (SELECT ?1), \
+         scanned(path) AS (SELECT keys.path FROM keys JOIN scan ON scan.path = keys.path), ",
+        discs!(),
+        " SELECT t.title, d.tracks FROM scanned JOIN ",
+        scan_tracks!(),
+        " AS t ON t.path = scanned.path JOIN disc AS d ON d.hash = t.hash AND d.id = t.id \
+          LEFT JOIN ",
+        scan_tracks!(),
+        " AS again ON again.path = t.path AND again.id = t.id"
+    );
+    keys_rule_another_folder_out(SQL, &["shown"]).await;
+}

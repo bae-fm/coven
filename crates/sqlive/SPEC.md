@@ -1585,6 +1585,45 @@ that bears the table's name, which `MATCH` and `bm25` name. An FTS5 table
 without a content table of its own, and any other virtual table, narrows
 nothing either.
 
+### The keys first
+
+A lookup reads its partner with each relation that the partner's scope names,
+and some of those relations cost much to read: an import pane's draft numbers
+the open folder's tracks with window functions. A scan writes another folder's
+rows, and a lookup that reads that draft to answer runs past its 1,000 steps and
+reruns the pane. So sqlive first asks cheaper questions, each of which finds a
+row wherever the lookup does, and runs the lookup only when they all find one.
+
+These questions read through a join only relations that give nothing but keys.
+Such a relation is a list from `json_each(?1)`, or a subquery, CTE or view each
+of whose SELECT arms reads only such relations, or no FROM item, as `(SELECT ?1
+AS path)` does, or selects nothing but their columns, as one that keeps the open
+folder only while the list shows it. Its rows come from the keys, so reading it
+costs about what reading the keys does. The draft's numbered tracks select the
+tracks' own columns, and reading them costs more for a folder with more tracks.
+
+- The partner's scope can bind the compared column to such a relation, by an
+  equality with it, or with a column of a further partner that is bound to it.
+  sqlive then asks whether the looked-up value is among the relation's values.
+  An import pane joins each scan's tracks to the keys by path, so for another
+  folder's scan sqlive asks whether its path is among the keys, and reads no
+  track.
+- The scope can bind only other columns. sqlive then asks the same lookup with
+  each bound column held to its relation and every other join left out. A pane
+  can join the open folder's picks to its numbered tracks by number, and a tag
+  names a pick by hash and number. For another folder's tag, sqlive asks
+  whether a pick with that hash and number is in the open folder, and reads no
+  numbered track.
+
+The first question follows the partner's columns, not expressions over them,
+which need not compare with a key as a value equal to them does. A lookup of an
+expression over the changed row asks neither question.
+
+Each question stops at `LOOKUP_STEPS` as a lookup does, and one that finds no
+row rules the changed row out. For a row of the open folder, the usual row of an
+open screen, sqlive runs them and then the lookup: asking a relation of one key
+takes about 30 of SQLite's steps.
+
 ### What a lookup costs
 
 A table takes each condition once. One equality can reach a table's column
@@ -2650,6 +2689,7 @@ the model and states its assumptions.
 |---|---|---|---|
 | A condition on one item's own columns, true of a binding, makes the term sqlive reads from it true of the item's row | `term_sound` | `proofs/SqliveNarrowing/Rules/Term.lean` | 5 |
 | An equality between two items, true of a binding, makes the member column hold a value the partner's row gives | `edge_sound` | `proofs/SqliveNarrowing/Rules/Edge.lean` | 7 |
+| A row that passes a scope holds, in a column the scope binds to a partner, a value a row of that partner gives, and passes the scope with each bound column held to its partner and every other join left out, so each question sqlive asks before a lookup finds a row wherever the lookup does | `bindings_passes`, `keyed_passes`, `askedFirst_passes` | `proofs/SqliveNarrowing/Judge.lean` | 7 |
 | An expression of which each operation gives NULL where an operand is NULL is NULL where every column it names is NULL | `eval_null` | `proofs/SqliveNarrowing/Reader.lean` | 7 |
 | COALESCE, a CASE and `IS NULL` each make an equality with them true where the item they name has no row | `nonstrict_holds_without_partner` | `proofs/SqliveNarrowing/Rules/Edge.lean` | 7 |
 | A row value equality between items, true of a binding, makes each pair's member column hold a value the partner's row gives | `row_edge_sound` | `proofs/SqliveNarrowing/Rules/RowEdge.lean` | 7 |

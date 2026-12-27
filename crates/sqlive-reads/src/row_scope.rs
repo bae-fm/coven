@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::scope_lookup::{GroupLookup, GroupQuestion, Judging, Lookup, Passes};
+use crate::scope_lookup::{GroupLookup, Judging, Lookup, Passes};
 use crate::scope_row::RowCondition;
 use crate::scope_window::RowWindow;
 use crate::sql_value::SqlValue as Value;
@@ -96,15 +96,9 @@ impl RowScope {
             }),
             Self::Joined { column, lookup } => match row.get(column) {
                 None => true,
-                // NULL equals nothing, so no join matches it, except one on
-                // `IS`.
-                Some(Value::Null) if !lookup.nulls() => false,
-                Some(value) => passes(Judging::Partner(lookup, value))?,
+                Some(value) => lookup.holds(value, passes)?,
             },
-            Self::JoinedAll(group) => match group.question(row) {
-                GroupQuestion::Answered(answer) => answer,
-                GroupQuestion::Ask(sql, parameters) => passes(Judging::Row(&sql, &parameters))?,
-            },
+            Self::JoinedAll(group) => group.matches(row, passes)?,
             // A value the question can't give its column's type, or one the
             // write didn't record, passes.
             Self::Row(condition) => match condition.question(row) {

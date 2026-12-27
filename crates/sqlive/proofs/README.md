@@ -78,7 +78,13 @@ condition SQLite judges, after 1,000 of SQLite's steps, so that a lookup no
 index serves bounds a write's cost. sqlive can't tell then whether the row
 passes the question, so it counts the row as passing it
 (`RScope.passesLimited`, `Statement.rerunsLimited`): the write reruns the query
-unless another condition rules the row out. Once a question stops for one row,
+unless another condition rules the row out. Before a lookup, sqlive asks the
+cheaper questions of `RScope.askedFirst`, which read through a join only items
+that give nothing but keys (`givesKeys`): whether the looked-up value is in each
+such item that the partner's scope binds the compared column to, or else the
+same lookup in the partner's keyed scope (`RScope.keyed`). `askedFirst_passes` proves
+that a row the lookup passes passes each of them, so they change which writes
+rerun only where a question stops. Once a question stops for one row,
 sqlive counts it as stopped for each later row of the write too, without asking
 it. Which questions stop depends on the plan SQLite picks for them, which the
 model doesn't state, so its theorems hold whichever questions stop for each
