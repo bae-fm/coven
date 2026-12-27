@@ -1,4 +1,4 @@
-# Files a generator writes whole, which `builds review` gives no reviewer.
+# Files a generator writes whole, which no review reads.
 # tools/bazel-build-gen/gen.py writes these from the Cargo manifests; a new
 # crate adds its BUILD.bazel here.
 /bazel/crates.MODULE.bazel linguist-generated

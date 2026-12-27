@@ -1,9 +1,9 @@
-# The settings of builds on the Macs that share a NativeLink service and a
-# build volume. bazel/standalone.bazelrc has those of a machine with neither.
+# The settings of builds on the Macs that run them through `builds-next`.
+# bazel/standalone.bazelrc has those of a machine without it.
 import %workspace%/bazel/shared.bazelrc
 
-# `builds bazel` passes bazel-rs the cache folder on the build volume with
-# --cache-dir. bazel-rs stores repository downloads in that folder.
+# `builds-next bazel` passes baezel the cache folder on the build volume with
+# --cache-dir. baezel stores repository downloads in that folder.
 # rules_python hashes the workspace's path into the folder where the Python
 # interpreter keeps its compiled modules, which gives each worktree its own copy
 # of the interpreter repository. /dev/null makes it name no such folder, so
@@ -36,16 +36,17 @@ common:remote --jobs=64
 common:remote --remote_local_fallback=false
 common:remote --spawn_strategy=remote
 
-# A test or a check builds and runs on the Linux platform of a cloud box (builds
-# bazel adds this config, whether or not a box is connected); any other build
-# stays on the Macs. These lines name the platform of the boxes, x86-64. The
-# extra execution platform comes before the registered ones, so every step that
-# can run on Linux does, and the target platform is Linux, so the tests are
-# Linux binaries that run there. Code that only builds on macOS
-# (cfg(target_os = "macos")) is not in such a build: the Macs' builds of it and
-# the macOS jobs of CI check it. The production build checks target the Mac
-# (bazel/mac.bzl): Linux workers compile their Rust, and Macs link the
-# binaries and run the build scripts that need the Mac's C toolchain.
+# A build, a test, a cquery or an aquery takes the `box` config, which
+# `builds-next bazel` adds whether or not a box is connected, so that their
+# target is the Linux platform of a cloud box; a run stays on the Macs. These
+# lines name the platform of the boxes, x86-64. The extra execution platform
+# comes before the registered ones, so every step that can run on Linux does,
+# and the target platform is Linux, so the tests are Linux binaries that run
+# there. Code that only builds on macOS (cfg(target_os = "macos")) is not in
+# such a build: the Macs' builds of it and the macOS jobs of CI check it. The
+# production build checks target the Mac (bazel/mac.bzl): Linux workers compile
+# their Rust, and Macs link the binaries and run the build scripts that need the
+# Mac's C toolchain.
 build:box --platforms=//bazel/platforms:linux_x86_64
 build:box --//bazel/config:bridge=linux_x86_64
 build:box --//bazel/config:rust_exec=linux

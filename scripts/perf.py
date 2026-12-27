@@ -11,8 +11,8 @@ table: each measurement's program and name). A crate's program is its
 process. The measurements run on a person's machine on demand, built as
 cargo's release profile builds (`--config=perf`), on an otherwise idle
 machine; no CI run and no GitHub workflow starts them. `bazel run` builds the
-program, on NativeLink, and runs it on this machine. perf.py runs Bazel as
-`builds bazel`, or as the command BAZEL names.
+program and runs it on this machine. perf.py runs Bazel as `builds-next bazel`,
+or as the command BAZEL names.
 
 `run` runs each scenario's measurements `--repeat` times (3 by default). A number's
 value is the median over those runs, its spread is (largest - smallest) /
@@ -277,7 +277,7 @@ def chosen(names: list[str]) -> list[Scenario]:
 
 
 def bazel() -> list[str]:
-    return os.environ.get("BAZEL", "builds bazel").split()
+    return os.environ.get("BAZEL", "builds-next bazel").split()
 
 
 def program_command(measurement: Measurement) -> list[str]:

@@ -1,6 +1,6 @@
 # The build steps that CI may run more than once, by the settings that differ
-# between their configurations, each with the reason. CI's `once` step reports
-# the other repeats (`builds help`, CI ON MAIN).
+# between their configurations, each with the reason. `builds-next bazel
+# repeats` and CI report the other repeats.
 
 [[deliberate]]
 settings = ["is exec configuration"]

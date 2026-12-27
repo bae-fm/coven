@@ -11,7 +11,7 @@ _PROGRAMS = "driver-test-programs/"
 
 def driver_tests():
     """A target `test_<file>` for each file of driver/tests, and the programs
-    the tests run. The tests run on Linux, where `builds bazel test` sends
+    the tests run. The tests run on Linux, where `builds-next bazel test` sends
     them: macOS drops the variable that names the folder of the compiler's
     libraries from a test's environment."""
     rust_binary(

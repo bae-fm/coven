@@ -25,8 +25,8 @@ py_test(
     name = "crate_lock",
     srcs = ["//tools/bazel-build-gen:crate_lock.py"],
     args = [
-        "--repin='builds bazel run //:format -- Cargo.lock'",
-        "--repin='builds bazel build --nobuild --repo_env=CARGO_BAZEL_REPIN=true //crates/coven-crypto:unit_tests'",
+        "--repin='builds-next bazel run //:format -- Cargo.lock'",
+        "--repin='builds-next bazel build --nobuild --repo_env=CARGO_BAZEL_REPIN=true //crates/coven-crypto:unit_tests'",
         "--lock",
         "$(rootpath //:Cargo.lock)",
         "$(rootpath //bazel/crates:cargo-bazel-lock.json)",

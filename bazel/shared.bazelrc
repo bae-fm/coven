@@ -1,5 +1,6 @@
-# The settings of every build of coven: those of the Macs that share NativeLink
-# (.bazelrc) and of a machine without it (standalone.bazelrc) both import them.
+# The settings of every build of coven: those of the Macs that run them through
+# `builds-next` (.bazelrc) and of a machine without it (standalone.bazelrc) both
+# import them.
 
 # No bazel-* links in the checkout.
 common --experimental_convenience_symlinks=ignore

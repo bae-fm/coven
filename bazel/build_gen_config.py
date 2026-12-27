@@ -132,7 +132,7 @@ TEST_SIZES = {
 }
 
 # The cores NativeLink holds each compile to, from the action log's peaks
-# (exec property cpu_count, `builds help NATIVELINK`).
+# (exec property cpu_count).
 CPU_COUNT = {
     "coven-builder": {"lib": 2},
     "coven-database-owners": {"unit_tests": 2},
