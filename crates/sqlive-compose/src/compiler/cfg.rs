@@ -24,12 +24,23 @@ pub(crate) fn may_compile<'a>(
     })
 }
 
+/// The name under which `may_compile`'s `decided` has the crate feature `name`.
+pub(crate) fn feature(name: &str) -> String {
+    format!("feature = {name:?}")
+}
+
 /// What `predicate` is in those builds: `None` where an open name leaves it
 /// open.
 fn holds(decided: &BTreeMap<String, bool>, predicate: &Meta) -> Option<bool> {
     match predicate {
         Meta::Path(path) => decided.get(&path.get_ident()?.to_string()).copied(),
-        Meta::NameValue(_) => None,
+        Meta::NameValue(pair) => {
+            let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(value), .. }) = &pair.value else {
+                return None;
+            };
+            let named = pair.path.is_ident("feature").then(|| feature(&value.value()))?;
+            decided.get(&named).copied()
+        }
         Meta::List(list) => {
             let members: Vec<Option<bool>> = list
                 .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)

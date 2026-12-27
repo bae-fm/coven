@@ -22,6 +22,7 @@ fn compile_with(host_tables: &[&str], lib: &str) -> Result<(), Vec<String>> {
         setup: compiler_setup(host_tables),
         views: Views::InSchema,
         cfgs: std::collections::BTreeMap::new(),
+        test_features: Vec::new(),
     });
     compiled.map(drop).map_err(|errors| errors.iter().map(CompileError::to_string).collect())
 }

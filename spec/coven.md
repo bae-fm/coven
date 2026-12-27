@@ -1258,7 +1258,9 @@ macros' crate, which says that the crate writes its calls as `coven::read!`,
 `cfgs`, the `cfg` names that the setup's builds decide, with whether they set
 them. The compiler skips a call whose `#[cfg]` is false by those names, so an
 app whose schema differs between its builds can write a call that reads a table
-only one of those schemas has:
+only one of those schemas has. The script also names in `test_features` the crate
+features that only the app's tests turn on, whose reads the list of the app's
+reads leaves out:
 
 ```rust
 let compiled = compile_crate(Input {
@@ -1269,6 +1271,7 @@ let compiled = compile_crate(Input {
     setup,
     views: Views::InSchema,
     cfgs: BTreeMap::new(),
+    test_features: Vec::new(),
 });
 ```
 
@@ -1277,6 +1280,9 @@ The script writes each file the compiler returns into
 fail the build ([sqlive-compose's spec, section
 10](../crates/sqlive-compose/SPEC.md#10-how-an-apps-build-runs-the-compiler),
 which also covers fragments that one crate hands to another).
+The script also writes the list of the crate's reads that the compiler returns,
+for the app's test of what its reads cost ([sqlive-compose's spec, section
+13](../crates/sqlive-compose/SPEC.md#13-testing-what-a-read-costs)).
 [`examples/notes`](../examples/notes/build.rs) is a whole app crate that does
 this.
 

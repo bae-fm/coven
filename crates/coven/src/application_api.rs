@@ -78,10 +78,15 @@ pub use coven_sync::{RecordedInvite, RecordedInviteStage, RecordedJoiner};
 /// them, and the module that compiled code names.
 #[doc(hidden)]
 pub use sqlive_compose::generated;
+/// The check that no read's work grows faster than what it reads.
+#[cfg(any(test, feature = "test-utils"))]
+pub use sqlive_compose::growth;
 pub use sqlive_compose::{
     choice, fragment, read, records, write, Read, Returning, Statement, Write, WriteReturning,
 };
 
+#[cfg(any(test, feature = "test-utils"))]
+pub use crate::read_growth::run_reads;
 pub use coven_database::{
     AnalysisLimit, AutoVacuum, CacheSize, CacheSpill, CheckpointMode, IncrementalVacuum,
     JournalSizeLimit, PageSize, SecureDelete, SqliteSettings, SqliteSettingsInEffect, TempStore,

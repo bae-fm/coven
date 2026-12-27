@@ -33,6 +33,7 @@ rust_library(
     rustc_flags = [],
     crate_features = [
         "compiler",
+        "growth",
     ],
     deps = [
         "//crates/sqlive-reads:sqlive-reads",
@@ -58,15 +59,19 @@ rust_test(
     crate_features = select({
         "//bazel/config:dev": [
             "compiler",
+            "growth",
         ],
         "//bazel/config:linux_x86_64": [
             "compiler",
+            "growth",
         ],
         "//bazel/config:windows_x86_64": [
             "compiler",
+            "growth",
         ],
         "//bazel/config:android_arm64": [
             "compiler",
+            "growth",
         ],
         "//conditions:default": [],
     }),
@@ -113,15 +118,19 @@ rust_doc_test(
     crate_features = select({
         "//bazel/config:dev": [
             "compiler",
+            "growth",
         ],
         "//bazel/config:linux_x86_64": [
             "compiler",
+            "growth",
         ],
         "//bazel/config:windows_x86_64": [
             "compiler",
+            "growth",
         ],
         "//bazel/config:android_arm64": [
             "compiler",
+            "growth",
         ],
         "//conditions:default": [],
     }),
@@ -224,6 +233,7 @@ rust_library(
     rustc_flags = [],
     crate_features = [
         "compiler",
+        "growth",
     ],
     deps = [
         "//crates/sqlive-reads:sqlive-reads_production",

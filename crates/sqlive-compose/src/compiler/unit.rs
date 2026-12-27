@@ -22,6 +22,7 @@ use super::source::Call;
 use super::spread::{self, record_prefix, Expansion, Place, Placed, Registry, Spreads};
 use super::write;
 use super::Views;
+use crate::growth::DeclaredStatement;
 
 /// What compiling a call needs of the crate it is in.
 pub(crate) struct Context<'a> {
@@ -73,6 +74,8 @@ pub(crate) struct Compiled {
     pub(crate) spreads: Vec<ReportedSpread>,
     /// The record the call declares, typed.
     pub(crate) record: Option<Resolved>,
+    /// The statements of a read, which its crate's list of reads gives.
+    pub(crate) statements: Vec<DeclaredStatement>,
 }
 
 /// Where a call whose SQL is `written` reads a table or view whole: `place`
@@ -135,7 +138,14 @@ pub(crate) fn compile(
         let Query::Fragment(product) = query else {
             unreachable!("a fragment compiles to a fragment");
         };
-        Compiled { product, warnings, reads: own_reads(header), spreads, record: None }
+        Compiled {
+            product,
+            warnings,
+            reads: own_reads(header),
+            spreads,
+            record: None,
+            statements: Vec::new(),
+        }
     };
     if let Some(declaration) = &header.record {
         let fields = compiled.product.fields();
@@ -179,7 +189,14 @@ fn compile_read(
     };
     let code = generate::read(header, &statements, &fields, call.exported, context.macros);
     let product = Product::Statement { code, fields };
-    Ok(Compiled { product, warnings, reads, spreads, record: None })
+    let statements = match statements {
+        ReadStatements::One { sql, .. } => vec![DeclaredStatement { variant: None, sql }],
+        ReadStatements::Chosen { statements, .. } => statements
+            .into_iter()
+            .map(|one| DeclaredStatement { variant: Some(one.variant), sql: one.sql })
+            .collect(),
+    };
+    Ok(Compiled { product, warnings, reads, spreads, record: None, statements })
 }
 
 /// What the variants of a read's choice compile to.
@@ -531,6 +548,7 @@ fn compile_write(
         reads: own_reads(header),
         spreads: reported(&expansion),
         record: None,
+        statements: Vec::new(),
     })
 }
 

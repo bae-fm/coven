@@ -28,6 +28,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         views: Views::InSchema,
         // The app has one schema, so no `cfg` leaves a call out of it.
         cfgs: BTreeMap::new(),
+        // No feature of the app is for its tests alone.
+        test_features: Vec::new(),
     });
     let output = match compiled {
         Ok(output) => output,
@@ -56,6 +58,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     for unread in unread_sql_columns(std::slice::from_ref(&output.manifest))? {
         println!("cargo::error={unread}");
     }
+    // The app's test of what its reads cost runs each of them.
+    fs::write(out.join("reads.json"), serde_json::to_string(&output.reads)?)?;
     // The app's store holds the whole schema the setup made, and the views.
     fs::write(out.join("views.sql"), &output.view_part.sql)?;
     let mut fingerprint = output.fingerprint;

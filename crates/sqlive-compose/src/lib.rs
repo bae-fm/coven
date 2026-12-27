@@ -1,9 +1,12 @@
 //! Composes an app's reads from SQL fragments while the app compiles
 //! (`SPEC.md`). `fragment!`, `read!`, `write!` and `choice!` are the macros an
-//! app writes; the `compiler` feature adds the compiler its build script runs.
+//! app writes; the `compiler` feature adds the compiler its build script runs,
+//! and the `growth` feature the check of what its reads cost.
 
 #[cfg(feature = "compiler")]
 pub mod compiler;
+#[cfg(feature = "growth")]
+pub mod growth;
 
 pub use sqlive_compose_macros::{choice, fragment, read, records, write};
 

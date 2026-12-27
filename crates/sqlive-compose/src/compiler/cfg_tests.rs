@@ -17,6 +17,7 @@ fn compile_for_desktop(desktop: bool, lib: &str) -> Result<Output, Vec<CompileEr
         setup: setup(),
         views: Views::InSchema,
         cfgs: BTreeMap::from([("desktop".to_owned(), desktop)]),
+        test_features: Vec::new(),
     })
 }
 
@@ -89,6 +90,7 @@ fn the_cfg_of_a_module_around_a_call_decides_it_too() {
         setup: setup(),
         views: Views::InSchema,
         cfgs: BTreeMap::from([("desktop".to_owned(), false)]),
+        test_features: Vec::new(),
     })
     .unwrap();
     assert_eq!(compiled_names(&output), Vec::<String>::new());

@@ -10,7 +10,10 @@ categories = ["database"]
 
 [features]
 # The compiler an app's build script runs.
-compiler = ["dep:proc-macro2", "dep:quote", "dep:syn", "dep:thiserror"]
+compiler = ["growth", "dep:proc-macro2", "dep:quote", "dep:syn", "dep:thiserror"]
+# The check that no read's work grows faster than what it reads, which an app's
+# tests run, and the list of reads that the compiler writes for it.
+growth = []
 
 [dependencies]
 sqlive-reads.workspace = true

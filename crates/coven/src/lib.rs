@@ -6,6 +6,8 @@
 //! a sync loop; unfinished operations resume once storage connects.
 
 mod application_api;
+#[cfg(any(test, feature = "test-utils"))]
+mod read_growth;
 pub use application_api::*;
 
 /// Background work whose panic comes back as a `TaskFailed` (api.md E15).

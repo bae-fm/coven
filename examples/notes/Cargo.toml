@@ -14,9 +14,11 @@ coven.workspace = true
 # objects that app SQL may read. Neither compiles an async runtime.
 sqlive-compose = { workspace = true, features = ["compiler"] }
 coven-schema = { workspace = true, features = ["compiler"] }
+serde_json.workspace = true
 
 [dev-dependencies]
 coven = { workspace = true, features = ["test-utils"] }
+serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 uuid = { workspace = true, features = ["v7"] }

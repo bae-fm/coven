@@ -83,6 +83,7 @@ pub(crate) fn compile_with_views(
         setup: setup(),
         views,
         cfgs: BTreeMap::new(),
+        test_features: vec!["test-utils".to_owned()],
     })
 }
 
@@ -148,6 +149,7 @@ coven::write!(Rename(id: PersonId, name: String), r#"
             setup: setup(),
             views: Views::InSchema,
             cfgs: BTreeMap::new(),
+            test_features: vec!["test-utils".to_owned()],
         })
     };
     let output = compiled("coven").unwrap();
@@ -907,6 +909,7 @@ fn a_compile_gives_the_setups_fingerprint_whole_and_in_pieces() {
         setup: split,
         views: Views::InSchema,
         cfgs: BTreeMap::new(),
+        test_features: vec!["test-utils".to_owned()],
     })
     .unwrap();
     let pieces = &output.pieces;

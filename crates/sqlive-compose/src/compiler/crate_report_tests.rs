@@ -44,6 +44,42 @@ sqlive_compose::read!(
     assert!(output.calls[1].sql.contains("JOIN @tracker::Person AS author"));
 }
 
+/// The list of a crate's reads gives each read's SQL as it runs, with its
+/// spreads expanded and a statement for each variant of its choice, and leaves
+/// out a read that only tests compile.
+#[test]
+fn a_crates_reads_are_listed_with_the_statements_they_run() {
+    let output = compile_lib(
+        r##"
+sqlive_compose::choice!(Order { Name = name, Added = id });
+sqlive_compose::fragment!(Person, r#"SELECT p.id AS person_id, p.name FROM people AS p"#);
+sqlive_compose::read!(
+    People(order: crate::Order, least: i64),
+    r#"SELECT p.id FROM people AS p WHERE p.id > :least ORDER BY p.{order}"#
+);
+#[cfg(test)]
+sqlive_compose::read!(Planted, r#"SELECT p.id FROM people AS p"#);
+#[cfg(any(test, feature = "test-utils"))]
+sqlive_compose::read!(Fixture, r#"SELECT p.id FROM people AS p"#);
+#[cfg(feature = "export")]
+sqlive_compose::read!(Exported, r#"SELECT p.id FROM people AS p"#);
+"##,
+    )
+    .unwrap();
+    let [people, exported] = &output.reads[..] else { panic!("{:?}", output.reads) };
+    assert_eq!(people.path, "tracker::People");
+    assert_eq!(exported.path, "tracker::Exported", "a feature that the app may turn on");
+    let parameters: Vec<_> =
+        people.parameters.iter().map(|one| (one.name.as_str(), one.ty.as_str())).collect();
+    assert_eq!(parameters, [("least", "i64")]);
+    let statements: Vec<_> = people
+        .statements
+        .iter()
+        .map(|one| (one.variant.as_deref().unwrap(), one.sql.rsplit("ORDER BY ").next().unwrap()))
+        .collect();
+    assert_eq!(statements, [("Name", "p.name"), ("Added", "p.id")]);
+}
+
 /// The people crate's fragments: `Person` keeps its id for SQL alone, which
 /// its own `ORDER BY` names, and `Named` keeps one that only other
 /// statements can name.

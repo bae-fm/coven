@@ -36,6 +36,7 @@ cargo_build_script(
     deps = [
         "//crates/coven-schema:coven-schema",
         "//crates/sqlive-compose:sqlive-compose",
+        "@crates//:serde_json-1.0.157",
     ],
     proc_macro_deps = [],
     aliases = {},
@@ -82,24 +83,28 @@ rust_test(
     deps = select({
         "//bazel/config:dev": [
             "//crates/coven:coven",
+            "@crates//:serde_json-1.0.157",
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
         ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven:coven",
+            "@crates//:serde_json-1.0.157",
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
         ],
         "//bazel/config:windows_x86_64": [
             "//crates/coven:coven",
+            "@crates//:serde_json-1.0.157",
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
         ],
         "//bazel/config:android_arm64": [
             "//crates/coven:coven",
+            "@crates//:serde_json-1.0.157",
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
@@ -148,24 +153,28 @@ rust_doc_test(
     deps = select({
         "//bazel/config:dev": [
             "//crates/coven:coven",
+            "@crates//:serde_json-1.0.157",
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
         ],
         "//bazel/config:linux_x86_64": [
             "//crates/coven:coven",
+            "@crates//:serde_json-1.0.157",
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
         ],
         "//bazel/config:windows_x86_64": [
             "//crates/coven:coven",
+            "@crates//:serde_json-1.0.157",
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
         ],
         "//bazel/config:android_arm64": [
             "//crates/coven:coven",
+            "@crates//:serde_json-1.0.157",
             "@crates//:tempfile-3.27.0",
             "@crates//:tokio-1.54.1",
             "@crates//:uuid-1.27.0",
@@ -203,6 +212,7 @@ cargo_build_script(
     deps = [
         "//crates/coven-schema:coven-schema_production",
         "//crates/sqlive-compose:sqlive-compose_production",
+        "@crates//:serde_json-1.0.157",
     ],
     proc_macro_deps = [],
     aliases = {},

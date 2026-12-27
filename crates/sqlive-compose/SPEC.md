@@ -1875,7 +1875,9 @@ F.2](../../spec/coven.md#f2-capabilities), itself. Its one entry point is
   switch covers every fragment of the crate;
 - the `cfg` names that the setup step's builds decide (`cfgs`), each with
   whether they set it, such as `desktop` for an app whose schema differs
-  between its desktop and phone builds.
+  between its desktop and phone builds;
+- the crate features that only the app's tests turn on (`test_features`), whose
+  reads the list of reads leaves out ([section 13](#13-testing-what-a-read-costs)).
 
 `compile_crate` finds the crate's macro calls, those written
 `<macros' crate>::fragment!`, `<macros' crate>::read!`, `<macros'
@@ -1922,6 +1924,10 @@ When everything passes, it returns:
   relation's argument writes, and, of a fragment, the columns its header
   declares for SQL alone. A module marked
   `#[cfg(test)]` is not walked, and its calls are not reported;
+- the crate's reads (`reads`): each `read!` call that a build of the app without
+  its tests may compile, with the parameters it binds and the SQL of each of its
+  statements, which the app's test of what its reads cost runs ([section
+  13](#13-testing-what-a-read-costs));
 - the setup step's schema fingerprint, whole (`fingerprint`) and in pieces
   (`pieces`): one piece of the database before the setup, one for each function
   and each collation, and one for each SQL text ([sqlive's
@@ -2046,6 +2052,8 @@ fn main() {
         views: Views::InSchema,
         // The tracker has one schema, so no `cfg` leaves a call out of it.
         cfgs: BTreeMap::new(),
+        // No feature of the tracker is for its tests alone (section 13).
+        test_features: Vec::new(),
     }) {
         Ok(output) => output,
         Err(errors) => {
@@ -2068,6 +2076,9 @@ fn main() {
     fs::write(out.join("views.sql"), &output.view_part.sql).unwrap();
     fs::write(out.join("view_piece.json"), output.view_part.piece.encode()).unwrap();
     fs::write(out.join("schema_fingerprint.json"), output.fingerprint.encode()).unwrap();
+    // The app's test of what its reads cost runs each of them (section 13).
+    let reads = serde_json::to_string(&output.reads).unwrap();
+    fs::write(out.join("reads.json"), reads).unwrap();
     // Offer this crate's own fragments to the crates that depend on it.
     let manifest = out.join("fragments.json");
     fs::write(&manifest, &output.manifest).unwrap();
@@ -2196,7 +2207,7 @@ this order:
    the table the statement changes.
 
 The compiler doesn't ask sqlive what a write depends on, so a write's own SQL
-may hold a shape that section 13 lists, such as a `NATURAL` join. The compiler
+may hold a shape that section 14 lists, such as a `NATURAL` join. The compiler
 checked the fragments it spreads when their crate compiled. It renames a write's
 CTEs to `<crate>__<write>__<cte>`, as it does a read's.
 
@@ -2442,7 +2453,63 @@ before, and the head clones each value of the first row. A record that
 takes the name of another struct the compiler writes in its module, such as
 `<Read>Row`, fails to compile.
 
-## 13. Reference
+## 13. Testing what a read costs
+
+A person waits for each read of a screen. A read of one project's issues that
+takes 1 ms for a project of 10 can take 10 seconds for a project of 1,000, when
+SQLite goes through the issues once for each issue. A test on a store of a few
+rows passes with either plan, so the app's test runs each read on stores of
+growing size and counts SQLite's steps. SQLite counts the same steps on a slow
+computer and a busy one, so the test compares no times.
+
+The compiler returns the list of a crate's reads (`Output::reads`), and the
+build script writes it for the test. The list gives each read's Rust path, the
+parameters it binds, and the SQL it runs, a statement for each variant of its
+choice. A read that only tests compile is not on it: one under `#[cfg(test)]`,
+or under a feature that the build script names in `Input::test_features`. A new
+read is on the list with no one adding it, so no read goes unmeasured.
+
+The app's test builds the stores in *series*, runs each read on each store, and
+gives `growth::failures` the reads, the series, the most steps a read may take
+and the app's allowances. The stores of one series differ in one count, such as
+10, 100 and 1,000 issues in the one project whose id the reads bind, or 10, 100
+and 1,000 other projects. A run says how many steps SQLite took and how many
+rows it returned. A statement fails when:
+
+- it did not run on one of the stores, because the app gave no value for a
+  parameter, SQLite failed it or the test has no run of it;
+- it returned no row on any store, since a value that names nothing in the store
+  makes each read short;
+- it took more than the most steps, on a store of any size;
+- its steps grew faster than its rows from one store to the next. A read of one
+  project that goes through every project's issues returns the same rows on each
+  store of the second series and takes more steps, so it fails.
+
+Twice the growth of the rows passes, because a sort takes more steps for each row
+when it has more rows. Growth from fewer than 1,000 steps counts as growth from
+1,000, because so short a statement spends most of its steps on starting.
+
+An *allowance* lets one read do one of these things, and says why:
+
+- `Allows::GrowthWith("issues")`: take steps that grow as the stores of that
+  series do. A count of a project's issues returns one row and reads each issue.
+  Its steps still fail when they grow faster than the stores.
+- `Allows::MoreSteps`: take more than the most steps, such as an export of every
+  issue.
+- `Allows::NoRows`: return no row, such as a list of errors that the stores have
+  none of.
+
+No allowance excuses a read that did not run. An allowance fails when it gives no
+reason, when it names no read or no series of the test, and when its read passes
+without it. The test itself fails when it has
+no series, and when a series has fewer than two stores, an empty store, or a
+store no larger than the one before it, because it then measured no growth.
+
+The `growth` feature has this check. sqlive-compose opens no database, so the
+app's store runs the reads and counts the steps: coven's `run_reads` does
+([api.md E4](../../spec/api.md#e4-reading)).
+
+## 14. Reference
 
 ### Headers
 

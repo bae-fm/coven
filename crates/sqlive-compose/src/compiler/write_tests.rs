@@ -390,6 +390,7 @@ fn compile_write_on(
         setup: crate::compiler::Setup { sql: vec![schema.to_owned()], ..Default::default() },
         views: crate::compiler::Views::InSchema,
         cfgs: Default::default(),
+        test_features: Vec::new(),
     })
 }
 

@@ -4346,6 +4346,14 @@ let moved = handle
   number the test gives. A test of a read that must bind a list as one value,
   not one parameter for each item, lowers it to a few and passes a list longer
   than that, instead of building a list over SQLite's limit.
+- *What every read costs, in tests.* With the test-utils feature, `run_reads`
+  runs each compiled read of an app on a store and returns the SQLite steps and
+  the rows of each statement, or why it did not run. The app's build writes the list of its
+  reads, and its test gives the values they bind. Ben's test runs his reads on
+  stores of 10, 100 and 1,000 albums and gives the runs to `growth::failures`,
+  which names each read whose steps grow faster than its rows
+  ([sqlive-compose's spec, section
+  13](../crates/sqlive-compose/SPEC.md#13-testing-what-a-read-costs)).
 - *What a statement depends on, in tests.* sqlive's `read_report`, with sqlive's
   test-utils feature, says which rows of each table and view a statement depends
   on when a live query runs it ([sqlive's spec, section
@@ -5050,6 +5058,21 @@ impl CovenHandle {
     /// refused.
     pub async fn test_limit_bound_parameters(&self, parameters: i32) -> Result<(), DbError>;
 }
+
+/// sqlive-compose's, which coven re-exports with test-utils: the check that no
+/// read's work grows faster than what it reads (its spec, section 13).
+#[cfg(feature = "test-utils")]
+pub use sqlive_compose::growth;
+
+/// The SQLite steps and the rows of each statement of `reads` on the store, or
+/// why the statement did not run. `value` gives what a read's parameter binds, or none
+/// where the app has no value for it.
+#[cfg(feature = "test-utils")]
+pub async fn run_reads(
+    handle: &CovenHandle,
+    reads: &[growth::DeclaredRead],
+    value: impl Fn(&growth::DeclaredRead, &growth::DeclaredParameter) -> Option<types::Value>,
+) -> CovenResult<BTreeMap<growth::StatementName, Result<growth::Ran, String>>>;
 
 /// One `_coven_lost` row (Appendix B.3).
 pub struct LostValue {

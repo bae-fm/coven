@@ -1,4 +1,4 @@
-//! The header of a `fragment!`, `read!` or `write!` call (`SPEC.md`, section 13): its
+//! The header of a `fragment!`, `read!` or `write!` call (`SPEC.md`, section 14): its
 //! name, parameters, parent row, relations and declarations, and its SQL; and
 //! the columns of a `choice!` call.
 

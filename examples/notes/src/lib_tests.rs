@@ -1,5 +1,8 @@
 use super::*;
-use coven::{CompiledSchema, Coven, DbError, RowIdentity, StoreCreationError, SyncedTable};
+use coven::growth::{failures, DeclaredRead, Series, StoreRun};
+use coven::{
+    run_reads, CompiledSchema, Coven, DbError, RowIdentity, StoreCreationError, SyncedTable,
+};
 
 /// A new store that `migration` makes, in a folder of its own, opened with
 /// the fingerprint of the schema the build compiled against.
@@ -79,6 +82,44 @@ async fn the_lists_choice_picks_the_column_it_sorts_by() {
     assert_eq!(titles(&by_title.next_inline().await.unwrap().unwrap()), ["Errands", "Shopping"]);
     let mut added = notes(&handle, NoteOrder::Added);
     assert_eq!(titles(&added.next_inline().await.unwrap().unwrap()), ["Shopping", "Errands"]);
+    handle.close().await.unwrap();
+}
+
+/// The most steps a read of the app takes.
+const MOST_STEPS: usize = 100_000;
+
+/// Each read the build compiled runs on stores of 10, 100 and 1,000 notes, and
+/// its steps grow no faster than the rows it returns.
+#[tokio::test]
+async fn no_reads_work_grows_faster_than_the_notes() {
+    let reads: Vec<DeclaredRead> =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/reads.json"))).unwrap();
+    assert!(reads.iter().any(|read| read.path == "example_notes::NoteList"), "{reads:#?}");
+    let root = tempfile::tempdir().unwrap();
+    let handle = store(root.path()).await;
+    let mut stores = Vec::new();
+    let mut added = 0;
+    for size in [10, 100, 1_000] {
+        let more = added..size;
+        handle
+            .write(move |sql| {
+                for number in more {
+                    let id = UuidText(uuid::Uuid::now_v7());
+                    sql.run(&AddNoteParams { id, title: format!("Note {number}") })?;
+                }
+                Ok::<_, CovenError>(())
+            })
+            .await
+            .unwrap();
+        added = size;
+        // No read of the app binds a value.
+        let ran = run_reads(&handle, &reads, |_, _| None).await.unwrap();
+        stores.push(StoreRun { size, ran });
+    }
+    let series = Series { of: "notes".into(), stores };
+    let found: Vec<String> =
+        failures(&reads, &[series], MOST_STEPS, &[]).iter().map(ToString::to_string).collect();
+    assert!(found.is_empty(), "{found:#?}");
     handle.close().await.unwrap();
 }
 
