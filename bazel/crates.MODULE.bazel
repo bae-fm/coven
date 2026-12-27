@@ -26,13 +26,6 @@ use_repo(crate, "crates")
 
 # Build script toolchains and shared build tools for crates.
 crate.annotation(
-    crate = "async-io",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates"],
-    version = "2.6.0",
-)
-
-crate.annotation(
     crate = "aws-lc-rs",
     build_script_use_cc_toolchain = "off",
     repositories = ["crates"],
@@ -51,13 +44,6 @@ crate.annotation(
     build_script_use_cc_toolchain = "off",
     repositories = ["crates"],
     version = "1.9.1",
-)
-
-crate.annotation(
-    crate = "crossbeam-utils",
-    build_script_use_cc_toolchain = "off",
-    repositories = ["crates"],
-    version = "0.8.23",
 )
 
 crate.annotation(
@@ -148,7 +134,7 @@ crate.annotation(
     crate = "libc",
     build_script_use_cc_toolchain = "off",
     repositories = ["crates"],
-    version = "0.2.190",
+    version = "0.2.192",
 )
 
 crate.annotation(

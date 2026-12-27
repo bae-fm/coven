@@ -62,15 +62,6 @@ unused-ignored-advisory = "deny"
 # A yanked release fails the check; update the crate.
 yanked = "deny"
 ignore = [
-    # zvariant, zbus_names, zvariant_derive: unmaintained standalone crates,
-    # pulled by zbus 5, which the Linux Secret Service keyring store
-    # (zbus-secret-service-keyring-store <- secret-service 5.2.0, its latest
-    # release) depends on and coven-foundation's network watcher uses directly.
-    # No safe upgrade until secret-service moves to zbus 6, which incorporates
-    # these crates.
-    "RUSTSEC-2026-0370",
-    "RUSTSEC-2026-0371",
-    "RUSTSEC-2026-0372",
     # chrono: an unmaintained date and time crate, pulled in only by oauth2
     # 5.0.0 <- coven-storage. oauth2 depends on it unconditionally and its
     # newest release, 5.0.0, still does, so no update removes chrono.

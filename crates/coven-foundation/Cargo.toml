@@ -49,7 +49,9 @@ tokio = { workspace = true, features = ["net"] }
 # The network watch's NetworkManager, on the system bus, followed on a
 # thread of the watch's own (api.md E5).
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { workspace = true, features = ["async-io"] }
+# `tracing` logs why a connection to the bus ended, which its callers learn
+# only as the end. The keyring store's zbus is this one, so it logs too.
+zbus = { workspace = true, features = ["default-rt", "proxy", "tracing"] }
 
 [target.'cfg(windows)'.dependencies]
 # The network watch's internet connection profile, a WinRT API, which

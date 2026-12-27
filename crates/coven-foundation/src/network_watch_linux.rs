@@ -12,7 +12,7 @@ use futures_lite::StreamExt;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use tokio::sync::oneshot;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 const SERVICE: &str = "org.freedesktop.NetworkManager";
 const PATH: &str = "/org/freedesktop/NetworkManager";
@@ -77,18 +77,15 @@ impl ManagerWatch {
         // may not have reached yet.
         let manager = zbus::proxy::Builder::<zbus::Proxy>::new(&connection)
             .destination(SERVICE)
-            .and_then(|builder| builder.path(PATH))
-            .and_then(|builder| builder.interface(SERVICE))
-            .map_err(|error| NetworkWatchError::platform("address NetworkManager", error))?
+            .path(PATH)
+            .interface(SERVICE)
             .cache_properties(zbus::proxy::CacheProperties::No)
             .build()
             .await
             .map_err(|error| NetworkWatchError::platform("build NetworkManager's proxy", error))?;
         let properties = zbus::fdo::PropertiesProxy::builder(&connection)
             .destination(SERVICE)
-            .map_err(|error| NetworkWatchError::platform("address its properties", error))?
             .path(PATH)
-            .map_err(|error| NetworkWatchError::platform("address its properties", error))?
             .build()
             .await
             .map_err(|error| NetworkWatchError::platform("build its properties proxy", error))?;

@@ -103,7 +103,7 @@ rust_library(
             "@crates//:tracing-0.1.44",
             "@crates//:uuid-1.27.0",
             "@crates//:x25519-dalek-3.0.0",
-            "@crates//:zbus-secret-service-keyring-store-1.0.1",
+            "@crates//:zbus-secret-service-keyring-store-2.0.0",
             "@crates//:zeroize-1.9.0",
         ],
         "//bazel/config:windows_x86_64": [
@@ -369,7 +369,7 @@ rust_library(
         "@crates//:tracing-0.1.44",
         "@crates//:uuid-1.27.0",
         "@crates//:x25519-dalek-3.0.0",
-        "@crates//:zbus-secret-service-keyring-store-1.0.1",
+        "@crates//:zbus-secret-service-keyring-store-2.0.0",
         "@crates//:zeroize-1.9.0",
     ],
     proc_macro_deps = [],

@@ -94,7 +94,7 @@ ndk-context = "0.1.1"
 # starts it itself on Android (api.md E1).
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 windows-native-keyring-store = "1.1.0"
-zbus-secret-service-keyring-store = "1.0.1"
+zbus-secret-service-keyring-store = "2.0.0"
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 quote = "1.0.47"
 syn = { version = "3.0.3", features = ["full", "visit"] }
@@ -111,7 +111,7 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false }
 windows-sys = "0.61.2"
 windows = { version = "0.62.2", default-features = false }
-zbus = { version = "5.19.0", default-features = false }
+zbus = { version = "6.9.0", default-features = false }
 futures-lite = { version = "2.6.1", default-features = false }
 rustix = "1.1.5"
 libc = "0.2.190"

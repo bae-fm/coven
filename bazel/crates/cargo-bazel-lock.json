@@ -1,5 +1,5 @@
 {
-  "checksum": "f1220a48bd8071b7dd41fe41f16117e79b842390a5cb90b88a9d416bae5890d6",
+  "checksum": "ee4b0dd7228ecb3ba28ae790e86cf33fe8668d22ddf1e8bb26187b3b89c7a1e0",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -98,7 +98,7 @@
     "cfg(any(target_vendor = \"apple\"))": [
       "aarch64-apple-darwin"
     ],
-    "cfg(any(unix, target_os = \"fuchsia\", target_os = \"vxworks\"))": [
+    "cfg(any(unix, all(target_os = \"wasi\", not(target_env = \"p1\"))))": [
       "aarch64-apple-darwin",
       "aarch64-linux-android",
       "x86_64-unknown-linux-gnu"
@@ -111,10 +111,6 @@
     "cfg(any(unix, target_os = \"wasi\"))": [
       "aarch64-apple-darwin",
       "aarch64-linux-android",
-      "x86_64-unknown-linux-gnu"
-    ],
-    "cfg(any(windows, target_os = \"linux\"))": [
-      "x86_64-pc-windows-msvc",
       "x86_64-unknown-linux-gnu"
     ],
     "cfg(curve25519_dalek_backend = \"fiat\")": [],
@@ -151,6 +147,9 @@
     ],
     "cfg(target_os = \"haiku\")": [],
     "cfg(target_os = \"hermit\")": [],
+    "cfg(target_os = \"linux\")": [
+      "x86_64-unknown-linux-gnu"
+    ],
     "cfg(target_os = \"macos\")": [
       "aarch64-apple-darwin"
     ],
@@ -395,7 +394,7 @@
       "common_attrs": {
         "deps": [
           {
-            "id": "libc 0.2.190",
+            "id": "libc 0.2.192",
             "target": "libc"
           }
         ],
@@ -528,533 +527,6 @@
         }
       ],
       "version": "0.6.0"
-    },
-    "async-broadcast 0.7.2": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "event-listener 5.4.2",
-            "target": "event_listener"
-          },
-          {
-            "id": "event-listener-strategy 0.5.4",
-            "target": "event_listener_strategy"
-          },
-          {
-            "id": "futures-core 0.3.34",
-            "target": "futures_core"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "async_broadcast",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "async-broadcast",
-      "package_url": "https://github.com/smol-rs/async-broadcast",
-      "repository": {
-        "Http": {
-          "sha256": "435a87a52755b8f27fcf321ac4f04b2802e337c8c4872923137471ec39c37532",
-          "url": "https://static.crates.io/crates/async-broadcast/0.7.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "async_broadcast",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.7.2"
-    },
-    "async-channel 2.5.0": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "std"
-        ],
-        "deps": [
-          {
-            "id": "concurrent-queue 2.5.0",
-            "target": "concurrent_queue"
-          },
-          {
-            "id": "event-listener-strategy 0.5.4",
-            "target": "event_listener_strategy"
-          },
-          {
-            "id": "futures-core 0.3.34",
-            "target": "futures_core"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "async_channel",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "async-channel",
-      "package_url": "https://github.com/smol-rs/async-channel",
-      "repository": {
-        "Http": {
-          "sha256": "924ed96dd52d1b75e9c1a3e6275715fd320f5f9439fb5a4a11fa51f4221158d2",
-          "url": "https://static.crates.io/crates/async-channel/2.5.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "async_channel",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "2.5.0"
-    },
-    "async-executor 1.14.1": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "async-task 4.7.1",
-            "target": "async_task"
-          },
-          {
-            "id": "concurrent-queue 2.5.0",
-            "target": "concurrent_queue"
-          },
-          {
-            "id": "fastrand 2.5.0",
-            "target": "fastrand"
-          },
-          {
-            "id": "futures-lite 2.6.1",
-            "target": "futures_lite"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          },
-          {
-            "id": "slab 0.4.12",
-            "target": "slab"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "async_executor",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "async-executor",
-      "package_url": "https://github.com/smol-rs/async-executor",
-      "repository": {
-        "Http": {
-          "sha256": "f426a31126c735126297bc5ea7a521263c9faff4f63ca415267ee625651c4f37",
-          "url": "https://static.crates.io/crates/async-executor/1.14.1/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "async_executor",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.14.1"
-    },
-    "async-io 2.6.0": {
-      "build_script_attrs": {
-        "deps": [
-          {
-            "id": "autocfg 1.5.1",
-            "target": "autocfg"
-          }
-        ],
-        "use_cc_toolchain": 0
-      },
-      "common_attrs": {
-        "deps": {
-          "common": [
-            {
-              "id": "cfg-if 1.0.5",
-              "target": "cfg_if"
-            },
-            {
-              "id": "concurrent-queue 2.5.0",
-              "target": "concurrent_queue"
-            },
-            {
-              "id": "futures-io 0.3.34",
-              "target": "futures_io"
-            },
-            {
-              "id": "futures-lite 2.6.1",
-              "target": "futures_lite"
-            },
-            {
-              "id": "parking 2.2.1",
-              "target": "parking"
-            },
-            {
-              "id": "polling 3.11.0",
-              "target": "polling"
-            },
-            {
-              "id": "rustix 1.1.6",
-              "target": "rustix"
-            },
-            {
-              "id": "slab 0.4.12",
-              "target": "slab"
-            }
-          ],
-          "selects": {
-            "cfg(windows)": [
-              {
-                "id": "windows-sys 0.61.2",
-                "target": "windows_sys"
-              }
-            ]
-          }
-        },
-        "edition": "2021",
-        "extra_deps": [
-          ":build_script_build"
-        ]
-      },
-      "library_target_name": "async_io",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "async-io",
-      "package_url": "https://github.com/smol-rs/async-io",
-      "repository": {
-        "Http": {
-          "sha256": "456b8a8feb6f42d237746d4b3e9a178494627745c3c56c6ea55d92ba50d026fc",
-          "url": "https://static.crates.io/crates/async-io/2.6.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "async_io",
-            "crate_root": "src/lib.rs"
-          }
-        },
-        {
-          "BuildScript": {
-            "crate_name": "build_script_build",
-            "crate_root": "build.rs"
-          }
-        }
-      ],
-      "version": "2.6.0"
-    },
-    "async-lock 3.4.2": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "std"
-        ],
-        "deps": [
-          {
-            "id": "event-listener 5.4.2",
-            "target": "event_listener"
-          },
-          {
-            "id": "event-listener-strategy 0.5.4",
-            "target": "event_listener_strategy"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "async_lock",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "async-lock",
-      "package_url": "https://github.com/smol-rs/async-lock",
-      "repository": {
-        "Http": {
-          "sha256": "290f7f2596bd5b78a9fec8088ccd89180d7f9f55b94b0576823bbbdc72ee8311",
-          "url": "https://static.crates.io/crates/async-lock/3.4.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "async_lock",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "3.4.2"
-    },
-    "async-process 2.5.0": {
-      "common_attrs": {
-        "deps": {
-          "common": [
-            {
-              "id": "async-io 2.6.0",
-              "target": "async_io"
-            },
-            {
-              "id": "cfg-if 1.0.5",
-              "target": "cfg_if"
-            },
-            {
-              "id": "event-listener 5.4.2",
-              "target": "event_listener"
-            },
-            {
-              "id": "futures-lite 2.6.1",
-              "target": "futures_lite"
-            }
-          ],
-          "selects": {
-            "cfg(any(windows, target_os = \"linux\"))": [
-              {
-                "id": "async-channel 2.5.0",
-                "target": "async_channel"
-              },
-              {
-                "id": "async-task 4.7.1",
-                "target": "async_task"
-              }
-            ],
-            "cfg(unix)": [
-              {
-                "id": "async-lock 3.4.2",
-                "target": "async_lock"
-              },
-              {
-                "id": "async-signal 0.2.14",
-                "target": "async_signal"
-              },
-              {
-                "id": "rustix 1.1.6",
-                "target": "rustix"
-              }
-            ],
-            "cfg(windows)": [
-              {
-                "id": "blocking 1.7.0",
-                "target": "blocking"
-              }
-            ]
-          }
-        },
-        "edition": "2021"
-      },
-      "library_target_name": "async_process",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "async-process",
-      "package_url": "https://github.com/smol-rs/async-process",
-      "repository": {
-        "Http": {
-          "sha256": "fc50921ec0055cdd8a16de48773bfeec5c972598674347252c0399676be7da75",
-          "url": "https://static.crates.io/crates/async-process/2.5.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "async_process",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "2.5.0"
-    },
-    "async-recursion 1.2.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "proc-macro2 1.0.107",
-            "target": "proc_macro2"
-          },
-          {
-            "id": "quote 1.0.47",
-            "target": "quote"
-          },
-          {
-            "id": "syn 3.0.6",
-            "target": "syn"
-          }
-        ],
-        "edition": "2018"
-      },
-      "library_target_name": "async_recursion",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "async-recursion",
-      "package_url": "https://github.com/dcchut/async-recursion",
-      "repository": {
-        "Http": {
-          "sha256": "4f8abc12baad266b1c8cec146854c195b5864b4221d4b2ca7296a7ae82d9e451",
-          "url": "https://static.crates.io/crates/async-recursion/1.2.0/download"
-        }
-      },
-      "targets": [
-        {
-          "ProcMacro": {
-            "crate_name": "async_recursion",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.2.0"
-    },
-    "async-signal 0.2.14": {
-      "common_attrs": {
-        "deps": {
-          "common": [
-            {
-              "id": "cfg-if 1.0.5",
-              "target": "cfg_if"
-            },
-            {
-              "id": "futures-core 0.3.34",
-              "target": "futures_core"
-            }
-          ],
-          "selects": {
-            "cfg(unix)": [
-              {
-                "id": "async-io 2.6.0",
-                "target": "async_io"
-              },
-              {
-                "id": "futures-io 0.3.34",
-                "target": "futures_io"
-              },
-              {
-                "id": "rustix 1.1.6",
-                "target": "rustix"
-              },
-              {
-                "id": "signal-hook-registry 1.4.8",
-                "target": "signal_hook_registry"
-              }
-            ],
-            "cfg(windows)": [
-              {
-                "id": "async-lock 3.4.2",
-                "target": "async_lock"
-              },
-              {
-                "id": "atomic-waker 1.1.2",
-                "target": "atomic_waker"
-              },
-              {
-                "id": "slab 0.4.12",
-                "target": "slab"
-              },
-              {
-                "id": "windows-sys 0.61.2",
-                "target": "windows_sys"
-              }
-            ]
-          }
-        },
-        "edition": "2021"
-      },
-      "library_target_name": "async_signal",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "async-signal",
-      "package_url": "https://github.com/smol-rs/async-signal",
-      "repository": {
-        "Http": {
-          "sha256": "52b5aaafa020cf5053a01f2a60e8ff5dccf550f0f77ec54a4e47285ac2bab485",
-          "url": "https://static.crates.io/crates/async-signal/0.2.14/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "async_signal",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.2.14"
-    },
-    "async-task 4.7.1": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "std"
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "async_task",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "async-task",
-      "package_url": "https://github.com/smol-rs/async-task",
-      "repository": {
-        "Http": {
-          "sha256": "8b75356056920673b02621b35afd0f7dda9306d03c79a30f5c56c44cf256e3de",
-          "url": "https://static.crates.io/crates/async-task/4.7.1/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "async_task",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "4.7.1"
     },
     "async-trait 0.1.92": {
       "common_attrs": {
@@ -1940,57 +1412,6 @@
       ],
       "version": "0.6.2"
     },
-    "blocking 1.7.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "async-channel 2.5.0",
-            "target": "async_channel"
-          },
-          {
-            "id": "async-task 4.7.1",
-            "target": "async_task"
-          },
-          {
-            "id": "futures-io 0.3.34",
-            "target": "futures_io"
-          },
-          {
-            "id": "futures-lite 2.6.1",
-            "target": "futures_lite"
-          },
-          {
-            "id": "piper 0.2.5",
-            "target": "piper"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "blocking",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "blocking",
-      "package_url": "https://github.com/smol-rs/blocking",
-      "repository": {
-        "Http": {
-          "sha256": "a70e4329df6cb94385eed412ec92375c3cdd8a6e502493d1229b6414e4036dfa",
-          "url": "https://static.crates.io/crates/blocking/1.7.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "blocking",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "1.7.0"
-    },
     "bumpalo 3.20.3": {
       "common_attrs": {
         "crate_features": [
@@ -2153,13 +1574,13 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ]
@@ -2596,7 +2017,7 @@
             "target": "glob"
           },
           {
-            "id": "libc 0.2.190",
+            "id": "libc 0.2.192",
             "target": "libc"
           },
           {
@@ -2747,45 +2168,6 @@
       ],
       "version": "4.6.8"
     },
-    "concurrent-queue 2.5.0": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "std"
-        ],
-        "deps": [
-          {
-            "id": "crossbeam-utils 0.8.23",
-            "target": "crossbeam_utils"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "concurrent_queue",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "concurrent-queue",
-      "package_url": "https://github.com/smol-rs/concurrent-queue",
-      "repository": {
-        "Http": {
-          "sha256": "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973",
-          "url": "https://static.crates.io/crates/concurrent-queue/2.5.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "concurrent_queue",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "2.5.0"
-    },
     "const-oid 0.10.2": {
       "common_attrs": {
         "edition": "2024"
@@ -2827,7 +2209,7 @@
             "target": "core_foundation_sys"
           },
           {
-            "id": "libc 0.2.190",
+            "id": "libc 0.2.192",
             "target": "libc"
           }
         ],
@@ -2927,25 +2309,25 @@
           "selects": {
             "aarch64-linux-android": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(all(target_arch = \"aarch64\", target_os = \"linux\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(all(target_arch = \"aarch64\", target_vendor = \"apple\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(all(target_arch = \"loongarch64\", target_os = \"linux\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ]
@@ -2985,25 +2367,25 @@
           "selects": {
             "cfg(all(target_arch = \"aarch64\", target_os = \"android\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(all(target_arch = \"aarch64\", target_os = \"linux\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(all(target_arch = \"aarch64\", target_vendor = \"apple\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(all(target_arch = \"loongarch64\", target_os = \"linux\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ]
@@ -3056,11 +2438,6 @@
                 "alias": "argon2_0_6_0",
                 "id": "argon2 0.6.0",
                 "target": "argon2"
-              },
-              {
-                "alias": "async_io_2_6_0",
-                "id": "async-io 2.6.0",
-                "target": "async_io"
               },
               {
                 "alias": "atomic_waker_1_1_2",
@@ -3223,11 +2600,6 @@
                 "target": "crc_fast"
               },
               {
-                "alias": "crossbeam_utils_0_8_23",
-                "id": "crossbeam-utils 0.8.23",
-                "target": "crossbeam_utils"
-              },
-              {
                 "alias": "crypto_common_0_1_7",
                 "id": "crypto-common 0.1.7",
                 "target": "crypto_common"
@@ -3276,16 +2648,6 @@
                 "alias": "ed25519_dalek_3_0_0",
                 "id": "ed25519-dalek 3.0.0",
                 "target": "ed25519_dalek"
-              },
-              {
-                "alias": "endi_1_1_1",
-                "id": "endi 1.1.1",
-                "target": "endi"
-              },
-              {
-                "alias": "enumflags2_0_7_12",
-                "id": "enumflags2 0.7.12",
-                "target": "enumflags2"
               },
               {
                 "alias": "equivalent_1_0_2",
@@ -3573,8 +2935,8 @@
                 "target": "lazy_static"
               },
               {
-                "alias": "libc_0_2_190",
-                "id": "libc 0.2.190",
+                "alias": "libc_0_2_192",
+                "id": "libc 0.2.192",
                 "target": "libc"
               },
               {
@@ -3716,11 +3078,6 @@
                 "alias": "ppv_lite86_0_2_21",
                 "id": "ppv-lite86 0.2.21",
                 "target": "ppv_lite86"
-              },
-              {
-                "alias": "proc_macro_crate_3_5_0",
-                "id": "proc-macro-crate 3.5.0",
-                "target": "proc_macro_crate"
               },
               {
                 "alias": "proc_macro2_1_0_107",
@@ -4023,11 +3380,6 @@
                 "target": "toml_datetime"
               },
               {
-                "alias": "toml_edit_0_25_15_spec_1_1_0",
-                "id": "toml_edit 0.25.15+spec-1.1.0",
-                "target": "toml_edit"
-              },
-              {
                 "alias": "toml_parser_1_1_3_spec_1_1_0",
                 "id": "toml_parser 1.1.3+spec-1.1.0",
                 "target": "toml_parser"
@@ -4153,14 +3505,9 @@
                 "target": "yoke"
               },
               {
-                "alias": "zbus_names_4_3_4",
-                "id": "zbus_names 4.3.4",
-                "target": "zbus_names"
-              },
-              {
-                "alias": "zcheapstr_1_1_0",
-                "id": "zcheapstr 1.1.0",
-                "target": "zcheapstr"
+                "alias": "zbus_utils_6_2_0",
+                "id": "zbus_utils 6.2.0",
+                "target": "zbus_utils"
               },
               {
                 "alias": "zerocopy_0_8_59",
@@ -4206,16 +3553,6 @@
                 "alias": "zstd_sys_2_2_0_zstd_1_6_0",
                 "id": "zstd-sys 2.2.0+zstd.1.6.0",
                 "target": "zstd_sys"
-              },
-              {
-                "alias": "zvariant_5_15_0",
-                "id": "zvariant 5.15.0",
-                "target": "zvariant"
-              },
-              {
-                "alias": "zvariant_utils_4_2_0",
-                "id": "zvariant_utils 4.2.0",
-                "target": "zvariant_utils"
               }
             ],
             "aarch64-linux-android": [
@@ -4695,8 +4032,8 @@
                 "target": "lazy_static"
               },
               {
-                "alias": "libc_0_2_190",
-                "id": "libc 0.2.190",
+                "alias": "libc_0_2_192",
+                "id": "libc 0.2.192",
                 "target": "libc"
               },
               {
@@ -5237,11 +4574,6 @@
                 "target": "argon2"
               },
               {
-                "alias": "async_io_2_6_0",
-                "id": "async-io 2.6.0",
-                "target": "async_io"
-              },
-              {
                 "alias": "atomic_waker_1_1_2",
                 "id": "atomic-waker 1.1.2",
                 "target": "atomic_waker"
@@ -5392,11 +4724,6 @@
                 "target": "crc_fast"
               },
               {
-                "alias": "crossbeam_utils_0_8_23",
-                "id": "crossbeam-utils 0.8.23",
-                "target": "crossbeam_utils"
-              },
-              {
                 "alias": "crypto_common_0_1_7",
                 "id": "crypto-common 0.1.7",
                 "target": "crypto_common"
@@ -5445,16 +4772,6 @@
                 "alias": "ed25519_dalek_3_0_0",
                 "id": "ed25519-dalek 3.0.0",
                 "target": "ed25519_dalek"
-              },
-              {
-                "alias": "endi_1_1_1",
-                "id": "endi 1.1.1",
-                "target": "endi"
-              },
-              {
-                "alias": "enumflags2_0_7_12",
-                "id": "enumflags2 0.7.12",
-                "target": "enumflags2"
               },
               {
                 "alias": "equivalent_1_0_2",
@@ -5732,8 +5049,8 @@
                 "target": "lazy_static"
               },
               {
-                "alias": "libc_0_2_190",
-                "id": "libc 0.2.190",
+                "alias": "libc_0_2_192",
+                "id": "libc 0.2.192",
                 "target": "libc"
               },
               {
@@ -5860,11 +5177,6 @@
                 "alias": "ppv_lite86_0_2_21",
                 "id": "ppv-lite86 0.2.21",
                 "target": "ppv_lite86"
-              },
-              {
-                "alias": "proc_macro_crate_3_5_0",
-                "id": "proc-macro-crate 3.5.0",
-                "target": "proc_macro_crate"
               },
               {
                 "alias": "proc_macro2_1_0_107",
@@ -6157,11 +5469,6 @@
                 "target": "toml_datetime"
               },
               {
-                "alias": "toml_edit_0_25_15_spec_1_1_0",
-                "id": "toml_edit 0.25.15+spec-1.1.0",
-                "target": "toml_edit"
-              },
-              {
                 "alias": "toml_parser_1_1_3_spec_1_1_0",
                 "id": "toml_parser 1.1.3+spec-1.1.0",
                 "target": "toml_parser"
@@ -6342,14 +5649,9 @@
                 "target": "yoke"
               },
               {
-                "alias": "zbus_names_4_3_4",
-                "id": "zbus_names 4.3.4",
-                "target": "zbus_names"
-              },
-              {
-                "alias": "zcheapstr_1_1_0",
-                "id": "zcheapstr 1.1.0",
-                "target": "zcheapstr"
+                "alias": "zbus_utils_6_2_0",
+                "id": "zbus_utils 6.2.0",
+                "target": "zbus_utils"
               },
               {
                 "alias": "zerocopy_0_8_59",
@@ -6395,16 +5697,6 @@
                 "alias": "zstd_sys_2_2_0_zstd_1_6_0",
                 "id": "zstd-sys 2.2.0+zstd.1.6.0",
                 "target": "zstd_sys"
-              },
-              {
-                "alias": "zvariant_5_15_0",
-                "id": "zvariant 5.15.0",
-                "target": "zvariant"
-              },
-              {
-                "alias": "zvariant_utils_4_2_0",
-                "id": "zvariant_utils 4.2.0",
-                "target": "zvariant_utils"
               }
             ],
             "x86_64-unknown-linux-gnu": [
@@ -6422,46 +5714,6 @@
                 "alias": "argon2_0_6_0",
                 "id": "argon2 0.6.0",
                 "target": "argon2"
-              },
-              {
-                "alias": "async_broadcast_0_7_2",
-                "id": "async-broadcast 0.7.2",
-                "target": "async_broadcast"
-              },
-              {
-                "alias": "async_channel_2_5_0",
-                "id": "async-channel 2.5.0",
-                "target": "async_channel"
-              },
-              {
-                "alias": "async_executor_1_14_1",
-                "id": "async-executor 1.14.1",
-                "target": "async_executor"
-              },
-              {
-                "alias": "async_io_2_6_0",
-                "id": "async-io 2.6.0",
-                "target": "async_io"
-              },
-              {
-                "alias": "async_lock_3_4_2",
-                "id": "async-lock 3.4.2",
-                "target": "async_lock"
-              },
-              {
-                "alias": "async_process_2_5_0",
-                "id": "async-process 2.5.0",
-                "target": "async_process"
-              },
-              {
-                "alias": "async_signal_0_2_14",
-                "id": "async-signal 0.2.14",
-                "target": "async_signal"
-              },
-              {
-                "alias": "async_task_4_7_1",
-                "id": "async-task 4.7.1",
-                "target": "async_task"
               },
               {
                 "alias": "atomic_waker_1_1_2",
@@ -6539,11 +5791,6 @@
                 "target": "block_padding"
               },
               {
-                "alias": "blocking_1_7_0",
-                "id": "blocking 1.7.0",
-                "target": "blocking"
-              },
-              {
                 "alias": "bumpalo_3_20_3",
                 "id": "bumpalo 3.20.3",
                 "target": "bumpalo"
@@ -6609,11 +5856,6 @@
                 "target": "cmov"
               },
               {
-                "alias": "concurrent_queue_2_5_0",
-                "id": "concurrent-queue 2.5.0",
-                "target": "concurrent_queue"
-              },
-              {
                 "alias": "const_oid_0_10_2",
                 "id": "const-oid 0.10.2",
                 "target": "const_oid"
@@ -6637,11 +5879,6 @@
                 "alias": "crc_fast_1_10_0",
                 "id": "crc-fast 1.10.0",
                 "target": "crc_fast"
-              },
-              {
-                "alias": "crossbeam_utils_0_8_23",
-                "id": "crossbeam-utils 0.8.23",
-                "target": "crossbeam_utils"
               },
               {
                 "alias": "crypto_common_0_1_7",
@@ -6699,29 +5936,9 @@
                 "target": "endi"
               },
               {
-                "alias": "enumflags2_0_7_12",
-                "id": "enumflags2 0.7.12",
-                "target": "enumflags2"
-              },
-              {
                 "alias": "equivalent_1_0_2",
                 "id": "equivalent 1.0.2",
                 "target": "equivalent"
-              },
-              {
-                "alias": "errno_0_3_14",
-                "id": "errno 0.3.14",
-                "target": "errno"
-              },
-              {
-                "alias": "event_listener_5_4_2",
-                "id": "event-listener 5.4.2",
-                "target": "event_listener"
-              },
-              {
-                "alias": "event_listener_strategy_0_5_4",
-                "id": "event-listener-strategy 0.5.4",
-                "target": "event_listener_strategy"
               },
               {
                 "alias": "fallible_iterator_0_3_0",
@@ -7009,8 +6226,8 @@
                 "target": "lazy_static"
               },
               {
-                "alias": "libc_0_2_190",
-                "id": "libc 0.2.190",
+                "alias": "libc_0_2_192",
+                "id": "libc 0.2.192",
                 "target": "libc"
               },
               {
@@ -7159,19 +6376,9 @@
                 "target": "pin_project_lite"
               },
               {
-                "alias": "piper_0_2_5",
-                "id": "piper 0.2.5",
-                "target": "piper"
-              },
-              {
                 "alias": "pkg_config_0_3_34",
                 "id": "pkg-config 0.3.34",
                 "target": "pkg_config"
-              },
-              {
-                "alias": "polling_3_11_0",
-                "id": "polling 3.11.0",
-                "target": "polling"
               },
               {
                 "alias": "poly1305_0_9_1",
@@ -7192,11 +6399,6 @@
                 "alias": "ppv_lite86_0_2_21",
                 "id": "ppv-lite86 0.2.21",
                 "target": "ppv_lite86"
-              },
-              {
-                "alias": "proc_macro_crate_3_5_0",
-                "id": "proc-macro-crate 3.5.0",
-                "target": "proc_macro_crate"
               },
               {
                 "alias": "proc_macro2_1_0_107",
@@ -7309,8 +6511,8 @@
                 "target": "same_file"
               },
               {
-                "alias": "secret_service_5_2_0",
-                "id": "secret-service 5.2.0",
+                "alias": "secret_service_6_0_0",
+                "id": "secret-service 6.0.0",
                 "target": "secret_service"
               },
               {
@@ -7372,11 +6574,6 @@
                 "alias": "shlex_2_0_1",
                 "id": "shlex 2.0.1",
                 "target": "shlex"
-              },
-              {
-                "alias": "signal_hook_registry_1_4_8",
-                "id": "signal-hook-registry 1.4.8",
-                "target": "signal_hook_registry"
               },
               {
                 "alias": "signature_3_0_0",
@@ -7504,11 +6701,6 @@
                 "target": "toml_datetime"
               },
               {
-                "alias": "toml_edit_0_25_15_spec_1_1_0",
-                "id": "toml_edit 0.25.15+spec-1.1.0",
-                "target": "toml_edit"
-              },
-              {
                 "alias": "toml_parser_1_1_3_spec_1_1_0",
                 "id": "toml_parser 1.1.3+spec-1.1.0",
                 "target": "toml_parser"
@@ -7634,23 +6826,23 @@
                 "target": "yoke"
               },
               {
-                "alias": "zbus_5_19_0",
-                "id": "zbus 5.19.0",
+                "alias": "zbus_6_9_0",
+                "id": "zbus 6.9.0",
                 "target": "zbus"
               },
               {
-                "alias": "zbus_secret_service_keyring_store_1_0_1",
-                "id": "zbus-secret-service-keyring-store 1.0.1",
+                "alias": "zbus_secret_service_keyring_store_2_0_0",
+                "id": "zbus-secret-service-keyring-store 2.0.0",
                 "target": "zbus_secret_service_keyring_store"
               },
               {
-                "alias": "zbus_names_4_3_4",
-                "id": "zbus_names 4.3.4",
-                "target": "zbus_names"
+                "alias": "zbus_utils_6_2_0",
+                "id": "zbus_utils 6.2.0",
+                "target": "zbus_utils"
               },
               {
-                "alias": "zcheapstr_1_1_0",
-                "id": "zcheapstr 1.1.0",
+                "alias": "zcheapstr_1_4_0",
+                "id": "zcheapstr 1.4.0",
                 "target": "zcheapstr"
               },
               {
@@ -7684,6 +6876,16 @@
                 "target": "zmij"
               },
               {
+                "alias": "zocket_0_2_2",
+                "id": "zocket 0.2.2",
+                "target": "zocket"
+              },
+              {
+                "alias": "zruntime_0_2_5",
+                "id": "zruntime 0.2.5",
+                "target": "zruntime"
+              },
+              {
                 "alias": "zstd_0_14_5",
                 "id": "zstd 0.14.5",
                 "target": "zstd"
@@ -7697,16 +6899,6 @@
                 "alias": "zstd_sys_2_2_0_zstd_1_6_0",
                 "id": "zstd-sys 2.2.0+zstd.1.6.0",
                 "target": "zstd_sys"
-              },
-              {
-                "alias": "zvariant_5_15_0",
-                "id": "zvariant 5.15.0",
-                "target": "zvariant"
-              },
-              {
-                "alias": "zvariant_utils_4_2_0",
-                "id": "zvariant_utils 4.2.0",
-                "target": "zvariant_utils"
               }
             ]
           }
@@ -7717,11 +6909,6 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "alias": "async_recursion_1_2_0",
-                "id": "async-recursion 1.2.0",
-                "target": "async_recursion"
-              },
-              {
                 "alias": "async_trait_0_1_92",
                 "id": "async-trait 0.1.92",
                 "target": "async_trait"
@@ -7735,11 +6922,6 @@
                 "alias": "displaydoc_0_2_7",
                 "id": "displaydoc 0.2.7",
                 "target": "displaydoc"
-              },
-              {
-                "alias": "enumflags2_derive_0_7_12",
-                "id": "enumflags2_derive 0.7.12",
-                "target": "enumflags2_derive"
               },
               {
                 "alias": "futures_macro_0_3_34",
@@ -7802,8 +6984,8 @@
                 "target": "yoke_derive"
               },
               {
-                "alias": "zbus_macros_5_19_0",
-                "id": "zbus_macros 5.19.0",
+                "alias": "zbus_macros_6_9_0",
+                "id": "zbus_macros 6.9.0",
                 "target": "zbus_macros"
               },
               {
@@ -7815,20 +6997,10 @@
                 "alias": "zerovec_derive_0_11_7",
                 "id": "zerovec-derive 0.11.7",
                 "target": "zerovec_derive"
-              },
-              {
-                "alias": "zvariant_derive_5_15_0",
-                "id": "zvariant_derive 5.15.0",
-                "target": "zvariant_derive"
               }
             ],
             "x86_64-pc-windows-msvc": [
               {
-                "alias": "async_recursion_1_2_0",
-                "id": "async-recursion 1.2.0",
-                "target": "async_recursion"
-              },
-              {
                 "alias": "async_trait_0_1_92",
                 "id": "async-trait 0.1.92",
                 "target": "async_trait"
@@ -7842,11 +7014,6 @@
                 "alias": "displaydoc_0_2_7",
                 "id": "displaydoc 0.2.7",
                 "target": "displaydoc"
-              },
-              {
-                "alias": "enumflags2_derive_0_7_12",
-                "id": "enumflags2_derive 0.7.12",
-                "target": "enumflags2_derive"
               },
               {
                 "alias": "futures_macro_0_3_34",
@@ -7909,8 +7076,8 @@
                 "target": "yoke_derive"
               },
               {
-                "alias": "zbus_macros_5_19_0",
-                "id": "zbus_macros 5.19.0",
+                "alias": "zbus_macros_6_9_0",
+                "id": "zbus_macros 6.9.0",
                 "target": "zbus_macros"
               },
               {
@@ -7922,20 +7089,10 @@
                 "alias": "zerovec_derive_0_11_7",
                 "id": "zerovec-derive 0.11.7",
                 "target": "zerovec_derive"
-              },
-              {
-                "alias": "zvariant_derive_5_15_0",
-                "id": "zvariant_derive 5.15.0",
-                "target": "zvariant_derive"
               }
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "alias": "async_recursion_1_2_0",
-                "id": "async-recursion 1.2.0",
-                "target": "async_recursion"
-              },
-              {
                 "alias": "async_trait_0_1_92",
                 "id": "async-trait 0.1.92",
                 "target": "async_trait"
@@ -7949,11 +7106,6 @@
                 "alias": "displaydoc_0_2_7",
                 "id": "displaydoc 0.2.7",
                 "target": "displaydoc"
-              },
-              {
-                "alias": "enumflags2_derive_0_7_12",
-                "id": "enumflags2_derive 0.7.12",
-                "target": "enumflags2_derive"
               },
               {
                 "alias": "futures_macro_0_3_34",
@@ -8016,8 +7168,8 @@
                 "target": "yoke_derive"
               },
               {
-                "alias": "zbus_macros_5_19_0",
-                "id": "zbus_macros 5.19.0",
+                "alias": "zbus_macros_6_9_0",
+                "id": "zbus_macros 6.9.0",
                 "target": "zbus_macros"
               },
               {
@@ -8029,11 +7181,6 @@
                 "alias": "zerovec_derive_0_11_7",
                 "id": "zerovec-derive 0.11.7",
                 "target": "zerovec_derive"
-              },
-              {
-                "alias": "zvariant_derive_5_15_0",
-                "id": "zvariant_derive 5.15.0",
-                "target": "zvariant_derive"
               }
             ]
           }
@@ -8113,47 +7260,6 @@
         }
       ],
       "version": "1.10.0"
-    },
-    "crossbeam-utils 0.8.23": {
-      "build_script_attrs": {
-        "use_cc_toolchain": 0
-      },
-      "common_attrs": {
-        "edition": "2021",
-        "extra_deps": [
-          ":build_script_build"
-        ]
-      },
-      "library_target_name": "crossbeam_utils",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "crossbeam-utils",
-      "package_url": "https://github.com/crossbeam-rs/crossbeam",
-      "repository": {
-        "Http": {
-          "sha256": "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6",
-          "url": "https://static.crates.io/crates/crossbeam-utils/0.8.23/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "crossbeam_utils",
-            "crate_root": "src/lib.rs"
-          }
-        },
-        {
-          "BuildScript": {
-            "crate_name": "build_script_build",
-            "crate_root": "build.rs"
-          }
-        }
-      ],
-      "version": "0.8.23"
     },
     "crypto-common 0.1.7": {
       "common_attrs": {
@@ -8750,93 +7856,6 @@
       ],
       "version": "1.1.1"
     },
-    "enumflags2 0.7.12": {
-      "common_attrs": {
-        "crate_features": [
-          "serde"
-        ],
-        "deps": [
-          {
-            "id": "serde 1.0.230",
-            "target": "serde"
-          }
-        ],
-        "edition": "2018",
-        "proc_macro_deps": [
-          {
-            "id": "enumflags2_derive 0.7.12",
-            "target": "enumflags2_derive"
-          }
-        ]
-      },
-      "library_target_name": "enumflags2",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "enumflags2",
-      "package_url": "https://github.com/meithecatte/enumflags2",
-      "repository": {
-        "Http": {
-          "sha256": "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef",
-          "url": "https://static.crates.io/crates/enumflags2/0.7.12/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "enumflags2",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.7.12"
-    },
-    "enumflags2_derive 0.7.12": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "proc-macro2 1.0.107",
-            "target": "proc_macro2"
-          },
-          {
-            "id": "quote 1.0.47",
-            "target": "quote"
-          },
-          {
-            "id": "syn 2.0.119",
-            "target": "syn"
-          }
-        ],
-        "edition": "2018"
-      },
-      "library_target_name": "enumflags2_derive",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "enumflags2_derive",
-      "package_url": "https://github.com/meithecatte/enumflags2",
-      "repository": {
-        "Http": {
-          "sha256": "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827",
-          "url": "https://static.crates.io/crates/enumflags2_derive/0.7.12/download"
-        }
-      },
-      "targets": [
-        {
-          "ProcMacro": {
-            "crate_name": "enumflags2_derive",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.7.12"
-    },
     "equivalent 1.0.2": {
       "common_attrs": {
         "edition": "2015"
@@ -8868,34 +7887,27 @@
     },
     "errno 0.3.14": {
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "std"
-          ],
-          "selects": {
-            "x86_64-unknown-linux-gnu": [
-              "default"
-            ]
-          }
-        },
+        "crate_features": [
+          "std"
+        ],
         "deps": {
           "common": [],
           "selects": {
             "cfg(target_os = \"hermit\")": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(target_os = \"wasi\")": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(unix)": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
@@ -8933,93 +7945,6 @@
         }
       ],
       "version": "0.3.14"
-    },
-    "event-listener 5.4.2": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "parking",
-          "std"
-        ],
-        "deps": [
-          {
-            "id": "parking 2.2.1",
-            "target": "parking"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "event_listener",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "event-listener",
-      "package_url": "https://github.com/smol-rs/event-listener",
-      "repository": {
-        "Http": {
-          "sha256": "5a23add41df1562121a9393cb065eab5146a1242410f23a644851e90cfd669d2",
-          "url": "https://static.crates.io/crates/event-listener/5.4.2/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "event_listener",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "5.4.2"
-    },
-    "event-listener-strategy 0.5.4": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "std"
-        ],
-        "deps": [
-          {
-            "id": "event-listener 5.4.2",
-            "target": "event_listener"
-          },
-          {
-            "id": "pin-project-lite 0.2.19",
-            "target": "pin_project_lite"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "event_listener_strategy",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "event-listener-strategy",
-      "package_url": "https://github.com/smol-rs/event-listener-strategy",
-      "repository": {
-        "Http": {
-          "sha256": "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93",
-          "url": "https://static.crates.io/crates/event-listener-strategy/0.5.4/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "event_listener_strategy",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.5.4"
     },
     "fallible-iterator 0.3.0": {
       "common_attrs": {
@@ -9353,21 +8278,13 @@
     },
     "futures-lite 2.6.1": {
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "alloc",
-            "fastrand",
-            "futures-io",
-            "parking",
-            "std"
-          ],
-          "selects": {
-            "x86_64-unknown-linux-gnu": [
-              "default",
-              "race"
-            ]
-          }
-        },
+        "crate_features": [
+          "alloc",
+          "fastrand",
+          "futures-io",
+          "parking",
+          "std"
+        ],
         "deps": [
           {
             "id": "fastrand 2.5.0",
@@ -9631,7 +8548,7 @@
             ],
             "cfg(unix)": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ]
@@ -9687,7 +8604,7 @@
           "selects": {
             "cfg(all(any(target_os = \"linux\", target_os = \"android\"), not(any(all(target_os = \"linux\", target_env = \"\"), getrandom_backend = \"custom\", getrandom_backend = \"linux_raw\", getrandom_backend = \"rdrand\", getrandom_backend = \"rndr\"))))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
@@ -9699,43 +8616,43 @@
             ],
             "cfg(any(target_os = \"dragonfly\", target_os = \"freebsd\", target_os = \"hurd\", target_os = \"illumos\", target_os = \"cygwin\", all(target_os = \"horizon\", target_arch = \"arm\")))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(any(target_os = \"haiku\", target_os = \"redox\", target_os = \"nto\", target_os = \"aix\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(any(target_os = \"ios\", target_os = \"visionos\", target_os = \"watchos\", target_os = \"tvos\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(any(target_os = \"macos\", target_os = \"openbsd\", target_os = \"vita\", target_os = \"emscripten\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(target_os = \"netbsd\")": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(target_os = \"solaris\")": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(target_os = \"vxworks\")": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ]
@@ -9878,35 +8795,6 @@
         }
       ],
       "version": "0.12.2"
-    },
-    "hermit-abi 0.5.3": {
-      "common_attrs": {
-        "edition": "2021"
-      },
-      "library_target_name": "hermit_abi",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "hermit-abi",
-      "package_url": "https://github.com/hermit-os/hermit-rs",
-      "repository": {
-        "Http": {
-          "sha256": "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284",
-          "url": "https://static.crates.io/crates/hermit-abi/0.5.3/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "hermit_abi",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.5.3"
     },
     "hex 0.4.3": {
       "common_attrs": {
@@ -10461,7 +9349,7 @@
             "target": "ipnet"
           },
           {
-            "id": "libc 0.2.190",
+            "id": "libc 0.2.192",
             "target": "libc"
           },
           {
@@ -11997,7 +10885,7 @@
           "selects": {
             "cfg(unix)": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
@@ -12139,7 +11027,7 @@
       ],
       "version": "1.5.1"
     },
-    "libc 0.2.190": {
+    "libc 0.2.192": {
       "build_script_attrs": {
         "use_cc_toolchain": 0
       },
@@ -12164,8 +11052,8 @@
       "package_url": "https://github.com/rust-lang/libc",
       "repository": {
         "Http": {
-          "sha256": "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78",
-          "url": "https://static.crates.io/crates/libc/0.2.190/download"
+          "sha256": "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308",
+          "url": "https://static.crates.io/crates/libc/0.2.192/download"
         }
       },
       "targets": [
@@ -12182,7 +11070,7 @@
           }
         }
       ],
-      "version": "0.2.190"
+      "version": "0.2.192"
     },
     "libloading 0.8.9": {
       "common_attrs": {
@@ -12369,11 +11257,7 @@
             "x86_64-unknown-linux-gnu": [
               "auxvec",
               "elf",
-              "errno",
-              "if_ether",
-              "net",
-              "netlink",
-              "xdp"
+              "errno"
             ]
           }
         },
@@ -12712,7 +11596,7 @@
           "selects": {
             "cfg(any(unix, target_os = \"hermit\", target_os = \"wasi\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
@@ -13533,7 +12417,7 @@
             ],
             "cfg(unix)": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ]
@@ -13725,54 +12609,6 @@
       ],
       "version": "0.2.19"
     },
-    "piper 0.2.5": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "futures-io",
-          "std"
-        ],
-        "deps": [
-          {
-            "id": "atomic-waker 1.1.2",
-            "target": "atomic_waker"
-          },
-          {
-            "id": "fastrand 2.5.0",
-            "target": "fastrand"
-          },
-          {
-            "id": "futures-io 0.3.34",
-            "target": "futures_io"
-          }
-        ],
-        "edition": "2018"
-      },
-      "library_target_name": "piper",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "piper",
-      "package_url": "https://github.com/smol-rs/piper",
-      "repository": {
-        "Http": {
-          "sha256": "c835479a4443ded371d6c535cbfd8d31ad92c5d23ae9770a61bc155e4992a3c1",
-          "url": "https://static.crates.io/crates/piper/0.2.5/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "piper",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.2.5"
-    },
     "pkg-config 0.3.34": {
       "common_attrs": {
         "edition": "2021"
@@ -13801,71 +12637,6 @@
         }
       ],
       "version": "0.3.34"
-    },
-    "polling 3.11.0": {
-      "common_attrs": {
-        "deps": {
-          "common": [
-            {
-              "id": "cfg-if 1.0.5",
-              "target": "cfg_if"
-            }
-          ],
-          "selects": {
-            "cfg(any(unix, target_os = \"fuchsia\", target_os = \"vxworks\"))": [
-              {
-                "id": "rustix 1.1.6",
-                "target": "rustix"
-              }
-            ],
-            "cfg(target_os = \"hermit\")": [
-              {
-                "id": "hermit-abi 0.5.3",
-                "target": "hermit_abi"
-              }
-            ],
-            "cfg(windows)": [
-              {
-                "id": "concurrent-queue 2.5.0",
-                "target": "concurrent_queue"
-              },
-              {
-                "id": "pin-project-lite 0.2.19",
-                "target": "pin_project_lite"
-              },
-              {
-                "id": "windows-sys 0.61.2",
-                "target": "windows_sys"
-              }
-            ]
-          }
-        },
-        "edition": "2021"
-      },
-      "library_target_name": "polling",
-      "license": "Apache-2.0 OR MIT",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "polling",
-      "package_url": "https://github.com/smol-rs/polling",
-      "repository": {
-        "Http": {
-          "sha256": "5d0e4f59085d47d8241c88ead0f274e8a0cb551f3625263c05eb8dd897c34218",
-          "url": "https://static.crates.io/crates/polling/3.11.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "polling",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "3.11.0"
     },
     "poly1305 0.9.1": {
       "common_attrs": {
@@ -14022,41 +12793,6 @@
         }
       ],
       "version": "0.2.21"
-    },
-    "proc-macro-crate 3.5.0": {
-      "common_attrs": {
-        "deps": [
-          {
-            "id": "toml_edit 0.25.15+spec-1.1.0",
-            "target": "toml_edit"
-          }
-        ],
-        "edition": "2021"
-      },
-      "library_target_name": "proc_macro_crate",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "proc-macro-crate",
-      "package_url": "https://github.com/bkchr/proc-macro-crate",
-      "repository": {
-        "Http": {
-          "sha256": "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f",
-          "url": "https://static.crates.io/crates/proc-macro-crate/3.5.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "proc_macro_crate",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "3.5.0"
     },
     "proc-macro2 1.0.107": {
       "build_script_attrs": {
@@ -14310,7 +13046,7 @@
         "deps": {
           "common": [
             {
-              "id": "libc 0.2.190",
+              "id": "libc 0.2.192",
               "target": "libc"
             }
           ],
@@ -14509,19 +13245,19 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "aarch64-linux-android": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ]
@@ -15167,13 +13903,13 @@
             ],
             "cfg(all(all(target_arch = \"aarch64\", target_endian = \"little\"), target_vendor = \"apple\", any(target_os = \"ios\", target_os = \"macos\", target_os = \"tvos\", target_os = \"visionos\", target_os = \"watchos\")))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "cfg(all(any(all(target_arch = \"aarch64\", target_endian = \"little\"), all(target_arch = \"arm\", target_endian = \"little\")), any(target_os = \"android\", target_os = \"linux\")))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ]
@@ -15434,33 +14170,14 @@
         "use_cc_toolchain": 0
       },
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "alloc",
-            "default",
-            "fs",
-            "process",
-            "std",
-            "time"
-          ],
-          "selects": {
-            "aarch64-apple-darwin": [
-              "event",
-              "net",
-              "pipe"
-            ],
-            "x86_64-pc-windows-msvc": [
-              "event",
-              "net",
-              "pipe"
-            ],
-            "x86_64-unknown-linux-gnu": [
-              "event",
-              "net",
-              "pipe"
-            ]
-          }
-        },
+        "crate_features": [
+          "alloc",
+          "default",
+          "fs",
+          "process",
+          "std",
+          "time"
+        ],
         "deps": {
           "common": [
             {
@@ -15476,7 +14193,7 @@
                 "target": "errno"
               },
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
@@ -15487,7 +14204,7 @@
                 "target": "errno"
               },
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
@@ -15510,7 +14227,7 @@
                 "target": "errno"
               },
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
@@ -16073,10 +14790,11 @@
       ],
       "version": "0.1.29"
     },
-    "secret-service 5.2.0": {
+    "secret-service 6.0.0": {
       "common_attrs": {
         "crate_features": [
-          "crypto-rust"
+          "crypto-rust",
+          "rt-default"
         ],
         "deps": [
           {
@@ -16108,10 +14826,6 @@
             "target": "num"
           },
           {
-            "id": "once_cell 1.21.4",
-            "target": "once_cell"
-          },
-          {
             "id": "serde 1.0.230",
             "target": "serde"
           },
@@ -16120,8 +14834,12 @@
             "target": "sha2"
           },
           {
-            "id": "zbus 5.19.0",
+            "id": "zbus 6.9.0",
             "target": "zbus"
+          },
+          {
+            "id": "zruntime 0.2.5",
+            "target": "zruntime"
           }
         ],
         "edition": "2024"
@@ -16134,11 +14852,11 @@
         "MIT"
       ],
       "name": "secret-service",
-      "package_url": "https://github.com/hwchen/secret-service-rs.git",
+      "package_url": "https://github.com/open-source-cooperative/secret-service-rs.git",
       "repository": {
         "Http": {
-          "sha256": "5107b24b91445dd2aa449a258a1807b63240942157292354dc5bfdbeb8bc6db8",
-          "url": "https://static.crates.io/crates/secret-service/5.2.0/download"
+          "sha256": "02ce5a46d499a2841b922de2d0f11f190efe0013dbd3b9d0fd0fc2bf5a0c24d8",
+          "url": "https://static.crates.io/crates/secret-service/6.0.0/download"
         }
       },
       "targets": [
@@ -16149,7 +14867,7 @@
           }
         }
       ],
-      "version": "5.2.0"
+      "version": "6.0.0"
     },
     "security-framework 3.7.0": {
       "common_attrs": {
@@ -16174,7 +14892,7 @@
             "target": "core_foundation_sys"
           },
           {
-            "id": "libc 0.2.190",
+            "id": "libc 0.2.192",
             "target": "libc"
           },
           {
@@ -16222,7 +14940,7 @@
             "target": "core_foundation_sys"
           },
           {
-            "id": "libc 0.2.190",
+            "id": "libc 0.2.192",
             "target": "libc"
           }
         ],
@@ -16934,7 +15652,7 @@
       ],
       "version": "2.0.1"
     },
-    "signal-hook-registry 1.4.8": {
+    "signal-hook-registry 1.4.9": {
       "common_attrs": {
         "deps": [
           {
@@ -16942,7 +15660,7 @@
             "target": "errno"
           },
           {
-            "id": "libc 0.2.190",
+            "id": "libc 0.2.192",
             "target": "libc"
           }
         ],
@@ -16959,8 +15677,8 @@
       "package_url": "https://github.com/vorner/signal-hook",
       "repository": {
         "Http": {
-          "sha256": "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b",
-          "url": "https://static.crates.io/crates/signal-hook-registry/1.4.8/download"
+          "sha256": "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34",
+          "url": "https://static.crates.io/crates/signal-hook-registry/1.4.9/download"
         }
       },
       "targets": [
@@ -16971,7 +15689,7 @@
           }
         }
       ],
-      "version": "1.4.8"
+      "version": "1.4.9"
     },
     "signature 3.0.0": {
       "common_attrs": {
@@ -17075,22 +15793,9 @@
     },
     "slab 0.4.12": {
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "std"
-          ],
-          "selects": {
-            "aarch64-apple-darwin": [
-              "default"
-            ],
-            "x86_64-pc-windows-msvc": [
-              "default"
-            ],
-            "x86_64-unknown-linux-gnu": [
-              "default"
-            ]
-          }
-        },
+        "crate_features": [
+          "std"
+        ],
         "edition": "2018"
       },
       "library_target_name": "slab",
@@ -17160,7 +15865,7 @@
           "selects": {
             "cfg(any(unix, target_os = \"wasi\"))": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
@@ -18159,13 +16864,13 @@
           "selects": {
             "aarch64-apple-darwin": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
             "aarch64-linux-android": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ],
@@ -18177,7 +16882,7 @@
             ],
             "x86_64-unknown-linux-gnu": [
               {
-                "id": "libc 0.2.190",
+                "id": "libc 0.2.192",
                 "target": "libc"
               }
             ]
@@ -18365,24 +17070,11 @@
     },
     "toml_datetime 1.1.1+spec-1.1.0": {
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "alloc",
-            "serde",
-            "std"
-          ],
-          "selects": {
-            "aarch64-apple-darwin": [
-              "default"
-            ],
-            "x86_64-pc-windows-msvc": [
-              "default"
-            ],
-            "x86_64-unknown-linux-gnu": [
-              "default"
-            ]
-          }
-        },
+        "crate_features": [
+          "alloc",
+          "serde",
+          "std"
+        ],
         "deps": [
           {
             "id": "serde_core 1.0.230",
@@ -18416,75 +17108,12 @@
       ],
       "version": "1.1.1+spec-1.1.0"
     },
-    "toml_edit 0.25.15+spec-1.1.0": {
-      "common_attrs": {
-        "crate_features": [
-          "parse"
-        ],
-        "deps": [
-          {
-            "id": "indexmap 2.14.2",
-            "target": "indexmap"
-          },
-          {
-            "id": "toml_datetime 1.1.1+spec-1.1.0",
-            "target": "toml_datetime"
-          },
-          {
-            "id": "toml_parser 1.1.3+spec-1.1.0",
-            "target": "toml_parser"
-          },
-          {
-            "id": "winnow 1.0.4",
-            "target": "winnow"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "toml_edit",
-      "license": "MIT OR Apache-2.0",
-      "license_file": "LICENSE-APACHE",
-      "license_ids": [
-        "Apache-2.0",
-        "MIT"
-      ],
-      "name": "toml_edit",
-      "package_url": "https://github.com/toml-rs/toml",
-      "repository": {
-        "Http": {
-          "sha256": "1340ea94a5856333492c9064b02c778b191dd2c853778d9609debdcdfea3a614",
-          "url": "https://static.crates.io/crates/toml_edit/0.25.15+spec-1.1.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "toml_edit",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "0.25.15+spec-1.1.0"
-    },
     "toml_parser 1.1.3+spec-1.1.0": {
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "alloc",
-            "std"
-          ],
-          "selects": {
-            "aarch64-apple-darwin": [
-              "default"
-            ],
-            "x86_64-pc-windows-msvc": [
-              "default"
-            ],
-            "x86_64-unknown-linux-gnu": [
-              "default"
-            ]
-          }
-        },
+        "crate_features": [
+          "alloc",
+          "std"
+        ],
         "deps": [
           {
             "id": "winnow 1.0.4",
@@ -20164,6 +18793,35 @@
       ],
       "version": "0.59.3"
     },
+    "windows-link 0.101.0": {
+      "common_attrs": {
+        "edition": "2024"
+      },
+      "library_target_name": "windows_link",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows-link",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4",
+          "url": "https://static.crates.io/crates/windows-link/0.101.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_link",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.101.0"
+    },
     "windows-link 0.2.1": {
       "common_attrs": {
         "edition": "2021"
@@ -20365,6 +19023,41 @@
         }
       ],
       "version": "0.5.1"
+    },
+    "windows-sys 0.101.0": {
+      "common_attrs": {
+        "deps": [
+          {
+            "id": "windows-link 0.101.0",
+            "target": "windows_link"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "windows_sys",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "license-apache-2.0",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "windows-sys",
+      "package_url": "https://github.com/microsoft/windows-rs",
+      "repository": {
+        "Http": {
+          "sha256": "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c",
+          "url": "https://static.crates.io/crates/windows-sys/0.101.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "windows_sys",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.101.0"
     },
     "windows-sys 0.45.0": {
       "common_attrs": {
@@ -21543,152 +20236,88 @@
       ],
       "version": "0.8.4"
     },
-    "zbus 5.19.0": {
+    "zbus 6.9.0": {
       "common_attrs": {
         "crate_features": [
-          "async-executor",
-          "async-fs",
-          "async-io",
-          "async-lock",
-          "async-process",
-          "async-task",
-          "blocking",
-          "blocking-api",
-          "default"
+          "comms",
+          "core",
+          "default-rt",
+          "proxy",
+          "tracing"
         ],
-        "deps": {
-          "common": [
-            {
-              "id": "async-broadcast 0.7.2",
-              "target": "async_broadcast"
-            },
-            {
-              "id": "async-executor 1.14.1",
-              "target": "async_executor"
-            },
-            {
-              "id": "async-io 2.6.0",
-              "target": "async_io"
-            },
-            {
-              "id": "async-lock 3.4.2",
-              "target": "async_lock"
-            },
-            {
-              "id": "async-process 2.5.0",
-              "target": "async_process"
-            },
-            {
-              "id": "async-task 4.7.1",
-              "target": "async_task"
-            },
-            {
-              "id": "blocking 1.7.0",
-              "target": "blocking"
-            },
-            {
-              "id": "enumflags2 0.7.12",
-              "target": "enumflags2"
-            },
-            {
-              "id": "event-listener 5.4.2",
-              "target": "event_listener"
-            },
-            {
-              "id": "futures-core 0.3.34",
-              "target": "futures_core"
-            },
-            {
-              "id": "futures-lite 2.6.1",
-              "target": "futures_lite"
-            },
-            {
-              "id": "hex 0.4.3",
-              "target": "hex"
-            },
-            {
-              "id": "ordered-stream 0.2.0",
-              "target": "ordered_stream"
-            },
-            {
-              "id": "serde 1.0.230",
-              "target": "serde"
-            },
-            {
-              "id": "tracing 0.1.44",
-              "target": "tracing"
-            },
-            {
-              "id": "uuid 1.27.0",
-              "target": "uuid"
-            },
-            {
-              "id": "winnow 1.0.4",
-              "target": "winnow"
-            },
-            {
-              "id": "zbus_names 4.3.4",
-              "target": "zbus_names"
-            },
-            {
-              "id": "zvariant 5.15.0",
-              "target": "zvariant"
-            }
-          ],
-          "selects": {
-            "cfg(unix)": [
-              {
-                "id": "libc 0.2.190",
-                "target": "libc"
-              },
-              {
-                "id": "rustix 1.1.6",
-                "target": "rustix"
-              }
-            ],
-            "cfg(windows)": [
-              {
-                "id": "uds_windows 1.2.1",
-                "target": "uds_windows"
-              },
-              {
-                "id": "windows-sys 0.61.2",
-                "target": "windows_sys"
-              }
-            ]
+        "deps": [
+          {
+            "id": "bitflags 2.13.2",
+            "target": "bitflags"
+          },
+          {
+            "id": "endi 1.1.1",
+            "target": "endi"
+          },
+          {
+            "id": "futures-core 0.3.34",
+            "target": "futures_core"
+          },
+          {
+            "id": "hex 0.4.3",
+            "target": "hex"
+          },
+          {
+            "id": "libc 0.2.192",
+            "target": "libc"
+          },
+          {
+            "id": "ordered-stream 0.2.0",
+            "target": "ordered_stream"
+          },
+          {
+            "id": "serde 1.0.230",
+            "target": "serde"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
+          },
+          {
+            "id": "uuid 1.27.0",
+            "target": "uuid"
+          },
+          {
+            "id": "winnow 1.0.4",
+            "target": "winnow"
+          },
+          {
+            "id": "zbus_utils 6.2.0",
+            "target": "zbus_utils"
+          },
+          {
+            "id": "zcheapstr 1.4.0",
+            "target": "zcheapstr"
+          },
+          {
+            "id": "zocket 0.2.2",
+            "target": "zocket"
+          },
+          {
+            "id": "zruntime 0.2.5",
+            "target": "zruntime"
           }
-        },
+        ],
         "edition": "2024",
-        "proc_macro_deps": {
-          "common": [
-            {
-              "id": "async-trait 0.1.92",
-              "target": "async_trait"
-            },
-            {
-              "id": "serde_repr 0.1.21",
-              "target": "serde_repr"
-            },
-            {
-              "id": "zbus_macros 5.19.0",
-              "target": "zbus_macros"
-            }
-          ],
-          "selects": {
-            "cfg(unix)": [
-              {
-                "id": "async-recursion 1.2.0",
-                "target": "async_recursion"
-              }
-            ],
-            "cfg(windows)": [
-              {
-                "id": "async-recursion 1.2.0",
-                "target": "async_recursion"
-              }
-            ]
+        "proc_macro_deps": [
+          {
+            "id": "async-trait 0.1.92",
+            "target": "async_trait"
+          },
+          {
+            "id": "serde_repr 0.1.21",
+            "target": "serde_repr"
+          },
+          {
+            "id": "zbus_macros 6.9.0",
+            "target": "zbus_macros"
           }
-        }
+        ]
       },
       "library_target_name": "zbus",
       "license": "MIT",
@@ -21700,8 +20329,8 @@
       "package_url": "https://github.com/z-galaxy/zbus/",
       "repository": {
         "Http": {
-          "sha256": "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907",
-          "url": "https://static.crates.io/crates/zbus/5.19.0/download"
+          "sha256": "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142",
+          "url": "https://static.crates.io/crates/zbus/6.9.0/download"
         }
       },
       "targets": [
@@ -21712,12 +20341,14 @@
           }
         }
       ],
-      "version": "5.19.0"
+      "version": "6.9.0"
     },
-    "zbus-secret-service-keyring-store 1.0.1": {
+    "zbus-secret-service-keyring-store 2.0.0": {
       "common_attrs": {
         "crate_features": [
-          "crypto-rust"
+          "crypto-rust",
+          "default",
+          "rt-default"
         ],
         "deps": [
           {
@@ -21725,11 +20356,11 @@
             "target": "keyring_core"
           },
           {
-            "id": "secret-service 5.2.0",
+            "id": "secret-service 6.0.0",
             "target": "secret_service"
           },
           {
-            "id": "zbus 5.19.0",
+            "id": "zbus 6.9.0",
             "target": "zbus"
           }
         ],
@@ -21746,8 +20377,8 @@
       "package_url": "https://github.com/open-source-cooperative/zbus-secret-service-keyring-store.git",
       "repository": {
         "Http": {
-          "sha256": "74801d001b9e7729adb4f1825b67b398185fed424749aa3d8bacf70417137d9a",
-          "url": "https://static.crates.io/crates/zbus-secret-service-keyring-store/1.0.1/download"
+          "sha256": "ef257ab0d97569e09b11c55218e88a120959b1ecbb9e265c0776e69b1026cf65",
+          "url": "https://static.crates.io/crates/zbus-secret-service-keyring-store/2.0.0/download"
         }
       },
       "targets": [
@@ -21758,19 +20389,15 @@
           }
         }
       ],
-      "version": "1.0.1"
+      "version": "2.0.0"
     },
-    "zbus_macros 5.19.0": {
+    "zbus_macros 6.9.0": {
       "common_attrs": {
         "crate_features": [
-          "blocking-api",
-          "default"
+          "comms",
+          "proxy"
         ],
         "deps": [
-          {
-            "id": "proc-macro-crate 3.5.0",
-            "target": "proc_macro_crate"
-          },
           {
             "id": "proc-macro2 1.0.107",
             "target": "proc_macro2"
@@ -21784,16 +20411,8 @@
             "target": "syn"
           },
           {
-            "id": "zbus_names 4.3.4",
-            "target": "zbus_names"
-          },
-          {
-            "id": "zvariant 5.15.0",
-            "target": "zvariant"
-          },
-          {
-            "id": "zvariant_utils 4.2.0",
-            "target": "zvariant_utils"
+            "id": "zbus_utils 6.2.0",
+            "target": "zbus_utils"
           }
         ],
         "edition": "2024"
@@ -21808,8 +20427,8 @@
       "package_url": "https://github.com/z-galaxy/zbus/",
       "repository": {
         "Http": {
-          "sha256": "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40",
-          "url": "https://static.crates.io/crates/zbus_macros/5.19.0/download"
+          "sha256": "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375",
+          "url": "https://static.crates.io/crates/zbus_macros/6.9.0/download"
         }
       },
       "targets": [
@@ -21820,51 +20439,63 @@
           }
         }
       ],
-      "version": "5.19.0"
+      "version": "6.9.0"
     },
-    "zbus_names 4.3.4": {
+    "zbus_utils 6.2.0": {
       "common_attrs": {
+        "crate_features": [
+          "codegen",
+          "default"
+        ],
         "deps": [
+          {
+            "id": "proc-macro2 1.0.107",
+            "target": "proc_macro2"
+          },
+          {
+            "id": "quote 1.0.47",
+            "target": "quote"
+          },
           {
             "id": "serde 1.0.230",
             "target": "serde"
           },
           {
-            "id": "winnow 1.0.4",
-            "target": "winnow"
+            "id": "syn 3.0.6",
+            "target": "syn"
           },
           {
-            "id": "zvariant 5.15.0",
-            "target": "zvariant"
+            "id": "winnow 1.0.4",
+            "target": "winnow"
           }
         ],
         "edition": "2024"
       },
-      "library_target_name": "zbus_names",
+      "library_target_name": "zbus_utils",
       "license": "MIT",
       "license_file": "LICENSE",
       "license_ids": [
         "MIT"
       ],
-      "name": "zbus_names",
+      "name": "zbus_utils",
       "package_url": "https://github.com/z-galaxy/zbus/",
       "repository": {
         "Http": {
-          "sha256": "d8bf88b4a3ff53e883001e0e0115b297a9d53c31b9c1edd2bfdd853e3428624e",
-          "url": "https://static.crates.io/crates/zbus_names/4.3.4/download"
+          "sha256": "7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6",
+          "url": "https://static.crates.io/crates/zbus_utils/6.2.0/download"
         }
       },
       "targets": [
         {
           "Library": {
-            "crate_name": "zbus_names",
+            "crate_name": "zbus_utils",
             "crate_root": "src/lib.rs"
           }
         }
       ],
-      "version": "4.3.4"
+      "version": "6.2.0"
     },
-    "zcheapstr 1.1.0": {
+    "zcheapstr 1.4.0": {
       "common_attrs": {
         "crate_features": [
           "default",
@@ -21888,8 +20519,8 @@
       "package_url": "https://github.com/z-galaxy/zcheapstr/",
       "repository": {
         "Http": {
-          "sha256": "d1afec51604565183aeb5c54c20aeab286120d4e4460f7f76e3e8bb8c0d99473",
-          "url": "https://static.crates.io/crates/zcheapstr/1.1.0/download"
+          "sha256": "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907",
+          "url": "https://static.crates.io/crates/zcheapstr/1.4.0/download"
         }
       },
       "targets": [
@@ -21900,7 +20531,7 @@
           }
         }
       ],
-      "version": "1.1.0"
+      "version": "1.4.0"
     },
     "zerocopy 0.8.59": {
       "build_script_attrs": {
@@ -22306,6 +20937,157 @@
       ],
       "version": "1.0.23"
     },
+    "zocket 0.2.2": {
+      "common_attrs": {
+        "deps": {
+          "common": [],
+          "selects": {
+            "cfg(any(unix, all(target_os = \"wasi\", not(target_env = \"p1\"))))": [
+              {
+                "id": "libc 0.2.192",
+                "target": "libc"
+              }
+            ],
+            "cfg(windows)": [
+              {
+                "id": "windows-sys 0.61.2",
+                "target": "windows_sys"
+              }
+            ]
+          }
+        },
+        "edition": "2024"
+      },
+      "library_target_name": "zocket",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "MIT"
+      ],
+      "name": "zocket",
+      "package_url": "https://github.com/z-galaxy/zocket",
+      "repository": {
+        "Http": {
+          "sha256": "17f93525a9098423fbb5e6106aec63a65c00ef72ead7e25b8c494b68ba6ce66c",
+          "url": "https://static.crates.io/crates/zocket/0.2.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "zocket",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.2.2"
+    },
+    "zoter 0.3.0": {
+      "common_attrs": {
+        "deps": {
+          "common": [],
+          "selects": {
+            "cfg(target_os = \"linux\")": [
+              {
+                "id": "libc 0.2.192",
+                "target": "libc"
+              },
+              {
+                "id": "zocket 0.2.2",
+                "target": "zocket"
+              }
+            ]
+          }
+        },
+        "edition": "2024"
+      },
+      "library_target_name": "zoter",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "MIT"
+      ],
+      "name": "zoter",
+      "package_url": "https://github.com/z-galaxy/zoter",
+      "repository": {
+        "Http": {
+          "sha256": "f443372a23cd604c033c0ada0ac496fab76f72d77bc994ab6a25b71a293bb71b",
+          "url": "https://static.crates.io/crates/zoter/0.3.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "zoter",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.0"
+    },
+    "zruntime 0.2.5": {
+      "common_attrs": {
+        "crate_features": [
+          "broadcast",
+          "default",
+          "event",
+          "helper",
+          "lock",
+          "process",
+          "runtime",
+          "tcp",
+          "tracing",
+          "unblock",
+          "unix"
+        ],
+        "deps": [
+          {
+            "id": "futures-core 0.3.34",
+            "target": "futures_core"
+          },
+          {
+            "id": "futures-io 0.3.34",
+            "target": "futures_io"
+          },
+          {
+            "id": "libc 0.2.192",
+            "target": "libc"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
+          },
+          {
+            "id": "zocket 0.2.2",
+            "target": "zocket"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "zruntime",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "MIT"
+      ],
+      "name": "zruntime",
+      "package_url": "https://github.com/z-galaxy/zruntime",
+      "repository": {
+        "Http": {
+          "sha256": "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23",
+          "url": "https://static.crates.io/crates/zruntime/0.2.5/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "zruntime",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.2.5"
+    },
     "zstd 0.14.5": {
       "common_attrs": {
         "deps": [
@@ -22478,176 +21260,6 @@
         }
       ],
       "version": "2.2.0+zstd.1.6.0"
-    },
-    "zvariant 5.15.0": {
-      "common_attrs": {
-        "crate_features": [
-          "default",
-          "enumflags2"
-        ],
-        "deps": [
-          {
-            "id": "endi 1.1.1",
-            "target": "endi"
-          },
-          {
-            "id": "enumflags2 0.7.12",
-            "target": "enumflags2"
-          },
-          {
-            "id": "serde 1.0.230",
-            "target": "serde"
-          },
-          {
-            "id": "winnow 1.0.4",
-            "target": "winnow"
-          },
-          {
-            "id": "zcheapstr 1.1.0",
-            "target": "zcheapstr"
-          },
-          {
-            "id": "zvariant_utils 4.2.0",
-            "target": "zvariant_utils"
-          }
-        ],
-        "edition": "2024",
-        "proc_macro_deps": [
-          {
-            "id": "zvariant_derive 5.15.0",
-            "target": "zvariant_derive"
-          }
-        ]
-      },
-      "library_target_name": "zvariant",
-      "license": "MIT",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "MIT"
-      ],
-      "name": "zvariant",
-      "package_url": "https://github.com/z-galaxy/zbus/",
-      "repository": {
-        "Http": {
-          "sha256": "c1d34c27cc6cdd1f458427519dd6b8612f7b7e3f7b9a0b2355d041dda9869147",
-          "url": "https://static.crates.io/crates/zvariant/5.15.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "zvariant",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "5.15.0"
-    },
-    "zvariant_derive 5.15.0": {
-      "common_attrs": {
-        "crate_features": [
-          "default"
-        ],
-        "deps": [
-          {
-            "id": "proc-macro-crate 3.5.0",
-            "target": "proc_macro_crate"
-          },
-          {
-            "id": "proc-macro2 1.0.107",
-            "target": "proc_macro2"
-          },
-          {
-            "id": "quote 1.0.47",
-            "target": "quote"
-          },
-          {
-            "id": "syn 3.0.6",
-            "target": "syn"
-          },
-          {
-            "id": "zvariant_utils 4.2.0",
-            "target": "zvariant_utils"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "zvariant_derive",
-      "license": "MIT",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "MIT"
-      ],
-      "name": "zvariant_derive",
-      "package_url": "https://github.com/z-galaxy/zbus/",
-      "repository": {
-        "Http": {
-          "sha256": "864155e69b4352db0c7f374917bf45d1e0c8d17659c8b3dbf9795f3673f8c497",
-          "url": "https://static.crates.io/crates/zvariant_derive/5.15.0/download"
-        }
-      },
-      "targets": [
-        {
-          "ProcMacro": {
-            "crate_name": "zvariant_derive",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "5.15.0"
-    },
-    "zvariant_utils 4.2.0": {
-      "common_attrs": {
-        "crate_features": [
-          "default"
-        ],
-        "deps": [
-          {
-            "id": "proc-macro2 1.0.107",
-            "target": "proc_macro2"
-          },
-          {
-            "id": "quote 1.0.47",
-            "target": "quote"
-          },
-          {
-            "id": "serde 1.0.230",
-            "target": "serde"
-          },
-          {
-            "id": "syn 3.0.6",
-            "target": "syn"
-          },
-          {
-            "id": "winnow 1.0.4",
-            "target": "winnow"
-          }
-        ],
-        "edition": "2024"
-      },
-      "library_target_name": "zvariant_utils",
-      "license": "MIT",
-      "license_file": "LICENSE",
-      "license_ids": [
-        "MIT"
-      ],
-      "name": "zvariant_utils",
-      "package_url": "https://github.com/z-galaxy/zbus/",
-      "repository": {
-        "Http": {
-          "sha256": "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3",
-          "url": "https://static.crates.io/crates/zvariant_utils/4.2.0/download"
-        }
-      },
-      "targets": [
-        {
-          "Library": {
-            "crate_name": "zvariant_utils",
-            "crate_root": "src/lib.rs"
-          }
-        }
-      ],
-      "version": "4.2.0"
     }
   },
   "direct_deps": [
@@ -22658,15 +21270,6 @@
     "android_system_properties 0.1.6",
     "apple-native-keyring-store 1.0.2",
     "argon2 0.6.0",
-    "async-broadcast 0.7.2",
-    "async-channel 2.5.0",
-    "async-executor 1.14.1",
-    "async-io 2.6.0",
-    "async-lock 3.4.2",
-    "async-process 2.5.0",
-    "async-recursion 1.2.0",
-    "async-signal 0.2.14",
-    "async-task 4.7.1",
     "async-trait 0.1.92",
     "atomic-waker 1.1.2",
     "autocfg 1.5.1",
@@ -22684,7 +21287,6 @@
     "block-buffer 0.12.1",
     "block-padding 0.4.2",
     "block2 0.6.2",
-    "blocking 1.7.0",
     "bumpalo 3.20.3",
     "byteorder 1.5.0",
     "bytes 1.12.1",
@@ -22701,7 +21303,6 @@
     "cmake 0.1.58",
     "cmov 0.5.4",
     "combine 4.6.8",
-    "concurrent-queue 2.5.0",
     "const-oid 0.10.2",
     "core-foundation 0.10.1",
     "core-foundation-sys 0.8.7",
@@ -22709,7 +21310,6 @@
     "cpufeatures 0.2.17",
     "cpufeatures 0.3.1",
     "crc-fast 1.10.0",
-    "crossbeam-utils 0.8.23",
     "crypto-common 0.1.7",
     "crypto-common 0.2.2",
     "ctutils 0.4.8",
@@ -22723,12 +21323,8 @@
     "ed25519 3.0.0",
     "ed25519-dalek 3.0.0",
     "endi 1.1.1",
-    "enumflags2 0.7.12",
-    "enumflags2_derive 0.7.12",
     "equivalent 1.0.2",
     "errno 0.3.14",
-    "event-listener 5.4.2",
-    "event-listener-strategy 0.5.4",
     "fallible-iterator 0.3.0",
     "fallible-streaming-iterator 0.1.9",
     "fastrand 2.5.0",
@@ -22791,7 +21387,7 @@
     "jobserver 0.1.35",
     "keyring-core 1.0.0",
     "lazy_static 1.5.1",
-    "libc 0.2.190",
+    "libc 0.2.192",
     "libloading 0.8.9",
     "libsqlite3-sys 0.40.0",
     "linux-raw-sys 0.12.1",
@@ -22825,14 +21421,11 @@
     "parking 2.2.1",
     "percent-encoding 2.3.2",
     "pin-project-lite 0.2.19",
-    "piper 0.2.5",
     "pkg-config 0.3.34",
-    "polling 3.11.0",
     "poly1305 0.9.1",
     "potential_utf 0.1.6",
     "powerfmt 0.2.1",
     "ppv-lite86 0.2.21",
-    "proc-macro-crate 3.5.0",
     "proc-macro2 1.0.107",
     "quote 1.0.47",
     "rand 0.8.8",
@@ -22856,7 +21449,7 @@
     "rustls-webpki 0.103.16",
     "ryu 1.0.23",
     "same-file 1.0.6",
-    "secret-service 5.2.0",
+    "secret-service 6.0.0",
     "security-framework 3.7.0",
     "security-framework-sys 2.17.0",
     "semver 1.0.28",
@@ -22873,7 +21466,6 @@
     "sha2 0.11.0",
     "sharded-slab 0.1.7",
     "shlex 2.0.1",
-    "signal-hook-registry 1.4.8",
     "signature 3.0.0",
     "simd_cesu8 1.2.0",
     "simdutf8 0.1.5",
@@ -22902,7 +21494,6 @@
     "tokio-rustls 0.26.6",
     "toml 1.1.6+spec-1.1.0",
     "toml_datetime 1.1.1+spec-1.1.0",
-    "toml_edit 0.25.15+spec-1.1.0",
     "toml_parser 1.1.3+spec-1.1.0",
     "toml_writer 1.1.2+spec-1.1.0",
     "tower 0.5.3",
@@ -22943,11 +21534,11 @@
     "x25519-dalek 3.0.0",
     "yoke 0.8.4",
     "yoke-derive 0.8.4",
-    "zbus 5.19.0",
-    "zbus-secret-service-keyring-store 1.0.1",
-    "zbus_macros 5.19.0",
-    "zbus_names 4.3.4",
-    "zcheapstr 1.1.0",
+    "zbus 6.9.0",
+    "zbus-secret-service-keyring-store 2.0.0",
+    "zbus_macros 6.9.0",
+    "zbus_utils 6.2.0",
+    "zcheapstr 1.4.0",
     "zerocopy 0.8.59",
     "zerofrom 0.1.8",
     "zerofrom-derive 0.1.8",
@@ -22956,12 +21547,11 @@
     "zerovec 0.11.9",
     "zerovec-derive 0.11.7",
     "zmij 1.0.23",
+    "zocket 0.2.2",
+    "zruntime 0.2.5",
     "zstd 0.14.5",
     "zstd-safe 8.4.0",
-    "zstd-sys 2.2.0+zstd.1.6.0",
-    "zvariant 5.15.0",
-    "zvariant_derive 5.15.0",
-    "zvariant_utils 4.2.0"
+    "zstd-sys 2.2.0+zstd.1.6.0"
   ],
   "direct_dev_deps": [],
   "workspace_members": {
