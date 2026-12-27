@@ -74,11 +74,13 @@ that sqlive reads the same ones from SQLite.
 sqlive stops each question it asks SQLite about a changed row, a lookup or a
 condition SQLite judges, after 1,000 of SQLite's steps, so that a lookup no
 index serves bounds a write's cost. sqlive can't tell then whether the row
-passes its scope, so the statement narrows nothing for that write: every
-change of a column it reads reruns it (`Statement.rerunsLimited`). Which
-questions stop depends on the plan SQLite picks for them, which the model
-doesn't state, so the runner takes from sqlive whether one of the write's
-questions stopped.
+passes the question, so it counts the row as passing it
+(`RScope.passesLimited`, `Statement.rerunsLimited`): the write reruns the query
+unless another condition rules the row out. Once a question stops for one row,
+sqlive counts it as stopped for each later row of the write too, without asking
+it. Which questions stop depends on the plan SQLite picks for them, which the
+model doesn't state, so its theorems hold whichever questions stop for each
+row.
 
 [WellFormed.lean](SqliveNarrowing/WellFormed.lean)
 states what the runner's JSON reader guarantees of every statement it reads
@@ -518,12 +520,16 @@ sqlive reads whole, the scope passes every row, so the masked tables are the
 same before and after, and `whole_narrowing_sound` proves that the write
 leaves the statement's rows unchanged.
 
-The step limit keeps the judge sound. `reruns_whole` proves that a statement
-read whole reruns on every write that any scopes rerun it on, so
-`Statement.rerunsLimited_sound` proves that a write sqlive lets pass, whether
-or not one of its questions stopped, is a write the judge without the limit
-lets pass. Every theorem here that takes a write the judge lets pass holds of
-sqlive's judge too.
+The step limit keeps the judge sound. A scope combines its conditions by AND
+and OR alone, so a row that passes it still does when more of its questions
+count as passed (`RScope.passesLimited_mono`), and a write that reruns the
+statement when some questions stop reruns it when more do
+(`Statement.rerunsLimited_mono`). When no question stops, sqlive's judge is the
+judge without the limit (`Statement.rerunsLimited_none`). So
+`Statement.rerunsLimited_sound` proves that a write sqlive lets pass, whichever
+questions stopped, is a write the judge without the limit lets pass. Every
+theorem here that takes a write the judge lets pass holds of sqlive's judge
+too.
 
 A lookup of a derived item reads it alone, with more fuel than the statement
 has left where the item sits.
@@ -857,8 +863,8 @@ narrows the statement's own core to the bindings that sort at or before the
 run's last row (`Limit.lastValues_some`, `Statement.result_outRow`), and
 `limit_restricted` takes those. `narrowing_sound` proves that a write the
 judge lets pass leaves a well-formed statement's rows unchanged, and
-`narrowing_sound_limited` that the same holds of sqlive's judge, which
-narrows nothing for a write whose question stopped at the step limit.
+`narrowing_sound_limited` that the same holds of sqlive's judge, which counts
+a changed row as passing each question that stopped at the step limit.
 
 ## A write's net change of each row
 
@@ -964,16 +970,17 @@ once a statement changes it.
 `narrowingRunner` reads a case as JSON from each line of stdin, and writes
 the case's answer as a line of stdout before it reads the next. A case has the schema (each table's
 columns and their affinities, and each view's query), the statement as a tree
-that names its sources by alias, the database before and after the write, the
-write's row changes, and whether one of sqlive's questions about the write
-stopped at the step limit. The runner reads each change's slot from the rowid
+that names its sources by alias, the database before and after the write, and
+the write's row changes. The runner reads each change's slot from the rowid
 in the first column of its row, and judges the write's net change of each
 row. The runner judges the statement the model reads, without the columns
 nothing reads (`Statement.pruned`), and checks that it and the statement as
 read are both well formed. The runner reads a CTE where a query names it, so a
 CTE that no query reads, which SQLite never runs, adds nothing to the model's
-statement, and it reads the CTE that SQLite resolves the name to. The runner writes whether sqlive's judge of places (`Statement.rerunsReferences`) reruns the statement,
-whether the statement is well formed, whether the model reads the statement whole, each place's scope, and the
+statement, and it reads the CTE that SQLite resolves the name to. The runner writes
+whether sqlive's judge of places (`Statement.rerunsReferences`) reruns the
+statement when no question stops at the step limit, and when each one sqlive
+asks does, whether the statement is well formed, whether the model reads the statement whole, each place's scope, and the
 statement's rows before and after.
 
 The differential in sqlive (`narrowing_model` among the live judging tests)
@@ -983,8 +990,9 @@ that name one table in several places, and `net_change_matches_lean`, whose
 writes change one row more than once: a pair of statements that cancel out,
 as an insert and a delete, an update and an update back, a delete and an
 insert of the same row, or a key changed and changed back, or a row changed
-and changed again. One of its tables is a contentful
-FTS5 table, whose `id` its writes keep equal to its rowid. Its changes are
+and changed again. `stopped_questions_match_lean` runs the mixed statements
+with a step limit low enough that many of sqlive's questions stop. One of its
+tables is a contentful FTS5 table, whose `id` its writes keep equal to its rowid. Its changes are
 the operations SQLite makes on its content table, which a pre-update hook on
 the test's copy of the database records, as sqlive's own pre-update hook
 records the test's writes. Each rule's generator writes
@@ -992,8 +1000,11 @@ statements of its rule's shape. The CTEs' generator also writes, beside the
 CTEs a statement reads, one that no query reads, with a LIMIT or a USING
 join. For each statement the test opens a live query and makes random writes,
 and counts the questions sqlive stops at the step limit as it judges each
-write. After each write it fails when the model finds the
-statement not well formed, when sqlive and the model disagree on whether the write reruns the query, when a write that either lets
+write. For a write with a stopped question, the test doesn't know which
+conditions of the model's scope the question asks, so it takes a decision
+between the model's two: `Statement.rerunsLimited_mono` proves that sqlive's
+decision is between them, whichever questions stopped. After each write it fails
+when the model finds the statement not well formed, when sqlive and the model disagree on whether the write reruns the query, when a write that either lets
 pass changed SQLite's rows, or when the model's rows differ from SQLite's.
 Under a LIMIT or a scalar subquery, SQLite may pick other rows than the model
 among rows that sort the same, and an aggregate's column outside every GROUP BY

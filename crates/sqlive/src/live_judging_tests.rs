@@ -41,6 +41,8 @@ mod policy;
 mod row;
 #[path = "live_judging_tests/row_scope.rs"]
 mod row_scope;
+#[path = "live_judging_tests/stopped_lookup.rs"]
+mod stopped_lookup;
 #[path = "live_judging_tests/subquery.rs"]
 mod subquery;
 #[path = "live_judging_tests/subquery_window.rs"]

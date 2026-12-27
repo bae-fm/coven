@@ -27,12 +27,17 @@ pub enum Judging<'a> {
 /// Runs one question about a changed row: whether SQLite found a row.
 pub type Lookups<'a> = dyn FnMut(Judging<'_>) -> Result<bool, NoAnswer> + 'a;
 
+/// Whether a changed row passes what one question asks of it, a question
+/// that stopped counting as passed (`read_set.rs`).
+pub(crate) type Passes<'a> = dyn FnMut(Judging<'_>) -> rusqlite::Result<bool> + 'a;
+
 /// Why a question about a changed row has no answer.
 #[derive(Debug)]
 pub enum NoAnswer {
     /// The question ran past `LOOKUP_STEPS` and stopped. sqlive can't tell
-    /// whether the row passes, so the live query runs again
-    /// (SPEC.md section 7).
+    /// whether the row passes, so it counts the row as passing this question,
+    /// and the live query runs again unless another condition rules the row
+    /// out (SPEC.md section 7).
     Stopped,
     /// SQLite failed.
     Failed(rusqlite::Error),
@@ -45,9 +50,8 @@ impl From<rusqlite::Error> for NoAnswer {
 }
 
 /// The most SQLite steps one question about a changed row runs. A lookup no
-/// index serves reads its partner row by row; past this it stops and the
-/// query runs again, so a write's cost stays bounded whatever the app's
-/// indexes.
+/// index serves reads its partner row by row; past this it stops and rules
+/// no row out, so a write's cost stays bounded whatever the app's indexes.
 pub const LOOKUP_STEPS: i32 = 1_000;
 
 /// One question about a changed row as sqlive writes it: the values its

@@ -938,11 +938,11 @@ theorem result_pruned (s : Statement) (db : Db) : s.pruned.result db = s.result 
   rw [Unread.result_reported, Unread.result_dropUnreached, Unread.result_pruneTimes]
 
 /-- Narrowing's soundness for the statement sqlive reads: a write the judge
-of the pruned statement lets pass, stopping questions at its step limit or
-not, leaves the statement's rows unchanged. -/
+of the pruned statement lets pass, whichever questions it stops at its step
+limit, leaves the statement's rows unchanged. -/
 theorem pruned_narrowing_sound {s : Statement} (hwf : s.pruned.wellFormed = true) {db db' : Db}
-    {changes : List Change} {stopped : Bool} (hw : Writes db changes db')
-    (hr : s.pruned.rerunsLimited db changes db' stopped = false) : s.result db' = s.result db := by
+    {changes : List Change} {stops : Row → RScope → Bool} (hw : Writes db changes db')
+    (hr : s.pruned.rerunsLimited db changes db' stops = false) : s.result db' = s.result db := by
   rw [← result_pruned s db, ← result_pruned s db']
   exact narrowing_sound_limited hwf hw hr
 

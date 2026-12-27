@@ -51,12 +51,12 @@ table. -/
 def Statement.splitChanges (s : Statement) (changes : List Change) : List Change :=
   changes.flatMap fun ch => (s.references ch.table).map fun i => { ch with table := i }
 
-/-- Whether sqlive reruns the statement for a write, whose question stopped
-at the step limit or not: whether the split statement's judge reruns it for
+/-- Whether sqlive reruns the statement for a write, given the questions it stops
+at the step limit: whether the split statement's judge reruns it for
 the write's changes of each reference's table. -/
 def Statement.rerunsReferences (s : Statement) (db : Db) (changes : List Change) (db' : Db)
-    (stopped : Bool) : Bool :=
-  s.split.rerunsLimited (db.split s) (s.splitChanges changes) (db'.split s) stopped
+    (stops : Row → RScope → Bool) : Bool :=
+  s.split.rerunsLimited (db.split s) (s.splitChanges changes) (db'.split s) stops
 
 /-! The split statement is the statement but for the tables its items name. -/
 
@@ -365,15 +365,15 @@ theorem split_writes {s : Statement} {db db' : Db} {changes : List Change}
 /-- A write sqlive's judge of references lets pass leaves the statement's
 rows unchanged. -/
 theorem references_sound {s : Statement} (hwf : s.wellFormed = true) {db db' : Db}
-    {changes : List Change} {stopped : Bool} (hw : Writes db changes db')
-    (hr : s.rerunsReferences db changes db' stopped = false) : s.result db' = s.result db := by
+    {changes : List Change} {stops : Row → RScope → Bool} (hw : Writes db changes db')
+    (hr : s.rerunsReferences db changes db' stops = false) : s.result db' = s.result db := by
   rw [← split_result hwf db, ← split_result hwf db']
   exact narrowing_sound_limited (Statement.split_wellFormed hwf) (split_writes hw) hr
 
 /-- The same for a write's net change of each row, which sqlive judges. -/
 theorem references_net_sound {s : Statement} (hwf : s.wellFormed = true) {db db' : Db}
-    {cs : List SlotChange} {stopped : Bool} (hw : SlotWrites db cs db')
-    (hr : s.rerunsReferences db (net cs) db' stopped = false) : s.result db' = s.result db :=
+    {cs : List SlotChange} {stops : Row → RScope → Bool} (hw : SlotWrites db cs db')
+    (hr : s.rerunsReferences db (net cs) db' stops = false) : s.result db' = s.result db :=
   references_sound hwf (net_writes hw) hr
 
 /-- The same through the index of waiting live queries, which files each

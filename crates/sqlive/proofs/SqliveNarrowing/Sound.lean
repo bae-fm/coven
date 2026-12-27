@@ -196,11 +196,11 @@ theorem narrowing_sound {s : Statement} (hwf : s.wellFormed = true) {db db' : Db
         (by rw [result_mask hitems db, hget]; rfl) hkept (hroot _ (Or.inl rfl)) (hroot _ (Or.inr rfl))
   · exact whole_narrowing_sound hwf hwhole hw hr
 
-/-- The same for sqlive's judge, which narrows nothing for a write whose
-question stopped at the step limit. -/
+/-- The same for sqlive's judge, which counts a changed row as passing each
+question that stopped at the step limit. -/
 theorem narrowing_sound_limited {s : Statement} (hwf : s.wellFormed = true) {db db' : Db}
-    {changes : List Change} {stopped : Bool} (hw : Writes db changes db')
-    (hr : s.rerunsLimited db changes db' stopped = false) : s.result db' = s.result db :=
+    {changes : List Change} {stops : Row → RScope → Bool} (hw : Writes db changes db')
+    (hr : s.rerunsLimited db changes db' stops = false) : s.result db' = s.result db :=
   narrowing_sound hwf hw (Statement.rerunsLimited_sound hr)
 
 end SqliveNarrowing

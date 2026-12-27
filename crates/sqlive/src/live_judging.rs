@@ -139,9 +139,10 @@ impl<P: Policy> HostSql<P> {
     }
 }
 
-/// What stops a lookup that runs past `LOOKUP_STEPS`. The connection's
-/// progress handler, set once as it opens, runs every `LOOKUP_STEPS` steps
-/// of any statement and interrupts one only while a lookup has armed it.
+/// What stops a lookup that runs past its steps, `LOOKUP_STEPS` but in a test
+/// that sets others. The connection's progress handler, set once as it opens,
+/// runs every that many steps of any statement and interrupts one only while
+/// a lookup has armed it.
 pub(super) struct LookupLimit(Arc<LookupState>);
 
 struct LookupState {
@@ -150,14 +151,17 @@ struct LookupState {
 }
 
 impl LookupLimit {
-    pub(super) fn install(connection: &mut rusqlite::Connection) -> rusqlite::Result<Self> {
+    pub(super) fn install(
+        connection: &mut rusqlite::Connection,
+        steps: i32,
+    ) -> rusqlite::Result<Self> {
         let state = Arc::new(LookupState {
             armed: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
         });
         let handler = Arc::clone(&state);
         connection.progress_handler(
-            crate::LOOKUP_STEPS,
+            steps,
             Some(move || {
                 let stop = handler.armed.load(Ordering::Relaxed);
                 if stop {

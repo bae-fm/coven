@@ -36,7 +36,7 @@ use std::sync::Arc;
 use crate::footprint::{is_name, FootprintBuilder};
 use crate::row_scope::RowImage;
 use crate::scope_edge::{MemberValue, Nesting};
-use crate::scope_lookup::{Judging, Lookups, NoAnswer};
+use crate::scope_lookup::{Judging, Passes};
 use crate::scope_order::{ordered_limit, OrderedLimit, RunLimit};
 use crate::scope_row::{item_row_term, typed, RowTerm};
 use crate::scope_term::RunValues;
@@ -223,11 +223,11 @@ impl RowWindow {
     pub(crate) fn matches(
         &self,
         row: &RowImage,
-        lookups: &mut Lookups<'_>,
-    ) -> Result<bool, NoAnswer> {
+        passes: &mut Passes<'_>,
+    ) -> rusqlite::Result<bool> {
         match self.question(row) {
-            WindowQuestion::Answered(passes) => Ok(passes),
-            WindowQuestion::Ask(sql, parameters) => lookups(Judging::Row(&sql, &parameters)),
+            WindowQuestion::Answered(answer) => Ok(answer),
+            WindowQuestion::Ask(sql, parameters) => passes(Judging::Row(&sql, &parameters)),
         }
     }
 

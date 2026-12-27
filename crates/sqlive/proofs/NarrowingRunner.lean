@@ -9,10 +9,10 @@ at the end of stdin; a case it can't read fails on stderr with a nonzero exit.
 
 Input: `schema` (`tables`, `views`), `statement` (a query tree whose FROM
 items name the shapes sqlive reads whole), the database `before` and `after`
-a write, the write's row `changes` in order, and whether a question that
-judged the write `stopped` at sqlive's step limit. Output: whether the write's
+a write, and the write's row `changes` in order. Output: whether the write's
 net change of each row (`net`) reruns the statement the model reads
-(`Statement.pruned`, `Statement.rerunsReferences`), whether the statement and it
+(`Statement.pruned`, `Statement.rerunsReferences`) when sqlive stops no question
+at its step limit, and when it stops each one it asks, whether the statement and it
 are well formed (`Statement.wellFormed`), whether the model reads it whole,
 each table reference's scope, and the statement's rows before and after. -/
 open Lean SqliveNarrowing
@@ -26,10 +26,10 @@ def run (input : Json) : Except String Json := do
   let db ← Json.readDb schema (← input.getObjVal? "before")
   let db' ← Json.readDb schema (← input.getObjVal? "after")
   let changes ← Json.readChanges schema input
-  let stopped ← input.getObjValAs? Bool "stopped"
   -- sqlive reads the statement without the columns nothing reads
   -- (`Statement.pruned`).
   let pruned := s.pruned
+  let reruns := pruned.rerunsReferences db (net changes) db'
   let scopes := pruned.split.tableScopes (db.split pruned)
   let shown := pruned.itemNumbers.filterMap fun i => do
     let t ← pruned.table? i
@@ -37,7 +37,8 @@ def run (input : Json) : Except String Json := do
     let scope ← scopeOf i
     pure (s!"{(schema.tables.getD t default).1}#{i}", Lean.Json.str (toString (repr scope)))
   pure <| Json.mkObj [
-    ("reruns", toJson (pruned.rerunsReferences db (net changes) db' stopped)),
+    ("reruns", toJson (reruns fun _ _ => false)),
+    ("rerunsAllStopped", toJson (reruns fun _ _ => true)),
     ("wellFormed", toJson (s.wellFormed && pruned.wellFormed)),
     ("whole", toJson scopes.isNone),
     ("scopes", Json.mkObj shown),

@@ -66,7 +66,9 @@ import SqliveNarrowing
 #print axioms SqliveNarrowing.unjudged_slots
 #print axioms SqliveNarrowing.unjudged_rows
 #print axioms SqliveNarrowing.whole_narrowing_sound
-#print axioms SqliveNarrowing.reruns_whole
+#print axioms SqliveNarrowing.RScope.passesLimited_mono
+#print axioms SqliveNarrowing.Statement.rerunsLimited_none
+#print axioms SqliveNarrowing.Statement.rerunsLimited_mono
 #print axioms SqliveNarrowing.Statement.rerunsLimited_sound
 #print axioms SqliveNarrowing.evalQuery_fuel
 #print axioms SqliveNarrowing.lookupRows_derived

@@ -145,6 +145,13 @@ impl<P: Policy> HostSql<P> {
         *self.work.borrow_mut() = Some(counter);
     }
 
+    /// Stop this connection's lookups past `steps` steps from now on, not past
+    /// `LOOKUP_STEPS`.
+    #[cfg(test)]
+    pub(crate) fn test_limit_lookups(&mut self, steps: i32) {
+        self.lookups = live_judging::LookupLimit::install(&mut self.connection, steps).unwrap();
+    }
+
     #[cfg(any(test, feature = "test-utils"))]
     /// Record the statements this connection's reads run into `log` from
     /// now on.
@@ -220,7 +227,7 @@ impl<P: Policy> HostSql<P> {
         setup(&Setup::new(&connection, &authorization, &host_tables), &policy)?;
         let host_tables = host_tables.into_inner();
         connection.authorizer(Some(authorization.callback()))?;
-        let lookups = live_judging::LookupLimit::install(&mut connection)?;
+        let lookups = live_judging::LookupLimit::install(&mut connection, crate::LOOKUP_STEPS)?;
         let db = Self {
             #[cfg(any(test, feature = "test-utils"))]
             work: std::cell::RefCell::new(None),

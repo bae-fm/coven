@@ -2,7 +2,7 @@
 //! change what it returned.
 
 use crate::row_scope::{RowImage, RowScope};
-use crate::scope_lookup::{Judging, Lookups, NoAnswer};
+use crate::scope_lookup::{Judging, Lookups, NoAnswer, Passes};
 use crate::scope_window::RowWindow;
 use crate::sql_value::SqlValue;
 use std::borrow::Cow;
@@ -66,9 +66,9 @@ impl TableRead {
         }
     }
 
-    /// Whether `change` could change what this read returned, running
-    /// `lookups` for a join's values.
-    fn affected(&self, change: &RowChange, lookups: &mut Lookups<'_>) -> Result<bool, NoAnswer> {
+    /// Whether `change` could change what this read returned, asking `passes`
+    /// each question about its rows.
+    fn affected(&self, change: &RowChange, passes: &mut Passes<'_>) -> rusqlite::Result<bool> {
         if self.table != change.table
             || !(change.column.is_empty() || self.columns.contains(&change.column))
             || (self.inserted_only && !inserted(change))
@@ -79,10 +79,10 @@ impl TableRead {
             return Ok(true);
         };
         for row in [old, new].into_iter().flatten() {
-            if self.scope.matches(row, lookups)? {
+            if self.scope.matches(row, passes)? {
                 match &self.window {
                     None => return Ok(true),
-                    Some(window) if window.matches(row, lookups)? => return Ok(true),
+                    Some(window) if window.matches(row, passes)? => return Ok(true),
                     Some(_) => {}
                 }
             }
@@ -100,8 +100,10 @@ fn inserted(change: &RowChange) -> bool {
 /// `ROWS_PER_TABLE` row changes to one table, a join's values in that table
 /// count as matched without a lookup, as a table changed whole would, so a
 /// write's lookups stay bounded. A question that runs past `LOOKUP_STEPS`
-/// and stops leaves sqlive unable to tell, so `reads` count as changed
-/// whatever the other questions answer (SPEC.md section 7).
+/// and stops counts the row as passing it, and so does the same question of
+/// each row judged after that one, so it stops once for these `reads`. A row
+/// that another condition rules out still changes nothing (SPEC.md
+/// section 7).
 pub fn affected(
     reads: &ReadSet,
     changes: &[RowChange],
@@ -134,62 +136,73 @@ pub fn affected_by<'a>(
     answers: &mut Answers,
     lookups: &mut Lookups<'_>,
 ) -> rusqlite::Result<bool> {
+    let mut stopped = HashSet::new();
     for change in changes {
         let bounded = crowded.contains(change.table.as_str());
         for read in reads {
             let found = if bounded {
-                read.affected(change, &mut |_| Ok(true))
+                read.affected(change, &mut |_| Ok(true))?
             } else {
-                read.affected(change, &mut |judging| answers.answer(judging, lookups))
+                read.affected(change, &mut |judging| {
+                    answers.passes(judging, &mut stopped, lookups)
+                })?
             };
-            match found {
-                Ok(false) => {}
-                Ok(true) | Err(NoAnswer::Stopped) => return Ok(true),
-                Err(NoAnswer::Failed(error)) => return Err(error),
+            if found {
+                return Ok(true);
             }
         }
     }
     Ok(false)
 }
 
-/// The answers to the lookups `affected` has run, keyed by lookup and value
-/// or by condition and values. Rows that share a value, and a row's old and
-/// new images that agree on the columns a condition names, share one run of
-/// the lookup.
-#[derive(Default)]
-pub struct Answers {
-    partners: HashMap<(usize, ValueKey<'static>), bool>,
-    rows: HashMap<(String, Vec<ValueKey<'static>>), bool>,
+/// A question about changed rows, whatever values it asks of: a join's
+/// lookup, by its address, or a condition, by its SQL.
+#[derive(PartialEq, Eq, Hash)]
+enum Question {
+    Partner(usize),
+    Row(String),
 }
 
+/// The answers to the lookups `affected` has run, keyed by question and
+/// values. Rows that share a value, and a row's old and new images that agree
+/// on the columns a condition names, share one run of the lookup.
+#[derive(Default)]
+pub struct Answers(HashMap<(Question, Vec<ValueKey<'static>>), bool>);
+
 impl Answers {
-    fn answer(
+    /// Whether the row `judging` asks of passes: by the answer an earlier row
+    /// got, or else by `lookups`. One of the questions `stopped` holds passes
+    /// without a run, and one that stops now joins them.
+    fn passes(
         &mut self,
         judging: Judging<'_>,
+        stopped: &mut HashSet<Question>,
         lookups: &mut Lookups<'_>,
-    ) -> Result<bool, NoAnswer> {
-        match judging {
-            Judging::Partner(lookup, value) => {
-                let key = (std::ptr::from_ref(lookup) as usize, ValueKey::of(value).owned());
-                if let Some(found) = self.partners.get(&key) {
-                    return Ok(*found);
-                }
-                let found = lookups(judging)?;
-                self.partners.insert(key, found);
+    ) -> rusqlite::Result<bool> {
+        let (question, values) = match judging {
+            Judging::Partner(lookup, value) => (
+                Question::Partner(std::ptr::from_ref(lookup) as usize),
+                std::slice::from_ref(value),
+            ),
+            Judging::Row(sql, parameters) => (Question::Row(sql.to_owned()), parameters),
+        };
+        let key = (question, values.iter().map(|value| ValueKey::of(value).owned()).collect());
+        if let Some(found) = self.0.get(&key) {
+            return Ok(*found);
+        }
+        if stopped.contains(&key.0) {
+            return Ok(true);
+        }
+        match lookups(judging) {
+            Ok(found) => {
+                self.0.insert(key, found);
                 Ok(found)
             }
-            Judging::Row(sql, parameters) => {
-                let key = (
-                    sql.to_owned(),
-                    parameters.iter().map(|value| ValueKey::of(value).owned()).collect(),
-                );
-                if let Some(found) = self.rows.get(&key) {
-                    return Ok(*found);
-                }
-                let found = lookups(judging)?;
-                self.rows.insert(key, found);
-                Ok(found)
+            Err(NoAnswer::Stopped) => {
+                stopped.insert(key.0);
+                Ok(true)
             }
+            Err(NoAnswer::Failed(error)) => Err(error),
         }
     }
 }

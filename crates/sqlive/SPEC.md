@@ -913,11 +913,11 @@ narrows by (stored, BINARY), and holds no subquery, no `rowid`, no clock
 function that isn't deterministic. A condition that doesn't qualify, such as
 `b = (SELECT b FROM u LIMIT 1)`, `c > unixepoch('now')` or `t.a + u.a = 3`,
 narrows nothing, and a statement with no condition that narrows depends on every
-row of each table it read. When sqlive can't tell, it counts the row as a match,
-so the query runs again: a value with no cast that keeps it, such as a blob in a
-TEXT column, a value the write didn't record, and an error. When a question runs
-past the lookups' step limit (section 7), sqlive runs the query again whatever
-the write's other questions answer.
+row of each table it read. When sqlive can't tell, it counts the row as
+passing the condition, so the query runs again unless another condition rules
+the row out: a value with no cast that keeps it, such as a blob in a
+TEXT column, a value the write didn't record, an error, and a question that runs
+past the lookups' step limit (section 7).
 
 A condition on the columns of a FROM subquery, CTE or view narrows the table
 those columns come from, as the same condition on that table's own columns would
@@ -1597,9 +1597,17 @@ steps.
 
 A lookup's cost depends on the app's indexes. One no index serves reads its
 partner row by row, so it could cost a write as much as reading the whole table.
-A lookup stops after 1,000 of SQLite's steps instead, and the query runs again
-whatever the write's other lookups find, which is always right, and the write's
-cost stays bounded. Over a partner of a few rows the lookup finishes and still
+A lookup stops after 1,000 of SQLite's steps instead. sqlive can't tell then
+whether the lookup would have found a row, so it counts the changed row as
+passing that lookup, and the query runs again unless another condition rules the
+row out. An import screen joins the open folder's files to the tracks that play
+them by folder and by file name. A scan writes a file of another folder, and the
+lookup of its name reads the whole draft and stops. The lookup of its folder
+finds that the screen doesn't show the folder, so the screen doesn't run again.
+Once a lookup stops for one row of a write, sqlive counts it as passed for the
+write's later rows without running it again for that query, so it costs the
+write its 1,000 steps once, however many rows the write changes. The write's cost
+stays bounded. Over a partner of a few rows the lookup finishes and still
 narrows. A test can count the work: with sqlive's test-utils feature, a
 connection's `test_track_work` counts the SQLite steps of the app's statements
 and of the lookups apart (section 12). A test runs the album page over 10
@@ -1647,7 +1655,7 @@ a cover written for another album's release doesn't rerun the window. A cover
 written for a release of an album the window shows does, even when that release
 isn't the album's first. sqlive looks up the release of the cover, not the pick:
 running the pick once for each album the window shows would cost more as the
-window grows, and past 1,000 steps a lookup stops and the window runs again.
+window grows, and past 1,000 steps a lookup stops and rules no cover out.
 This holds for `col = (SELECT x.c ...)`, `(SELECT x.c ...) = col` and `col IN
 (SELECT x.c ...)`, where the subquery's single column is a bare column `x.c` of
 one of its own sources, and where both columns have the same affinity, or `x.c`
@@ -2610,7 +2618,7 @@ later call and live query fails with the host's failure built from it.
 
 | Constant | Value | Section |
 |---|---|---|
-| `LOOKUP_STEPS` | 1,000: the most SQLite steps one question about a changed row runs before the query runs again | 7 |
+| `LOOKUP_STEPS` | 1,000: the most SQLite steps one question about a changed row runs before it stops and counts the row as passing | 7 |
 | `ROWS_PER_TABLE` | 10,000: past this many changed rows of one table, a write keeps only that the table changed | 2 |
 | `CHECKPOINT_PAGES` | 1,000: the WAL size at which sqlive checkpoints where the host leaves it unset | 10 |
 | `EXPRESSION_DEPTH_LIMIT` | 4,000: the expression depth limit SQLite must be built with (`SQLITE_MAX_EXPR_DEPTH`): SQLite refuses a statement that reads a WITH table after it has opened as many tables, or whose expressions nest deeper | 10 |
@@ -2661,7 +2669,7 @@ the model and states its assumptions.
 | Where an ORDER BY term's FROM item is a FROM subquery, CTE or view whose one SELECT passes the columns of the run's first terms on from one of its own tables, that table's bound over those terms passes its row in each binding of the SELECT that matters, and so does a table's inside that one; no such bound narrows a table a LEFT JOIN adds | `innerLevels_chain`, `inner_step`, `inner_passes`, `innerScope_left` | `proofs/SqliveNarrowing/Rules/InnerLimit.lean`; `proofs/SqliveNarrowing/LimitTests.lean` | 6 |
 | A statement read whole reruns on every change of a column it reads | `whole_sound` | `proofs/SqliveNarrowing/Rules/Whole.lean` | 4 |
 | A row's update that FTS5 makes as a delete and an insert reruns a statement wherever the update would | `rewrite_reruns` | `proofs/SqliveNarrowing/Rules/Virtual.lean` | 7 |
-| A statement read whole reruns on every write that any scopes rerun it on, so sqlive's judge, which narrows nothing for a write whose question stopped at the step limit, lets a write pass only when the judge without the limit does | `reruns_whole`, `Statement.rerunsLimited_sound` | `proofs/SqliveNarrowing/Judge.lean` | 7 |
+| A write that reruns a statement when some questions stop at the step limit reruns it when more do, so sqlive's judge, which counts a changed row as passing each question that stopped, lets a write pass only when the judge without the limit does | `Statement.rerunsLimited_mono`, `Statement.rerunsLimited_sound` | `proofs/SqliveNarrowing/Judge.lean` | 7 |
 | A statement returns the same rows from a database masked to the columns it reads, as sqlive keeps a changed row, as from the database | `result_mask` | `proofs/SqliveNarrowing/Mask.lean` | 2 |
 | A write the judge lets pass leaves each slot whose masked row it changes holding rows that fail the table's scope before and after it, and each masked table holding the same rows that pass the table's scope, a slot it changes more than once included; a statement read whole then returns the same rows after the write | `Writes.unjudged`, `unjudged_slots`, `unjudged_rows`, `whole_narrowing_sound` | `proofs/SqliveNarrowing/Unjudged.lean` | 2 |
 | sqlive's judge of places reads each place a statement names a table with its own columns and its own scope: it is the judge of the statement in which each FROM item that names a table reads a table of its own, which returns the statement's rows, and whose tables the write changes as it changes the table each item names. A write that judge lets pass, of every row change or of each row's net change, through the index or not, leaves a well-formed statement's rows unchanged. The other rows here that speak of a table's scope and columns hold of that statement, where each table is one place's | `Statement.split_wellFormed`, `split_result`, `split_writes`, `references_sound`, `references_net_sound`, `references_indexed_sound` | `proofs/SqliveNarrowing/References.lean` | 4 |
@@ -2682,7 +2690,7 @@ the model and states its assumptions.
 | Every edge of the built state, every edge of a side of each OR and every narrowing an ON holds back takes values from an item a lookup reads alone; each OR an item keeps is one of its ORs, each edge passed into a derived item's arm has a member its core lists, and the footprint builder places only items a core lists; a derived item a lookup reads alone runs its query under any binding as under the binding of no row; every binding of an arm matters to a query whose every row matters, and the test of the statement's own query keeps every row | `footprint_lookups`, `footprint_order_listed`, `outerNames_readsAlone`, `evalQuery_readable`, `outer_readable`, `relevant_of_all`, `queryTest_root` | `proofs/SqliveNarrowing/Partners.lean` | 7 |
 | In a binding that matters of a core run before or after the write, each row passes its item's test: its terms hold, its memberships' and kept ORs' partners, which the order places before it, give its values from rows of their lookups in their scopes, a partner that a FROM subquery or CTE takes its column from included, the edges passed into it pass, and its LIMIT bound passes; a row of an item a lookup reads alone is a row of the lookup; so such a binding holds no row only of an item the built state holds an ON narrowing back for | `partner_found`, `pushed_passes`, `footprint_kept_rows`, `footprint_restricted` | `proofs/SqliveNarrowing/Kept.lean` | 7 |
 | While the footprint builder holds an ON narrowing back for a LEFT JOIN item, it adds to the item only what the item's ON says of it, and every other step leaves the item as it was; so each term, edge and OR the built state holds of such an item holds wherever the item's ON holds of a row of it, and a row the ON holds for, in a binding whose rows pass their tests, passes the item's test, an edge of the ON through or around a FROM subquery or CTE included | `untouched_narrow`, `untouched_pushDown`, `footprint_held`, `footprint_left_passes` | `proofs/SqliveNarrowing/Held.lean` | 7 |
-| The footprint builder's scopes keep their promise for every query at every fuel at which two databases return the same rows that matter; a write the judge lets pass, with the scopes the footprint builder gives the run that read the database before it, leaves a well-formed statement's rows unchanged, the statement's own query with a LIMIT bound included, and so does a write sqlive's judge lets pass when a question stopped at the step limit | `footprint_kept`, `narrowing_sound`, `narrowing_sound_limited` | `proofs/SqliveNarrowing/Sound.lean` | 5 to 8 |
+| The footprint builder's scopes keep their promise for every query at every fuel at which two databases return the same rows that matter; a write the judge lets pass, with the scopes the footprint builder gives the run that read the database before it, leaves a well-formed statement's rows unchanged, the statement's own query with a LIMIT bound included, and so does a write sqlive's judge lets pass, whichever questions stopped at the step limit | `footprint_kept`, `narrowing_sound`, `narrowing_sound_limited` | `proofs/SqliveNarrowing/Sound.lean` | 5 to 8 |
 | A row a scope passes holds one of its key's values in the key's column, so the index of live queries finds each query for every change that reruns it; the judge through the index reruns each query on exactly the writes the judge of every change reruns it on, and so lets pass only writes that leave a well-formed statement's rows unchanged | `key_passes`, `lookup_complete`, `index_judges_alike`, `indexed_narrowing_sound` | `proofs/SqliveNarrowing/Index.lean` | 7 |
 | A write's net change of each row, from the row before its first change to the row after its last, takes the database before the write to the database after it, and holds exactly the rows that differ between the two; so the judge of the net changes lets pass only writes that leave a well-formed statement's rows unchanged, directly or through the index, its verdict depends only on the databases before and after, a write whose every row ends as it began reruns nothing, and it reruns a statement only where the judge of every change does | `firstOld_eq`, `lastNew_eq`, `net_writes`, `mem_net`, `net_sound`, `indexed_net_sound`, `net_judges_states`, `net_unchanged`, `net_reruns_imp` | `proofs/SqliveNarrowing/Net.lean` | 2 |
 | When the judge lets a write pass, the tables before and after it hold the same rows that pass each item's test from the footprint builder's scopes and passed edges, and a derived item's test keeps only rows that matter to its query; in a binding of the statement's own core that sorts at or before the last row, the LIMIT bound of each item the ORDER BY sorts passes the item's row when its memberships to other such items hold | `footprint_restriction`, `Footprint.bound_passes` | `proofs/SqliveNarrowing/Tests.lean` | 6 |

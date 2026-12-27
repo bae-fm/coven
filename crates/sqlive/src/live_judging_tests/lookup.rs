@@ -558,22 +558,6 @@ async fn a_lookup_past_its_steps_reruns_the_query() {
     db.close();
 }
 
-/// A lookup that stops leaves sqlive unable to tell whether the changed row
-/// passes its scope, so the query runs again even when another of the row's
-/// lookups, over a small partner, finds no row.
-#[tokio::test]
-async fn a_stopped_lookup_reruns_whatever_the_other_lookups_find() {
-    let db = TestDatabase::open("CREATE TABLE parents(id INTEGER PRIMARY KEY, label TEXT, kind TEXT); CREATE TABLE tags(id INTEGER PRIMARY KEY, tag TEXT, kind TEXT); CREATE TABLE children(id INTEGER PRIMARY KEY, label TEXT, tag TEXT, note TEXT); INSERT INTO tags VALUES (1, 'red', 'one'); INSERT INTO children VALUES (1, 'none', 'blue', '')");
-    write(&db, "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000) INSERT INTO parents SELECT i, 'p' || i, 'one' FROM n");
-    let counter = crate::ConnectionWorkCounter::new();
-    db.track_work(&counter);
-    follows(&db, "SELECT c.note FROM parents p JOIN tags g ON g.kind = p.kind JOIN children c ON c.label = p.label AND c.tag = g.tag WHERE p.kind = 'one'", vec![], &[
-        ("UPDATE children SET note = '.' WHERE id = 1", true),
-    ]).await;
-    assert_eq!(counter.take().stopped_questions, 1);
-    db.close();
-}
-
 /// Past `ROWS_PER_TABLE` row changes to one table, a write looks none of
 /// them up: every query joining the table runs again, as for a table
 /// changed whole. Up to the bound, each row is looked up.

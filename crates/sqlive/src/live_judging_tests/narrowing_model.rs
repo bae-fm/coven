@@ -3,10 +3,12 @@
 //! statements of its rule's shape, as SQL and as the runner's JSON tree. For
 //! each statement the test opens a live query and makes random writes; after
 //! each it fails when the model finds the statement not well formed, when
-//! sqlive and the model disagree on whether the write reruns the query, given
-//! whether one of sqlive's questions about the write stopped at its step
-//! limit, when a write either lets pass changed the statement's rows, or when
-//! the model's rows differ from SQLite's. Every other seed's live query runs
+//! sqlive and the model disagree on whether the write reruns the query, when a
+//! write either lets pass changed the statement's rows, or when the model's
+//! rows differ from SQLite's. The model doesn't state which of sqlive's
+//! questions stop at the step limit, so for a write with one that did, the
+//! test takes any decision between the model's with no question stopped and
+//! its with each one stopped. Every other seed's live query runs
 //! as a compiled statement when sqlive can analyze it, with the footprint a schema
 //! probe built and encoded, so the model checks the footprint a compiler ships too.
 //! `SQLIVE_NARROWING_LEAN` names the runner; `SQLIVE_NARROWING_SEEDS` sets how
@@ -545,7 +547,10 @@ impl Mirror {
 
 /// The model's answer for one write.
 struct Answer {
+    /// Whether the write reruns the query when no question stops.
     reruns: bool,
+    /// Whether it does when each question sqlive asks stops.
+    reruns_all_stopped: bool,
     /// Whether the statement is well formed (`Statement.wellFormed`), as the
     /// composed proof assumes of every statement the JSON reader builds.
     well_formed: bool,
@@ -593,6 +598,7 @@ impl Runner {
         let rows = |key: &str| -> Rows { serde_json::from_value(answer[key].clone()).unwrap() };
         Answer {
             reruns: answer["reruns"].as_bool().unwrap(),
+            reruns_all_stopped: answer["rerunsAllStopped"].as_bool().unwrap(),
             well_formed: answer["wellFormed"].as_bool().unwrap(),
             before: rows("before"),
             after: rows("after"),
@@ -630,17 +636,19 @@ fn compiled(sql: &str) -> Option<crate::CompiledStatement> {
     crate::tests::compiled(&probe, sql)
 }
 
-/// What one statement found: the writes that left its live query alone, and
-/// whether the live query ran as a compiled statement.
+/// What one statement found: the writes that left its live query alone, those
+/// with a question that stopped, and whether the live query ran as a compiled
+/// statement.
 struct Case {
     spared: usize,
+    stopped: usize,
     compiled: bool,
 }
 
 /// Run one generated statement through `writes`, comparing sqlive's
 /// decisions with the model's and both with SQLite's rows. The live query
 /// runs as a compiled statement when `compile` is set and sqlive can analyze
-/// the statement.
+/// the statement, and the writes' questions stop past `limit` steps.
 async fn run_case(
     runner: &mut Runner,
     seed: u64,
@@ -649,6 +657,7 @@ async fn run_case(
     writes: fn(&mut Rng) -> String,
     rng: &mut Rng,
     compile: bool,
+    limit: i32,
 ) -> Case {
     let sql = statement.sql();
     let shipped = if compile { compiled(&sql) } else { None };
@@ -670,6 +679,7 @@ async fn run_case(
     let mirror = Mirror::open();
     mirror.apply(&rows.join("; "));
     db.write(&rows.join("; ")).unwrap();
+    db.host(|writer| writer.test_limit_lookups(limit));
     let work = crate::ConnectionWorkCounter::new();
     db.track_work(&work);
     let read = match shipped {
@@ -680,7 +690,7 @@ async fn run_case(
     let mut last = next_rows(&mut live).await;
     let ordered = !statement.order.is_empty();
     let differ = |a: &Rows, b: &Rows| if ordered { a != b } else { sorted(a) != sorted(b) };
-    let mut spared = 0;
+    let (mut spared, mut writes_stopped) = (0, 0);
     for step in 0..STEPS {
         let before = snapshot(&db);
         let change = writes(rng);
@@ -688,6 +698,7 @@ async fn run_case(
         work.take();
         db.write(&change).unwrap();
         let stopped = work.take().stopped_questions > 0;
+        writes_stopped += usize::from(stopped);
         let after = snapshot(&db);
         let fresh = one_shot(&db, &sql);
         let marked = live.is_marked_for_rerun();
@@ -697,19 +708,24 @@ async fn run_case(
             "before": before,
             "changes": changes,
             "after": after,
-            "stopped": stopped,
         });
         let model = runner.ask(&input);
         let case = || {
             format!(
-                "{rule}, seed {seed}, step {step}: `{sql}` after `{change}`\nsqlive reruns: {marked}, the model reruns: {}, a question stopped: {stopped}, compiled: {}\nscopes: {}\nrows before: {last:?}\nrows after: {fresh:?}\nbefore: {before}\nafter: {after}\ninput: {input}",
+                "{rule}, seed {seed}, step {step}: `{sql}` after `{change}`\nsqlive reruns: {marked}, the model reruns: {}, or {} with each question stopped, a question stopped: {stopped}, compiled: {}\nscopes: {}\nrows before: {last:?}\nrows after: {fresh:?}\nbefore: {before}\nafter: {after}\ninput: {input}",
                 model.reruns,
+                model.reruns_all_stopped,
                 shipped.is_some(),
                 model.scopes
             )
         };
         assert!(model.well_formed, "the model's statement is not well formed: {}", case());
-        assert_eq!(marked, model.reruns, "sqlive and the model disagree: {}", case());
+        let agree = if stopped {
+            (model.reruns..=model.reruns_all_stopped).contains(&marked)
+        } else {
+            marked == model.reruns
+        };
+        assert!(agree, "sqlive and the model disagree: {}", case());
         if differ(&fresh, &last) {
             assert!(marked, "a write sqlive and the model let pass changed the rows: {}", case());
         }
@@ -740,37 +756,41 @@ async fn run_case(
     }
     drop(live);
     db.close();
-    Case { spared, compiled: shipped.is_some() }
+    Case { spared, stopped: writes_stopped, compiled: shipped.is_some() }
 }
 
 /// Run `generate`'s statements, one a seed, through random writes.
 async fn differential(rule: &str, generate: fn(&mut Rng) -> Query) {
-    differential_with(rule, generate, write).await;
+    differential_with(rule, generate, write, crate::LOOKUP_STEPS).await;
 }
 
 /// Run `generate`'s statements, one a seed, through the writes `writes`
-/// makes.
+/// makes, whose questions stop past `limit` steps: how many writes stopped one.
 async fn differential_with(
     rule: &str,
     generate: fn(&mut Rng) -> Query,
     writes: fn(&mut Rng) -> String,
-) {
+    limit: i32,
+) -> usize {
     let mut runner = Runner::start();
     let seeds: u64 = std::env::var("SQLIVE_NARROWING_SEEDS")
         .ok()
         .map_or(60, |seeds| seeds.parse().expect("SQLIVE_NARROWING_SEEDS is a count"));
-    let (mut spared, mut compiled) = (0, 0);
+    let (mut spared, mut stopped, mut compiled) = (0, 0, 0);
     for seed in 0..seeds {
         let mut rng = Rng::seeded(seed);
         let statement = generate(&mut rng);
         let case =
-            run_case(&mut runner, seed, rule, &statement, writes, &mut rng, seed % 2 == 1).await;
+            run_case(&mut runner, seed, rule, &statement, writes, &mut rng, seed % 2 == 1, limit)
+                .await;
         spared += case.spared;
+        stopped += case.stopped;
         compiled += usize::from(case.compiled);
     }
     runner.end();
-    eprintln!("{rule}: {seeds} statements, {compiled} compiled, {spared} writes neither reran");
+    eprintln!("{rule}: {seeds} statements, {compiled} compiled, {spared} writes neither reran, {stopped} writes stopped a question");
     assert!(spared > 0, "{rule}: every write reran its statement, so nothing narrowed");
+    stopped
 }
 
 #[tokio::test]
@@ -947,14 +967,24 @@ async fn mixed_shapes_match_lean() {
     differential("mixed", mixed::statement).await;
 }
 
+/// The mixed statements' questions run few enough steps over this test's rows
+/// that hardly one stops at `LOOKUP_STEPS`, so here they stop far sooner.
+#[tokio::test]
+#[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
+async fn stopped_questions_match_lean() {
+    let stopped = differential_with("stopped questions", mixed::statement, write, 30).await;
+    assert!(stopped > 0, "no write stopped a question");
+}
+
 #[tokio::test]
 #[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn net_change_matches_lean() {
-    differential_with("net change", net::statement, net::write).await;
+    differential_with("net change", net::statement, net::write, crate::LOOKUP_STEPS).await;
 }
 
 #[tokio::test]
 #[ignore = "requires SQLIVE_NARROWING_LEAN; lean_differential_test builds narrowingRunner"]
 async fn unique_order_matches_lean() {
-    differential_with("unique order", unique_order::statement, keyed_write).await;
+    differential_with("unique order", unique_order::statement, keyed_write, crate::LOOKUP_STEPS)
+        .await;
 }

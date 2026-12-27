@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::scope_lookup::{GroupLookup, GroupQuestion, Judging, Lookup, Lookups, NoAnswer};
+use crate::scope_lookup::{GroupLookup, GroupQuestion, Judging, Lookup, Passes};
 use crate::scope_row::RowCondition;
 use crate::scope_window::RowWindow;
 use crate::sql_value::SqlValue as Value;
@@ -67,15 +67,14 @@ pub enum RowScope {
 }
 
 impl RowScope {
-    /// Whether `row` passes, running `lookups` for a join's values. A
+    /// Whether `row` passes, asking `passes` each question about it. A
     /// column the image doesn't hold passes: the write that made it didn't
-    /// know this scope would test it. A question that stops ends the test
-    /// with no answer.
+    /// know this scope would test it.
     pub(crate) fn matches(
         &self,
         row: &RowImage,
-        lookups: &mut Lookups<'_>,
-    ) -> Result<bool, NoAnswer> {
+        passes: &mut Passes<'_>,
+    ) -> rusqlite::Result<bool> {
         Ok(match self {
             Self::All => true,
             Self::Compare { column, value, ordering, inclusive } => {
@@ -100,20 +99,20 @@ impl RowScope {
                 // NULL equals nothing, so no join matches it, except one on
                 // `IS`.
                 Some(Value::Null) if !lookup.nulls() => false,
-                Some(value) => lookups(Judging::Partner(lookup, value))?,
+                Some(value) => passes(Judging::Partner(lookup, value))?,
             },
             Self::JoinedAll(group) => match group.question(row) {
-                GroupQuestion::Answered(passes) => passes,
-                GroupQuestion::Ask(sql, parameters) => lookups(Judging::Row(&sql, &parameters))?,
+                GroupQuestion::Answered(answer) => answer,
+                GroupQuestion::Ask(sql, parameters) => passes(Judging::Row(&sql, &parameters))?,
             },
             // A value the question can't give its column's type, or one the
             // write didn't record, passes.
             Self::Row(condition) => match condition.question(row) {
                 None => true,
-                Some((sql, parameters)) => lookups(Judging::Row(&sql, &parameters))?,
+                Some((sql, parameters)) => passes(Judging::Row(&sql, &parameters))?,
             },
-            Self::And(left, right) => left.matches(row, lookups)? && right.matches(row, lookups)?,
-            Self::Or(left, right) => left.matches(row, lookups)? || right.matches(row, lookups)?,
+            Self::And(left, right) => left.matches(row, passes)? && right.matches(row, passes)?,
+            Self::Or(left, right) => left.matches(row, passes)? || right.matches(row, passes)?,
         })
     }
 

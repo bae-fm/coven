@@ -31,7 +31,7 @@ pub struct ConnectionWork {
     /// write that judged each: those it could affect.
     pub judged_queries: usize,
     /// Questions about a changed row that ran past `LOOKUP_STEPS` and
-    /// stopped, each of which reran a live query.
+    /// stopped, none of which ruled its row out.
     pub stopped_questions: usize,
     /// Footprints built for a live query's statement (`footprint.rs`).
     pub footprints_built: usize,

@@ -1,0 +1,177 @@
+//! A lookup that stops at `LOOKUP_STEPS` rules no row out, and a row's other
+//! conditions still can (SPEC.md section 7).
+
+use super::lookup::follows;
+use crate::tests::TestDatabase;
+use crate::SqlValue::Text;
+
+/// 1,000 parents of kind `one` with no index on their label, which a lookup
+/// of a child's label reads past its steps, one tag of that kind, `red`, and
+/// two children, whose labels no parent has.
+const LABELLED: &str = "CREATE TABLE parents(id INTEGER PRIMARY KEY, label TEXT, kind TEXT);
+CREATE TABLE tags(id INTEGER PRIMARY KEY, tag TEXT, kind TEXT);
+CREATE TABLE children(id INTEGER PRIMARY KEY, label TEXT, tag TEXT, note TEXT);
+INSERT INTO tags VALUES (1, 'red', 'one');
+INSERT INTO children VALUES (1, 'none', 'blue', ''), (2, 'nobody', 'blue', '');
+WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+INSERT INTO parents SELECT i, 'p' || i, 'one' FROM n";
+
+/// Run `sql` live over `LABELLED`, then `write`, which must leave it unmarked
+/// or rerun it as `reruns` says, and return how many questions stopped.
+async fn stopped_by(sql: &'static str, write: &str, reruns: bool) -> usize {
+    let db = TestDatabase::open(LABELLED);
+    let counter = crate::ConnectionWorkCounter::new();
+    db.track_work(&counter);
+    follows(&db, sql, vec![], &[(write, reruns)]).await;
+    db.close();
+    counter.take().stopped_questions
+}
+
+const LABEL_AND_TAG: &str = "SELECT c.note FROM parents p JOIN tags g ON g.kind = p.kind \
+     JOIN children c ON c.label = p.label AND c.tag = g.tag WHERE p.kind = 'one'";
+
+/// A lookup that finds no row rules the changed row out, though the lookup
+/// asked before it stopped.
+#[tokio::test]
+async fn a_lookup_that_finds_no_row_outweighs_a_stopped_one() {
+    let stopped =
+        stopped_by(LABEL_AND_TAG, "UPDATE children SET note = '.' WHERE id = 1", false).await;
+    assert_eq!(stopped, 1);
+}
+
+/// A row that no lookup rules out runs the query again when one stopped.
+#[tokio::test]
+async fn a_stopped_lookup_reruns_the_query_when_the_other_finds_a_row() {
+    let stopped =
+        stopped_by(LABEL_AND_TAG, "INSERT INTO children VALUES (3, 'none', 'red', '')", true).await;
+    assert_eq!(stopped, 1);
+}
+
+/// A lookup that stopped for one row isn't run for the write's other rows, so
+/// it costs the write its steps once, however many rows the write changes.
+#[tokio::test]
+async fn a_lookup_stops_once_for_all_the_rows_of_a_write() {
+    let stopped = stopped_by(LABEL_AND_TAG, "UPDATE children SET note = '.'", false).await;
+    assert_eq!(stopped, 1);
+}
+
+/// A subquery's LIMIT window rules a row out as a lookup does: a child that
+/// sorts after the first of its label changes nothing, though the lookup of its
+/// label stopped.
+#[tokio::test]
+async fn a_window_outweighs_a_stopped_lookup() {
+    const FIRST_NOTE: &str = "SELECT (SELECT c.note FROM children c WHERE c.label = p.label \
+         ORDER BY c.id LIMIT 1) FROM parents p WHERE p.kind = 'one'";
+    let stopped =
+        stopped_by(FIRST_NOTE, "INSERT INTO children VALUES (3, 'none', 'blue', '')", false).await;
+    assert_eq!(stopped, 1);
+}
+
+/// Folders as an import screen scans them: each folder's files, the audio
+/// units they give, the tracks of its draft, one for each unit, and the
+/// folders the list shows.
+const SCANNED: &str = "CREATE TABLE folder(root TEXT NOT NULL, path TEXT NOT NULL,
+    PRIMARY KEY (root, path)) STRICT;
+CREATE TABLE file(root TEXT NOT NULL, folder TEXT NOT NULL, name TEXT NOT NULL,
+    role TEXT NOT NULL, position INTEGER NOT NULL, PRIMARY KEY (root, folder, name)) STRICT;
+CREATE TABLE unit(root TEXT NOT NULL, folder TEXT NOT NULL, position INTEGER NOT NULL,
+    file TEXT NOT NULL, sheet TEXT, PRIMARY KEY (root, folder, position)) STRICT;
+CREATE TABLE track(folder TEXT NOT NULL, id INTEGER NOT NULL, file TEXT NOT NULL, sheet TEXT,
+    PRIMARY KEY (folder, id)) STRICT;
+CREATE TABLE listed(folder TEXT PRIMARY KEY) STRICT;";
+
+/// The rows a scan writes for `folder`: 12 audio files that a sheet carves,
+/// the sheet, and a unit for each file.
+fn scanned(folder: &str) -> String {
+    format!(
+        "INSERT INTO folder VALUES ('/', '{folder}');
+         INSERT INTO file VALUES ('/', '{folder}', 'sheet', 'sheet', 0);
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<12)
+         INSERT INTO file SELECT '/', '{folder}', 'song' || i, 'audio', i FROM n;
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<12)
+         INSERT INTO unit SELECT '/', '{folder}', i, 'song' || i, 'sheet' FROM n"
+    )
+}
+
+/// The open folder `?1` as the relation `keys`, when the list shows it.
+macro_rules! drafting {
+    () => {
+        "WITH keys(key) AS (SELECT shown.folder FROM (SELECT ?1 AS key) AS open \
+          JOIN listed AS shown ON shown.folder = open.key)"
+    };
+}
+macro_rules! files {
+    () => {
+        "(SELECT f.path AS key, file.name, file.role, file.position FROM folder AS f \
+          JOIN file ON file.root = f.root AND file.folder = f.path)"
+    };
+}
+macro_rules! units {
+    () => {
+        "(SELECT f.path AS key, unit.position, unit.file, unit.sheet FROM folder AS f \
+          JOIN unit ON unit.root = f.root AND unit.folder = f.path)"
+    };
+}
+/// The tracks of the draft of the folder `keys` names, each with the file and the
+/// sheet of the unit it plays.
+macro_rules! tracks {
+    () => {
+        concat!(
+            "(SELECT t.id, u.file, u.sheet, a.position AS place FROM keys \
+              JOIN track AS t ON t.folder = keys.key \
+              LEFT JOIN (SELECT t.folder AS key, t.id, u.position FROM track AS t LEFT JOIN ",
+            units!(),
+            " AS u ON u.key = t.folder AND u.file IS t.file AND u.sheet IS t.sheet) AS matched \
+                ON matched.key = t.folder AND matched.id = t.id \
+              LEFT JOIN ",
+            units!(),
+            " AS u ON u.key = t.folder AND u.position = matched.position \
+              LEFT JOIN ",
+            files!(),
+            " AS a ON a.key = t.folder AND a.name = u.file AND a.role = 'audio')"
+        )
+    };
+}
+
+/// Which file each track of the open folder's draft plays.
+const PLAYED_FILES: &str =
+    concat!(drafting!(), " SELECT group_concat(track.place) FROM ", tracks!(), " AS track");
+
+/// A scan's write of another folder leaves `sql`, which reads the open
+/// folder's draft, alone, though a lookup of a file's name reads the whole
+/// draft and stops: the file's folder rules it out. A write of the open
+/// folder's files runs the query again. With `statistics`, 20 more folders are
+/// scanned and the planner's statistics gathered first, which change the plans
+/// of the lookups.
+async fn another_folder_leaves_it_alone(sql: &'static str, statistics: bool) {
+    let db = TestDatabase::open(SCANNED);
+    db.commit(&scanned("/a"));
+    db.commit(
+        "INSERT INTO track SELECT folder, position, file, sheet FROM unit; \
+         INSERT INTO listed VALUES ('/a')",
+    );
+    if statistics {
+        for folder in 0..20 {
+            db.commit(&scanned(&format!("/{folder}")));
+        }
+        db.host(|writer| writer.batch("ANALYZE")).unwrap();
+    }
+    let counter = crate::ConnectionWorkCounter::new();
+    db.track_work(&counter);
+    let open = || vec![Text("/a".into())];
+    follows(&db, sql, open(), &[(&scanned("/b"), false)]).await;
+    assert!(counter.take().stopped_questions > 0, "no lookup stopped");
+    let moved = "UPDATE file SET position = position + 100 WHERE folder = '/a'";
+    follows(&db, sql, open(), &[(moved, true)]).await;
+    db.close();
+}
+
+#[tokio::test]
+async fn another_folder_leaves_the_played_files_alone() {
+    another_folder_leaves_it_alone(PLAYED_FILES, false).await;
+}
+
+#[tokio::test]
+async fn another_folder_leaves_the_played_files_alone_with_statistics() {
+    another_folder_leaves_it_alone(PLAYED_FILES, true).await;
+}
