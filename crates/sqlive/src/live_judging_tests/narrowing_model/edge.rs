@@ -4,8 +4,8 @@
 //! collations differ, so some equalities narrow nothing.
 
 use super::{
-    col, eq, item, lit, out, pick, select, table, Cond, Core, Expr, Item, Join, Out, Query, Source,
-    COLUMNS, TABLES,
+    col, core, eq, item, lit, out, pick, select, table, Cond, Expr, Join, Query, Source, COLUMNS,
+    TABLES,
 };
 use crate::random_scopes::Rng;
 
@@ -57,13 +57,6 @@ pub(super) fn statement(rng: &mut Rng) -> Query {
     let third = pick(rng, &TABLES);
     let mut select_ = super::term::columns("x");
     select_.push(out(col("y", "c")));
-    let core = |from: Vec<Item>, conditions: Vec<Cond>, select_: Vec<Out>| Core {
-        from,
-        conditions,
-        select: select_,
-        group: Vec::new(),
-        distinct: false,
-    };
     match rng.below(6) {
         0 => {
             let on = vec![equality(rng, "y", "x")];

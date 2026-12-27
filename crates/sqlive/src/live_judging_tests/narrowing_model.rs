@@ -181,13 +181,6 @@ fn views() -> Vec<(&'static str, Query, Vec<&'static str>)> {
             out(col(alias, "c")),
         ]
     };
-    let core = |from: Vec<Item>, conditions: Vec<Cond>, select: Vec<Out>| Core {
-        from,
-        conditions,
-        select,
-        group: Vec::new(),
-        distinct: false,
-    };
     let four = vec!["id", "a", "b", "c"];
     vec![
         ("tv", select(core(vec![table("x", "t")], Vec::new(), plain("x"))), four.clone()),

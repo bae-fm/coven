@@ -4,23 +4,18 @@
 //! both. Sometimes a FROM subquery that a LEFT JOIN adds joins the relation
 //! and the table.
 
-use super::{col, eq, item, lit, pick, select, table, term};
-use super::{Cond, Core, Item, Join, Out, Query, Source, TABLES};
+use super::{col, core, eq, item, lit, pick, select, table, term};
+use super::{Core, Join, Out, Query, Source, TABLES};
 use crate::random_scopes::Rng;
 
 const JOINED: [&str; 3] = ["a", "b", "c"];
-
-/// One SELECT with neither GROUP BY nor DISTINCT.
-fn plain(from: Vec<Item>, conditions: Vec<Cond>, select_: Vec<Out>) -> Core {
-    Core { from, conditions, select: select_, group: Vec::new(), distinct: false }
-}
 
 /// One or two values as rows of `key`, with no FROM item.
 fn values(rng: &mut Rng) -> Query {
     let arms: Vec<Core> = (0..1 + rng.below(2))
         .map(|_| {
             let value = Out::Expr(lit(rng.below(4) as i64), Some("key".to_owned()));
-            plain(Vec::new(), Vec::new(), vec![value])
+            core(Vec::new(), Vec::new(), vec![value])
         })
         .collect();
     let ops = vec!["UNION ALL"; arms.len() - 1];
@@ -33,7 +28,7 @@ fn relation(rng: &mut Rng) -> Source {
     if rng.chance(50) {
         return Source::Query(Box::new(given));
     }
-    let shown = plain(
+    let shown = core(
         vec![
             item("v", Source::Query(Box::new(given)), Join::Comma, Vec::new()),
             item(
@@ -65,7 +60,7 @@ pub(super) fn statement(rng: &mut Rng) -> Query {
             item("k", keys, Join::Inner, vec![keyed]),
         ]
     } else {
-        let inside = plain(
+        let inside = core(
             vec![
                 item("k", keys, Join::Comma, Vec::new()),
                 item("y", Source::Table(narrowed), Join::Inner, vec![keyed]),
@@ -78,5 +73,5 @@ pub(super) fn statement(rng: &mut Rng) -> Query {
         vec![first, item("d", Source::Query(Box::new(select(inside))), Join::Left, on)]
     };
     let conditions = vec![eq(col("x", pick(rng, &JOINED)), lit(rng.below(4) as i64))];
-    select(plain(from, conditions, show))
+    select(core(from, conditions, show))
 }

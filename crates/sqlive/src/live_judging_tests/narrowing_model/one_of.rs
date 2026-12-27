@@ -5,13 +5,11 @@
 //! item or a constant. An argument or an arm of another shape, as a NULL,
 //! the member's own column or an expression an arm returns, narrows nothing.
 
-use super::{col, eq, item, lit, out, pick, select, table, Cond, Core, Expr, Join, Query, Source};
+use super::{
+    col, core, eq, item, lit, out, pick, select, table, Cond, Core, Expr, Join, Query, Source,
+};
 use super::{COLUMNS, TABLES};
 use crate::random_scopes::Rng;
-
-fn core(from: Vec<super::Item>, conditions: Vec<Cond>, select_: Vec<super::Out>) -> Core {
-    Core { from, conditions, select: select_, group: Vec::new(), distinct: false }
-}
 
 /// One argument of COALESCE beside the member `member`, taking values from
 /// `partner`.

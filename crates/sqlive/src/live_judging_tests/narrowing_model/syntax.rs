@@ -183,6 +183,11 @@ pub(super) fn table(alias: &str, name: &'static str) -> Item {
     item(alias, Source::Table(name), Join::Comma, Vec::new())
 }
 
+/// One SELECT with neither GROUP BY nor DISTINCT.
+pub(super) fn core(from: Vec<Item>, conditions: Vec<Cond>, select: Vec<Out>) -> Core {
+    Core { from, conditions, select, group: Vec::new(), distinct: false }
+}
+
 /// A query of one core.
 pub(super) fn select(core: Core) -> Query {
     Query { arms: vec![core], ..Query::default() }
