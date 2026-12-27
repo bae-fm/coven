@@ -99,15 +99,13 @@ impl<P: Policy> HostSql<P> {
                 let (sql, parameters) = lookup.sql(value);
                 self.run_limited(sql, &parameters)
             }
-            // An error SQLite gives for this question, as for malformed JSON
-            // a condition reads or an overflow, says nothing of whether the
-            // row passes: it counts as a match.
-            Judging::Row(sql, parameters) => match self.run_limited(sql, parameters) {
-                Err(NoAnswer::Failed(
-                    rusqlite::Error::SqliteFailure(..) | rusqlite::Error::SqlInputError { .. },
-                )) => Ok(true),
-                found => found,
-            },
+            // A question asked ahead of a lookup only spares it, so it fails
+            // no write.
+            Judging::First(lookup, value) => {
+                let (sql, parameters) = lookup.sql(value);
+                error_as_match(self.run_limited(sql, &parameters))
+            }
+            Judging::Row(sql, parameters) => error_as_match(self.run_limited(sql, parameters)),
         }
     }
 
@@ -136,6 +134,18 @@ impl<P: Policy> HostSql<P> {
             }
             found => found.map_err(NoAnswer::Failed),
         }
+    }
+}
+
+/// What a question found, where an error SQLite gives for it, as for malformed
+/// JSON a condition reads or an overflow, says nothing of whether the row
+/// passes: it counts as a match.
+fn error_as_match(found: Result<bool, NoAnswer>) -> Result<bool, NoAnswer> {
+    match found {
+        Err(NoAnswer::Failed(
+            rusqlite::Error::SqliteFailure(..) | rusqlite::Error::SqlInputError { .. },
+        )) => Ok(true),
+        found => found,
     }
 }
 

@@ -2,7 +2,7 @@
 //! conditions still can (SPEC.md section 7).
 
 use super::lookup::follows;
-use crate::test_database::TestDatabase;
+use crate::test_database::{next, TestDatabase};
 use crate::SqlValue::Text;
 
 /// 1,000 parents of kind `one` with no index on their label, which a lookup
@@ -305,8 +305,6 @@ async fn a_lookup_by_two_columns_asks_for_a_partner_row_of_the_keys_first() {
          CREATE TABLE tag (hash TEXT, id INTEGER, label TEXT, PRIMARY KEY (hash, id)) STRICT;
          INSERT INTO pick VALUES ('shown', 'h-shown', 1), ('other', 'h-other', 1)",
     );
-    let counter = crate::ConnectionWorkCounter::new();
-    db.track_work(&counter);
     let open = vec![Text("shown".into())];
     follows(&db, SQL, open, &[("INSERT INTO tag VALUES ('h-other', 1, 'x')", false)]).await;
     db.close();
@@ -346,4 +344,33 @@ async fn a_lookup_asks_a_relation_of_keys_that_reads_a_table_first() {
         " AS again ON again.path = t.path AND again.id = t.id"
     );
     keys_rule_another_folder_out(SQL, &["shown"]).await;
+}
+
+/// An error SQLite returns for a question asked ahead of a lookup rules no row
+/// out: a write that stores malformed JSON which a relation of keys reads still
+/// commits, and the query is marked to run again.
+#[tokio::test]
+async fn an_error_in_a_question_of_the_keys_does_not_fail_the_write() {
+    const SQL: &str = "WITH keys(path) AS (SELECT ?1), \
+         scanned(path) AS (SELECT keys.path FROM keys JOIN scan ON scan.path = keys.path \
+         WHERE json_extract(scan.meta, '$.shown') = 1) \
+         SELECT g.label FROM scanned JOIN pick AS p ON p.path = scanned.path \
+         JOIN tag AS g ON g.path = p.path AND g.id = p.id";
+    let db = TestDatabase::open(
+        "CREATE TABLE scan (path TEXT PRIMARY KEY, meta TEXT NOT NULL) STRICT;
+         CREATE TABLE pick (path TEXT, id INTEGER, PRIMARY KEY (path, id)) STRICT;
+         CREATE TABLE tag (path TEXT, id INTEGER, label TEXT, PRIMARY KEY (path, id)) STRICT;
+         INSERT INTO scan VALUES ('shown', '{\"shown\":1}');
+         INSERT INTO pick VALUES ('shown', 1)",
+    );
+    let open = crate::Values::Positional(vec![Text("shown".into())]);
+    let mut query = db.subscribe_rows(SQL, open, |r| r.get::<_, String>(0));
+    next(&mut query).await;
+    // The tag's change is judged first, while the query is still unmarked.
+    db.commit(
+        "INSERT INTO tag VALUES ('shown', 1, 'x');
+         UPDATE scan SET meta = '{broken'",
+    );
+    assert!(query.is_marked_for_rerun());
+    db.close();
 }

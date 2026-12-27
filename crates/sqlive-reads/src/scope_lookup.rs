@@ -20,6 +20,9 @@ use crate::sql_value::SqlValue as Value;
 pub enum Judging<'a> {
     /// Whether some partner row in the lookup's scope holds the value.
     Partner(&'a Lookup, &'a Value),
+    /// The same question, asked ahead of a lookup only to spare it
+    /// (SPEC.md section 7, "The keys first").
+    First(&'a Lookup, &'a Value),
     /// Whether a row passes a condition: the SQL and its parameters.
     Row(&'a str, &'a [Value]),
 }
@@ -340,16 +343,36 @@ pub struct Lookup {
     /// The partner's rows in this run.
     scope: RowScope,
     sql: LookupSql,
-    /// Whether the partner gives nothing but keys (`Source::gives_keys`).
-    gives_keys: bool,
-    /// The lookups a write asks ahead of this one, each of which finds the
-    /// looked-up value if a partner row in `scope` holds it (SPEC.md section
-    /// 7, "The keys first"): in the relations of keys that `scope` binds the
-    /// compared column to.
-    keys: Vec<Arc<Lookup>>,
-    /// Asked ahead of this one where `keys` is empty: the same lookup in the
-    /// partner's `keyed_scope`.
-    keyed: Option<Box<Lookup>>,
+    first: AskedFirst<(), Arc<Lookup>, Lookup>,
+}
+
+/// What a write asks ahead of a lookup, by the lookup's partner (SPEC.md
+/// section 7, "The keys first"). Each question finds a row wherever the lookup
+/// does.
+#[derive(Debug)]
+enum AskedFirst<R, K, L> {
+    /// Nothing: the partner gives nothing but keys (`Source::gives_keys`).
+    /// `R` is what the lookup keeps of it for the scopes that join it.
+    Relation(R),
+    /// The lookups in the relations of keys that the partner's scope binds the
+    /// compared columns to, at least one.
+    Keys(Vec<K>),
+    /// The same lookup in the partner's `keyed_scope`.
+    Keyed(Box<L>),
+    /// Nothing: no question is cheaper than the lookup.
+    Nothing,
+}
+
+impl<R, K, L> AskedFirst<R, K, L> {
+    /// For a partner that isn't a relation of keys: `keys`, where its `scope`
+    /// binds a compared column to some, and else the lookup that `keyed` makes
+    /// in the scope's `keyed_scope`, where it has one.
+    fn of_other(keys: Vec<K>, scope: &RowScope, keyed: impl FnOnce(RowScope) -> L) -> Self {
+        if !keys.is_empty() {
+            return Self::Keys(keys);
+        }
+        keyed_scope(scope).map_or(Self::Nothing, |scope| Self::Keyed(Box::new(keyed(scope))))
+    }
 }
 
 /// A lookup's SQL, made with the lookup.
@@ -377,25 +400,21 @@ impl Lookup {
     ) -> Self {
         let from = partner.from.clone().expect("an edge's partner reads alone");
         let qualifier = partner.qualifier.clone();
-        let gives_keys = partner.gives_keys;
-        // A relation of keys needs nothing asked before it. A column's value
-        // compares with the keys as the looked-up value equal to it does; an
-        // expression's need not.
-        let mut keys = Vec::new();
-        if let PartnerValue::Column(column) = &value {
-            if !gives_keys {
+        let first = if partner.gives_keys {
+            AskedFirst::Relation(())
+        } else {
+            // A column's value compares with the keys as the looked-up value
+            // equal to it does; an expression's need not.
+            let mut keys = Vec::new();
+            if let PartnerValue::Column(column) = &value {
                 keys_binding(&scope, column, &mut keys);
             }
-        }
-        let keyed = if gives_keys || !keys.is_empty() {
-            None
-        } else {
-            keyed_scope(&scope).map(|keyed| {
-                Box::new(Self::new(partner, value.clone(), affinity, nulls, keyed, parameters))
+            AskedFirst::of_other(keys, &scope, |keyed| {
+                Self::new(partner, value.clone(), affinity, nulls, keyed, parameters)
             })
         };
         let sql = render(&from, &qualifier, &value, affinity, nulls, &scope, parameters);
-        Self { from, qualifier, value, affinity, nulls, scope, sql, gives_keys, keys, keyed }
+        Self { from, qualifier, value, affinity, nulls, scope, sql, first }
     }
 
     /// Whether a partner row in the scope holds `value`, asking `passes` each
@@ -406,10 +425,20 @@ impl Lookup {
         if matches!(value, Value::Null) && !self.nulls {
             return Ok(false);
         }
-        for first in self.keys.iter().map(Arc::as_ref).chain(self.keyed.as_deref()) {
-            if !passes(Judging::Partner(first, value))? {
-                return Ok(false);
+        match &self.first {
+            AskedFirst::Keys(keys) => {
+                for keys in keys {
+                    if !passes(Judging::First(keys, value))? {
+                        return Ok(false);
+                    }
+                }
             }
+            AskedFirst::Keyed(keyed) => {
+                if !passes(Judging::First(keyed, value))? {
+                    return Ok(false);
+                }
+            }
+            AskedFirst::Relation(()) | AskedFirst::Nothing => {}
         }
         passes(Judging::Partner(self, value))
     }
@@ -435,13 +464,11 @@ fn keys_binding(scope: &RowScope, column: &str, keys: &mut Vec<Arc<Lookup>>) {
             keys_binding(left, column, keys);
             keys_binding(right, column, keys);
         }
-        RowScope::Joined { column: joined, lookup } if joined == column => {
-            if lookup.gives_keys {
-                keys.push(Arc::clone(lookup));
-            } else {
-                keys.extend(lookup.keys.iter().cloned());
-            }
-        }
+        RowScope::Joined { column: joined, lookup } if joined == column => match &lookup.first {
+            AskedFirst::Relation(()) => keys.push(Arc::clone(lookup)),
+            AskedFirst::Keys(bound) => keys.extend(bound.iter().cloned()),
+            AskedFirst::Keyed(_) | AskedFirst::Nothing => {}
+        },
         RowScope::JoinedAll(group) => keys.extend(group.keys_of(column).cloned()),
         _ => {}
     }
@@ -491,9 +518,11 @@ fn joins_more_than_keys(scope: &RowScope) -> bool {
         RowScope::And(left, right) | RowScope::Or(left, right) => {
             joins_more_than_keys(left) || joins_more_than_keys(right)
         }
-        RowScope::Joined { lookup, .. } => !lookup.gives_keys,
-        RowScope::JoinedAll(group) => !group.gives_keys,
-        RowScope::Row(row) => row.lookup().is_some_and(|lookup| !lookup.gives_keys),
+        RowScope::Joined { lookup, .. } => !matches!(lookup.first, AskedFirst::Relation(())),
+        RowScope::JoinedAll(group) => !matches!(group.first, AskedFirst::Relation(_)),
+        RowScope::Row(row) => {
+            row.lookup().is_some_and(|lookup| !matches!(lookup.first, AskedFirst::Relation(())))
+        }
         RowScope::All | RowScope::Compare { .. } | RowScope::Null { .. } | RowScope::In { .. } => {
             false
         }
@@ -679,16 +708,15 @@ pub struct GroupLookup {
     partner: String,
     condition: String,
     question: QuestionSql,
-    /// Whether the partner gives nothing but keys.
-    gives_keys: bool,
-    /// Each column of the joined source that this group binds to a relation
-    /// of keys, with the lookup in that relation: the partner's own, when it
-    /// is one, or one that `scope` binds the partner's column to.
-    keys: Vec<(String, Arc<Lookup>)>,
-    /// Asked ahead of this one where `keys` is empty: the same equalities in
-    /// the partner's `keyed_scope`.
-    keyed: Option<Box<GroupLookup>>,
+    /// Each `ColumnKeys` is a column of the joined source that the group binds
+    /// to a relation of keys: to the partner itself, when it is one, or to one
+    /// that `scope` binds the partner's column to.
+    first: AskedFirst<Vec<ColumnKeys>, ColumnKeys, GroupLookup>,
 }
+
+/// A column of a joined source, and the lookup in a relation of keys that the
+/// column is bound to.
+type ColumnKeys = (String, Arc<Lookup>);
 
 /// What a write asks of SQLite about a changed row of a joined group.
 enum GroupQuestion {
@@ -709,52 +737,41 @@ impl GroupLookup {
     ) -> Self {
         let from = source.from.clone().expect("an edge's partner reads alone");
         let qualifier = source.qualifier.clone();
-        let gives_keys = source.gives_keys;
-        let mut keys = Vec::new();
-        for item in &items {
-            if gives_keys {
-                let lookup = Lookup::new(
-                    source,
-                    item.value.clone(),
-                    item.affinity,
-                    false,
-                    scope.clone(),
-                    parameters,
-                );
-                keys.push((item.member.clone(), Arc::new(lookup)));
-            } else if let PartnerValue::Column(column) = &item.value {
-                let mut bound = Vec::new();
-                keys_binding(&scope, column, &mut bound);
-                keys.extend(bound.into_iter().map(|lookup| (item.member.clone(), lookup)));
-            }
-        }
-        let keyed = if gives_keys || !keys.is_empty() {
-            None
+        let first = if source.gives_keys {
+            let lookup = |item: &GroupItem| {
+                let value = item.value.clone();
+                let lookup =
+                    Lookup::new(source, value, item.affinity, false, scope.clone(), parameters);
+                (item.member.clone(), Arc::new(lookup))
+            };
+            AskedFirst::Relation(items.iter().map(lookup).collect())
         } else {
-            keyed_scope(&scope)
-                .map(|keyed| Box::new(Self::new(source, items.clone(), keyed, parameters)))
+            let mut keys = Vec::new();
+            for item in &items {
+                if let PartnerValue::Column(column) = &item.value {
+                    let mut bound = Vec::new();
+                    keys_binding(&scope, column, &mut bound);
+                    keys.extend(bound.into_iter().map(|lookup| (item.member.clone(), lookup)));
+                }
+            }
+            AskedFirst::of_other(keys, &scope, |keyed| {
+                Self::new(source, items.clone(), keyed, parameters)
+            })
         };
         let mut question = QuestionSql::binding(parameters);
         let condition = condition(&scope, &qualifier, &mut question);
         let partner = question.from(&from, &qualifier);
-        Self {
-            from,
-            qualifier,
-            items,
-            scope,
-            partner,
-            condition,
-            question,
-            gives_keys,
-            keys,
-            keyed,
-        }
+        Self { from, qualifier, items, scope, partner, condition, question, first }
     }
 
     /// The lookups in the relations of keys that this group binds the joined
     /// source's `column` to.
     fn keys_of<'a>(&'a self, column: &'a str) -> impl Iterator<Item = &'a Arc<Lookup>> {
-        self.keys.iter().filter(move |(member, _)| member == column).map(|(_, lookup)| lookup)
+        let keys = match &self.first {
+            AskedFirst::Relation(keys) | AskedFirst::Keys(keys) => keys.as_slice(),
+            AskedFirst::Keyed(_) | AskedFirst::Nothing => &[],
+        };
+        keys.iter().filter(move |(member, _)| member == column).map(|(_, lookup)| lookup)
     }
 
     /// Whether one partner row in the scope holds the values `row` holds in
@@ -769,19 +786,21 @@ impl GroupLookup {
             GroupQuestion::Answered(answer) => return Ok(answer),
             GroupQuestion::Ask(sql, parameters) => (sql, parameters),
         };
-        // A relation of keys needs nothing asked before it.
-        if !self.gives_keys {
-            for (member, keys) in &self.keys {
-                let value = row.get(member).expect("an asked group holds each of its values");
-                if !passes(Judging::Partner(keys, value))? {
+        match &self.first {
+            AskedFirst::Keys(keys) => {
+                for (member, keys) in keys {
+                    let value = row.get(member).expect("an asked group holds each of its values");
+                    if !passes(Judging::First(keys, value))? {
+                        return Ok(false);
+                    }
+                }
+            }
+            AskedFirst::Keyed(keyed) => {
+                if !keyed.matches(row, passes)? {
                     return Ok(false);
                 }
             }
-        }
-        if let Some(keyed) = &self.keyed {
-            if !keyed.matches(row, passes)? {
-                return Ok(false);
-            }
+            AskedFirst::Relation(_) | AskedFirst::Nothing => {}
         }
         passes(Judging::Row(&sql, &parameters))
     }

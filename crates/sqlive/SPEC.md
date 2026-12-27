@@ -1620,9 +1620,11 @@ which need not compare with a key as a value equal to them does. A lookup of an
 expression over the changed row asks neither question.
 
 Each question stops at `LOOKUP_STEPS` as a lookup does, and one that finds no
-row rules the changed row out. For a row of the open folder, the usual row of an
-open screen, sqlive runs them and then the lookup: asking a relation of one key
-takes about 30 of SQLite's steps.
+row rules the changed row out. An error SQLite gives for one of these questions,
+as for malformed JSON that a relation of keys reads, rules no row out and fails
+no write: sqlive counts the question as finding a row and goes on. For a row of
+the open folder, the usual row of an open screen, sqlive runs them and then the
+lookup: asking a relation of one key takes about 30 of SQLite's steps.
 
 ### What a lookup costs
 

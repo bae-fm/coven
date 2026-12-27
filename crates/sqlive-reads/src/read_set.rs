@@ -180,7 +180,7 @@ impl Answers {
         lookups: &mut Lookups<'_>,
     ) -> rusqlite::Result<bool> {
         let (question, values) = match judging {
-            Judging::Partner(lookup, value) => (
+            Judging::Partner(lookup, value) | Judging::First(lookup, value) => (
                 Question::Partner(std::ptr::from_ref(lookup) as usize),
                 std::slice::from_ref(value),
             ),
