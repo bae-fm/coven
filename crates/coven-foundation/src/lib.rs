@@ -26,7 +26,7 @@ pub mod test_work;
 /// own, in parallel, each timed and named when it fails. Under the attribute
 /// `test`, `helper` is not async, and each test calls it.
 ///
-/// ```ignore
+/// ```text
 /// coven_foundation::test_cases! {
 ///     tokio::test;
 ///     a_check_of_a_case;
