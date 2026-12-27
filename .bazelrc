@@ -14,13 +14,10 @@ common --repo_env=RULES_PYTHON_PYCACHE_DIR=/dev/null
 # and cargo's own git library then logs in only through an ssh agent.
 common --repo_env=CARGO_NET_GIT_FETCH_WITH_CLI=true
 
-# Every action runs on the NativeLink service, which is also the one cache
-# that every checkout on either Mac shares (`builds help NATIVELINK`; builds'
-# scripts/builds/nativelink installs it). No local disk cache: it would keep a
-# second copy of every output.
+# Each step runs through `builds-next`, whose store is also the one cache that
+# every checkout on either Mac shares, and `builds-next bazel` names both to
+# baezel. No local disk cache: it would keep a second copy of every output.
 common --config=remote
-common:remote --remote_executor=grpc://127.0.0.1:50051
-common:remote --remote_instance_name=main
 common:remote --remote_default_exec_properties=OSFamily=macos
 common:remote --remote_default_exec_properties=cpu_arch=arm64
 common:remote --remote_default_exec_properties=xcode_build=27C47
