@@ -933,7 +933,6 @@ impl StoreDatabase<ReadOnly> {
     }
 }
 
-#[cfg(any(test, feature = "test-utils"))]
 #[path = "database_test_hooks.rs"]
 mod test_hooks;
 

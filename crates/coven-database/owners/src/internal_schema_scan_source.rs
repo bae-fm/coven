@@ -269,14 +269,10 @@ fn sources() -> BTreeMap<String, Source> {
     // name keys its file; a shared name keys each of its files by its path,
     // so the scan reads their SQL and no lookup by name finds one of them.
     let mut by_name: BTreeMap<String, Vec<std::path::PathBuf>> = BTreeMap::new();
-    let mut files = super::source_files();
-    files.retain(|path| path.extension().is_some_and(|e| e == "rs"));
-    // What only tests and measurements compile is no statement of the store's.
-    let tests_only: BTreeSet<_> = files.iter().flat_map(|path| tests_only_modules(path)).collect();
-    for path in files {
+    for path in super::source_files() {
         let name = path.file_name().unwrap().to_str().unwrap();
         // The scan reasons are this test's own table, not shipping SQL.
-        if !tests_only.contains(&path)
+        if path.extension().is_some_and(|e| e == "rs")
             && !name.ends_with("_tests.rs")
             && name != "internal_schema_scan_reasons.rs"
             && name != "internal_schema_scan_source.rs"
@@ -326,45 +322,18 @@ fn tests_only(attributes: &[syn::Attribute]) -> bool {
     })
 }
 
-/// The files of the modules that the file at `path` declares for a build with
-/// `test-utils` alone.
-fn tests_only_modules(path: &Path) -> Vec<std::path::PathBuf> {
-    let file = syn::parse_file(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let folder = path.parent().unwrap();
-    // A crate root or a `mod.rs` finds its modules beside it, and any other
-    // file in the folder of its own name.
-    let stem = path.file_stem().unwrap().to_str().unwrap();
-    let children =
-        if matches!(stem, "lib" | "mod") { folder.to_owned() } else { folder.join(stem) };
-    let module_file = |item: &syn::ItemMod| {
-        let Some(named) = item.attrs.iter().find(|attribute| attribute.path().is_ident("path"))
-        else {
-            return children.join(format!("{}.rs", item.ident));
-        };
-        let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(named), .. }) =
-            &named.meta.require_name_value().unwrap().value
-        else {
-            panic!("a module's path is a string");
-        };
-        folder.join(named.value())
-    };
-    file.items
-        .iter()
-        .filter_map(|item| match item {
-            syn::Item::Mod(item) if tests_only(&item.attrs) => Some(module_file(item)),
-            _ => None,
-        })
-        .collect()
-}
-
 fn read_source(path: &Path) -> Source {
     let text = std::fs::read_to_string(path).unwrap();
     let mut source = Source { strings: Vec::new(), table_loops: Vec::new() };
     super::literals::literals(text.parse().unwrap(), &mut source.strings);
     let file = syn::parse_file(&text).unwrap();
-    // What only tests compile is no statement of the store's.
-    let tests_only: Vec<_> = file.items.iter().filter_map(tests_only_lines).collect();
-    source.strings.retain(|(line, _)| !tests_only.iter().any(|lines| lines.contains(line)));
+    // What only a build with `test-utils` compiles is no statement of the
+    // store's: a file whose own `cfg` says so, or an item of one.
+    let whole_file = tests_only(&file.attrs);
+    let items: Vec<_> = file.items.iter().filter_map(tests_only_lines).collect();
+    source
+        .strings
+        .retain(|(line, _)| !whole_file && !items.iter().any(|lines| lines.contains(line)));
     source.visit_file(&file);
     source
 }

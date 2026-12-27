@@ -3,7 +3,6 @@
 mod cache_progress;
 mod database;
 mod live_results;
-#[cfg(feature = "test-utils")]
 pub mod measurements;
 mod read;
 mod sql_write;
@@ -11,7 +10,6 @@ mod sql_write;
 #[cfg(any(test, feature = "test-utils"))]
 #[doc(hidden)]
 pub mod test_support;
-#[cfg(any(test, feature = "test-utils"))]
 pub mod test_utils;
 #[cfg(test)]
 #[path = "lib_tests.rs"]

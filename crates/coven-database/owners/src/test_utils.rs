@@ -1,4 +1,5 @@
 //! Schema fixtures and crash checkpoints for tests of the production database.
+#![cfg(any(test, feature = "test-utils"))]
 
 #[path = "readable_objects.rs"]
 pub(crate) mod readable_objects;

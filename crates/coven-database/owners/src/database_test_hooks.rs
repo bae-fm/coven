@@ -1,5 +1,6 @@
 //! What a test reaches into the database through: hooks that stall or
 //! observe its work, and the connections it holds.
+#![cfg(any(test, feature = "test-utils"))]
 
 use super::*;
 use crate::test_utils::StatementLog;

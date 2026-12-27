@@ -1,5 +1,6 @@
 //! The store database's measurements, which the crate's `measure` program
 //! runs, one a process.
+#![cfg(feature = "test-utils")]
 
 use crate::test_support::files::{pins_agree, upload_queue_agrees};
 use crate::test_support::{next, TestStore};
