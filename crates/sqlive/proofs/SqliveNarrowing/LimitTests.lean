@@ -13,23 +13,8 @@ def footprintTest (s : Statement) (Y : Db) (last : Option (List (List Value))) :
   (footprint s).itemTest s ((footprint s).scopes last) ((footprint s).innerScope last) (lookupRows s Y)
 
 /-- Query `q`'s test for the same run. -/
-def footprintRel (s : Statement) (Y : Db) (last : Option (List (List Value))) : Nat → Row → Bool :=
+noncomputable def footprintRel (s : Statement) (Y : Db) (last : Option (List (List Value))) : Nat → Row → Bool :=
   (footprint s).queryTest s ((footprint s).scopes last) ((footprint s).innerScope last) (lookupRows s Y)
-
-/-! Each query's test. -/
-
-/-- A query with no LIMIT and no OFFSET keeps only rows that pass the scope
-and pushed edges of each derived item a core lists that reads it. -/
-theorem queryTest_scope {s : Statement} {p : Footprint} {scopes inner : Nat → RScope}
-    {rowsOf : Nat → List Row}
-    {d q : Nat} {v : Bool} (hd : d ∈ (s.core (s.item d).core).items)
-    (hkind : (s.item d).kind = .derived q v) (hlim : (s.query q).limit = none)
-    (hoff : (s.query q).offset = none) {r : Row} (hr : p.queryTest s scopes inner rowsOf q r = true) :
-    p.scopeTest scopes inner rowsOf d r = true := by
-  simp only [Footprint.queryTest, hlim, hoff, Option.isSome_none, Bool.or_false, Bool.false_or,
-    List.all_eq_true, List.mem_range] at hr
-  have := hr _ (s.core_lt hd) d hd
-  simpa only [hkind, bne_self_eq_false, Bool.false_or] using this
 
 /-! The LIMIT bound's runs. -/
 
@@ -147,8 +132,8 @@ theorem Limit.candidate_facts {s : Statement} {sorted : Limit.SortedLimit}
       run.inner = pre ++ level :: more ∧ level.item = i ∧
       x = (run.item, pre ++ [level], before ++ [({ item := i, terms := level.terms }, last)]) ∧
       (∀ p ∈ before, p.1 ∈ sorted.runs ∧ p.1.item ≠ run.item) ∧
-      Limit.Chain s (s.readOrder.foldl (readCore s) (PState.initial s)) run.item run.terms
-        run.inner := by
+      Limit.Chain s (s.readOrder.foldl (readCore s) (PState.initial s)) before.isEmpty run.item
+        run.terms run.inner := by
   obtain ⟨before, run, last, post, hzip, hx⟩ := Limit.mem_innerRuns.mp hx
   obtain ⟨pre, level, more, hinner, hitem, hx⟩ := Limit.mem_levelRuns.mp hx
   simp only [List.nil_append] at hx
@@ -164,10 +149,10 @@ theorem Limit.candidate_facts {s : Statement} {sorted : Limit.SortedLimit}
   obtain ⟨after, hsplit⟩ := hsplit
   have hne : run.inner ≠ [] := by rw [hinner]; simp
   obtain ⟨_, hfirst, hlevels⟩ := Limit.attach_split (hruns.symm.trans hsplit) hne
-  have hchain : Limit.Chain s (s.readOrder.foldl (readCore s) (PState.initial s)) run.item
-      run.terms run.inner := by
-    rw [hlevels]
-    exact Limit.innerLevels_chain _ _ _ _ _
+  have hchain : Limit.Chain s (s.readOrder.foldl (readCore s) (PState.initial s)) before.isEmpty
+      run.item run.terms run.inner := by
+    rw [hlevels, List.isEmpty_nil, Bool.true_and, List.isEmpty_map]
+    exact Limit.innerLevels_chain _ _ _ _ _ _
   refine ⟨before, run, last, post, pre, level, more, hzip, by rw [hsplit]; simp, hinner, hitem, hx,
     fun p hp => ⟨?_, hfirst _ (List.mem_map_of_mem hp)⟩, hchain⟩
   rw [hsplit]
@@ -177,8 +162,8 @@ theorem Limit.candidate_facts {s : Statement} {sorted : Limit.SortedLimit}
 inner ones sit in no run's core. -/
 theorem Limit.around_listed {s : Statement} (hwf : s.wellFormed = true)
     {sorted : Limit.SortedLimit} (hs : (footprint s).sorted = some sorted) {run : Limit.SortRun}
-    (hrun : run ∈ sorted.runs) {st : PState} {pre more : List Limit.Level}
-    (hchain : Limit.Chain s st run.item run.terms (pre ++ more)) :
+    (hrun : run ∈ sorted.runs) {st : PState} {first : Bool} {pre more : List Limit.Level}
+    (hchain : Limit.Chain s st first run.item run.terms (pre ++ more)) :
     (Limit.around run.item run.terms pre).1 ∈
         (s.core (s.item (Limit.around run.item run.terms pre).1).core).items ∧
       (pre = [] ∨ ∀ k0, (s.query s.root).arms = [k0] →
@@ -191,7 +176,7 @@ theorem Limit.around_listed {s : Statement} (hwf : s.wellFormed = true)
     rw [List.append_assoc, List.singleton_append] at hchain
     have link := Limit.Chain.link pre' hchain
     obtain ⟨c, d, passes⟩ := link.found
-    obtain ⟨q, v, a, hkind, _, _, hqarms, _, _, hmem, _⟩ := passes.shape
+    obtain ⟨q, v, a, hkind, _, hqarms, _, _, hmem, _⟩ := passes.shape
     have ha : a ∈ (s.query q).arms := by rw [hqarms]; simp
     have hlevel := ((s.wellFormed_parts hwf).items a (s.core_lt hmem) _ hmem).2
     rw [Limit.around_append]
@@ -235,7 +220,9 @@ theorem innerScope_left {s : Statement} {last : Option (List (List Value))} {i :
 /-- The bound inside a run's derived item passes the row an inner item has in
 a binding that matters: the binding holds, in the columns the arm passes on,
 the values of a row the derived item's test keeps, which the derived item's
-bound passes. -/
+bound passes. Where the derived item's query has a LIMIT, the binding's row
+sorts at or before such a row, and so does the inner item's over the terms its
+bound compares, which are the first of the query's ORDER BY. -/
 theorem inner_passes {s : Statement} (hwf : s.wellFormed = true) {Y : Db}
     {last : Option (List (List Value))} {E : Bind → Nat → List Row} {q k i : Nat} {b : Bind}
     {r : Row} (hk : k ∈ (s.query q).arms) (hi : i ∈ (s.core k).items)
@@ -263,7 +250,7 @@ theorem inner_passes {s : Statement} (hwf : s.wellFormed = true) {Y : Db}
         have link := Limit.Chain.link pre hchain'
         obtain ⟨hlisted, hnested⟩ := Limit.around_listed hwf hs hrun hchain'
         obtain ⟨c0, d0, passes0⟩ := link.found
-        obtain ⟨qp, vp, a, hkind, hlim, hoff, hqarms, hwin, _, hmem, _⟩ := passes0.shape
+        obtain ⟨qp, vp, a, hkind, hoff, hqarms, hwin, _, hmem, _⟩ := passes0.shape
         rw [hitem] at hmem
         have hcorei : (s.item i).core = k := ((s.wellFormed_parts hwf).items k (s.core_lt hi) i hi).2
         have hak : a = k := by
@@ -272,19 +259,70 @@ theorem inner_passes {s : Statement} (hwf : s.wellFormed = true) {Y : Db}
         subst hak
         have ha : a ∈ (s.query qp).arms := by rw [hqarms]; simp
         obtain rfl := s.wellFormed_armOf hwf ha hk
-        obtain ⟨rp, hrp, hcells⟩ := relevant_cells hrel hwin
-        have htest := queryTest_scope hlisted hkind hlim hoff hrp
+        -- A row whose columns hold those of a row of the derived item that
+        -- passes the derived item's test passes the bound.
+        suffices hinside : ∀ rp r' : Row,
+            (footprint s).scopeTest ((footprint s).scopes last) ((footprint s).innerScope last)
+              (lookupRows s Y) (Limit.around run.item run.terms pre).1 rp = true →
+            (∀ c d, level.rename c = some d → rp.cell c = r'.cell d) →
+            bc.passes (lookupRows s Y) r' = true by
+          -- What a row the arm makes of a binding holds in the level's columns.
+          have hcols : ∀ (rp : Row) (b' : Bind), s.PassedCells a rp b' →
+              ∀ c d, level.rename c = some d → rp.cell c = ((b' i).getD []).cell d := by
+            intro rp b' hcells c d hc
+            obtain ⟨q', v', a', hkind', _, harms', _, hout, _, hagg⟩ := (link.passes c d hc).shape
+            rw [hkind] at hkind'
+            cases hkind'
+            rw [hqarms] at harms'
+            cases harms'
+            rw [hcells c level.item d hout hagg, hitem]
+            cases b' i <;> simp [cellOf, Row.cell]
+          cases hlim : (s.query qp).limit with
+          | none =>
+            obtain ⟨rp, hrp, hcells⟩ := relevant_cells hrel hwin
+            exact hinside rp r (queryTest_scope hlisted hkind hlim hoff hrp)
+              (by simpa [hbi] using hcols rp b hcells)
+          | some n =>
+            obtain ⟨hfirst, hcut⟩ := link.cut qp vp hkind (by simp [hlim])
+            rw [hitem] at hcut
+            obtain ⟨hdirs, hvalues⟩ := hcut.values hqarms
+            obtain ⟨a', harms', hagg, _, hlen, _⟩ := hcut
+            rw [hqarms] at harms'
+            cases harms'
+            have horder : (s.query qp).orderBy ≠ [] := by
+              intro he
+              rw [he, List.length_nil, Nat.le_zero, List.length_eq_zero_iff] at hlen
+              exact link.nonempty hlen
+            -- The binding's row sorts at or before a row that passes the
+            -- derived item's test.
+            obtain ⟨E', b', hreader, hle⟩ : ∃ E' b',
+                (footprint s).readerTest s ((footprint s).scopes last) ((footprint s).innerScope last)
+                    (lookupRows s Y) qp ((s.core a).outRow E' b') = true ∧
+                  keyLe ((s.query qp).orderBy.map (·.2))
+                    (Limit.orderKey (s.query qp) ((s.core a).outRow E b))
+                    (Limit.orderKey (s.query qp) ((s.core a).outRow E' b')) = true := by
+              unfold relevant footprintRel Footprint.queryTest at hrel
+              simp only [hwin, hagg, hlim, Option.isSome_some, Bool.true_or, Bool.false_or,
+                Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq] at hrel
+              rcases hrel with hall | hrow
+              · exact ⟨E, b, hall _, keyLe_refl _ _⟩
+              · exact hrow a ⟨hqarms, hagg, hwin, hoff, horder⟩
+            have htest := readerTest_scope hlisted hkind hreader
+            have hpass := hinside _ ((b' i).getD []) htest
+              (hcols _ b' fun c j c' hc _ => by rw [Core.outRow_cell hc]; rfl)
+            -- The run is the first, so the bound is the level's own terms'.
+            rw [List.isEmpty_iff] at hfirst
+            subst hfirst
+            simp only [List.nil_append, Limit.runBound, ↓reduceIte, Option.some.injEq] at hfound
+            subst hfound
+            refine Limit.atOrBefore_down _ r ((b' i).getD []) i _ lv ?_ hpass
+            have htake := Limit.keyLe_take level.terms.length (by simp [Limit.orderKey])
+              (by simp [Limit.orderKey]) hle
+            rw [← hdirs, ← hvalues, ← hvalues, hbi, Option.getD_some] at htake
+            simpa [Limit.SortRun.keys, Function.comp_def] using htake
+        intro rp r' htest hcols
         simp only [Footprint.scopeTest, Bool.and_eq_true] at htest
         rw [hlast] at htest
-        have hcols : ∀ c d, level.rename c = some d → rp.cell c = r.cell d := by
-          intro c d hc
-          obtain ⟨q', v', a', hkind', _, _, harms', _, hout, _, hagg⟩ := (link.passes c d hc).shape
-          rw [hkind] at hkind'
-          cases hkind'
-          rw [hqarms] at harms'
-          cases harms'
-          rw [hcells c level.item d hout hagg, hitem, hbi]
-          rfl
         obtain ⟨k0, harms0, _, _⟩ := Limit.run_facts hwf hs hrun
         have hrootcore : ∀ other ∈ sorted.runs, (s.item other.item).core = k0 := by
           intro other hother
@@ -314,19 +352,19 @@ theorem inner_passes {s : Statement} (hwf : s.wellFormed = true) {Y : Db}
           rcases List.eq_nil_or_concat pre with rfl | ⟨pre', l', rfl⟩
           · rfl
           · simp [Limit.around, Footprint.inside]
-        obtain ⟨bp, hbp, hstep⟩ := Limit.inner_step (lookupRows s Y) rp r
+        obtain ⟨bp, hbp, hstep⟩ := Limit.inner_step (lookupRows s Y) rp r'
           (Limit.around run.item run.terms pre).1 i
           ((footprint s).lookupThrough ((footprint s).scopes (some values)) run.item pre)
           ((footprint s).lookupThrough ((footprint s).scopes (some values)) run.item (pre ++ [level]))
           (Limit.around run.item run.terms pre).2 level.terms lv link.length link.dirs
-          (link.values rp r hcols) before hitems (fun j lc hlc => by
+          (link.values rp r' hcols) before hitems (fun j lc hlc => by
             simp only [Footprint.lookupThrough, List.foldl_append, List.foldl_cons, List.foldl_nil,
               Footprint.inside, Option.map_eq_some_iff, Option.bind_eq_some_iff] at hlc
             obtain ⟨mc, ⟨m, hm, v, hv, rfl⟩, rfl⟩ := hlc
             refine ⟨_, by simp only [Footprint.lookupThrough]; rw [hm]; rfl, fun scope hscope => ?_⟩
             rw [hparent] at hv
-            have hsame : v.eval r = m.memberValue.eval rp := by
-              have := PushDown.value_passed_sound (row := some r) hv hcols
+            have hsame : v.eval r' = m.memberValue.eval rp := by
+              have := PushDown.value_passed_sound (row := some r') hv hcols
               rwa [PValue.on_some, PValue.on_some] at this
             exact joined_value hsame hscope) bc hfound
         refine hstep ?_

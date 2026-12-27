@@ -697,12 +697,28 @@ theorem arm_restricted {s : Statement} {rel : Nat → Row → Bool} {q k : Nat}
     show (c.result EX keptX).filter (rel q) = (c.result EY keptY).filter (rel q)
     rw [hres, hres, List.map_congr_left hout, hkept]
 
+/-- What a query with a LIMIT or an OFFSET needs of the test `P` of its rows
+for the rows that pass it to be made of the rows it reads that pass: `P` keeps
+every row, or the query has an ORDER BY and no OFFSET and `P` is closed
+downward in it, so the LIMIT keeps the first of them. -/
+def Query.Keeps (q : Query) (P : Row → Bool) : Prop :=
+  (∀ r, P r = true) ∨ (q.offset = none ∧ q.orderBy ≠ [] ∧
+    ∀ a b, keyLe (q.orderBy.map (·.2)) (Limit.orderKey q a) (Limit.orderKey q b) = true →
+      P b = true → P a = true)
+
+theorem Query.Keeps.post_filter {q : Query} {P : Row → Bool} (h : q.Keeps P) (rows : List Row) :
+    (q.post rows).filter P = q.post (rows.filter P) := by
+  rcases h with hall | ⟨hoff, horder, down⟩
+  · rw [List.filter_eq_self.mpr fun r _ => hall r, List.filter_eq_self.mpr fun r _ => hall r]
+  · exact Limit.post_filter_down hoff horder down rows
+
 /-- A query's rows that pass `rel q`, from two runs whose arms keep the same
-bindings that matter and read the same subquery rows under them, when a
-query with a LIMIT or an OFFSET keeps every row. -/
+bindings that matter and read the same subquery rows under them, when a LIMIT
+or an OFFSET keeps rows by `rel q` as `Query.Keeps` says. -/
 theorem queryRows_restricted {s : Statement} {rel : Nat → Row → Bool} {q : Nat} {X Y : Db}
     {EX EY : Bind → Nat → List Row} {o : Bind}
-    (hpost : ((s.query q).limit.isSome || (s.query q).offset.isSome) = true → ∀ r, rel q r = true)
+    (hpost : ((s.query q).limit.isSome || (s.query q).offset.isSome) = true →
+      (s.query q).Keeps (rel q))
     (harms : ∀ k ∈ (s.query q).arms,
       (coreBindings s X EX o k).filter (relevant s rel q k EX) =
         (coreBindings s Y EY o k).filter (relevant s rel q k EY) ∧
@@ -715,22 +731,16 @@ theorem queryRows_restricted {s : Statement} {rel : Nat → Row → Bool} {q : N
       ((s.core k).result EX (coreBindings s X EX o k)).filter (rel q) =
         ((s.core k).result EY (coreBindings s Y EY o k)).filter (rel q) :=
     fun k hk => arm_restricted (harms k hk).1 (harms k hk).2
-  cases hcut : (s.query q).limit.isSome || (s.query q).offset.isSome with
-  | true =>
-    have htrue := hpost hcut
-    have hid : ∀ l : List Row, l.filter (rel q) = l := fun l => List.filter_eq_self.mpr fun r _ => htrue r
-    rw [hid, hid]
-    congr 2
-    apply List.map_congr_left
-    intro k hk
-    have := harm k hk
-    rwa [hid, hid] at this
-  | false =>
-    simp only [Bool.or_eq_false_iff, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hcut
-    rw [post_filter hcut.1 hcut.2, post_filter hcut.1 hcut.2, combineAll_filter, combineAll_filter,
-      List.map_map, List.map_map]
-    congr 2
-    exact List.map_congr_left harm
+  have hpost' : ∀ rows : List Row,
+      ((s.query q).post rows).filter (rel q) = (s.query q).post (rows.filter (rel q)) := by
+    cases hcut : (s.query q).limit.isSome || (s.query q).offset.isSome with
+    | true => exact (hpost hcut).post_filter
+    | false =>
+      simp only [Bool.or_eq_false_iff, Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at hcut
+      exact post_filter hcut.1 hcut.2 (rel q)
+  rw [hpost', hpost', combineAll_filter, combineAll_filter, List.map_map, List.map_map]
+  congr 2
+  exact List.map_congr_left harm
 
 /-! A subquery's window. -/
 
@@ -849,22 +859,23 @@ theorem window_queryRows {s : Statement} {X Y : Db} {G : Nat → Row → Bool}
 /-- What the restriction needs of the statement and the tests, beside the
 promise: a well-formed statement, tables that hold the same rows that pass
 the test of each item a core lists, a derived item's query whose rows that
-matter include those that pass the test of each item a core lists of it,
-subqueries all of whose rows matter, a LIMIT or an OFFSET whose query's
-rows all matter, and a query whose bindings `win` doesn't all pass, whose
-rows are a window's. -/
+matter include those it returns that pass the test of each item a core lists
+of it, subqueries all of whose rows matter, a LIMIT or an OFFSET whose query
+keeps rows by the test of those that matter (`Query.Keeps`), and a query
+whose bindings `win` doesn't all pass, whose rows are a window's and all
+matter. -/
 structure Restriction (s : Statement) (X Y : Db) (G : Nat → Row → Bool) (rel : Nat → Row → Bool)
     (win : Nat → Bind → Bool) : Prop where
   wf : s.wellFormed = true
   tables : ∀ k, ∀ i ∈ (s.core k).items, ∀ t, s.table? i = some t →
     (X.rows t).filter (G i) = (Y.rows t).filter (G i)
   derived : ∀ k, ∀ i ∈ (s.core k).items, ∀ q v, (s.item i).kind = .derived q v →
-    ∀ r, G i r = true → rel q r = true
+    ∀ Z f o, ∀ r ∈ evalQuery s Z f o q, G i r = true → rel q r = true
   subs : ∀ q, ∀ k ∈ (s.query q).arms, ∀ q' ∈ (s.core k).subqueries, ∀ r, rel q' r = true
   post : ∀ q, q ≠ s.root →
-    ((s.query q).limit.isSome || (s.query q).offset.isSome) = true → ∀ r, rel q r = true
+    ((s.query q).limit.isSome || (s.query q).offset.isSome) = true → (s.query q).Keeps (rel q)
   windows : ∀ q, q ≠ s.root → ∀ k ∈ (s.query q).arms, ∀ b, win k b = false →
-    WindowRows s X Y G win q k
+    WindowRows s X Y G win q k ∧ ∀ r, rel q r = true
 
 /-- At fuel `f`, two databases' runs of each query below `f` but the
 statement's own return the same rows that `rel` keeps, under any of its
@@ -986,8 +997,8 @@ theorem arms_agree {s : Statement} {X Y : Db} {G : Nat → Row → Bool} {Left :
       have hne : q' ≠ s.root := fun e => s.wellFormed_root h.wf k (e ▸ hmem)
       have := congrArg (List.filter (G i)) (hagree q' (Nat.lt_of_lt_of_le
         (s.wellFormed_nested h.wf (s.query_lt hk) hk hmem) hq) hne _ (s.outer_derived h.wf hk hout hi hkind) hb0)
-      rwa [filter_filter_of_imp (fun r _ hr => h.derived k i hi q' v hkind r hr),
-        filter_filter_of_imp (fun r _ hr => h.derived k i hi q' v hkind r hr)] at this)
+      rwa [filter_filter_of_imp (fun r hm hr => h.derived k i hi q' v hkind _ _ _ r hm hr),
+        filter_filter_of_imp (fun r hm hr => h.derived k i hi q' v hkind _ _ _ r hm hr)] at this)
     (fun i hi b hb hw hbd cd hcd q' hq' => hsub b hb q' (Core.onOf_queries hcd hq')
       (s.outer_subOn h.wf hk hout hw hbd hcd hq'))
     hsubs ((hX k hk).2) ((hY k hk).2)
@@ -1048,11 +1059,7 @@ theorem agree_of_kept {s : Statement} {X Y : Db} {G : Nat → Row → Bool} {Lef
           obtain ⟨k, hk, b0, hb0⟩ : ∃ k ∈ (s.query q).arms, ∃ b, win k b ≠ true :=
             Classical.byContradiction fun hne' => hall fun k hk b =>
               Classical.byContradiction fun hb => hne' ⟨k, hk, b, hb⟩
-          have hw := h.windows q hne k hk b0 (by simpa using hb0)
-          obtain ⟨n, hlim, _⟩ := hw.limit
-          have hcut : ((s.query q).limit.isSome || (s.query q).offset.isSome) = true := by
-            simp [hlim]
-          have hrel : ∀ r, rel q r = true := h.post q hne hcut
+          obtain ⟨hw, hrel⟩ := h.windows q hne k hk b0 (by simpa using hb0)
           have hmono : ∀ (Z : Db), ArmsKept s Z G Left
               (fun k E b => relevant s rel q k E b && win k b) q o (evalQuery s Z f) →
               ArmsKept s Z G Left (fun k _ b => win k b) q o (evalQuery s Z f) := by
@@ -1090,7 +1097,7 @@ theorem result_restricted {s : Statement} {X Y : Db} {G : Nat → Row → Bool} 
   have hagree := agree_of_kept h hLeft hkept
   unfold Statement.result
   simp only [evalQuery]
-  have := queryRows_restricted (fun _ => hall) (arms_agree h hLeft (Nat.le_of_lt (s.wellFormed_parts h.wf).root) (s.outer_root h.wf)
+  have := queryRows_restricted (fun _ => Or.inl hall) (arms_agree h hLeft (Nat.le_of_lt (s.wellFormed_parts h.wf).root) (s.outer_root h.wf)
     (Passes.empty G) (hagree _) (fun _ _ hs => relevant_congr hs) hrootX hrootY)
   rwa [List.filter_eq_self.mpr (fun r _ => hall r), List.filter_eq_self.mpr (fun r _ => hall r)] at this
 

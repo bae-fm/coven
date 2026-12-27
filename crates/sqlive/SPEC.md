@@ -1037,10 +1037,11 @@ here a FROM subquery, and orders by a column the spread returns: `SELECT
 entry.*, al.* FROM (SELECT q.position, q.album_id, q.state FROM downloads AS q)
 AS entry JOIN albums AS al ON al.id = entry.album_id ORDER BY entry.position
 LIMIT 100`. Each row of such an item is made of one row of a table inside it
-when the item is one SELECT, with no LIMIT, OFFSET or window function, that
+when the item is one SELECT, with no OFFSET or window function, that
 passes each column the run's first terms read on from that table, which no LEFT
 JOIN adds. A SELECT that aggregates
-passes on only the columns its GROUP BY lists. The table takes the run's bound
+passes on only the columns its GROUP BY lists, and one with a LIMIT gives the
+bound only as the next paragraph says. The table takes the run's bound
 over those first terms, and where the run is a later one, the item's joins to
 the earlier runs' tables count as the table's. So here a download queued after
 the window doesn't rerun it. When the table is itself such a subquery, CTE or
@@ -1054,6 +1055,36 @@ tracks with `(SELECT count(*) FROM tracks AS t WHERE t.album_id = l.album_id)`
 reruns when a track is added to an album after the window. The same count
 written in the statement's own result columns reruns only for a track of an
 album in the window.
+
+A window can pick its rows before it joins what it shows, so that SQLite makes
+only those rows' cards: `SELECT e.sort_key, e.id, card.* FROM (SELECT
+en.sort_key, en.id FROM entries AS en WHERE (en.sort_key, en.id) >= (?1, ?2)
+ORDER BY en.sort_key, en.id LIMIT ?3) AS e CROSS JOIN cards AS card ON card.id =
+e.id ORDER BY e.sort_key, e.id LIMIT ?3`. Such a subquery, CTE or view, with a
+LIMIT of its own, returns the first rows of its own ORDER BY. The table inside
+it takes the bound over the first terms that both ORDER BYs share: each of them
+sorts the table's rows by the same column, or by an expression over the same
+columns that both write alike, in the same direction and collation, whatever
+names the two SELECTs give the columns. A row of the table that sorts after the
+last row on those terms sorts after it in the subquery too. Such a row can push
+out of the subquery's LIMIT only rows that also sort after the last row, so an
+entry the app adds after the window doesn't rerun the statement. The two LIMITs
+can differ, and each row the subquery picks can join any number of rows. The
+shared terms end before a term of the subquery's ORDER BY that is a result
+column's position or names NULLS FIRST or NULLS LAST. When the two orders share
+only their first terms, a row that ties with the last row on those reruns the
+statement.
+
+The statement keeps the scope that the subquery's conditions give when the two
+orders share no first term, as when one sorts by `year` and the other by
+`title`, or one ascends and the other descends. The statement also keeps that
+scope when the subquery has an OFFSET, is DISTINCT, groups, or calls an
+aggregate or a window function, and when the subquery's terms come after another
+table's in the statement's ORDER BY. There a row of the subquery that sorts
+after the last row on its own terms is still in the window when it joins a row
+that sorts earlier on the other table's terms, and a row the write adds can push
+it out of the subquery's LIMIT. A condition of the statement passes into no item
+with a LIMIT, so the window's start goes in the subquery's own WHERE.
 
 The bound stops before a term that reads the right side of a LEFT JOIN. There, when a write
 adds a row that matches a left row that had no match, SQLite no longer returns
@@ -2725,7 +2756,7 @@ the model and states its assumptions.
 | A full run of a statement with a LIMIT depends only on the rows that sort at or before its last row; an ORDER BY term that is a column or an expression over one table's columns, in any collation that orders values by a key, gives each binding the value its key gives the table's row; a run of terms over one table bounds that table's rows at or before the last row's values of the run, a row that ties with the last row's values counting as at or before them, and a later run's table by those rows or by the rows that join an earlier run's table's rows that sort before that run's values, so each table's bound passes its row in each binding that sorts at or before the last row | `limit_sound`, `sortKey_value`, `termKey_value`, `sortedBefore_passes`, `atOrBefore_passes`, `runBound_passes`, `joined_passes` | `proofs/SqliveNarrowing/Rules/Limit.lean` | 6 |
 | A LIMIT or OFFSET with no ORDER BY can keep any of its rows, as SQLite's plan orders them; a query that aggregates with no GROUP BY, or whose ORDER BY and equalities tell its rows apart, keeps the same rows in every order; an aggregate's column outside every GROUP BY term can show any of its group's rows, `group_concat` with no ORDER BY of its own joins its values in the order SQLite reads them, and `max` and a GROUP BY term each keep the first of the values that compare equal that they read; DISTINCT, UNION, INTERSECT and EXCEPT keep one of each set of rows that compare equal, which the order they read them in decides; `row_number()` numbers rows its window's ORDER BY doesn't tell apart in the order SQLite reads them; any other SELECT gives the same rows in every order; a change to any column of a table that a query whose rows SQLite picks, or a SELECT whose rows follow that order, reads reruns it | `post_picks_any`, `fullyOrders_sound`, `bare_picks_any`, `concat_follows_order`, `max_keeps_first`, `distinct_keeps_first`, `rowNumber_follows_order`, `orderFree_rows_perm`, `picked_column_reruns` | `proofs/SqliveNarrowing/Rules/Pick.lean` | 6 |
 | Two rows a SELECT joins that tie in an ORDER BY are one row when, taken in turn, each FROM item adds at most one row by a unique key that the ORDER BY and the equalities cover, or as a FROM subquery, CTE or view that returns at most one for the values the equalities give among the rows that tie in the columns the ORDER BY compares | `tellsApart_separates` | `proofs/SqliveNarrowing/Rules/TellsApart.lean` | 6 |
-| Where an ORDER BY term's FROM item is a FROM subquery, CTE or view whose one SELECT passes the columns of the run's first terms on from one of its own tables, that table's bound over those terms passes its row in each binding of the SELECT that matters, and so does a table's inside that one; no such bound narrows a table a LEFT JOIN adds | `innerLevels_chain`, `inner_step`, `inner_passes`, `innerScope_left` | `proofs/SqliveNarrowing/Rules/InnerLimit.lean`; `proofs/SqliveNarrowing/LimitTests.lean` | 6 |
+| Where an ORDER BY term's FROM item is a FROM subquery, CTE or view whose one SELECT passes the columns of the run's first terms on from one of its own tables, that table's bound over those terms passes its row in each binding of the SELECT that matters, and so does a table's inside that one; where the SELECT has a LIMIT, the bound compares the terms that are the first of both ORDER BYs, and the SELECT's first rows that sort at or before a row that matters are the first of the rows that do; no such bound narrows a table a LEFT JOIN adds | `innerLevels_chain`, `limitedTerms_facts`, `Cut.values`, `post_filter_down`, `inner_step`, `inner_passes`, `innerScope_left` | `proofs/SqliveNarrowing/Rules/InnerLimit.lean`; `proofs/SqliveNarrowing/Rules/Limit.lean`; `proofs/SqliveNarrowing/LimitTests.lean` | 6 |
 | A statement read whole reruns on every change of a column it reads | `whole_sound` | `proofs/SqliveNarrowing/Rules/Whole.lean` | 4 |
 | A row's update that FTS5 makes as a delete and an insert reruns a statement wherever the update would | `rewrite_reruns` | `proofs/SqliveNarrowing/Rules/Virtual.lean` | 7 |
 | A write that reruns a statement when some questions stop at the step limit reruns it when more do, so sqlive's judge, which counts a changed row as passing each question that stopped, lets a write pass only when the judge without the limit does | `Statement.rerunsLimited_mono`, `Statement.rerunsLimited_sound` | `proofs/SqliveNarrowing/Judge.lean` | 7 |
@@ -2752,5 +2783,5 @@ the model and states its assumptions.
 | The footprint builder's scopes keep their promise for every query at every fuel at which two databases return the same rows that matter; a write the judge lets pass, with the scopes the footprint builder gives the run that read the database before it, leaves a well-formed statement's rows unchanged, the statement's own query with a LIMIT bound included, and so does a write sqlive's judge lets pass, whichever questions stopped at the step limit | `footprint_kept`, `narrowing_sound`, `narrowing_sound_limited` | `proofs/SqliveNarrowing/Sound.lean` | 5 to 8 |
 | A row a scope passes holds one of its key's values in the key's column, so the index of live queries finds each query for every change that reruns it; the judge through the index reruns each query on exactly the writes the judge of every change reruns it on, and so lets pass only writes that leave a well-formed statement's rows unchanged | `key_passes`, `lookup_complete`, `index_judges_alike`, `indexed_narrowing_sound` | `proofs/SqliveNarrowing/Index.lean` | 7 |
 | A write's net change of each row, from the row before its first change to the row after its last, takes the database before the write to the database after it, and holds exactly the rows that differ between the two; so the judge of the net changes lets pass only writes that leave a well-formed statement's rows unchanged, directly or through the index, its verdict depends only on the databases before and after, a write whose every row ends as it began reruns nothing, and it reruns a statement only where the judge of every change does | `firstOld_eq`, `lastNew_eq`, `net_writes`, `mem_net`, `net_sound`, `indexed_net_sound`, `net_judges_states`, `net_unchanged`, `net_reruns_imp` | `proofs/SqliveNarrowing/Net.lean` | 2 |
-| When the judge lets a write pass, the tables before and after it hold the same rows that pass each item's test from the footprint builder's scopes and passed edges, and a derived item's test keeps only rows that matter to its query; in a binding of the statement's own core that sorts at or before the last row, the LIMIT bound of each item the ORDER BY sorts passes the item's row when its memberships to other such items hold | `footprint_restriction`, `Footprint.bound_passes` | `proofs/SqliveNarrowing/Tests.lean` | 6 |
+| When the judge lets a write pass, the tables before and after it hold the same rows that pass each item's test from the footprint builder's scopes and passed edges, and a derived item's test keeps, of the rows its query returns, only rows that matter to the query; in a binding of the statement's own core that sorts at or before the last row, the LIMIT bound of each item the ORDER BY sorts passes the item's row when its memberships to other such items hold | `footprint_restriction`, `Footprint.bound_passes` | `proofs/SqliveNarrowing/Tests.lean` | 6 |
 | Each result's assumptions and where its model stops | (write-up) | `proofs/README.md` | 4 to 8 |

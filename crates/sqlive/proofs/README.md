@@ -409,7 +409,7 @@ JOIN adds, so where such a part holds, its item has a row.
   passes the lookup's scope, and `joined_passes` proves that a membership's
   lookup does, in a binding where its edge holds.
 - **The LIMIT bound inside a derived item.** A run's item can be derived. When
-  its query has one arm, with no LIMIT, OFFSET or window function, that passes
+  its query has one arm, with no OFFSET or window function, that passes
   on the columns the run's first terms read from one of its own items, which
   no LEFT JOIN adds, that item takes the run's bound over those terms, and an
   item inside it in turn (`Limit.Level`, `innerLevels`), for the first run
@@ -422,6 +422,15 @@ JOIN adds, so where such a part holds, its item has a row.
   directions and values of the first terms of the level around it, and
   `inner_step` that a level has a bound only where the one around it has one,
   which passes the derived row only if the level's passes its row.
+  A derived item's query can have a LIMIT. Then its item takes the bound over
+  the terms that are the first of the query's own ORDER BY too, each by the same
+  key, direction and collation, which the model compares by name
+  (`Limit.limitedTerms`, `Dir.agrees`), and over none unless the run is the
+  statement's first and the query's one arm neither aggregates nor is DISTINCT.
+  `limitedTerms_facts` proves what those terms are (`Limit.Cut`), and
+  `Cut.values` that a row the arm makes holds their values as its first ORDER
+  BY values. `post_filter_down` proves that a LIMIT's rows that pass a test
+  closed downward in the ORDER BY are the first of the rows that pass it.
 - **A subquery's window.** A subquery that is one SELECT of one table, with
   an ORDER BY over that table's columns, a LIMIT and no OFFSET, returns for
   each binding around it the first rows of that binding's window: the
@@ -573,7 +582,9 @@ LEFT JOIN adds and that the join has reached: an ON reads its subqueries
 where the join has reached the ON's item, and the WHERE where it has joined
 every item. The promise for a LEFT JOIN item's ON takes only such a
 binding. `queryRows_restricted` carries that through
-DISTINCT, UNION, EXCEPT, INTERSECT and the ORDER BY of a query with no LIMIT,
+DISTINCT, UNION, EXCEPT, INTERSECT and the ORDER BY, and through a LIMIT when
+every row matters or the rows that matter are closed downward in the ORDER BY
+(`Query.Keeps`),
 `agree_of_kept` through every nested query at every fuel, and
 `result_restricted` to the statement's rows when every row of its own query
 matters. `scoped_rows` gives the restriction its tables: when the judge lets
@@ -697,12 +708,15 @@ its test when it passes the item's scope, with lookups in what sqlive keeps
 of the database the write leaves, and the scope of each edge the footprint builder
 passed into the item, and, for an item a lookup reads alone, is among the
 rows the lookup reads. A query's row matters when it passes the scope and
-passed edges of the derived item that reads the query, and every row of a
-query with a LIMIT or an OFFSET, or that no derived item reads, matters.
+passed edges of the derived item that reads the query. Where the query is one
+SELECT with an ORDER BY and a LIMIT, a row matters too when it sorts at or
+before a row the SELECT makes that passes them, since those rows decide which
+ones the LIMIT keeps (`queryTest_keeps`). Every row of a query with an OFFSET,
+of one with a LIMIT and another form, or of one no derived item reads, matters.
 `footprint_restriction` proves that when the judge lets a write pass, the tables
 before and after the write hold the same rows that pass each item's test,
-and that each derived item's test keeps only rows that matter to its query,
-since one place reads each query.
+and that each derived item's test keeps, of the rows its query returns, only
+rows that matter to the query, since one place reads each query.
 `footprint_windowRows` proves the windows' part: a core whose binding fails its
 windows is the one core of a window's subquery, whose bindings pass by
 `window_passes`, and either every binding passes, when the database the

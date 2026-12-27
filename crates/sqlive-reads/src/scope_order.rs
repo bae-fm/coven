@@ -25,14 +25,28 @@
 //! that takes no value from each earlier run's table has no bound.
 //!
 //! A run's source can be a subquery, CTE or view the statement reads as a
-//! FROM item, such as a spread fragment. When it has one arm, with no LIMIT,
-//! OFFSET or window function, and the arm passes the columns the run's first
+//! FROM item, such as a spread fragment. When it has one arm, with no OFFSET
+//! or window function, and the arm passes the columns the run's first
 //! terms read on from one of its own sources, that no LEFT JOIN adds, each
 //! row of the item is made of a row of that source that sorts as the item's
 //! does over those terms. So that source takes the first run's bound over
 //! them too, with the item's joins read as its own, and so does a source
-//! inside it where it is such an item (`derived::only_source`). This bound
+//! inside it where it is such an item (`only_source`). This bound
 //! narrows the source's table, and no lookup of another source.
+//!
+//! An item with a LIMIT returns the first rows of its own ORDER BY, as a
+//! window of keys joined to what it shows does: `FROM (SELECT ... ORDER BY k
+//! LIMIT 50) AS w JOIN shown ON ... ORDER BY k LIMIT 50`. A source inside it
+//! takes the bound over the terms that are the first of both ORDER BYs, each
+//! by the same column or expression of the source, in the same direction and
+//! collation (`first_sorted`, `agreeing`): a row of the source that sorts
+//! after the last row over those terms sorts after it in the item too, so
+//! which of the rows up to the last row the item's LIMIT keeps doesn't depend
+//! on it. The two LIMITs can differ. The terms must be the statement's first
+//! run. In a later run a row that sorts after the last row on the run's own
+//! terms can still be in the result, where it joins an earlier run's row that
+//! sorts before, and a row the write adds can push that row out of the item's
+//! LIMIT.
 //!
 //! sqlive takes the last row's values from the result columns that return them,
 //! so each term the bound compares is a result column of the statement's only
@@ -61,13 +75,13 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::derived::{arm_columns, only_source, Output};
+use crate::derived::{arm_columns, passed_on, Output};
 use crate::footprint::{is_name, FootprintBuilder, Membership, Source};
 use crate::from_item::ColumnValue;
 use crate::row_scope::RowScope;
 use crate::scope_row::{item_row_term, RowColumn, RowCondition, RowExpression, RowTerm, RowTest};
 use crate::scope_term::{operand, Affinity, Operand, RunValues};
-use crate::select_syntax::{order_term, parts, Functions, OrderTerm, Part};
+use crate::select_syntax::{order_term, parts, text_renamed, Functions, OrderTerm, Part};
 use crate::sql::unparenthesized;
 use crate::sql_value::SqlValue as Value;
 use rusqlite::Connection;
@@ -208,6 +222,14 @@ pub(crate) enum SortKey {
 }
 
 impl SortKey {
+    /// The collation the key sorts text by, when that isn't BINARY.
+    fn collation(&self) -> Option<String> {
+        match self {
+            Self::Column(_) => None,
+            Self::Expression { collation, .. } => collation.clone(),
+        }
+    }
+
     /// The rows whose key is NULL, or isn't when `not`, for a run bound to
     /// `parameters`.
     fn null(&self, not: bool, parameters: &[Value]) -> RowScope {
@@ -439,7 +461,7 @@ pub(crate) fn sorted_limit(
         let (before, rest) = runs.split_at_mut(at);
         let run = &mut rest[0];
         if before.iter().all(|earlier| earlier.source != run.source) {
-            run.inner = inner_runs(builder, run.source, &run.terms, terms);
+            run.inner = inner_runs(builder, run.source, &run.terms, terms, at == 0);
         }
     }
     Ok((!runs.is_empty()).then_some(SortedLimit { runs, limit }))
@@ -450,8 +472,71 @@ pub(crate) fn sorted_limit(
 enum Sorted {
     /// One of its columns, lowercase.
     Column(String),
-    /// An expression over its columns, as a row term of its rows.
-    Expression(Arc<RowTerm>),
+    /// An expression over its columns, as a row term of its rows, and as SQL
+    /// that writes each column by its place among the term's columns.
+    Expression(Arc<RowTerm>, String),
+}
+
+impl Sorted {
+    /// Whether this and `other`, of one source's rows, are the same column or
+    /// the same expression of the same columns, whatever each SELECT calls
+    /// them.
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Column(one), Self::Column(two)) => one == two,
+            (Self::Expression(one, sql), Self::Expression(two, other)) => {
+                sql == other
+                    && one
+                        .columns
+                        .iter()
+                        .map(|read| &read.column)
+                        .eq(two.columns.iter().map(|read| &read.column))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// One of the first terms of the ORDER BY of a derived item's query whose
+/// LIMIT keeps its first rows.
+pub(crate) struct FirstSorted {
+    /// The source of the query's only core whose rows the term sorts.
+    source: usize,
+    sorted: Sorted,
+    /// The collation it sorts text by, when that isn't BINARY.
+    collation: Option<String>,
+    descending: bool,
+}
+
+/// The first terms of the ORDER BY of `select`, whose only core is `core`,
+/// up to the first sqlive can't read, when `select` keeps the first rows of
+/// that ORDER BY by a LIMIT and each comes of one row of its tables; none
+/// for any other `select`.
+pub(crate) fn first_sorted(
+    connection: &Connection,
+    builder: &FootprintBuilder,
+    select: &Select<'_>,
+    core: usize,
+) -> rusqlite::Result<Vec<FirstSorted>> {
+    let Some(OrderedLimit { columns, distinct: false, order_by, .. }) =
+        ordered_limit(connection, builder.functions, select)?
+    else {
+        return Ok(Vec::new());
+    };
+    let read = |term: &SortedColumn<'_>| {
+        if term.nulls.is_some() {
+            return None;
+        }
+        let (expr, explicit) = without_collation(&term.expr);
+        let (OrderTerm::Alias(expr) | OrderTerm::Expr(expr)) = order_term(columns, expr) else {
+            return None;
+        };
+        let (source, sorted) = sorted_by(builder, core, expr)?;
+        let collation = sort_key(builder, source, &sorted, explicit.as_deref())?.collation();
+        let descending = term.order == Some(SortOrder::Desc);
+        Some(FirstSorted { source, sorted, collation, descending })
+    };
+    Ok(order_by.iter().map_while(read).collect())
 }
 
 /// The result column, from zero, that returns the ORDER BY term `expr`, the
@@ -497,9 +582,20 @@ fn sort_term<'a>(
         }
         OrderTerm::Position(_) | OrderTerm::Unknown => return None,
     };
+    let (item, sorted) = sorted_by(builder, core, sorted)?;
+    Some((position, item, sorted, explicit))
+}
+
+/// The source whose rows the ORDER BY term `sorted` of `core`, without the
+/// COLLATE it ends in, sorts, and what it reads of them.
+fn sorted_by(
+    builder: &FootprintBuilder,
+    core: usize,
+    sorted: &Expr<'_>,
+) -> Option<(usize, Sorted)> {
     if is_name(sorted) {
         let (item, column) = builder.resolve(core, sorted)?;
-        return Some((position, item, Sorted::Column(column), explicit));
+        return Some((item, Sorted::Column(column)));
     }
     let mut found = Vec::new();
     parts(sorted, &mut found);
@@ -517,7 +613,27 @@ fn sort_term<'a>(
         return None;
     }
     let term = item_row_term(builder, core, item, sorted, &found)?;
-    Some((position, item, Sorted::Expression(term), explicit))
+    // Each name as its column's place, whatever qualifies it.
+    let mut places = Vec::new();
+    for part in &found {
+        let Part::Name(name) = part else { continue };
+        let (_, column) =
+            builder.resolve(core, name).expect("item_row_term resolved each name of the term");
+        let at = term
+            .columns
+            .iter()
+            .position(|read| read.name == column)
+            .expect("item_row_term lists the column of each name");
+        match unparenthesized(name) {
+            Expr::Qualified(qualifier, column) => {
+                places.push((qualifier.0.as_ptr() as usize, "row".to_owned()));
+                places.push((column.0.as_ptr() as usize, at.to_string()));
+            }
+            Expr::Id(column) => places.push((column.0.as_ptr() as usize, format!("row . {at}"))),
+            _ => unreachable!("item_row_term refuses a name of any other form"),
+        }
+    }
+    Some((item, Sorted::Expression(term, text_renamed(sorted, &places))))
 }
 
 /// What a term that reads `sorted` of the rows of source `item` sorts them by,
@@ -533,7 +649,7 @@ fn sort_key(
     let explicit = explicit.map(str::to_owned);
     let column = match sorted {
         Sorted::Column(column) => column,
-        Sorted::Expression(term) => {
+        Sorted::Expression(term, _) => {
             let expression = RowExpression { term: Arc::clone(term), affinity: Affinity::Blob };
             let collation = explicit.and_then(not_binary);
             return Some(SortKey::Expression { expression, collation });
@@ -575,25 +691,55 @@ pub(crate) fn column_sort_key(
     sort_key(builder, item, &Sorted::Column(column.to_owned()), None)
 }
 
+/// The first terms of the ORDER BY whose first rows the derived item `item`
+/// keeps by a LIMIT, when it does (`first_sorted`).
+fn first_rows<'a>(builder: &'a FootprintBuilder, item: usize) -> Option<&'a [FirstSorted]> {
+    let first = &builder.items[item].derived.as_ref()?.first_rows;
+    (!first.is_empty()).then_some(first)
+}
+
+/// The source, and its column, that the one arm of the derived item `item`
+/// passes its column `column` on from, when each row of the item is made
+/// from a row of that source: the query is one SELECT with no window
+/// function, which groups by the column if it groups and keeps the first rows
+/// of its ORDER BY if it has a LIMIT, and no LEFT JOIN of the arm adds the
+/// source.
+fn only_source(builder: &FootprintBuilder, item: usize, column: &str) -> Option<(usize, String)> {
+    let derived = builder.items[item].derived.as_ref()?;
+    let arms = match first_rows(builder, item) {
+        Some(_) => derived.rows.as_ref()?,
+        None => &derived.arms,
+    };
+    let ([_], [_]) = (&derived.cores[..], &arms[..]) else { return None };
+    let [Some((source, passed))] = passed_on(&builder.items[item].columns, arms, column)[..] else {
+        return None;
+    };
+    let found = &builder.items[*source];
+    (found.left_on.is_none()).then(|| (*source, passed.clone()))
+}
+
 /// The sources inside the derived item `item` that the first terms of its
 /// run pass down to: `terms`, which read `written`, each with the COLLATE it
 /// ends in. A term passes to a source when the item's one arm passes each
-/// column it reads on from that source (`derived::only_source`), and so on
+/// column it reads on from that source (`only_source`), and so on
 /// down through a derived item there. A source takes the run's first terms
-/// that all pass to it.
+/// that all pass to it, and inside an item that keeps the first rows of an
+/// ORDER BY by a LIMIT, those of them that are the first of that ORDER BY
+/// too, when the run is the statement's `first`.
 fn inner_runs(
     builder: &FootprintBuilder,
     item: usize,
     terms: &[SortTerm],
     written: &[(Sorted, Option<String>)],
+    first: bool,
 ) -> Vec<InnerRun> {
     let mut found = Vec::new();
     // The source the run's first term passes to, and each term over its rows.
     let mut source = item;
     let mut over: Vec<Sorted> = written.iter().map(|(sorted, _)| sorted.clone()).collect();
     loop {
-        let Some(first) = over.first() else { return found };
-        let Some(below) = reads(first)
+        let Some(leading) = over.first() else { return found };
+        let Some(below) = reads(leading)
             .first()
             .and_then(|column| only_source(builder, source, column))
             .map(|(below, _)| below)
@@ -609,10 +755,12 @@ fn inner_runs(
             .iter()
             .map_while(|sorted| match sorted {
                 Sorted::Column(column) => passes(column).map(Sorted::Column),
-                Sorted::Expression(term) => term.over(&qualifier, &passes).map(Sorted::Expression),
+                Sorted::Expression(term, places) => term
+                    .over(&qualifier, &passes)
+                    .map(|term| Sorted::Expression(term, places.clone())),
             })
             .collect();
-        let keys: Vec<SortTerm> = passed
+        let mut keys: Vec<SortTerm> = passed
             .iter()
             .zip(written)
             .zip(terms)
@@ -621,6 +769,9 @@ fn inner_runs(
                 Some(SortTerm { key, ..term.clone() })
             })
             .collect();
+        if let Some(limited) = first_rows(builder, source) {
+            keys.truncate(if first { agreeing(limited, below, &passed, &keys) } else { 0 });
+        }
         if keys.is_empty() {
             return found;
         }
@@ -636,11 +787,34 @@ fn inner_runs(
     }
 }
 
+/// How many of the terms `keys`, which read `sorted` of the rows of `source`,
+/// are the first of `limited`, the ORDER BY of the query around the source:
+/// each sorts those rows by the same column or expression, in the same
+/// direction and collation.
+fn agreeing(limited: &[FirstSorted], source: usize, sorted: &[Sorted], keys: &[SortTerm]) -> usize {
+    limited
+        .iter()
+        .zip(sorted.iter().zip(keys))
+        .take_while(|(inner, (sorted, term))| {
+            inner.source == source
+                && inner.sorted.same(sorted)
+                && inner.descending == term.descending
+                && match (&inner.collation, term.key.collation()) {
+                    (None, None) => true,
+                    (Some(one), Some(two)) => one.eq_ignore_ascii_case(&two),
+                    _ => false,
+                }
+        })
+        .count()
+}
+
 /// The columns of its source's rows that `sorted` reads.
 fn reads(sorted: &Sorted) -> Vec<&str> {
     match sorted {
         Sorted::Column(column) => vec![column],
-        Sorted::Expression(term) => term.columns.iter().map(|read| read.column.as_str()).collect(),
+        Sorted::Expression(term, _) => {
+            term.columns.iter().map(|read| read.column.as_str()).collect()
+        }
     }
 }
 

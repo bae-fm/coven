@@ -545,12 +545,7 @@ theorem queryTest_good {s : Statement} (last : Option (List (List Value)))
     (hr : (footprint s).queryTest s ((footprint s).scopes last) ((footprint s).innerScope last) rowsOf q r = true) :
     Footprint.Good (footprint s).state d r := by
   have hdk : (s.item d).core < s.cores.length := s.core_lt hd
-  have htest : (footprint s).scopeTest ((footprint s).scopes last) ((footprint s).innerScope last) rowsOf d r = true := by
-    simp only [Footprint.queryTest, hlim, hoff, Option.isSome_none, Bool.or_false, Bool.false_or,
-      List.all_eq_true, List.mem_range] at hr
-    have := hr _ hdk d hd
-    simp only [hkind, bne_self_eq_false, Bool.false_or] at this
-    exact this
+  have htest := queryTest_scope hd hkind hlim hoff hr
   simp only [Footprint.scopeTest, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, bne_iff_ne,
     ne_eq] at htest
   obtain ⟨⟨⟨hsc, _⟩, _⟩, hpushed⟩ := htest
@@ -575,10 +570,8 @@ theorem queryTest_carried {s : Statement} (last : Option (List (List Value)))
     (hr : (footprint s).queryTest s ((footprint s).scopes last) ((footprint s).innerScope last) rowsOf q r = true) :
     ∀ u, ((footprint s).state.items d).carried = some u → u.holds (some r) = true := by
   have hdk : (s.item d).core < s.cores.length := s.core_lt hd
-  simp only [Footprint.queryTest, hlim, hoff, Option.isSome_none, Bool.or_false, Bool.false_or,
-    List.all_eq_true, List.mem_range] at hr
-  have := hr _ hdk d hd
-  simp only [hkind, bne_self_eq_false, Bool.false_or, Footprint.scopeTest, Bool.and_eq_true] at this
+  have := queryTest_scope hd hkind hlim hoff hr
+  simp only [Footprint.scopeTest, Bool.and_eq_true] at this
   obtain ⟨hnd, hall⟩ := footprint_order s
   obtain ⟨bound, hbound, _⟩ := (footprint s).scopes_eq last hnd (hall _ hdk d hd)
   have hsc := this.1.1.1

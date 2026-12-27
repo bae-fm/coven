@@ -1058,7 +1058,7 @@ theorem footprint_left_passes {s : Statement} {X Y : Db} {last : Option (List (L
         have hagree := base.agree f (Nat.le_refl f) qi (by omega) hne Bind.empty
           (outer_readable hwf hilt hkind hread) (Passes.empty _)
         have hmem : r ∈ (evalQuery s _ f Bind.empty qi).filter (footprintRel s Y last qi) :=
-          List.mem_filter.mpr ⟨hr', queryTest_of_scope hwf hi hkind hst⟩
+          List.mem_filter.mpr ⟨hr', queryTest_of_scope hwf hi hkind (Statement.made_of_mem hr') hst⟩
         rw [hagree] at hmem
         exact (List.mem_filter.mp hmem).1
       · exact hr'

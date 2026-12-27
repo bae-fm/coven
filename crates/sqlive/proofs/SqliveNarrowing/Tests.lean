@@ -9,15 +9,20 @@ an item's row passes its test when it passes the item's scope, with lookups
 in what sqlive keeps of the database a write leaves, each edge the footprint builder
 pushed into the item, and, for an item a lookup reads alone, is among the rows the lookup reads. A query's
 row matters to the derived item that reads the query when it passes the
-derived item's scope and pushed edges; every row of a query no derived item
-reads, or with a LIMIT or an OFFSET, matters. `footprint_restriction` proves that
-a write the judge lets pass leaves the restriction these tests: each table
-holds the same rows passing each item's test before and after the write,
-and a derived item's test keeps only rows that matter to its query.
+derived item's scope and pushed edges. A LIMIT decides which rows its query
+returns from the rows that sort before them, so with one, a row matters when
+it sorts at or before a row the query's core makes that does. Every row of a
+query no derived item reads, or with an OFFSET, matters.
+`footprint_restriction` proves that a write the judge lets pass leaves the
+restriction these tests: each table holds the same rows passing each item's
+test before and after the write, and a derived item's test keeps, of the rows
+its query returns, only rows that matter to the query.
 `Footprint.bound_passes` proves that the LIMIT bound passes each sorted item's
 row in a binding of the statement's own core that sorts at or before the
 last row. -/
 namespace SqliveNarrowing
+
+attribute [local instance] Classical.propDecidable
 
 /-- Whether item `i`'s row `r` passes its scope among `scopes`, its
 window's and its bound `inner` from inside a run's derived item, with lookups
@@ -34,16 +39,42 @@ def Footprint.itemTest (s : Statement) (p : Footprint) (scopes inner : Nat → R
     (rowsOf : Nat → List Row) (i : Nat) (r : Row) : Bool :=
   p.scopeTest scopes inner rowsOf i r && (!(s.item i).readable || (rowsOf i).contains r)
 
-/-- Query `q`'s test: its row passes the scope and pushed edges of each
-derived item a core lists that reads `q`, unless `q` has a LIMIT or an
-OFFSET. -/
-def Footprint.queryTest (s : Statement) (p : Footprint) (scopes inner : Nat → RScope)
+/-- Whether a row of query `q` passes the scope and pushed edges of each
+derived item a core lists that reads `q`. -/
+def Footprint.readerTest (s : Statement) (p : Footprint) (scopes inner : Nat → RScope)
     (rowsOf : Nat → List Row) (q : Nat) (r : Row) : Bool :=
-  (s.query q).limit.isSome || (s.query q).offset.isSome ||
-    (List.range s.cores.length).all fun k => (s.core k).items.all fun d =>
-      match (s.item d).kind with
-      | .derived q' _ => q' != q || p.scopeTest scopes inner rowsOf d r
-      | .table _ => true
+  (List.range s.cores.length).all fun k => (s.core k).items.all fun d =>
+    match (s.item d).kind with
+    | .derived q' _ => q' != q || p.scopeTest scopes inner rowsOf d r
+    | .table _ => true
+
+/-- Query `q` returns the first rows of an ORDER BY that the core `k`, its one
+arm, makes: `k` neither aggregates nor calls a window function, and `q` has no
+OFFSET. -/
+structure Statement.FirstRows (s : Statement) (q k : Nat) : Prop where
+  arms : (s.query q).arms = [k]
+  agg : (s.core k).aggregated = false
+  windowed : (s.core k).windowed = false
+  offset : (s.query q).offset = none
+  order : (s.query q).orderBy ≠ []
+
+/-- A row of query `q`, where `q` returns the first rows of an ORDER BY, is
+one its core makes of a binding. -/
+def Statement.Made (s : Statement) (q : Nat) (r : Row) : Prop :=
+  ∀ k, s.FirstRows q k → ∃ E b, r = (s.core k).outRow E b
+
+/-- Query `q`'s test: its row passes what each derived item that reads `q`
+asks of it (`Footprint.readerTest`). Where `q` has a LIMIT, the row sorts at
+or before a row its core makes that does, when `q` returns the first rows of
+an ORDER BY, and any row passes otherwise. -/
+noncomputable def Footprint.queryTest (s : Statement) (p : Footprint) (scopes inner : Nat → RScope)
+    (rowsOf : Nat → List Row) (q : Nat) (r : Row) : Bool :=
+  if (s.query q).limit.isSome || (s.query q).offset.isSome then
+    decide ((∀ r, p.readerTest s scopes inner rowsOf q r = true) ∨ ∀ k, s.FirstRows q k →
+      ∃ E b, p.readerTest s scopes inner rowsOf q ((s.core k).outRow E b) = true ∧
+        keyLe ((s.query q).orderBy.map (·.2)) (Limit.orderKey (s.query q) r)
+          (Limit.orderKey (s.query q) ((s.core k).outRow E b)) = true)
+  else p.readerTest s scopes inner rowsOf q r
 
 /-- The LIMIT values of the run that read `db`, run by run, when it returned
 as many rows as its LIMIT. -/
@@ -140,11 +171,122 @@ theorem Statement.subquery_not_derived {s : Statement} (h : s.wellFormed = true)
   have hklt := s.core_lt hd
   exact (List.nodup_append.mp (s.nestedQueries_nodup h hklt)).2.2 q hd' q hq rfl
 
+theorem keyLe_refl (ds : List Dir) (as : List Value) : keyLe ds as as = true := by
+  have := Limit.keyLe_total ds as as
+  simpa using this
+
+/-- Each row a query returns is one its core makes. -/
+theorem Statement.made_of_mem {s : Statement} {Z : Db} {f q : Nat} {o : Bind} {r : Row}
+    (h : r ∈ evalQuery s Z f o q) : s.Made q r := by
+  intro k hk
+  cases f with
+  | zero => simp [evalQuery] at h
+  | succ f =>
+    obtain ⟨b, _, hr⟩ := query_row_plain hk.arms hk.agg hk.windowed h
+    exact ⟨_, b, hr⟩
+
+/-- A row passes what each derived item that reads its query asks only when
+it passes the scope and pushed edges of the one that does. -/
+theorem readerTest_scope {s : Statement} {p : Footprint} {scopes inner : Nat → RScope}
+    {rowsOf : Nat → List Row} {d q : Nat} {v : Bool} (hd : d ∈ (s.core (s.item d).core).items)
+    (hkind : (s.item d).kind = .derived q v) {r : Row}
+    (hr : p.readerTest s scopes inner rowsOf q r = true) :
+    p.scopeTest scopes inner rowsOf d r = true := by
+  simp only [Footprint.readerTest, List.all_eq_true, List.mem_range] at hr
+  have := hr _ (s.core_lt hd) d hd
+  simpa only [hkind, bne_self_eq_false, Bool.false_or] using this
+
+/-- A query with no LIMIT and no OFFSET keeps only rows that pass the scope
+and pushed edges of each derived item a core lists that reads it. -/
+theorem queryTest_scope {s : Statement} {p : Footprint} {scopes inner : Nat → RScope}
+    {rowsOf : Nat → List Row}
+    {d q : Nat} {v : Bool} (hd : d ∈ (s.core (s.item d).core).items)
+    (hkind : (s.item d).kind = .derived q v) (hlim : (s.query q).limit = none)
+    (hoff : (s.query q).offset = none) {r : Row} (hr : p.queryTest s scopes inner rowsOf q r = true) :
+    p.scopeTest scopes inner rowsOf d r = true :=
+  readerTest_scope hd hkind (by simpa [Footprint.queryTest, hlim, hoff] using hr)
+
+/-- A query no derived item reads asks nothing of its rows. -/
+theorem queryTest_of_reader {s : Statement} {p : Footprint} {scopes inner : Nat → RScope}
+    {rowsOf : Nat → List Row} {q : Nat}
+    (h : ∀ r, p.readerTest s scopes inner rowsOf q r = true) (r : Row) :
+    p.queryTest s scopes inner rowsOf q r = true := by
+  unfold Footprint.queryTest
+  split
+  · exact decide_eq_true (Or.inl h)
+  · exact h r
+
+/-- No derived item reads a subquery, so its test keeps every row. -/
+theorem queryTest_sub {s : Statement} (hwf : s.wellFormed = true) (p : Footprint)
+    (scopes inner : Nat → RScope)
+    (rowsOf : Nat → List Row) {k q : Nat} (hq : q ∈ (s.core k).subqueries) (r : Row) :
+    p.queryTest s scopes inner rowsOf q r = true := by
+  refine queryTest_of_reader (fun r => ?_) r
+  simp only [Footprint.readerTest, List.all_eq_true, List.mem_range]
+  intro k' _ d hd
+  split
+  · rename_i q' v hkd
+    by_cases hqq : q' = q
+    · subst hqq
+      exact absurd (s.subquery_not_derived hwf hq hd hkd) id
+    · simp [hqq]
+  · rfl
+
+/-- A row a query's core makes that passes the scope and pushed edges of the
+derived item that reads the query passes the query's test. -/
+theorem queryTest_of_scope {s : Statement} (hwf : s.wellFormed = true) {p : Footprint}
+    {scopes inner : Nat → RScope} {rowsOf : Nat → List Row} {k i q : Nat} {v : Bool}
+    (hi : i ∈ (s.core k).items) (hkind : (s.item i).kind = .derived q v) {r : Row}
+    (hmade : s.Made q r) (hr : p.scopeTest scopes inner rowsOf i r = true) :
+    p.queryTest s scopes inner rowsOf q r = true := by
+  have hreader : p.readerTest s scopes inner rowsOf q r = true := by
+    simp only [Footprint.readerTest, List.all_eq_true, List.mem_range]
+    intro k' _ d hd
+    split
+    · rename_i q' v' hkd
+      by_cases hq : q' = q
+      · subst hq
+        obtain rfl := s.derived_unique hwf hi hd hkind hkd
+        simp [hr]
+      · simp [hq]
+    · rfl
+  unfold Footprint.queryTest
+  split
+  · refine decide_eq_true (Or.inr fun k hk => ?_)
+    obtain ⟨E, b, rfl⟩ := hmade k hk
+    exact ⟨E, b, hreader, keyLe_refl _ _⟩
+  · exact hreader
+
+/-- A LIMIT keeps rows by its query's test as the restriction asks: the test
+is closed downward in the ORDER BY where the query returns its first rows, and
+keeps every row otherwise. -/
+theorem queryTest_keeps (s : Statement) (p : Footprint) (scopes inner : Nat → RScope)
+    (rowsOf : Nat → List Row) (q : Nat)
+    (hcut : ((s.query q).limit.isSome || (s.query q).offset.isSome) = true) :
+    (s.query q).Keeps (p.queryTest s scopes inner rowsOf q) := by
+  have hopen : ∀ r, p.queryTest s scopes inner rowsOf q r = true ↔
+      ((∀ r, p.readerTest s scopes inner rowsOf q r = true) ∨ ∀ k, s.FirstRows q k →
+        ∃ E b, p.readerTest s scopes inner rowsOf q ((s.core k).outRow E b) = true ∧
+          keyLe ((s.query q).orderBy.map (·.2)) (Limit.orderKey (s.query q) r)
+            (Limit.orderKey (s.query q) ((s.core k).outRow E b)) = true) := fun r => by
+    unfold Footprint.queryTest
+    rw [ite_eq_left hcut]
+    exact decide_eq_true_iff
+  by_cases hfirst : ∃ k, s.FirstRows q k
+  · obtain ⟨k, hk⟩ := hfirst
+    refine Or.inr ⟨hk.offset, hk.order, fun a b hab hb => ?_⟩
+    rw [hopen] at hb ⊢
+    refine hb.imp id fun hb k' hk' => ?_
+    obtain ⟨E, b', hreader, hle⟩ := hb k' hk'
+    exact ⟨E, b', hreader, Limit.keyLe_trans (by simp [Limit.orderKey]) (by simp [Limit.orderKey])
+      (by simp [Limit.orderKey]) hab hle⟩
+  · exact Or.inl fun r => (hopen r).mpr (Or.inr fun k hk => absurd ⟨k, hk⟩ hfirst)
+
 /-- The restriction the footprint builder's tests make: a write the judge lets pass,
 on a statement it doesn't read whole, leaves each table holding the same
 rows that pass the test of each item reading it, in what sqlive keeps of
-the database before and after, and a derived item's test keeps only rows
-that matter to its query. -/
+the database before and after, and a derived item's test keeps, of the rows
+its query returns, only rows that matter to the query. -/
 theorem footprint_restriction {s : Statement} (hwf : s.wellFormed = true) {db db' : Db}
     {changes : List Change} (hw : Writes db changes db') (hr : s.reruns db changes db' = false)
     (hwhole : Whole.readsWhole s = false) :
@@ -158,33 +300,27 @@ theorem footprint_restriction {s : Statement} (hwf : s.wellFormed = true) {db db
   intro p scopes rowsOf
   have hscopes : s.tableScopes db = some (tableScope s (p.itemScopes (p.lastOf s db))) := by
     simp [Statement.tableScopes, hwhole, p, Footprint.lastOf]
-  refine ⟨hwf, fun k i hi t ht => ?_, fun k i hi q v hkind r hr => ?_, fun q k hk q' hq' r => ?_,
-    fun q _ hcut r => ?_, fun q _ k hk b hb => footprint_windowRows hwf hk hb⟩
+  refine ⟨hwf, fun k i hi t ht => ?_, fun k i hi q v hkind Z f o r hmem hr => ?_,
+    fun q k hk q' hq' r => queryTest_sub hwf _ _ _ _ hq' r,
+    fun q _ hcut => queryTest_keeps s _ _ _ _ q hcut, fun q _ k hk b hb => ?_⟩
   · refine scoped_rows hw hr hscopes (s.wellFormed_items hwf hi) ht fun r hg => ?_
     simp only [Footprint.itemTest, Footprint.scopeTest, Bool.and_eq_true] at hg
     simp only [Footprint.itemScopes, Limit.passes_both, Bool.and_eq_true]
     exact hg.1.1
-  · simp only [Footprint.queryTest, Bool.or_eq_true, List.all_eq_true, List.mem_range]
-    refine Or.inr fun k' _ d hd => ?_
-    split
-    · rename_i q' v' hkd
-      by_cases hq : q' = q
-      · subst hq
-        obtain rfl := s.derived_unique hwf hi hd hkind hkd
-        simp only [Footprint.itemTest, Bool.and_eq_true] at hr
-        simp [hr.1]
-      · simp [hq]
-    · rfl
-  · simp only [Footprint.queryTest, Bool.or_eq_true, List.all_eq_true, List.mem_range]
-    refine Or.inr fun k' _ d hd => ?_
-    split
-    · rename_i q'' v' hkd
-      by_cases hq : q'' = q'
-      · subst hq
-        exact absurd (s.subquery_not_derived hwf hq' hd hkd) id
-      · simp [hq]
-    · rfl
-  · simp [Footprint.queryTest, hcut]
+  · simp only [Footprint.itemTest, Bool.and_eq_true] at hr
+    exact queryTest_of_scope hwf hi hkind (Statement.made_of_mem hmem) hr.1
+  · -- A window's query is a subquery.
+    refine ⟨footprint_windowRows hwf hk hb, fun r => ?_⟩
+    obtain ⟨w, hw, hwi⟩ := windowPasses_false hb
+    obtain ⟨_, hf⟩ := footprint_window_read hw
+    have h1 : w.item ∈ (s.core w.core).items := by rw [hf.items]; simp
+    have hcore : w.core = k := by
+      rw [← ((s.wellFormed_parts hwf).items _ (s.core_lt h1) _ h1).2,
+        ((s.wellFormed_parts hwf).items _ (s.core_lt hwi) _ hwi).2]
+    subst hcore
+    obtain rfl : w.query = q := s.wellFormed_armOf hwf (by rw [hf.arms]; simp) hk
+    obtain ⟨p', _, hsub⟩ := hf.parent
+    exact queryTest_sub hwf _ _ _ _ hsub r
 
 
 /-! The LIMIT bound. The ORDER BY sorts items of the statement's own core,

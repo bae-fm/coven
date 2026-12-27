@@ -420,8 +420,9 @@ of it keeps every row. -/
 theorem queryTest_root {s : Statement} (hwf : s.wellFormed = true) (p : Footprint)
     (scopes inner : Nat → RScope) (rowsOf : Nat → List Row) (r : Row) :
     p.queryTest s scopes inner rowsOf s.root r = true := by
-  simp only [Footprint.queryTest, Bool.or_eq_true, List.all_eq_true, List.mem_range]
-  refine Or.inr fun k _ d hd => ?_
+  refine queryTest_of_reader (fun r => ?_) r
+  simp only [Footprint.readerTest, List.all_eq_true, List.mem_range]
+  intro k _ d hd
   split
   · rename_i q v hkind
     have hq : q ≠ s.root := fun e => s.wellFormed_root hwf k (e ▸

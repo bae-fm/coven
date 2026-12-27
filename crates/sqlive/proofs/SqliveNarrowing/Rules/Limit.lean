@@ -21,7 +21,7 @@ last row's by the term's collation (`RScope.ordered`). -/
 inductive SortKey where
   | column (c : Nat)
   | expr (e : Expr)
-  deriving Repr
+  deriving Repr, DecidableEq
 
 /-- The key's value in its item's row `r`. -/
 def SortKey.value (r : Row) : SortKey → Value
@@ -89,14 +89,14 @@ def termKey (s : Statement) (i : Nat) (e : Expr) : Option SortKey :=
     | _ => none
 
 /-- The item whose column the column `c` of derived item `i` is: the item's
-query has one arm and no LIMIT or OFFSET, and the arm, which calls no window
+query has one arm and no OFFSET, and the arm, which calls no window
 function, passes the column on unchanged from an item of its own that no LEFT
 JOIN adds, in an arm that aggregates one its GROUP BY lists
 (`only_source`). -/
 def passedTo (s : Statement) (st : PState) (i c : Nat) : Option (Nat × Nat) :=
   match (s.item i).kind with
   | .derived q _ =>
-    if (s.query q).limit.isSome || (s.query q).offset.isSome then none
+    if (s.query q).offset.isSome then none
     else
       match (s.query q).arms with
       | [a] =>
@@ -148,19 +148,59 @@ def passTerms (s : Statement) (i j : Nat) (rename : Nat → Option Nat) :
     | some found => found :: passTerms s i j rename rest
     | none => []
 
+/-- The first of `terms`, over item `j`, that are the first of `orderBy`, an
+ORDER BY of the arm `a` that lists `j`: each sorts `j`'s rows by the same key,
+in the same direction and by the same collation. -/
+def agreeing (s : Statement) (j a : Nat) :
+    List (SortKey × Dir × Nat) → List (Nat × Dir) → List (SortKey × Dir × Nat)
+  | (key, d, p) :: terms, (c, d') :: orderBy =>
+    match (s.core a).output[c]? with
+    | some (.expr e) =>
+      if termKey s j e = some key ∧ d.agrees d' then (key, d, p) :: agreeing s j a terms orderBy
+      else []
+    | _ => []
+  | _, _ => []
+
+/-- The first of `terms`, over item `j` inside the derived item `i`, that
+bound `j`'s rows: every one when `i`'s query has no LIMIT. A LIMIT keeps the
+first rows of its query's ORDER BY, so a row of `j` that sorts after the last
+row changes which rows it keeps only among those that sort after it too, when
+`terms` are the first of that ORDER BY. So they bound `j`'s rows as far as
+they are, when they are the first run's (`first`), and the query is one SELECT
+that neither aggregates nor is DISTINCT (`first_sorted` reads that ORDER BY and
+`agreeing` compares it, for `inner_runs`). A later run's terms
+don't: a row that joins a row that sorts before the last row in an earlier run
+is in the result whatever its own values are. -/
+def limitedTerms (s : Statement) (first : Bool) (i j : Nat) (terms : List (SortKey × Dir × Nat)) :
+    List (SortKey × Dir × Nat) :=
+  match (s.item i).kind with
+  | .derived q _ =>
+    if (s.query q).limit.isNone then terms
+    else if !first || !(s.query q).orderNamed then []
+    else
+      match (s.query q).arms with
+      | [a] =>
+        if (s.core a).aggregated || (s.core a).distinct then []
+        else agreeing s j a terms (s.query q).orderBy
+      | _ => []
+  | .table _ => []
+
 /-- The items inside item `i` that the first of `terms`, over its columns,
 pass down to (`inner_runs`): the item the first term's first column is passed
-on from takes the first terms that all pass to it, and so on inside it. -/
-def innerLevels (s : Statement) (st : PState) : Nat → Nat → List (SortKey × Dir × Nat) → List Level
+on from takes the first terms that all pass to it and that a LIMIT around it
+leaves (`limitedTerms`), and so on inside it. `terms` are the ORDER BY's first
+when `first`. -/
+def innerLevels (s : Statement) (st : PState) (first : Bool) :
+    Nat → Nat → List (SortKey × Dir × Nat) → List Level
   | 0, _, _ => []
   | _ + 1, _, [] => []
   | f + 1, i, (key, d, p) :: rest =>
     match key.columns.head?.bind (passedTo s st i) with
     | some (j, _) =>
-      match passTerms s i j (passedColumn s st i j) ((key, d, p) :: rest) with
+      match limitedTerms s first i j (passTerms s i j (passedColumn s st i j) ((key, d, p) :: rest)) with
       | [] => []
       | term :: terms =>
-        ⟨j, passedColumn s st i j, term :: terms⟩ :: innerLevels s st f j (term :: terms)
+        ⟨j, passedColumn s st i j, term :: terms⟩ :: innerLevels s st first f j (term :: terms)
     | none => []
 
 /-- The runs, the first over each item with the items inside it that its terms
@@ -169,7 +209,8 @@ def attach (s : Statement) (st : PState) (seen : List Nat) : List SortRun → Li
   | [] => []
   | run :: rest =>
     ⟨run.item, run.terms,
-        if seen.contains run.item then [] else innerLevels s st s.items.length run.item run.terms⟩ ::
+        if seen.contains run.item then []
+        else innerLevels s st seen.isEmpty s.items.length run.item run.terms⟩ ::
       attach s st (run.item :: seen) rest
 
 /-- The ORDER BY term `pd`, a result column and its direction, of the arm `k`,
@@ -646,6 +687,25 @@ theorem take_sortBy_passing {P : α → Bool} (down : ∀ a b, le a b → P b �
   exact hsplit
 
 include total trans in
+/-- The rows that pass a test closed downward, of the first `n` sorted rows,
+are the first `n` sorted of those that pass it. -/
+theorem take_sortBy_filter {P : α → Bool} (down : ∀ a b, le a b → P b → P a) (n : Nat)
+    (l : List α) :
+    ((sortBy le l).take n).filter P = (sortBy le (l.filter P)).take n := by
+  rw [sortBy_filter total trans]
+  have hsplit := split_sorted down (pairwise_sortBy total trans l)
+  conv => lhs; rw [hsplit]
+  rw [List.take_append, List.filter_append]
+  have h1 : (((sortBy le l).filter P).take n).filter P = ((sortBy le l).filter P).take n :=
+    List.filter_eq_self.mpr fun a ha => (List.mem_filter.mp (List.mem_of_mem_take ha)).2
+  have h2 : (((sortBy le l).filter fun a => !P a).take
+      (n - ((sortBy le l).filter P).length)).filter P = [] :=
+    List.filter_eq_nil_iff.mpr fun a ha => by
+      have := (List.mem_filter.mp (List.mem_of_mem_take ha)).2
+      simpa using this
+  rw [h1, h2, List.append_nil]
+
+include total trans in
 /-- Two lists that hold the same rows that pass a test closed downward, at
 least `n` of them, have the same first `n` sorted rows: a window's LIMIT
 keeps rows that pass. -/
@@ -658,6 +718,29 @@ end Sorting
 
 /-- An ORDER BY's sort key of a row. -/
 def orderKey (q : Query) (r : Row) : List Value := q.orderBy.map fun (p, _) => r.cell p
+
+/-- A query with an ORDER BY and no OFFSET, whose rows that pass a test closed
+downward in its ORDER BY are the query's of the rows it reads that pass it:
+its LIMIT keeps its first rows. -/
+theorem post_filter_down {q : Query} (hoffset : q.offset = none) (horder : q.orderBy ≠ [])
+    {P : Row → Bool}
+    (down : ∀ a b, keyLe (q.orderBy.map (·.2)) (orderKey q a) (orderKey q b) = true →
+      P b = true → P a = true) (rows : List Row) :
+    (q.post rows).filter P = q.post (rows.filter P) := by
+  have hne : q.orderBy.isEmpty = false := by simpa using horder
+  have hlen : ∀ r, (orderKey q r).length = (q.orderBy.map (·.2)).length := by
+    intro r; simp [orderKey]
+  have total : ∀ a b : Row, keyLe (q.orderBy.map (·.2)) (orderKey q a) (orderKey q b) ||
+      keyLe (q.orderBy.map (·.2)) (orderKey q b) (orderKey q a) := fun a b => keyLe_total _ _ _
+  have trans : ∀ a b c : Row, keyLe (q.orderBy.map (·.2)) (orderKey q a) (orderKey q b) →
+      keyLe (q.orderBy.map (·.2)) (orderKey q b) (orderKey q c) →
+      keyLe (q.orderBy.map (·.2)) (orderKey q a) (orderKey q c) :=
+    fun a b c h1 h2 => keyLe_trans (hlen a) (hlen b) (hlen c) h1 h2
+  simp only [Query.post, hne, Bool.false_eq_true, ↓reduceIte, hoffset, Option.getD_none,
+    List.drop_zero]
+  cases q.limit with
+  | none => exact (sortBy_filter total trans P rows).symm
+  | some n => exact take_sortBy_filter total trans down n rows
 
 /-- Rule 6's theorem: a query with an ORDER BY, a LIMIT and no OFFSET whose
 run on `rows` returned as many rows as its LIMIT, the last with ORDER BY values
@@ -875,6 +958,26 @@ theorem termKey_value {s : Statement} {i : Nat} {e : Expr} {key : SortKey}
     obtain ⟨⟨hj, _⟩, rfl⟩ := h
     subst hj
     simp [SortKey.value, Expr.eval, cellOf, hb]
+
+/-- A key `termKey` reads sorts the core's bindings as its result column does,
+in a binding where the sorted item has no row as in one where it has a row of
+NULLs. -/
+theorem termKey_value_null {s : Statement} {i : Nat} {e : Expr} {key : SortKey}
+    (h : termKey s i e = some key) (b : Bind) (sub : Subs) :
+    e.eval b sub = key.value ((b i).getD []) := by
+  have hb : (b.set i (some ((b i).getD []))) i = some ((b i).getD []) := by simp [Bind.set]
+  rw [← termKey_value h (sub := sub) hb]
+  have hcell : ∀ c, cellOf (b i) c = cellOf (some ((b i).getD [])) c := by
+    intro c
+    cases b i <;> simp [cellOf, Row.cell]
+  apply e.eval_congr
+  · intro j c _
+    by_cases hj : j = i
+    · subst hj
+      rw [hb]
+      exact hcell c
+    · simp [Bind.set, hj]
+  · intro _ _; rfl
 
 /-! The bound of each item a run sorts. A key sorts at or before the last
 row's when its first run's values sort before that run's, or equal them and

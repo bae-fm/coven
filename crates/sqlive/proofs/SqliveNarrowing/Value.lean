@@ -102,24 +102,74 @@ def valueCompare : Value → Value → Ordering
   | some _, none => .gt
   | some x, some y => if x < y then .lt else if x = y then .eq else .gt
 
+/-- A collation the runner knows by its name (`Json.readDir`), as sqlive knows
+one. `nocase` orders the integers as `binary` does, as NOCASE folds no digit. -/
+inductive Collation where
+  | binary | nocase | fold | reversed
+  deriving DecidableEq, Repr
+
+/-- The key a collation compares values by (`Dir`): `fold` ties the integers
+that leave one remainder on division by three, as NOCASE ties 'a' and 'A'. -/
+def Collation.key : Collation → Int → Int
+  | .binary | .nocase => id
+  | .fold => fun x => x % 3
+  | .reversed => fun x => -x
+
+/-- Whether a collation ties no two different values. -/
+def Collation.exact : Collation → Bool
+  | .fold => false
+  | _ => true
+
 /-- How an ORDER BY term orders values: descending when `desc`, and by a
 collation. A collation is a total preorder on values, and the model gives it
 as a key into the integers' order: two values compare as their keys do, and
 tie when their keys are equal, as `'a'` and `'A'` do in NOCASE. BINARY is the
 identity key. A term is `exact` when its collation ties no two different
-values, as a column of unique values needs of it to tell rows apart. -/
+values, as a column of unique values needs of it to tell rows apart. A term
+whose collation the runner knows has its `name`. -/
 structure Dir where
   desc : Bool
   key : Int → Int
   exact : Bool
   exact_inj : exact = true → Function.Injective key
+  name : Option Collation
+  name_is : ∀ c, name = some c → key = c.key ∧ exact = c.exact
 
 instance : Repr (Int → Int) := ⟨fun _ _ => "<key>"⟩
 instance : Repr Dir := ⟨fun d _ => repr d.desc⟩
-instance : Inhabited Dir := ⟨⟨false, id, true, fun _ => Function.injective_id⟩⟩
+
+/-- A term in the collation `c`, descending when `desc`. -/
+def Dir.named (desc : Bool) (c : Collation) : Dir where
+  desc
+  key := c.key
+  exact := c.exact
+  exact_inj h := by
+    cases c with
+    | binary | nocase => exact Function.injective_id
+    | fold => cases h
+    | reversed => intro a b h; simp only [Collation.key] at h; omega
+  name := some c
+  name_is _ h := by cases h; exact ⟨rfl, rfl⟩
 
 /-- A term in BINARY collation, descending when `desc`. -/
-def Dir.plain (desc : Bool) : Dir := ⟨desc, id, true, fun _ => Function.injective_id⟩
+def Dir.plain (desc : Bool) : Dir := .named desc .binary
+
+instance : Inhabited Dir := ⟨.plain false⟩
+
+/-- Whether two terms sort in one direction by collations of one name. -/
+def Dir.agrees (d d' : Dir) : Bool := d.desc == d'.desc && d.name.isSome && d.name == d'.name
+
+theorem Dir.eq_of_agrees {d d' : Dir} (h : d.agrees d' = true) : d = d' := by
+  simp only [Dir.agrees, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨hdesc, hsome⟩, hname⟩ := h
+  obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp hsome
+  obtain ⟨hkey, hexact⟩ := d.name_is c hc
+  obtain ⟨hkey', hexact'⟩ := d'.name_is c (hname ▸ hc)
+  cases d; cases d'
+  simp only at hdesc hname hkey hexact hkey' hexact'
+  subst hdesc hname hkey hexact hkey'
+  cases hexact'
+  rfl
 
 /-- How a term orders two values in ascending order: by their keys, NULL
 first. -/

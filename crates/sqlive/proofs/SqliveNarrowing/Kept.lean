@@ -58,41 +58,6 @@ theorem scopes_parts {s : Statement} (last : Option (List (List Value))) (rowsOf
   rw [← membershipScope_congr (hbefore m.partner ((footprint_placedBefore s d).1 m hmm))]
   exact hm m hmm
 
-/-! Each query's test. -/
-
-/-- No derived item reads a subquery, so its test keeps every row. -/
-theorem queryTest_sub {s : Statement} (hwf : s.wellFormed = true) (p : Footprint)
-    (scopes inner : Nat → RScope)
-    (rowsOf : Nat → List Row) {k q : Nat} (hq : q ∈ (s.core k).subqueries) (r : Row) :
-    p.queryTest s scopes inner rowsOf q r = true := by
-  simp only [Footprint.queryTest, Bool.or_eq_true, List.all_eq_true, List.mem_range]
-  refine Or.inr fun k' _ d hd => ?_
-  split
-  · rename_i q' v hkd
-    by_cases hqq : q' = q
-    · subst hqq
-      exact absurd (s.subquery_not_derived hwf hq hd hkd) id
-    · simp [hqq]
-  · rfl
-
-/-- A row that passes a derived item's scope and pushed edges passes the
-test of its query. -/
-theorem queryTest_of_scope {s : Statement} (hwf : s.wellFormed = true) {p : Footprint}
-    {scopes inner : Nat → RScope} {rowsOf : Nat → List Row} {k i q : Nat} {v : Bool}
-    (hi : i ∈ (s.core k).items) (hkind : (s.item i).kind = .derived q v) {r : Row}
-    (hr : p.scopeTest scopes inner rowsOf i r = true) :
-    p.queryTest s scopes inner rowsOf q r = true := by
-  simp only [Footprint.queryTest, Bool.or_eq_true, List.all_eq_true, List.mem_range]
-  refine Or.inr fun k' _ d hd => ?_
-  split
-  · rename_i q' v' hkd
-    by_cases hq : q' = q
-    · subst hq
-      obtain rfl := s.derived_unique hwf hi hd hkind hkd
-      simp [hr]
-    · simp [hq]
-  · rfl
-
 /-! Bindings a core keeps. -/
 
 /-- A binding a core keeps holds, outside the core's items, the binding its
@@ -552,7 +517,9 @@ theorem derived_row_source_passes {s : Statement} (hwf : s.wellFormed = true) {Y
       unfold relevant
       simp only [hwin, hagg, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
       rw [hrdb] at hst
-      exact queryTest_of_scope hwf hd hkind hst
+      exact queryTest_of_scope hwf hd hkind (fun k hk => by
+        obtain rfl := List.singleton_inj.mp (harms.symm.trans hk.arms)
+        exact ⟨_, b'', rfl⟩) hst
 
 /-- A row of a derived item, in a binding a core keeps, whose value `dv` is
 `x` gives, for an edge through the item, a row of the edge's partner that
@@ -838,7 +805,7 @@ theorem item_passes {s : Statement} {X Y : Db} {last : Option (List (List Value)
         have hagree := base.agree g hg qi (by omega) hne Bind.empty
           (outer_readable hwf hilt hkind hread) (Passes.empty _)
         have hmem : r ∈ (evalQuery s _ g Bind.empty qi).filter (footprintRel s Y last qi) :=
-          List.mem_filter.mpr ⟨hr, queryTest_of_scope hwf hi hkind hst⟩
+          List.mem_filter.mpr ⟨hr, queryTest_of_scope hwf hi hkind (Statement.made_of_mem hr) hst⟩
         rw [hagree] at hmem
         exact (List.mem_filter.mp hmem).1
       · exact hr

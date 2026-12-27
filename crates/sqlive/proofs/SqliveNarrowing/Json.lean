@@ -92,9 +92,10 @@ reversed. A schema's column names its collation the same way. -/
 def readDir (term : Json) : Except String Dir := do
   let desc := (field term "desc").bind (·.getBool?.toOption) |>.getD false
   match (field term "collation").bind (·.getStr?.toOption) |>.getD "binary" with
-  | "binary" | "nocase" => pure (Dir.plain desc)
-  | "fold" => pure ⟨desc, fun x => x % 3, false, by simp⟩
-  | "reversed" => pure ⟨desc, fun x => -x, true, fun _ a b h => by simp only at h; omega⟩
+  | "binary" => pure (Dir.named desc .binary)
+  | "nocase" => pure (Dir.named desc .nocase)
+  | "fold" => pure (Dir.named desc .fold)
+  | "reversed" => pure (Dir.named desc .reversed)
   | other => throw s!"unknown collation {other}"
 
 /-- The item an alias names in core `k` or a core it sits in, and the

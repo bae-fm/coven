@@ -17,6 +17,7 @@ use crate::from_star::StarItem;
 use crate::scope_edge::Edge;
 use crate::scope_one_of::constant;
 use crate::scope_or::Side;
+use crate::scope_order::{first_sorted, FirstSorted};
 use crate::scope_term::{Affinity, ScopeTerm};
 use crate::select_syntax::{parts, text, Part};
 use rusqlite::Connection;
@@ -154,7 +155,10 @@ pub(crate) struct Derived {
     /// The same for every arm, whose rows each row of the query is one of,
     /// a LIMIT or not; `None` when an arm groups or aggregates, whose rows
     /// pass on no row's own value.
-    rows: Option<Vec<Passed>>,
+    pub(crate) rows: Option<Vec<Passed>>,
+    /// The first terms of its ORDER BY, when it is one SELECT whose LIMIT
+    /// keeps the first rows of that ORDER BY (`scope_order::first_sorted`).
+    pub(crate) first_rows: Vec<FirstSorted>,
     /// For a query of one SELECT that reads no FROM item and neither
     /// aggregates nor calls a window function, as a relation of the row
     /// around it (`SELECT k.key AS key`), the item of a core around it, and
@@ -171,12 +175,12 @@ impl Derived {
 
 /// For each output column of an arm, the source of the arm's own and its
 /// column the output passes on unchanged, if it does.
-type Passed = Vec<Option<(usize, String)>>;
+pub(crate) type Passed = Vec<Option<(usize, String)>>;
 
 /// What each of `arms` passes on in the column `column` of `columns`, the
 /// columns of the query they are the arms of; nothing when `columns` lists no
 /// such column.
-fn passed_on<'a>(
+pub(crate) fn passed_on<'a>(
     columns: &Columns,
     arms: &'a [Passed],
     column: &str,
@@ -189,27 +193,6 @@ fn passed_on<'a>(
         return Vec::new();
     };
     arms.iter().map(|arm| arm.get(position)?.as_ref()).collect()
-}
-
-/// The source, and its column, that the one arm of the derived item `item`
-/// passes its column `column` on from, when each row of the item is made
-/// from a row of that source: the query is one SELECT with no LIMIT and no
-/// window function, which groups by the column if it groups, and no LEFT
-/// JOIN of the arm adds the source.
-pub(crate) fn only_source(
-    builder: &FootprintBuilder,
-    item: usize,
-    column: &str,
-) -> Option<(usize, String)> {
-    let derived = builder.items[item].derived.as_ref()?;
-    let ([_], [_]) = (&derived.cores[..], &derived.arms[..]) else { return None };
-    let [Some((source, passed))] =
-        passed_on(&builder.items[item].columns, &derived.arms, column)[..]
-    else {
-        return None;
-    };
-    let found = &builder.items[*source];
-    (found.left_on.is_none()).then(|| (*source, passed.clone()))
 }
 
 /// What the column of a subquery, CTE or view holds that an arm passes on
@@ -345,6 +328,7 @@ fn read_derived<'a>(
                     arms: Vec::new(),
                     prunable: Vec::new(),
                     rows: None,
+                    first_rows: Vec::new(),
                     around: Vec::new(),
                 },
             )));
@@ -449,9 +433,10 @@ fn read_derived<'a>(
             })
             .collect()
     };
+    let first_rows = first_sorted(connection, builder, select, cores[0])?;
     Ok(Ok((
         Columns::Listed(columns),
-        Derived { prunable: prunable_arms(select, &cores), cores, arms, rows, around },
+        Derived { prunable: prunable_arms(select, &cores), cores, arms, rows, first_rows, around },
     )))
 }
 

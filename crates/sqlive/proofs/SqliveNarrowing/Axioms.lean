@@ -36,6 +36,9 @@ import SqliveNarrowing
 #print axioms SqliveNarrowing.Limit.runBound_passes
 #print axioms SqliveNarrowing.Limit.inner_step
 #print axioms SqliveNarrowing.Limit.innerLevels_chain
+#print axioms SqliveNarrowing.Limit.limitedTerms_facts
+#print axioms SqliveNarrowing.Limit.Cut.values
+#print axioms SqliveNarrowing.Limit.post_filter_down
 #print axioms SqliveNarrowing.Limit.joined_passes
 #print axioms SqliveNarrowing.Limit.keyLe_take
 #print axioms SqliveNarrowing.RowOrder.lead_sound
@@ -154,6 +157,7 @@ import SqliveNarrowing
 #print axioms SqliveNarrowing.outer_readable
 #print axioms SqliveNarrowing.relevant_of_all
 #print axioms SqliveNarrowing.queryTest_root
+#print axioms SqliveNarrowing.queryTest_keeps
 #print axioms SqliveNarrowing.membershipScope_pushed
 #print axioms SqliveNarrowing.pushed_passes
 #print axioms SqliveNarrowing.partner_found

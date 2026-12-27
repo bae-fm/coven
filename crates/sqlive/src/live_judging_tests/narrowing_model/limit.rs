@@ -4,7 +4,10 @@
 //! terms, and a table whose terms come later also by the rows of the tables
 //! before it that it joins. And the forms that keep the WHERE's scope: an
 //! order by position, by a LEFT JOIN's right side, or by an expression over
-//! two tables or over a column sqlive doesn't compare, and an OFFSET.
+//! two tables or over a column sqlive doesn't compare, and an OFFSET. An
+//! ordered item read through a FROM subquery that keeps the first rows of an
+//! ORDER BY by a LIMIT takes the bound as far as that order is the
+//! statement's.
 //! Rule 7: an order that doesn't sort by the rowid of each table, as one over
 //! a join, makes every column of the tables count as read.
 
@@ -127,10 +130,11 @@ pub(super) fn statement(rng: &mut Rng) -> Query {
     // Either item read through FROM subqueries that pass its columns on, as
     // a spread fragment's, whose table takes the run's bound too.
     for (at, name) in [first, second].into_iter().enumerate().take(from.len()) {
-        if rng.chance(30) {
-            let mut source = through(rng, Source::Table(name), name);
+        if rng.chance(45) {
+            let keys = keys_over(&select_, &order, &collate, &from[at].alias);
+            let mut source = through(rng, Source::Table(name), name, &keys);
             if rng.chance(30) {
-                source = through(rng, source, name);
+                source = through(rng, source, name, &keys);
             }
             from[at].source = source;
         }
@@ -148,11 +152,85 @@ pub(super) fn statement(rng: &mut Rng) -> Query {
     }
 }
 
+/// An ORDER BY term over the row `g`: its expression, whether it descends,
+/// and, for one that sorts by `fold`, whether it writes the COLLATE.
+type Key = (Expr, bool, Option<bool>);
+
+/// The first run of the ORDER BY's terms over the item `alias`, as terms over
+/// a row `g` that has the item's columns.
+fn keys_over(
+    select: &[Out],
+    order: &[(usize, bool)],
+    collate: &[(usize, bool)],
+    alias: &str,
+) -> Vec<Key> {
+    let read = |(position, descending): &(usize, bool)| {
+        let Out::Expr(sorted, _) = &select[*position] else { return None };
+        let written = collate.iter().find(|(at, _)| at == position).map(|(_, written)| *written);
+        Some((over(sorted, alias)?, *descending, written))
+    };
+    order.iter().skip_while(|term| read(term).is_none()).map_while(read).collect()
+}
+
+/// `sorted`, an expression `expression` gives or a column, over the row `g`
+/// in place of the item `alias`, when it reads no other item.
+fn over(sorted: &Expr, alias: &str) -> Option<Expr> {
+    let read = |inner: &Expr| over(inner, alias).map(Box::new);
+    Some(match sorted {
+        Expr::Col(item, column) => (item == alias).then(|| col("g", column))?,
+        Expr::Lit(value) => Expr::Lit(*value),
+        Expr::Add(left, right) => Expr::Add(read(left)?, read(right)?),
+        Expr::Greatest(left, right) => Expr::Greatest(read(left)?, read(right)?),
+        Expr::Coalesce(left, right) => Expr::Coalesce(read(left)?, read(right)?),
+        _ => unreachable!("`expression` gives no such expression"),
+    })
+}
+
+/// `query`, which reads the row `g` of `source`'s rows, keeping the first rows
+/// of an ORDER BY by a LIMIT: by `keys`, by the first of them, by them with
+/// one descending where the statement's ascends, or by the rowid. A term that
+/// is no column of `g` is a result column of its own.
+fn first_rows(rng: &mut Rng, query: &mut Query, keys: &[Key]) {
+    let mut kept = keys.to_vec();
+    match rng.below(5) {
+        0 => kept.clear(),
+        1 => kept.truncate(1),
+        2 if !kept.is_empty() => {
+            let at = rng.below(kept.len());
+            kept[at].1 = !kept[at].1;
+        }
+        _ => {}
+    }
+    // The rowid after them tells tied rows apart, or sorts the rows alone.
+    if kept.is_empty() || rng.chance(50) {
+        kept.push((col("g", "id"), rng.chance(20), None));
+    }
+    let select = &mut query.arms[0].select;
+    for (sorted, descending, collated) in kept {
+        let listed = select.iter().position(
+            |column| matches!(column, Out::Expr(value, _) if value.sql() == sorted.sql()),
+        );
+        let position = listed.unwrap_or_else(|| {
+            select.push(Out::Expr(sorted, Some(format!("k{}", select.len()))));
+            select.len() - 1
+        });
+        query.order.push((position, descending));
+        query.collate.extend(collated.map(|written| (position, written)));
+    }
+    query.order_named = rng.chance(90);
+    query.limit = Some(Limit {
+        count: 1 + rng.below(6) as u32,
+        offset: rng.chance(10).then(|| rng.below(2) as u32),
+    });
+}
+
 /// A FROM subquery that returns each column of `source`, which has the
 /// columns of the table `name`: one that passes them all on, or one that
-/// computes a column, groups its rows, adds a LEFT JOIN or keeps its first
-/// rows by a LIMIT, from which a column or all of them pass no further.
-fn through(rng: &mut Rng, source: Source, name: &str) -> Source {
+/// computes a column, groups its rows or adds a LEFT JOIN, from which a
+/// column or all of them pass no further. Some keep the first rows of an
+/// ORDER BY by a LIMIT (`first_rows`), `keys` being the statement's order
+/// over the subquery's rows.
+fn through(rng: &mut Rng, source: Source, name: &str, keys: &[Key]) -> Source {
     let shape = rng.below(10);
     let computed = (shape == 0).then(|| pick(rng, &["a", "c", "id"]));
     let select_ = columns(name)
@@ -182,13 +260,15 @@ fn through(rng: &mut Rng, source: Source, name: &str) -> Source {
         3 => vec![col("g", "id")],
         _ => Vec::new(),
     };
-    Source::Query(Box::new(Query {
-        arms: vec![Core { from, conditions, select: select_, group, distinct: false }],
-        // The first rows by the rowid.
-        order: if shape == 4 { vec![(0, false)] } else { Vec::new() },
-        limit: (shape == 4).then(|| super::limit(3)).flatten(),
+    let distinct = rng.chance(5);
+    let mut query = Query {
+        arms: vec![Core { from, conditions, select: select_, group, distinct }],
         ..Query::default()
-    }))
+    };
+    if rng.chance(45) {
+        first_rows(rng, &mut query, keys);
+    }
+    Source::Query(Box::new(query))
 }
 
 /// An expression over `sorted`'s columns: of the INTEGER `a` and `c` and the
