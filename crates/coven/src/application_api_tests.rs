@@ -369,6 +369,64 @@ async fn app_tests_count_the_steps_a_read_runs() {
     handle.close().await.unwrap();
 }
 
+/// The growth check stops a read that joins each of 1,000 notes with each other
+/// note, which runs millions of steps, and says so in its entry. The read
+/// after it on the same reader runs to its end.
+#[tokio::test]
+async fn the_growth_check_stops_a_read_past_its_steps() {
+    use crate::growth::{DeclaredRead, DeclaredStatement, StatementName};
+    use crate::{Coven, Migration, RowIdentity, SyncedTable};
+    let root = tempfile::tempdir().unwrap();
+    let handle = Coven::in_memory(root.path().into())
+        .builder()
+        .synced_tables(vec![SyncedTable::new("notes", RowIdentity::SharedKey)])
+        .migrations(vec![Migration::addition(
+            1,
+            "notes",
+            "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL)",
+        )])
+        .create_store(
+            "Steps",
+            "Test device",
+            "Ana",
+            |_| "Private".into(),
+            &[],
+            |sql, _| {
+                sql.execute(
+                "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+                 INSERT INTO notes SELECT i, 'note ' || i FROM n",
+                [],
+            )?;
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+    let read = |path: &str, sql: &str| DeclaredRead {
+        path: path.into(),
+        parameters: vec![],
+        statements: vec![DeclaredStatement { variant: None, sql: sql.into() }],
+    };
+    let reads = [
+        read("pairs", "SELECT count(*) FROM notes AS a JOIN notes AS b ON a.title > b.title"),
+        read("titles", "SELECT title FROM notes"),
+    ];
+    for _ in 0..2 {
+        let ran = crate::run_reads(&handle, &reads, 50_000, |_, _| None).await.unwrap();
+        let of = |path: &str| ran[&StatementName { read: path.into(), variant: None }].clone();
+        let stopped = of("pairs").unwrap_err();
+        assert!(stopped.starts_with("stopped after 5"), "{stopped}");
+        assert_eq!(of("titles").unwrap().rows, 1_000);
+    }
+    let pairs = reads[0].statements[0].sql.clone();
+    let after = handle
+        .read(move |sql| {
+            Ok::<_, crate::CovenError>(sql.query_row(&pairs, [], |row| row.get::<_, i64>(0))?)
+        })
+        .await;
+    assert_eq!(after.unwrap(), 499_500);
+}
+
 /// An app's test states how many statements a read ran: each `query` and
 /// `query_row` counts one, whatever rows it returns.
 #[tokio::test]

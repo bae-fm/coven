@@ -814,6 +814,13 @@ pub fn sqlite_error_is_disk(error: &sqlive::rusqlite::Error) -> bool {
     )
 }
 
+/// Whether SQLite interrupted the statement, as it does one that runs past the
+/// steps a test gives.
+#[cfg(any(test, feature = "test-utils"))]
+pub fn sqlite_error_is_interrupted(error: &sqlive::rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(sqlive::rusqlite::ErrorCode::OperationInterrupted)
+}
+
 impl From<coven_foundation::task::TaskFailed> for DbError {
     fn from(failed: coven_foundation::task::TaskFailed) -> Self {
         failed.into_error()

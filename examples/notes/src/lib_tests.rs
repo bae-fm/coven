@@ -113,7 +113,7 @@ async fn no_reads_work_grows_faster_than_the_notes() {
             .unwrap();
         added = size;
         // No read of the app binds a value.
-        let ran = run_reads(&handle, &reads, |_, _| None).await.unwrap();
+        let ran = run_reads(&handle, &reads, 10 * MOST_STEPS, |_, _| None).await.unwrap();
         stores.push(StoreRun { size, ran });
     }
     let series = Series { of: "notes".into(), stores };

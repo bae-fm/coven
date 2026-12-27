@@ -7,7 +7,7 @@ use super::HostSql;
 use crate::authorization::Policy;
 use crate::authorization::PolicyError;
 use crate::{Judging, Lookups, NoAnswer, ReadSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 impl<P: Policy> HostSql<P> {
@@ -116,14 +116,12 @@ impl<P: Policy> HostSql<P> {
         for (index, value) in parameters.iter().enumerate() {
             statement.raw_bind_parameter(index + 1, value)?;
         }
-        // SQLite calls the handler as a statement's count of steps passes
-        // each multiple of the limit, so the count starts at zero.
         statement.reset_status(rusqlite::StatementStatus::VmStep);
-        self.lookups.arm();
+        let outer = self.steps.arm(self.steps.every);
         let found = self.counting_steps(&mut statement, super::StepsOf::Lookup, |statement| {
             statement.raw_query().next().map(|row| row.is_some())
         });
-        let stopped = self.lookups.disarm();
+        let stopped = self.steps.disarm(outer);
         match found {
             Err(rusqlite::Error::SqliteFailure(error, _))
                 if error.code == rusqlite::ErrorCode::OperationInterrupted && stopped =>
@@ -149,49 +147,73 @@ fn error_as_match(found: Result<bool, NoAnswer>) -> Result<bool, NoAnswer> {
     }
 }
 
-/// What stops a lookup that runs past its steps, `LOOKUP_STEPS` but in a test
-/// that sets others. The connection's progress handler, set once as it opens,
-/// runs every that many steps of any statement and interrupts one only while
-/// a lookup has armed it.
-pub(super) struct LookupLimit(Arc<LookupState>);
+/// What stops a statement that runs past the steps it is armed with: a lookup
+/// past `LOOKUP_STEPS`, or in a test an app's read past the steps the test
+/// sets. The connection's progress handler, set once as it opens, runs every
+/// `every` steps of any statement and interrupts one only while the limit is armed.
+pub(super) struct StepLimit {
+    every: usize,
+    state: Arc<LimitState>,
+}
 
-struct LookupState {
-    armed: AtomicBool,
+struct LimitState {
+    /// How many more times the handler runs before it interrupts the
+    /// statement, or `UNARMED`.
+    left: AtomicUsize,
     stopped: AtomicBool,
 }
 
-impl LookupLimit {
+/// `LimitState::left` of the statement that an armed one runs inside, such as a
+/// read whose rows the app maps with a read of its own.
+#[must_use]
+pub(super) struct OuterLimit(usize);
+
+/// `LimitState::left` while no statement is limited.
+const UNARMED: usize = usize::MAX;
+
+impl StepLimit {
     pub(super) fn install(
         connection: &mut rusqlite::Connection,
-        steps: i32,
+        every: i32,
     ) -> rusqlite::Result<Self> {
-        let state = Arc::new(LookupState {
-            armed: AtomicBool::new(false),
+        let state = Arc::new(LimitState {
+            left: AtomicUsize::new(UNARMED),
             stopped: AtomicBool::new(false),
         });
         let handler = Arc::clone(&state);
         connection.progress_handler(
-            steps,
-            Some(move || {
-                let stop = handler.armed.load(Ordering::Relaxed);
-                if stop {
+            every,
+            Some(move || match handler.left.load(Ordering::Relaxed) {
+                UNARMED => false,
+                0 | 1 => {
                     handler.stopped.store(true, Ordering::Relaxed);
+                    true
                 }
-                stop
+                left => {
+                    handler.left.store(left - 1, Ordering::Relaxed);
+                    false
+                }
             }),
         )?;
-        Ok(Self(state))
+        let every = usize::try_from(every).expect("a limit's steps are positive");
+        Ok(Self { every, state })
     }
 
-    fn arm(&self) {
-        self.0.stopped.store(false, Ordering::Relaxed);
-        self.0.armed.store(true, Ordering::Relaxed);
+    /// Stop the statement that runs next once it has run `steps` more, rounded
+    /// up to a multiple of `every`. The statement's own count of steps starts
+    /// at zero (`reset_status`), because SQLite calls the handler as that count
+    /// passes each multiple of `every`. Returns the limit of the statement that
+    /// this one runs inside, for `disarm`.
+    pub(super) fn arm(&self, steps: usize) -> OuterLimit {
+        self.state.stopped.store(false, Ordering::Relaxed);
+        OuterLimit(self.state.left.swap(steps.div_ceil(self.every), Ordering::Relaxed))
     }
 
-    /// Whether the lookup armed since was stopped.
-    fn disarm(&self) -> bool {
-        self.0.armed.store(false, Ordering::Relaxed);
-        self.0.stopped.load(Ordering::Relaxed)
+    /// Whether the statement armed since was stopped. The statement it ran
+    /// inside, if one is limited, goes on with the limit it had.
+    pub(super) fn disarm(&self, outer: OuterLimit) -> bool {
+        self.state.left.store(outer.0, Ordering::Relaxed);
+        self.state.stopped.load(Ordering::Relaxed)
     }
 }
 

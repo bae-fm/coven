@@ -798,6 +798,14 @@ impl CovenHandle {
         self.database.test_limit_bound_parameters(parameters).await
     }
 
+    /// Stop each read of the store that runs past `most` SQLite steps, rounded
+    /// up to a multiple of 1,000, in application tests: the read fails as
+    /// interrupted. None removes the limit. Set it between calls.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn test_limit_read_steps(&self, most: Option<usize>) -> Result<(), DbError> {
+        self.database.test_limit_read_steps(most).await
+    }
+
     /// Count the work the store's connections run into `counter`, in
     /// application tests: its reads' SQLite steps, the app's and coven's
     /// narrowing apart. Install it between calls, before the measured one.

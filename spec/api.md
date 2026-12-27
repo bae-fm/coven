@@ -4348,7 +4348,9 @@ let moved = handle
   than that, instead of building a list over SQLite's limit.
 - *What every read costs, in tests.* With the test-utils feature, `run_reads`
   runs each compiled read of an app on a store and returns the SQLite steps and
-  the rows of each statement, or why it did not run. The app's build writes the list of its
+  the rows of each statement, or why it did not run. A statement stops after
+  the steps the test gives, so one that would run for minutes fails in
+  seconds. The app's build writes the list of its
   reads, and its test gives the values they bind. Ben's test runs his reads on
   stores of 10, 100 and 1,000 albums and gives the runs to `growth::failures`,
   which names each read whose steps grow faster than its rows
@@ -5057,6 +5059,11 @@ impl CovenHandle {
     /// readers can bind. A statement prepared after the call with more is
     /// refused.
     pub async fn test_limit_bound_parameters(&self, parameters: i32) -> Result<(), DbError>;
+
+    /// Stops each read of the store that runs past `most` SQLite steps,
+    /// rounded up to a multiple of 1,000. The read fails as interrupted. None
+    /// removes the limit.
+    pub async fn test_limit_read_steps(&self, most: Option<usize>) -> Result<(), DbError>;
 }
 
 /// sqlive-compose's, which coven re-exports with test-utils: the check that no
@@ -5065,12 +5072,15 @@ impl CovenHandle {
 pub use sqlive_compose::growth;
 
 /// The SQLite steps and the rows of each statement of `reads` on the store, or
-/// why the statement did not run. `value` gives what a read's parameter binds, or none
-/// where the app has no value for it.
+/// why the statement did not run to its end. `value` gives what a read's parameter binds, or none
+/// where the app has no value for it. A statement that runs past `stop_after`
+/// steps stops there, and its entry says so. The store's later reads run to
+/// their ends.
 #[cfg(feature = "test-utils")]
 pub async fn run_reads(
     handle: &CovenHandle,
     reads: &[growth::DeclaredRead],
+    stop_after: usize,
     value: impl Fn(&growth::DeclaredRead, &growth::DeclaredParameter) -> Option<types::Value>,
 ) -> CovenResult<BTreeMap<growth::StatementName, Result<growth::Ran, String>>>;
 

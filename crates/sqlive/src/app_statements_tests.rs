@@ -692,3 +692,55 @@ fn the_main_schema_stays_once_checked() {
     db.host(|writer| writer.batch("ANALYZE")).unwrap();
     db.close();
 }
+
+/// Counts the pairs of the numbers 1 to 100, in more than 10,000 steps.
+const PAIRS: &str = "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+     SELECT count(*) FROM n AS a JOIN n AS b";
+
+/// A limited read runs up to the steps the test gives each time, though its
+/// kept statement counts the steps of its earlier runs, and runs to its end
+/// once the test removes the limit.
+#[test]
+fn a_limited_read_stops_at_the_same_steps_each_time() {
+    let (db, counter) = note_of_title();
+    db.read_app(|read| {
+        read.0.test_limit_read_steps(Some(2_500));
+        for _ in 0..3 {
+            counter.take();
+            let stopped = read.query_row(PAIRS, [], |row| row.get::<_, i64>(0));
+            let code = stopped.unwrap_err().sqlite_error_code();
+            assert_eq!(code, Some(rusqlite::ErrorCode::OperationInterrupted));
+            let steps = counter.take().app_read_steps;
+            assert!((3_000..3_100).contains(&steps), "{steps}");
+        }
+        read.0.test_limit_read_steps(None);
+        assert_eq!(read.query_row(PAIRS, [], |row| row.get(0)), Ok(10_000));
+        Ok(())
+    })
+    .unwrap();
+    db.close();
+}
+
+/// A read that maps each row with another read stays limited after the other
+/// read ends.
+#[test]
+fn a_read_inside_a_limited_read_leaves_it_limited() {
+    let (db, _counter) = note_of_title();
+    db.read_app(|read| {
+        read.0.test_limit_read_steps(Some(5_000));
+        let numbers =
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 9999)
+             SELECT i FROM n";
+        let outer = read.query(numbers, [], |row| {
+            if row.get::<_, i64>(0)? == 1 {
+                read.query_row(TITLES, ["1"], |row| row.get::<_, String>(0))?;
+            }
+            Ok(())
+        });
+        let code = outer.unwrap_err().sqlite_error_code();
+        assert_eq!(code, Some(rusqlite::ErrorCode::OperationInterrupted));
+        Ok(())
+    })
+    .unwrap();
+    db.close();
+}

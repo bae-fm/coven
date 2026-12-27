@@ -81,6 +81,8 @@ pub use declaration::{
     BOUND_FILE_LIMIT,
 };
 pub use download::{ApplyOutcome, WriteWait};
+#[cfg(any(test, feature = "test-utils"))]
+pub use error::sqlite_error_is_interrupted;
 pub use error::{sqlite_error_is_disk, DbError};
 pub use file_hashes::{FileHasher, FileHashes};
 pub use file_location::{FileLocation, FileLocationKey};

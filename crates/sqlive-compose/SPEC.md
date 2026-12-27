@@ -2476,8 +2476,9 @@ and the app's allowances. The stores of one series differ in one count, such as
 and 1,000 other projects. A run says how many steps SQLite took and how many
 rows it returned. A statement fails when:
 
-- it did not run on one of the stores, because the app gave no value for a
-  parameter, SQLite failed it or the test has no run of it;
+- it did not run to its end on one of the stores, because the app gave no value
+  for a parameter, SQLite failed it, the test stopped it after a number of steps
+  or the test has no run of it;
 - it returned no row on any store, since a value that names nothing in the store
   makes each read short;
 - it took more than the most steps, on a store of any size;
@@ -2499,7 +2500,9 @@ An *allowance* lets one read do one of these things, and says why:
 - `Allows::NoRows`: return no row, such as a list of errors that the stores have
   none of.
 
-No allowance excuses a read that did not run. An allowance fails when it gives no
+No allowance excuses a read that did not run to its end, so a test that stops
+its reads gives a number of steps above what a read with `Allows::MoreSteps`
+takes. An allowance fails when it gives no
 reason, when it names no read or no series of the test, and when its read passes
 without it. The test itself fails when it has
 no series, and when a series has fewer than two stores, an empty store, or a

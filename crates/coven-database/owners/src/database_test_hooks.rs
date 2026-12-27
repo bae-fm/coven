@@ -249,6 +249,16 @@ impl StoreDatabase {
         .await
     }
 
+    /// Stop each app read on a reader of this database that runs past `most`
+    /// steps, or with none, stop none. Install while the database is quiescent.
+    pub async fn test_limit_read_steps(&self, most: Option<usize>) -> Result<(), DbError> {
+        self.call(move |inner| {
+            inner.access.database.each_reader(|reader| reader.test_limit_read_steps(most));
+            Ok::<_, DbError>(())
+        })
+        .await
+    }
+
     /// Count executed work on every connection without including counter reads.
     /// Install while the database is quiescent, before starting the measured pass.
     pub async fn test_track_work(

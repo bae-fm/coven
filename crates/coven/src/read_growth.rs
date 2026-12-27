@@ -4,12 +4,16 @@
 
 use crate::types::Value;
 use crate::{CovenError, CovenHandle, CovenResult, ToSql, WorkCounter};
+use coven_database::sqlite_error_is_interrupted;
 use sqlive_compose::growth::{DeclaredParameter, DeclaredRead, Ran, StatementName};
 use std::collections::BTreeMap;
 
 /// The SQLite steps and the rows of each statement of `reads` on this store, or
-/// why the statement did not run. `value` gives what a read's parameter binds, or none
-/// where the app has no value for it, which the statement's entry says.
+/// why the statement did not run to its end. `value` gives what a read's parameter binds, or none
+/// where the app has no value for it, which the statement's entry says. A
+/// statement that runs past `stop_after` steps stops there, and its entry says
+/// so: a statement whose work grows with the square of its rows would run for
+/// minutes on the largest store. The store's later reads run to their ends.
 ///
 /// # Errors
 ///
@@ -17,6 +21,7 @@ use std::collections::BTreeMap;
 pub async fn run_reads(
     handle: &CovenHandle,
     reads: &[DeclaredRead],
+    stop_after: usize,
     value: impl Fn(&DeclaredRead, &DeclaredParameter) -> Option<Value>,
 ) -> CovenResult<BTreeMap<StatementName, Result<Ran, String>>> {
     let mut ran = BTreeMap::new();
@@ -41,21 +46,27 @@ pub async fn run_reads(
     }
     let counter = WorkCounter::new();
     handle.test_track_work(counter.clone()).await?;
-    ran.extend(
-        handle
-            .read(move |sql| {
-                let results = runs.into_iter().map(|(name, text, bound)| {
-                    let bound: Vec<(&str, &dyn ToSql)> =
-                        bound.iter().map(|(name, value)| (name.as_str(), value as _)).collect();
-                    counter.take();
-                    let result = sql.query(&text, bound.as_slice(), |_| Ok(()));
-                    let steps = counter.take().app_read_steps;
-                    let ran = result.map(|rows| Ran { steps, rows: rows.len() });
-                    (name, ran.map_err(|error| error.to_string()))
+    handle.test_limit_read_steps(Some(stop_after)).await?;
+    let read = handle
+        .read(move |sql| {
+            let results = runs.into_iter().map(|(name, text, bound)| {
+                let bound: Vec<(&str, &dyn ToSql)> =
+                    bound.iter().map(|(name, value)| (name.as_str(), value as _)).collect();
+                counter.take();
+                let result = sql.query(&text, bound.as_slice(), |_| Ok(()));
+                let steps = counter.take().app_read_steps;
+                let ran = result.map(|rows| Ran { steps, rows: rows.len() });
+                let ran = ran.map_err(|error| match sqlite_error_is_interrupted(&error) {
+                    true => format!("stopped after {steps} steps"),
+                    false => error.to_string(),
                 });
-                Ok::<_, CovenError>(results.collect::<Vec<_>>())
-            })
-            .await?,
-    );
+                (name, ran)
+            });
+            Ok::<_, CovenError>(results.collect::<Vec<_>>())
+        })
+        .await;
+    let unlimited = handle.test_limit_read_steps(None).await;
+    ran.extend(read?);
+    unlimited?;
     Ok(ran)
 }

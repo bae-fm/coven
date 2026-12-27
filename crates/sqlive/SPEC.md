@@ -2537,6 +2537,10 @@ lookups apart, the live queries each write judged, the questions that stopped at
 `LOOKUP_STEPS`, and the footprints built, with their size and build time. A
 test that runs the same read, or the same write beside the same live query, over
 a small table and a large one fails when its steps grow with the table.
+`test_limit_read_steps` stops each app read of a connection that runs past the
+steps the test gives, until the test removes the limit. sqlive rounds that number
+up to a multiple of `LOOKUP_STEPS`. A test of a read that could run for minutes
+then fails in seconds.
 
 A live query's `runs` gives its `LiveQueryRuns`: the runs that have finished, of
 those the runs a write caused with no new request, and of those the runs whose

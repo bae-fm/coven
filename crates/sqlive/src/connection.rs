@@ -88,8 +88,12 @@ pub struct HostSql<P: Policy> {
     /// What the host adds to the authorizer's rules, shared with the
     /// authorizer.
     policy: Arc<P>,
-    /// Stops a lookup that runs too long (`live_judging.rs`).
-    lookups: live_judging::LookupLimit,
+    /// Stops a statement that runs too long (`live_judging.rs`).
+    steps: live_judging::StepLimit,
+    /// The most steps one of this connection's app reads may run, where a test
+    /// sets it.
+    #[cfg(any(test, feature = "test-utils"))]
+    most_read_steps: std::cell::Cell<Option<usize>>,
     app_statements: app_statements::AppStatements,
     /// The schema cookie while a transaction that runs no DDL holds it.
     cookie: schema_cookie::SchemaCookie,
@@ -149,7 +153,15 @@ impl<P: Policy> HostSql<P> {
     /// `LOOKUP_STEPS`.
     #[cfg(test)]
     pub(crate) fn test_limit_lookups(&mut self, steps: i32) {
-        self.lookups = live_judging::LookupLimit::install(&mut self.connection, steps).unwrap();
+        self.steps = live_judging::StepLimit::install(&mut self.connection, steps).unwrap();
+    }
+
+    /// Stop each of this connection's app reads that runs past `most` steps
+    /// from now on, rounded up to a multiple of `LOOKUP_STEPS`; it fails as
+    /// interrupted.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn test_limit_read_steps(&self, most: Option<usize>) {
+        self.most_read_steps.set(most);
     }
 
     #[cfg(any(test, feature = "test-utils"))]
@@ -227,7 +239,7 @@ impl<P: Policy> HostSql<P> {
         setup(&Setup::new(&connection, &authorization, &host_tables), &policy)?;
         let host_tables = host_tables.into_inner();
         connection.authorizer(Some(authorization.callback()))?;
-        let lookups = live_judging::LookupLimit::install(&mut connection, crate::LOOKUP_STEPS)?;
+        let steps = live_judging::StepLimit::install(&mut connection, crate::LOOKUP_STEPS)?;
         let db = Self {
             #[cfg(any(test, feature = "test-utils"))]
             work: std::cell::RefCell::new(None),
@@ -236,7 +248,9 @@ impl<P: Policy> HostSql<P> {
             connection,
             authorization,
             policy,
-            lookups,
+            steps,
+            #[cfg(any(test, feature = "test-utils"))]
+            most_read_steps: std::cell::Cell::new(None),
             app_statements: app_statements::AppStatements::new(kept),
             cookie: schema_cookie::SchemaCookie::default(),
             serving: None,
@@ -718,9 +732,22 @@ impl<P: Policy> HostSql<P> {
             }
         };
         // The work counts are the app's.
+        #[cfg(any(test, feature = "test-utils"))]
+        if self.most_read_steps.get().is_some() {
+            statement.reset_status(rusqlite::StatementStatus::VmStep);
+        }
         let result = match owner {
             crate::authorization::Owner::Host => run(statement),
-            _ => self.counting_steps(statement, StepsOf::AppRead, run),
+            _ => self.counting_steps(statement, StepsOf::AppRead, |statement| {
+                #[cfg(any(test, feature = "test-utils"))]
+                if let Some(most) = self.most_read_steps.get() {
+                    let outer = self.steps.arm(most);
+                    let result = run(statement);
+                    self.steps.disarm(outer);
+                    return result;
+                }
+                run(statement)
+            }),
         };
         self.record_app_statement(footprint.as_deref(), parameters, last.as_deref());
         #[cfg(any(test, feature = "test-utils"))]

@@ -195,10 +195,11 @@ non_owner_types = [
     # An approved join request's admission as its operation journals it: the
     # entry and the joiner's own copy, kept as written.
     "coven_sync_operations::sequence_copies::ApprovedAdmission",
-    # What stops a connection's lookups that run too long, shared with
-    # that connection's progress handler; it lives with the connection.
-    "sqlive::connection::live_judging::LookupLimit",
-    "sqlive::connection::live_judging::LookupState",
+    # What stops a connection's lookups that run too long, and in tests an
+    # app's reads past the steps the test sets, shared with that connection's
+    # progress handler; it lives with the connection.
+    "sqlive::connection::live_judging::StepLimit",
+    "sqlive::connection::live_judging::LimitState",
     # In debug builds, one live query's share of its handle's count of the
     # queries a write marked whose run hasn't returned; it lives with the
     # query's subscription (sqlive's spec, section 3).
