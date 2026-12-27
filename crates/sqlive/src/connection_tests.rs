@@ -1,4 +1,6 @@
-use crate::tests::{first, next, no_values, QueryError, TestDatabase, TestError, TestOptions};
+use crate::test_database::{
+    first, next, no_values, QueryError, TestDatabase, TestError, TestOptions,
+};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -191,7 +193,7 @@ async fn a_live_read_refuses_a_schema_with_a_table_that_has_no_primary_key() {
     );
     let mut query =
         db.subscribe_rows("SELECT value FROM keyed", no_values(), |r| r.get::<_, String>(0));
-    let error = crate::tests::next_result(&mut query).await.unwrap_err();
+    let error = crate::test_database::next_result(&mut query).await.unwrap_err();
     assert!(format!("{error:?}").contains("unkeyed"), "{error:?}");
     db.close();
 }
@@ -208,7 +210,7 @@ async fn ordinary_tables_keep_column_and_key_precision() {
         let sql = format!("SELECT value FROM items WHERE id={first}");
         let mut query = db
             .subscribe_rows(sql, no_values(), |r| r.get::<_, i64>(0))
-            .process(crate::tests::first);
+            .process(crate::test_database::first);
         assert_eq!(next(&mut query).await, 10);
         db.commit(&format!("UPDATE items SET extra=1 WHERE id={first}; UPDATE items SET value=21 WHERE id={second}; INSERT INTO others(value) VALUES('unrelated')"));
         assert!(!query.is_marked_for_rerun(), "{key}{suffix}");
@@ -313,7 +315,7 @@ async fn a_failed_rollback_keeps_both_causes_and_fails_the_handle_until_reopen()
 #[test]
 fn a_profile_inside_another_leaves_the_outer_tracing() {
     let directory = tempfile::tempdir().unwrap();
-    let bugs: panic_as_error::BugSinkRef = Arc::new(crate::tests::HeardBugs::default());
+    let bugs: panic_as_error::BugSinkRef = Arc::new(crate::test_database::HeardBugs::default());
     let (database, ()) = crate::Database::open_with(
         &directory.path().join("profiled.sqlite"),
         crate::Handle::recording_all(bugs),

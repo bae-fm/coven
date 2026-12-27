@@ -6,7 +6,7 @@
 //! value where its table's row is missing, which narrow nothing.
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 
 /// A candidate's failures belong to its verdict by a pair of columns that
 /// can hold NULL, joined by `IS`: a failure of another verdict wakes

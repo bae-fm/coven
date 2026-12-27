@@ -1,10 +1,6 @@
 //! What restoring a library-sized store on a new device costs locally, with
 //! in-memory storage, so every millisecond is coven's own work: key
-//! derivation, decryption, SQLite and the app's triggers. Run explicitly, in
-//! the release profile, with coven's info lines:
-//!
-//!   RUST_LOG=info cargo test --release -p coven --features test-utils \
-//!     --test restore_cost -- --ignored --nocapture --test-threads 1
+//! derivation, decryption, SQLite and the app's triggers.
 //!
 //! The store holds a music library's rows: 3,000 releases, 39,000 tracks and
 //! 39,000 files, written as an import writes them, ten releases a write, with
@@ -14,19 +10,17 @@
 //! the triggers' cost. Each restores from a floor, as on a store whose
 //! snapshots are a week old.
 //!
-//! `snapshot_and_replay_cost_per_byte` measures the two costs that set the
-//! snapshot gap's k (§16.2): installing a snapshot, and replaying slots,
-//! per byte, on the plain schema.
-#![cfg(feature = "test-utils")]
+//! `snapshot_cost` measures the two costs that set the snapshot gap's k
+//! (§16.2): installing a snapshot, and replaying slots, per byte, on the
+//! plain schema.
 
-#[path = "support/grace_clock.rs"]
-mod grace_clock;
-use grace_clock::GraceClock;
-
+use crate::grace_clock::GraceClock;
 use coven::{
     Clock, Coven, CovenBuilder, CovenHandle, CovenResult, CovenWrite, MemoryStorage, Migration,
-    ObjectPath, ObjectPrefix, RetryOutcome, RowIdentity, S3Credentials, SecretText, Storage, SyncedTable,
+    ObjectPath, ObjectPrefix, RetryOutcome, RowIdentity, S3Credentials, SecretText, Storage,
+    SyncedTable,
 };
+use coven_database::test_utils::{report_cost, report_time};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -244,7 +238,7 @@ async fn restore_cost(library: Library) {
     pass(&handle, &clock).await;
     pass(&handle, &clock).await;
     edit(&handle, &clock).await;
-    eprintln!("built the store in {:?} ({library:?})", building.elapsed());
+    println!("built the store in {:?} ({library:?})", building.elapsed());
     let code = handle.restore_code().await.unwrap();
     handle.close().await.unwrap();
 
@@ -253,8 +247,8 @@ async fn restore_cost(library: Library) {
         restore(&storage, &clock, device_root.path(), library, &code).await;
     let tracks = track_count(&restored).await;
     assert_eq!(tracks, (RELEASES * TRACKS_PER_RELEASE) as i64);
-    eprintln!("restored {tracks} tracks in {restored_in:?} ({library:?})");
-    coven_database::test_utils::report_time(&format!("restore/{library:?}_floor_true"), restored_in);
+    println!("restored {tracks} tracks in {restored_in:?} ({library:?})");
+    report_time(&format!("restore/{library:?}_floor_true"), restored_in);
     restored.close().await.unwrap();
 }
 
@@ -339,7 +333,7 @@ async fn snapshot_and_replay_cost(releases: usize) {
     pass(&replayed, &clock).await;
     pass(&replayed, &clock).await;
     let code = replayed.restore_code().await.unwrap();
-    eprintln!("snapshot sections: {:?}", replayed.test_snapshot_section_bytes().await.unwrap());
+    println!("snapshot sections: {:?}", replayed.test_snapshot_section_bytes().await.unwrap());
     replayed.close().await.unwrap();
     let snapshot_bytes = newest_snapshot_bytes(&storage, store).await;
     let (after_bytes, after) = slot_bytes(&storage, store).await;
@@ -351,50 +345,47 @@ async fn snapshot_and_replay_cost(releases: usize) {
     let per_mb = |time: Duration, bytes: u64| {
         time.saturating_sub(fixed).as_secs_f64() / (bytes as f64 / 1_000_000.0)
     };
-    eprintln!("an empty store restores in {fixed:?}");
-    eprintln!(
+    println!("an empty store restores in {fixed:?}");
+    println!(
         "replay: {slots} slots, {slots_bytes} bytes, in {replay:?}: b = {:.3} s per MB",
         per_mb(replay, slots_bytes)
     );
-    eprintln!(
+    println!(
         "snapshot: {snapshot_bytes} bytes, with {after} slots of {after_bytes} bytes still \
          kept, in {load:?}: a = {:.3} s per MB",
         per_mb(load, snapshot_bytes)
     );
-    eprintln!("k = a / b = {:.3}", per_mb(load, snapshot_bytes) / per_mb(replay, slots_bytes));
+    let (a, b) = (per_mb(load, snapshot_bytes), per_mb(replay, slots_bytes));
+    report_cost("snapshot_cost/install_ms_per_mb", a * 1000.0, "ms");
+    report_cost("snapshot_cost/replay_ms_per_mb", b * 1000.0, "ms");
+    println!("k = a / b = {:.3}", a / b);
 }
 
+/// Print coven's info lines, or what `RUST_LOG` asks for.
 fn logs() {
-    let installed = tracing_subscriber::fmt()
+    tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .with_writer(std::io::stderr)
-        .try_init();
-    // An earlier measurement in this process installed the subscriber.
-    if let Err(error) = installed {
-        eprintln!("keeping the installed log subscriber: {error}");
-    }
+        .init();
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn a_restore_with_triggers_and_a_floor_costs() {
+/// Restoring the store into tables with listing and search triggers.
+pub(crate) async fn restore_projections() {
     logs();
     restore_cost(Library::Projections).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn a_restore_without_triggers_with_a_floor_costs() {
+/// Restoring the store into tables without triggers.
+pub(crate) async fn restore_plain() {
     logs();
     restore_cost(Library::Plain).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn snapshot_and_replay_cost_per_byte() {
+/// The two costs that set the snapshot gap's k, on 1,000 releases.
+pub(crate) async fn snapshot_cost() {
     logs();
     snapshot_and_replay_cost(1_000).await;
 }

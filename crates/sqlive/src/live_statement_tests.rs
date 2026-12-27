@@ -1,4 +1,4 @@
-use crate::tests::{at, host, next, TestDatabase, TestError};
+use crate::test_database::{at, host, next, TestDatabase, TestError};
 
 const TITLE: &str = "SELECT title FROM notes WHERE id = ?1 ORDER BY id";
 

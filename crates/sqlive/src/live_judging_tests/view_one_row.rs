@@ -3,7 +3,7 @@
 //! depends only on the columns the view names (SPEC.md section 6).
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 
 /// Each folder a scan found, with the tags of a folder that failed and the
 /// image it leads with, read from the scan's other tables in subqueries of

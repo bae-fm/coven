@@ -6,7 +6,7 @@
 //! are narrowed by a chain of tables from the pane's folder.
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 use crate::SqlValue::{Integer, Text};
 
 /// A folder's scan names its state, the state its verdict, the verdict its

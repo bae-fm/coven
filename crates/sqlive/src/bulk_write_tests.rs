@@ -1,4 +1,4 @@
-use crate::tests::{first, next, no_values, QueryError, TestDatabase, TestOptions};
+use crate::test_database::{first, next, no_values, QueryError, TestDatabase, TestOptions};
 use crate::LiveQuery;
 
 /// A captured table of notes beside uncaptured ones: `queue`, `other`,

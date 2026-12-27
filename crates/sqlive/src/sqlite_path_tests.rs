@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{TestDatabase, TestError};
+use crate::test_database::{TestDatabase, TestError};
 use std::borrow::Cow;
 
 /// The path SQLite opens for `path`.

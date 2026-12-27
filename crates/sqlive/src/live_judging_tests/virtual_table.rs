@@ -5,7 +5,7 @@
 //! narrow nothing.
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 use crate::SqlValue;
 
 const SEARCH: &str = "CREATE TABLE albums(id TEXT PRIMARY KEY, year INTEGER);

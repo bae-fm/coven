@@ -1,11 +1,10 @@
 use crate::test_support::count;
 use crate::test_support::files::{
-    complete_uploads, namespaces, reaches_an_internal_table, runs_too_early, stage, tables,
-    trigger_is_refused, writes_a_synced_table,
+    complete_uploads, namespaces, pins_agree, reaches_an_internal_table, runs_too_early, stage,
+    tables, trigger_is_refused, writes_a_synced_table,
 };
 use crate::test_support::TestStore;
 use crate::FileDatabase;
-use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{DbError, Provenance};
 use coven_database_transactions::Migration;
 
@@ -19,20 +18,6 @@ const FOLLOWED: &str = "CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEX
      CREATE TRIGGER file_unpinned AFTER DELETE ON coven_pins BEGIN
          DELETE FROM pinned_files WHERE id IN (SELECT id FROM files WHERE file=OLD.file);
      END;";
-
-/// Whether `coven_pins` holds exactly what its source says.
-fn agrees(db: &crate::StoreDatabase) -> bool {
-    db.inspect_writer(|writer, _| {
-        writer
-            .query_row(
-                "SELECT NOT EXISTS(SELECT * FROM coven_pins EXCEPT SELECT * FROM _coven_pin_source)
-                    AND NOT EXISTS(SELECT * FROM _coven_pin_source EXCEPT SELECT * FROM coven_pins)",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap()
-    })
-}
 
 async fn open(store: &TestStore, migrations: Vec<Migration>) -> crate::StoreDatabase {
     store
@@ -82,7 +67,7 @@ async fn a_local_trigger_follows_each_pin_as_it_changes() {
     let file = pin_stored(&db).await;
     assert_eq!(pinned.next_inline().await.unwrap().unwrap(), ["7"]);
     assert_eq!(pins.next_inline().await.unwrap().unwrap(), [file.id().to_string()]);
-    assert!(agrees(&db));
+    assert!(pins_agree(&db));
     let writes = pins.runs().writes();
     let id = file.id();
     assert_eq!(count(&db, "_coven_cache"), 1);
@@ -106,7 +91,7 @@ async fn a_local_trigger_follows_each_pin_as_it_changes() {
     assert!(pinned.next_inline().await.unwrap().unwrap().is_empty());
     assert!(pins.next_inline().await.unwrap().unwrap().is_empty());
     assert_eq!(pins.runs().writes(), writes + 1);
-    assert!(agrees(&db));
+    assert!(pins_agree(&db));
     assert_eq!(count(&db, "_coven_cache"), 0);
     assert_eq!(count(&db, "_coven_file_removals"), 0);
     let title = db
@@ -153,7 +138,7 @@ async fn an_eviction_goes_with_its_write() {
     assert_eq!(count(&db, "_coven_cache"), 0);
     assert_eq!(count(&db, "_coven_file_removals"), 0);
     assert_eq!(db.files_pinned(vec![id]).await.unwrap(), vec![Some(false)]);
-    assert!(agrees(&db));
+    assert!(pins_agree(&db));
     db.close().await.unwrap();
 }
 
@@ -198,7 +183,7 @@ async fn a_migration_leaves_each_unchanged_pin_alone() {
     db.close().await.unwrap();
     let db = open(&store, migrations(true)).await;
     assert_eq!(changes(&db).await.unwrap(), pinned);
-    assert!(agrees(&db));
+    assert!(pins_agree(&db));
     db.close().await.unwrap();
 }
 
@@ -270,159 +255,4 @@ async fn the_app_writes_no_pin() {
         );
     }
     db.close().await.unwrap();
-}
-
-/// 10,000 releases of 12 files, each release with its pinned files counted
-/// by the app's local triggers.
-const RELEASES: &str =
-    "CREATE TABLE releases(id TEXT NOT NULL PRIMARY KEY, stored INTEGER NOT NULL);
-     CREATE TABLE release_files(id TEXT NOT NULL PRIMARY KEY, release_id TEXT NOT NULL,
-         file TEXT);
-     CREATE INDEX release_files_release ON release_files(release_id);
-     CREATE INDEX release_files_file ON release_files(file);
-     CREATE TABLE release_pins(release_id TEXT NOT NULL PRIMARY KEY,
-         files INTEGER NOT NULL, pinned INTEGER NOT NULL);
-     CREATE INDEX release_pins_cloud_only ON release_pins(release_id)
-         WHERE pinned<files OR files=0;
-     CREATE TRIGGER release_added AFTER INSERT ON releases BEGIN
-         INSERT INTO release_pins VALUES(NEW.id,0,0);
-     END;
-     CREATE TRIGGER release_file_added AFTER INSERT ON release_files BEGIN
-         UPDATE release_pins SET files=files+1 WHERE release_id=NEW.release_id;
-     END;
-     CREATE TRIGGER release_file_pinned AFTER INSERT ON coven_pins BEGIN
-         UPDATE release_pins SET pinned=pinned+1 WHERE release_id=
-             (SELECT release_id FROM release_files WHERE file=NEW.file);
-     END;
-     CREATE TRIGGER release_file_unpinned AFTER DELETE ON coven_pins BEGIN
-         UPDATE release_pins SET pinned=pinned-1 WHERE release_id=
-             (SELECT release_id FROM release_files WHERE file=OLD.file);
-     END;";
-
-/// The store's rows and files, then its pins: every file but the first of
-/// every tenth release. Without `follow`, with none of the triggers behind
-/// `coven_pins`, coven's or the app's, as before coven kept the table.
-async fn releases(
-    follow: bool,
-) -> (TestStore, crate::StoreDatabase, std::time::Duration, std::time::Duration) {
-    use coven_database_base::{FileColumn, RowIdentity, SyncedTable};
-    let store = TestStore::new();
-    let db = store
-        .schema(
-            vec![
-                SyncedTable::new("releases", RowIdentity::SharedKey),
-                SyncedTable::new("release_files", RowIdentity::SharedKey)
-                    .file_column(FileColumn::new("file")),
-            ],
-            RELEASES,
-        )
-        .await
-        .unwrap();
-    if !follow {
-        db.inspect_writer(|writer, _| {
-            let triggers = writer
-                .query(
-                    "SELECT name FROM sqlite_schema WHERE type='trigger'
-                     AND (name GLOB '_coven_pins_*' OR tbl_name='coven_pins')",
-                    [],
-                    |r| r.get::<_, String>(0),
-                )
-                .unwrap();
-            for trigger in triggers {
-                writer.batch(&format!("DROP TRIGGER {trigger}")).unwrap();
-            }
-        });
-    }
-    let timed = |write: &dyn Fn(&StoreSql)| {
-        let started = std::time::Instant::now();
-        db.inspect_writer(|writer, _| write(writer));
-        started.elapsed()
-    };
-    let rows = timed(&|writer| {
-        writer
-            .batch(
-                "BEGIN;
-                 WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000)
-                   INSERT INTO releases SELECT 'r' || i, 1 FROM n;
-                 WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<120000)
-                   INSERT INTO release_files(id,release_id,file) SELECT 'f' || i, 'r' || ((i-1)/12+1), 'file f' || i FROM n;",
-            )
-            .unwrap();
-        coven_database_base::internal_schema::pins::store_release_files(writer);
-        writer.batch("COMMIT").unwrap();
-    });
-    let pins = timed(&|writer| coven_database_base::internal_schema::pins::pin_releases(writer));
-    (store, db, rows, pins)
-}
-
-/// What counting the releases whose files aren't all pinned costs: probing
-/// `coven_pins` for every file, against reading the count the app's local
-/// triggers keep per release; and what keeping the table and that count
-/// costs as files and pins are written. Run explicitly.
-#[tokio::test]
-#[ignore = "one timing measurement, run explicitly"]
-async fn counting_unpinned_releases_costs() {
-    let (_store, db, rows, pins) = releases(true).await;
-    let (_bare_store, bare, bare_rows, bare_pins) = releases(false).await;
-    let count = |db: &crate::StoreDatabase, sql: String| {
-        let db = db.clone();
-        async move {
-            let mut best = std::time::Duration::MAX;
-            let mut answer = 0;
-            for _ in 0..5 {
-                let started = std::time::Instant::now();
-                let sql = sql.clone();
-                answer = db
-                    .read(move |read| {
-                        Ok::<_, DbError>(read.query_row(&sql, [], |r| r.get::<_, i64>(0))?)
-                    })
-                    .await
-                    .unwrap();
-                best = best.min(started.elapsed());
-            }
-            (answer, best)
-        }
-    };
-    let probe = "SELECT count(*) FROM releases AS r WHERE r.stored=1
-           AND (NOT EXISTS(SELECT 1 FROM release_files AS f WHERE f.release_id=r.id)
-                OR EXISTS(SELECT 1 FROM release_files AS f WHERE f.release_id=r.id
-                          AND NOT EXISTS(SELECT 1 FROM coven_pins AS p WHERE p.file=f.file)))";
-    let (probed, probing) = count(&db, probe.into()).await;
-    let (kept, keeping) = count(
-        &db,
-        "SELECT count(*) FROM release_pins AS p JOIN releases AS r ON r.id=p.release_id
-         WHERE (p.pinned<p.files OR p.files=0) AND r.stored=1"
-            .into(),
-    )
-    .await;
-    // The view coven_pins was, computed for every probe.
-    let source = probe.replace("coven_pins", "_coven_pin_source");
-    let mut computing = std::time::Duration::MAX;
-    let mut computed = 0;
-    for _ in 0..5 {
-        let started = std::time::Instant::now();
-        computed =
-            bare.inspect_writer(|writer, _| writer.query_row(&source, [], |r| r.get(0)).unwrap());
-        computing = computing.min(started.elapsed());
-    }
-    assert_eq!((probed, kept, computed), (1000, 1000, 1000));
-    assert!(agrees(&db));
-    for (metric, time) in [
-        ("write_120000_files", rows),
-        ("write_120000_files_without_the_table", bare_rows),
-        ("write_110000_pins", pins),
-        ("write_110000_pins_without_the_table", bare_pins),
-        ("probe_the_view", computing),
-        ("probe_the_table", probing),
-        ("read_the_apps_count", keeping),
-    ] {
-        crate::test_utils::report_time(&format!("unpinned_releases/{metric}"), time);
-    }
-    eprintln!(
-        "120,000 files {rows:?}, against {bare_rows:?} without the table and the app's count; \
-         110,000 pins {pins:?}, against {bare_pins:?}; probing the view {computing:?}, \
-         probing the table {probing:?}, reading the app's count {keeping:?}"
-    );
-    db.close().await.unwrap();
-    bare.close().await.unwrap();
 }

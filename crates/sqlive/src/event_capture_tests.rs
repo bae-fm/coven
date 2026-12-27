@@ -1,29 +1,12 @@
 use super::*;
-use crate::tests::{first, next, no_values, TestDatabase, TestError, TestOptions};
+use crate::test_database::{captured, TestDatabase, TestError, FAMILY};
 use crate::HandleFailure;
 use std::convert::Infallible;
-
-const SCHEMA: &str = "CREATE TABLE parent(id TEXT NOT NULL PRIMARY KEY);
-CREATE TABLE child(id TEXT NOT NULL PRIMARY KEY, parent TEXT REFERENCES parent(id) ON DELETE CASCADE);
-CREATE TABLE log(id INTEGER PRIMARY KEY, note TEXT);
-CREATE TRIGGER logged AFTER DELETE ON child BEGIN INSERT INTO log(note) VALUES(old.id); END;";
-
-/// A database of `schema` that records each operation of a write on
-/// `tables`, with every column's value before and after it.
-fn captured(schema: &str, tables: &[&str]) -> TestDatabase {
-    TestDatabase::open_with(
-        schema,
-        TestOptions {
-            captured: tables.iter().map(|table| (*table).to_owned()).collect(),
-            ..TestOptions::default()
-        },
-    )
-}
 
 /// A database of `SCHEMA` that records each operation of a write on `parent`
 /// and `child`, with every column's value before and after it.
 fn family() -> TestDatabase {
-    captured(SCHEMA, &["parent", "child"])
+    captured(FAMILY, &["parent", "child"])
 }
 
 fn summary(events: &[Operation]) -> Vec<(&str, Action)> {
@@ -89,81 +72,6 @@ fn an_uncaptured_tables_rows_are_not_copied() {
     });
     assert_eq!(summary(&events), [("parent", Action::SQLITE_INSERT)]);
     db.close();
-}
-
-/// What a write to an uncaptured table costs through sqlive, against the
-/// same SQL in plain SQLite with the same durability settings, with a live
-/// query that reads the whole table and with one that narrows by a column,
-/// whose values each write then records. Run explicitly.
-#[tokio::test]
-#[ignore = "one timing measurement, run explicitly"]
-async fn local_table_writes_against_plain_sqlite() {
-    const QUEUE: &str = "CREATE TABLE queue(lane INTEGER NOT NULL, position INTEGER NOT NULL, track TEXT NOT NULL, PRIMARY KEY(lane, position))";
-    let fill = |rows: u32| {
-        format!(
-            "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<{}) INSERT INTO queue SELECT 0, i, printf('track-%08d', i) FROM n",
-            rows - 1
-        )
-    };
-    for rows in [5_000, 50_000, 1_000_000] {
-        let directory = tempfile::tempdir().unwrap();
-        let plain = rusqlite::Connection::open(directory.path().join("plain.db")).unwrap();
-        plain
-            .execute_batch(&format!(
-                "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; {QUEUE}"
-            ))
-            .unwrap();
-        let started = std::time::Instant::now();
-        plain.execute_batch(&format!("BEGIN; {}; COMMIT", fill(rows))).unwrap();
-        let plain_insert = started.elapsed();
-        let started = std::time::Instant::now();
-        plain.execute_batch("BEGIN; DELETE FROM queue; COMMIT").unwrap();
-        let plain_delete = started.elapsed();
-
-        let db = captured(&format!("{SCHEMA} {QUEUE}"), &["parent", "child"]);
-        let mut live = db
-            .subscribe_rows("SELECT count(*) FROM queue", no_values(), |r| r.get::<_, i64>(0))
-            .process(first);
-        assert_eq!(next(&mut live).await, 0);
-        let insert = fill(rows);
-        let started = std::time::Instant::now();
-        db.write(&insert).unwrap();
-        let sqlive_insert = started.elapsed();
-        assert_eq!(next(&mut live).await, i64::from(rows));
-        let started = std::time::Instant::now();
-        db.write("DELETE FROM queue").unwrap();
-        let sqlive_delete = started.elapsed();
-        assert_eq!(next(&mut live).await, 0);
-        drop(live);
-        let mut narrow = db.subscribe_rows(
-            "SELECT position FROM queue WHERE track = 'none'",
-            no_values(),
-            |r| r.get::<_, i64>(0),
-        );
-        assert!(next(&mut narrow).await.is_empty());
-        let started = std::time::Instant::now();
-        db.write(&insert).unwrap();
-        let narrowed_insert = started.elapsed();
-        let started = std::time::Instant::now();
-        db.write("DELETE FROM queue").unwrap();
-        let narrowed_delete = started.elapsed();
-        // Past the bound, the write keeps only that the table changed.
-        assert_eq!(narrow.is_marked_for_rerun(), rows as usize > crate::ROWS_PER_TABLE);
-        db.close();
-        for (metric, time) in [
-            ("sqlive_insert", sqlive_insert),
-            ("narrowed_insert", narrowed_insert),
-            ("plain_insert", plain_insert),
-            ("sqlive_delete", sqlive_delete),
-            ("narrowed_delete", narrowed_delete),
-            ("plain_delete", plain_delete),
-        ] {
-            crate::report_time(&format!("local_table_{rows}_rows/{metric}"), time);
-        }
-        eprintln!(
-            "{rows} rows: insert {sqlive_insert:?} through sqlive, {narrowed_insert:?} narrowed, {plain_insert:?} plain; delete {sqlive_delete:?} through sqlive, {narrowed_delete:?} narrowed, {plain_delete:?} plain"
-        );
-    }
 }
 
 /// A read of a pre-update value: a virtual generated column keeps none, and

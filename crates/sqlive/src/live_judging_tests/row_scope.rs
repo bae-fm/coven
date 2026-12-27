@@ -14,7 +14,7 @@
 
 use crate::random_scopes::{a_value, b_value, key, query, write, Generated, Rng};
 use crate::random_scopes::{CAPTURED, SCHEMA, SHAPES, TABLES};
-use crate::tests::{
+use crate::test_database::{
     app, compiled, compiled_read, next, no_values, PauseAt, QueryError, TestDatabase, TestOptions,
     TestRead, HANG_GUARD,
 };

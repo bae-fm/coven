@@ -1,10 +1,8 @@
-//! What a synced insert costs through coven (§4). The library is built here
-//! as it ships, without its test-only statement profile;
-//! `a_triggered_statements_cost` inside the crate measures the same statement
-//! and triggers in plain SQLite. Run explicitly, in the release profile:
-//!
-//!   cargo test --release -p coven-database --test insert_cost -- --ignored --nocapture --test-threads=1
+//! What a synced insert costs through coven (§4), alone and as a library
+//! imports releases. The app statements measurement runs the same statement
+//! and triggers in plain SQLite.
 
+use coven_database::test_utils::{report_time, LiveSql, BUILD};
 use coven_database::DbError;
 use coven_database::{
     DatabaseBuilder, FileColumn, Migration, Namespace, Place, Provenance, RowIdentity,
@@ -39,7 +37,7 @@ async fn open(directory: &tempfile::TempDir) -> StoreDatabase {
         StoreDirectories::new(directory.path().into(), coven_foundation::task::HeardBugs::shared())
             .create_store_dir(StoreId(ids.new_id()), &ids)
             .unwrap();
-    DatabaseBuilder::new(store, coven_database::test_utils::BUILD)
+    DatabaseBuilder::new(store, BUILD)
         .synced_tables(vec![SyncedTable::new("scans", RowIdentity::SharedKey)])
         .migrations(vec![Migration::addition(1, "scans", TRIGGERED)])
         .open()
@@ -101,7 +99,7 @@ async fn open_library(directory: &tempfile::TempDir) -> StoreDatabase {
     // Apps supply time-ordered ids (bae's are UUIDv7), and sequential ids give
     // the store's indexes the same locality: 263 against 258 microseconds a
     // row. The bench measures the shape apps run, not coven's random default.
-    DatabaseBuilder::new(store, coven_database::test_utils::BUILD)
+    DatabaseBuilder::new(store, BUILD)
         .id_source(ids.clone())
         .synced_tables(vec![
             SyncedTable::new("albums", RowIdentity::SharedKey),
@@ -199,7 +197,7 @@ async fn import(files: bool, live: bool) -> Duration {
         for sql in JOINED {
             let album = uuid(1, watched);
             let mut query: coven_database::LiveQuery<_, DbError> =
-                db.subscribe(coven_database::test_utils::LiveSql::new(sql, &[&album], |r| {
+                db.subscribe(LiveSql::new(sql, &[&album], |r| {
                     r.get::<_, coven_database::types::Value>(0)
                 }));
             assert!(!query.next_inline().await.unwrap().unwrap().is_empty(), "{sql}");
@@ -233,23 +231,21 @@ async fn import(files: bool, live: bool) -> Duration {
     times[times.len() / 2] / (RELEASES * RELEASE_ROWS) as u32
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn a_release_imports_cost() {
+/// A row's cost as releases are imported without files.
+pub(crate) async fn release_import() {
     let per_row = import(false, false).await;
-    coven_database::test_utils::report_time("release_import/per_row", per_row);
-    eprintln!(
+    report_time("release_import/per_row", per_row);
+    println!(
         "per row of a release, {} rows a write, no files: {per_row:?}",
         RELEASES * RELEASE_ROWS,
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn a_release_imports_cost_with_joined_live_queries_open() {
+/// The same import with the joined live queries open.
+pub(crate) async fn release_import_with_live_queries() {
     let per_row = import(false, true).await;
-    coven_database::test_utils::report_time("release_import_with_live_queries/per_row", per_row);
-    eprintln!(
+    report_time("release_import_with_live_queries/per_row", per_row);
+    println!(
         "per row of a release, {} rows a write, no files, {} joined live queries open: {per_row:?}",
         RELEASES * RELEASE_ROWS,
         JOINED.len(),
@@ -263,9 +259,7 @@ const RUNS: usize = 200;
 /// `WRITES` writes, as a live query and as a one-shot read of the same SQL.
 /// The live query's request switches between two albums, so each run
 /// answers a new request and records its scope anew; the read follows it.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn a_joined_live_querys_run_cost() {
+pub(crate) async fn joined_query_runs() {
     let directory = tempfile::tempdir().unwrap();
     let db = open_library(&directory).await;
     for write in 0..WRITES {
@@ -273,9 +267,7 @@ async fn a_joined_live_querys_run_cost() {
     }
     for (index, sql) in JOINED.into_iter().enumerate() {
         let mut query = db.subscribe_reconfigurable::<_, _, DbError>(uuid(1, 0), move |album| {
-            Ok(coven_database::test_utils::LiveSql::new(sql, &[album], |r| {
-                r.get::<_, coven_database::types::Value>(0)
-            }))
+            Ok(LiveSql::new(sql, &[album], |r| r.get::<_, coven_database::types::Value>(0)))
         });
         assert!(!query.next_inline().await.unwrap().result.unwrap().is_empty(), "{sql}");
         let requests = query.requests();
@@ -300,33 +292,25 @@ async fn a_joined_live_querys_run_cost() {
         }
         live.sort();
         once.sort();
-        coven_database::test_utils::report_time(
-            &format!("joined_query_{index}/live_run"),
-            live[RUNS / 2],
-        );
-        coven_database::test_utils::report_time(
-            &format!("joined_query_{index}/one_shot_read"),
-            once[RUNS / 2],
-        );
-        eprintln!("{sql}\n  a live run {:?}, a one-shot read {:?}", live[RUNS / 2], once[RUNS / 2]);
+        report_time(&format!("joined_query_{index}/live_run"), live[RUNS / 2]);
+        report_time(&format!("joined_query_{index}/one_shot_read"), once[RUNS / 2]);
+        println!("{sql}\n  a live run {:?}, a one-shot read {:?}", live[RUNS / 2], once[RUNS / 2]);
     }
     db.close().await.unwrap();
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn a_release_with_files_imports_cost() {
+/// The same import with a file staged for each track.
+pub(crate) async fn release_import_with_files() {
     let per_row = import(true, false).await;
-    coven_database::test_utils::report_time("release_import_with_files/per_row", per_row);
-    eprintln!(
+    report_time("release_import_with_files/per_row", per_row);
+    println!(
         "per row of a release, {} rows a write, a file staged per track: {per_row:?}",
         RELEASES * RELEASE_ROWS,
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn a_synced_inserts_cost() {
+/// A synced insert's cost, committed in writes of many rows.
+pub(crate) async fn synced_insert() {
     let directory = tempfile::tempdir().unwrap();
     let db = open(&directory).await;
     let mut coven_times = Vec::new();
@@ -351,6 +335,6 @@ async fn a_synced_inserts_cost() {
     assert_eq!(listed, (ROWS * WRITES) as i64);
     db.close().await.unwrap();
     let per_insert = median(coven_times);
-    coven_database::test_utils::report_time("synced_insert/committed", per_insert);
-    eprintln!("per synced insert, committed in writes of {ROWS}: {per_insert:?}");
+    report_time("synced_insert/committed", per_insert);
+    println!("per synced insert, committed in writes of {ROWS}: {per_insert:?}");
 }

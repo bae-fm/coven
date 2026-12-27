@@ -4,7 +4,7 @@
 //! compare (SPEC.md section 6).
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 
 /// A list of releases under shelf headers, and the tables a row of it reads.
 /// No statement below names a `seen` column. Release 11 shows under header

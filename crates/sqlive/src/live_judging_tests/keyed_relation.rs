@@ -4,7 +4,7 @@
 //! them (SPEC.md section 8).
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 use crate::SqlValue::Text;
 
 /// Two scanned folders, `/a` hashed `ha` and `/b` hashed `hb`, each crediting

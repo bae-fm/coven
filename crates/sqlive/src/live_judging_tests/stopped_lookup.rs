@@ -2,7 +2,7 @@
 //! conditions still can (SPEC.md section 7).
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 use crate::SqlValue::Text;
 
 /// 1,000 parents of kind `one` with no index on their label, which a lookup

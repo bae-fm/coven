@@ -1,8 +1,7 @@
 use super::*;
-use crate::tests::{no_values, QueryError, TestDatabase, TestError, TestOptions, TestRead};
+use crate::test_database::{options, TestDatabase, TestError, TestOptions};
 use crate::{HostSql, NoPolicy};
 use std::path::Path;
-use std::sync::Arc;
 
 /// A choice for every setting, each unlike SQLite's default and within what
 /// SQLite keeps as given.
@@ -53,15 +52,6 @@ const NOTES: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT
 /// A database of notes under `settings`, checkpointed as they ask.
 fn notes(settings: SqliteSettings) -> TestDatabase {
     TestDatabase::open_with(NOTES, options(settings))
-}
-
-/// The options of a database under `settings`, checkpointed as they ask.
-fn options(settings: SqliteSettings) -> TestOptions {
-    TestOptions {
-        checkpoint_pages: settings.checkpoint_pages(),
-        settings,
-        ..TestOptions::default()
-    }
 }
 
 /// The options of a database under `settings` whose opening must not write:
@@ -539,173 +529,6 @@ fn an_app_write_cant_analyze() {
         result => panic!("expected the refusal, received {result:?}"),
     }
     db.close();
-}
-
-/// What gathering statistics costs on a database of a music library's
-/// size: four tables of 20,000 rows, each with its key and two indexes. Run
-/// explicitly.
-#[test]
-#[ignore = "one timing measurement, run explicitly"]
-fn gathering_statistics_on_a_library_sized_database() {
-    let tables = ["releases", "tracks", "files", "artists"];
-    let schema = tables
-        .iter()
-        .map(|table| {
-            format!(
-                "CREATE TABLE {table}(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, position INTEGER NOT NULL);
-                 CREATE INDEX {table}_title ON {table}(title);
-                 CREATE INDEX {table}_position ON {table}(position, title);"
-            )
-        })
-        .collect::<String>();
-    let db = TestDatabase::open(&schema);
-    db.host(|writer| {
-        for table in tables {
-            writer
-                .batch(&format!(
-                    "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
-                     INSERT INTO {table} SELECT printf('id-%06d',i), printf('title %05d', i % 4999), i % 97 FROM n"
-                ))
-                .unwrap();
-        }
-    });
-    let path = db.path().to_owned();
-    let _directory = db.close_keeping_file();
-    // SQLite decides what to analyze from the statistics a connection loaded
-    // as it read the schema, so each run starts on a fresh connection to the
-    // closed database's file, as an open does.
-    let fresh = || rusqlite::Connection::open(&path).unwrap();
-    let timed = |sql: &str| {
-        let connection = fresh();
-        connection.execute_batch("SELECT 1 FROM sqlite_schema").unwrap();
-        let started = std::time::Instant::now();
-        connection.execute_batch(sql).unwrap();
-        started.elapsed()
-    };
-    // A fresh database has no statistics tables yet, so each run starts from
-    // none, as the first one does.
-    let forget = || {
-        fresh()
-            .execute_batch("DROP TABLE IF EXISTS sqlite_stat1; DROP TABLE IF EXISTS sqlite_stat4")
-            .unwrap()
-    };
-    forget();
-    let first = timed("PRAGMA optimize=0x10012");
-    let unchanged = timed("PRAGMA optimize=0x10012");
-    forget();
-    let whole = timed("PRAGMA analysis_limit=0; ANALYZE");
-    for (metric, time) in [
-        ("first_optimize", first),
-        ("optimize_nothing_changed", unchanged),
-        ("analyze_every_row", whole),
-    ] {
-        crate::report_time(&format!("statistics/{metric}"), time);
-    }
-    eprintln!(
-        "first optimize {first:?}; again, nothing changed {unchanged:?}; ANALYZE of every row {whole:?}"
-    );
-}
-
-/// Who reads while the writer commits.
-#[derive(Clone, Copy, Debug)]
-enum Reading {
-    /// Nobody.
-    None,
-    /// A live query over the whole table, run again after each commit.
-    LiveQuery,
-    /// A read of the whole table, again and again with no pause, for as
-    /// long as the writes go on.
-    Unpaused,
-}
-
-/// How long `commits` small writes take, each adding four rows of 4 KB,
-/// while reads run as `reading` says; the largest size the WAL file reached;
-/// and its size when the writes ended.
-async fn timed_writes(
-    commits: usize,
-    reading: Reading,
-    settings: SqliteSettings,
-) -> (Duration, u64, u64) {
-    let db = Arc::new(TestDatabase::open_with(
-        "CREATE TABLE blobs(id INTEGER PRIMARY KEY, body BLOB NOT NULL)",
-        options(settings),
-    ));
-    let wal = {
-        let mut path = db.path().to_owned().into_os_string();
-        path.push("-wal");
-        std::path::PathBuf::from(path)
-    };
-    let size = || std::fs::metadata(&wal).map_or(0, |m| m.len());
-    const WHOLE: &str = "SELECT count(*),sum(length(body)) FROM blobs";
-    let read = |sql: TestRead<'_>| -> Result<(i64, Option<i64>), QueryError> {
-        Ok(sql.query_row(WHOLE, [], |r| Ok((r.get(0)?, r.get(1)?)))?)
-    };
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let reader = match reading {
-        Reading::None => None,
-        Reading::LiveQuery => {
-            let mut query = db.subscribe_rows(WHOLE, no_values(), |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
-            });
-            Some(tokio::spawn(async move { while let Some(Ok(_)) = query.next_inline().await {} }))
-        }
-        Reading::Unpaused => {
-            let reading = Arc::clone(&db);
-            let stop = Arc::clone(&stop);
-            Some(tokio::task::spawn_blocking(move || {
-                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    reading.read_app(read).unwrap();
-                }
-            }))
-        }
-    };
-    let mut largest = 0;
-    let started = std::time::Instant::now();
-    for _ in 0..commits {
-        db.write("INSERT INTO blobs(body) SELECT randomblob(4000) FROM (VALUES(1),(2),(3),(4))")
-            .unwrap();
-        largest = largest.max(size());
-    }
-    let elapsed = started.elapsed();
-    let ended = size();
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    if let Some(reader) = reader {
-        reader.abort();
-        drop(reader.await);
-    }
-    Arc::into_inner(db).expect("the readers let go of the database").close();
-    (elapsed, largest, ended)
-}
-
-/// What a writer's commits cost while a live query over its table runs
-/// again after each one, or a reader reads it with no pause at all, against
-/// nobody reading: a reader keeps a snapshot open nearly all the time, which
-/// a checkpoint must wait for. Run explicitly.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "one timing measurement, run explicitly"]
-async fn commits_under_a_rerunning_live_query_cost() {
-    let off = SqliteSettings {
-        wal_autocheckpoint: Some(WalAutocheckpoint::Off),
-        ..SqliteSettings::default()
-    };
-    for (name, settings) in [("default checkpoints", SqliteSettings::default()), ("none", off)] {
-        for reading in [Reading::None, Reading::LiveQuery, Reading::Unpaused] {
-            let (elapsed, largest, ended) = timed_writes(2000, reading, settings.clone()).await;
-            let metric = format!("commits/{name}/{reading:?}");
-            crate::report_time(&format!("{metric}/elapsed"), elapsed);
-            crate::report_cost(
-                &format!("{metric}/wal_largest_kb"),
-                (largest / 1024) as f64,
-                "count",
-            );
-            crate::report_cost(&format!("{metric}/wal_end_kb"), (ended / 1024) as f64, "count");
-            eprintln!(
-                "{name}, reading {reading:?}: 2,000 commits in {elapsed:?}, WAL at most {} KB, {} KB at the end",
-                largest / 1024,
-                ended / 1024
-            );
-        }
-    }
 }
 
 /// Notes with an FTS5 index that a trigger keeps. FTS5 writes two rows of its

@@ -1,4 +1,6 @@
-use crate::tests::{compiled_read, no_values, QueryError, TestDatabase, TestError, TestOptions};
+use crate::test_database::{
+    compiled_read, no_values, QueryError, TestDatabase, TestError, TestOptions,
+};
 use crate::{CommitPoint, HostTables, LiveQuery, SqlValue};
 
 /// Tracks, the uploads the host has under way, by track, and its network.
@@ -323,7 +325,7 @@ fn a_connection_keeps_the_rows_it_reads() {
 async fn a_compiled_read_of_a_host_table_runs_with_its_shipped_footprint() {
     let built = DECLARED.join(";") + ";" + SCHEMA;
     let probe = crate::SchemaProbe::open(std::slice::from_ref(&built), &[], &[]).unwrap();
-    let statement = crate::tests::compiled(
+    let statement = crate::test_database::compiled(
         &probe,
         "SELECT track || ' ' || sent FROM album_sending WHERE album = 'a'",
     )

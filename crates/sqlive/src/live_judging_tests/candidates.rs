@@ -3,7 +3,7 @@
 //! before or after it, and those whose scope has no such key, however many
 //! other live queries wait (SPEC.md section 7).
 
-use crate::tests::{at, next, no_values, QueryError, TestDatabase};
+use crate::test_database::{at, next, no_values, QueryError, TestDatabase};
 use crate::{ConnectionWorkCounter, LiveQuery};
 
 const SCHEMA: &str = "CREATE TABLE tracks(id INTEGER PRIMARY KEY, release INTEGER, title TEXT)";

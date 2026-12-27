@@ -3,7 +3,7 @@
 //! picker read: a USING join, CTEs read inside subqueries, a row value
 //! compared with a subquery, and a row value equality between two tables.
 
-use crate::tests::{at, next, TestDatabase};
+use crate::test_database::{at, next, TestDatabase};
 
 const SCHEMA: &str =
     "CREATE TABLE scan(id INTEGER PRIMARY KEY, root TEXT, path TEXT, hash TEXT, rev INTEGER);

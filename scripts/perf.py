@@ -5,15 +5,16 @@
     scripts/perf.sh run [--repeat N] [scenario...]
     scripts/perf.sh accept [scenario...]
 
-A scenario is one of the workspace's ignored measurements (the `SCENARIOS`
-table: its Bazel test target and the test it runs, and how perf.py reads its
-numbers). They run on a person's machine on demand, built as cargo's release
-profile builds (`--config=perf`), on an otherwise idle machine; no runner
-holds them and GitHub never does. `bazel run` builds the target, on NativeLink,
-and runs it on this machine. perf.py runs Bazel as `builds bazel`, or as the
-command BAZEL names.
+A scenario is one or more of the workspace's measurements (the `SCENARIOS`
+table: each measurement's program and name). A crate's program is its
+`test_measure` target (bazel/rust_test.bzl), which runs one measurement in a
+process. The measurements run on a person's machine on demand, built as
+cargo's release profile builds (`--config=perf`), on an otherwise idle
+machine; no CI run and no GitHub workflow starts them. `bazel run` builds the
+program, on NativeLink, and runs it on this machine. perf.py runs Bazel as
+`builds bazel`, or as the command BAZEL names.
 
-`run` runs each scenario's command `--repeat` times (3 by default). A number's
+`run` runs each scenario's measurements `--repeat` times (3 by default). A number's
 value is the median over those runs, its spread is (largest - smallest) /
 median. Every number is a cost, so lower is better. It is compared with the
 baseline in `perf/baselines/<machine>.json`, committed per machine, so
@@ -72,112 +73,141 @@ COST = re.compile(r"^COST metric=(\S+) value=(\S+) unit=(\S+)$")
 
 
 @dataclass(frozen=True)
+class Measurement:
+    # A measurement program's Bazel target, and the name of one of its
+    # measurements (its argument).
+    target: str
+    name: str
+
+
+@dataclass(frozen=True)
 class Scenario:
     name: str
-    # The arguments to `bazel run`: the configuration, the test target and the
-    # test binary's own arguments.
-    bazel: tuple[str, ...]
+    measurements: tuple[Measurement, ...]
     summary: str
 
 
-def test_command(target: str, filter_: str, package: str = "coven-database") -> tuple[str, ...]:
-    return (
-        "--config=perf", f"//crates/{package}:{target}",
-        "--", *([filter_] if filter_ else []), "--ignored", "--nocapture", "--test-threads", "1",
-    )  # fmt: skip
-
-
-LIB = "unit_tests"
+SQLIVE = "//crates/sqlive:test_measure"
+FOUNDATION = "//crates/coven-foundation:test_measure"
+DATABASE = "//crates/coven-database:test_measure"
+OWNERS = "//crates/coven-database/owners:test_measure"
+COVEN = "//crates/coven:test_measure"
 
 SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "app-statements",
-        test_command("test_local_write_cost", "a_triggered_statements_cost"),
+        (Measurement(DATABASE, "app-statements"),),
         "an app statement whose triggers reach a view, against plain SQLite",
     ),
     Scenario(
         "local-table-writes",
-        test_command("test_local_write_cost", "local_table_writes_against_plain_sqlite"),
+        (Measurement(DATABASE, "local-table-writes"),),
         "filling and clearing a device-local table, against plain SQLite",
     ),
     Scenario(
         "joined-live-query",
-        test_command(LIB, "joined_runs_against_one_shot_reads", "coven-database/owners"),
+        (Measurement(OWNERS, "joined-live-query"),),
         "a live run of a joined query, against a one-shot read",
     ),
     Scenario(
         "statistics",
-        test_command(LIB, "gathering_statistics_on_a_library_sized_database", "sqlive"),
+        (Measurement(SQLIVE, "statistics"),),
         "gathering statistics on a library-sized database",
     ),
     Scenario(
         "commits-under-live-query",
-        test_command("test_local_write_cost", "commits_under_a_rerunning_live_query_cost"),
+        (Measurement(DATABASE, "commits-under-live-query"),),
         "a writer's commits while a live query reruns or a reader reads",
     ),
     Scenario(
         "sqlive-app-statements",
-        test_command(LIB, "a_triggered_statements_cost", "sqlive"),
+        (Measurement(SQLIVE, "app-statements"),),
         "the same app statement through sqlive alone, against plain SQLite",
     ),
     Scenario(
         "sqlive-local-table-writes",
-        test_command(LIB, "local_table_writes_against_plain_sqlite", "sqlive"),
+        (Measurement(SQLIVE, "local-table-writes"),),
         "filling and clearing a table through sqlive alone, against plain SQLite",
     ),
     Scenario(
         "sqlive-joined-live-query",
-        test_command(LIB, "joined_runs_against_one_shot_reads", "sqlive"),
+        (Measurement(SQLIVE, "joined-live-query"),),
         "the same joined query and credit writes through sqlive alone",
     ),
     Scenario(
         "sqlive-commits-under-live-query",
-        test_command(LIB, "commits_under_a_rerunning_live_query_cost", "sqlive"),
+        (Measurement(SQLIVE, "commits-under-live-query"),),
         "a writer's commits through sqlive alone while a live query reruns or a reader reads",
     ),
     Scenario(
+        "judged-writes",
+        (Measurement(SQLIVE, "judged-writes"),),
+        "a write's cost per row with live queries holding conditions SQLite judges",
+    ),
+    Scenario(
         "sending-state",
-        test_command(LIB, "reading_what_is_being_sent_costs", "coven-database/owners"),
+        (Measurement(DATABASE, "sending-state"),),
         "reading the upload queue's sending state",
     ),
     Scenario(
         "queue-by-release",
-        test_command(LIB, "reading_the_queue_by_release_costs", "coven-database/owners"),
+        (Measurement(OWNERS, "queue-by-release"),),
         "reading the upload queue by release",
     ),
     Scenario(
         "unpinned-releases",
-        test_command(LIB, "counting_unpinned_releases_costs", "coven-database/owners"),
+        (Measurement(OWNERS, "unpinned-releases"),),
         "counting unpinned releases, and keeping the count",
     ),
     Scenario(
+        "staged-batch",
+        (Measurement(FOUNDATION, "staged-batch"),),
+        "a batch of staged copies as the files folder fills, in three layouts",
+    ),
+    Scenario(
         "store-size",
-        test_command(LIB, "ten_thousand_row_store_size", "coven-database/owners"),
+        (Measurement(OWNERS, "store-size"),),
         "the size in bytes of a 10,000-row store (unit count)",
     ),
     Scenario(
         "write-cost-per-row",
-        test_command("test_execution_capture", "write_cost_per_row_as_the_table_grows"),
+        (Measurement(DATABASE, "write-cost-per-row"),),
         "a write's cost as a synced table grows",
     ),
     Scenario(
         "insert-cost",
-        test_command("test_insert_cost", ""),
+        (
+            Measurement(DATABASE, "synced-insert"),
+            Measurement(DATABASE, "release-import"),
+            Measurement(DATABASE, "release-import-with-live-queries"),
+            Measurement(DATABASE, "release-import-with-files"),
+            Measurement(DATABASE, "joined-query-runs"),
+        ),
         "a synced insert, a release import and joined live queries",
     ),
     Scenario(
         "restore-plain",
-        test_command("test_restore_cost", "a_restore_without_triggers_with_a_floor_costs", "coven"),
+        (Measurement(COVEN, "restore-plain"),),
         "restoring a 39,000-track store from a floor, tables without triggers",
     ),
     Scenario(
         "restore-projections",
-        test_command("test_restore_cost", "a_restore_with_triggers_and_a_floor_costs", "coven"),
+        (Measurement(COVEN, "restore-projections"),),
         "restoring the same store into tables with listing and search triggers",
     ),
     Scenario(
+        "snapshot-cost",
+        (Measurement(COVEN, "snapshot-cost"),),
+        "installing a snapshot and replaying slots, per byte (the snapshot gap's k)",
+    ),
+    Scenario(
+        "snapshot-growth",
+        (Measurement(COVEN, "snapshot-growth"),),
+        "a snapshot's and a store's bytes as one note is edited (unit count)",
+    ),
+    Scenario(
         "bulk-write-cost",
-        test_command("test_bulk_write_cost", ""),
+        (Measurement(DATABASE, "bulk-write"),),
         "filling and clearing a device-local table through a write and a bulk write",
     ),
 )
@@ -250,25 +280,39 @@ def bazel() -> list[str]:
     return os.environ.get("BAZEL", "builds bazel").split()
 
 
+def program_command(measurement: Measurement) -> list[str]:
+    """The command that builds a measurement's program and runs it on this
+    machine, whose baseline the numbers are compared with and accepted into."""
+    return [*bazel(), "run", "--config=perf", measurement.target, "--", measurement.name]
+
+
 def run_once(scenario: Scenario) -> tuple[int, str]:
-    # `bazel run` runs the test on this machine, whose baseline the numbers
-    # are compared with and accepted into.
-    process = subprocess.run(
-        [*bazel(), "run", *scenario.bazel],
-        cwd=ROOT,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        errors="replace",
-        check=False,
-    )
-    return process.returncode, process.stdout
+    """Run each of a scenario's measurements in a process of its own, up to
+    the first that fails: its exit status, and what they printed."""
+    outputs = []
+    status = 0
+    for measurement in scenario.measurements:
+        process = subprocess.run(
+            program_command(measurement),
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+        outputs.append(process.stdout)
+        status = process.returncode
+        if status != 0:
+            break
+    return status, "\n".join(outputs)
 
 
 def command_list(_: argparse.Namespace) -> int:
     for scenario in SCENARIOS:
-        print(f"{scenario.name:26} {scenario.summary}")
-        print(f"{'':26} {' '.join(bazel())} run {' '.join(scenario.bazel)}")
+        print(f"{scenario.name:32} {scenario.summary}")
+        for measurement in scenario.measurements:
+            print(f"{'':32} {' '.join(program_command(measurement))}")
     return 0
 
 

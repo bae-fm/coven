@@ -1,19 +1,16 @@
 //! What coven's own writes cost: an app write through coven's channel,
 //! policy and capture, against the same SQL in plain SQLite, and while live
-//! queries and readers run. The measurements run explicitly, in the release
-//! profile, as scenarios of `scripts/perf.sh`.
+//! queries and readers run.
 
 use coven_database::test_support::TestStore;
+use coven_database::test_utils::{report_cost, report_time, LiveSql};
 use coven_database_base::{DbError, RowIdentity, SqliteSettings, SyncedTable, WalAutocheckpoint};
 use sqlive::triggered_inserts::SCHEMA as TRIGGERED;
 use std::time::Duration;
 
 /// What one app statement whose triggers reach a view costs through coven,
-/// against plain SQLite preparing it each time and from its cache. Run
-/// explicitly.
-#[tokio::test]
-#[ignore = "one timing measurement, run explicitly"]
-async fn a_triggered_statements_cost() {
+/// against plain SQLite preparing it each time and from its cache.
+pub(crate) async fn app_statements() {
     const STATEMENTS: usize = 500;
     const INSERT: &str = "INSERT INTO scans VALUES (?1, ?2, ?3)";
     let directory = tempfile::tempdir().unwrap();
@@ -93,7 +90,7 @@ async fn a_triggered_statements_cost() {
         ("triggered_miss/plain_preparing_each", fresh_miss),
         ("triggered_miss/plain_cached", cached_miss),
     ] {
-        coven_database::test_utils::report_time(metric, time);
+        report_time(metric, time);
     }
     eprintln!(
         "insert per statement: coven {coven:?}; plain SQLite preparing each {fresh:?}, from its cache {cached:?}"
@@ -113,10 +110,8 @@ fn tables() -> Vec<SyncedTable> {
 /// What a write to a device-local table costs through coven, against the
 /// same SQL in plain SQLite with coven's durability settings, with a live
 /// query that reads the whole table and with one that narrows by a column,
-/// whose values each write then records. Run explicitly.
-#[tokio::test]
-#[ignore = "one timing measurement, run explicitly"]
-async fn local_table_writes_against_plain_sqlite() {
+/// whose values each write then records.
+pub(crate) async fn local_table_writes() {
     const QUEUE: &str = "CREATE TABLE queue(lane INTEGER NOT NULL, position INTEGER NOT NULL, track TEXT NOT NULL, PRIMARY KEY(lane, position))";
     let fill = |rows: u32| {
         format!(
@@ -145,12 +140,8 @@ async fn local_table_writes_against_plain_sqlite() {
             .open()
             .await
             .unwrap();
-        let mut live: coven_database_base::LiveQuery<_, DbError> = db.subscribe(
-            coven_database::test_utils::LiveSql::of("SELECT count(*) FROM queue", |r| {
-                r.get::<_, i64>(0)
-            })
-            .one(),
-        );
+        let mut live: coven_database_base::LiveQuery<_, DbError> =
+            db.subscribe(LiveSql::of("SELECT count(*) FROM queue", |r| r.get::<_, i64>(0)).one());
         assert_eq!(live.next_inline().await.expect("the live query answers").unwrap(), 0);
         let insert: &'static str = Box::leak(fill(rows).into_boxed_str());
         let started = std::time::Instant::now();
@@ -165,11 +156,10 @@ async fn local_table_writes_against_plain_sqlite() {
         let coven_delete = started.elapsed();
         assert_eq!(live.next_inline().await.expect("the live query answers").unwrap(), 0);
         drop(live);
-        let mut narrow: coven_database_base::LiveQuery<_, DbError> =
-            db.subscribe(coven_database::test_utils::LiveSql::of(
-                "SELECT position FROM queue WHERE track = 'none'",
-                |r| r.get::<_, i64>(0),
-            ));
+        let mut narrow: coven_database_base::LiveQuery<_, DbError> = db
+            .subscribe(LiveSql::of("SELECT position FROM queue WHERE track = 'none'", |r| {
+                r.get::<_, i64>(0)
+            }));
         assert!(narrow.next_inline().await.expect("the live query answers").unwrap().is_empty());
         let started = std::time::Instant::now();
         coven_database::test_support::sql(&db, insert).await.unwrap();
@@ -188,10 +178,7 @@ async fn local_table_writes_against_plain_sqlite() {
             ("narrowed_delete", narrowed_delete),
             ("plain_delete", plain_delete),
         ] {
-            coven_database::test_utils::report_time(
-                &format!("local_table_{rows}_rows/{metric}"),
-                time,
-            );
+            report_time(&format!("local_table_{rows}_rows/{metric}"), time);
         }
         eprintln!(
             "{rows} rows: insert {coven_insert:?} through coven, {narrowed_insert:?} narrowed, {plain_insert:?} plain; delete {coven_delete:?} through coven, {narrowed_delete:?} narrowed, {plain_delete:?} plain"
@@ -250,7 +237,7 @@ async fn timed_writes(
                 Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
             };
             let mut query: coven_database_base::LiveQuery<_, DbError> =
-                db.subscribe(coven_database::test_utils::LiveSql::of(WHOLE, whole).one());
+                db.subscribe(LiveSql::of(WHOLE, whole).one());
             Some(tokio::spawn(async move { while let Some(Ok(_)) = query.next_inline().await {} }))
         }
         Reading::Unpaused => {
@@ -285,10 +272,8 @@ async fn timed_writes(
 /// What a writer's commits cost while a live query over its table runs
 /// again after each one, or a reader reads it with no pause at all, against
 /// nobody reading: a reader keeps a snapshot open nearly all the time, which
-/// a checkpoint must wait for. Run explicitly.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "one timing measurement, run explicitly"]
-async fn commits_under_a_rerunning_live_query_cost() {
+/// a checkpoint must wait for.
+pub(crate) async fn commits_under_live_query() {
     let off = SqliteSettings {
         wal_autocheckpoint: Some(WalAutocheckpoint::Off),
         ..SqliteSettings::default()
@@ -297,17 +282,9 @@ async fn commits_under_a_rerunning_live_query_cost() {
         for reading in [Reading::None, Reading::LiveQuery, Reading::Unpaused] {
             let (elapsed, largest, ended) = timed_writes(2000, reading, settings.clone()).await;
             let metric = format!("commits/{name}/{reading:?}");
-            coven_database::test_utils::report_time(&format!("{metric}/elapsed"), elapsed);
-            coven_database::test_utils::report_cost(
-                &format!("{metric}/wal_largest_kb"),
-                (largest / 1024) as f64,
-                "count",
-            );
-            coven_database::test_utils::report_cost(
-                &format!("{metric}/wal_end_kb"),
-                (ended / 1024) as f64,
-                "count",
-            );
+            report_time(&format!("{metric}/elapsed"), elapsed);
+            report_cost(&format!("{metric}/wal_largest_kb"), (largest / 1024) as f64, "count");
+            report_cost(&format!("{metric}/wal_end_kb"), (ended / 1024) as f64, "count");
             eprintln!(
                 "{name}, reading {reading:?}: 2,000 commits in {elapsed:?}, WAL at most {} KB, {} KB at the end",
                 largest / 1024,

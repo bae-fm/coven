@@ -39,6 +39,8 @@ mod lazy_connection;
 mod live_query;
 #[cfg(any(test, feature = "test-utils"))]
 mod live_query_runs;
+#[cfg(feature = "test-utils")]
+pub mod measurements;
 mod net_changes;
 mod no_policy;
 mod planner_statistics;
@@ -49,6 +51,9 @@ mod snapshot_rows;
 mod sqlite_path;
 mod sqlite_settings;
 mod sqlite_temporary;
+#[cfg(any(test, feature = "test-utils"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the measurements use a part of it"))]
+mod test_database;
 #[cfg(any(test, feature = "test-utils"))]
 mod test_records;
 #[cfg(any(test, feature = "test-utils"))]
@@ -110,7 +115,8 @@ pub use sqlive_reads::{
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use test_records::{
-    report_cost, report_time, CommitPoint, ConnectionWork, ConnectionWorkCounter, StatementLog,
+    report_cost, report_time, run_measurement, CommitPoint, ConnectionWork, ConnectionWorkCounter,
+    StatementLog,
 };
 pub use undelivered::{ReaderWaits, WaitedCount, Waiting};
 

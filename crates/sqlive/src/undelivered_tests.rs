@@ -1,4 +1,4 @@
-use crate::tests::{next, no_values, TestDatabase};
+use crate::test_database::{next, no_values, TestDatabase};
 use crate::WaitedCount;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

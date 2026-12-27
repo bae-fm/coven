@@ -1,5 +1,5 @@
 use super::lookup::follows;
-use crate::tests::{next, no_values, rerun, QueryError, TestDatabase};
+use crate::test_database::{next, no_values, rerun, QueryError, TestDatabase};
 use crate::SqlValue;
 use rusqlite::functions::FunctionFlags;
 
@@ -397,76 +397,6 @@ async fn an_app_function_in_a_join_makes_an_edge_only_when_deterministic() {
         .await;
         db.close();
     }
-}
-
-/// The median time and judging steps a row of `writes` writes of `rows`
-/// new tracks each, the first key being `from`.
-async fn spend(
-    db: &TestDatabase,
-    counter: &crate::ConnectionWorkCounter,
-    from: usize,
-    writes: usize,
-    rows: usize,
-) -> (std::time::Duration, f64) {
-    let mut times = Vec::new();
-    let mut steps = Vec::new();
-    for run in 0..writes {
-        let first = from + run * rows;
-        let sql = format!(
-            "WITH RECURSIVE n(i) AS (VALUES({first}) UNION ALL SELECT i+1 FROM n WHERE i<{}) \
-             INSERT INTO tracks SELECT i, 'Title ' || i, i % 12, '' FROM n",
-            first + rows - 1
-        );
-        counter.take();
-        let started = std::time::Instant::now();
-        write(db, &sql);
-        times.push(started.elapsed());
-        steps.push(counter.take().lookup_steps);
-    }
-    times.sort();
-    steps.sort();
-    (times[times.len() / 2] / rows as u32, steps[steps.len() / 2] as f64 / rows as f64)
-}
-
-/// What a write pays: the steps and time per row of a write of 270 rows
-/// with four queries open, each holding a judged condition on the written
-/// table, against the same write with none open. Run explicitly, in the
-/// release profile.
-#[tokio::test]
-#[ignore = "one timing measurement, run explicitly"]
-async fn writes_pay_for_the_judged_conditions_they_meet() {
-    const ROWS: usize = 270;
-    const WRITES: usize = 200;
-    let db = TestDatabase::open(
-        "CREATE TABLE tracks(id INTEGER PRIMARY KEY, title TEXT, position INTEGER, note TEXT)",
-    );
-    let counter = crate::ConnectionWorkCounter::new();
-    db.track_work(&counter);
-    let (alone, _) = spend(&db, &counter, 1, WRITES, ROWS).await;
-    let mut queries = Vec::new();
-    for sql in [
-        "SELECT note FROM tracks WHERE lower(title) = 'title 5' ORDER BY id",
-        "SELECT note FROM tracks WHERE title LIKE 'x%' ORDER BY id",
-        "SELECT note FROM tracks WHERE position <> 3 AND id > 1000000 ORDER BY id",
-        "SELECT note FROM tracks WHERE CASE WHEN position = 2 THEN 0 ELSE 1 END = 0 AND title GLOB 'zz*' ORDER BY id",
-    ] {
-        let mut query =
-            db.subscribe_rows(sql, no_values(), |r| r.get::<_, String>(0));
-        next(&mut query).await;
-        queries.push(query);
-    }
-    let (beside, steps) = spend(&db, &counter, 1 + WRITES * ROWS, WRITES, ROWS).await;
-    for (metric, time) in
-        [("judged_write/no_live_query", alone), ("judged_write/four_queries_open", beside)]
-    {
-        crate::report_time(metric, time);
-    }
-    eprintln!(
-        "a write of {ROWS} rows: {alone:?} a row with no live query, {beside:?} a row with four \
-         open, {steps:.2} judging steps a row"
-    );
-    drop(queries);
-    db.close();
 }
 
 /// An error SQLite returns for the question about a changed row counts as a

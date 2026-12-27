@@ -60,6 +60,8 @@ pub use file_budget::FileBudgetWatch;
 pub use file_budget::{FileBudget, FileLease, LeasePlace, LeaseTooLarge, LeasedFile};
 pub use file_lock::{FileLock, LockMode};
 pub use file_reader::FileReader;
+#[cfg(all(unix, feature = "test-utils"))]
+pub use flush_batch::measurement::staged_batch_cost;
 #[cfg(any(test, feature = "test-utils"))]
 pub use flush_batch::FlushHook;
 pub use flush_batch::{FlushBatch, Flushed};

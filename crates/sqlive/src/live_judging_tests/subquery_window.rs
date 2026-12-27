@@ -3,7 +3,7 @@
 //! window does on the rows up to its last (SPEC.md section 8).
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 
 const ALBUMS: &str = "CREATE TABLE albums(id INTEGER PRIMARY KEY, title TEXT);
 CREATE TABLE releases(id INTEGER PRIMARY KEY, album_id INTEGER, album_order INTEGER, title TEXT);

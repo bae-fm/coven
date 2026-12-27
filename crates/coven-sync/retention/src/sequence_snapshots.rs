@@ -18,7 +18,7 @@ const FIRST_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 /// written, and a new device replays at most k × S of slots after loading
 /// one. The two balance at k = a / b, a being what installing a snapshot
 /// costs per byte and b what replaying slots costs per byte; coven's
-/// `snapshot_and_replay_cost_per_byte` test measures both. 100 until b is
+/// `snapshot-cost` scenario (scripts/perf.sh) measures both. 100 until b is
 /// measured again.
 pub(crate) const SNAPSHOT_GAP_PERCENT: u64 = 100;
 

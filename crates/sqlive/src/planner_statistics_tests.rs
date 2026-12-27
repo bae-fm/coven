@@ -1,4 +1,4 @@
-use crate::tests::{TestDatabase, TestError, TestOptions, TestRead, HANG_GUARD};
+use crate::test_database::{TestDatabase, TestError, TestOptions, TestRead, HANG_GUARD};
 
 /// Scan candidates under a watched folder: every row of a scan holds the
 /// same root, so only statistics tell SQLite that a file root finds a few

@@ -248,28 +248,6 @@ mod fixture {
         }
         db
     }
-
-    #[tokio::test]
-    #[ignore = "one database-size measurement, run explicitly"]
-    async fn ten_thousand_row_store_size() {
-        let store = crate::test_support::TestStore::new();
-        let db = store.schema(
-    vec![coven_database_base::SyncedTable::new("notes", coven_database_base::RowIdentity::IndependentUuid)],
-    "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL)",
-    ).await.unwrap();
-        crate::write::tests::sql(
-            &db,
-            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000)
-     INSERT INTO notes SELECT printf('00000000-0000-4000-8000-%012x',i),
-     'Note ' || i,printf('%0128d',i) FROM n",
-        )
-        .await
-        .unwrap();
-        db.close().await.unwrap();
-        let bytes = std::fs::metadata(store.database_path()).unwrap().len();
-        crate::test_utils::report_cost("ten_thousand_row_store_bytes", bytes as f64, "count");
-        eprintln!("10,000-row store: {bytes} bytes");
-    }
 }
 
 #[path = "internal_schema_scan_source.rs"]

@@ -1,4 +1,4 @@
-use crate::tests::{TestDatabase, TestOptions};
+use crate::test_database::{TestDatabase, TestOptions};
 use std::num::{NonZeroU32, NonZeroUsize};
 
 /// A database of 200 blobs of 4000 bytes, with two readers, a checkpointer

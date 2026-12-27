@@ -2,7 +2,7 @@
 //! its own, and the conditions on its rows narrow its tables.
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 
 fn write(db: &TestDatabase, sql: &str) {
     db.commit(sql);

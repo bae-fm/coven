@@ -1,4 +1,4 @@
-use crate::tests::{
+use crate::test_database::{
     first, no_values, QueryError, TestDatabase, TestError, TestOptions, HANG_GUARD,
 };
 use crate::{CheckpointMode, SqliteSettings, WalAutocheckpoint, WalCheckpoint};

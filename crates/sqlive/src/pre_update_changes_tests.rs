@@ -1,4 +1,4 @@
-use crate::tests::{next, no_values, rerun, TestDatabase, TestOptions};
+use crate::test_database::{next, no_values, rerun, TestDatabase, TestOptions};
 
 /// An uncaptured queue table beside a captured notes table.
 fn queue() -> TestDatabase {

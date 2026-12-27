@@ -1,9 +1,7 @@
 //! What filling and clearing a device-local table costs through a write and
-//! through a bulk write (§4). The library is built here as it ships, without
-//! its test-only statement profile. Run explicitly, in the release profile:
-//!
-//!   cargo test --release -p coven-database --test bulk_write_cost -- --ignored --nocapture
+//! through a bulk write (§4).
 
+use coven_database::test_utils::{report_time, LiveSql, BUILD};
 use coven_database::DbError;
 use coven_database::{DatabaseBuilder, Migration, RowIdentity, StoreDatabase, SyncedTable};
 use coven_foundation::{
@@ -28,7 +26,7 @@ async fn open(directory: &tempfile::TempDir) -> StoreDatabase {
         StoreDirectories::new(directory.path().into(), coven_foundation::task::HeardBugs::shared())
             .create_store_dir(StoreId(ids.new_id()), &ids)
             .unwrap();
-    DatabaseBuilder::new(store, coven_database::test_utils::BUILD)
+    DatabaseBuilder::new(store, BUILD)
         .synced_tables(vec![SyncedTable::new("notes", RowIdentity::SharedKey)])
         .migrations(vec![Migration::addition(1, "schema", SCHEMA)])
         .open()
@@ -50,17 +48,12 @@ async fn bulk(db: &StoreDatabase, sql: &'static str) -> Duration {
     started.elapsed()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "one timing measurement, run explicitly in the release profile"]
-async fn clearing_a_local_table_through_a_write_and_a_bulk_write() {
+/// Fill and clear the queue through a write, then through a bulk write.
+pub(crate) async fn clearing_a_local_table() {
     let directory = tempfile::tempdir().unwrap();
     let db = open(&directory).await;
-    let mut live: coven_database::LiveQuery<_, DbError> = db.subscribe(
-        coven_database::test_utils::LiveSql::of("SELECT count(*) FROM queue", |r| {
-            r.get::<_, i64>(0)
-        })
-        .one(),
-    );
+    let mut live: coven_database::LiveQuery<_, DbError> =
+        db.subscribe(LiveSql::of("SELECT count(*) FROM queue", |r| r.get::<_, i64>(0)).one());
     assert_eq!(live.next_inline().await.unwrap().unwrap(), 0);
 
     let write_fill = write(&db, FILL).await;
@@ -84,7 +77,7 @@ async fn clearing_a_local_table_through_a_write_and_a_bulk_write() {
         ("clear_through_a_bulk_write", bulk_clear),
         ("empty_bulk_write", commit),
     ] {
-        coven_database::test_utils::report_time(&format!("local_table/{metric}"), time);
+        report_time(&format!("local_table/{metric}"), time);
     }
     eprintln!(
         "{ROWS} rows: fill {write_fill:?} through a write, {bulk_fill:?} through a bulk write; \

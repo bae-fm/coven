@@ -148,3 +148,33 @@ pub fn writes_a_synced_table(trigger: &str) -> DbError {
 pub fn reaches_an_internal_table(table: &str) -> DbError {
     DbError::InternalTable { table: table.into() }
 }
+
+/// Whether `coven_upload_queue` holds exactly the files `coven_uploads` lists.
+pub(crate) fn upload_queue_agrees(db: &crate::StoreDatabase) -> bool {
+    db.inspect_writer(|writer, _| {
+        writer
+            .query_row(
+                "SELECT NOT EXISTS(SELECT file,position FROM coven_upload_queue
+                                   EXCEPT SELECT file,position FROM coven_uploads)
+                    AND NOT EXISTS(SELECT file,position FROM coven_uploads
+                                   EXCEPT SELECT file,position FROM coven_upload_queue)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    })
+}
+
+/// Whether `coven_pins` holds exactly what its source says.
+pub(crate) fn pins_agree(db: &crate::StoreDatabase) -> bool {
+    db.inspect_writer(|writer, _| {
+        writer
+            .query_row(
+                "SELECT NOT EXISTS(SELECT * FROM coven_pins EXCEPT SELECT * FROM _coven_pin_source)
+                    AND NOT EXISTS(SELECT * FROM _coven_pin_source EXCEPT SELECT * FROM coven_pins)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    })
+}

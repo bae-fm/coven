@@ -6,7 +6,7 @@
 //! order SQLite reads its rows in.
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 use crate::SqlValue::{Integer, Text};
 
 const NOTES: &str = "CREATE TABLE notes(id INTEGER PRIMARY KEY, title TEXT, body TEXT);
@@ -802,8 +802,8 @@ fn natural(left: &str, right: &str) -> std::cmp::Ordering {
     left.len().cmp(&right.len())
 }
 
-fn options(collations: Vec<crate::tests::Collation>) -> crate::tests::TestOptions {
-    crate::tests::TestOptions { collations, ..Default::default() }
+fn options(collations: Vec<crate::test_database::Collation>) -> crate::test_database::TestOptions {
+    crate::test_database::TestOptions { collations, ..Default::default() }
 }
 
 /// A collation the app registered bounds a window by the app's own

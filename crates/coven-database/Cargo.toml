@@ -31,6 +31,14 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "ne
 [lints]
 workspace = true
 
+# The measurements scripts/perf.sh runs: a program and no test
+# (bazel/rust_test.bzl).
+[[test]]
+name = "measure"
+harness = false
+test = false
+required-features = ["test-utils"]
+
 [[test]]
 name = "sequence_claims"
 required-features = ["test-utils"]
@@ -41,14 +49,6 @@ required-features = ["test-utils"]
 
 [[test]]
 name = "temporary_storage"
-required-features = ["test-utils"]
-
-[[test]]
-name = "insert_cost"
-required-features = ["test-utils"]
-
-[[test]]
-name = "bulk_write_cost"
 required-features = ["test-utils"]
 
 [[test]]
@@ -276,10 +276,6 @@ required-features = ["test-utils"]
 
 [[test]]
 name = "device_only_files"
-required-features = ["test-utils"]
-
-[[test]]
-name = "local_write_cost"
 required-features = ["test-utils"]
 
 [[test]]

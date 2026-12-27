@@ -2,7 +2,7 @@
 //! the rows whose value that source holds in its scope (SPEC.md section 8).
 
 use super::lookup::follows;
-use crate::tests::{next, no_values, rerun, TestDatabase};
+use crate::test_database::{next, no_values, rerun, TestDatabase};
 
 fn write(db: &TestDatabase, sql: &str) {
     db.commit(sql);

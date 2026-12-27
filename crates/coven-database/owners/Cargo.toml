@@ -43,5 +43,13 @@ coven-database-base = { workspace = true, features = ["test-utils"] }
 coven-database-domains = { workspace = true, features = ["test-utils"] }
 coven-database-transactions = { workspace = true, features = ["test-utils"] }
 
+# The measurements scripts/perf.sh runs: a program and no test
+# (bazel/rust_test.bzl).
+[[test]]
+name = "measure"
+harness = false
+test = false
+required-features = ["test-utils"]
+
 [lints]
 workspace = true

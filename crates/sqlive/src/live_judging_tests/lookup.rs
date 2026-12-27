@@ -1,10 +1,10 @@
 //! A joined table's scope: the rows whose join column holds a value its
 //! partner's rows hold, which a write that changes the table looks up.
 
-use crate::tests::{app, at, next, no_values, PauseAt, QueryError, TestDatabase, HANG_GUARD};
-use crate::LiveQuery;
+use crate::test_database::{
+    app, at, next, no_values, PauseAt, QueryError, TestDatabase, HANG_GUARD,
+};
 use std::sync::Arc;
-use std::time::Duration;
 
 fn write(db: &TestDatabase, sql: &str) {
     db.commit(sql);
@@ -196,101 +196,6 @@ async fn mismatched_affinities_keep_tables_whole_and_large_partners_narrow() {
     )
     .await;
     db.close();
-}
-
-/// How many tracks [`credit`] credits an artist on. All of them belong to
-/// releases other than the one the timed query reads.
-const CREDITED: u32 = 1_000;
-
-/// The median of `runs` writes that each credit another artist on
-/// [`CREDITED`] tracks. None of them may mark `live` to run again.
-async fn credit(
-    db: &TestDatabase,
-    runs: u32,
-    live: Option<&LiveQuery<Vec<String>, QueryError>>,
-) -> Duration {
-    let mut times = Vec::new();
-    for run in 0..runs {
-        let started = std::time::Instant::now();
-        write(
-            db,
-            &format!("UPDATE track_artists SET artist = {} WHERE track <= {CREDITED}", run % 500),
-        );
-        times.push(started.elapsed());
-        if let Some(live) = live {
-            assert!(
-                !live.is_marked_for_rerun(),
-                "a credit on another release's track reran the page"
-            );
-        }
-    }
-    times.sort();
-    times[times.len() / 2]
-}
-
-/// Compare a joined query's live run with a one-shot read of the same SQL:
-/// an album page's tracks with their credited artists, over 10,000 releases
-/// of 12 tracks. A live run does no extra reads for its joins, so the two
-/// times should match. Then measure what the open query adds to a write that
-/// credits artists on 1,000 tracks of other releases: one lookup of each
-/// track. A credit's key columns are NOT NULL, so sqlive finds the changed
-/// row by its key; with a key that could hold NULL it couldn't, and every
-/// query reading the table would run again. Run it explicitly, in the
-/// release profile.
-#[tokio::test]
-#[ignore = "one timing measurement, run explicitly"]
-async fn joined_runs_against_one_shot_reads() {
-    let db = TestDatabase::open("CREATE TABLE releases(id INTEGER PRIMARY KEY, album INTEGER);
-        CREATE TABLE tracks(id INTEGER PRIMARY KEY, release INTEGER, position INTEGER, title TEXT);
-        CREATE INDEX tracks_release ON tracks(release);
-        CREATE TABLE track_artists(track INTEGER NOT NULL, position INTEGER NOT NULL, artist INTEGER, PRIMARY KEY(track, position));
-        CREATE TABLE artists(id INTEGER PRIMARY KEY, name TEXT);");
-    write(&db, "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000) INSERT INTO releases SELECT i, i FROM n;
-        WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<120000) INSERT INTO tracks SELECT i, (i-1)/12+1, (i-1)%12, 'track ' || i FROM n;
-        INSERT INTO track_artists SELECT id, 0, id % 500 FROM tracks;
-        WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<499) INSERT INTO artists SELECT i, 'artist ' || i FROM n;");
-    const SQL: &str = "SELECT t.title, a.name FROM tracks t LEFT JOIN track_artists c ON c.track = t.id LEFT JOIN artists a ON a.id = c.artist WHERE t.release = ?1 ORDER BY t.position, c.position";
-    const RUNS: u32 = 200;
-    let mut one_shot = Duration::ZERO;
-    for _ in 0..RUNS {
-        one_shot += db
-            .read_app(|sql| {
-                let started = std::time::Instant::now();
-                sql.query(SQL, [5000], |r| r.get::<_, String>(0))?;
-                Ok::<_, QueryError>(started.elapsed())
-            })
-            .unwrap();
-    }
-    let one_shot = one_shot / RUNS;
-    let alone = credit(&db, RUNS / 4, None).await;
-    let mut spent = Vec::new();
-    let mut live = db.subscribe_rows(SQL, at(&[&5000]), |r| r.get::<_, String>(0));
-    next(&mut live).await;
-    for run in 0..RUNS {
-        write(&db, &format!("UPDATE tracks SET title = 'run {run}' WHERE id = 59990"));
-        let started = std::time::Instant::now();
-        live.run_changed().expect("the write changed a title the query reads").unwrap();
-        spent.push(started.elapsed());
-        assert!(!live.is_marked_for_rerun());
-    }
-    write(&db, "UPDATE tracks SET title = 'outside' WHERE id = 1");
-    assert!(!live.is_marked_for_rerun());
-    let beside = credit(&db, RUNS / 4, Some(&live)).await;
-    let live_run = spent.iter().sum::<Duration>() / RUNS;
-    for (metric, time) in [
-        ("joined_query/one_shot_read", one_shot),
-        ("joined_query/live_run", live_run),
-        ("credit_write/no_live_query", alone),
-        ("credit_write/query_open", beside),
-    ] {
-        crate::report_time(metric, time);
-    }
-    eprintln!("joined query: {one_shot:?} a one-shot read, {live_run:?} a live run");
-    eprintln!(
-        "a write crediting {CREDITED} tracks of other releases: {alone:?} with no live query, \
-         {beside:?} with the query open, {:?} a track",
-        beside.saturating_sub(alone) / CREDITED
-    );
 }
 
 /// A table function whose arguments name another source's columns lists

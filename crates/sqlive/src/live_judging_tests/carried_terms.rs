@@ -4,7 +4,7 @@
 //! the rows the join can reach.
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 use crate::SqlValue::Blob;
 
 /// Folders a scan found, keyed by their watched folder and path as bytes,

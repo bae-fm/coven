@@ -43,9 +43,17 @@ coven-database = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 tempfile.workspace = true
 thiserror.workspace = true
-# The ignored restore cost measurement prints coven's timing lines.
+# The restore measurements print coven's timing lines.
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 uuid = { workspace = true, features = ["v7"] }
+
+# The measurements scripts/perf.sh runs: a program and no test
+# (bazel/rust_test.bzl).
+[[test]]
+name = "measure"
+harness = false
+test = false
+required-features = ["test-utils"]
 
 [lints]
 workspace = true

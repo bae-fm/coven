@@ -184,6 +184,22 @@ impl FlushBatch {
     }
 }
 
+/// A store's directory under `root`, for this module's tests and
+/// measurement.
+#[cfg(any(test, all(unix, feature = "test-utils")))]
+fn test_store(root: &tempfile::TempDir) -> crate::files::StoreDir {
+    crate::files::StoreDirectories::new(root.path().to_owned(), crate::task::HeardBugs::shared())
+        .create_store_dir(
+            crate::id_source::StoreId(uuid::Uuid::from_u128(123)),
+            &crate::id_source::UuidIds,
+        )
+        .unwrap()
+}
+
+#[cfg(all(unix, feature = "test-utils"))]
+#[path = "flush_batch_measurement.rs"]
+pub(super) mod measurement;
+
 #[cfg(test)]
 #[path = "flush_batch_tests.rs"]
 mod tests;

@@ -1,22 +1,13 @@
 use super::KeptStatements;
-use crate::tests::{
-    compiled_read, next, no_values, QueryError, TestDatabase, TestError, TestOptions, TestRead,
+use crate::test_database::{
+    captured, compiled_read, next, no_values, QueryError, TestDatabase, TestError, TestOptions,
+    TestRead,
 };
-use crate::triggered_inserts::SCHEMA as TRIGGERED;
 use crate::{Footprint, FootprintSize, MainSchema};
 use std::sync::Arc;
 
 fn notes() -> TestDatabase {
-    open("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)", "notes")
-}
-
-/// A database of `schema` that records each operation of a write on
-/// `captured`, with every column's value before and after it.
-fn open(schema: &str, captured: &str) -> TestDatabase {
-    TestDatabase::open_with(
-        schema,
-        TestOptions { captured: [captured.to_owned()].into(), ..TestOptions::default() },
-    )
+    captured("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)", &["notes"])
 }
 
 /// The statements the writer has prepared afresh so far.
@@ -171,7 +162,7 @@ fn one_shot_and_live_runs_share_one_prepared_statement() {
             reader.app_query(crate::Recorded::No, TITLES, ["1"], |_| Ok(()))?;
             Ok(())
         },
-        crate::LiveStatement::app(TITLES, crate::tests::at(&[&"1"])),
+        crate::LiveStatement::app(TITLES, crate::test_database::at(&[&"1"])),
     );
     assert_eq!(app, (1, 0));
     db.close();
@@ -188,7 +179,7 @@ fn one_shot_and_live_runs_share_one_prepared_host_statement() {
             reader.query(TITLES, ["1"], |_| Ok(()))?;
             Ok(())
         },
-        crate::LiveStatement::host(TITLES, crate::tests::at(&[&"1"])),
+        crate::LiveStatement::host(TITLES, crate::test_database::at(&[&"1"])),
     );
     assert_eq!(host, (0, 1));
     db.close();
@@ -275,7 +266,7 @@ fn note_of_title() -> (TestDatabase, crate::ConnectionWorkCounter) {
 
 /// The values that bind `TITLES` to note 1.
 fn note_one() -> crate::Values {
-    crate::tests::at(&[&"1"])
+    crate::test_database::at(&[&"1"])
 }
 
 /// The titles `statement` reads as a live query's run on `reader`.
@@ -542,91 +533,6 @@ fn an_older_schemas_run_leaves_the_newer_footprints_kept() {
     assert!(Arc::ptr_eq(&kept, &newer));
 }
 
-/// What one app statement whose triggers reach a view costs through sqlive,
-/// against plain SQLite preparing it each time and from its cache. Run
-/// explicitly.
-#[test]
-#[ignore = "one timing measurement, run explicitly"]
-fn a_triggered_statements_cost() {
-    const STATEMENTS: usize = 500;
-    const INSERT: &str = "INSERT INTO scans VALUES (?1, ?2, ?3)";
-    let directory = tempfile::tempdir().unwrap();
-    let plain = rusqlite::Connection::open(directory.path().join("plain.db")).unwrap();
-    plain
-        .execute_batch(&format!("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; {TRIGGERED}"))
-        .unwrap();
-    let row = |i: usize| (format!("id-{i}"), format!("Artist/Album {i}"), format!("title {i}"));
-    let plain_run = |cached: bool, start: usize| {
-        plain.execute_batch("BEGIN").unwrap();
-        let started = std::time::Instant::now();
-        for i in start..start + STATEMENTS {
-            if cached {
-                plain.prepare_cached(INSERT).unwrap().execute(row(i)).unwrap();
-            } else {
-                plain.prepare(INSERT).unwrap().execute(row(i)).unwrap();
-            }
-        }
-        let elapsed = started.elapsed();
-        plain.execute_batch("COMMIT").unwrap();
-        elapsed / STATEMENTS as u32
-    };
-    let fresh = plain_run(false, 0);
-    let cached = plain_run(true, STATEMENTS);
-    // The same triggers compiled into a statement that changes no row, so
-    // its cost is preparing it.
-    const MISS: &str = "UPDATE scans SET title=?2 WHERE id=?1";
-    let plain_miss = |cached: bool| {
-        let started = std::time::Instant::now();
-        for i in 0..STATEMENTS {
-            let row = (format!("absent-{i}"), "t");
-            if cached {
-                plain.prepare_cached(MISS).unwrap().execute(row).unwrap();
-            } else {
-                plain.prepare(MISS).unwrap().execute(row).unwrap();
-            }
-        }
-        started.elapsed() / STATEMENTS as u32
-    };
-    let (fresh_miss, cached_miss) = (plain_miss(false), plain_miss(true));
-
-    let db = open(TRIGGERED, "scans");
-    let started = std::time::Instant::now();
-    db.write_app(|sql| {
-        for i in 0..STATEMENTS {
-            sql.app_execute(INSERT, row(i))?;
-        }
-        Ok(())
-    })
-    .unwrap();
-    let sqlive = started.elapsed() / STATEMENTS as u32;
-    let started = std::time::Instant::now();
-    db.write_app(|sql| {
-        for i in 0..STATEMENTS {
-            sql.app_execute(MISS, (format!("absent-{i}"), "t"))?;
-        }
-        Ok(())
-    })
-    .unwrap();
-    let sqlive_miss = started.elapsed() / STATEMENTS as u32;
-    db.close();
-    for (metric, time) in [
-        ("triggered_insert/sqlive", sqlive),
-        ("triggered_insert/plain_preparing_each", fresh),
-        ("triggered_insert/plain_cached", cached),
-        ("triggered_miss/sqlive", sqlive_miss),
-        ("triggered_miss/plain_preparing_each", fresh_miss),
-        ("triggered_miss/plain_cached", cached_miss),
-    ] {
-        crate::report_time(metric, time);
-    }
-    eprintln!(
-        "insert per statement: sqlive {sqlive:?}; plain SQLite preparing each {fresh:?}, from its cache {cached:?}"
-    );
-    eprintln!(
-        "statement changing nothing: sqlive {sqlive_miss:?}; plain SQLite preparing each {fresh_miss:?}, from its cache {cached_miss:?}"
-    );
-}
-
 /// A write leaves the app's prepared statements valid: SQLite recompiles
 /// an expired statement on its next run, as it does after a flag PRAGMA,
 /// which would cancel what the cache keeps.
@@ -651,7 +557,7 @@ fn a_write_leaves_the_apps_statements_prepared() {
 /// against `NOTES`.
 fn compiled(sql: &str) -> crate::CompiledStatement {
     let probe = crate::SchemaProbe::open(&[NOTES.to_owned()], &[], &[]).unwrap();
-    crate::tests::compiled(&probe, sql).expect("sqlive analyzes the statement")
+    crate::test_database::compiled(&probe, sql).expect("sqlive analyzes the statement")
 }
 
 /// The titles the compiled `statement` reads of note 1 on `reader`.

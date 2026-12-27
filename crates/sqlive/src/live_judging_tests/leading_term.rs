@@ -4,7 +4,7 @@
 //! (SPEC.md section 6).
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 use crate::SqlValue;
 
 /// A list of albums by title, each with a cover. Titles b, d, f, h, j and l

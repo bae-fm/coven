@@ -3,7 +3,7 @@
 //! to the rows that sort at or before its last row (SPEC.md section 6).
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 
 /// A queue of releases, each with its release and album. No statement below
 /// names a `seen` column. Places 1 to 4 hold releases r1 to r4.
@@ -295,7 +295,7 @@ async fn a_window_over_a_spread_fragments_view_narrows_its_table_as_one_over_the
         for (sql, track_reruns) in listing_windows(sort) {
             let db = TestDatabase::open_with(
                 LISTING,
-                crate::tests::TestOptions {
+                crate::test_database::TestOptions {
                     collations: vec![("reversed", reversed)],
                     ..Default::default()
                 },

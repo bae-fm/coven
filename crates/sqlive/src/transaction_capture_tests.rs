@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{TestDatabase, TestOptions};
+use crate::test_database::{TestDatabase, TestOptions};
 use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
 
 /// The tables a changeset names.

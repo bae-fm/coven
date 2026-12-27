@@ -6,7 +6,7 @@
 //! sections 7 and 8).
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 use crate::SqlValue::Text;
 
 /// Two folders' verdicts, each with its list of cards: verdict 1 of the

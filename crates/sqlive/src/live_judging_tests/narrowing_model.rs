@@ -15,7 +15,9 @@
 //! many statements each test runs (default 60). A failure names the seed.
 
 use crate::random_scopes::Rng;
-use crate::tests::{app, compiled_read, no_values, QueryError, TestDatabase, TestRead, HANG_GUARD};
+use crate::test_database::{
+    app, compiled_read, no_values, QueryError, TestDatabase, TestRead, HANG_GUARD,
+};
 use crate::{LiveQuery, SqlValue};
 use serde_json::{json, Value as Json};
 use std::io::{BufRead as _, Read as _, Write as _};
@@ -154,8 +156,8 @@ pub(super) fn fold(left: &str, right: &str) -> std::cmp::Ordering {
     key(left).unwrap().cmp(&key(right).unwrap())
 }
 
-fn options() -> crate::tests::TestOptions {
-    crate::tests::TestOptions {
+fn options() -> crate::test_database::TestOptions {
+    crate::test_database::TestOptions {
         collations: vec![("fold", fold)],
         functions: vec![(nz(), |context| Ok(context.get::<Option<i64>>(0)?.unwrap_or(0)))],
         ..Default::default()
@@ -628,7 +630,7 @@ const STEPS: usize = 12;
 /// a compiler ships it, when sqlive can analyze it.
 fn compiled(sql: &str) -> Option<crate::CompiledStatement> {
     let probe = crate::SchemaProbe::open(&[schema_sql()], &[nz()], &["fold".to_owned()]).unwrap();
-    crate::tests::compiled(&probe, sql)
+    crate::test_database::compiled(&probe, sql)
 }
 
 /// What one statement found: the writes that left its live query alone, those

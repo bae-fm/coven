@@ -3,6 +3,8 @@
 mod cache_progress;
 mod database;
 mod live_results;
+#[cfg(feature = "test-utils")]
+pub mod measurements;
 mod read;
 mod sql_write;
 /// Fixtures and hooks the tests of the whole store use.

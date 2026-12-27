@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::HeardBugs;
+use crate::test_database::HeardBugs;
 use crate::{RowScope, TableRead};
 use std::convert::Infallible;
 

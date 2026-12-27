@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use rusqlite::hooks::AuthAction;
 
-use crate::tests::HeardBugs;
+use crate::test_database::HeardBugs;
 use crate::{
     Database, EngineFailure, Handle, HostSql, LiveQuery, Options, Policy, PolicyAction,
     ReconfigurableLiveQuery, Refresh,

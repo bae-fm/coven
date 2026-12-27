@@ -1,6 +1,6 @@
 use crate::test_support::files::{
     namespaces, reaches_an_internal_table, runs_too_early, stage, tables, trigger_is_refused,
-    writes_a_synced_table,
+    upload_queue_agrees, writes_a_synced_table,
 };
 use crate::test_support::TestStore;
 use crate::FileDatabase;
@@ -29,22 +29,6 @@ async fn open(store: &TestStore, schema: &'static str) -> crate::StoreDatabase {
         .unwrap()
 }
 
-/// Whether `coven_upload_queue` holds exactly the files `coven_uploads` lists.
-fn agrees(db: &crate::StoreDatabase) -> bool {
-    db.inspect_writer(|writer, _| {
-        writer
-            .query_row(
-                "SELECT NOT EXISTS(SELECT file,position FROM coven_upload_queue
-                                   EXCEPT SELECT file,position FROM coven_uploads)
-                    AND NOT EXISTS(SELECT file,position FROM coven_uploads
-                                   EXCEPT SELECT file,position FROM coven_upload_queue)",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap()
-    })
-}
-
 /// A local trigger on `coven_upload_queue` keeps the app's own count of its
 /// queued files, in the transaction that queues or retires each, and a live
 /// query over that count reruns with it (§4, §9.4).
@@ -63,7 +47,7 @@ async fn a_local_trigger_follows_each_file_into_and_out_of_the_queue() {
     stage(&db, b"take".to_vec(), true).await.unwrap();
     let first = owner.uploads().await.unwrap()[0].id;
     assert_eq!(queued.next_inline().await.unwrap().unwrap(), (1, Some(first)));
-    assert!(agrees(&db));
+    assert!(upload_queue_agrees(&db));
     // A newer file for row 7 leaves the first with no reference, which
     // deletes its record and takes it out of the queue: one file is queued,
     // at the newer upload's place.
@@ -73,10 +57,10 @@ async fn a_local_trigger_follows_each_file_into_and_out_of_the_queue() {
     let second = uploads[0].id;
     assert_ne!(second, first);
     assert_eq!(queued.next_inline().await.unwrap().unwrap(), (1, Some(second)));
-    assert!(agrees(&db));
+    assert!(upload_queue_agrees(&db));
     owner.complete_upload(second, ()).await.unwrap();
     assert_eq!(queued.next_inline().await.unwrap().unwrap(), (0, None));
-    assert!(agrees(&db));
+    assert!(upload_queue_agrees(&db));
     db.close().await.unwrap();
 }
 
@@ -124,142 +108,4 @@ async fn the_app_writes_no_queue_entry() {
         );
     }
     db.close().await.unwrap();
-}
-
-/// A music library of `files` tracks, 10 per release, and the app's local
-/// count of each release's queued tracks, first place and bytes, kept by
-/// triggers on `coven_upload_queue`.
-const LIBRARY: &str = "CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY, release_id TEXT NOT NULL,
-         file TEXT, bytes INTEGER NOT NULL);
-     CREATE INDEX tracks_release ON tracks(release_id);
-     CREATE INDEX tracks_file ON tracks(file);
-     CREATE TABLE release_queue(release_id TEXT NOT NULL PRIMARY KEY, queued INTEGER NOT NULL,
-         first INTEGER, bytes INTEGER NOT NULL);
-     CREATE INDEX release_queue_queued ON release_queue(queued) WHERE queued>0;
-     CREATE TRIGGER track_queued AFTER INSERT ON coven_upload_queue BEGIN
-         INSERT INTO release_queue(release_id,queued,first,bytes)
-             SELECT release_id,1,NEW.position,bytes FROM tracks WHERE file=NEW.file
-             ON CONFLICT(release_id) DO UPDATE SET queued=queued+1,
-                 first=min(coalesce(first,excluded.first),excluded.first), bytes=bytes+excluded.bytes;
-     END;
-     CREATE TRIGGER track_left AFTER DELETE ON coven_upload_queue BEGIN
-         UPDATE release_queue SET queued=queued-1,
-             bytes=bytes-(SELECT bytes FROM tracks WHERE file=OLD.file),
-             first=(SELECT min(q.position) FROM tracks AS t JOIN coven_upload_queue AS q
-                    ON q.file=t.file
-                    WHERE t.release_id=release_queue.release_id)
-         WHERE release_id=(SELECT release_id FROM tracks WHERE file=OLD.file);
-     END;";
-
-/// The library's tracks, all queued, and how long queuing them took. Without
-/// `follow`, with no trigger keeping `coven_upload_queue` or the app's count,
-/// as before coven kept the table.
-async fn library(
-    files: usize,
-    follow: bool,
-) -> (TestStore, crate::StoreDatabase, std::time::Duration) {
-    use coven_database_base::{FileColumn, RowIdentity, SyncedTable};
-    let store = TestStore::new();
-    let db = store
-        .schema(
-            vec![SyncedTable::new("tracks", RowIdentity::SharedKey)
-                .file_column(FileColumn::new("file"))],
-            LIBRARY,
-        )
-        .await
-        .unwrap();
-    db.inspect_writer(|writer, _| {
-        writer
-            .batch(&format!(
-                "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<{files})
-                   INSERT INTO tracks(id,release_id,file,bytes) SELECT 't' || i, 'r' || ((i-1)/10+1), 'file t' || i, i FROM n;"
-            ))
-            .unwrap();
-        if !follow {
-            let triggers = writer
-                .query(
-                    "SELECT name FROM sqlite_schema WHERE type='trigger'
-                     AND (name GLOB '_coven_upload_queue_*' OR tbl_name='coven_upload_queue')",
-                    [],
-                    |r| r.get::<_, String>(0),
-                )
-                .unwrap();
-            for trigger in triggers {
-                writer.batch(&format!("DROP TRIGGER {trigger}")).unwrap();
-            }
-        }
-    });
-    let started = std::time::Instant::now();
-    db.inspect_writer(|writer, _| {
-        // One write staged every track for the cloud: one move, and one
-        // upload of coven's copy of each track's bytes.
-        writer.batch("BEGIN").unwrap();
-        coven_database_base::file_moves::moving(writer, 1);
-        coven_database_base::internal_schema::upload_queue::queue_tracks(writer);
-        writer.batch("COMMIT").unwrap()
-    });
-    (store, db, started.elapsed())
-}
-
-/// What reading the queue by release costs at 10,000 and 20,000 queued
-/// files: through `coven_uploads`, through `coven_upload_queue`, and from
-/// the app's count its triggers keep; and what keeping the table and that
-/// count adds to queuing. Run explicitly.
-#[tokio::test]
-#[ignore = "one timing measurement, run explicitly"]
-async fn reading_the_queue_by_release_costs() {
-    for files in [10_000, 20_000] {
-        let (_store, db, queuing) = library(files, true).await;
-        let (_bare_store, bare, bare_queuing) = library(files, false).await;
-        assert!(agrees(&db));
-        let mut timings = vec![format!(
-            "queuing {queuing:?}, against {bare_queuing:?} without the table and the app's count"
-        )];
-        crate::test_utils::report_time(&format!("queue_by_release/{files}/queuing"), queuing);
-        crate::test_utils::report_time(
-            &format!("queue_by_release/{files}/queuing_without_the_table"),
-            bare_queuing,
-        );
-        let by_release = "SELECT count(*),sum(queued),sum(first) FROM (
-             SELECT t.release_id,count(*) AS queued,min(u.position) AS first
-             FROM {queue} AS u JOIN tracks AS t ON u.file=t.file
-             GROUP BY t.release_id)";
-        for (name, sql) in [
-            ("whole queue, view", "SELECT count(*),0,0 FROM coven_uploads".to_owned()),
-            ("whole queue, table", "SELECT count(*),0,0 FROM coven_upload_queue".to_owned()),
-            ("by release, view", by_release.replace("{queue}", "coven_uploads")),
-            ("by release, table", by_release.replace("{queue}", "coven_upload_queue")),
-            (
-                "by release, app's count",
-                "SELECT count(*),sum(queued),sum(first) FROM release_queue WHERE queued>0"
-                    .to_owned(),
-            ),
-            ("pause", "SELECT paused,0,0 FROM coven_upload_pause".to_owned()),
-            (
-                "one release, app's count",
-                "SELECT queued,first,bytes FROM release_queue WHERE release_id='r500'".to_owned(),
-            ),
-        ] {
-            let mut best = std::time::Duration::MAX;
-            let mut answer = (0, 0, 0);
-            for _ in 0..5 {
-                let started = std::time::Instant::now();
-                let sql = sql.clone();
-                answer = db
-                    .read(move |read| {
-                        Ok::<_, DbError>(read.query_row(&sql, [], |r| {
-                            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
-                        })?)
-                    })
-                    .await
-                    .unwrap();
-                best = best.min(started.elapsed());
-            }
-            crate::test_utils::report_time(&format!("queue_by_release/{files}/{name}"), best);
-            timings.push(format!("{name} {answer:?} in {best:?}"));
-        }
-        eprintln!("{files} queued: {}", timings.join("; "));
-        db.close().await.unwrap();
-        bare.close().await.unwrap();
-    }
 }

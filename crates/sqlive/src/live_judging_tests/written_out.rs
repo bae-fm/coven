@@ -4,7 +4,7 @@
 //! statement reads.
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 
 /// People, each found by a search that ranks them by name, through a view
 /// that names some of their columns.

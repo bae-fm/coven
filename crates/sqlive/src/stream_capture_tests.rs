@@ -1,4 +1,4 @@
-use crate::tests::{next, no_values, TestDatabase, TestError};
+use crate::test_database::{next, no_values, TestDatabase, TestError};
 
 #[tokio::test]
 async fn streamed_commits_observe_without_rowid_and_virtual_tables_and_discard_rollbacks() {

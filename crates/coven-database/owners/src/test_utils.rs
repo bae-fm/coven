@@ -21,7 +21,7 @@ pub use sqlive::rusqlite::Connection;
 pub use coven_database_base::store_call::WriteCheckpoint;
 pub use coven_database_base::work_counts::{WorkCounter, WorkCounts};
 
-pub use sqlive::{report_cost, report_time, FootprintSize, StatementLog};
+pub use sqlive::{report_cost, report_time, run_measurement, FootprintSize, StatementLog};
 
 /// A live query's results as a test follows them: each in the order the
 /// query reports it, kept as the latest one seen.

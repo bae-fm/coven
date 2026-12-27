@@ -7,7 +7,7 @@
 //! whole, the host's transaction under a session, a streamed transaction, and a
 //! write whose host phase undoes its app phase.
 
-use crate::tests::{next, no_values, QueryError, TestDatabase, TestError, TestOptions};
+use crate::test_database::{next, no_values, QueryError, TestDatabase, TestError, TestOptions};
 use crate::LiveQuery;
 
 const SCHEMA: &str = "CREATE TABLE notes(id INTEGER PRIMARY KEY, title TEXT, pinned INTEGER);

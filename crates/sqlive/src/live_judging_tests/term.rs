@@ -2,7 +2,7 @@
 //! windows of a list sorted by a nullable column read it (SPEC.md section 5).
 
 use super::lookup::follows;
-use crate::tests::{app, each_at, next, TestDatabase};
+use crate::test_database::{app, each_at, next, TestDatabase};
 use crate::SqlValue::{self as Value, Integer, Null};
 
 fn write(db: &TestDatabase, sql: &str) {

@@ -1,5 +1,5 @@
 use super::lookup::follows;
-use crate::tests::{
+use crate::test_database::{
     app, at, each_at, first, named, next, no_values, rerun, PauseAt, QueryError, TestDatabase,
     TestError, HANG_GUARD,
 };

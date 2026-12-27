@@ -113,10 +113,27 @@ pub fn report_cost(metric: &str, value: f64, unit: &str) {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || "_./-".contains(c) { c } else { '_' })
         .collect();
-    eprintln!("COST metric={metric} value={value} unit={unit}");
+    println!("COST metric={metric} value={value} unit={unit}");
 }
 
 /// [`report_cost`] for a time, in milliseconds.
 pub fn report_time(metric: &str, time: std::time::Duration) {
     report_cost(metric, time.as_secs_f64() * 1000.0, "ms");
+}
+
+/// Run the measurement of `measurements` that the program's one argument
+/// names. A crate's `measure` program calls this, and `scripts/perf.sh run`
+/// starts the program once for each measurement, so that each runs in a
+/// process of its own.
+pub fn run_measurement(measurements: &[(&str, fn())]) {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let [argument] = &arguments[..] else {
+        panic!("give the name of one measurement: {arguments:?}");
+    };
+    let (_, measure) =
+        measurements.iter().find(|(name, _)| name == argument).unwrap_or_else(|| {
+            let names: Vec<_> = measurements.iter().map(|(name, _)| *name).collect();
+            panic!("no measurement is named {argument}; there are {names:?}")
+        });
+    measure();
 }

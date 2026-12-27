@@ -4,7 +4,7 @@
 //! reached through the equalities of the join alone.
 
 use super::lookup::follows;
-use crate::tests::TestDatabase;
+use crate::test_database::TestDatabase;
 use crate::SqlValue::Integer;
 
 /// Verdicts, each with the releases found for its ledger cells, the matches
