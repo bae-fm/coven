@@ -108,7 +108,7 @@ pub fn assert_rules_settled(db: &StoreDatabase) {
     db.inspect_writer_schema(|writer, call, schema| {
         let db = &*writer;
         db
-            .discarded_write_transaction(|_| {
+            .discarded_transaction(|_| {
                 let writer = &db;
                 let before = everything(writer);
                 coven_database_domains::staging::staged_rows::begin(writer)?;

@@ -2144,18 +2144,26 @@ each time the writer's commits have changed 1,000 rows since the last check, a
 thread of sqlive's own asks SQLite which tables a run would analyze, without
 running it, and reads at most 100 rows of each. On that store of four
 20,000-row tables, a check took about 80 µs. When one of those tables holds 100
-rows or more, the thread runs on its own connection, which it opens at its first
-wake, as an open's run does,
-holding the writer so no write finds the database locked. So a table has
+rows or more, the thread gathers the statistics as an open does. So a table has
 statistics within 1,000 changed rows of reaching 100 rows, or of SQLite
 estimating it at ten times its counted size. SQLite reads statistics again only
 as it reads the schema, so the run also creates and drops a table,
-`sqlive_statistics_gathered`, in its
-transaction. Every connection, the read-only readers among them and the run's
-own, then reads the schema and plans with the new statistics from its next
-statement. The thread lives as long as the database, and a panic in it fails the
-handle with the bug, as with the checkpointing thread. A check or run that fails
-other than on a busy or locked database stops it, and the handle fails with
+`sqlive_statistics_gathered`, in its transaction. Every connection, the
+read-only readers among them and the run's own, then reads the schema and plans
+with the new statistics from its next statement.
+
+The check and the run are on the thread's own connection, which it opens at its
+first wake, and the thread holds the writer through both, because each takes
+SQLite's write lock: `PRAGMA optimize` begins a write when it looks at two
+tables or more, though a check analyzes none. A music app checks what a delete
+would remove in a `discarded_transaction`, which reads the albums, deletes one
+and rolls the delete back. That transaction asks for the write lock only at the
+delete, and while another connection holds the lock, SQLite refuses the delete
+at once, whatever the busy timeout.
+
+The thread lives as long as the database, and a panic in it fails the handle
+with the bug, as with the checkpointing thread. A check or run that fails other
+than on a busy or locked database stops it, and the handle fails with
 `EngineFailure::Statistics` and SQLite's cause, which coven names
 `StatisticsFailed`, until the host reopens the database: the planner would
 otherwise plan with statistics that no longer hold for as long as the database

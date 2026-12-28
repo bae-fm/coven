@@ -36,6 +36,21 @@ impl<P: Policy> HostSql<P> {
             .unwrap();
     }
 
+    /// Run `step` between the steps of each statement this connection runs
+    /// from now on, in place of its step limit.
+    #[cfg(test)]
+    pub(crate) fn between_steps(&mut self, mut step: impl FnMut() + Send + 'static) {
+        self.connection
+            .progress_handler(
+                1,
+                Some(move || {
+                    step();
+                    false
+                }),
+            )
+            .unwrap();
+    }
+
     /// Panic in the next call of one of the host's SQL functions on this
     /// connection.
     pub fn panic_next_function(&self) {

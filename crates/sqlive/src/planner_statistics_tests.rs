@@ -116,3 +116,35 @@ fn replaced_statistics_count_the_rows_a_table_has_now() {
     }
     db.close();
 }
+
+/// A check takes SQLite's write lock: `PRAGMA optimize` does for two tables or
+/// more, though it only names what it would analyze. SQLite refuses at once a
+/// write that has read and then asks for that lock while another connection
+/// holds it, so such a write at any step of a check must not be refused.
+#[test]
+fn a_write_that_reads_first_is_not_refused_during_a_check() {
+    let db = TestDatabase::open_with(
+        "CREATE TABLE notes(id INTEGER PRIMARY KEY); CREATE TABLE tags(id INTEGER PRIMARY KEY)",
+        TestOptions { statistics: true, ..TestOptions::default() },
+    );
+    let writer = db.with_database(|database| database.weak_writer());
+    let (step, steps) = std::sync::mpsc::channel();
+    db.with_database(|database| {
+        database.run_statistics_with_steps(move || {
+            let writer = writer.upgrade().expect("the database is open");
+            let wrote = writer.try_lock().ok().map(|writer| {
+                writer.discarded_transaction(|writer| {
+                    writer.query("SELECT id FROM notes", [], |r| r.get::<_, i64>(0))?;
+                    writer.batch("INSERT INTO tags DEFAULT VALUES")?;
+                    Ok::<_, TestError>(())
+                })
+            });
+            step.send(wrote.and_then(Result::err).map(|error| error.to_string())).unwrap();
+        })
+    })
+    .unwrap();
+    let refusals: Vec<_> = steps.try_iter().collect();
+    assert!(!refusals.is_empty(), "the check ran no step");
+    assert_eq!(refusals.into_iter().flatten().next(), None);
+    db.close();
+}

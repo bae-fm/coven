@@ -11,8 +11,13 @@
 //! `PRAGMA optimize` would analyze: one whose size changed tenfold since its
 //! statistics, or one with an index that has none. A table it names that
 //! holds fewer than `SMALL_TABLE` rows would keep none, so only a larger one
-//! starts a run. A run gathers the statistics as an open does, holding the
-//! writer so no write on it finds the database locked meanwhile.
+//! starts a run, which gathers the statistics as an open does.
+//!
+//! The thread holds the writer through the check and the run. Each takes
+//! SQLite's write lock, the check too: `PRAGMA optimize` begins a write when
+//! it looks at two tables or more, though it analyzes none. SQLite refuses at
+//! once a transaction that has read and then asks for that lock while another
+//! connection holds it.
 
 use crate::authorization::{Policy, PolicyError};
 use crate::connection::HostSql;
@@ -34,8 +39,8 @@ pub(crate) struct PlannerStatistics<P: Policy> {
     /// The thread's own connection, held through each check and run, opened
     /// at its first wake.
     connection: crate::lazy_connection::LazyConnection<P>,
-    /// The writer, held only during a run, so the database's close can take it
-    /// back once the thread stops.
+    /// The writer, held only during a check and its run, so the database's
+    /// close can take it back once the thread stops.
     writer: Weak<Mutex<HostSql<P>>>,
     /// Where a test hears of each run, told once it committed.
     #[cfg(any(test, feature = "test-utils"))]
@@ -89,16 +94,17 @@ impl<P: Policy> Upkeep for PlannerStatistics<P> {
     /// to keep statistics for.
     fn run(&self) -> Result<(), PolicyError<P>> {
         self.connection.with(|connection| {
-            if !connection.statistics_wanted()? {
-                return Ok(());
-            }
             let Some(writer) = self.writer.upgrade() else {
                 return Ok(());
             };
+            let mut writer = lock_unpoisoned(&writer);
+            if !connection.statistics_wanted()? {
+                return Ok(());
+            }
             // The run moves the schema cookie without changing a table, so
             // the writer keeps the shapes it read: the next write reads none.
-            lock_unpoisoned(&writer)
-                .keeping_table_shapes(|| connection.gather_statistics_for_every_connection())?;
+            writer.keeping_table_shapes(|| connection.gather_statistics_for_every_connection())?;
+            drop(writer);
             tracing::debug!("gathered the planner's statistics");
             #[cfg(any(test, feature = "test-utils"))]
             self.report();
@@ -163,9 +169,12 @@ impl<P: Policy> UpkeepThread<PlannerStatistics<P>> {
     /// with none, on a connection that has read none.
     pub(crate) fn replace(&self) -> Result<(), PolicyError<P>> {
         let statistics = self.upkeep();
-        statistics.connection.with(|connection| connection.delete_statistics())?;
-        statistics.connection.reopen()?;
         let writer = statistics.writer.upgrade().expect("the database is open");
+        statistics.connection.with(|connection| {
+            let _writes = lock_unpoisoned(&writer);
+            connection.delete_statistics()
+        })?;
+        statistics.connection.reopen()?;
         statistics.connection.with(|connection| {
             lock_unpoisoned(&writer)
                 .keeping_table_shapes(|| connection.gather_statistics_for_every_connection())
@@ -176,6 +185,22 @@ impl<P: Policy> UpkeepThread<PlannerStatistics<P>> {
     /// progress.
     pub(crate) fn with_connection(&self, visit: impl FnOnce(&HostSql<P>)) {
         self.upkeep().connection.visit(visit);
+    }
+}
+
+#[cfg(test)]
+impl<P: Policy> UpkeepThread<PlannerStatistics<P>> {
+    /// Run one wake on the calling thread, running `step` between the steps of
+    /// each statement its connection runs.
+    pub(crate) fn run_with_steps(
+        &self,
+        step: impl FnMut() + Send + 'static,
+    ) -> Result<(), PolicyError<P>> {
+        self.upkeep().connection.with(|connection| {
+            connection.between_steps(step);
+            Ok(())
+        })?;
+        self.upkeep().run()
     }
 }
 

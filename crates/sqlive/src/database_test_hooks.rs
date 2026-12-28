@@ -57,6 +57,23 @@ impl<P: Policy> Database<P> {
         self.statistics().replace()
     }
 
+    /// The writer, for a test's step that takes it only while no one holds it.
+    #[cfg(test)]
+    pub(crate) fn weak_writer(&self) -> std::sync::Weak<Mutex<HostSql<P>>> {
+        Arc::downgrade(&self.writer)
+    }
+
+    /// Run one wake's check of the planner's statistics, and the run it calls
+    /// for, on the calling thread, running `step` between the steps of their
+    /// statements.
+    #[cfg(test)]
+    pub(crate) fn run_statistics_with_steps(
+        &self,
+        step: impl FnMut() + Send + 'static,
+    ) -> Result<(), PolicyError<P>> {
+        self.statistics().run_with_steps(step)
+    }
+
     /// Return a receiver that gets a message when the next caller waits for
     /// a reader.
     pub fn observe_next_reader_wait(&self) -> tokio::sync::oneshot::Receiver<()> {

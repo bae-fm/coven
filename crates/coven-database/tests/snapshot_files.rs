@@ -98,7 +98,7 @@ fn protection(db: &StoreDatabase) -> Vec<(String, Vec<Vec<coven_database_base::t
 fn assert_protection_settled(db: &StoreDatabase) {
     db.inspect_writer_schema(|writer, call, schema| {
         let db = &*writer;
-        db.discarded_write_transaction(|_| {
+        db.discarded_transaction(|_| {
             let writer = &db;
             let before = everything(writer);
             let keys = writer.query(
