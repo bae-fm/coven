@@ -892,18 +892,38 @@ async fn a_dropped_table_freezes_the_counted_removal_of_a_row_below_a_kept_row()
     db.close().await.unwrap();
 }
 
+/// Rebuilds `artists` by filling a table of a new name, then drops `tracks`.
+const REBUILT_UNDER_A_NEW_NAME: &str =
+    "CREATE TABLE artists_new(id TEXT NOT NULL PRIMARY KEY, born INTEGER);
+     INSERT INTO artists_new SELECT id,NULL FROM artists;
+     DROP TABLE artists;
+     ALTER TABLE artists_new RENAME TO artists;
+     DROP TABLE tracks";
+
+/// Renames `artists` aside, which SQLite follows in `albums`' reference, and
+/// rebuilds `albums` over a new `artists` before dropping the old one: the
+/// table it drops has its name only since a statement of this step.
+const RENAMED_ASIDE: &str = "ALTER TABLE artists RENAME TO artists_old;
+     CREATE TABLE artists(id TEXT NOT NULL PRIMARY KEY, born INTEGER);
+     INSERT INTO artists SELECT id,NULL FROM artists_old;
+     CREATE TABLE albums_new(id TEXT NOT NULL PRIMARY KEY,
+       artist TEXT REFERENCES artists(id), title TEXT, year INTEGER, UNIQUE(artist,title));
+     INSERT INTO albums_new SELECT * FROM albums;
+     DROP TABLE artists_old;
+     DROP TABLE albums;
+     ALTER TABLE albums_new RENAME TO albums;
+     DROP TABLE tracks";
+
 /// Ana's album `x`, with its track `t`, is taken out by the slots alone:
 /// Ben renames it to the title album `y` claimed first, while her unsent edit
 /// of its year keeps it aside. Version 2 rebuilds `artists`, which `albums`
 /// names, so SQLite deletes its rows and runs `albums`' ON DELETE action over
 /// `x` and `y` before it drops the table, and then drops `tracks`. The frozen
 /// loss of `t` is worked out from the albums as they stood before the run.
-async fn a_dropped_table_below_a_rebuilt_parent_freezes_the_counted_removal(schema: &'static str) {
-    const MIGRATION: &str = "CREATE TABLE artists_new(id TEXT NOT NULL PRIMARY KEY, born INTEGER);
-         INSERT INTO artists_new SELECT id,NULL FROM artists;
-         DROP TABLE artists;
-         ALTER TABLE artists_new RENAME TO artists;
-         DROP TABLE tracks";
+async fn a_dropped_table_below_a_rebuilt_parent_freezes_the_counted_removal(
+    schema: &'static str,
+    migration: &'static str,
+) {
     let tables = || synced(&["artists", "albums", "tracks"]);
     let store = TestStore::new();
     let initial = || vec![Migration::addition(1, "schema", schema)];
@@ -927,7 +947,7 @@ async fn a_dropped_table_below_a_rebuilt_parent_freezes_the_counted_removal(sche
     assert_eq!((published(&db, "albums"), published(&db, "tracks")), (1, 0));
     db.close().await.unwrap();
     let mut migrations = initial();
-    migrations.push(Migration::breaking(2, "drop", MIGRATION, OldWrites::Drop, tables()));
+    migrations.push(Migration::breaking(2, "drop", migration, OldWrites::Drop, tables()));
     let db = store.builder(synced(&["artists", "albums"]), migrations).open().await.unwrap();
     let frozen: Vec<_> =
         counted_losses(&db).into_iter().filter(|loss| loss.row.table == "tracks").collect();
@@ -938,28 +958,28 @@ async fn a_dropped_table_below_a_rebuilt_parent_freezes_the_counted_removal(sche
 
 #[tokio::test]
 async fn a_dropped_table_below_a_cascading_parent_freezes_the_counted_removal() {
-    a_dropped_table_below_a_rebuilt_parent_freezes_the_counted_removal(
-        "CREATE TABLE artists(id TEXT NOT NULL PRIMARY KEY);
+    const SCHEMA: &str = "CREATE TABLE artists(id TEXT NOT NULL PRIMARY KEY);
          CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY,
            artist TEXT REFERENCES artists(id) ON DELETE CASCADE, title TEXT, year INTEGER,
            UNIQUE(artist,title));
          CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY,
-           album TEXT REFERENCES albums(id) ON DELETE CASCADE)",
-    )
-    .await;
+           album TEXT REFERENCES albums(id) ON DELETE CASCADE)";
+    for migration in [REBUILT_UNDER_A_NEW_NAME, RENAMED_ASIDE] {
+        a_dropped_table_below_a_rebuilt_parent_freezes_the_counted_removal(SCHEMA, migration).await;
+    }
 }
 
 #[tokio::test]
 async fn a_dropped_table_below_a_nulling_parent_freezes_the_counted_removal() {
-    a_dropped_table_below_a_rebuilt_parent_freezes_the_counted_removal(
-        "CREATE TABLE artists(id TEXT NOT NULL PRIMARY KEY);
+    const SCHEMA: &str = "CREATE TABLE artists(id TEXT NOT NULL PRIMARY KEY);
          CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY,
            artist TEXT REFERENCES artists(id) ON DELETE SET NULL, title TEXT, year INTEGER,
            UNIQUE(artist,title));
          CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY,
-           album TEXT REFERENCES albums(id) ON DELETE CASCADE)",
-    )
-    .await;
+           album TEXT REFERENCES albums(id) ON DELETE CASCADE)";
+    for migration in [REBUILT_UNDER_A_NEW_NAME, RENAMED_ASIDE] {
+        a_dropped_table_below_a_rebuilt_parent_freezes_the_counted_removal(SCHEMA, migration).await;
+    }
 }
 
 /// Another device's insert of `artists` row `id` at generation 1.

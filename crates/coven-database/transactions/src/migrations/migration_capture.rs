@@ -114,17 +114,18 @@ impl<'c> MigrationCapture<'c> {
                             .contains(&sqlive::sql::name(table.name.0).to_ascii_lowercase()))
             }
             Some(Cmd::Stmt(Stmt::DropTable { tbl_name, .. })) => {
-                let breaking = main(&tbl_name.db_name)
-                    && before
-                        .tables
-                        .contains_key(&sqlive::sql::name(tbl_name.name.0).to_ascii_lowercase());
-                // SQLite first deletes the table's rows, which runs the ON
-                // DELETE action of each foreign key that names it: those
-                // change other tables' rows, which preparing the drop names.
-                if breaking {
-                    changes.extend(migration_targets(db, sql)?);
+                main(&tbl_name.db_name) && {
+                    let dropped = sqlive::sql::name(tbl_name.name.0).to_ascii_lowercase();
+                    // SQLite first deletes the table's rows, which runs the ON
+                    // DELETE action of each foreign key that names it: those
+                    // change other tables' rows, which preparing the drop
+                    // names. The dropped table may have this name only since
+                    // an earlier statement of the step renamed it.
+                    let targets = migration_targets(db, sql)?;
+                    let acts = targets.iter().any(|t| *t != dropped && self.synced.contains(t));
+                    changes.extend(targets);
+                    acts || before.tables.contains_key(&dropped)
                 }
-                breaking
             }
             Some(Cmd::Stmt(
                 Stmt::CreateTable { body: CreateTableBody::ColumnsAndConstraints { .. }, .. }
