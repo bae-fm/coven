@@ -76,8 +76,12 @@ NOT_CODE = re.compile(
     r"|'(?:\\.[^'\n]*|[^'\\\n])'"
 )
 BLOCK_COMMENT_MARK = re.compile(r"/\*|\*/")
-# A macro_rules! up to the delimiter that opens its body.
-MACRO_RULES = re.compile(r"\bmacro_rules\s*!\s*(?:r#)?(\w+)\s*(?=[{(\[])")
+# A macro_rules! that other crates can call, up to the delimiter that opens its
+# body.
+EXPORTED_MACRO = re.compile(
+    r"#\[\s*macro_export\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*"
+    r"macro_rules\s*!\s*(?:r#)?(\w+)\s*(?=[{(\[])"
+)
 DELIMITER = re.compile(r"[{}()\[\]]")
 
 
@@ -129,22 +133,28 @@ def after_group(code, start):
 
 
 def holds_test(text):
-    """RustFacts.holds_test of a file. A test in the body of a macro_rules! is
-    the file's own where the file calls the macro outside that body. Otherwise
-    the crates that call the macro make the test."""
+    """RustFacts.holds_test of a file. A test in the body of an exported
+    macro_rules! is for the crates that call the macro, so it is not the file's
+    own, unless the file calls the macro, directly or through another of its
+    macros. The generator reads one file at a time, so it does not see that
+    another file of the same target calls an exported macro."""
     code = code_of(text)
-    own, end = [], 0
-    for macro in MACRO_RULES.finditer(code):
-        # A macro that a left-out body defines is left out with that body.
+    outside, bodies, end = [], [], 0
+    for macro in EXPORTED_MACRO.finditer(code):
+        # A macro that a body defines is a part of that body.
         if macro.start() < end:
             continue
         body_end = after_group(code, macro.end())
-        call = re.compile(rf"\b{macro[1]}\s*!\s*[{{(\[]")
-        if not (call.search(code, 0, macro.start()) or call.search(code, body_end)):
-            own.append(code[end : macro.end()])
-            end = body_end
-    own.append(code[end:])
-    return TEST_MAKER.search("".join(own)) is not None
+        outside.append(code[end : macro.end()])
+        bodies.append((macro[1], code[macro.end() : body_end]))
+        end = body_end
+    outside.append(code[end:])
+    own = " ".join(outside)
+    while called := [macro for macro in bodies if re.search(rf"\b{macro[0]}\s*!\s*[{{(\[]", own)]:
+        for macro in called:
+            bodies.remove(macro)
+            own += " " + macro[1]
+    return TEST_MAKER.search(own) is not None
 
 
 def arguments(text, start):

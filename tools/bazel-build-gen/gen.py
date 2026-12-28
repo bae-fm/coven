@@ -52,7 +52,9 @@ link its rlib, so the crate compiles once.
 
 A library or a binary whose Cargo.toml says `test = false` gets no unit test
 target, as `cargo test` builds none. The generator fails when the sources of
-such a target hold a test, which nothing would run.
+such a target hold a test, which nothing would run. A test in the body of a
+`#[macro_export]` macro_rules! that its file does not call counts as none, also
+where another file of the target calls the macro (rust_facts.py).
 
 With FEATURE_OFF_TESTS, a crate with features runs tests again without them
 (`cargo test -p <crate> --no-default-features`) where that build compiles other

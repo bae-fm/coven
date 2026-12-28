@@ -690,8 +690,11 @@ class UntestedTargetTest(unittest.TestCase):
                 self.assertNotEqual(run.returncode, 0)
                 self.assertIn("`test = false` for the target `member`", run.stderr)
 
-    # A macro whose body makes a test, among braces that close nothing.
-    MACRO = r"""macro_rules! cases {
+    # A macro for other crates whose body makes a test, among braces that close
+    # nothing.
+    MACRO = r"""#[macro_export]
+#[doc(hidden)]
+macro_rules! cases {
     ($name:ident) => {
         // A closing brace in a comment: }
         /* and in /* a nested */ one: } */
@@ -704,12 +707,24 @@ class UntestedTargetTest(unittest.TestCase):
     };
 }
 """
+    # Macros for other crates, where the one that makes the test is called by
+    # the other's body.
+    NESTED_MACROS = """#[macro_export]
+macro_rules! one_case {
+    ($name:ident) => { #[test] fn $name() {} };
+}
+#[macro_export]
+macro_rules! every_case {
+    ($($name:ident)*) => { $($crate::one_case!($name);)* };
+}
+"""
 
     def test_a_test_that_a_macro_makes_for_its_callers_is_not_the_files(self):
         for library in (
-            "#[macro_export]\n" + self.MACRO,
-            'macro_rules! cases (($name:ident) => { #[test] fn $name() {} };);\n',
+            self.MACRO,
+            "#[macro_export(local_inner_macros)]\nmacro_rules! cases (($name:ident) => { #[test] fn $name() {} };);\n",
             '// Call it as cases!(adds).\nconst CALL: &str = "cases!(adds)";\n' + self.MACRO,
+            self.NESTED_MACROS,
             "/* #[test] */\nconst ATTRIBUTE: &str = \"#[test]\";\n",
         ):
             with self.subTest(library):
@@ -722,6 +737,9 @@ class UntestedTargetTest(unittest.TestCase):
             self.MACRO + "#[test]\nfn adds() {}\n",
             "#[test]\nfn adds() {}\n" + self.MACRO,
             self.MACRO + "cases!(adds);\n",
+            self.NESTED_MACROS + "every_case!(adds);\n",
+            # Only the crate can call a macro that it does not export.
+            "macro_rules! cases {\n    ($name:ident) => { #[test] fn $name() {} };\n}\n",
         ):
             with self.subTest(library):
                 run, _ = self.generate(library)
