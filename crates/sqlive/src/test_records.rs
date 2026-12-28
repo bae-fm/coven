@@ -3,6 +3,7 @@
 //! the costs a measurement prints for the performance suite.
 
 use panic_as_error::locks::lock_unpoisoned;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 /// The work a connection counts: its commits, its reads of the schema
@@ -41,9 +42,23 @@ pub struct ConnectionWork {
     pub footprint_time: std::time::Duration,
 }
 
+/// What the runs of one of the app's writes took, all together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WriteWork {
+    /// The SQLite virtual machine steps they ran, triggers' included.
+    pub steps: usize,
+    /// The rows they inserted, updated or deleted, but not those that triggers
+    /// did. A write to a view changes no row itself: its `INSTEAD OF` trigger
+    /// does.
+    pub rows: usize,
+}
+
 /// Where connections count their work. Clones count into the same place.
 #[derive(Clone, Default)]
-pub struct ConnectionWorkCounter(Arc<Mutex<ConnectionWork>>);
+pub struct ConnectionWorkCounter {
+    work: Arc<Mutex<ConnectionWork>>,
+    writes: Arc<Mutex<BTreeMap<String, WriteWork>>>,
+}
 
 impl ConnectionWorkCounter {
     /// A counter that no connection has counted into yet.
@@ -53,12 +68,26 @@ impl ConnectionWorkCounter {
 
     /// The work counted since the last take, starting the count again.
     pub fn take(&self) -> ConnectionWork {
-        std::mem::take(&mut *lock_unpoisoned(&self.0))
+        std::mem::take(&mut *lock_unpoisoned(&self.work))
+    }
+
+    /// The work of each write that `execute`, `query` or `query_row` ran to its
+    /// end since the last take, by its SQL, starting the count again.
+    pub fn take_writes(&self) -> BTreeMap<String, WriteWork> {
+        std::mem::take(&mut lock_unpoisoned(&self.writes))
     }
 
     /// Count work a connection did.
     pub(crate) fn record(&self, update: impl FnOnce(&mut ConnectionWork)) {
-        update(&mut lock_unpoisoned(&self.0));
+        update(&mut lock_unpoisoned(&self.work));
+    }
+
+    /// Count a run of the write `sql`.
+    pub(crate) fn record_write(&self, sql: &str, ran: WriteWork) {
+        let mut writes = lock_unpoisoned(&self.writes);
+        let work = writes.entry(sql.to_owned()).or_default();
+        work.steps += ran.steps;
+        work.rows += ran.rows;
     }
 }
 

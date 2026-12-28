@@ -7,7 +7,7 @@
 
 mod application_api;
 #[cfg(any(test, feature = "test-utils"))]
-mod read_growth;
+mod growth_runs;
 pub use application_api::*;
 
 /// Background work whose panic comes back as a `TaskFailed` (api.md E15).

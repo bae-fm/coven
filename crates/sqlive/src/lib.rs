@@ -115,7 +115,7 @@ pub use sqlive_reads::{
 #[cfg(any(test, feature = "test-utils"))]
 pub use test_records::{
     report_cost, report_time, run_measurement, CommitPoint, ConnectionWork, ConnectionWorkCounter,
-    StatementLog,
+    StatementLog, WriteWork,
 };
 pub use undelivered::{ReaderWaits, WaitedCount, Waiting};
 

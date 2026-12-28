@@ -413,7 +413,7 @@ async fn the_growth_check_stops_a_read_past_its_steps() {
     ];
     for _ in 0..2 {
         let ran = crate::run_reads(&handle, &reads, 50_000, |_, _| None).await.unwrap();
-        let of = |path: &str| ran[&StatementName { read: path.into(), variant: None }].clone();
+        let of = |path: &str| ran[&StatementName { path: path.into(), variant: None }].clone();
         let stopped = of("pairs").unwrap_err();
         assert!(stopped.starts_with("stopped after 5"), "{stopped}");
         assert_eq!(of("titles").unwrap().rows, 1_000);
@@ -459,12 +459,60 @@ async fn app_tests_count_each_read_statement_once() {
     handle.close().await.unwrap();
 }
 
+/// An app's test measures each of its writes: the ones that its saves ran, with
+/// the steps they took and the rows they changed over all their runs, one that
+/// returns rows included. A write that no save ran has no run.
+#[tokio::test]
+async fn app_tests_count_the_steps_and_rows_of_each_write() {
+    use crate::growth::DeclaredWrite;
+    use crate::{Coven, Migration, RowIdentity, SyncedTable};
+    let root = tempfile::tempdir().unwrap();
+    let handle = Coven::in_memory(root.path().into())
+        .builder()
+        .synced_tables(vec![SyncedTable::new("notes", RowIdentity::SharedKey)])
+        .migrations(vec![Migration::addition(
+            1,
+            "notes",
+            "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL)",
+        )])
+        .create_store("Writes", "Test device", "Ana", |_| "Private".into(), &[], |_, _| Ok(()))
+        .await
+        .unwrap();
+    let write = |path: &str, sql: &str| DeclaredWrite { path: path.into(), sql: sql.into() };
+    let writes = [
+        write("app::Add", "INSERT INTO notes VALUES(?1, 'title')"),
+        write("app::Rename", "UPDATE notes SET title = 'new' WHERE id <> ?1 RETURNING id"),
+        write("app::Clear", "DELETE FROM notes"),
+    ];
+    let [add, rename, _] = writes.clone().map(|write| write.sql);
+    let saves = async {
+        let save = handle.write(move |sql| {
+            for id in ["a", "b", "c"] {
+                sql.execute(&add, [id])?;
+            }
+            sql.query(&rename, ["a"], |row| row.get::<_, String>(0))?;
+            sql.query("SELECT id FROM notes", [], |row| row.get::<_, String>(0))?;
+            Ok::<_, crate::CovenError>(())
+        });
+        save.await.unwrap();
+    };
+    let ran = crate::run_writes(&handle, &writes, saves).await.unwrap();
+    let rows: Vec<_> =
+        ran.iter().map(|(name, ran)| (name.path.as_str(), ran.as_ref().unwrap().rows)).collect();
+    assert_eq!(rows, [("app::Add", 3), ("app::Rename", 2)]);
+    assert!(ran.values().all(|ran| ran.as_ref().unwrap().steps > 0), "{ran:?}");
+    let again = crate::run_writes(&handle, &writes, async {}).await.unwrap();
+    assert!(again.is_empty(), "each call counts its own saves: {again:?}");
+    handle.close().await.unwrap();
+}
+
 /// An app's test measures a write's cost through its handle: an INSERT run
 /// with `execute` counts steps as writes, not reads, and a trigger on the
-/// table doing more work makes the same INSERT count more.
+/// table doing more work makes the same INSERT count more. The count of that
+/// write alone has the trigger's steps, and not the rows the trigger changed.
 #[tokio::test]
 async fn app_tests_count_the_steps_a_write_runs() {
-    use crate::{Coven, Migration, RowIdentity, SyncedTable, WorkCounter, WorkCounts};
+    use crate::{Coven, Migration, RowIdentity, SyncedTable, WorkCounter, WorkCounts, WriteWork};
     let insert_into_store = |name: &'static str, with_trigger: bool| async move {
         let root = tempfile::tempdir().unwrap();
         let mut migrations = vec![
@@ -485,7 +533,7 @@ async fn app_tests_count_the_steps_a_write_runs() {
                 4,
                 "log_note",
                 "CREATE TRIGGER log_note AFTER INSERT ON notes
-                 BEGIN INSERT INTO note_log(note_id) VALUES(new.id); END",
+                 BEGIN INSERT INTO note_log(note_id) VALUES(new.id), (new.title); END",
             ));
         }
         let handle = Coven::in_memory(root.path().into())
@@ -505,11 +553,16 @@ async fn app_tests_count_the_steps_a_write_runs() {
             .await
             .unwrap();
         let work: WorkCounts = counter.take();
+        let written: Vec<WriteWork> = counter.take_writes().into_values().collect();
+        assert!(counter.take_writes().is_empty(), "the count of the writes starts again");
         handle.close().await.unwrap();
-        work
+        let [insert] = written[..] else { panic!("one write ran: {written:?}") };
+        (work, insert)
     };
-    let plain = insert_into_store("Plain", false).await;
-    let triggered = insert_into_store("Triggered", true).await;
+    let (plain, plain_insert) = insert_into_store("Plain", false).await;
+    let (triggered, triggered_insert) = insert_into_store("Triggered", true).await;
+    assert_eq!([plain_insert.rows, triggered_insert.rows], [1, 1]);
+    assert!(triggered_insert.steps > plain_insert.steps, "{plain_insert:?} {triggered_insert:?}");
     assert!(plain.app_write_steps > 0, "{plain:?}");
     assert_eq!(plain.app_read_steps, 0);
     assert!(triggered.app_write_steps > plain.app_write_steps, "{plain:?} then {triggered:?}");

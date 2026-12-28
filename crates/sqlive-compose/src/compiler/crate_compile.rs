@@ -13,7 +13,7 @@ use super::spread::{spread_paths, Registry};
 use super::unit::{self, fragment_path, Product};
 use super::view_part::{DependencyViews, OwnViews};
 use super::{generate, model, source, CompiledCall, Input, Output, SchemaFingerprint, Setup};
-use crate::growth::{DeclaredParameter, DeclaredRead, DeclaredStatement};
+use crate::growth::{DeclaredParameter, DeclaredRead, DeclaredStatement, DeclaredWrite};
 
 /// Compile the crate `input` describes, or return every error.
 pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
@@ -84,7 +84,8 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
     let mut manifest = model::Manifest::default();
     let mut warnings = Vec::new();
     let mut reported = BTreeMap::new();
-    let mut declared = BTreeMap::new();
+    let mut reads = BTreeMap::new();
+    let mut writes = BTreeMap::new();
     // What a build of the app without its tests decides.
     let mut shipped = input.cfgs.clone();
     shipped.insert("test".to_owned(), false);
@@ -135,17 +136,18 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
                 products.push((call, header, compiled.product, compiled.record));
                 warnings.extend(compiled.warnings);
                 let path = fragment_path(&input.crate_name, &call.module, &header.name);
-                if header.is_read()
-                    && cfg::may_compile(&shipped, call.module_cfgs.iter().chain(&call.cfgs))
-                {
-                    let read = declared_read(
-                        path.clone(),
-                        header,
-                        &choices,
-                        &registry,
-                        compiled.statements,
-                    );
-                    declared.insert(position, read);
+                if cfg::may_compile(&shipped, call.module_cfgs.iter().chain(&call.cfgs)) {
+                    let statements = compiled.statements;
+                    if header.is_read() {
+                        let read =
+                            declared_read(path.clone(), header, &choices, &registry, statements);
+                        reads.insert(position, read);
+                    } else if header.is_write() {
+                        let [statement] =
+                            <[_; 1]>::try_from(statements).expect("a write runs one statement");
+                        let write = DeclaredWrite { path: path.clone(), sql: statement.sql };
+                        writes.insert(position, write);
+                    }
                 }
                 let report = CompiledCall::of(call, header, path, compiled.reads, compiled.spreads);
                 reported.insert(position, report);
@@ -176,7 +178,8 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
         read: walked.read,
         warnings,
         calls,
-        reads: declared.into_values().collect(),
+        reads: reads.into_values().collect(),
+        writes: writes.into_values().collect(),
         pieces: probe.pieces().clone(),
         fingerprint: probe.fingerprint().clone(),
         view_part,

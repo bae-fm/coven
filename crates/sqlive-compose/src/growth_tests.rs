@@ -2,16 +2,8 @@ use super::*;
 
 const MOST_STEPS: usize = 400_000;
 
-fn read(path: &str) -> DeclaredRead {
-    DeclaredRead {
-        path: path.into(),
-        parameters: Vec::new(),
-        statements: vec![DeclaredStatement { variant: None, sql: "SELECT 1".into() }],
-    }
-}
-
 fn statement(path: &str) -> StatementName {
-    StatementName { read: path.into(), variant: None }
+    StatementName { path: path.into(), variant: None }
 }
 
 /// The series of stores with `sizes` of `of`, on which `app::Tracks` takes
@@ -36,12 +28,12 @@ fn series<const N: usize>(
 /// text.
 fn found(steps: [usize; 3], rows: [usize; 3], allowances: &[Allowance]) -> Vec<String> {
     let series = [series("tracks", [10, 100, 1_000], steps, rows)];
-    let failures = failures(&[read("app::Tracks")], &series, MOST_STEPS, allowances);
+    let failures = failures([statement("app::Tracks")], &series, MOST_STEPS, allowances);
     failures.iter().map(ToString::to_string).collect()
 }
 
 fn allows(allows: Allows) -> Allowance {
-    Allowance { read: "app::Tracks", allows, reason: "The person asked for each track." }
+    Allowance { path: "app::Tracks", allows, reason: "The person asked for each track." }
 }
 
 const ONE_ROW: [usize; 3] = [1, 1, 1];
@@ -96,7 +88,7 @@ fn an_allowance_is_for_one_series() {
         ["tracks", "albums"].map(|of| series(of, sizes, [2_000, 20_000, 200_000], ONE_ROW));
     assert_eq!(
         failures(
-            &[read("app::Tracks")],
+            [statement("app::Tracks")],
             &series,
             MOST_STEPS,
             &[allows(Allows::GrowthWith("tracks"))]
@@ -122,7 +114,7 @@ fn a_read_past_the_most_steps_fails() {
 fn found_at_reach(rows: [usize; 3], allowances: &[Allowance]) -> Vec<String> {
     let grown = series("tracks", [10, 100, 1_000], [20_040, 20_400, 24_000], rows);
     let series = [Series { reaches: 100_000, ..grown }];
-    let failures = failures(&[read("app::Tracks")], &series, MOST_STEPS, allowances);
+    let failures = failures([statement("app::Tracks")], &series, MOST_STEPS, allowances);
     failures.iter().map(ToString::to_string).collect()
 }
 
@@ -148,7 +140,7 @@ fn a_read_that_returns_more_rows_is_not_judged_at_reach() {
 fn a_series_past_the_size_it_reaches_fails() {
     let past = Series { reaches: 999, ..series("tracks", [10, 100, 1_000], [20; 3], ONE_ROW) };
     assert_eq!(
-        failures(&[read("app::Tracks")], &[past], MOST_STEPS, &[]),
+        failures([statement("app::Tracks")], &[past], MOST_STEPS, &[]),
         [GrowthFailure::PastReach { of: "tracks".into(), size: 1_000, reaches: 999 }]
     );
 }
@@ -158,28 +150,44 @@ fn an_allowance_of_more_steps_lets_no_read_past_them_at_reach() {
     let grown = series("tracks", [10, 100, 1_000], [386_040, 386_400, 410_000], ONE_ROW);
     let series = [Series { reaches: 100_000, ..grown }];
     let more = allows(Allows::MoreSteps);
-    let read = [read("app::Tracks")];
-    let found = failures(&read, &series, MOST_STEPS, &[more]);
+    let read = || [statement("app::Tracks")];
+    let found = failures(read(), &series, MOST_STEPS, &[more]);
     assert!(matches!(&found[..], [GrowthFailure::TooManyStepsAtReach { .. }]), "{found:?}");
     let growth = allows(Allows::GrowthWith("tracks"));
-    assert_eq!(failures(&read, &series, MOST_STEPS, &[more, growth]), []);
-    let found = failures(&read, &series, MOST_STEPS, &[growth]);
+    assert_eq!(failures(read(), &series, MOST_STEPS, &[more, growth]), []);
+    let found = failures(read(), &series, MOST_STEPS, &[growth]);
     assert!(matches!(&found[..], [GrowthFailure::TooManySteps { .. }]), "{found:?}");
 }
 
 #[test]
 fn a_read_that_returns_no_row_on_any_store_fails() {
     let steps = [10, 10, 10];
-    assert_eq!(found(steps, [0, 0, 0], &[]), ["app::Tracks: returned no row on any store"]);
+    assert_eq!(
+        found(steps, [0, 0, 0], &[]),
+        ["app::Tracks: returned or changed no row on any store"]
+    );
     assert!(found(steps, [0, 0, 1], &[]).is_empty());
     assert!(found(steps, [0, 0, 0], &[allows(Allows::NoRows)]).is_empty());
+}
+
+/// A write's rows are those it changes: one that changes each track may take
+/// steps for each, and one that changes one of them may not.
+#[test]
+fn a_writes_steps_are_judged_by_the_rows_it_changes() {
+    let write = DeclaredWrite { path: "app::Tracks".into(), sql: "DELETE FROM tracks".into() };
+    let judged = |rows| {
+        let series = [series("tracks", [10, 100, 1_000], [2_000, 20_000, 200_000], rows)];
+        failures([write.name()], &series, MOST_STEPS, &[]).len()
+    };
+    assert_eq!(judged([10, 100, 1_000]), 0);
+    assert_eq!(judged(ONE_ROW), 1);
 }
 
 #[test]
 fn a_read_with_no_run_fails() {
     let series = [series("tracks", [10, 100], [1, 1], [1, 1])];
     assert_eq!(
-        failures(&[read("app::Albums")], &series, MOST_STEPS, &[]),
+        failures([statement("app::Albums")], &series, MOST_STEPS, &[]),
         [GrowthFailure::NotRun { statement: statement("app::Albums"), of: "tracks".into() }]
     );
 }
@@ -188,18 +196,18 @@ fn a_read_with_no_run_fails() {
 fn an_allowance_that_no_read_needs_fails() {
     assert_eq!(
         found([10, 10, 10], ONE_ROW, &[allows(Allows::GrowthWith("tracks"))]),
-        ["the allowance of growth with tracks for app::Tracks gives no reason, names no read or \
-          no series of the test, or the read passes without it"]
+        ["the allowance of growth with tracks for app::Tracks gives no reason, names no \
+          statement or no series of the test, or the statement passes without it"]
     );
 }
 
 #[test]
 fn an_allowance_that_names_no_read_of_the_test_fails() {
-    let allowance = Allowance { read: "app::Trakcs", ..allows(Allows::MoreSteps) };
+    let allowance = Allowance { path: "app::Trakcs", ..allows(Allows::MoreSteps) };
     assert_eq!(
         found([10, 10, 10], ONE_ROW, &[allowance]),
-        ["the allowance of more steps for app::Trakcs gives no reason, names no read or no \
-          series of the test, or the read passes without it"]
+        ["the allowance of more steps for app::Trakcs gives no reason, names no \
+          statement or no series of the test, or the statement passes without it"]
     );
 }
 
@@ -211,14 +219,17 @@ fn an_allowance_with_no_reason_lets_nothing_pass() {
 
 #[test]
 fn a_test_with_no_series_fails() {
-    assert_eq!(failures(&[read("app::Tracks")], &[], MOST_STEPS, &[]), [GrowthFailure::NoSeries]);
+    assert_eq!(
+        failures([statement("app::Tracks")], &[], MOST_STEPS, &[]),
+        [GrowthFailure::NoSeries]
+    );
 }
 
 #[test]
 fn a_series_of_one_store_fails() {
     let series = [series("tracks", [10], [1], [1])];
     assert_eq!(
-        failures(&[read("app::Tracks")], &series, MOST_STEPS, &[]),
+        failures([statement("app::Tracks")], &series, MOST_STEPS, &[]),
         [GrowthFailure::NoGrowth { of: "tracks".into() }]
     );
 }
@@ -227,7 +238,7 @@ fn a_series_of_one_store_fails() {
 fn a_series_whose_stores_do_not_grow_fails() {
     let series = [series("tracks", [100, 10], [1, 1], [1, 1])];
     assert_eq!(
-        failures(&[read("app::Tracks")], &series, MOST_STEPS, &[]),
+        failures([statement("app::Tracks")], &series, MOST_STEPS, &[]),
         [GrowthFailure::NoGrowth { of: "tracks".into() }]
     );
 }

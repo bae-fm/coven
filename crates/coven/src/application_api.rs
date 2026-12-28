@@ -44,7 +44,7 @@ pub use coven_crypto::{
 pub use coven_database::stored_time;
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database::test_utils::{
-    record_user_file, FootprintSize, StatementLog, WorkCounter, WorkCounts,
+    record_user_file, FootprintSize, StatementLog, WorkCounter, WorkCounts, WriteWork,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database::LiveQueryRuns;
@@ -78,7 +78,8 @@ pub use coven_sync::{RecordedInvite, RecordedInviteStage, RecordedJoiner};
 /// them, and the module that compiled code names.
 #[doc(hidden)]
 pub use sqlive_compose::generated;
-/// The check that no read's work grows faster than what it reads.
+/// The check that no read's work grows faster than what it reads, and no
+/// write's faster than what it changes.
 #[cfg(any(test, feature = "test-utils"))]
 pub use sqlive_compose::growth;
 pub use sqlive_compose::{
@@ -86,7 +87,7 @@ pub use sqlive_compose::{
 };
 
 #[cfg(any(test, feature = "test-utils"))]
-pub use crate::read_growth::run_reads;
+pub use crate::growth_runs::{run_reads, run_writes};
 pub use coven_database::{
     AnalysisLimit, AutoVacuum, CacheSize, CacheSpill, CheckpointMode, IncrementalVacuum,
     JournalSizeLimit, PageSize, SecureDelete, SqliteSettings, SqliteSettingsInEffect, TempStore,

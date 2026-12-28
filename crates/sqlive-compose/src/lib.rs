@@ -1,7 +1,7 @@
 //! Composes an app's reads from SQL fragments while the app compiles
 //! (`SPEC.md`). `fragment!`, `read!`, `write!` and `choice!` are the macros an
 //! app writes; the `compiler` feature adds the compiler its build script runs,
-//! and the `growth` feature the check of what its reads cost.
+//! and the `growth` feature the check of what its reads and writes cost.
 
 #[cfg(feature = "compiler")]
 pub mod compiler;

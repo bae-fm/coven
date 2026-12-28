@@ -4367,7 +4367,18 @@ let moved = handle
   faster than its rows, and each that would take too many steps on a store of
   100,000 albums
   ([sqlive-compose's spec, section
-  13](../crates/sqlive-compose/SPEC.md#13-testing-what-a-read-costs)).
+  13](../crates/sqlive-compose/SPEC.md#13-testing-what-a-read-or-a-write-costs)).
+- *What every write costs, in tests.* With the test-utils feature, `run_writes`
+  runs the saves that an app's test gives it and says what each of the app's
+  compiled writes took in them, in the form `growth::failures` takes. It counts
+  the steps that a write's runs and their triggers took, and the rows that the
+  write itself changed, but not the rows that triggers changed. The count covers
+  the writes that `execute`, `query` and `query_row` ran to their ends. Like
+  `run_reads`, `run_writes` first replaces the planner's statistics, so the same
+  saves on the same rows count the same steps. Ben's test imports the same
+  album into stores of 10, 100 and 1,000 albums, and the check names each write
+  that takes more steps in the larger store to change the same rows, and each
+  write that none of his test's saves ran.
 - *What a statement depends on, in tests.* sqlive's `read_report`, with sqlive's
   test-utils feature, says which rows of each table and view a statement depends
   on when a live query runs it ([sqlive's spec, section
@@ -5015,8 +5026,13 @@ pub struct WorkCounter { /* private fields */ }
 impl WorkCounter {
     /// A counter nothing has counted on yet, for a test to give a store.
     pub fn new() -> Self;
-    /// The work counted since the last take, starting the next count.
+    /// The work counted since the last take, starting the next count. The
+    /// count of each write's work goes on (`take_writes`).
     pub fn take(&self) -> WorkCounts;
+    /// The work of each write that the app ran to its end with `execute`,
+    /// `query` or `query_row` since the last take of the writes, by its SQL,
+    /// starting that count again. The other counts go on.
+    pub fn take_writes(&self) -> BTreeMap<String, WriteWork>;
 }
 
 /// The work a store's connections ran.
@@ -5061,6 +5077,12 @@ pub struct WorkCounts {
 #[cfg(feature = "test-utils")]
 pub use sqlive::FootprintSize;
 
+/// sqlive's, which coven re-exports with test-utils: the steps that one
+/// write's runs and their triggers took, and the rows that the write itself
+/// changed (sqlive's spec, section 12).
+#[cfg(feature = "test-utils")]
+pub use sqlive::WriteWork;
+
 #[cfg(feature = "test-utils")]
 impl CovenHandle {
     /// Counts the work the store's connections run into `counter`, from the
@@ -5084,7 +5106,8 @@ impl CovenHandle {
 }
 
 /// sqlive-compose's, which coven re-exports with test-utils: the check that no
-/// read's work grows faster than what it reads (its spec, section 13).
+/// read's work grows faster than what it reads, and no write's faster than what
+/// it changes (its spec, section 13).
 #[cfg(feature = "test-utils")]
 pub use sqlive_compose::growth;
 
@@ -5101,6 +5124,18 @@ pub async fn run_reads(
     reads: &[growth::DeclaredRead],
     stop_after: usize,
     value: impl Fn(&growth::DeclaredRead, &growth::DeclaredParameter) -> Option<types::Value>,
+) -> CovenResult<BTreeMap<growth::StatementName, Result<growth::Ran, String>>>;
+
+/// The SQLite steps and the changed rows of each of `writes` that `saves`, the
+/// app's own saves on the store, run to its end, over all its runs. Two writes
+/// with the same SQL each have the runs of both. A write that no save runs has
+/// no entry, which `growth::failures` reports. `run_writes` first replaces the
+/// query planner's statistics, as `run_reads` does.
+#[cfg(feature = "test-utils")]
+pub async fn run_writes(
+    handle: &CovenHandle,
+    writes: &[growth::DeclaredWrite],
+    saves: impl Future<Output = ()>,
 ) -> CovenResult<BTreeMap<growth::StatementName, Result<growth::Ran, String>>>;
 
 /// One `_coven_lost` row (Appendix B.3).

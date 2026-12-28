@@ -80,6 +80,29 @@ sqlive_compose::read!(Exported, r#"SELECT p.id FROM people AS p"#);
     assert_eq!(statements, [("Name", "p.name"), ("Added", "p.id")]);
 }
 
+/// The list of a crate's writes gives each write's SQL as it runs, and leaves
+/// out a write that only tests compile.
+#[test]
+fn a_crates_writes_are_listed_with_the_sql_they_run() {
+    let output = compile_lib(
+        r##"
+sqlive_compose::fragment!(Person { person_id: sql }, r#"SELECT p.id AS person_id FROM people AS p"#);
+sqlive_compose::write!(
+    Rename(name: String),
+    r#"UPDATE people SET name = :name WHERE id IN (SELECT one.person_id FROM @crate::Person AS one)"#
+);
+#[cfg(test)]
+sqlive_compose::write!(Plant(name: String), r#"UPDATE people SET name = :name"#);
+"##,
+    )
+    .unwrap();
+    let [rename] = &output.writes[..] else { panic!("{:?}", output.writes) };
+    assert_eq!(rename.path, "tracker::Rename");
+    assert!(rename.sql.starts_with("UPDATE people SET name = :name"), "{}", rename.sql);
+    assert!(!rename.sql.contains("@crate"), "its spread is expanded: {}", rename.sql);
+    assert!(output.reads.is_empty(), "{:?}", output.reads);
+}
+
 /// The people crate's fragments: `Person` keeps its id for SQL alone, which
 /// its own `ORDER BY` names, and `Named` keeps one that only other
 /// statements can name.

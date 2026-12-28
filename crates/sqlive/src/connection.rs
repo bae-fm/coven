@@ -520,11 +520,10 @@ impl<P: Policy> HostSql<P> {
         self.begin_app_statement()?;
         let mut statement = self.authorization.app_result(self.app_statement(sql))?;
         let _scope = self.authorization.step();
-        let changed = self.authorization.app_result(self.counting_steps(
-            &mut statement,
-            StepsOf::AppWrite,
-            |statement| statement.execute(params),
-        ))?;
+        let changed = self.counting_write(sql, &mut statement, |statement| {
+            self.counting_steps(statement, StepsOf::AppWrite, |statement| statement.execute(params))
+        });
+        let changed = self.authorization.app_result(changed)?;
         drop(statement);
         self.bound_stream_cache()?;
         Ok(changed)
@@ -673,7 +672,9 @@ impl<P: Policy> HostSql<P> {
                 self.compiled_footprint(footprint)?;
             }
             let owner = crate::authorization::Owner::App;
-            self.run_rows(recorded, owner, &mut statement, None, params, &[], each)
+            self.counting_write(sql, &mut statement, |statement| {
+                self.run_rows(recorded, owner, statement, None, params, &[], each)
+            })
         })();
         self.authorization.app_result(result)
     }

@@ -2576,6 +2576,13 @@ lookups apart, the live queries each write judged, the questions that stopped at
 `LOOKUP_STEPS`, and the footprints built, with their size and build time. A
 test that runs the same read, or the same write beside the same live query, over
 a small table and a large one fails when its steps grow with the table.
+`take_writes` returns a `WriteWork` for each write of the app, by its SQL, and
+starts that count again: the steps that the write's runs and their triggers took,
+and the rows that the write itself changed. It counts a write that `execute`,
+`query` or `query_row` ran to its end, and no statement of `execute_batch`.
+Neither the rows that triggers changed nor those of a write to a view, which an
+`INSTEAD OF` trigger changes, are in `rows`. `take` leaves this count alone, and
+`take_writes` leaves the others alone.
 `test_limit_read_steps` stops each app read of a connection that runs past the
 steps the test gives, until the test removes the limit. sqlive rounds that number
 up to a multiple of `LOOKUP_STEPS`. A test of a read that could run for minutes

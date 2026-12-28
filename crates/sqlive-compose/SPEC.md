@@ -1877,7 +1877,8 @@ F.2](../../spec/coven.md#f2-capabilities), itself. Its one entry point is
   whether they set it, such as `desktop` for an app whose schema differs
   between its desktop and phone builds;
 - the crate features that only the app's tests turn on (`test_features`), whose
-  reads the list of reads leaves out ([section 13](#13-testing-what-a-read-costs)).
+  reads and writes the lists leave out ([section
+  13](#13-testing-what-a-read-or-a-write-costs)).
 
 `compile_crate` finds the crate's macro calls, those written
 `<macros' crate>::fragment!`, `<macros' crate>::read!`, `<macros'
@@ -1927,7 +1928,10 @@ When everything passes, it returns:
 - the crate's reads (`reads`): each `read!` call that a build of the app without
   its tests may compile, with the parameters it binds and the SQL of each of its
   statements, which the app's test of what its reads cost runs ([section
-  13](#13-testing-what-a-read-costs));
+  13](#13-testing-what-a-read-or-a-write-costs));
+- the crate's writes (`writes`): each `write!` call that such a build may
+  compile, with its SQL, which the saves of the app's test of what its writes
+  cost run ([section 13](#13-testing-what-a-read-or-a-write-costs));
 - the setup step's schema fingerprint, whole (`fingerprint`) and in pieces
   (`pieces`): one piece of the database before the setup, one for each function
   and each collation, and one for each SQL text ([sqlive's
@@ -2076,9 +2080,12 @@ fn main() {
     fs::write(out.join("views.sql"), &output.view_part.sql).unwrap();
     fs::write(out.join("view_piece.json"), output.view_part.piece.encode()).unwrap();
     fs::write(out.join("schema_fingerprint.json"), output.fingerprint.encode()).unwrap();
-    // The app's test of what its reads cost runs each of them (section 13).
+    // The app's test of what its reads cost runs each of them, and the one of
+    // what its writes cost runs saves that run each of them (section 13).
     let reads = serde_json::to_string(&output.reads).unwrap();
     fs::write(out.join("reads.json"), reads).unwrap();
+    let writes = serde_json::to_string(&output.writes).unwrap();
+    fs::write(out.join("writes.json"), writes).unwrap();
     // Offer this crate's own fragments to the crates that depend on it.
     let manifest = out.join("fragments.json");
     fs::write(&manifest, &output.manifest).unwrap();
@@ -2453,7 +2460,7 @@ before, and the head clones each value of the first row. A record that
 takes the name of another struct the compiler writes in its module, such as
 `<Read>Row`, fails to compile.
 
-## 13. Testing what a read costs
+## 13. Testing what a read or a write costs
 
 A person waits for each read of a screen. A read of one project's issues that
 takes 1 ms for a project of 10 can take 10 seconds for a project of 1,000, when
@@ -2470,8 +2477,8 @@ or under a feature that the build script names in `Input::test_features`. A new
 read is on the list with no one adding it, so no read goes unmeasured.
 
 The app's test builds the stores in *series*, runs each read on each store, and
-gives `growth::failures` the reads, the series, the most steps a read may take
-and the app's allowances. The stores of one series differ in one count, such as
+gives `growth::failures` the names of the reads' statements, the series, the most
+steps a read may take and the app's allowances. The stores of one series differ in one count, such as
 10, 100 and 1,000 issues in the one project whose id the reads bind, or 10, 100
 and 1,000 other projects. A series also states the largest such count that a
 store of the app can have, such as 100,000 issues (`Series::reaches`). A run says
@@ -2499,7 +2506,26 @@ Twice the growth of the rows passes, because a sort takes more steps for each ro
 when it has more rows. Growth from fewer than 1,000 steps counts as growth from
 1,000, because so short a statement spends most of its steps on starting.
 
-An *allowance* lets one read do one of these things, and says why:
+**Writes.** A write that goes through a whole table to change one row, or whose
+triggers do, makes each save slower as the store grows. The compiler returns the
+list of a crate's writes as well (`Output::writes`), with each write's Rust path
+and its SQL, and leaves out one that only tests compile. A write can't run alone
+on made-up values, because its constraints and triggers hold only for a save's own
+values. So the app's test runs the app's own saves on each store of a series,
+the same saves on each. For each write, the store counts the steps that its runs
+and their triggers took, and the rows that the write itself changed. The store
+does not count the rows that triggers changed. The test gives `growth::failures`
+the writes' names, and the check judges a write as it judges a read, by the rows
+it changed instead of the rows it returned. A write that no save ran has no run,
+so it fails, and a new write needs a save in the test. A write that a save runs
+and that changes no row on any store fails too.
+
+An `INSTEAD OF` trigger makes the changes of a write to a view, so the store
+counts no row for the write itself. The test gives such a write
+`Allows::NoRows`, and the check then judges its steps as those of a write that
+changes one row.
+
+An *allowance* lets one read or write do one of these things, and says why:
 
 - `Allows::GrowthWith("issues")`: take steps that grow as the stores of that
   series do. A count of a project's issues returns one row and reads each issue.
@@ -2508,22 +2534,24 @@ An *allowance* lets one read do one of these things, and says why:
   the test's stores.
 - `Allows::MoreSteps`: take more than the most steps on the test's stores, such as
   an export of every issue.
-- `Allows::NoRows`: return no row, such as a list of errors that the stores have
-  none of.
+- `Allows::NoRows`: return or change no row, such as a list of errors that the
+  stores have none of.
 
 No allowance excuses a read that did not run to its end, so a test that stops
 its reads gives a number of steps above what a read with `Allows::MoreSteps`
 takes. An allowance fails when it gives no
-reason, when it names no read or no series of the test, and when its read passes
-without it. The test itself fails when it has
+reason, when it names no statement or no series of the test, and when its read or
+write passes without it. The test itself fails when it has
 no series, and when a series has fewer than two stores, an empty store, or a
 store no larger than the one before it, because it then measured no growth. The
 test also fails when a store is larger than the series reaches, because the size
 that the test states is then wrong.
 
 The `growth` feature has this check. sqlive-compose opens no database, so the
-app's store runs the reads and counts the steps: coven's `run_reads` does
-([api.md E4](../../spec/api.md#e4-reading)).
+app's store runs the statements and counts the steps: coven's `run_reads` runs the
+reads, and its `run_writes` runs the app's saves and says what their writes took
+([api.md E4](../../spec/api.md#e4-reading)). Each first replaces the statistics
+from which SQLite picks its plans, so two runs of the test count the same steps.
 
 ## 14. Reference
 

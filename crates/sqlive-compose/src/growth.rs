@@ -1,8 +1,8 @@
-//! The check that no read's work grows faster than what it reads (`SPEC.md`,
-//! section 13). The compiler lists a crate's reads, an app's test runs each
-//! of them on stores of growing size and counts SQLite's steps, and
-//! [`failures`] says which reads grow too fast, take too many steps or did
-//! not run.
+//! The check that no read's work grows faster than what it reads, and no
+//! write's faster than what it changes (`SPEC.md`, section 13). The compiler
+//! lists a crate's reads and writes, an app's test runs each of them on stores
+//! of growing size and counts SQLite's steps, and [`failures`] says which grow
+//! too fast, take too many steps or did not run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -37,20 +37,29 @@ pub struct DeclaredStatement {
     pub sql: String,
 }
 
-/// One statement of one read.
+/// A write of a crate, as the compiler lists it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DeclaredWrite {
+    /// The write's Rust path: its crate, its modules and its name.
+    pub path: String,
+    /// The SQL that it runs.
+    pub sql: String,
+}
+
+/// One statement of one read, or a write.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct StatementName {
-    /// The read's Rust path.
-    pub read: String,
-    /// The variant of its choice.
+    /// The read's or the write's Rust path.
+    pub path: String,
+    /// The variant of a read's choice.
     pub variant: Option<String>,
 }
 
 impl fmt::Display for StatementName {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.variant {
-            Some(variant) => write!(formatter, "{} by {variant}", self.read),
-            None => formatter.write_str(&self.read),
+            Some(variant) => write!(formatter, "{} by {variant}", self.path),
+            None => formatter.write_str(&self.path),
         }
     }
 }
@@ -76,27 +85,27 @@ pub struct StoreRun {
     pub ran: BTreeMap<StatementName, Result<Ran, String>>,
 }
 
-/// What one run of a statement took and returned.
+/// What one run of a statement took and returned, or a write's runs together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ran {
     /// The steps SQLite took.
     pub steps: usize,
-    /// The rows it returned.
+    /// The rows it returned, or a write's rows that it changed.
     pub rows: usize,
 }
 
-/// What the check lets one read do that it lets no other do, and why.
+/// What the check lets one read or write do that it lets no other do, and why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Allowance {
-    /// The read's Rust path.
-    pub read: &'static str,
+    /// The read's or the write's Rust path.
+    pub path: &'static str,
     /// What it may do.
     pub allows: Allows,
     /// Why.
     pub reason: &'static str,
 }
 
-/// What an allowance lets a read do.
+/// What an allowance lets a read or a write do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Allows {
     /// Take steps that grow as much as the stores of the series that grows
@@ -105,9 +114,9 @@ pub enum Allows {
     /// steps at the size that the series reaches, but not on the test's
     /// stores.
     GrowthWith(&'static str),
-    /// Take more than the most steps of a read on the test's stores.
+    /// Take more than the most steps of a read or a write on the test's stores.
     MoreSteps,
-    /// Return no row on any store.
+    /// Return no row on any store, or change none.
     NoRows,
 }
 
@@ -121,10 +130,10 @@ impl fmt::Display for Allows {
     }
 }
 
-/// Why a read, or the test itself, fails the check.
+/// Why a read, a write or the test itself fails the check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GrowthFailure {
-    /// The test gave no series, so it measured no read.
+    /// The test gave no series, so it measured no statement.
     NoSeries,
     /// A series has fewer than two stores, an empty one, or one no larger
     /// than the store before it, so it shows no growth.
@@ -158,13 +167,13 @@ pub enum GrowthFailure {
         /// Why.
         reason: String,
     },
-    /// The statement returned no row on any store, so its steps don't show
-    /// what it costs. A value that the test binds may name nothing.
+    /// The statement returned or changed no row on any store, so its steps
+    /// don't show what it costs. A value that the test binds may name nothing.
     NoRows {
         /// The statement.
         statement: StatementName,
     },
-    /// The statement took more steps than a read may.
+    /// The statement took more steps than a read or a write may.
     TooManySteps {
         /// The statement.
         statement: StatementName,
@@ -175,9 +184,10 @@ pub enum GrowthFailure {
         /// The steps it took.
         steps: usize,
     },
-    /// The statement returned no more rows on the last store than on the one
-    /// before it, and at the rate its steps grew between them it takes more
-    /// than a read may on a store of the size that the app's can reach.
+    /// The statement returned or changed no more rows on the last store than on
+    /// the one before it, and at the rate its steps grew between them it takes
+    /// more than a read or a write may on a store of the size that the app's can
+    /// reach.
     TooManyStepsAtReach {
         /// The statement.
         statement: StatementName,
@@ -200,11 +210,11 @@ pub enum GrowthFailure {
         /// The steps on each.
         steps: (usize, usize),
     },
-    /// An allowance gives no reason, names no read or no series of the test,
-    /// or its read passes without it.
+    /// An allowance gives no reason, names no read, no write or no series of
+    /// the test, or its read or write passes without it.
     NeedlessAllowance {
-        /// The read's path, as the allowance gives it.
-        read: String,
+        /// The read's or the write's path, as the allowance gives it.
+        path: String,
         /// What it allows.
         allows: Allows,
     },
@@ -228,7 +238,7 @@ impl fmt::Display for GrowthFailure {
                 write!(formatter, "{statement}: failed with more {of}: {reason}")
             }
             Self::NoRows { statement } => {
-                write!(formatter, "{statement}: returned no row on any store")
+                write!(formatter, "{statement}: returned or changed no row on any store")
             }
             Self::TooManySteps { statement, of, size, steps } => {
                 write!(formatter, "{statement}: {steps} steps with {size} {of}")
@@ -241,10 +251,10 @@ impl fmt::Display for GrowthFailure {
                 "{statement}: {} steps with {} {of}, {} with {}",
                 steps.0, sizes.0, steps.1, sizes.1
             ),
-            Self::NeedlessAllowance { read, allows } => write!(
+            Self::NeedlessAllowance { path, allows } => write!(
                 formatter,
-                "the allowance of {allows} for {read} gives no reason, names no read or no \
-                 series of the test, or the read passes without it"
+                "the allowance of {allows} for {path} gives no reason, names no statement or \
+                 no series of the test, or the statement passes without it"
             ),
         }
     }
@@ -259,15 +269,15 @@ const JUDGED_FROM: usize = 1_000;
 /// plan for a larger table.
 const SLACK: usize = 2;
 
-/// Why `reads` fail the check: each statement that `series` has no run of,
-/// that failed or that returned no row, that takes more than `most_steps` on a
-/// store of the series or would on one of the size that the series reaches, or
-/// whose steps grow faster than its rows, unless one of `allowances` lets its
-/// read do so; each allowance that nothing needs; and a series that shows no
-/// growth.
+/// Why `statements` fail the check: each that `series` has no run of, that
+/// failed or that returned or changed no row, that takes more than `most_steps`
+/// on a store of the series or would on one of the size that the series
+/// reaches, or whose steps grow faster than its rows, unless one of
+/// `allowances` lets its read or write do so; each allowance that nothing
+/// needs; and a series that shows no growth.
 #[must_use]
 pub fn failures(
-    reads: &[DeclaredRead],
+    statements: impl IntoIterator<Item = StatementName>,
     series: &[Series],
     most_steps: usize,
     allowances: &[Allowance],
@@ -280,7 +290,7 @@ pub fn failures(
         return found;
     }
     let mut allowed = Allowed { allowances, used: BTreeSet::new() };
-    for statement in reads.iter().flat_map(DeclaredRead::statement_names) {
+    for statement in statements {
         let mut ran = Vec::new();
         for series in series {
             match series.runs_of(&statement) {
@@ -290,7 +300,7 @@ pub fn failures(
         }
         if ran.len() == series.len()
             && ran.iter().flat_map(|(_, runs)| runs).all(|(_, ran)| ran.rows == 0)
-            && !allowed.lets(&statement.read, |allows| allows == Allows::NoRows)
+            && !allowed.lets(&statement.path, |allows| allows == Allows::NoRows)
         {
             found.push(GrowthFailure::NoRows { statement: statement.clone() });
         }
@@ -314,31 +324,31 @@ pub fn failures(
     found
 }
 
-/// The app's allowances, with those that a read has needed.
+/// The app's allowances, with those that a statement has needed.
 struct Allowed<'a> {
     allowances: &'a [Allowance],
     used: BTreeSet<usize>,
 }
 
 impl Allowed<'_> {
-    /// Whether an allowance with a reason lets `read` do what `allows`
-    /// picks, which the read needs.
-    fn lets(&mut self, read: &str, allows: impl Fn(Allows) -> bool) -> bool {
+    /// Whether an allowance with a reason lets the read or write at `path`
+    /// do what `allows` picks, which it needs.
+    fn lets(&mut self, path: &str, allows: impl Fn(Allows) -> bool) -> bool {
         let position = self.allowances.iter().position(|allowance| {
-            allowance.read == read && allows(allowance.allows) && !allowance.reason.is_empty()
+            allowance.path == path && allows(allowance.allows) && !allowance.reason.is_empty()
         });
         self.used.extend(position);
         position.is_some()
     }
 
-    /// The allowances that no read needed.
+    /// The allowances that no statement needed.
     fn needless(&self) -> impl Iterator<Item = GrowthFailure> + '_ {
         self.allowances
             .iter()
             .enumerate()
             .filter(|(position, _)| !self.used.contains(position))
             .map(|(_, allowance)| GrowthFailure::NeedlessAllowance {
-                read: allowance.read.into(),
+                path: allowance.path.into(),
                 allows: allowance.allows,
             })
     }
@@ -348,14 +358,21 @@ impl DeclaredRead {
     /// The names of the read's statements.
     pub fn statement_names(&self) -> impl Iterator<Item = StatementName> + '_ {
         self.statements.iter().map(|statement| StatementName {
-            read: self.path.clone(),
+            path: self.path.clone(),
             variant: statement.variant.clone(),
         })
     }
 }
 
+impl DeclaredWrite {
+    /// The write's name.
+    pub fn name(&self) -> StatementName {
+        StatementName { path: self.path.clone(), variant: None }
+    }
+}
+
 impl Series {
-    /// What keeps the series from showing how a read's steps grow.
+    /// What keeps the series from showing how a statement's steps grow.
     fn fault(&self) -> Option<GrowthFailure> {
         let of = self.of.clone();
         if !self.grows() {
@@ -399,7 +416,7 @@ impl Series {
         allowed: &mut Allowed<'_>,
     ) -> Option<GrowthFailure> {
         let &(size, Ran { steps, .. }) = runs.iter().find(|(_, ran)| ran.steps > most_steps)?;
-        (!allowed.lets(&statement.read, |allows| allows == Allows::MoreSteps)).then(|| {
+        (!allowed.lets(&statement.path, |allows| allows == Allows::MoreSteps)).then(|| {
             GrowthFailure::TooManySteps {
                 statement: statement.clone(),
                 of: self.of.clone(),
@@ -411,8 +428,8 @@ impl Series {
 
     /// The steps that the statement would take on a store of the size that the
     /// series reaches, when they are more than `most_steps`: as many more for
-    /// each thing added as between the last two of `runs`. A read that returned
-    /// more rows on the last store takes its steps for those.
+    /// each thing added as between the last two of `runs`. A statement that
+    /// returned or changed more rows on the last store takes its steps for those.
     fn too_many_steps_at_reach(
         &self,
         statement: &StatementName,
@@ -441,7 +458,7 @@ impl Series {
     /// Whether an allowance lets the statement's steps grow as the stores do.
     fn lets_growth(&self, statement: &StatementName, allowed: &mut Allowed<'_>) -> bool {
         allowed.lets(
-            &statement.read,
+            &statement.path,
             |allows| matches!(allows, Allows::GrowthWith(of) if of == self.of),
         )
     }

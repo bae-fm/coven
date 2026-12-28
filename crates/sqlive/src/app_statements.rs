@@ -484,14 +484,8 @@ impl<P: Policy> HostSql<P> {
         run: impl FnOnce(&mut Statement<'_>) -> T,
     ) -> T {
         #[cfg(any(test, feature = "test-utils"))]
-        let before = statement.get_status(rusqlite::StatementStatus::VmStep);
-        let result = run(statement);
-        // SQLite counts a statement's steps from its preparation, so a kept
-        // statement's count includes its earlier runs.
-        #[cfg(any(test, feature = "test-utils"))]
         {
-            let ran = statement.get_status(rusqlite::StatementStatus::VmStep).wrapping_sub(before)
-                as u32 as usize;
+            let (result, ran) = steps_of(statement, run);
             self.record_work(|work| match steps {
                 StepsOf::AppRead => {
                     work.app_read_steps += ran;
@@ -500,10 +494,35 @@ impl<P: Policy> HostSql<P> {
                 StepsOf::AppWrite => work.app_write_steps += ran,
                 StepsOf::Lookup => work.lookup_steps += ran,
             });
+            result
         }
         #[cfg(not(any(test, feature = "test-utils")))]
-        let _ = steps;
-        result
+        {
+            let _ = steps;
+            run(statement)
+        }
+    }
+
+    /// Run `run` on `statement`, prepared from the app's `sql`, counting what it
+    /// ran and changed under `sql` when it writes and ends without an error
+    /// (`WriteWork`).
+    pub(super) fn counting_write<T>(
+        &self,
+        sql: &str,
+        statement: &mut Statement<'_>,
+        run: impl FnOnce(&mut Statement<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        #[cfg(any(test, feature = "test-utils"))]
+        if let Some(counter) = self.work.borrow().as_ref().filter(|_| !statement.readonly()) {
+            let (result, steps) = steps_of(statement, run);
+            let result = result?;
+            let rows = usize::try_from(self.connection.changes()).expect("a count of rows");
+            counter.record_write(sql, crate::test_records::WriteWork { steps, rows });
+            return Ok(result);
+        }
+        #[cfg(not(any(test, feature = "test-utils")))]
+        let _ = sql;
+        run(statement)
     }
 
     /// What `statement`, prepared from `sql`, lets a live query narrow. When
@@ -670,6 +689,20 @@ impl std::ops::DerefMut for AppStatement<'_> {
             Self::Fresh { statement, .. } => statement,
         }
     }
+}
+
+/// What `run` gives on `statement`, and the SQLite virtual machine steps it
+/// ran. SQLite counts a statement's steps from its preparation, so a kept
+/// statement's count includes its earlier runs.
+#[cfg(any(test, feature = "test-utils"))]
+fn steps_of<T>(
+    statement: &mut Statement<'_>,
+    run: impl FnOnce(&mut Statement<'_>) -> T,
+) -> (T, usize) {
+    let before = statement.get_status(rusqlite::StatementStatus::VmStep);
+    let result = run(statement);
+    let after = statement.get_status(rusqlite::StatementStatus::VmStep);
+    (result, after.wrapping_sub(before) as u32 as usize)
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
 use super::*;
-use coven::growth::{failures, DeclaredRead, Series, StoreRun};
+use coven::growth::{failures, DeclaredRead, DeclaredWrite, Series, StoreRun};
 use coven::{
-    run_reads, CompiledSchema, Coven, DbError, RowIdentity, StoreCreationError, SyncedTable,
+    run_reads, run_writes, CompiledSchema, Coven, DbError, RowIdentity, StoreCreationError,
+    SyncedTable,
 };
 
 /// A new store that `migration` makes, in a folder of its own, opened with
@@ -85,7 +86,7 @@ async fn the_lists_choice_picks_the_column_it_sorts_by() {
     handle.close().await.unwrap();
 }
 
-/// The most steps a read of the app takes.
+/// The most steps a read or a write of the app takes.
 const MOST_STEPS: usize = 100_000;
 
 /// Each read the build compiled runs on stores of 10, 100 and 1,000 notes, and
@@ -100,17 +101,7 @@ async fn no_reads_work_grows_faster_than_the_notes() {
     let mut stores = Vec::new();
     let mut added = 0;
     for size in [10, 100, 1_000] {
-        let more = added..size;
-        handle
-            .write(move |sql| {
-                for number in more {
-                    let id = UuidText(uuid::Uuid::now_v7());
-                    sql.run(&AddNoteParams { id, title: format!("Note {number}") })?;
-                }
-                Ok::<_, CovenError>(())
-            })
-            .await
-            .unwrap();
+        add_notes(&handle, added..size).await;
         added = size;
         // No read of the app binds a value.
         let ran = run_reads(&handle, &reads, 10 * MOST_STEPS, |_, _| None).await.unwrap();
@@ -118,9 +109,61 @@ async fn no_reads_work_grows_faster_than_the_notes() {
     }
     let series = Series { of: "notes".into(), reaches: 100_000, stores };
     let found: Vec<String> =
-        failures(&reads, &[series], MOST_STEPS, &[]).iter().map(ToString::to_string).collect();
+        failures(reads.iter().flat_map(DeclaredRead::statement_names), &[series], MOST_STEPS, &[])
+            .iter()
+            .map(ToString::to_string)
+            .collect();
     assert!(found.is_empty(), "{found:#?}");
     handle.close().await.unwrap();
+}
+
+/// The app's saves of one note run each write the build compiled on stores of
+/// 10, 100 and 1,000 notes, and no write takes more steps to change it among
+/// more notes.
+#[tokio::test]
+async fn no_writes_work_grows_with_the_notes() {
+    let writes: Vec<DeclaredWrite> =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/writes.json"))).unwrap();
+    let paths: Vec<_> = writes.iter().map(|write| write.path.as_str()).collect();
+    assert_eq!(paths, ["example_notes::AddNote", "example_notes::Retitle"]);
+    let root = tempfile::tempdir().unwrap();
+    let handle = store(root.path()).await;
+    let mut stores = Vec::new();
+    let mut added = 0;
+    for size in [10, 100, 1_000] {
+        add_notes(&handle, added..size).await;
+        let saves = async {
+            let id = UuidText(uuid::Uuid::now_v7());
+            add_note(&handle, id, "Groceries".into()).await.unwrap();
+            retitle(&handle, id, "Shopping".into()).await.unwrap();
+        };
+        let ran = run_writes(&handle, &writes, saves).await.unwrap();
+        // The note that the saves added is in the next store too.
+        added = size + 1;
+        stores.push(StoreRun { size, ran });
+    }
+    let series = Series { of: "notes".into(), reaches: 100_000, stores };
+    let found: Vec<String> =
+        failures(writes.iter().map(DeclaredWrite::name), &[series], MOST_STEPS, &[])
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+    assert!(found.is_empty(), "{found:#?}");
+    handle.close().await.unwrap();
+}
+
+/// Add a note for each of `numbers` in one write.
+async fn add_notes(handle: &CovenHandle, numbers: std::ops::Range<usize>) {
+    handle
+        .write(move |sql| {
+            for number in numbers {
+                let id = UuidText(uuid::Uuid::now_v7());
+                sql.run(&AddNoteParams { id, title: format!("Note {number}") })?;
+            }
+            Ok::<_, CovenError>(())
+        })
+        .await
+        .unwrap();
 }
 
 /// The macro the build writes of the crate's records passes the list's record

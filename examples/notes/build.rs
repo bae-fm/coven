@@ -58,8 +58,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     for unread in unread_sql_columns(std::slice::from_ref(&output.manifest))? {
         println!("cargo::error={unread}");
     }
-    // The app's test of what its reads cost runs each of them.
+    // The app's test of what its reads cost runs each of them, and the one of
+    // what its writes cost runs saves that run each of them.
     fs::write(out.join("reads.json"), serde_json::to_string(&output.reads)?)?;
+    fs::write(out.join("writes.json"), serde_json::to_string(&output.writes)?)?;
     // The app's store holds the whole schema the setup made, and the views.
     fs::write(out.join("views.sql"), &output.view_part.sql)?;
     let mut fingerprint = output.fingerprint;

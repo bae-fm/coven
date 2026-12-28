@@ -1,12 +1,14 @@
-//! Runs an app's compiled reads on a store and counts their steps and rows, for the
-//! app's test that no read's work grows faster than what it reads (api.md
-//! E4).
+//! What an app's compiled reads and writes take on a store, for the app's tests
+//! that no read's work grows faster than what it reads and no write's faster
+//! than what it changes (api.md E4): coven runs the reads, and the app's saves,
+//! which its test gives, run the writes.
 
 use crate::types::Value;
 use crate::{CovenError, CovenHandle, CovenResult, ToSql, WorkCounter};
 use coven_database::sqlite_error_is_interrupted;
-use sqlive_compose::growth::{DeclaredParameter, DeclaredRead, Ran, StatementName};
+use sqlive_compose::growth::{DeclaredParameter, DeclaredRead, DeclaredWrite, Ran, StatementName};
 use std::collections::BTreeMap;
+use std::future::Future;
 
 /// The SQLite steps and the rows of each statement of `reads` on this store, or
 /// why the statement did not run to its end. `value` gives what a read's parameter binds, or none
@@ -75,4 +77,34 @@ pub async fn run_reads(
     ran.extend(read?);
     unlimited?;
     Ok(ran)
+}
+
+/// The SQLite steps and the changed rows of each of `writes` that `saves`, the
+/// app's own saves on this store, run to its end, over all its runs. Two writes
+/// with the same SQL each have the runs of both. A write that no save runs has
+/// no entry, which `growth::failures` reports.
+///
+/// `run_writes` first replaces the planner's statistics, as [`run_reads`] does:
+/// SQLite picks the plan of a write and of its triggers by them too.
+///
+/// # Errors
+///
+/// Fails when the store can't be read.
+pub async fn run_writes(
+    handle: &CovenHandle,
+    writes: &[DeclaredWrite],
+    saves: impl Future<Output = ()>,
+) -> CovenResult<BTreeMap<StatementName, Result<Ran, String>>> {
+    handle.test_replace_statistics().await?;
+    let counter = WorkCounter::new();
+    handle.test_track_work(counter.clone()).await?;
+    saves.await;
+    let ran = counter.take_writes();
+    Ok(writes
+        .iter()
+        .filter_map(|write| {
+            let work = ran.get(&write.sql)?;
+            Some((write.name(), Ok(Ran { steps: work.steps, rows: work.rows })))
+        })
+        .collect())
 }

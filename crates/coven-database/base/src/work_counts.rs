@@ -3,6 +3,7 @@
 //! work beside it; a test reads the two together.
 
 use coven_foundation::locks::lock_unpoisoned;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 /// Local database work observed at its execution boundaries.
@@ -78,7 +79,8 @@ impl WorkCounter {
         }
     }
 
-    /// Start another measurement after the preceding work has completed.
+    /// Start another measurement after the preceding work has completed. The
+    /// count of each write's work goes on (`take_writes`).
     pub fn take(&self) -> WorkCounts {
         let connections = self.connections.take();
         let store = std::mem::take(&mut *lock_unpoisoned(&self.store));
@@ -97,6 +99,13 @@ impl WorkCounter {
             footprint_size: connections.footprint_size,
             footprint_time: connections.footprint_time,
         }
+    }
+
+    /// The work of each write that the app ran to its end with `execute`,
+    /// `query` or `query_row` since the last take of the writes, by its SQL,
+    /// starting that count again. The other counts go on.
+    pub fn take_writes(&self) -> BTreeMap<String, sqlive::WriteWork> {
+        self.connections.take_writes()
     }
 
     /// Have `connection` count its work here from now on.

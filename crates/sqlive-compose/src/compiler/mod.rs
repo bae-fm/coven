@@ -32,7 +32,7 @@ mod write;
 use std::collections::BTreeMap;
 use std::io;
 
-use crate::growth::DeclaredRead;
+use crate::growth::{DeclaredRead, DeclaredWrite};
 pub use crate_compile::{compile_crate, pieces_after};
 pub use crate_report::{unread_sql_columns, CompiledCall, ReportedSpread, UnreadSqlColumn};
 pub use error::{Cause, CompileError, Location, Warning, WholePlace};
@@ -64,7 +64,8 @@ pub struct Input<'a> {
     /// compiled (`SPEC.md`, section 10).
     pub cfgs: BTreeMap<String, bool>,
     /// The crate features that only the app's tests turn on. A read that they
-    /// or `test` alone compile is not in `Output::reads`.
+    /// or `test` alone compile is not in `Output::reads`, and such a write is
+    /// not in `Output::writes`.
     pub test_features: Vec<String>,
 }
 
@@ -102,6 +103,10 @@ pub struct Output {
     /// may compile, with the statements it runs: what the check of the reads'
     /// growth runs (`SPEC.md`, section 13).
     pub reads: Vec<DeclaredRead>,
+    /// Each `write!` call of `calls` that a build of the app without its tests
+    /// may compile, with the SQL it runs: what the check of the writes'
+    /// growth measures (`SPEC.md`, section 13).
+    pub writes: Vec<DeclaredWrite>,
     /// The fingerprint of the schema the setup made, in one piece for each
     /// part of the setup: a store made of some of those parts checks against
     /// the merge of their pieces as it opens.

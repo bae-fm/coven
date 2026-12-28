@@ -74,7 +74,8 @@ pub(crate) struct Compiled {
     pub(crate) spreads: Vec<ReportedSpread>,
     /// The record the call declares, typed.
     pub(crate) record: Option<Resolved>,
-    /// The statements of a read, which its crate's list of reads gives.
+    /// The statements of a read, or a write's one, which its crate's list of
+    /// them gives.
     pub(crate) statements: Vec<DeclaredStatement>,
 }
 
@@ -542,13 +543,14 @@ fn compile_write(
         .map_err(&fail)?
         .fields;
     let code = generate::write(header, sql, &fields, context.macros);
+    let statements = vec![DeclaredStatement { variant: None, sql: sql.to_owned() }];
     Ok(Compiled {
         product: Product::Statement { code, fields },
         warnings: Vec::new(),
         reads: own_reads(header),
         spreads: reported(&expansion),
         record: None,
-        statements: Vec::new(),
+        statements,
     })
 }
 
