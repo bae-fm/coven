@@ -104,8 +104,8 @@ async fn a_restore_that_ends_after_its_registration_landed_is_listed_and_resumes
 }
 
 /// The app drops Ana's restore while its registration is on its way. The drop
-/// closes the installation, which ends the registration where it waits, so
-/// storage never takes it. The restore is listed from before it was sent, and
+/// closes the installation, which ends the wait for the registration; storage
+/// hadn't taken it, so nothing of it is stored. The restore is listed from before it was sent, and
 /// resumes from the S3 key, the Dropbox or OneDrive sign-in it kept, or the
 /// Apple account, sending the registration it journaled (§13.1, Appendix F.4).
 async fn a_dropped_restore_is_listed_and_resumes(provider: CloudProvider) {

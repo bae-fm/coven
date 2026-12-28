@@ -5324,7 +5324,8 @@ loop {
     connection that would finish setup meets the refusal, the outcome alone
     carries it: the connection attempt goes on with the credentials the device
     had committed, or finds no storage set up.
-  - Opening a store undoes a setup a crash cut before its point of no return,
+  - Opening a store undoes a setup that a crash or closing the store cut
+    before its point of no return,
     outcome `Undone(Interrupted)`, and leaves one past it running: the first
     connection attempt after `start_sync` connects with setup's own
     credentials, settles its claim and finishes it. Another setup meanwhile
@@ -10135,8 +10136,9 @@ impl S3Credentials {
 /// Before it registers the device, the restore records itself on the device,
 /// and from then on only goes forward: dropping or failing the call, or a
 /// crash, leaves it listed for `CovenBuilder::resume_restore`. A drop closes
-/// the installation, so a registration on its way ends where it waits, and
-/// resuming sends it again (§11.6). Cancelling
+/// the installation and ends the wait for a registration on its way, which may
+/// still have landed: resuming settles its claim (§5.1), and sends the same
+/// registration again only if the slot is empty (§11.6). Cancelling
 /// waits for the registration, then ends the call with
 /// `BootstrapError::RestoreRegistered`. A cancel, a registration refused, a
 /// member removed or its keys replaced, while nothing in storage names the

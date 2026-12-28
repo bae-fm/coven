@@ -276,7 +276,7 @@ async fn app_reopening_resumes_operations_and_files_using_one_storage_capability
         .await;
     // The raise's entry applies before its pass ends the journal, and a close
     // would end the pass there: wait for a pass to end (Appendix F.4).
-    handle.retry_now().await.unwrap().await;
+    crate::tests::passed(&handle).await;
     handle.close().await.unwrap();
     let db = database().open().await.unwrap();
     assert_eq!(db.store_state().await.unwrap().schema[&coven_merge::Audience::Store].number, 2);

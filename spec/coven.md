@@ -4020,11 +4020,15 @@ storage, is an operation, held to §11.3 and §11.4:
   operation even while it waits out its retry, rather than starting another
   (§11.4).
 - **Dropped calls keep going,** to the end or to the undo, while the store
-  stays open. Closing it ends what waits on storage or on a person where it
-  waits, and the next open goes on from the journal, as after a crash
-  (Appendix F.4). Dropping a restore or a reset closes the installation it
-  loads, so it ends their waits the same way, and the call that resumes one
-  goes on from its journal.
+  stays open. Closing the store stops the work that waits on storage or on a
+  person, and the next open goes on from the journal, as after a crash
+  (Appendix F.4). A restore, a reset, a join and a pairing load an
+  installation that no handle has open yet, so dropping one of these calls
+  closes that installation and stops the call where it waits; a request it
+  already sent may still land. `resume_restore`, or the call that resumes a
+  reset, goes on from the journal, and `resume_join` from what the join saved.
+  A pairing dropped before its restore's record leaves nothing to resume, and
+  one dropped after it is a restore (§13.4).
 - **Deleting from the device only goes forward.** Deleting a store from the
   device removes this device's keychain entries for it, its directory and
   the lock files beside it, which no transaction holds together. Its first

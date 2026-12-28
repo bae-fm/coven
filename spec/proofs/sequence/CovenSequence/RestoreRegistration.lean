@@ -98,8 +98,8 @@ structure World where
   /-- The app asked the running call to cancel. -/
   cancelled : Bool
   op : Op
-  /-- The registration's task is running: it outlives the call that
-  started it, and ends at a crash. -/
+  /-- The registration's task is running, apart from the call that started
+  it. A crash or a dropped call ends it. -/
   task : Bool
   /-- The device's one open claim, and its last attempt. -/
   claim : Option Attempt
@@ -194,8 +194,8 @@ inductive Act where
   | taskFails
   /-- The app resumes a listed restore. -/
   | resume
-  /-- The device crashes, or the app drops the call. A crash also ends the
-  registration's task; a dropped call doesn't, which `taskFails` covers. -/
+  /-- The device crashes, or the app drops the call. Either ends the
+  registration's task; an attempt already sent may still land. -/
   | crash
   /-- Another device removes the member. -/
   | remove

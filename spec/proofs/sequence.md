@@ -1542,8 +1542,9 @@ needed:
 [`RestoreRegistration`](sequence/CovenSequence/RestoreRegistration.lean)
 models a restore past loading (§13.1, §11.6): the call registers the new
 device through an operation whose claim goes through the device's one claim
-journal, then publishes the store. The registration's task outlives the
-call that started it. Each attempt is sent, then lands or loses its slot to
+journal, then publishes the store. The registration runs in a task apart
+from the call, and a crash or a dropped call ends it, its claim still
+journaled. Each attempt is sent, then lands or loses its slot to
 another device; the app cancels, drops the call or crashes at any point; the
 call fails; another device removes the member, or replaces the member's
 keys with a pair the restore doesn't hold, after which the registration is

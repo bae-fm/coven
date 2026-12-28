@@ -34,7 +34,10 @@ impl Phone {
     async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let app = Coven::in_memory(root.path().into());
-        let storage = Arc::new(MemoryStorage::builder().build().unwrap());
+        // The store runs on the system clock, so storage stamps what it takes
+        // with that clock too: a slot then stays until its grace passes.
+        let clock = Arc::new(SystemClock);
+        let storage = Arc::new(MemoryStorage::builder().clock(clock).build().unwrap());
         let created = builder(&app, &storage)
             .id_source(Arc::new(UuidIds))
             .create_store(
@@ -275,8 +278,8 @@ async fn a_close_ends_a_setup_whose_request_is_never_answered(past_point: bool) 
     } else {
         assert_eq!(phone.ended().await, StorageSetupOutcome::Undone(UndoCause::Interrupted));
         assert_eq!(phone.handle.storage_config().await.unwrap(), None);
-        assert!(!phone.created().await);
     }
+    assert_eq!(phone.created().await, past_point);
     assert!(!phone.candidate_kept());
     phone.handle.close().await.unwrap();
 }

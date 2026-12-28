@@ -284,7 +284,8 @@ impl RestoreCodes {
         drop(self.inner.lock().await);
     }
 
-    /// Finish the current update, then release custody and connection owners.
+    /// Wait until the update holding the lock has ended, finished or dropped
+    /// as the store closes, then release custody and connection owners.
     /// Updates that have not acquired the lock receive StoreClosed.
     pub async fn close(&self) {
         self.inner.lock().await.take();
