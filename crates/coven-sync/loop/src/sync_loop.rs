@@ -300,14 +300,16 @@ async fn ended(sync: &SequenceSync, last: LastPass) -> Result<(), DbError> {
 
 /// Run the pass, writing what it moved as it reads a slot it hadn't or claims
 /// one, each time that changes: until then the sync state shows what it did
-/// before, so a pass that finds nothing shows nothing (§19.1). A failed write
-/// has failed the store's handle; the pass still finishes, and the first
-/// failure comes back beside its result.
+/// before, so a pass that finds nothing shows nothing (§19.1). How far it has
+/// got is heard while it runs. A failed write has failed the store's handle;
+/// the pass still finishes, and the first failure comes back beside its
+/// result.
 async fn moving_pass(
     sync: &SequenceSync,
     codes: &coven_sync_keys::RestoreCodes,
 ) -> (Result<Option<coven_sync_base::PendingRecord>, SyncError>, Result<(), DbError>) {
     let mut moves = sync.state.pass_begins();
+    let _progress = sync.database.pass_progress().pass_begins();
     let passing = coven_foundation::task::named("a sync pass", pass(sync, codes));
     tokio::pin!(passing);
     let mut written = Ok(());

@@ -3,7 +3,7 @@
 
 use crate::{Sequence, SlotReading};
 use coven_crypto::{MemberIdentity, StoreKeyring};
-use coven_database::{LoadStep, PassMove, SlotContent};
+use coven_database::{LoadStep, PassMove, PassProgress, SlotContent};
 use coven_foundation::{id_source::CircleId, progress::ProgressReport};
 use coven_merge::{Audience, Slot, SlotRange};
 use coven_sync_base::{PendingRecord, Refusal, SequenceStatus, SyncError};
@@ -125,11 +125,15 @@ impl Sequence {
             let first = next_slot(session.through())?;
             let mut next = first;
             let mut known_end = session.through();
+            // Whether `known_end` is the last slot, as found by looking, so
+            // that the slots read and applied count towards it.
+            let mut located = false;
             // Slots read so far, out of the end known so far, for the
             // Reading step.
             let mut reading = SlotStep::new(LoadStep::Reading, session.through());
             if let Some(progress) = progress.as_deref_mut() {
                 known_end = self.locate_end(session.through()).await?;
+                located = true;
                 reading.count(progress, session.through(), known_end);
             }
             let mut virtual_history = session.history().clone();
@@ -205,8 +209,14 @@ impl Sequence {
                     if slots.len() == 32 {
                         let locating = self.clock.elapsed();
                         known_end = reads.beside(self.locate_end(next.get())).await?;
+                        located = true;
                         timing.locating += self.clock.elapsed() - locating;
                     }
+                    self.database.pass_progress().report(located.then(|| PassProgress::Reading {
+                        read: slots.len() as u64,
+                        applied: 0,
+                        total: known_end - (first.get() - 1),
+                    }));
                     if let Some(progress) = progress.as_deref_mut() {
                         reading.count(progress, next.get(), known_end);
                     }
@@ -256,6 +266,7 @@ impl Sequence {
                 if let Some(progress) = progress.as_deref_mut() {
                     progress.restart();
                 }
+                self.database.pass_progress().report(None);
                 self.history
                     .reload_floor(
                         session,
@@ -276,9 +287,9 @@ impl Sequence {
                 session.found_floor(floor);
             }
             let applying = self.clock.elapsed();
-            let applied = slots.len();
-            if let Some(progress) = progress.as_deref_mut().filter(|_| applied > 0) {
-                progress.begin(LoadStep::Applying, applied as u64);
+            let count = slots.len();
+            if let Some(progress) = progress.as_deref_mut().filter(|_| count > 0) {
+                progress.begin(LoadStep::Applying, count as u64);
             }
             let writes: usize = slots
                 .iter()
@@ -287,7 +298,7 @@ impl Sequence {
                     _ => 0,
                 })
                 .sum();
-            for (incoming, history, input) in slots {
+            for (done, (incoming, history, input)) in slots.into_iter().enumerate() {
                 let at = incoming.slot;
                 if let Err(error) = self
                     .history
@@ -309,12 +320,19 @@ impl Sequence {
                     return Err(self.history.block(session, at, error).await);
                 }
                 input.release().await?;
+                if located {
+                    self.database.pass_progress().report(Some(PassProgress::Reading {
+                        read: count as u64,
+                        applied: done as u64 + 1,
+                        total: known_end - (first.get() - 1),
+                    }));
+                }
                 if let Some(progress) = progress.as_deref_mut() {
                     progress.advance();
                 }
             }
-            if applied > 0 {
-                timing.log(applied, writes, applying, self.clock.elapsed());
+            if count > 0 {
+                timing.log(count, writes, applying, self.clock.elapsed());
             }
             *ring = tentative_ring;
             // Slots past one that replaced or removed this member's pair are

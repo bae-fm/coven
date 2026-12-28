@@ -64,6 +64,83 @@ async fn a_local_trigger_follows_each_file_into_and_out_of_the_queue() {
     db.close().await.unwrap();
 }
 
+/// The app's files table, and a local table its triggers fill with each
+/// change of the queue they hear: whether the file's record is there, or for a
+/// change of `stored` its new value. A before-commit function that follows
+/// only that table counts its runs.
+const HEARD: &str = "CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT,title TEXT);
+     CREATE TABLE heard(step INTEGER PRIMARY KEY, change TEXT NOT NULL, value INTEGER NOT NULL);
+     CREATE TABLE ran(id INTEGER PRIMARY KEY);
+     CREATE TRIGGER file_queued AFTER INSERT ON coven_upload_queue BEGIN
+         INSERT INTO heard(change,value)
+         VALUES('queued',EXISTS(SELECT 1 FROM coven_files WHERE id=NEW.file));
+     END;
+     CREATE TRIGGER file_stored AFTER UPDATE OF stored ON coven_upload_queue BEGIN
+         INSERT INTO heard(change,value) VALUES('stored',NEW.stored);
+     END;
+     CREATE TRIGGER file_left AFTER DELETE ON coven_upload_queue BEGIN
+         INSERT INTO heard(change,value)
+         VALUES('left',EXISTS(SELECT 1 FROM coven_files WHERE id=OLD.file));
+     END;";
+
+/// Every change the triggers of `HEARD` heard since the last call, in order.
+async fn heard(db: &crate::StoreDatabase) -> Vec<(String, i64)> {
+    let heard = db
+        .read(|sql| {
+            Ok::<_, DbError>(sql.query(
+                "SELECT change,value FROM heard ORDER BY step",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    crate::write::tests::sql(db, "DELETE FROM heard").await.unwrap();
+    heard
+}
+
+fn changes(changes: &[(&str, i64)]) -> Vec<(String, i64)> {
+    changes.iter().map(|(change, value)| (change.to_string(), *value)).collect()
+}
+
+/// What a trigger on the queue can count on (§9.4): a file's record is there
+/// as the file is queued, a file whose record a write deletes leaves the queue
+/// after the record went and before the write's new files are queued, the
+/// trigger hears the bytes being stored, and a before-commit function that
+/// follows a table the trigger writes runs.
+#[tokio::test]
+async fn a_queue_trigger_hears_each_file_queued_stored_and_leaving() {
+    let store = TestStore::new();
+    let db = store
+        .builder(tables(), vec![Migration::addition(1, "files", HEARD)])
+        .namespaces(namespaces(Provenance::AppProvided))
+        .before_commit(&["heard"], |sql| {
+            sql.execute("INSERT INTO ran DEFAULT VALUES", [])?;
+            Ok(())
+        })
+        .open()
+        .await
+        .unwrap();
+    let owner = FileDatabase::new(db.clone());
+    let ran = || async {
+        db.read(|sql| {
+            Ok::<_, DbError>(sql.query_row("SELECT count(*) FROM ran", [], |r| r.get::<_, i64>(0))?)
+        })
+        .await
+        .unwrap()
+    };
+    let before = ran().await;
+    stage(&db, b"take".to_vec(), true).await.unwrap();
+    assert_eq!(ran().await - before, 1, "the write that queued the file ran the function");
+    assert_eq!(heard(&db).await, changes(&[("queued", 1)]));
+    stage(&db, b"retake".to_vec(), false).await.unwrap();
+    assert_eq!(heard(&db).await, changes(&[("left", 0), ("queued", 1)]));
+    let second = owner.uploads().await.unwrap()[0].id;
+    owner.complete_upload(second, ()).await.unwrap();
+    assert_eq!(heard(&db).await, changes(&[("stored", 1), ("left", 1)]));
+    db.close().await.unwrap();
+}
+
 const FILES: &str = "CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT,title TEXT)";
 
 // A trigger on `coven_upload_queue` is the app's local trigger, as one on
@@ -99,7 +176,7 @@ async fn the_app_writes_no_queue_entry() {
     let store = TestStore::new();
     let db = open(&store, FOLLOWED).await;
     for statement in
-        ["INSERT INTO coven_upload_queue VALUES('f',1)", "DELETE FROM coven_upload_queue"]
+        ["INSERT INTO coven_upload_queue VALUES('f',1,0)", "DELETE FROM coven_upload_queue"]
     {
         let error = crate::write::tests::sql(&db, statement).await.unwrap_err();
         assert!(

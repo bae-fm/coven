@@ -149,7 +149,8 @@ pub fn reaches_an_internal_table(table: &str) -> DbError {
     DbError::InternalTable { table: table.into() }
 }
 
-/// Whether `coven_upload_queue` holds exactly the files `coven_uploads` lists.
+/// Whether `coven_upload_queue` holds exactly the files `coven_uploads` lists,
+/// each with whether its upload's bytes are stored.
 pub(crate) fn upload_queue_agrees(db: &crate::StoreDatabase) -> bool {
     db.inspect_writer(|writer, _| {
         writer
@@ -157,7 +158,10 @@ pub(crate) fn upload_queue_agrees(db: &crate::StoreDatabase) -> bool {
                 "SELECT NOT EXISTS(SELECT file,position FROM coven_upload_queue
                                    EXCEPT SELECT file,position FROM coven_uploads)
                     AND NOT EXISTS(SELECT file,position FROM coven_uploads
-                                   EXCEPT SELECT file,position FROM coven_upload_queue)",
+                                   EXCEPT SELECT file,position FROM coven_upload_queue)
+                    AND NOT EXISTS(SELECT 1 FROM coven_upload_queue AS q
+                                   JOIN _coven_file_uploads AS u ON u.id=q.position
+                                   WHERE q.stored<>u.stored)",
                 [],
                 |r| r.get(0),
             )

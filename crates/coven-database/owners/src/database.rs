@@ -670,6 +670,12 @@ impl StoreDatabase {
         self.observer.fail(StoreFailure::WallTimer(error));
     }
 
+    /// Where the running sync pass reports how far it has got, and where its
+    /// watches hear it (§19.1).
+    pub fn pass_progress(&self) -> coven_database_base::PassReports {
+        self.facts.pass()
+    }
+
     /// The files this process is sending now: the upload worker marks each
     /// attempt, and coven's views read them (§4, §17.9).
     pub fn uploads_in_flight(&self) -> coven_database_base::InFlight {

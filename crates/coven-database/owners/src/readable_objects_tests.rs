@@ -160,7 +160,7 @@ fn an_app_trigger_on_each_followed_table_fires_outside_a_store() {
         .execute_batch(
             "INSERT INTO coven_files(id,audience,size,hash,coordinates,namespace)
                  VALUES('f','store',0,NULL,'c','covers');
-             INSERT INTO coven_upload_queue(file,position) VALUES('f',1);",
+             INSERT INTO coven_upload_queue(file,position,stored) VALUES('f',1,0);",
         )
         .unwrap();
     let heard: Vec<String> = outside

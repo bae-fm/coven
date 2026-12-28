@@ -37,6 +37,7 @@ use coven_database::IncrementalVacuum;
 use coven_database::LiveQuery;
 use coven_database::LocalBytes;
 use coven_database::LostValue;
+use coven_database::PassProgressWatch;
 use coven_database::PendingRead;
 use coven_database::PreparedDeviceOnly;
 use coven_database::PreparedPin;

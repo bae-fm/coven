@@ -598,6 +598,11 @@ closed_session_types = [
 # Whether the open's check of the schema passed, for each connection's
 # authorizer, which refuses a change to the main schema once it has.
 "sqlive::connection::app_statements::SchemaChecked" = "sqlive::connection::app_statements::KeptStatements"
+# Where the running sync pass reports how far it has got, which each watch
+# hears, and the pass that reports there until it ends (api.md E5).
+"coven_database_base::pass_progress::PassReports" = "coven_database_domains::sql::memory_facts::ProcessFacts"
+"coven_database_base::pass_progress::PassProgressWatch" = "coven_database_base::pass_progress::PassReports"
+"coven_database_base::pass_progress::RunningPass" = "coven_database_base::pass_progress::PassReports"
 # How far each file in flight one way has got (api.md E7, E8).
 "coven_database_base::transfer_watch::TransferWatch" = "coven_database_base::transfers_in_flight::InFlight"
 # The files in flight one way, which the worker moving them marks as each
@@ -1592,6 +1597,9 @@ tables = [
 # One per open store: its tables in memory, which its connections read at
 # each snapshot, and what changes them (§4).
 "crates/coven-database/domains/src/sql/memory_facts.rs" = ["ProcessFacts::new"]
+# One per open store, which its running pass reports into and its watches
+# hear (§19.1).
+"crates/coven-database/base/src/pass_progress.rs" = ["PassReports::new"]
 # One per open store, with each way's shared state, which its handles
 # share (§4).
 "crates/coven-database/base/src/transfers_in_flight.rs" = [

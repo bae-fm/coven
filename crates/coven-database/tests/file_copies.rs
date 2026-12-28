@@ -15,7 +15,7 @@ use coven_database_domains::FilePlace;
 use coven_database_transactions::Migration;
 use coven_foundation::files::{FileLease, LeasePlace};
 use coven_foundation::id_source::{CircleId, FileId, ObjectId, SequentialIds};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const CIRCLE: &str = "00000000-0000-4000-8000-000000000002";
 
@@ -705,6 +705,63 @@ async fn a_new_file_over_a_moving_file_joins_its_move() {
     assert_eq!(rows, files.iter().map(|file| (of, "moving".to_owned(), *file)).collect::<Vec<_>>());
     complete_uploads(&db).await;
     assert!(listed(&db).await.is_empty());
+    db.close().await.unwrap();
+}
+
+/// Each queued file with whether storage has its upload's bytes.
+async fn queued(db: &coven_database::StoreDatabase) -> BTreeMap<String, bool> {
+    db.read(|sql| {
+        Ok::<_, DbError>(sql.query("SELECT file,stored FROM coven_upload_queue", [], |r| {
+            Ok((r.get::<_, FileId>(0)?.to_string(), r.get::<_, bool>(1)?))
+        })?)
+    })
+    .await
+    .unwrap()
+    .into_iter()
+    .collect()
+}
+
+/// Ana stages two photos for the cloud in one write, and the first is stored
+/// while the second still waits, so the first stays queued with its bytes
+/// stored. A new file over its bytes joins that upload and is queued stored.
+#[tokio::test]
+async fn a_file_that_joins_a_stored_upload_is_queued_stored() {
+    let store = TestStore::new();
+    let db = open(&store, Provenance::AppProvided).await;
+    let (first, second) = db
+        .staged_write::<_, _, _, _, DbError>(
+            |batch| {
+                Ok((
+                    batch.put_file("files", b"first".to_vec(), Place::Cloud),
+                    batch.put_file("files", b"second".to_vec(), Place::Cloud),
+                ))
+            },
+            |sql, (first, second)| {
+                insert(&sql, "photos", 1, "store", first)?;
+                insert(&sql, "photos", 2, "store", second)?;
+                Ok((first, second))
+            },
+        )
+        .await
+        .unwrap();
+    let expected = |files: &[(FileId, bool)]| {
+        files.iter().map(|(file, stored)| (file.to_string(), *stored)).collect::<BTreeMap<_, _>>()
+    };
+    assert_eq!(queued(&db).await, expected(&[(first, false), (second, false)]));
+    let files = coven_database::FileDatabase::new(db.clone());
+    let upload = files
+        .uploads()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|upload| upload.files.contains(&first))
+        .unwrap();
+    files.complete_upload(upload.id, ()).await.unwrap();
+    assert_eq!(queued(&db).await, expected(&[(first, true), (second, false)]));
+    let copy = share_into(&db, 3, CIRCLE, first).await;
+    assert_eq!(queued(&db).await, expected(&[(first, true), (second, false), (copy, true)]));
+    complete_uploads(&db).await;
+    assert!(queued(&db).await.is_empty());
     db.close().await.unwrap();
 }
 

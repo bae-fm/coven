@@ -4436,6 +4436,7 @@ let moved = handle
 | | `unmetered_only` | 1 while the app moves files only on unmetered networks (`set_unmetered_only`); persisted across reopening |
 | `coven_upload_queue`: each file waiting in this device's upload queue, as `coven_uploads` lists it; a table, which local triggers can follow | `file` | the file's id, as in `coven_uploads` |
 | | `position` | its place in the queue, as in `coven_uploads` |
+| | `stored` | 1 once storage has the upload's bytes, while the file waits for the rest of its move; 0 until then ([§4](coven.md#4-writing-locally)) |
 | `coven_pins`: each file this device keeps pinned, whole on this device (E8); a table, which local triggers can follow | `file` | the file's id |
 | `coven_pin_requests`: each file a switch to the cloud asked this device to keep whole, whose pin coven has not yet made (E8); a table, which local triggers can follow: a row appears as the switching write records the request and goes as the request ends, whether by the pin made, the app's unpin or the file gone | `file` | the file's id; the copy the request keeps and its wait are coven's, and `pin_requests` reads them |
 | `coven_moves`: each file of each move to the cloud that is still moving or has failed ([§17.3](coven.md#173-staging-a-file)), one row per file, since a file is in at most one move; a table, which local triggers can follow: a move's rows appear in the write that records it, a file's as it joins a moving move as a new file over a moving file's bytes, their state changes in the transaction that fails the move, a file's row goes with its record, and the rest go in the write that cancels or switches the move | `move` | the move, read as `MoveId`: the id `move_to_cloud` returned, or the move of the write that staged the file; a bound file's move is listed too, though `cancel_move` refuses it with `MoveBound` ([§17.4](coven.md#174-bound-and-trailing-references)) |
@@ -7064,12 +7065,42 @@ impl CovenHandle {
     /// the view in its own live query (E4). `CovenReadHandle` has none.
     pub async fn sync_status(&self) -> CovenResult<SyncStatus>;
 
+    /// How far the running sync pass has got with what it moved last, which
+    /// `coven_sync_status.moved` names (§19.1): as it stands first, then
+    /// each change, until the store closes. A read-only handle runs no pass,
+    /// so it hears `None` alone.
+    pub fn subscribe_pass_progress(&self) -> PassProgressWatch;
+
     /// How many file uploads and file downloads run at once.
     pub fn transfer_limits(&self) -> TransferLimits;
 
     /// Changes them while the store is open. The next upload to start sees
     /// the new upload limit; transfers already running continue.
     pub fn set_transfer_limits(&self, limits: TransferLimits);
+}
+
+/// How far a running pass has got with what it moved last, where that has a
+/// count (§19.1). Never stored.
+pub enum PassProgress {
+    /// The pass sends the slot it claimed: the bytes of the slot's object it
+    /// has handed to the connection, out of its whole size.
+    Sending(TransferProgress),
+    /// The pass reads the slots up to the last one, then applies them.
+    /// `total` counts the slots from the first it reads to the last one it
+    /// found, and grows when a slot lands past that one while it reads.
+    Reading { read: u64, applied: u64, total: u64 },
+}
+
+/// Hears how far the running pass has got. Changes that arrive faster than
+/// the reader reads are heard as the newest one.
+pub struct PassProgressWatch { /* private */ }
+
+impl PassProgressWatch {
+    /// The progress as it stands on the first read; after that, wait until
+    /// it changes. It is `None` while no pass runs and while what the pass
+    /// moved last has no count. `None` in place of a progress once the store
+    /// has closed.
+    pub async fn next(&mut self) -> Option<Option<PassProgress>>;
 }
 
 /// A completed replacement of this installation, not a membership removal.

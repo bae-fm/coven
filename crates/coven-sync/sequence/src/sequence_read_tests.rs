@@ -1,5 +1,9 @@
 use crate::test_support::{insert, rows, SequenceGroup};
-use coven_storage::{test_utils::Faults, ObjectPath, Storage, StorageFailure};
+use coven_database::PassProgress;
+use coven_storage::{
+    test_utils::{Faults, MemoryRequest},
+    ObjectPath, Storage, StorageFailure,
+};
 use coven_sync_base::{PendingReason, PendingSubject, RequiredUpdate, SequenceStatus, SyncError};
 
 /// A device far behind brackets the end of the sequence with doubling
@@ -404,5 +408,88 @@ async fn a_write_naming_a_source_that_has_not_landed_damages_its_slot() {
             if record.reason == PendingReason::UpdateRequired(RequiredUpdate::AppSchema { version: 3 })),
         "{schema:?}"
     );
+    ana.database().close().await.unwrap();
+}
+
+/// A pass with few slots to read never looks for the last one, so its reading
+/// has no count. One that reads 32 slots finds it, and reports the slots read
+/// and then the slots applied out of all of them (§19.1).
+#[tokio::test]
+async fn a_long_pass_reports_what_it_read_and_applied() {
+    let group = SequenceGroup::new();
+    let ana = group.created().await;
+    let ben = group.reader(&ana).await;
+    ben.sequence.pass().await.unwrap();
+    let pass = ben.database().pass_progress().pass_begins();
+    let mut watch = ben.database().pass_progress().subscribe();
+    assert_eq!(watch.next().await, Some(None));
+
+    insert(ana.database(), "one", "short").await;
+    ana.sequence.pass().await.unwrap();
+    ben.sequence.pass().await.unwrap();
+    assert_eq!(ben.database().pass_progress().subscribe().next().await, Some(None));
+
+    let behind = ben.database().applied_slot().await.unwrap();
+    for i in 0..40u32 {
+        let id: &'static str = Box::leak(i.to_string().into_boxed_str());
+        insert(ana.database(), id, "far ahead").await;
+        ana.sequence.pass().await.unwrap();
+    }
+    let total = ana.database().applied_slot().await.unwrap() - behind;
+    assert_eq!(total, 40);
+    // Held at its 36th slot, the pass has read 35 of the 40 it found.
+    let held_slot = ObjectPath::slot(group.store, (behind + 36).try_into().unwrap());
+    let (started, held) = tokio::sync::oneshot::channel();
+    let (resume, resumed) = tokio::sync::oneshot::channel();
+    ben.storage.hold_next_request_of(MemoryRequest::Read(held_slot, None), started, resumed).await;
+    let heard_while_held = async {
+        held.await.unwrap();
+        let mut newest = watch.next().await.unwrap();
+        while newest != Some(PassProgress::Reading { read: 35, applied: 0, total }) {
+            newest = watch.next().await.unwrap();
+        }
+        resume.send(()).unwrap();
+    };
+    let (passed, ()) = tokio::join!(ben.sequence.pass(), heard_while_held);
+    passed.unwrap();
+    assert_eq!(
+        watch.next().await,
+        Some(Some(PassProgress::Reading { read: 40, applied: 40, total }))
+    );
+    drop(pass);
+    assert_eq!(watch.next().await, Some(None));
+    for device in [&ana, &ben] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// A pass that claims a slot reports the bytes of the slot's object it has
+/// sent out of its whole size (§19.1).
+#[tokio::test]
+async fn a_claim_reports_its_bytes_as_they_go() {
+    let group = SequenceGroup::new();
+    let ana = group.created().await;
+    insert(ana.database(), "one", "written").await;
+    let pass = ana.database().pass_progress().pass_begins();
+    let mut watch = ana.database().pass_progress().subscribe();
+    assert_eq!(watch.next().await, Some(None));
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    ana.storage.gate_creations(gate.clone()).await;
+    let heard_while_held = async {
+        let sent = loop {
+            if let Some(PassProgress::Sending(progress)) = watch.next().await.unwrap() {
+                if progress.bytes_transferred == progress.bytes_total {
+                    break progress;
+                }
+            }
+        };
+        // Held for its reply, the claim is still the one in the journal.
+        assert_eq!(sent.bytes_total, ana.database().claim_upload().await.unwrap().size);
+        gate.add_permits(1000);
+    };
+    let (passed, ()) = tokio::join!(ana.sequence.pass(), heard_while_held);
+    passed.unwrap();
+    drop(pass);
+    assert_eq!(watch.next().await, Some(None));
     ana.database().close().await.unwrap();
 }

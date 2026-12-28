@@ -219,6 +219,7 @@ pub(super) fn statements(db: &Connection) -> Vec<Statement> {
             "path",
             "move",
             "state",
+            "stored",
             "pinned",
             "id",
         ]

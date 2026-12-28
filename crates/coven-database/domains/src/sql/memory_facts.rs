@@ -10,13 +10,16 @@
 //! what it is a fact of, which sqlive keeps in memory beside the store's
 //! database: coven's views read the tables, each transaction reads them as its
 //! snapshot saw them, and a change to a row runs again the live queries that
-//! read what its key gives them (sqlive's SPEC.md section 3).
+//! read what its key gives them (sqlive's SPEC.md section 3). How far the
+//! running pass has got (`pass_progress.rs`) is kept here too, in no table:
+//! no SQL reads it.
 
 use crate::files::folder_copies::{
     CopyDownload, CopyNames, CopyPaths, ReservedCopies, ReservedCopy,
 };
 use coven_database_base::app_host_tables::{AppHostTables, HostTableRows};
 use coven_database_base::network_facts::NetworkFacts;
+use coven_database_base::pass_progress::PassReports;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_failure::StoreHandle;
 use coven_database_base::sync_run_facts::{self, SyncRun, SyncRunFacts};
@@ -26,8 +29,8 @@ use sqlive::{HostTables, Setup};
 use std::collections::BTreeMap;
 
 /// The facts of one open store and what changes them: the transfers in
-/// flight, the device-only copies, the network, the sync it runs and the
-/// app's own. Clones share them.
+/// flight, the device-only copies, the network, the sync it runs, how far
+/// its pass has got and the app's own. Clones share them.
 #[derive(Clone)]
 pub struct ProcessFacts {
     /// The facts as app SQL reads them, coven's tables and the app's.
@@ -43,6 +46,8 @@ pub struct ProcessFacts {
     network: NetworkFacts,
     /// The sync this process runs.
     sync_run: SyncRunFacts,
+    /// How far the running pass of that sync has got.
+    pass: PassReports,
 }
 
 impl ProcessFacts {
@@ -56,11 +61,17 @@ impl ProcessFacts {
         Ok(Self {
             app: app.clone(),
             reserved: ReservedCopies::new(tables.clone()),
-            transfers: TransfersInFlight::new(observer, tables.clone()),
+            transfers: TransfersInFlight::new(observer.clone(), tables.clone()),
+            pass: PassReports::new(observer),
             network: NetworkFacts::new(tables.clone()),
             sync_run: SyncRunFacts::new(tables.clone()),
             tables,
         })
+    }
+
+    /// Where the running pass reports how far it has got.
+    pub fn pass(&self) -> PassReports {
+        self.pass.clone()
     }
 
     /// The files this process is sending, as the upload worker marks them.
