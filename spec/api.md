@@ -4362,8 +4362,10 @@ let moved = handle
   the steps the test gives, so one that would run for minutes fails in
   seconds. The app's build writes the list of its
   reads, and its test gives the values they bind. Ben's test runs his reads on
-  stores of 10, 100 and 1,000 albums and gives the runs to `growth::failures`,
-  which names each read whose steps grow faster than its rows
+  stores of 10, 100 and 1,000 albums, states that a store can have 100,000, and
+  gives the runs to `growth::failures`. It names each read whose steps grow
+  faster than its rows, and each that would take too many steps on a store of
+  100,000 albums
   ([sqlive-compose's spec, section
   13](../crates/sqlive-compose/SPEC.md#13-testing-what-a-read-costs)).
 - *What a statement depends on, in tests.* sqlive's `read_report`, with sqlive's

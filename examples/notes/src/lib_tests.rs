@@ -116,7 +116,7 @@ async fn no_reads_work_grows_faster_than_the_notes() {
         let ran = run_reads(&handle, &reads, 10 * MOST_STEPS, |_, _| None).await.unwrap();
         stores.push(StoreRun { size, ran });
     }
-    let series = Series { of: "notes".into(), stores };
+    let series = Series { of: "notes".into(), reaches: 100_000, stores };
     let found: Vec<String> =
         failures(&reads, &[series], MOST_STEPS, &[]).iter().map(ToString::to_string).collect();
     assert!(found.is_empty(), "{found:#?}");

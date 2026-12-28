@@ -29,7 +29,7 @@ fn series<const N: usize>(
             Ok(Ran { steps: steps[at], rows: rows[at] }),
         )]),
     });
-    Series { of: of.into(), stores: stores.collect() }
+    Series { of: of.into(), reaches: 1_000, stores: stores.collect() }
 }
 
 /// The failures of `app::Tracks` on stores of 10, 100 and 1,000 tracks, as
@@ -115,6 +115,56 @@ fn a_read_past_the_most_steps_fails() {
     let (steps, rows) = ([50_000, 90_000, 400_001], [10, 100, 1_000]);
     assert_eq!(found(steps, rows, &[]), ["app::Tracks: 400001 steps with 1000 tracks"]);
     assert!(found(steps, rows, &[allows(Allows::MoreSteps)]).is_empty());
+}
+
+/// The failures of `app::Tracks`, which returns `rows` and whose steps grow
+/// by 4 for each track beside 20,000, when a store can have 100,000 tracks.
+fn found_at_reach(rows: [usize; 3], allowances: &[Allowance]) -> Vec<String> {
+    let grown = series("tracks", [10, 100, 1_000], [20_040, 20_400, 24_000], rows);
+    let series = [Series { reaches: 100_000, ..grown }];
+    let failures = failures(&[read("app::Tracks")], &series, MOST_STEPS, allowances);
+    failures.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn a_read_past_the_most_steps_on_a_store_of_the_size_it_reaches_fails() {
+    assert_eq!(
+        found_at_reach(ONE_ROW, &[]),
+        ["app::Tracks: would take 420000 steps with 100000 tracks"]
+    );
+}
+
+#[test]
+fn an_allowance_of_growth_lets_a_read_past_the_most_steps_at_reach() {
+    assert!(found_at_reach(ONE_ROW, &[allows(Allows::GrowthWith("tracks"))]).is_empty());
+}
+
+#[test]
+fn a_read_that_returns_more_rows_is_not_judged_at_reach() {
+    assert!(found_at_reach([10, 100, 1_000], &[]).is_empty());
+}
+
+#[test]
+fn a_series_past_the_size_it_reaches_fails() {
+    let past = Series { reaches: 999, ..series("tracks", [10, 100, 1_000], [20; 3], ONE_ROW) };
+    assert_eq!(
+        failures(&[read("app::Tracks")], &[past], MOST_STEPS, &[]),
+        [GrowthFailure::PastReach { of: "tracks".into(), size: 1_000, reaches: 999 }]
+    );
+}
+
+#[test]
+fn an_allowance_of_more_steps_lets_no_read_past_them_at_reach() {
+    let grown = series("tracks", [10, 100, 1_000], [386_040, 386_400, 410_000], ONE_ROW);
+    let series = [Series { reaches: 100_000, ..grown }];
+    let more = allows(Allows::MoreSteps);
+    let read = [read("app::Tracks")];
+    let found = failures(&read, &series, MOST_STEPS, &[more]);
+    assert!(matches!(&found[..], [GrowthFailure::TooManyStepsAtReach { .. }]), "{found:?}");
+    let growth = allows(Allows::GrowthWith("tracks"));
+    assert_eq!(failures(&read, &series, MOST_STEPS, &[more, growth]), []);
+    let found = failures(&read, &series, MOST_STEPS, &[growth]);
+    assert!(matches!(&found[..], [GrowthFailure::TooManySteps { .. }]), "{found:?}");
 }
 
 #[test]

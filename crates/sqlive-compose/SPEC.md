@@ -2473,8 +2473,9 @@ The app's test builds the stores in *series*, runs each read on each store, and
 gives `growth::failures` the reads, the series, the most steps a read may take
 and the app's allowances. The stores of one series differ in one count, such as
 10, 100 and 1,000 issues in the one project whose id the reads bind, or 10, 100
-and 1,000 other projects. A run says how many steps SQLite took and how many
-rows it returned. A statement fails when:
+and 1,000 other projects. A series also states the largest such count that a
+store of the app can have, such as 100,000 issues (`Series::reaches`). A run says
+how many steps SQLite took and how many rows it returned. A statement fails when:
 
 - it did not run to its end on one of the stores, because the app gave no value
   for a parameter, SQLite failed it, the test stopped it after a number of steps
@@ -2482,6 +2483,14 @@ rows it returned. A statement fails when:
 - it returned no row on any store, since a value that names nothing in the store
   makes each read short;
 - it took more than the most steps, on a store of any size;
+- it would take more than the most steps on a store of the size that the series
+  reaches. The check adds as many steps for each issue past the last store as the
+  statement took for each issue between the last two stores. A read that goes
+  through every issue at 4 steps each, and takes 20,000 other steps, takes 24,000
+  steps with 1,000 issues, a fifth more than with 100, and would take 420,000 with
+  100,000 issues. The check does not extend the steps of a read that returned more
+  rows on the last store than on the one before it, and names a read that failed
+  on the test's stores for that alone;
 - its steps grew faster than its rows from one store to the next. A read of one
   project that goes through every project's issues returns the same rows on each
   store of the second series and takes more steps, so it fails.
@@ -2494,9 +2503,11 @@ An *allowance* lets one read do one of these things, and says why:
 
 - `Allows::GrowthWith("issues")`: take steps that grow as the stores of that
   series do. A count of a project's issues returns one row and reads each issue.
-  Its steps still fail when they grow faster than the stores.
-- `Allows::MoreSteps`: take more than the most steps, such as an export of every
-  issue.
+  Its steps still fail when they grow faster than the stores. The read may also
+  take more than the most steps at the size that the series reaches, but not on
+  the test's stores.
+- `Allows::MoreSteps`: take more than the most steps on the test's stores, such as
+  an export of every issue.
 - `Allows::NoRows`: return no row, such as a list of errors that the stores have
   none of.
 
@@ -2506,7 +2517,9 @@ takes. An allowance fails when it gives no
 reason, when it names no read or no series of the test, and when its read passes
 without it. The test itself fails when it has
 no series, and when a series has fewer than two stores, an empty store, or a
-store no larger than the one before it, because it then measured no growth.
+store no larger than the one before it, because it then measured no growth. The
+test also fails when a store is larger than the series reaches, because the size
+that the test states is then wrong.
 
 The `growth` feature has this check. sqlive-compose opens no database, so the
 app's store runs the reads and counts the steps: coven's `run_reads` does

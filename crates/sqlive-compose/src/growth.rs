@@ -60,6 +60,9 @@ impl fmt::Display for StatementName {
 pub struct Series {
     /// What the stores have more and more of, as a failure names it.
     pub of: String,
+    /// How many of it a store of the app can have: as many as the last store
+    /// here, or more.
+    pub reaches: usize,
     /// The stores: two or more, each larger than the one before it.
     pub stores: Vec<StoreRun>,
 }
@@ -98,9 +101,11 @@ pub struct Allowance {
 pub enum Allows {
     /// Take steps that grow as much as the stores of the series that grows
     /// this, though it returns no more rows: a count of the store's albums, or
-    /// one album's tracks as one JSON column.
+    /// one album's tracks as one JSON column. It may take more than the most
+    /// steps at the size that the series reaches, but not on the test's
+    /// stores.
     GrowthWith(&'static str),
-    /// Take more than the most steps of a read.
+    /// Take more than the most steps of a read on the test's stores.
     MoreSteps,
     /// Return no row on any store.
     NoRows,
@@ -126,6 +131,16 @@ pub enum GrowthFailure {
     NoGrowth {
         /// What the series grows.
         of: String,
+    },
+    /// A series has a store with more than the series says an app's store can
+    /// have, so what it says is wrong.
+    PastReach {
+        /// What the series grows.
+        of: String,
+        /// How many of it the store has.
+        size: usize,
+        /// How many the series says a store can have.
+        reaches: usize,
     },
     /// A series has no run of the statement on one of its stores.
     NotRun {
@@ -160,6 +175,19 @@ pub enum GrowthFailure {
         /// The steps it took.
         steps: usize,
     },
+    /// The statement returned no more rows on the last store than on the one
+    /// before it, and at the rate its steps grew between them it takes more
+    /// than a read may on a store of the size that the app's can reach.
+    TooManyStepsAtReach {
+        /// The statement.
+        statement: StatementName,
+        /// What the series grows.
+        of: String,
+        /// How many of it such a store has.
+        size: usize,
+        /// The steps the statement would take there.
+        steps: usize,
+    },
     /// The statement's steps grew faster than its rows, or than its allowance
     /// lets them.
     GrewTooFast {
@@ -189,6 +217,10 @@ impl fmt::Display for GrowthFailure {
             Self::NoGrowth { of } => {
                 write!(formatter, "the series of {of} needs two or more stores that grow")
             }
+            Self::PastReach { of, size, reaches } => write!(
+                formatter,
+                "the series of {of} says that a store can have {reaches}, and has one with {size}"
+            ),
             Self::NotRun { statement, of } => {
                 write!(formatter, "{statement}: no run with more {of}")
             }
@@ -200,6 +232,9 @@ impl fmt::Display for GrowthFailure {
             }
             Self::TooManySteps { statement, of, size, steps } => {
                 write!(formatter, "{statement}: {steps} steps with {size} {of}")
+            }
+            Self::TooManyStepsAtReach { statement, of, size, steps } => {
+                write!(formatter, "{statement}: would take {steps} steps with {size} {of}")
             }
             Self::GrewTooFast { statement, of, sizes, steps } => write!(
                 formatter,
@@ -225,7 +260,8 @@ const JUDGED_FROM: usize = 1_000;
 const SLACK: usize = 2;
 
 /// Why `reads` fail the check: each statement that `series` has no run of,
-/// that failed or that returned no row, that takes more than `most_steps`, or
+/// that failed or that returned no row, that takes more than `most_steps` on a
+/// store of the series or would on one of the size that the series reaches, or
 /// whose steps grow faster than its rows, unless one of `allowances` lets its
 /// read do so; each allowance that nothing needs; and a series that shows no
 /// growth.
@@ -239,11 +275,7 @@ pub fn failures(
     if series.is_empty() {
         return vec![GrowthFailure::NoSeries];
     }
-    let mut found: Vec<GrowthFailure> = series
-        .iter()
-        .filter(|series| !series.grows())
-        .map(|series| GrowthFailure::NoGrowth { of: series.of.clone() })
-        .collect();
+    let mut found: Vec<GrowthFailure> = series.iter().filter_map(Series::fault).collect();
     if !found.is_empty() {
         return found;
     }
@@ -263,8 +295,19 @@ pub fn failures(
             found.push(GrowthFailure::NoRows { statement: statement.clone() });
         }
         for (series, runs) in &ran {
-            found.extend(series.too_many_steps(&statement, runs, most_steps, &mut allowed));
-            found.extend(series.too_much_growth(&statement, runs, &mut allowed));
+            let measured: Vec<GrowthFailure> = series
+                .too_many_steps(&statement, runs, most_steps, &mut allowed)
+                .into_iter()
+                .chain(series.too_much_growth(&statement, runs, &mut allowed))
+                .collect();
+            // Judged either way, since the read uses its allowance of growth
+            // here. A failure on the test's stores already names the statement.
+            let at_reach =
+                series.too_many_steps_at_reach(&statement, runs, most_steps, &mut allowed);
+            if measured.is_empty() {
+                found.extend(at_reach);
+            }
+            found.extend(measured);
         }
     }
     found.extend(allowed.needless());
@@ -312,6 +355,16 @@ impl DeclaredRead {
 }
 
 impl Series {
+    /// What keeps the series from showing how a read's steps grow.
+    fn fault(&self) -> Option<GrowthFailure> {
+        let of = self.of.clone();
+        if !self.grows() {
+            return Some(GrowthFailure::NoGrowth { of });
+        }
+        let past = self.stores.iter().find(|store| store.size > self.reaches)?;
+        Some(GrowthFailure::PastReach { of, size: past.size, reaches: self.reaches })
+    }
+
     /// Whether the series has two or more stores, none of them empty, each
     /// larger than the one before it.
     fn grows(&self) -> bool {
@@ -356,6 +409,43 @@ impl Series {
         })
     }
 
+    /// The steps that the statement would take on a store of the size that the
+    /// series reaches, when they are more than `most_steps`: as many more for
+    /// each thing added as between the last two of `runs`. A read that returned
+    /// more rows on the last store takes its steps for those.
+    fn too_many_steps_at_reach(
+        &self,
+        statement: &StatementName,
+        runs: &[(usize, Ran)],
+        most_steps: usize,
+        allowed: &mut Allowed<'_>,
+    ) -> Option<GrowthFailure> {
+        let [.., (small, before), (large, after)] = runs else {
+            unreachable!("a series that grows has two or more stores")
+        };
+        if after.rows > before.rows {
+            return None;
+        }
+        let added = after.steps.saturating_sub(before.steps) * (self.reaches - large);
+        let steps = after.steps + added / (large - small);
+        (steps > most_steps && !self.lets_growth(statement, allowed)).then(|| {
+            GrowthFailure::TooManyStepsAtReach {
+                statement: statement.clone(),
+                of: self.of.clone(),
+                size: self.reaches,
+                steps,
+            }
+        })
+    }
+
+    /// Whether an allowance lets the statement's steps grow as the stores do.
+    fn lets_growth(&self, statement: &StatementName, allowed: &mut Allowed<'_>) -> bool {
+        allowed.lets(
+            &statement.read,
+            |allows| matches!(allows, Allows::GrowthWith(of) if of == self.of),
+        )
+    }
+
     /// The first two of `runs` between which the steps grow faster than the
     /// rows, or than the stores where an allowance lets them grow so.
     fn too_much_growth(
@@ -379,10 +469,7 @@ impl Series {
             faster_than_rows(pair) && outgrows(before, after, small, large)
         };
         let mut pair = runs.windows(2).find(faster_than_rows)?;
-        if allowed.lets(
-            &statement.read,
-            |allows| matches!(allows, Allows::GrowthWith(of) if of == self.of),
-        ) {
+        if self.lets_growth(statement, allowed) {
             pair = runs.windows(2).find(faster_than_the_stores)?;
         }
         Some(GrowthFailure::GrewTooFast {
