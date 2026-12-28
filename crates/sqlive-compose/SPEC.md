@@ -2478,11 +2478,12 @@ read is on the list with no one adding it, so no read goes unmeasured.
 
 The app's test builds the stores in *series*, runs each read on each store, and
 gives `growth::failures` the names of the reads' statements, the series, the most
-steps a read may take and the app's allowances. The stores of one series differ in one count, such as
-10, 100 and 1,000 issues in the one project whose id the reads bind, or 10, 100
-and 1,000 other projects. A series also states the largest such count that a
-store of the app can have, such as 100,000 issues (`Series::reaches`). A run says
-how many steps SQLite took and how many rows it returned. A statement fails when:
+steps a read may take and the app's allowances. The stores of one series differ in
+one count, such as 10, 100 and 1,000 issues in the one project whose id the reads
+bind, or 10, 100 and 1,000 other projects. A series also states the largest such
+count that a store of the app can have, such as 100,000 issues (`Series::reaches`).
+A run says how many steps SQLite took and how many rows it returned. A statement
+fails when:
 
 - it did not run to its end on one of the stores, because the app gave no value
   for a parameter, SQLite failed it, the test stopped it after a number of steps
