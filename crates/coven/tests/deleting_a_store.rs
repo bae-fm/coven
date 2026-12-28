@@ -105,7 +105,11 @@ async fn a_store_never_connected_deletes_with_its_local_writes() {
         .await
         .unwrap();
     insert(&handle, "local").await;
-    handle.delete_store(IfUnsent::Refuse, |_| ()).await.unwrap();
+    let planted = plant_files(&directory);
+    let heard = Heard::default();
+    handle.delete_store(IfUnsent::Refuse, heard.listen()).await.unwrap();
+    // The planted files and the database, at the least.
+    heard.ended_with_at_least(planted + 1);
     assert!(app.stores().await.unwrap().is_empty());
     assert_eq!(app.store_keychain(directory.id()).device_id().unwrap(), None);
 }
@@ -698,17 +702,4 @@ async fn discarding_counts_the_files_of_the_store_as_they_go() {
     let heard = Heard::default();
     app.discard_store(&directory, heard.listen()).await.unwrap();
     heard.ended_at(files);
-}
-
-#[tokio::test]
-async fn deleting_and_leaving_counts_the_files_of_the_store_as_they_go() {
-    let mut network = Network::new(2).await;
-    let phone = &network.devices[1];
-    let planted = plant_files(&phone.app.store_dir(&phone.store));
-    let heard = Heard::default();
-    phone.handle.delete_store(IfUnsent::Refuse, heard.listen()).await.unwrap();
-    // The planted files and the database, at the least.
-    heard.ended_with_at_least(planted + 1);
-    network.devices.remove(1);
-    network.close().await;
 }

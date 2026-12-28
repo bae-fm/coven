@@ -4137,11 +4137,12 @@ storage, is an operation, held to §11.3 and §11.4:
 - **A deletion says how far it has come.** A store with many cached files
   takes a while to delete, and the app should show how far it has come, not
   a bare spinner. So `delete_store`, `discard_store` and `resume_deletion`
-  report the deletion of the store's directory: its count of files before
-  the first one goes, then each as it goes. Ana deletes Household from her
-  phone: the app hears nothing while the removal is published, then
-  "0 of 2,100", and counts up to "2,100 of 2,100". The reports come as a
-  writable open's do (§4).
+  report the deletion of the store's directory: coven tells the app how many
+  files the directory holds before it deletes the first one, then counts each
+  as it deletes it. Ana deletes Household from her phone: the app hears
+  nothing while coven publishes the removal, then "0 of 2,100", and counts up
+  to "2,100 of 2,100". Coven calls the app with these counts at most four
+  times a second, as it does while a store opens (§4).
 - **Space isn't state.** A crash can leave behind an object nothing refers to,
   such as the provider check's test object (§20.8). No state is wrong, only
   space taken, so coven leaves it; this is not a repair owed by a later pass.

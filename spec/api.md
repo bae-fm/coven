@@ -359,10 +359,11 @@ pub enum Audience {
   `CovenBuilder::resume_deletion` and
   `CovenHandle::delete_discarded_devices` call their `on_progress` with each
   `Progress<DeletionStep>` as they delete files, on the task awaiting the
-  call, as `open` does. The one step, `DeletingFiles`, is counted in files:
-  coven counts them before it deletes the first, then counts each as it goes.
-  Folders and links aren't counted. A call that fails before it deletes files
-  calls it never.
+  call, as `open` does. Coven counts the one step, `DeletingFiles`, in files:
+  it counts them before it deletes the first, then counts each as it deletes
+  it. Coven doesn't count folders and links. A call that fails before coven
+  has counted the files calls `on_progress` never, and so does one that finds
+  no file to delete.
 - *Temporary tables* spill to files once a connection's cache fills. SQLite
   finds a folder for them everywhere but Android, where the app names one, such
   as its cache folder, with `Coven::set_temporary_directory` before the first
@@ -7088,7 +7089,7 @@ impl CovenHandle {
     /// with none left it succeeds. While one is there, `local_bytes` reports
     /// its size. `on_progress` hears the removal folder's count of files,
     /// what an earlier failed call left there included, then each file as it
-    /// goes (§4).
+    /// goes (E1).
     pub async fn delete_discarded_devices(
         &self,
         on_progress: impl Fn(Progress<DeletionStep>),

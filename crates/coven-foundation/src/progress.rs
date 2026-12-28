@@ -165,6 +165,19 @@ impl<S: Clone + PartialEq> ProgressWatch<S> {
     }
 }
 
+/// Run the work that `work` makes, which reports through the report it is
+/// given, paced by `clock`, calling `on_progress` on this task with each
+/// report, as [`forward`] does. For a call whose reports are its own, which
+/// no other call's mix with.
+pub fn reporting<S: Clone + PartialEq, T, W: Future<Output = T>>(
+    clock: ClockRef,
+    work: impl FnOnce(ProgressReport<S>) -> W,
+    on_progress: impl Fn(Progress<S>),
+) -> impl Future<Output = T> {
+    let (sender, progress) = watch::channel(None);
+    forward(progress, work(ProgressReport::new(sender, clock)), on_progress)
+}
+
 /// Run `work` to its end, calling `report` on this task with the progress
 /// it reports into `progress`. A host that redraws more slowly than `work`
 /// reports sees the newest value, never an older one after it; a report

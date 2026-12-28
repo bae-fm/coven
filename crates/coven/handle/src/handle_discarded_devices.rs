@@ -2,7 +2,7 @@
 
 use crate::*;
 use coven_foundation::files::DeletionStep;
-use coven_foundation::progress::{forward, ProgressReport};
+use coven_foundation::progress::reporting;
 
 impl CovenHandle {
     /// Delete the installations `reset_device` kept in this store's directory,
@@ -22,10 +22,8 @@ impl CovenHandle {
         &self,
         on_progress: impl Fn(Progress<DeletionStep>),
     ) -> CovenResult<()> {
-        let (sender, progress) = tokio::sync::watch::channel(None);
-        let report = ProgressReport::new(sender, self.clock.clone());
-        let deleting = self.database.delete_discarded_devices(report);
-        forward(progress, deleting, on_progress).await.map_err(|error| match error {
+        let delete = |report| self.database.delete_discarded_devices(report);
+        reporting(self.clock.clone(), delete, on_progress).await.map_err(|error| match error {
             DbError::Disk(file) => CovenError::File(file),
             error => error.into(),
         })

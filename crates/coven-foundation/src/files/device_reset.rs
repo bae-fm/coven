@@ -259,11 +259,7 @@ pub(super) fn remove_retired(
     directory: &Path,
     report: Option<&mut ProgressReport<DeletionStep>>,
 ) -> Result<(), FileError> {
-    let removing = directory.join(REMOVING);
-    match report {
-        Some(report) => set_aside::delete_counted(&removing, report),
-        None => set_aside::delete(&removing),
-    }
+    set_aside::delete(&directory.join(REMOVING), report)
 }
 
 /// The size of a file, or of everything under a folder. The function does

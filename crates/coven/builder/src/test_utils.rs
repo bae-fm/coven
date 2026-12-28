@@ -122,6 +122,7 @@ impl Coven {
             // Another device is another process: each installation made for a
             // test has places of its own.
             files: FileBudget::for_test(),
+            clock: Arc::new(SystemClock),
         }
     }
 

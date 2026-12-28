@@ -197,14 +197,15 @@ impl StoreDeletionLock {
         let paths = deletion_lock_paths(&self.store.directory, self.store.id);
         self.unpublish_locked()?;
         let present = inspect_directory(&self.store.directory)?;
-        let removed = match report {
-            Some(report) => remove_counted(&self.store.directory, report),
-            None if present => std::fs::remove_dir_all(&self.store.directory),
-            None => Ok(()),
-        };
-        removed.map_err(|source| {
-            held_open::directory_failure("remove store directory", &self.store.directory, source)
-        })?;
+        if present {
+            remove_counted(&self.store.directory, report).map_err(|source| {
+                held_open::directory_failure(
+                    "remove store directory",
+                    &self.store.directory,
+                    source,
+                )
+            })?;
+        }
         #[cfg(unix)]
         sync_removal(&self.store.directory)?;
         // Release before removing, on every platform. Windows keeps a file

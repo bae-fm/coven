@@ -4,7 +4,7 @@ use crate::*;
 use coven_foundation::files::{DeletionStep, StoreDirAccess};
 #[cfg(any(test, feature = "test-utils"))]
 use coven_foundation::locks::lock_unpoisoned;
-use coven_foundation::progress::{forward, ProgressReport};
+use coven_foundation::progress::{reporting, ProgressReport};
 
 pub use coven_foundation::files::IfUnsent;
 
@@ -48,17 +48,14 @@ impl CovenHandle {
         unsent: IfUnsent,
         on_progress: impl Fn(Progress<DeletionStep>),
     ) -> Result<(), StoreDeletionError> {
-        let (sender, progress) = tokio::sync::watch::channel(None);
-        let report = ProgressReport::new(sender, self.clock.clone());
-        forward(progress, self.leave(unsent, report), on_progress).await
+        reporting(self.clock.clone(), |report| self.leave(unsent, report), on_progress).await
     }
 
     /// Delete the store from this device and leave it, as `delete_store`
     /// does, or finish a deletion recorded with `unsent`, in a task of its
     /// own that runs to its end even if the caller stops waiting. The files'
     /// deletion reports into `report`.
-    #[doc(hidden)]
-    pub async fn leave(
+    async fn leave(
         &self,
         unsent: IfUnsent,
         report: ProgressReport<DeletionStep>,

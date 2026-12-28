@@ -602,7 +602,7 @@ impl StoreDirAccess for StoreDir {
         super::set_aside::move_back(&self.path.join(REBUILD), &self.path.join(REMOVING_REBUILD))
     }
     fn remove_retired_rebuild(&self) -> Result<(), FileError> {
-        super::set_aside::delete(&self.path.join(REMOVING_REBUILD))
+        super::set_aside::delete(&self.path.join(REMOVING_REBUILD), None)
     }
     fn unfinished_replacement(&self) -> Result<Option<super::ReplacementRecord>, SettingsError> {
         super::device_reset::unfinished(&self.path, self.id)

@@ -8,9 +8,9 @@ use coven_crypto::custody::{
 use coven_database::{DatabaseBuilder, OpenStep};
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::files::StoreFile;
+use coven_foundation::progress::Progress;
 #[cfg(test)]
 use coven_foundation::progress::RecordingClock;
-use coven_foundation::progress::{forward, Progress, ProgressReport};
 use coven_storage::{
     providers::{OAuthExchange, OAuthFlow, StorageConnector},
     Storage,
@@ -119,9 +119,9 @@ impl CovenBuilder {
         keychain: Arc<Keychain>,
         network: coven_foundation::network_watch::NetworkSource,
         files: coven_foundation::files::FileBudget,
+        clock: ClockRef,
     ) -> Self {
         let ids: IdSourceRef = Arc::new(UuidIds);
-        let clock: ClockRef = Arc::new(SystemClock);
         Self {
             tables: None,
             namespaces: Vec::new(),
@@ -366,15 +366,12 @@ impl CovenBuilder {
                 })
                 .await??
                 .ok_or(StoreDeletionError::NoUnfinishedDeletion(store))?;
-            let clock = self.clock.clone();
             let opening = self
                 .open_graph(store, Opening::ToDelete)
                 .await
                 .map_err(StoreDeletionError::Open)?;
             let handle = opening.open().await.map_err(StoreDeletionError::Open)?;
-            let (sender, progress) = tokio::sync::watch::channel(None);
-            let report = ProgressReport::new(sender, clock);
-            forward(progress, handle.leave(unsent, report), on_progress).await
+            handle.delete_store(unsent, on_progress).await
         })
         .await
     }

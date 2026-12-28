@@ -31,7 +31,7 @@ fn reported(root: &Path) -> Vec<(u64, u64)> {
     let clock = Arc::new(RecordingClock::new(Arc::new(EveryReadIsDue(AtomicU32::new(0)))));
     clock.watch_progress(channel.watch());
     let mut report = ProgressReport::of(&channel, clock.clone());
-    remove_counted(root, &mut report).unwrap();
+    remove_counted(root, Some(&mut report)).unwrap();
     clock
         .seen()
         .into_iter()
@@ -62,13 +62,7 @@ fn a_link_is_removed_uncounted_and_what_it_names_stays() {
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("kept"), b"bytes").unwrap();
     std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
-    assert_eq!(reported(&root), [(0, 0)]);
+    assert_eq!(reported(&root), []);
     assert!(!root.exists());
     assert!(outside.join("kept").exists());
-}
-
-#[test]
-fn an_absent_folder_counts_no_files() {
-    let holder = tempfile::tempdir().unwrap();
-    assert_eq!(reported(&holder.path().join("absent")), [(0, 0)]);
 }

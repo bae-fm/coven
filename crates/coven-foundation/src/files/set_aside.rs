@@ -39,23 +39,13 @@ pub(super) fn move_back(folder: &Path, aside: &Path) -> Result<(), FileError> {
 
 /// Delete `aside` and everything in it, then sync the folder that held it.
 /// When `aside` is absent, the call does nothing and succeeds. A deletion
-/// that stops partway leaves the rest for the next call.
-pub(super) fn delete(aside: &Path) -> Result<(), FileError> {
-    deleted(aside, fs::remove_dir_all(aside))
-}
-
-/// `delete`, telling `report` how many files are in `aside` before the first
-/// one goes, then each file as it goes. An absent `aside` counts none.
-pub(super) fn delete_counted(
+/// that stops partway leaves the rest for the next call. A `report` hears
+/// the files go, as [`remove_counted`] tells it.
+pub(super) fn delete(
     aside: &Path,
-    report: &mut ProgressReport<DeletionStep>,
+    report: Option<&mut ProgressReport<DeletionStep>>,
 ) -> Result<(), FileError> {
-    deleted(aside, remove_counted(aside, report))
-}
-
-/// Sync the folder that held `aside` once `removal` deleted it.
-fn deleted(aside: &Path, removal: std::io::Result<()>) -> Result<(), FileError> {
-    match removal {
+    match remove_counted(aside, report) {
         Ok(()) => atomic_file::sync_publication(aside),
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(source) => Err(FileError::at("delete a folder moved aside", aside, source)),

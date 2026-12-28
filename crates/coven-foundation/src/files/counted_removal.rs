@@ -14,38 +14,39 @@ pub enum DeletionStep {
     DeletingFiles,
 }
 
-/// Delete `root` and everything in it, as `fs::remove_dir_all` does, telling
-/// `report` how many files are in it before the first one goes, then each
-/// file as it goes. Folders and links aren't counted. An absent `root` counts
-/// no files and succeeds. A failure partway leaves the rest where it is.
+/// Delete `root` and everything in it, as `fs::remove_dir_all` does, an
+/// absent `root` failing with `NotFound` as it does there. A `report` hears
+/// how many files are in `root` before the first one goes, then each file as
+/// it goes; with no files it hears nothing. Folders and links aren't counted.
+/// A file or folder under `root` that is already gone counts as deleted. A
+/// failure partway leaves the rest where it is.
 pub(super) fn remove_counted(
     root: &Path,
-    report: &mut ProgressReport<DeletionStep>,
+    report: Option<&mut ProgressReport<DeletionStep>>,
 ) -> io::Result<()> {
+    let Some(report) = report else {
+        return fs::remove_dir_all(root);
+    };
     let mut files = Vec::new();
     collect_files(root, &mut files)?;
-    report.begin(DeletionStep::DeletingFiles, files.len() as u64);
-    for file in files {
-        already_gone(fs::remove_file(file))?;
-        report.advance();
+    if !files.is_empty() {
+        report.begin(DeletionStep::DeletingFiles, files.len() as u64);
+        for file in files {
+            already_gone(fs::remove_file(file))?;
+            report.advance();
+        }
     }
     // The folders, and what isn't counted.
-    already_gone(fs::remove_dir_all(root))
+    fs::remove_dir_all(root)
 }
 
-/// Add each file under `folder` to `files`, without following links. A
-/// folder that is absent has none.
+/// Add each file under `folder` to `files`, without following links.
 fn collect_files(folder: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    for entry in entries {
+    for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            collect_files(&entry.path(), files)?;
+            already_gone(collect_files(&entry.path(), files))?;
         } else if kind.is_file() {
             files.push(entry.path());
         }

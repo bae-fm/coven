@@ -3,13 +3,14 @@
 //! list, locate, open and remove them (E1).
 
 use crate::{
-    finish_deletion, BootstrapError, CovenBuilder, CovenError, DbError, DeletionStep, FileError,
-    SavedRestoreEntry, StoreDeletionError, StoreDir, StoreId, StoreLockError, SystemClock,
+    finish_deletion, BootstrapError, ClockRef, CovenBuilder, CovenError, DbError, DeletionStep,
+    FileError, SavedRestoreEntry, StoreDeletionError, StoreDir, StoreId, StoreLockError,
+    SystemClock,
 };
 use coven_crypto::custody::{KeyError, Keychain, StoreKeychain};
 use coven_foundation::files::{FileBudget, ReplacedBy, StoreDirAccess, StoreDirectories};
 use coven_foundation::network_watch::NetworkSource;
-use coven_foundation::progress::{forward, Progress, ProgressReport};
+use coven_foundation::progress::{reporting, Progress};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -25,6 +26,9 @@ pub struct Coven {
     /// The app's places for open files, which every store this installation
     /// opens shares (§17.3).
     files: FileBudget,
+    /// The clock every store this installation builds starts with, and by
+    /// which a discard paces its reports.
+    clock: ClockRef,
 }
 
 /// A store on this device (E1).
@@ -157,6 +161,7 @@ impl Coven {
             keychain: Keychain::native(keyring_service)?,
             network: NetworkSource::Platform,
             files,
+            clock: Arc::new(SystemClock),
         })
     }
 
@@ -318,6 +323,7 @@ impl Coven {
             self.keychain.clone(),
             self.network.clone(),
             self.files.clone(),
+            self.clock.clone(),
         )
     }
 
@@ -347,9 +353,8 @@ impl Coven {
         on_progress: impl Fn(Progress<DeletionStep>),
     ) -> Result<(), StoreDeletionError> {
         let keys = StoreKeychain::new(self.keychain.clone(), store_dir.id());
-        let (sender, progress) = tokio::sync::watch::channel(None);
-        let report = ProgressReport::new(sender, Arc::new(SystemClock));
-        forward(progress, finish_deletion(store_dir, keys, Some(report)), on_progress).await
+        let discard = |report| finish_deletion(store_dir, keys, Some(report));
+        reporting(self.clock.clone(), discard, on_progress).await
     }
 
     /// The saved entries of this app's keychain service, in iCloud Keychain on
