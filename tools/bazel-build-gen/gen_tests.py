@@ -690,6 +690,44 @@ class UntestedTargetTest(unittest.TestCase):
                 self.assertNotEqual(run.returncode, 0)
                 self.assertIn("`test = false` for the target `member`", run.stderr)
 
+    # A macro whose body makes a test, among braces that close nothing.
+    MACRO = r"""macro_rules! cases {
+    ($name:ident) => {
+        // A closing brace in a comment: }
+        /* and in /* a nested */ one: } */
+        const TEXT: &[&str] = &["}", "\"}", r#"a " and a }"#];
+        const CHARACTERS: [char; 3] = ['}', '\'', '\u{7d}'];
+        fn borrow<'a>(text: &'a str) -> &'a str { text }
+
+        #[test]
+        fn $name() {}
+    };
+}
+"""
+
+    def test_a_test_that_a_macro_makes_for_its_callers_is_not_the_files(self):
+        for library in (
+            "#[macro_export]\n" + self.MACRO,
+            'macro_rules! cases (($name:ident) => { #[test] fn $name() {} };);\n',
+            '// Call it as cases!(adds).\nconst CALL: &str = "cases!(adds)";\n' + self.MACRO,
+            "/* #[test] */\nconst ATTRIBUTE: &str = \"#[test]\";\n",
+        ):
+            with self.subTest(library):
+                run, build = self.generate(library)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertNotIn("rust_test", build)
+
+    def test_a_files_own_test_beside_a_macro_fails_the_generator(self):
+        for library in (
+            self.MACRO + "#[test]\nfn adds() {}\n",
+            "#[test]\nfn adds() {}\n" + self.MACRO,
+            self.MACRO + "cases!(adds);\n",
+        ):
+            with self.subTest(library):
+                run, _ = self.generate(library)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("`test = false` for the target `member`", run.stderr)
+
 
 class CargoCallsTest(unittest.TestCase):
     """What one run starts, for a workspace whose configurations `dev` and

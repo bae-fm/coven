@@ -28,7 +28,7 @@ class RustFacts:
     # [the path that its #[path] names or "", its name] of each module that
     # the file declares and that is in another file.
     modules: list
-    # Whether the file holds a test.
+    # Whether the file holds a test of its own (holds_test).
     holds_test: bool
     # The code that only a build without a feature compiles: "all" when there
     # is some, "doc" when the only such code is a `cfg_attr(not(feature …),
@@ -66,6 +66,19 @@ TEST_MAKER = re.compile(
     r"|\b(?:proptest|quickcheck)!"
 )
 LINE_COMMENT = re.compile(r"^\s*//.*$", re.MULTILINE)
+# Where a comment, a string or a character literal starts, and all of it but a
+# block comment, which can hold others. A lifetime has no closing quote.
+NOT_CODE = re.compile(
+    r'//[^\n]*'
+    r'|/\*'
+    r'|\b[bc]?r(?P<hashes>#*)"[\s\S]*?"(?P=hashes)'
+    r'|"(?:\\[\s\S]|[^"\\])*"'
+    r"|'(?:\\.[^'\n]*|[^'\\\n])'"
+)
+BLOCK_COMMENT_MARK = re.compile(r"/\*|\*/")
+# A macro_rules! up to the delimiter that opens its body.
+MACRO_RULES = re.compile(r"\bmacro_rules\s*!\s*(?:r#)?(\w+)\s*(?=[{(\[])")
+DELIMITER = re.compile(r"[{}()\[\]]")
 
 
 def without_feature(text):
@@ -87,6 +100,51 @@ def without_feature(text):
             return "all"
         found = "doc"
     return found
+
+
+def code_of(text):
+    """`text` with a space in place of each comment, string and character
+    literal."""
+    parts, end = [], 0
+    while found := NOT_CODE.search(text, end):
+        parts.append(text[end:found.start()])
+        end = found.end()
+        depth = int(found[0] == "/*")
+        while depth:
+            mark = BLOCK_COMMENT_MARK.search(text, end)
+            depth += 1 if mark[0] == "/*" else -1
+            end = mark.end()
+    parts.append(text[end:])
+    return " ".join(parts)
+
+
+def after_group(code, start):
+    """The position after the delimiter that closes the one at `start`."""
+    depth = 0
+    for delimiter in DELIMITER.finditer(code, start):
+        depth += 1 if delimiter[0] in "{([" else -1
+        if not depth:
+            return delimiter.end()
+    return len(code)
+
+
+def holds_test(text):
+    """RustFacts.holds_test of a file. A test in the body of a macro_rules! is
+    the file's own where the file calls the macro outside that body. Otherwise
+    the crates that call the macro make the test."""
+    code = code_of(text)
+    own, end = [], 0
+    for macro in MACRO_RULES.finditer(code):
+        # A macro that a left-out body defines is left out with that body.
+        if macro.start() < end:
+            continue
+        body_end = after_group(code, macro.end())
+        call = re.compile(rf"\b{macro[1]}\s*!\s*[{{(\[]")
+        if not (call.search(code, 0, macro.start()) or call.search(code, body_end)):
+            own.append(code[end : macro.end()])
+            end = body_end
+    own.append(code[end:])
+    return TEST_MAKER.search("".join(own)) is not None
 
 
 def arguments(text, start):
@@ -184,7 +242,7 @@ def read_rust_file(path):
         includes=sorted(set(INCLUDE.findall(text))),
         module_paths=sorted(set(MODULE_PATH.findall(text))),
         modules=[list(module) for module in sorted(set(MODULE_DECLARATION.findall(text)))],
-        holds_test=TEST_MAKER.search(LINE_COMMENT.sub("", text)) is not None,
+        holds_test=holds_test(text),
         without_feature=without_feature(text),
         tests_without_feature=tests_without_feature(text),
         needs_feature=needs_feature(text),
