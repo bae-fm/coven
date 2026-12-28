@@ -231,13 +231,13 @@ pub fn removals<V: FullRemovalView>(view: &V) -> Result<RemovalResult, V::Error>
 /// rows that a write changed and that no rule took out before it. `touched` are
 /// rows to judge again with the rows below them, whatever changed: one that was
 /// out, or whose rules changed. The rows a change starts from are the touched
-/// rows, and each updated row whose [`Facts`] differ between the views: an
-/// update of a column that no rule reads leaves them as they were, so it changes
-/// the removal of no other row. The region is those rows and, through any chain,
-/// their children and rivals, in the union of the before/after views, with the
-/// other updated rows. Including old edges releases former losers
-/// and children when a claim/reference changes. Their parents and rivals in
-/// the after view, closed the same way, are evaluated with them, so
+/// rows, and each updated row of which the rules read something different in
+/// the two views: an update of a column that no rule reads changes none of what
+/// they read, so it changes the removal of no other row. The region is those
+/// rows and, through any chain, their children and rivals, in the union of the
+/// before/after views, with the other updated rows. Including old edges releases
+/// former losers and children when a claim/reference changes. Their parents and
+/// rivals in the after view, closed the same way, are evaluated with them, so
 /// proofs/merge.md B9 (`Audience.lean`, `removal_local`) gives exactly the full
 /// recomputation's answer there. Every other row's inputs and dependencies are
 /// unchanged, so its removal stands; a parent's other children are never read.
