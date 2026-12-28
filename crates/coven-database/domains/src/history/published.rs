@@ -339,34 +339,14 @@ pub fn counted_state(
     })
 }
 
-/// The removal losses of the rows the counted projection takes out, among
-/// those `removals` judges under `schema` and its synced tables' `rules`.
-pub fn removal_losses(
+/// The removal rules of each synced table of `before`, the schema a migration
+/// run starts from, by table name. A run reads them before its first
+/// statement: they are read from the schema alone, and the statements change
+/// it (`removal_losses_of_dropped`).
+pub fn rules_before_migrating(
     db: &StoreSql,
-    call: &StoreCall<'_>,
-    schema: &Schema,
-    rules: &BTreeMap<String, TableRules>,
-) -> Result<Vec<Loss>, DbError> {
-    let removed = removals(db, call, schema, rules)?.removed;
-    let store = MergeStore::from_schema(db, call, schema).without_row_cache();
-    removed
-        .into_iter()
-        .map(|(row, rules)| Ok(Loss::removed(&counted_state(db, &store, &row)?, rules)))
-        .collect()
-}
-
-/// The removal losses of `removal_losses` under `before`, the schema a
-/// migration run starts from, read before any of its statements runs. A
-/// table the run drops keeps them frozen (`published_migration::carry`):
-/// once its rules are gone, nothing could work them out again.
-pub fn removal_losses_before_migrating(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
     before: &Schema,
-) -> Result<Vec<Loss>, DbError> {
-    if !exists(db)? {
-        return Ok(Vec::new());
-    }
+) -> Result<BTreeMap<String, TableRules>, DbError> {
     // Every synced table has its columns registered (§18.1).
     let mut rules = BTreeMap::new();
     for name in
@@ -378,9 +358,86 @@ pub fn removal_losses_before_migrating(
             rules.insert(table.name.clone(), TableRules::read(db, table)?);
         }
     }
+    Ok(rules)
+}
+
+/// The counted removal losses of the rows of the tables in `dropped`, by
+/// name, under `before`, the schema a migration run starts from, whose synced
+/// tables have `rules`. A dropped table keeps them frozen
+/// (`published_migration::carry`): once its rules are gone, nothing could work
+/// them out again.
+///
+/// A run's statements are the app's code, so which tables it drops is known
+/// only once they have run. `kept` names, in lowercase, the tables whose every
+/// row the run has kept aside before changing them: their records hold their
+/// values under `before`, and every other table is as `before` has it.
+///
+/// A row's parents and rivals decide whether it shows (proofs/merge.md B9,
+/// `removal_local`), so this reads rows of the dropped tables and of the
+/// tables they reference, through any chain, and of no other table. With no
+/// dropped table it reads nothing.
+pub fn removal_losses_of_dropped(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    before: &Schema,
+    mut rules: BTreeMap<String, TableRules>,
+    dropped: &BTreeSet<String>,
+    kept: &BTreeSet<String>,
+) -> Result<Vec<Loss>, DbError> {
+    if dropped.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lowercase = dropped.iter().map(|table| table.to_ascii_lowercase()).collect();
+    // A table the app stops declaring synced is dropped with no statement that
+    // kept its rows aside.
+    before_migrating(db, call, before, &lowercase)?;
+    let kept = kept.union(&lowercase).cloned().collect();
+    let deciding = with_referenced(before, lowercase);
+    rules.retain(|name, _| deciding.contains(&name.to_ascii_lowercase()));
     coven_database_base::write_schema::with_rule_evaluators(db, before, &rules, || {
-        removal_losses(db, call, before, &rules)
+        let store = MergeStore::from_schema(db, call, before).with_recent_rows();
+        let deleted = crate::store::store_state_tables::deleted_circles(db)?;
+        let view = DatabaseRemovalView::without_app(
+            db,
+            call,
+            &store,
+            before,
+            &rules,
+            &deleted,
+            States::Migrating { kept: &kept },
+        );
+        let mut rows = BTreeSet::new();
+        for table in rules.keys() {
+            rows.extend(db.query(
+                "SELECT table_name,key,audience FROM _coven_published_rows WHERE table_name=?1",
+                [table],
+                coven_database_base::row_queries::read_identity,
+            )?);
+        }
+        view.prime(rows.iter().cloned())?;
+        coven_merge::recompute(&view, &view, rows, [])
+            .map_err(|e| e.into_db_error(None))?
+            .removed
+            .into_iter()
+            .filter(|(row, _)| dropped.contains(&row.table))
+            .map(|(row, rules)| Ok(Loss::removed(&counted_state(db, &store, &row)?, rules)))
+            .collect()
     })
+}
+
+/// `tables` of `schema`, by lowercase name, with every table they reference,
+/// through any chain.
+fn with_referenced(schema: &Schema, mut tables: BTreeSet<String>) -> BTreeSet<String> {
+    let mut pending: Vec<String> = tables.iter().cloned().collect();
+    while let Some(name) = pending.pop() {
+        for foreign_key in &schema.tables[&name].foreign_keys {
+            let target = foreign_key.target.to_ascii_lowercase();
+            if tables.insert(target.clone()) {
+                pending.push(target);
+            }
+        }
+    }
+    tables
 }
 
 /// Forget the published state.
@@ -554,7 +611,7 @@ pub fn scan_reason(file: &str, template: &str, sql: &str, relation: &str) -> Opt
 ("published.rs", "SELECT table_name,key,audience FROM _coven_published_rows", "_coven_published_rows") =>
     Some("the counted removals start from every kept row"),
 ("published.rs", "SELECT DISTINCT lower(table_name) FROM _coven_columns WHERE synced=1", "_coven_columns") =>
-    Some("once per migration while rows are kept: discover every synced table to read its rules"),
+    Some("once per migration run: discover every synced table to read its rules"),
 ("published_migration.rs", "CREATE TEMP TABLE _coven_carried_rows AS SELECT * FROM _coven_published_rows; DELETE FROM _coven_published_rows", "_coven_published_rows") =>
     Some("a migration carries every preserved row through schema changes"),
 ("published_migration.rs", "DELETE FROM _coven_published_writes", "_coven_published_writes") =>

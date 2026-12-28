@@ -107,6 +107,15 @@ pub enum States<'a> {
     /// The counted projection: the store's, but each row kept aside beside
     /// the queue reads as its counted state (§6.2).
     Counted,
+    /// The counted projection once a migration's statements have run:
+    /// `Counted`, but every row of the tables `kept` names, in lowercase, is
+    /// kept aside. Their records hold their values under the view's schema,
+    /// which the app's tables may no longer have, so no claim is looked up in
+    /// those tables.
+    Migrating {
+        /// The tables whose every row is kept aside.
+        kept: &'a BTreeSet<String>,
+    },
 }
 
 impl<'a> DatabaseRemovalView<'a> {
@@ -145,11 +154,11 @@ impl<'a> DatabaseRemovalView<'a> {
     }
 
     /// The view of `states` under `schema` and its synced tables' `rules`,
-    /// which needs no app rows: `States::Stored`, or the counted projection,
-    /// every row as the slots alone leave it. A row the queue doesn't reach
-    /// holds that state in `store` already; a kept row reads its kept record.
-    /// A reference only a kept record holds is no edge there, so a recompute
-    /// touches every kept row.
+    /// which takes no write's app rows: `States::Stored`, or the counted
+    /// projection, every row as the slots alone leave it. A row the queue
+    /// doesn't reach holds that state in `store` already; a kept row reads its
+    /// kept record. A reference only a kept record holds is no edge there, so
+    /// a recompute touches every kept row it judges.
     pub fn without_app(
         database: &'a StoreSql,
         call: &'a StoreCall<'a>,
@@ -193,7 +202,7 @@ impl<'a> DatabaseRemovalView<'a> {
                 }
             }
             States::Stored => {}
-            States::Counted => {
+            States::Counted | States::Migrating { .. } => {
                 if let Some(state) = crate::history::published::kept_state(self.database, id)? {
                     self.store.know(&state)?;
                     return Ok(state);
@@ -412,6 +421,12 @@ impl RemovalView for DatabaseRemovalView<'_> {
             }
             Group::Claim { table, audience, constraint, value } => {
                 let table = self.table(table);
+                // A table whose every row is kept has each claimant among the
+                // rows primed, and the claims table's removed rows.
+                let in_app = !matches!(
+                    &self.states,
+                    States::Migrating { kept } if kept.contains(&table.name.to_ascii_lowercase())
+                );
                 let unique = self.rules[&table.name]
                     .unique
                     .iter()
@@ -425,20 +440,23 @@ impl RemovalView for DatabaseRemovalView<'_> {
                     .map(|e| format!("({e})=?"))
                     .collect::<Vec<_>>()
                     .join(" AND ");
-                for values in self
-                    .database
-                    .query(
-                        &format!(
-                            "SELECT {} FROM main.{} WHERE ({}) AND {condition}",
-                            column_list(table),
-                            identifier(&table.name),
-                            unique.predicate
-                        ),
-                        params_from_iter(parameters.iter().map(sql_value)),
-                        |r| read_row(table, r),
-                    )
-                    .map_err(DbError::from)?
-                {
+                let holders = if in_app {
+                    self.database
+                        .query(
+                            &format!(
+                                "SELECT {} FROM main.{} WHERE ({}) AND {condition}",
+                                column_list(table),
+                                identifier(&table.name),
+                                unique.predicate
+                            ),
+                            params_from_iter(parameters.iter().map(sql_value)),
+                            |r| read_row(table, r),
+                        )
+                        .map_err(DbError::from)?
+                } else {
+                    Vec::new()
+                };
+                for values in holders {
                     let key = (table.name.clone(), row_key(table, &values)?);
                     match &self.states {
                         States::Updated { app, .. } => {
@@ -448,16 +466,17 @@ impl RemovalView for DatabaseRemovalView<'_> {
                                 }
                             }
                         }
-                        // Without the app's rows, or while they may show the
+                        // Without a write's app rows, or while they may show the
                         // queue's state, every merge row of its key in the
                         // audience competes; each claims what its state here
                         // claims.
-                        States::Stored | States::Counted => members.extend(
-                            self.store
-                                .key_rows(&table.name, &key.1)?
-                                .into_iter()
-                                .filter(|row| &row.audience == audience),
-                        ),
+                        States::Stored | States::Counted | States::Migrating { .. } => members
+                            .extend(
+                                self.store
+                                    .key_rows(&table.name, &key.1)?
+                                    .into_iter()
+                                    .filter(|row| &row.audience == audience),
+                            ),
                     }
                 }
                 members.extend(coven_database_base::row_queries::claimants(

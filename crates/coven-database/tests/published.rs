@@ -846,6 +846,52 @@ async fn a_snapshot_shows_the_rows_below_a_row_moved_under_a_deleted_parent() {
     assert!(counted.is_empty(), "{counted:?}");
 }
 
+/// Ana moves release `r` from album `a` to album `b` on this device, unsent,
+/// and Ben's slot deletes `a` without having seen the move. Her move keeps
+/// aside `r` alone. The app shows its track `t` under `b`, while the slots
+/// alone take `t` out under `a`. Version 2 drops `tracks`, which freezes that
+/// counted removal of a row her writes never changed (§18.7). Both tables
+/// below `albums` hold unique values, so who claims them is looked up in the
+/// app's `releases`, which the migration leaves, and not in its `tracks`,
+/// which it drops.
+#[tokio::test]
+async fn a_dropped_table_freezes_the_counted_removal_of_a_row_below_a_kept_row() {
+    const SCHEMA: &str = "CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY);
+         CREATE TABLE releases(id TEXT NOT NULL PRIMARY KEY,
+           album TEXT REFERENCES albums(id) ON DELETE CASCADE, code TEXT UNIQUE);
+         CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY,
+           release TEXT REFERENCES releases(id) ON DELETE CASCADE, number INTEGER UNIQUE)";
+    let tables = || synced(&["albums", "releases", "tracks"]);
+    let store = TestStore::new();
+    let initial = || vec![Migration::addition(1, "schema", SCHEMA)];
+    let db = store.builder(tables(), initial()).open().await.unwrap();
+    sql(
+        &db,
+        "INSERT INTO albums VALUES('a'),('b'); INSERT INTO releases VALUES('r','a','code');
+         INSERT INTO tracks VALUES('t','r',1)",
+    )
+    .await
+    .unwrap();
+    count_own(&db).await;
+    sql(&db, "UPDATE releases SET album='b' WHERE id='r'").await.unwrap();
+    let ben = coven_foundation::id_source::DeviceId(10_000 + db.applied_slot().await.unwrap());
+    TestStore::register(&db, ben, 2);
+    coven_database::test_support::remote_write_beside_queue(&db, album_delete("a")).await;
+    assert_eq!((published(&db, "releases"), published(&db, "tracks")), (1, 0));
+    assert!(app_losses(&db).iter().all(|loss| loss.row.table != "tracks"));
+    db.close().await.unwrap();
+    let mut migrations = initial();
+    migrations.push(Migration::breaking(2, "drop", "DROP TABLE tracks", OldWrites::Drop, tables()));
+    let db = store.builder(synced(&["albums", "releases"]), migrations).open().await.unwrap();
+    let frozen: Vec<_> =
+        counted_losses(&db).into_iter().filter(|loss| loss.row.table == "tracks").collect();
+    let [track] = &frozen[..] else { panic!("one frozen loss of the track, not {frozen:?}") };
+    assert!(track.frozen, "{track:?}");
+    assert!(matches!(&track.cause, coven_format::loss::LossCause::Rules(rules)
+        if matches!(rules.iter().collect::<Vec<_>>()[..], [coven_merge::Rule::ForeignKey(_)])));
+    db.close().await.unwrap();
+}
+
 /// Another device's insert of `artists` row `id` at generation 1.
 fn artist_insert(id: &str) -> coven_format::write::RowChange {
     use coven_merge::{Change, ColumnValue, Operation};

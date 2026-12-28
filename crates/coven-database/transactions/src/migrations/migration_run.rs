@@ -78,9 +78,8 @@ pub fn run<'a>(
     }
     let mut files = coven_database_base::file_table::registered_columns(database)?;
     let mut before = Schema::read(database, &files)?;
-    let removed = coven_database_domains::history::published::removal_losses_before_migrating(
-        database, call, &before,
-    )?;
+    let rules =
+        coven_database_domains::history::published::rules_before_migrating(database, &before)?;
     let mut capture = MigrationCapture::new(database, call, tables)?;
     // Changing an existing table's write permission or file references is
     // breaking (§18.1): the raise captures the state before any statement
@@ -240,6 +239,18 @@ pub fn run<'a>(
             Installation::Loading => None,
         };
         if let Some(given) = given {
+            // The synced tables of the run's start that none of `names` comes
+            // from are the ones it drops.
+            let dropped =
+                rules.keys().filter(|t| !names.tables.contains_key(*t)).cloned().collect();
+            let removed = coven_database_domains::history::published::removal_losses_of_dropped(
+                database,
+                call,
+                &steps[0].before,
+                rules,
+                &dropped,
+                capture.kept(),
+            )?;
             marker = Some(finish(
                 database,
                 call,

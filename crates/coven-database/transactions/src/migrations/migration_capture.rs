@@ -20,6 +20,8 @@ pub struct MigrationCapture<'c> {
     /// authorizes each statement when it is prepared: whether any row
     /// matches never decides a step's class (§18.1).
     targets: BTreeSet<String>,
+    /// The tables whose every row the run has kept aside, lowercase.
+    kept: BTreeSet<String>,
 }
 
 impl<'c> MigrationCapture<'c> {
@@ -40,12 +42,25 @@ impl<'c> MigrationCapture<'c> {
             .into_iter()
             .collect();
         synced.extend(tables.iter().map(|t| t.name.to_ascii_lowercase()));
-        Ok(Self { database: db, call, synced, snapshot: None, targets: BTreeSet::new() })
+        Ok(Self {
+            database: db,
+            call,
+            synced,
+            snapshot: None,
+            targets: BTreeSet::new(),
+            kept: BTreeSet::new(),
+        })
     }
 
     /// The synced tables, by their names before the run, lowercase.
     pub fn synced(&self) -> &BTreeSet<String> {
         &self.synced
+    }
+
+    /// The tables whose every row the run has kept aside before changing
+    /// them, by their names then, lowercase.
+    pub fn kept(&self) -> &BTreeSet<String> {
+        &self.kept
     }
 
     /// The state captured before the run's first breaking statement, for
@@ -145,6 +160,7 @@ impl<'c> MigrationCapture<'c> {
                 db, self.call, before, &changes,
             )
             .map_err(failed)?;
+            self.kept.extend(changes);
             if self.snapshot.is_none() {
                 self.snapshot =
                     Some(MigrationSnapshot::capture(db, before, &self.synced).map_err(failed)?);

@@ -1790,6 +1790,12 @@ are kept aside with her row before that statement runs. One that drops
 SET NULL; the migration's write changes those albums, and keeps them aside as
 it does any row it changes.
 
+A migration reads the merge records of the rows of the tables it changes, and of
+the rows its new rules read to judge those again (§8.4). One that drops a table
+also reads the rows that decide that table's taken-out records (§18.7). It reads
+no others, so adding a column to `notes` reads no track, however many tracks
+Ana's library contains.
+
 A slot that can't apply stops the device (§5.4): a missing key reports
 `KeyUnavailable`, a newer schema or format reports `UpdateRequired`, and a damaged
 complete object reports its `Refused` cause. The app still reads its data and
@@ -10517,10 +10523,21 @@ discard it.
   as a synced column of `notes`, or a dropped table as a synced table. A later
   migration that adds the column back takes up the record again.
 - A row kept aside beside unsent writes (§6.2) has a taken-out record only as
-  the current rules work it out. So a migration works out the kept rows'
-  taken-out records under the schema it starts from, before any of its
-  statements runs, and freezes those of a table it drops with the table's other
-  lost values. Once the table is gone, nothing could work them out again.
+  the current rules work it out. So a migration that drops a table works out the
+  taken-out records of its rows under the schema the migration starts from, and
+  freezes them with the table's other lost values. Once the table is gone,
+  nothing could work them out again.
+- A migration's statements are the app's code, so it learns which tables it
+  drops only by running them. Before the first one, it reads each synced table's
+  CHECKs and unique constraints, which takes the schema alone. After the last
+  one, it works the records out from the rows it has kept aside (§6.2), which
+  hold their values under the old schema.
+- A row's parents and rivals decide whether it shows
+  ([`removal_local`](proofs/merge/CovenMerge/Audience.lean)), so this reads rows
+  of the dropped tables and of the tables they reference through any chain, and
+  no other table's. Ana's migration drops `tracks`: it reads tracks, their
+  releases and albums, and no note. A migration that drops no table reads no
+  row for this.
 - A kept row whose table a migration drops stays kept: its kept state is
   then only its lost values, frozen. The app's row may leave others frozen
   that only the unsent writes made. Ana's unsent rename of `first`, folded
@@ -15135,6 +15152,7 @@ Write-ups explain each model and state its assumptions:
 | The removal rules give the same rows in any order | `device_converges`, `rule_order_converges` | `proofs/merge/CovenMerge/Removal.lean` | §8.4 |
 | Rows a local write adds, present, passing their CHECKs, outside deleted circles, with no rival and no row outside them pointing at them, and each reference fresh, to one of them or to a row shown without them, all show, and every other row keeps its removal | `fresh_rows_shown` | `proofs/merge/CovenMerge/Audience.lean` | §8.4, §9.3 |
 | *Body.* A change reaches no row outside a set that holds the changed rows, the children of each row in it whose generation or removal differs, and the rivals of each whose claim among the first pass's survivors differs: every other row is out exactly when it was before, naming the same rules | `removal_unreached` | `proofs/merge/CovenMerge/Audience.lean` | §6.2, §8.4 |
+| *Body.* Two devices with different rows of the same merged state take out the same rows of any set both have that contains, for each of its rows, every parent its references point at and every row whose claim rivals its own | `removal_local` | `proofs/merge/CovenMerge/Audience.lean` | §18.7 |
 | The first pass of the removal rules leaves the same rows out of a set closed under parents and rivals, whichever other rows a device has | `pass1_local` | `proofs/merge/CovenMerge/Audience.lean` | §8.4 |
 | Devices that applied the same writes in any causal order show the same rows and lost-value records, including rows hidden by a circle-deletion slot, which name that slot's entry; every order of running the removal rules that §8.4 allows gives the same rows | `entry_device_converges`, `entry_device_rule_order` | `proofs/merge/CovenMerge/Circles.lean` | §8.4, §15.9 |
 | A reference may point only into its row's own audience or the store: such a parent is readable by every member who reads the row, whoever is in which circle, and the check refuses exactly the references some membership would leave unreadable; a write, a move included, is refused exactly when one of its references, with audiences as the write leaves them, isn't allowed | `allowed_readable`, `readable_allowed`, `moved_refused_iff` | `proofs/merge/CovenMerge/References.lean` | §15.3 |

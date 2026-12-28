@@ -27,9 +27,9 @@ pub fn column(
 }
 
 /// Carry the kept records through the run's identities. `removed` holds the
-/// counted removal losses under the schema the run started with
-/// (`published::removal_losses`): a table the run drops keeps those losses
-/// frozen, as it keeps its rows' own (§18.7).
+/// counted removal losses of the rows of the tables the run drops, under the
+/// schema it started with (`published::removal_losses_of_dropped`): a dropped
+/// table keeps those losses frozen, as it keeps its rows' own (§18.7).
 /// Returns the losses this freezes: the migration over the counted prefix,
 /// which the migration write's own freezes replace once they are put.
 pub fn carry(
@@ -84,7 +84,7 @@ pub fn carry(
         coven_database_domains::history::published::put_loss(db, &loss)
     })?;
     db.batch("DROP TABLE temp._coven_carried_losses")?;
-    for loss in removed.iter().filter(|loss| !names.tables.contains_key(&loss.row.table)) {
+    for loss in removed {
         let loss = loss.clone().freeze();
         coven_database_domains::history::published::put_loss(db, &loss)?;
         frozen.push(loss);
