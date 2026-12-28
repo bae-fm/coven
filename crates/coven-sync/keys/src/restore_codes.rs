@@ -38,8 +38,9 @@ pub fn location_code(
 /// Owns code generation and credential changes for one open handle, for
 /// its whole lifetime: connected or not, one change runs at a time, and a
 /// read waits for the change in flight. A change that needs the connection
-/// takes its sequence owner as an argument. Closing waits for updates
-/// holding the lock, even when their app futures were dropped.
+/// takes its sequence owner as an argument. Closing the store drops an
+/// update that waits on storage, even one whose app future was dropped, and
+/// `close` waits until the update holding the lock has ended.
 #[derive(Clone)]
 pub struct RestoreCodes {
     inner: Arc<tokio::sync::Mutex<Option<RestoreCodesInner>>>,

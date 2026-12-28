@@ -1,11 +1,12 @@
-//! A storage setup cut by the app being killed, then the store opened again
-//! (§11.6).
+//! A storage setup cut by the app being killed or by closing the store, then
+//! the store opened again (§11.6, Appendix F.4).
 #![cfg(feature = "test-utils")]
 use coven::*;
 use coven_base::SetupHook;
 use coven_base::SetupStop;
+use coven_foundation::clock::within;
 use coven_merge::slot;
-use coven_storage::{test_utils::MemoryStorage, ObjectPath, Storage};
+use coven_storage::{test_utils::MemoryStorage, ObjectPath, ObjectPrefix, Storage};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
@@ -221,4 +222,68 @@ async fn a_reconnect_cut_past_its_point_of_no_return_finishes_once_sync_starts()
     phone.handle.test_parked().await;
     assert!(!phone.candidate_kept());
     phone.handle.close().await.unwrap();
+}
+
+/// Ana's app stops waiting for Household's setup and closes the store while a
+/// request of the setup is never answered. The close returns without the
+/// answer, ending the setup where it waits. Reopening finds what a killed app
+/// would leave: a setup stopped before its point of no return is undone, and
+/// starting sync finishes one stopped past it.
+async fn a_close_ends_a_setup_whose_request_is_never_answered(past_point: bool) {
+    let mut phone = Phone::new().await;
+    let store = ObjectPrefix::all(phone.directory.id());
+    let (asked, asking) = tokio::sync::oneshot::channel();
+    let (_answer, answered) = tokio::sync::oneshot::channel();
+    {
+        let setup = phone.setup();
+        tokio::pin!(setup);
+        if past_point {
+            let (entered, entering) = tokio::sync::oneshot::channel();
+            let (resume, resumed) = tokio::sync::oneshot::channel();
+            let at = SetupStop::Claiming;
+            phone.handle.test_setup_hook(SetupHook::Pause { at, entered, resume: resumed });
+            tokio::select! {
+                result = &mut setup => panic!("setup ended before claiming: {result:?}"),
+                entered = within(entering) => entered.expect("setup claims").unwrap(),
+            }
+            // The next object setup creates is one it claims the store with.
+            phone.storage.hold_next_creation(store, asked, answered).await;
+            resume.send(()).unwrap();
+        } else {
+            // The listing with which setup checks the provider holds nothing
+            // else of the store.
+            phone.storage.hold_next_listing(store, asked, answered).await;
+        }
+        tokio::select! {
+            result = &mut setup => panic!("setup ended with its request held: {result:?}"),
+            asked = within(asking) => asked.expect("setup sends the request").unwrap(),
+        }
+    }
+    within(phone.reopen()).await.expect("the close returns without the answer");
+
+    if past_point {
+        let setups = phone.setups().await;
+        assert_eq!(setups.len(), 1);
+        assert_eq!(setups[0].1, None, "still running");
+        phone.handle.start_sync().await.unwrap();
+        assert_eq!(phone.ended().await, StorageSetupOutcome::Landed(slot(1)));
+        assert_eq!(phone.handle.storage_config().await.unwrap(), Some(phone.storage.config()));
+        // Setup deletes its own credentials after its row ends, before the
+        // connection attempt that finished it parks.
+        phone.handle.test_parked().await;
+        phone.handle.restore_code().await.unwrap();
+    } else {
+        assert_eq!(phone.ended().await, StorageSetupOutcome::Undone(UndoCause::Interrupted));
+        assert_eq!(phone.handle.storage_config().await.unwrap(), None);
+        assert!(!phone.created().await);
+    }
+    assert!(!phone.candidate_kept());
+    phone.handle.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_close_ends_a_setup_whose_request_is_never_answered;
+    a_close_undoes_a_setup_before_its_point_of_no_return(false);
+    a_close_leaves_a_setup_past_its_point_of_no_return_to_finish(true);
 }

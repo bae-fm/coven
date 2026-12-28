@@ -695,16 +695,14 @@ async fn discarding_a_store_whose_dropped_restore_is_loading_waits_for_its_files
     let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let app = &replaced.carol.app;
-    let (registering, release) = hold_registration(&network, &replaced).await;
+    // Never released: the drop ends the registration where it waits.
+    let (registering, _release) = hold_registration(&network, &replaced).await;
     tokio::select! {
         result = restore(network.reopen(&replaced.carol), store, &replaced.keys.code) => {
             panic!("the restore finished before it was dropped: {:?}", result.err());
         }
         _ = registering => {}
     }
-    // The registration the dropped call had on its way lands, as it does
-    // when the app quits and the request is already out.
-    release.send(()).unwrap();
 
     app.store_dir(&store).closed().await.unwrap();
     coven_foundation::files::assert_no_open_files_under(&store_path(&replaced));

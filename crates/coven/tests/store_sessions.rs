@@ -360,46 +360,6 @@ async fn disconnected_member_and_circle_reads_match_their_subscriptions() {
 }
 
 #[tokio::test]
-async fn closing_waits_for_setup_after_its_caller_is_cancelled() {
-    tokio::time::timeout(HANG_GUARD, async {
-        use coven_storage::test_utils::MemoryStorage;
-        let root = tempfile::tempdir().unwrap();
-        let app = Coven::in_memory(root.path().to_owned());
-        let directory = closed_store(&app).await;
-        let config = StorageConfig::S3 {
-            bucket: "bucket".into(), region: "region".into(), endpoint: None, profile: None,
-        };
-        let storage = Arc::new(MemoryStorage::builder().location(config.clone()).clock(Arc::new(SystemClock)).build().unwrap());
-        let handle = builder(&app).storage_connector(storage.clone()).open(directory.id(), |_| ()).await.unwrap();
-
-        let (entered, entering) = tokio::sync::oneshot::channel();
-        let (resume, resumed) = tokio::sync::oneshot::channel();
-        storage.hold_next_listing(ObjectPrefix::all(directory.id()), entered, resumed).await;
-        {
-            let setup = handle.setup_s3_storage(config.clone(), "member".into(), SecretText::new("secret".into()), |_| {});
-            tokio::pin!(setup);
-            tokio::select! {
-                result = &mut setup => panic!("setup finished while its provider check was held: {result:?}"),
-                result = entering => result.unwrap(),
-            }
-        }
-        let waiting = handle.test_call_waits();
-        let close = handle.close();
-        tokio::pin!(close);
-        tokio::select! {
-            result = &mut close => panic!("close finished before setup: {result:?}"),
-            () = waiting => {},
-        }
-        resume.send(()).unwrap();
-        close.await.unwrap();
-        assert_eq!(coven_storage::recorded_config(&directory).unwrap(), Some(config));
-        // Creation claimed slot 1 and the creator's key copy at slot 2.
-        assert_eq!(stored(&storage, directory.id(), |path| path.slot_number().is_some()).await.len(), 2);
-        assert!(matches!(handle.store_key_state(), Err(KeyError::StoreClosed)));
-    }).await.expect("cancelled setup finishes before close");
-}
-
-#[tokio::test]
 async fn workers_share_keys_across_stop_forget_and_reacquisition_until_close() {
     use coven_storage::{test_utils::MemoryStorage, Storage};
     let root = tempfile::tempdir().unwrap();

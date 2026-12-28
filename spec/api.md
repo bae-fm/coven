@@ -5310,7 +5310,8 @@ loop {
     that comes before setup has journaled itself is kept: setup journals, then
     undoes itself at once. From those steps on it
     answers `Finishing`, and setup finishes; the app stops offering Cancel when
-    either step begins. Dropping the call leaves setup running to its end.
+    either step begins. Dropping the call leaves setup running until it ends or
+    the store closes.
   - Only finishing commits the location, sign-in and restore code on the
     device; the outcome is `Landed` at slot 1 for a creation, `Landed` at the
     `Set access` slot or `Satisfied` for a reconnect. A failure before the point
@@ -10133,7 +10134,9 @@ impl S3Credentials {
 /// BootstrapError::Sync carrying StorageFailure::InvalidConfiguration.
 /// Before it registers the device, the restore records itself on the device,
 /// and from then on only goes forward: dropping or failing the call, or a
-/// crash, leaves it listed for `CovenBuilder::resume_restore`, and cancelling
+/// crash, leaves it listed for `CovenBuilder::resume_restore`. A drop closes
+/// the installation, so a registration on its way ends where it waits, and
+/// resuming sends it again (§11.6). Cancelling
 /// waits for the registration, then ends the call with
 /// `BootstrapError::RestoreRegistered`. A cancel, a registration refused, a
 /// member removed or its keys replaced, while nothing in storage names the

@@ -719,16 +719,6 @@ impl CovenHandle {
     pub async fn store_state(&self) -> coven_database::StoreState {
         self.database.store_state().await.unwrap()
     }
-    /// Wait until the network follower, then the connection attempt, the
-    /// sync loop and the upload worker, those running, have each seen what
-    /// happened before this call, and what the ones before them did, and
-    /// wait.
-    /// Wait until a call finds the storage call lock held and waits, after
-    /// this call.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub fn test_call_waits(&self) -> impl std::future::Future<Output = ()> {
-        self.storage.call_waits_from_now()
-    }
     /// Wait until downloads have found the store's download limit full
     /// `count` more times than before this call.
     #[cfg(any(test, feature = "test-utils"))]

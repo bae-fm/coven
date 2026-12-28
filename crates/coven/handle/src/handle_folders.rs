@@ -18,8 +18,8 @@ impl CovenHandle {
     }
 
     /// Create this exact name in the chosen OneDrive parent; occupied names fail.
-    /// Returns a setup location without committing it. Close waits for creation,
-    /// including when the awaiting app drops its future.
+    /// Returns a setup location without committing it. Creation goes on if the
+    /// app drops its future, until it ends or the store closes.
     pub async fn create_onedrive_folder(
         &self,
         parent: &StorageConfig,
@@ -38,8 +38,8 @@ impl CovenHandle {
     /// Dropbox and share it, for "New folder…" in the picker; a name already
     /// taken fails with `AlreadyExists` and nothing is made or shared.
     /// Requires Full Dropbox sign-in. Returns a setup location without
-    /// committing it. Close waits for the folder, including when the
-    /// awaiting app drops its future.
+    /// committing it. The call goes on if the app drops its future; closing
+    /// the store stops it, and the next open follows the job.
     pub async fn create_dropbox_shared_folder(
         &self,
         name: &str,

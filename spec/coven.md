@@ -4019,7 +4019,12 @@ storage, is an operation, held to §11.3 and §11.4:
   it, such as `resume_restore` or `resume_deletion`, runs the journaled
   operation even while it waits out its retry, rather than starting another
   (§11.4).
-- **Dropped calls keep going,** to the end or to the undo.
+- **Dropped calls keep going,** to the end or to the undo, while the store
+  stays open. Closing it ends what waits on storage or on a person where it
+  waits, and the next open goes on from the journal, as after a crash
+  (Appendix F.4). Dropping a restore or a reset closes the installation it
+  loads, so it ends their waits the same way, and the call that resumes one
+  goes on from its journal.
 - **Deleting from the device only goes forward.** Deleting a store from the
   device removes this device's keychain entries for it, its directory and
   the lock files beside it, which no transaction holds together. Its first

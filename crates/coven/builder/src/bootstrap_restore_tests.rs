@@ -103,15 +103,16 @@ async fn a_restore_that_ends_after_its_registration_landed_is_listed_and_resumes
     owner.close().await;
 }
 
-/// The app drops Ana's restore while its registration is on its way. The
-/// registration goes on and lands; the restore is listed from before it was
-/// sent, and resumes from the S3 key, the Dropbox or OneDrive sign-in it
-/// kept, or the Apple account (§13.1).
+/// The app drops Ana's restore while its registration is on its way. The drop
+/// closes the installation, which ends the registration where it waits, so
+/// storage never takes it. The restore is listed from before it was sent, and
+/// resumes from the S3 key, the Dropbox or OneDrive sign-in it kept, or the
+/// Apple account, sending the registration it journaled (§13.1, Appendix F.4).
 async fn a_dropped_restore_is_listed_and_resumes(provider: CloudProvider) {
     let owner = Owner::new(provider, false).await;
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
-    let (started, release) = hold_registration(&owner).await;
+    let (started, mut release) = hold_registration(&owner).await;
     let builder = install.authenticated_builder(&owner, owner.storage.clone()).await;
     tokio::time::timeout(HANG_GUARD, async {
         tokio::select! {
@@ -123,8 +124,10 @@ async fn a_dropped_restore_is_listed_and_resumes(provider: CloudProvider) {
     })
     .await
     .unwrap();
+    tokio::time::timeout(HANG_GUARD, release.closed()).await.unwrap();
+    let device = laptop(&install, &owner);
+    assert!(!ana_devices(&owner).await.iter().any(|known| known.id == device), "{provider:?}");
     assert_eq!(listed(&install, &owner).await, [owner.directory.id()], "{provider:?}");
-    release.send(()).unwrap();
     let resumed = tokio::time::timeout(HANG_GUARD, resume(&install, &owner)).await.unwrap();
     finished(&install, &owner, resumed.unwrap()).await;
     owner.close().await;
