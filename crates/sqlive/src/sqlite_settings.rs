@@ -626,11 +626,11 @@ impl<P: Policy> HostSql<P> {
 
     /// Whether the database has SQLite's table of statistics.
     fn analyzed(&self) -> Result<bool, PolicyError<P>> {
-        Ok(self.query_row(
+        self.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='sqlite_stat1')",
             [],
             |r| r.get(0),
-        )?)
+        )
     }
 
     /// Whether a run of [`Self::optimize`] would keep new statistics for a
