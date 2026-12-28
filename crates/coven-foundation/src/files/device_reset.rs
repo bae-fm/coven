@@ -17,10 +17,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    atomic_file, bootstrap, set_aside, settings, DirectoryCreationError, FileError, SettingsError,
-    StoreFile,
+    atomic_file, bootstrap, set_aside, settings, DeletionStep, DirectoryCreationError, FileError,
+    SettingsError, StoreFile,
 };
 use crate::id_source::{DeviceId, StoreId};
+use crate::progress::ProgressReport;
 
 pub(crate) const RECORD: &str = "device-reset.json";
 const ARCHIVE_PREFIX: &str = "discarded-device-";
@@ -252,9 +253,17 @@ pub(super) fn unretire(directory: &Path, name: &str) -> Result<(), FileError> {
 /// Delete the removal folder and everything in it, then sync the store's
 /// directory. No row in the database names the archives in it, so a
 /// deletion that stops partway leaves the rest for the next call. When the folder is absent, the call
-/// does nothing and succeeds.
-pub(super) fn remove_retired(directory: &Path) -> Result<(), FileError> {
-    set_aside::delete(&directory.join(REMOVING))
+/// does nothing and succeeds. A `report` hears how many files are in the
+/// folder before the first one goes, then each file as it goes.
+pub(super) fn remove_retired(
+    directory: &Path,
+    report: Option<&mut ProgressReport<DeletionStep>>,
+) -> Result<(), FileError> {
+    let removing = directory.join(REMOVING);
+    match report {
+        Some(report) => set_aside::delete_counted(&removing, report),
+        None => set_aside::delete(&removing),
+    }
 }
 
 /// The size of a file, or of everything under a folder. The function does

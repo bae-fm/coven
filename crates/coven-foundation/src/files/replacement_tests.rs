@@ -125,7 +125,7 @@ async fn the_store_stays_as_it_was_until_the_swap(discard: bool) {
     if discard {
         let name = replacement.discarded_device_name();
         assert!(f.store.retire_discarded_device(&name).unwrap());
-        f.store.remove_retired_devices().unwrap();
+        f.store.remove_retired_devices(None).unwrap();
     }
     replacement.publish().unwrap();
     assert_eq!(archive(&f, &replacement).exists(), !discard);
@@ -450,7 +450,7 @@ async fn deletion_removes_a_swap_once_its_call_stops(by: ReplacedBy) {
         f.layout.begin_replacement(f.store.id(), by, Registration::ReplacesOld, &UuidIds).await,
         Err(BootstrapDirectoryError::Lock(StoreLockError::AlreadyOpen(_)))
     ));
-    deletion.remove_directory().unwrap();
+    deletion.remove_directory(None).unwrap();
     assert!(!f.path.exists());
     assert_eq!(
         super::lock::store_entries(f.path.parent().unwrap()),
@@ -520,10 +520,10 @@ async fn an_archive_leaves_the_directory_in_one_rename_before_its_files_go() {
     assert!(f.store.retire_discarded_device(&name).unwrap());
     // An archive already moved is not there to move again.
     assert!(!f.store.retire_discarded_device(&name).unwrap());
-    f.store.remove_retired_devices().unwrap();
+    f.store.remove_retired_devices(None).unwrap();
     assert!(!f.path.join("removing-discarded-devices").exists());
     // When the removal folder is gone, the store deletes nothing and
     // succeeds.
-    f.store.remove_retired_devices().unwrap();
+    f.store.remove_retired_devices(None).unwrap();
     replacement.publish().unwrap();
 }

@@ -355,6 +355,14 @@ pub enum Audience {
   the newest report, never an older one after it; a step that starts and ends
   between two redraws may go unseen. An open with nothing to rebuild or
   migrate calls it never. A read-only open runs neither step.
+- `CovenHandle::delete_store`, `Coven::discard_store`,
+  `CovenBuilder::resume_deletion` and
+  `CovenHandle::delete_discarded_devices` call their `on_progress` with each
+  `Progress<DeletionStep>` as they delete files, on the task awaiting the
+  call, as `open` does. The one step, `DeletingFiles`, is counted in files:
+  coven counts them before it deletes the first, then counts each as it goes.
+  Folders and links aren't counted. A call that fails before it deletes files
+  calls it never.
 - *Temporary tables* spill to files once a connection's cache fills. SQLite
   finds a folder for them everywhere but Android, where the app names one, such
   as its cache folder, with `Coven::set_temporary_directory` before the first
@@ -2807,7 +2815,11 @@ impl Coven {
     /// waited for first, as opening waits for it. A deletion that stopped
     /// part way, a crash included, is finished by retrying, by the next
     /// `stores()`, or by a restore or join of the store (§11.6).
-    pub async fn discard_store(&self, store_dir: &StoreDir) -> Result<(), StoreDeletionError>;
+    pub async fn discard_store(
+        &self,
+        store_dir: &StoreDir,
+        on_progress: impl Fn(Progress<DeletionStep>),
+    ) -> Result<(), StoreDeletionError>;
 }
 
 impl CovenBuilder {
@@ -3099,7 +3111,11 @@ impl CovenBuilder {
     /// (§11.6). The call runs to its end even if the app drops its future. A
     /// store with no deletion recorded fails with
     /// `StoreDeletionError::NoUnfinishedDeletion`.
-    pub async fn resume_deletion(self, store: StoreId) -> Result<(), StoreDeletionError>;
+    pub async fn resume_deletion(
+        self,
+        store: StoreId,
+        on_progress: impl Fn(Progress<DeletionStep>),
+    ) -> Result<(), StoreDeletionError>;
 
     /// Replace provider construction in tests while exercising setup, credential
     /// custody, reconnect, restore and recovery through the production graph.
@@ -3138,6 +3154,12 @@ pub enum OpenStep {
     /// Running the app's migrations the store hasn't run yet. Counted in
     /// migrations.
     Migrating,
+}
+
+/// The step of deleting files that an app hears about (E1, E5).
+pub enum DeletionStep {
+    /// Deleting the files. Counted in files.
+    DeletingFiles,
 }
 
 /// A kind of file, with its cache budget, declared when the store opens
@@ -3216,7 +3238,11 @@ impl CovenHandle {
     /// is being published ends it there: the call fails `Unfinished`, and the
     /// deletion stays recorded, as after a crash. Only this device leaves: the
     /// person's restore code and S3 key stay.
-    pub async fn delete_store(&self, unsent: IfUnsent) -> Result<(), StoreDeletionError>;
+    pub async fn delete_store(
+        &self,
+        unsent: IfUnsent,
+        on_progress: impl Fn(Progress<DeletionStep>),
+    ) -> Result<(), StoreDeletionError>;
 
     /// The writes and files this device committed and has not uploaded, from
     /// one committed snapshot: what deleting the store would lose. With storage
@@ -7060,8 +7086,13 @@ impl CovenHandle {
     /// once coven has deleted them. A failure midway returns its `CovenError::File`
     /// and leaves the rest for the next call, which removes what remains;
     /// with none left it succeeds. While one is there, `local_bytes` reports
-    /// its size.
-    pub async fn delete_discarded_devices(&self) -> CovenResult<()>;
+    /// its size. `on_progress` hears the removal folder's count of files,
+    /// what an earlier failed call left there included, then each file as it
+    /// goes (§4).
+    pub async fn delete_discarded_devices(
+        &self,
+        on_progress: impl Fn(Progress<DeletionStep>),
+    ) -> CovenResult<()>;
 
     /// This device's pending work, in the order the records arose, as
     /// `coven_pending` lists them by position, including offline, each with

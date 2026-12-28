@@ -38,14 +38,14 @@ async fn deleting_refuses_unsent_writes_then_retires_this_device() {
     stopped(phone).await;
     insert(&phone.handle, "unsent").await;
     assert!(matches!(
-        phone.handle.delete_store(IfUnsent::Refuse).await,
+        phone.handle.delete_store(IfUnsent::Refuse, |_| ()).await,
         Err(StoreDeletionError::Unsent(UnsentWork { writes: 1, files: 0 }))
     ));
     // Nothing was deleted: the store stays open and the write still sends.
     assert_eq!(phone.app.stores().await.unwrap().len(), 1);
     phone.handle.start_sync().await.unwrap();
     network.sync(1).await;
-    network.devices[1].handle.delete_store(IfUnsent::Refuse).await.unwrap();
+    network.devices[1].handle.delete_store(IfUnsent::Refuse, |_| ()).await.unwrap();
     assert!(network.devices[1].app.stores().await.unwrap().is_empty());
     network.devices.remove(1);
     // The owner reads the write, and the retirement that stops its polling.
@@ -76,7 +76,7 @@ async fn discarding_still_retires_this_device() {
     let device = phone.app.store_dir(&phone.store).settings().unwrap().device_id;
     stopped(phone).await;
     insert(&phone.handle, "discarded").await;
-    phone.handle.delete_store(IfUnsent::Discard).await.unwrap();
+    phone.handle.delete_store(IfUnsent::Discard, |_| ()).await.unwrap();
     assert!(phone.app.stores().await.unwrap().is_empty());
     network.devices.remove(1);
     network.sync(0).await;
@@ -105,7 +105,7 @@ async fn a_store_never_connected_deletes_with_its_local_writes() {
         .await
         .unwrap();
     insert(&handle, "local").await;
-    handle.delete_store(IfUnsent::Refuse).await.unwrap();
+    handle.delete_store(IfUnsent::Refuse, |_| ()).await.unwrap();
     assert!(app.stores().await.unwrap().is_empty());
     assert_eq!(app.store_keychain(directory.id()).device_id().unwrap(), None);
 }
@@ -187,7 +187,7 @@ async fn unsent_work_is_what_deleting_refuses_until_uploads_confirm() {
     // The staging write is a write too: two writes, one file.
     let work = handle.unsent_work().await.unwrap();
     assert_eq!(work, UnsentWork { writes: 2, files: 1 });
-    match handle.delete_store(IfUnsent::Refuse).await {
+    match handle.delete_store(IfUnsent::Refuse, |_| ()).await {
         Err(StoreDeletionError::Unsent(refused)) => assert_eq!(refused, work),
         other => panic!("expected the unsent refusal, got {other:?}"),
     }
@@ -200,7 +200,7 @@ async fn unsent_work_is_what_deleting_refuses_until_uploads_confirm() {
     handle.test_hold_passes(false).await;
     until(&mut live, UnsentWork { writes: 0, files: 0 }).await;
     assert!(handle.unsent_work().await.unwrap().is_empty());
-    handle.delete_store(IfUnsent::Refuse).await.unwrap();
+    handle.delete_store(IfUnsent::Refuse, |_| ()).await.unwrap();
 }
 
 #[tokio::test]
@@ -257,9 +257,9 @@ async fn removing_a_store_keeps_the_person_entries(discard: bool) {
     phone.handle.set_host_secret("api-token", "phone token").unwrap();
     if discard {
         phone.handle.close().await.unwrap();
-        phone.app.discard_store(&phone.app.store_dir(&phone.store)).await.unwrap();
+        phone.app.discard_store(&phone.app.store_dir(&phone.store), |_| ()).await.unwrap();
     } else {
-        phone.handle.delete_store(IfUnsent::Refuse).await.unwrap();
+        phone.handle.delete_store(IfUnsent::Refuse, |_| ()).await.unwrap();
     }
     assert!(phone.app.stores().await.unwrap().is_empty());
     device_entries_gone(&phone.app, phone.store);
@@ -287,9 +287,9 @@ async fn removing_a_store_keeps_the_person_entries(discard: bool) {
     // restore's bootstrap lock included.
     if discard {
         restored.close().await.unwrap();
-        laptop.discard_store(&laptop.store_dir(&phone.store)).await.unwrap();
+        laptop.discard_store(&laptop.store_dir(&phone.store), |_| ()).await.unwrap();
     } else {
-        restored.delete_store(IfUnsent::Discard).await.unwrap();
+        restored.delete_store(IfUnsent::Discard, |_| ()).await.unwrap();
     }
     assert_eq!(files_named_for(root.path(), phone.store), Vec::<String>::new());
     network.close().await;
@@ -325,7 +325,7 @@ async fn closing_waits_for_the_deletion_record_being_written() {
         released.recv().unwrap();
     });
     let handle = phone.handle.clone();
-    let deleting = tokio::spawn(async move { handle.delete_store(IfUnsent::Refuse).await });
+    let deleting = tokio::spawn(async move { handle.delete_store(IfUnsent::Refuse, |_| ()).await });
     tokio::time::timeout(HANG_GUARD, arrived).await.unwrap().unwrap();
     // One poll: a free owner would close here.
     tokio::select! {
@@ -349,7 +349,7 @@ async fn a_close_failing_after_the_removal_is_finished_by_discarding() {
     let directory = phone.app.store_dir(&phone.store);
     let device = directory.settings().unwrap().device_id;
     phone.handle.test_storage().fail_next_close(SyncError::Database(DbError::RollbackFailed));
-    let failed = phone.handle.delete_store(IfUnsent::Refuse).await;
+    let failed = phone.handle.delete_store(IfUnsent::Refuse, |_| ()).await;
     assert!(
         matches!(
             failed,
@@ -358,7 +358,7 @@ async fn a_close_failing_after_the_removal_is_finished_by_discarding() {
         "{failed:?}"
     );
     assert_eq!(phone.app.stores().await.unwrap().len(), 1);
-    phone.app.discard_store(&directory).await.unwrap();
+    phone.app.discard_store(&directory, |_| ()).await.unwrap();
     assert!(phone.app.stores().await.unwrap().is_empty());
     network.devices.remove(1);
     network.sync(0).await;
@@ -386,7 +386,7 @@ async fn discarding_a_closed_store_keeps_its_device_a_member_until_removed() {
     stopped(&phone).await;
     insert(&phone.handle, "unsent").await;
     phone.handle.close().await.unwrap();
-    phone.app.discard_store(&directory).await.unwrap();
+    phone.app.discard_store(&directory, |_| ()).await.unwrap();
     assert!(phone.app.stores().await.unwrap().is_empty());
     network.sync(0).await;
     let owner = &network.devices[0].handle;
@@ -436,7 +436,7 @@ async fn a_deletion_failing_before_its_removal_was_journaled_leaves_the_store_as
     let device = phone.app.store_dir(&phone.store).settings().unwrap().device_id;
     stopped(phone).await;
     phone.storage.set_faults(Faults { fail_next: 1, ..Faults::none() }).await;
-    let failed = phone.handle.delete_store(IfUnsent::Refuse).await;
+    let failed = phone.handle.delete_store(IfUnsent::Refuse, |_| ()).await;
     phone.storage.set_faults(Faults::none()).await;
     assert!(matches!(failed, Err(StoreDeletionError::Sync(_))), "{failed:?}");
     assert_eq!(
@@ -444,7 +444,7 @@ async fn a_deletion_failing_before_its_removal_was_journaled_leaves_the_store_as
         [StoreInfo { id: phone.store, name: "Household".into(), unfinished: None }]
     );
     assert!(phone.handle.unsent_work().await.unwrap().is_empty());
-    phone.handle.delete_store(IfUnsent::Refuse).await.unwrap();
+    phone.handle.delete_store(IfUnsent::Refuse, |_| ()).await.unwrap();
     assert!(phone.app.stores().await.unwrap().is_empty());
     network.devices.remove(1);
     assert!(removed(&mut network, device).await);
@@ -463,7 +463,7 @@ async fn a_deletion_failing_after_its_removal_was_journaled_is_listed_and_resume
     let device = phone.app.store_dir(&phone.store).settings().unwrap().device_id;
     stopped(phone).await;
     phone.storage.set_faults(Faults { refuse_after_storing: 1, ..Faults::none() }).await;
-    let failed = phone.handle.delete_store(IfUnsent::Refuse).await;
+    let failed = phone.handle.delete_store(IfUnsent::Refuse, |_| ()).await;
     phone.storage.set_faults(Faults::none()).await;
     assert!(matches!(failed, Err(StoreDeletionError::Unfinished(_))), "{failed:?}");
     assert!(phone.handle.unsent_work().await.is_err(), "the handle is still in use");
@@ -481,7 +481,10 @@ async fn a_deletion_failing_after_its_removal_was_journaled_is_listed_and_resume
         "{:?}",
         opened.map(drop)
     );
-    network.reopen(phone).resume_deletion(phone.store).await.unwrap();
+    let planted = plant_files(&phone.app.store_dir(&phone.store));
+    let heard = Heard::default();
+    network.reopen(phone).resume_deletion(phone.store, heard.listen()).await.unwrap();
+    heard.ended_with_at_least(planted + 1);
     assert!(phone.app.stores().await.unwrap().is_empty());
     network.devices.remove(1);
     assert!(removed(&mut network, device).await);
@@ -506,10 +509,10 @@ async fn a_resumed_deletion_runs_the_removal_the_provider_refused() {
         .storage
         .set_faults(Faults { create_failures: [(removal, refused)].into(), ..Faults::none() })
         .await;
-    let failed = phone.handle.delete_store(IfUnsent::Refuse).await;
+    let failed = phone.handle.delete_store(IfUnsent::Refuse, |_| ()).await;
     phone.storage.set_faults(Faults::none()).await;
     assert!(matches!(failed, Err(StoreDeletionError::Unfinished(_))), "{failed:?}");
-    network.reopen(phone).resume_deletion(phone.store).await.unwrap();
+    network.reopen(phone).resume_deletion(phone.store, |_| ()).await.unwrap();
     assert!(phone.app.stores().await.unwrap().is_empty());
     network.devices.remove(1);
     assert!(removed(&mut network, device).await);
@@ -528,7 +531,7 @@ async fn a_deletion_stopped_after_its_removal_applied_refuses_opens_and_resumes(
     let device = phone.app.store_dir(&phone.store).settings().unwrap().device_id;
     phone.handle.test_storage().fail_next_close(SyncError::Database(DbError::RollbackFailed));
     assert!(matches!(
-        phone.handle.delete_store(IfUnsent::Refuse).await,
+        phone.handle.delete_store(IfUnsent::Refuse, |_| ()).await,
         Err(StoreDeletionError::Closing(_))
     ));
     let deleting = |error: &StoreLockError| matches!(error, StoreLockError::DeletionUnfinished(store) if *store == phone.store);
@@ -545,7 +548,7 @@ async fn a_deletion_stopped_after_its_removal_applied_refuses_opens_and_resumes(
         Err(BootstrapError::Directory(BootstrapDirectoryError::Lock(error))) if deleting(&error)
     ));
     assert_eq!(listed(phone).await[0].unfinished, Some(Unfinished::Deletion));
-    network.reopen(phone).resume_deletion(phone.store).await.unwrap();
+    network.reopen(phone).resume_deletion(phone.store, |_| ()).await.unwrap();
     assert!(phone.app.stores().await.unwrap().is_empty());
     network.devices.remove(1);
     assert!(removed(&mut network, device).await);
@@ -563,7 +566,7 @@ async fn deleting_a_signed_out_store_is_refused_naming_the_sign_in() {
     phone.handle.close().await.unwrap();
     phone.app.lose_storage_credentials(phone.store).unwrap();
     let reopened = network.reopen(&phone).open(phone.store, |_| ()).await.unwrap();
-    let refused = reopened.delete_store(IfUnsent::Discard).await;
+    let refused = reopened.delete_store(IfUnsent::Discard, |_| ()).await;
     assert!(
         matches!(refused, Err(StoreDeletionError::SignInRequired(CloudProvider::S3))),
         "{refused:?}"
@@ -587,7 +590,7 @@ async fn a_resumed_deletion_before_its_journal_refuses_unsent_work_and_forgets_i
     phone.handle.close().await.unwrap();
     phone.app.store_dir(&phone.store).record_deletion(IfUnsent::Refuse).unwrap();
     assert_eq!(listed(&phone).await[0].unfinished, Some(Unfinished::Deletion));
-    let resumed = network.reopen(&phone).resume_deletion(phone.store).await;
+    let resumed = network.reopen(&phone).resume_deletion(phone.store, |_| ()).await;
     assert!(
         matches!(resumed, Err(StoreDeletionError::Unsent(UnsentWork { writes: 1, files: 0 }))),
         "{resumed:?}"
@@ -647,4 +650,65 @@ async fn closing_reports_several_failures_chained() {
         Err(CovenError::Database(DbError::StoreClosed))
     ));
     assert!(matches!(clone.store_key_state(), Err(KeyError::StoreClosed)));
+}
+
+/// The counts a deletion told the app, as `(done, total)`.
+#[derive(Clone, Default)]
+struct Heard(Arc<std::sync::Mutex<Vec<(u64, u64)>>>);
+
+impl Heard {
+    fn listen(&self) -> impl Fn(Progress<DeletionStep>) {
+        let heard = self.0.clone();
+        move |progress| heard.lock().unwrap().push((progress.done, progress.total))
+    }
+
+    /// The deletion counted `files` files in all, and told of each gone.
+    fn ended_at(&self, files: usize) {
+        let heard = self.0.lock().unwrap();
+        let files = files as u64;
+        assert_eq!(heard.last(), Some(&(files, files)), "{heard:?}");
+        assert!(heard.iter().all(|(done, total)| done <= total && *total == files), "{heard:?}");
+    }
+
+    /// The deletion counted at least `files` files, and told of each gone.
+    fn ended_with_at_least(&self, files: usize) {
+        let total = self.0.lock().unwrap().last().expect("a count").1;
+        assert!(total >= files as u64, "{total}");
+        self.ended_at(usize::try_from(total).unwrap());
+    }
+}
+
+/// Three files in a folder of the store's directory, beside coven's own.
+fn plant_files(directory: &coven::StoreDir) -> usize {
+    let folder = directory.database_path().parent().unwrap().join("planted");
+    std::fs::create_dir(&folder).unwrap();
+    for name in ["one", "two", "three"] {
+        std::fs::write(folder.join(name), b"bytes").unwrap();
+    }
+    3
+}
+
+#[tokio::test]
+async fn discarding_counts_the_files_of_the_store_as_they_go() {
+    let root = tempfile::tempdir().unwrap();
+    let app = Coven::in_memory(root.path().into());
+    let directory = app.create_closed_store("Local", Arc::new(UuidIds)).await.unwrap();
+    plant_files(&directory);
+    let files = coven::files_under(directory.database_path().parent().unwrap()).len();
+    let heard = Heard::default();
+    app.discard_store(&directory, heard.listen()).await.unwrap();
+    heard.ended_at(files);
+}
+
+#[tokio::test]
+async fn deleting_and_leaving_counts_the_files_of_the_store_as_they_go() {
+    let mut network = Network::new(2).await;
+    let phone = &network.devices[1];
+    let planted = plant_files(&phone.app.store_dir(&phone.store));
+    let heard = Heard::default();
+    phone.handle.delete_store(IfUnsent::Refuse, heard.listen()).await.unwrap();
+    // The planted files and the database, at the least.
+    heard.ended_with_at_least(planted + 1);
+    network.devices.remove(1);
+    network.close().await;
 }

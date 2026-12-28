@@ -170,7 +170,7 @@ async fn a_finished_bootstrap_releases_its_lease(publish: bool) {
     let directory = pending.directory();
     if publish {
         pending.publish().unwrap();
-        layout.store_dir(&id).lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
+        layout.store_dir(&id).lock_for_deletion().unwrap().unwrap().remove_directory(None).unwrap();
     } else {
         pending.cancel().unwrap();
     }

@@ -181,7 +181,7 @@ impl BootstrapStore {
             return Err(DirectoryCreationError::AlreadyExists(self.id).into());
         }
         if let Some(guard) = guard {
-            guard.remove_directory()?;
+            guard.remove_directory(None)?;
         }
         held.take();
         Ok(())

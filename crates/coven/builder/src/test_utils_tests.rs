@@ -765,7 +765,7 @@ async fn a_closed_stores_files_copy_out_and_restore() {
     assert_eq!(restored.store_name().await.unwrap(), "Household");
     restored.close().await.unwrap();
 
-    app.discard_store(&directory).await.unwrap();
+    app.discard_store(&directory, |_| ()).await.unwrap();
     assert!(!app.store_dir(&id).files_exist());
 }
 

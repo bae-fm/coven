@@ -723,7 +723,7 @@ async fn a_restore_finishes_a_cut_deletion_of_its_store() {
     std::fs::write(files.join("kept"), b"bytes").unwrap();
     std::fs::set_permissions(&files, std::fs::Permissions::from_mode(0o555)).unwrap();
     assert!(matches!(
-        install.app.discard_store(&directory).await,
+        install.app.discard_store(&directory, |_| ()).await,
         Err(StoreDeletionError::File(_))
     ));
     let deleting = install.root.path().join("stores").join(format!(".coven-delete-{store}"));
@@ -794,7 +794,7 @@ async fn a_device_restored_after_the_joining_phone_was_lost_writes_the_profile()
     assert_eq!(phone.unsent_work().await.unwrap().writes, 1);
     let code = phone.restore_code().await.unwrap();
     phone.close().await.unwrap();
-    install.app.discard_store(&install.app.store_dir(&store)).await.unwrap();
+    install.app.discard_store(&install.app.store_dir(&store), |_| ()).await.unwrap();
 
     let second = Installation::joining();
     let tablet = restore_from_code(

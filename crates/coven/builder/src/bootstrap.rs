@@ -275,7 +275,7 @@ async fn bootstrap_device(
     if builder.directories.deletion_recorded(id).await.map_err(BootstrapDirectoryError::from)? {
         let directory = builder.directories.store_dir(&id);
         let keys = StoreKeychain::new(keychain.clone(), id);
-        crate::finish_deletion::<BootstrapError>(&directory, keys).await?;
+        crate::finish_deletion::<BootstrapError>(&directory, keys, None).await?;
     }
     let pending = begin_installation(&builder, id, &device_entries).await?;
     // The store's one unfinished installation lists one call. A restore on

@@ -3,12 +3,13 @@
 //! list, locate, open and remove them (E1).
 
 use crate::{
-    finish_deletion, BootstrapError, CovenBuilder, CovenError, DbError, FileError,
-    SavedRestoreEntry, StoreDeletionError, StoreDir, StoreId, StoreLockError,
+    finish_deletion, BootstrapError, CovenBuilder, CovenError, DbError, DeletionStep, FileError,
+    SavedRestoreEntry, StoreDeletionError, StoreDir, StoreId, StoreLockError, SystemClock,
 };
 use coven_crypto::custody::{KeyError, Keychain, StoreKeychain};
 use coven_foundation::files::{FileBudget, ReplacedBy, StoreDirAccess, StoreDirectories};
 use coven_foundation::network_watch::NetworkSource;
+use coven_foundation::progress::{forward, Progress, ProgressReport};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -237,7 +238,7 @@ impl Coven {
         for store in self.directories.recorded_deletions().await? {
             let directory = self.store_dir(&store);
             let keys = StoreKeychain::new(self.keychain.clone(), store);
-            match finish_deletion(&directory, keys).await {
+            match finish_deletion(&directory, keys, None).await {
                 Ok(()) => tracing::info!(%store, "finished a recorded deletion"),
                 // A call is deleting it now, and finishes it.
                 Err(StoreDeletionError::Lock(StoreLockError::AlreadyOpen(_))) => {
@@ -337,10 +338,18 @@ impl Coven {
     /// for. Its first step renames the store's directory, which hides the
     /// store and records the deletion: one that stops part way, a crash
     /// included, is finished by retrying, by the next `stores()`, or by a
-    /// restore or join of the store (§19.3).
-    pub async fn discard_store(&self, store_dir: &StoreDir) -> Result<(), StoreDeletionError> {
+    /// restore or join of the store (§19.3). `on_progress` is called on this
+    /// task with how many files the directory holds as their deletion starts,
+    /// and as they go (E1).
+    pub async fn discard_store(
+        &self,
+        store_dir: &StoreDir,
+        on_progress: impl Fn(Progress<DeletionStep>),
+    ) -> Result<(), StoreDeletionError> {
         let keys = StoreKeychain::new(self.keychain.clone(), store_dir.id());
-        finish_deletion(store_dir, keys).await
+        let (sender, progress) = tokio::sync::watch::channel(None);
+        let report = ProgressReport::new(sender, Arc::new(SystemClock));
+        forward(progress, finish_deletion(store_dir, keys, Some(report)), on_progress).await
     }
 
     /// The saved entries of this app's keychain service, in iCloud Keychain on

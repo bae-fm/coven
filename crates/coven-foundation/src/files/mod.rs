@@ -7,6 +7,7 @@ pub use asset_files::{AssetFile, AssetFiles};
 
 mod atomic_file;
 mod bootstrap;
+mod counted_removal;
 mod creation;
 mod deletion;
 mod device_reset;
@@ -44,6 +45,7 @@ mod tree_copy;
 pub use atomic_file::read_existing;
 pub use atomic_file::{replace as write_atomic, AtomicFile, FileError, FileWriter, WriterFolder};
 pub use bootstrap::{BootstrapDirectoryError, BootstrapStore};
+pub use counted_removal::DeletionStep;
 pub use creation::DirectoryCreationError;
 pub use deletion::IfUnsent;
 pub use device_reset::{

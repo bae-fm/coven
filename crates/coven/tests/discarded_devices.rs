@@ -123,7 +123,21 @@ async fn deleting_removes_the_archive_a_reset_kept_and_the_store_still_works() {
     let handle = f.reset().await;
     note(&handle, "before").await;
     assert_eq!(f.archives().len(), 1);
-    handle.delete_discarded_devices().await.unwrap();
+    let files = coven::files_under(&f.archives()[0]).len() as u64;
+    assert!(files > 0);
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let told = heard.clone();
+    handle
+        .delete_discarded_devices(move |progress| {
+            told.lock().unwrap().push((progress.done, progress.total))
+        })
+        .await
+        .unwrap();
+    {
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.last(), Some(&(files, files)));
+        assert!(heard.iter().all(|&(done, total)| done <= total && total == files), "{heard:?}");
+    }
     assert!(f.archives().is_empty());
     note(&handle, "after").await;
     assert_eq!(notes(&handle).await, ["after", "before"]);
@@ -137,14 +151,14 @@ async fn deleting_removes_the_archive_a_reset_kept_and_the_store_still_works() {
 async fn deleting_with_no_archive_succeeds_and_can_repeat() {
     let f = Fixture::new().await;
     let handle = f.open().await;
-    handle.delete_discarded_devices().await.unwrap();
-    handle.delete_discarded_devices().await.unwrap();
+    handle.delete_discarded_devices(|_| ()).await.unwrap();
+    handle.delete_discarded_devices(|_| ()).await.unwrap();
     note(&handle, "kept").await;
     handle.close().await.unwrap();
     let f = Fixture::connected().await;
     let handle = f.reset().await;
-    handle.delete_discarded_devices().await.unwrap();
-    handle.delete_discarded_devices().await.unwrap();
+    handle.delete_discarded_devices(|_| ()).await.unwrap();
+    handle.delete_discarded_devices(|_| ()).await.unwrap();
     assert!(f.archives().is_empty());
     handle.close().await.unwrap();
 }
@@ -164,7 +178,7 @@ async fn a_deletion_that_stops_partway_leaves_the_rest_for_the_next_call() {
     std::fs::create_dir(&stuck).unwrap();
     std::fs::write(stuck.join("inside"), b"bytes").unwrap();
     std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let first = handle.delete_discarded_devices().await;
+    let first = handle.delete_discarded_devices(|_| ()).await;
     if first.is_ok() {
         // The process can remove what its permissions refuse, as root does.
         assert!(f.archives().is_empty());
@@ -180,7 +194,17 @@ async fn a_deletion_that_stops_partway_leaves_the_rest_for_the_next_call() {
     // The store itself is untouched by the failed call.
     note(&handle, "still writes").await;
     std::fs::set_permissions(&stuck, std::fs::Permissions::from_mode(0o700)).unwrap();
-    handle.delete_discarded_devices().await.unwrap();
+    // The next call counts what the failed one left in the removal folder.
+    let left = coven::files_under(&removing).len() as u64;
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let told = heard.clone();
+    handle
+        .delete_discarded_devices(move |progress| {
+            told.lock().unwrap().push((progress.done, progress.total))
+        })
+        .await
+        .unwrap();
+    assert_eq!(heard.lock().unwrap().last(), Some(&(left, left)));
     assert!(f.archives().is_empty());
     assert!(!removing.exists());
     handle.close().await.unwrap();
@@ -224,7 +248,7 @@ async fn each_archive_has_a_row_with_its_size_until_it_is_removed() {
         .collect();
     assert!(expected.iter().all(|(_, bytes)| *bytes > 0));
     assert_eq!(archive_rows(&handle).await, expected);
-    handle.delete_discarded_devices().await.unwrap();
+    handle.delete_discarded_devices(|_| ()).await.unwrap();
     assert!(f.archives().is_empty());
     assert!(archive_rows(&handle).await.is_empty());
     handle.close().await.unwrap();

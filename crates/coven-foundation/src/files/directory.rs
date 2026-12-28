@@ -7,11 +7,12 @@ use std::sync::Arc;
 use crate::files::flush_batch::BatchFolder;
 use crate::files::protection::Protection;
 use crate::files::{
-    lock, settings, AtomicFile, CacheWriteLock, ClosedStoreLock, FileError, FileWriter, FlushBatch,
-    SettingsError, StoreDeletionLock, StoreLock, StoreLockError, StoreReadLock, StoreSettings,
-    WriterFolder,
+    lock, settings, AtomicFile, CacheWriteLock, ClosedStoreLock, DeletionStep, FileError,
+    FileWriter, FlushBatch, SettingsError, StoreDeletionLock, StoreLock, StoreLockError,
+    StoreReadLock, StoreSettings, WriterFolder,
 };
 use crate::id_source::StoreId;
+use crate::progress::ProgressReport;
 use crate::task::BugSinkRef;
 
 /// The store database file, also its name in a discarded device archive.
@@ -419,8 +420,13 @@ pub trait StoreDirAccess: Sized {
     /// Delete the folder that `retire_discarded_device` moved archives into,
     /// then sync the store's directory. The database has no row for the archives in that folder,
     /// so a removal that stops partway leaves the rest for the next call.
-    /// Blocks while it removes them.
-    fn remove_retired_devices(&self) -> Result<(), FileError>;
+    /// A `report` hears how many files are in the folder, what an earlier
+    /// removal left included, before the first one goes, then each file as
+    /// it goes. Blocks while it removes them.
+    fn remove_retired_devices(
+        &self,
+        report: Option<&mut ProgressReport<DeletionStep>>,
+    ) -> Result<(), FileError>;
     /// The settings written when this store was created, restored or joined.
     /// Reading takes no lock; a read-only open uses it alongside a writer.
     fn settings(&self) -> Result<StoreSettings, SettingsError>;
@@ -622,8 +628,11 @@ impl StoreDirAccess for StoreDir {
     fn return_discarded_device(&self, name: &str) -> Result<(), FileError> {
         super::device_reset::unretire(&self.path, name)
     }
-    fn remove_retired_devices(&self) -> Result<(), FileError> {
-        super::device_reset::remove_retired(&self.path)
+    fn remove_retired_devices(
+        &self,
+        report: Option<&mut ProgressReport<DeletionStep>>,
+    ) -> Result<(), FileError> {
+        super::device_reset::remove_retired(&self.path, report)
     }
     fn settings(&self) -> Result<StoreSettings, SettingsError> {
         settings::read(&self.path, self.id)

@@ -513,7 +513,7 @@ async fn discarding_a_store_waiting_for_its_restore(after_swap: bool) {
     let saved = (person.restore_code().unwrap(), person.s3_credentials().unwrap());
     assert!(saved.0.is_some() && saved.1.is_some());
 
-    app.discard_store(&app.store_dir(&store)).await.unwrap();
+    app.discard_store(&app.store_dir(&store), |_| ()).await.unwrap();
     assert!(!store_path(&replaced).exists());
     assert!(app.readable_stores().await.is_empty());
     let keychain = app.store_keychain(store);
@@ -707,7 +707,7 @@ async fn discarding_a_store_whose_dropped_restore_is_loading_waits_for_its_files
     app.store_dir(&store).closed().await.unwrap();
     coven_foundation::files::assert_no_open_files_under(&store_path(&replaced));
 
-    app.discard_store(&app.store_dir(&store)).await.unwrap();
+    app.discard_store(&app.store_dir(&store), |_| ()).await.unwrap();
     assert!(!store_path(&replaced).exists());
     network.close().await;
 }
@@ -733,7 +733,7 @@ async fn discarding_an_unfinished_restore_after_refused_opens_finds_no_file_open
     app.store_dir(&store).closed().await.unwrap();
     coven_foundation::files::assert_no_open_files_under(&store_path(&replaced));
 
-    app.discard_store(&app.store_dir(&store)).await.unwrap();
+    app.discard_store(&app.store_dir(&store), |_| ()).await.unwrap();
     assert!(!store_path(&replaced).exists());
     network.close().await;
 }
@@ -757,7 +757,7 @@ async fn discarding_a_store_dropped_at_its_restore_record_finds_no_file_open() {
     assert!(app.readable_stores().await[0].unfinished.is_some());
     app.store_dir(&store).closed().await.unwrap();
     coven_foundation::files::assert_no_open_files_under(&store_path(&replaced));
-    app.discard_store(&app.store_dir(&store)).await.unwrap();
+    app.discard_store(&app.store_dir(&store), |_| ()).await.unwrap();
     assert!(!store_path(&replaced).exists());
     network.close().await;
 }

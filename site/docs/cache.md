@@ -126,7 +126,8 @@ declared namespace its budget, the bytes of its cached chunks and headers
 (`cached`, which the budget counts) and of its pinned files (`pinned`, which it
 doesn't); the partial downloads stopped pins left (`pinning`); the store's own
 files (`library`); and, while a reset's old installation is still there, its
-size (`before_reset`, removed by `handle.delete_discarded_devices()`).
+size (`before_reset`, removed by `handle.delete_discarded_devices(on_progress)`,
+which tells `on_progress` how many files have gone).
 `handle.subscribe_local_bytes()` is the same read as a live query, which runs
 again after each write that changes one of these; reading a cached file
 starts no run. Coven reads every figure from tables the app's SQL can read

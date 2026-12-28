@@ -4,9 +4,11 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 
 use crate::files::file_lock::{FileLock, LockMode};
-use crate::files::{atomic_file, settings, FileError, SettingsError, StoreSettings};
+use crate::files::{atomic_file, settings, DeletionStep, FileError, SettingsError, StoreSettings};
 use crate::id_source::StoreId;
+use crate::progress::ProgressReport;
 
+use super::counted_removal::remove_counted;
 use super::held_open;
 use super::lock_registry as registry;
 use registry::LockKind;
@@ -180,8 +182,12 @@ impl StoreDeletionLock {
     /// Unpublish the directory, as `unpublish` does, and remove its contents
     /// before releasing and removing its sibling locks. Retry failures
     /// through `lock_for_deletion`, including a failure after only the lock
-    /// files remain.
-    pub fn remove_directory(mut self) -> Result<(), FileError> {
+    /// files remain. A `report` hears how many files are in the directory
+    /// before the first one goes, then each file as it goes.
+    pub fn remove_directory(
+        mut self,
+        report: Option<&mut ProgressReport<DeletionStep>>,
+    ) -> Result<(), FileError> {
         let root = self.store.directory.parent().expect("store parent");
         // Every lock acquisition and creation also takes this lock. None can
         // open a lock file between its release here and the removal of its
@@ -190,15 +196,15 @@ impl StoreDeletionLock {
         let _layout = lock_layout(root)?;
         let paths = deletion_lock_paths(&self.store.directory, self.store.id);
         self.unpublish_locked()?;
-        if inspect_directory(&self.store.directory)? {
-            std::fs::remove_dir_all(&self.store.directory).map_err(|source| {
-                held_open::directory_failure(
-                    "remove store directory",
-                    &self.store.directory,
-                    source,
-                )
-            })?;
-        }
+        let present = inspect_directory(&self.store.directory)?;
+        let removed = match report {
+            Some(report) => remove_counted(&self.store.directory, report),
+            None if present => std::fs::remove_dir_all(&self.store.directory),
+            None => Ok(()),
+        };
+        removed.map_err(|source| {
+            held_open::directory_failure("remove store directory", &self.store.directory, source)
+        })?;
         #[cfg(unix)]
         sync_removal(&self.store.directory)?;
         // Release before removing, on every platform. Windows keeps a file

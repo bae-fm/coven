@@ -4134,6 +4134,14 @@ storage, is an operation, held to §11.3 and §11.4:
   ([`signed_out_strands_device`](proofs/sequence/CovenSequence/StoreDeletion.lean)).
   `discard_store` still deletes the store from the device alone, leaving
   the device registered until someone removes it.
+- **A deletion says how far it has come.** A store with many cached files
+  takes a while to delete, and the app should show how far it has come, not
+  a bare spinner. So `delete_store`, `discard_store` and `resume_deletion`
+  report the deletion of the store's directory: its count of files before
+  the first one goes, then each as it goes. Ana deletes Household from her
+  phone: the app hears nothing while the removal is published, then
+  "0 of 2,100", and counts up to "2,100 of 2,100". The reports come as a
+  writable open's do (§4).
 - **Space isn't state.** A crash can leave behind an object nothing refers to,
   such as the provider check's test object (§20.8). No state is wrong, only
   space taken, so coven leaves it; this is not a repair owed by a later pass.
@@ -11312,7 +11320,10 @@ laptop in place from her current restore code instead (§13.1).
   the call fails, so the archive and its row stay as they were. Once every
   archive has moved, coven removes the folder; nothing names what is in it,
   and a removal that fails partway returns its failure and leaves the rest
-  for the next call. With no archive the call succeeds. The store's
+  for the next call. Before it deletes the first file, coven counts the
+  files in the whole folder, those an earlier failed call left included, and
+  it tells the app the count and then each file as it goes, so the app can
+  show how far the deletion has come. With no archive the call succeeds. The store's
   own files never go. A restore removes the archive of the installation it
   replaced the same way, before it publishes (§13.1).
 

@@ -141,11 +141,12 @@ never an unlisted secret.
 
 ## Deleting a store from this device
 
-`handle.delete_store(IfUnsent::Refuse)` refuses while writes or files wait to
+`handle.delete_store(IfUnsent::Refuse, on_progress)` refuses while writes or files wait to
 upload; with storage set up, it publishes this device's removal; then it closes
 the store and deletes it. `IfUnsent::Discard` drops the unsent work instead.
-For a store that no longer opens, `Coven::discard_store(&store_dir)` deletes it
-without opening it. Deleting removes every host secret, then the list, then
+For a store that no longer opens,
+`Coven::discard_store(&store_dir, on_progress)` deletes it without opening it.
+Each tells `on_progress` how many of the directory's files have gone. Deleting removes every host secret, then the list, then
 coven's other keychain entries, then the directory. A deletion that fails partway
 is finished by running it again. If closing fails once the removal is published,
 `delete_store` returns `StoreDeletionError::Closing`, and

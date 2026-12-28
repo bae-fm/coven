@@ -198,7 +198,7 @@ async fn an_upload_reader_retains_the_store_after_its_database_closes() {
     ));
     drop(upload);
     f.files.close().await;
-    f.directory.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
+    f.directory.lock_for_deletion().unwrap().unwrap().remove_directory(None).unwrap();
 }
 
 /// Upload a file of four chunks, a user's original or a copy coven owns, in

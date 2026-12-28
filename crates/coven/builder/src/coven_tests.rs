@@ -36,7 +36,7 @@ async fn application_lifecycle_two_stores_lock_read_only_live_query_and_reopen()
         Err(CovenError::Lock(StoreLockError::AlreadyOpen(_)))
     ));
     assert!(matches!(
-        app.discard_store(&first).await,
+        app.discard_store(&first, |_| ()).await,
         Err(StoreDeletionError::Lock(StoreLockError::AlreadyOpen(_)))
     ));
     let reader = builder(&app).open_read_only(first.id()).await.unwrap();
@@ -108,7 +108,7 @@ async fn application_lifecycle_two_stores_lock_read_only_live_query_and_reopen()
         Err(CovenError::Database(DbError::StoreClosed))
     ));
     assert!(matches!(
-        app.discard_store(&first).await,
+        app.discard_store(&first, |_| ()).await,
         Err(StoreDeletionError::Lock(StoreLockError::AlreadyOpen(_)))
     ));
     reader.close().await.unwrap();
@@ -123,8 +123,8 @@ async fn application_lifecycle_two_stores_lock_read_only_live_query_and_reopen()
     );
     a.close().await.unwrap();
     b.close().await.unwrap();
-    app.discard_store(&first).await.unwrap();
-    app.discard_store(&first).await.unwrap();
+    app.discard_store(&first, |_| ()).await.unwrap();
+    app.discard_store(&first, |_| ()).await.unwrap();
     assert_eq!(
         app.readable_stores().await,
         vec![StoreInfo { id: second.id(), name: "Work".into(), unfinished: None }]
@@ -157,8 +157,8 @@ async fn host_secrets_identity_and_failed_deletion_survive_reopen() {
             if *id == directory.id()
     ));
     app.fail_next_keychain_operation();
-    assert!(matches!(app.discard_store(&directory).await, Err(StoreDeletionError::Key(_))));
-    app.discard_store(&directory).await.unwrap();
+    assert!(matches!(app.discard_store(&directory, |_| ()).await, Err(StoreDeletionError::Key(_))));
+    app.discard_store(&directory, |_| ()).await.unwrap();
     assert!(app.stores().await.unwrap().is_empty());
     // Recreate exactly this store id to prove deletion removed all its keychain entries.
     let directory = app
@@ -314,7 +314,7 @@ async fn saved_location_survives_lost_credentials_and_reopen_without_custody_rea
         Coven::storage_config(&directory).await,
         Err(SyncError::Storage(error)) if error.failure() == StorageFailure::Encoding
     ));
-    app.discard_store(&directory).await.unwrap();
+    app.discard_store(&directory, |_| ()).await.unwrap();
 }
 
 #[tokio::test]
@@ -422,7 +422,10 @@ async fn discarding_a_replacement_stopped_after_its_swap(by: ReplacedBy) {
     // Stopped after removing the store keys, before the member keys:
     // the store is hidden already, and the next listing finishes it.
     carol.app.fail_keychain_operations_after(&[3]);
-    assert!(matches!(carol.app.discard_store(&directory).await, Err(StoreDeletionError::Key(_))));
+    assert!(matches!(
+        carol.app.discard_store(&directory, |_| ()).await,
+        Err(StoreDeletionError::Key(_))
+    ));
     assert!(!path.exists());
     assert!(device_entries_remain(&carol.app, store));
     // Discarding reaches no person entry: refusing them changes nothing.
@@ -433,7 +436,7 @@ async fn discarding_a_replacement_stopped_after_its_swap(by: ReplacedBy) {
     assert!(carol.app.stores().await.unwrap().is_empty());
     assert!(!device_entries_remain(&carol.app, store));
     assert_eq!(person_entries(&carol.app, store), person);
-    carol.app.discard_store(&directory).await.unwrap();
+    carol.app.discard_store(&directory, |_| ()).await.unwrap();
     network.close().await;
 }
 
@@ -480,7 +483,7 @@ async fn discarding_waits_for_the_store_to_close(close: bool) {
         drop(closing);
     }
     drop(handle);
-    let mut discard = Box::pin(app.discard_store(&directory));
+    let mut discard = Box::pin(app.discard_store(&directory, |_| ()));
     poll_fn(|cx| {
         assert!(discard.as_mut().poll(cx).is_pending(), "discarding refused a closing store");
         Poll::Ready(())
@@ -573,7 +576,7 @@ fn calls_on_a_runtime_that_shut_down_are_shutdowns() {
             "{:?}",
             created.map(drop)
         );
-        let discarded = app.discard_store(&directory).await;
+        let discarded = app.discard_store(&directory, |_| ()).await;
         assert!(
             matches!(
                 discarded,
@@ -646,7 +649,7 @@ async fn a_discard_that_stops_part_way_is_hidden_and_the_listing_finishes_it() {
     let store = directory.id();
     assert!(device_entries_remain(&app, store));
     app.fail_next_keychain_operation();
-    assert!(matches!(app.discard_store(&directory).await, Err(StoreDeletionError::Key(_))));
+    assert!(matches!(app.discard_store(&directory, |_| ()).await, Err(StoreDeletionError::Key(_))));
     assert!(device_entries_remain(&app, store));
     assert!(app.stores().await.unwrap().is_empty());
     assert!(!device_entries_remain(&app, store));
@@ -674,7 +677,10 @@ async fn a_discard_stopped_after_its_entries_is_finished_by_the_listing() {
     let files = directory.area_path(coven_foundation::files::FileArea::AppProvided);
     std::fs::write(files.join("kept"), b"bytes").unwrap();
     std::fs::set_permissions(&files, std::fs::Permissions::from_mode(0o555)).unwrap();
-    assert!(matches!(app.discard_store(&directory).await, Err(StoreDeletionError::File(_))));
+    assert!(matches!(
+        app.discard_store(&directory, |_| ()).await,
+        Err(StoreDeletionError::File(_))
+    ));
     assert!(!device_entries_remain(&app, store));
     let deleting = root.path().join("stores").join(format!(".coven-delete-{store}"));
     std::fs::set_permissions(deleting.join("files"), std::fs::Permissions::from_mode(0o755))
@@ -778,7 +784,7 @@ async fn a_coven_calls_panic_reaches_the_apps_sink_once_its_caller_stops_waiting
     );
     let store = app.create_closed_store("Household", Arc::new(SequentialIds::new())).await.unwrap();
     keychain.panic_next_operation();
-    keychain.with_operations_held(|| dropped_at_first_poll(app.discard_store(&store)));
+    keychain.with_operations_held(|| dropped_at_first_poll(app.discard_store(&store, |_| ())));
     let bug = tokio::time::timeout(HANG_GUARD, bugs.next()).await.unwrap();
     assert_eq!(bug.operation, "delete the store");
 }

@@ -138,7 +138,7 @@ async fn an_admitted_join_that_loses_storage_access_before_loading_is_a_store() 
         .iter()
         .any(|found| found.is_self && found.id == member));
     handle.close().await.unwrap();
-    install.app.discard_store(&install.app.store_dir(&store)).await.unwrap();
+    install.app.discard_store(&install.app.store_dir(&store), |_| ()).await.unwrap();
     assert!(install.app.stores().await.unwrap().is_empty());
     owner.close().await;
 }
@@ -306,7 +306,7 @@ async fn an_admitted_store_whose_member_is_removed_before_it_loads_stops() {
         "{state:?}"
     );
     handle.close().await.unwrap();
-    install.app.discard_store(&install.app.store_dir(&store)).await.unwrap();
+    install.app.discard_store(&install.app.store_dir(&store), |_| ()).await.unwrap();
     assert!(saved_code(&install, store).is_none());
     install.absent(store).await;
     owner.close().await;
@@ -459,7 +459,7 @@ async fn a_recovery_runs_the_joining_write_with_its_new_circle_and_no_name() {
     let handle = result.unwrap().expect("the admitted join publishes its store");
     let first_circle = joining_runs(&handle).await.remove(0).2;
     handle.close().await.unwrap();
-    install.app.discard_store(&install.app.store_dir(&store)).await.unwrap();
+    install.app.discard_store(&install.app.store_dir(&store), |_| ()).await.unwrap();
     let recovery = crate::tests::device_invite(
         &owner.handle,
         carol,

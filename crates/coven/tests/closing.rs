@@ -155,13 +155,14 @@ async fn a_close_ends_a_deletion_that_stays_recorded() {
     let (_resume, resumed) = tokio::sync::oneshot::channel();
     memory.hold_next_request(asked, resumed).await;
     let deleting = handle.clone();
-    let delete = tokio::spawn(async move { deleting.delete_store(IfUnsent::Discard).await });
+    let delete =
+        tokio::spawn(async move { deleting.delete_store(IfUnsent::Discard, |_| ()).await });
     within(asking).await.expect("the removal asks").unwrap();
     within(handle.close()).await.expect("the close returns").unwrap();
     let deleted = within(delete).await.expect("the deletion ends").unwrap();
     assert!(matches!(deleted, Err(StoreDeletionError::Unfinished(_))), "{deleted:?}");
 
-    builder(&app, &memory).resume_deletion(store).await.unwrap();
+    builder(&app, &memory).resume_deletion(store, |_| ()).await.unwrap();
 }
 
 fn one_upload() -> TransferLimits {

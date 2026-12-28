@@ -7,7 +7,8 @@
 use crate::database::{process, StoreDatabase};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
-use coven_foundation::files::{StoreDir, StoreDirAccess};
+use coven_foundation::files::{DeletionStep, StoreDir, StoreDirAccess};
+use coven_foundation::progress::ProgressReport;
 
 /// Record each archive in `directory` that has no row yet, with its size,
 /// as the store opens, failing the handle if the write fails. A reset's
@@ -64,8 +65,13 @@ impl StoreDatabase {
     /// and deletes its row; then the method deletes the removal folder on
     /// the blocking pool. On a failure the method returns the error. Each
     /// archive is then either still in the store's directory with its row,
-    /// or in the removal folder, which the next call deletes.
-    pub async fn delete_discarded_devices(&self) -> Result<(), DbError> {
+    /// or in the removal folder, which the next call deletes. `report` hears
+    /// how many files are in the removal folder before the first one goes,
+    /// then each file as it goes.
+    pub async fn delete_discarded_devices(
+        &self,
+        mut report: ProgressReport<DeletionStep>,
+    ) -> Result<(), DbError> {
         let directory = self
             .call(|inner| {
                 let directory = &inner.access.directory;
@@ -83,7 +89,7 @@ impl StoreDatabase {
                 Ok::<_, DbError>(directory.clone())
             })
             .await?;
-        process(&self.bugs, move || Ok(directory.remove_retired_devices()?)).await
+        process(&self.bugs, move || Ok(directory.remove_retired_devices(Some(&mut report))?)).await
     }
 
     /// Delete the archive `name` the way `delete_discarded_devices` deletes
@@ -97,6 +103,6 @@ impl StoreDatabase {
                 Ok::<_, DbError>(directory.clone())
             })
             .await?;
-        process(&self.bugs, move || Ok(directory.remove_retired_devices()?)).await
+        process(&self.bugs, move || Ok(directory.remove_retired_devices(None)?)).await
     }
 }

@@ -129,7 +129,7 @@ async fn the_archives_a_reset_kept_are_measured_until_they_are_deleted() {
     let mut bytes = handle.subscribe_local_bytes();
     let first = next(&mut bytes).await;
     assert_eq!(first.before_reset, Some(kept));
-    handle.delete_discarded_devices().await.unwrap();
+    handle.delete_discarded_devices(|_| ()).await.unwrap();
     let after = next(&mut bytes).await;
     assert_eq!(after.before_reset, None);
     assert_eq!(handle.local_bytes().await.unwrap().before_reset, None);

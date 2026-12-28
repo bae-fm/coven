@@ -105,11 +105,11 @@ async fn kept_keys_survive_reopen_and_forgetting_preserves_identity() {
     assert_eq!(handle.host_secret("token").unwrap().as_deref(), Some("secret"));
     handle.close().await.unwrap();
     app.keep_store_keys(&directory, &keys).unwrap();
-    app.discard_store(&directory).await.unwrap();
+    app.discard_store(&directory, |_| ()).await.unwrap();
     // Deletion removes custody even when no directory remains to open.
     app.fail_next_keychain_operation();
-    assert!(app.discard_store(&directory).await.is_err());
-    app.discard_store(&directory).await.unwrap();
+    assert!(app.discard_store(&directory, |_| ()).await.is_err());
+    app.discard_store(&directory, |_| ()).await.unwrap();
 }
 
 #[derive(Default)]

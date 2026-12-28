@@ -6,7 +6,9 @@
 use std::fs;
 use std::path::Path;
 
+use super::counted_removal::{remove_counted, DeletionStep};
 use super::{atomic_file, FileError};
+use crate::progress::ProgressReport;
 
 /// Move `folder` to `aside` in one rename, creating the folder that holds
 /// `aside` when it is missing, then sync the folders that held and now hold
@@ -39,7 +41,21 @@ pub(super) fn move_back(folder: &Path, aside: &Path) -> Result<(), FileError> {
 /// When `aside` is absent, the call does nothing and succeeds. A deletion
 /// that stops partway leaves the rest for the next call.
 pub(super) fn delete(aside: &Path) -> Result<(), FileError> {
-    match fs::remove_dir_all(aside) {
+    deleted(aside, fs::remove_dir_all(aside))
+}
+
+/// `delete`, telling `report` how many files are in `aside` before the first
+/// one goes, then each file as it goes. An absent `aside` counts none.
+pub(super) fn delete_counted(
+    aside: &Path,
+    report: &mut ProgressReport<DeletionStep>,
+) -> Result<(), FileError> {
+    deleted(aside, remove_counted(aside, report))
+}
+
+/// Sync the folder that held `aside` once `removal` deleted it.
+fn deleted(aside: &Path, removal: std::io::Result<()>) -> Result<(), FileError> {
+    match removal {
         Ok(()) => atomic_file::sync_publication(aside),
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(source) => Err(FileError::at("delete a folder moved aside", aside, source)),

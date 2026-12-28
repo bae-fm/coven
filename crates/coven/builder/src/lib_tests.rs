@@ -369,7 +369,7 @@ async fn a_store_whose_settings_are_damaged_is_listed_as_unreadable_beside_the_o
             ListedStore::Unreadable { id: second, reason: CovenError::Settings(_) },
         ] if *first == good.id() && *second == damaged.id()
     ));
-    app.discard_store(&damaged).await.unwrap();
+    app.discard_store(&damaged, |_| ()).await.unwrap();
     assert_eq!(
         app.stores().await.unwrap().iter().map(ListedStore::id).collect::<Vec<_>>(),
         [good.id()]

@@ -87,7 +87,7 @@ async fn publication_sync_failure_releases_the_store_before_returning() {
         member.keys().public_keys()
     );
     reopened.close().await.unwrap();
-    app.discard_store(&app.store_dir(&expected)).await.unwrap();
+    app.discard_store(&app.store_dir(&expected), |_| ()).await.unwrap();
     assert!(app.stores().await.unwrap().is_empty());
     drop(error);
 }
@@ -151,7 +151,7 @@ async fn publication_sync_failure_waits_for_close_and_releases_session_custody()
     ));
     assert!(identity.keys.lock().unwrap().is_none());
     assert_eq!(Arc::strong_count(&identity), 1, "creation retained custody");
-    app.discard_store(&app.store_dir(&expected)).await.unwrap();
+    app.discard_store(&app.store_dir(&expected), |_| ()).await.unwrap();
     assert!(app.stores().await.unwrap().is_empty());
     drop(error);
 }
@@ -515,7 +515,7 @@ async fn a_panic_after_publication_keeps_the_published_store() {
     );
     let reopened = builder().open(expected, |_| ()).await.unwrap();
     reopened.close().await.unwrap();
-    app.discard_store(&app.store_dir(&expected)).await.unwrap();
+    app.discard_store(&app.store_dir(&expected), |_| ()).await.unwrap();
 }
 
 /// An identity custody whose persist reports that it started and waits for

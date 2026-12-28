@@ -48,7 +48,7 @@ fn a_cancelled_write_retains_the_store_until_its_io_finishes(finish: bool) {
             store.file(FileArea::Cache, &name).read_optional().unwrap().unwrap(),
             b"queued bytes"
         );
-        store.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
+        store.lock_for_deletion().unwrap().unwrap().remove_directory(None).unwrap();
     });
 }
 
@@ -70,7 +70,7 @@ async fn a_streaming_writer_prevents_store_deletion(area: FileArea) {
     writer.append(b"kept bytes").await.unwrap();
     writer.finish().await.unwrap();
     assert_eq!(store.file(area, &name).read_optional().unwrap().unwrap(), b"kept bytes");
-    store.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
+    store.lock_for_deletion().unwrap().unwrap().remove_directory(None).unwrap();
 }
 
 crate::test_cases! {

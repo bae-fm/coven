@@ -15,7 +15,7 @@ async fn a_device_secret_is_one_per_device_whatever_its_stores() {
     assert_eq!(app.device_secret("speaker").unwrap(), None);
     app.set_device_secret("speaker", "pairing keys").unwrap();
     app.set_device_secret("another speaker", "other keys").unwrap();
-    app.discard_store(&first).await.unwrap();
+    app.discard_store(&first, |_| ()).await.unwrap();
     assert_eq!(app.device_secret("speaker").unwrap().as_deref(), Some("pairing keys"));
     let elsewhere = tempfile::tempdir().unwrap();
     let other = app.another_device(elsewhere.path().to_owned());

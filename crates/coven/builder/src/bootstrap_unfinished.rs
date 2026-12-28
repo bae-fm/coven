@@ -63,7 +63,7 @@ pub(super) async fn kept(
         tracing::info!(%store, "reclaiming an unfinished installation nothing refers to");
         let bugs = builder.directories.bugs().clone();
         crate::task::blocking_completing("reclaim an unfinished installation", bugs, move || {
-            lock.remove_directory()
+            lock.remove_directory(None)
         })
         .await
         .map_err(coven_foundation::files::FileError::from)
@@ -99,7 +99,7 @@ impl CovenBuilder {
         let bugs = self.directories.bugs().clone();
         crate::task::blocking_completing("discard an unfinished installation", bugs, move || {
             keys.delete_device_entries()?;
-            lock.remove_directory()?;
+            lock.remove_directory(None)?;
             Ok::<(), BootstrapError>(())
         })
         .await?

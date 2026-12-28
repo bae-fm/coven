@@ -52,6 +52,7 @@ pub use circles::Circles;
 use crate::*;
 use coven_crypto::custody::{StoreCustody, StoreKeychain};
 use coven_database::{LiveReads, StoreDatabase};
+use coven_foundation::clock::ClockRef;
 use coven_foundation::locks::lock_unpoisoned;
 use std::sync::{Arc, Mutex};
 
@@ -81,6 +82,8 @@ pub struct CovenHandle {
     directory: StoreDir,
     keychain: Arc<StoreKeychain>,
     device: DeviceId,
+    /// The store's clock, which paces what a deletion reports.
+    clock: ClockRef,
     /// Run where the next deletion is about to write its record, for a test.
     #[cfg(any(test, feature = "test-utils"))]
     deletion_gate: Arc<Mutex<Option<DeletionGate>>>,
@@ -124,6 +127,7 @@ impl CovenHandle {
         directory: StoreDir,
         keychain: Arc<StoreKeychain>,
         device: DeviceId,
+        clock: ClockRef,
     ) -> Self {
         Self {
             _scope: Arc::new(HandleScope(database.clone())),
@@ -140,6 +144,7 @@ impl CovenHandle {
             directory,
             keychain,
             device,
+            clock,
             #[cfg(any(test, feature = "test-utils"))]
             deletion_gate: Arc::new(Mutex::new(None)),
         }

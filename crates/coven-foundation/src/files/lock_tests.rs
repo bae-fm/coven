@@ -34,7 +34,7 @@ fn deletion_holds_only_sibling_locks_and_removes_them_after_the_directory() {
         .collect();
     contents.sort();
     assert_eq!(contents, ["cache", "files", "settings.json"]);
-    lock.remove_directory().unwrap();
+    lock.remove_directory(None).unwrap();
     for path in &paths {
         assert!(!path.exists());
     }
@@ -125,7 +125,7 @@ fn deletion_requires_the_lock_and_retries_an_unpublished_directory() {
         Err(crate::files::DirectoryCreationError::AlreadyExists(_))
     ));
     drop(lock);
-    store.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
+    store.lock_for_deletion().unwrap().unwrap().remove_directory(None).unwrap();
     assert!(store.lock_for_deletion().unwrap().is_none());
     assert!(!destination.exists());
     assert_eq!(store_entries(&root.path().join("stores")), 0);
@@ -148,7 +148,7 @@ fn readers_coexist_with_the_writer_but_all_must_close_before_deletion() {
     let deletion = store.lock_for_deletion().unwrap().unwrap();
     assert!(matches!(store.lock_read_only(), Err(StoreLockError::AlreadyOpen(_))));
     assert!(matches!(store.lock_exclusive(), Err(StoreLockError::AlreadyOpen(_))));
-    deletion.remove_directory().unwrap();
+    deletion.remove_directory(None).unwrap();
 }
 
 fn deletion_retries_with_its_directory_gone_before_id_reuse(removed_locks: usize) {
@@ -169,7 +169,7 @@ fn deletion_retries_with_its_directory_gone_before_id_reuse(removed_locks: usize
         layout.create_store_dir(id, &UuidIds),
         Err(crate::files::DirectoryCreationError::AlreadyExists(_))
     ));
-    store.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
+    store.lock_for_deletion().unwrap().unwrap().remove_directory(None).unwrap();
     assert!(store.lock_for_deletion().unwrap().is_none());
     assert_eq!(store_entries(&root.path().join("stores")), 0);
     let replacement = layout.create_store_dir(id, &UuidIds).unwrap();
@@ -197,7 +197,7 @@ fn failed_unpublication_keeps_the_store_and_its_locks_for_retry() {
     let destination = deletion_path(&path, id);
     std::fs::create_dir(&destination).unwrap();
     assert!(matches!(
-        deletion.remove_directory(),
+        deletion.remove_directory(None),
         Err(FileError::Io { operation: "unpublish store", .. })
     ));
     assert!(path.is_dir());
@@ -205,7 +205,7 @@ fn failed_unpublication_keeps_the_store_and_its_locks_for_retry() {
         assert!(path.is_file());
     }
     std::fs::remove_dir(&destination).unwrap();
-    store.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
+    store.lock_for_deletion().unwrap().unwrap().remove_directory(None).unwrap();
     assert!(store.lock_for_deletion().unwrap().is_none());
 }
 
@@ -228,7 +228,7 @@ fn a_bootstrap_lock_without_its_store_is_refused_while_held_then_removed() {
     ));
     assert_eq!(store_entries(&stores), 1);
     drop(bootstrap);
-    store.lock_for_deletion().unwrap().unwrap().remove_directory().unwrap();
+    store.lock_for_deletion().unwrap().unwrap().remove_directory(None).unwrap();
     assert_eq!(store_entries(&stores), 0);
     assert!(store.lock_for_deletion().unwrap().is_none());
 }
@@ -272,7 +272,7 @@ async fn lock_file_removal_and_new_locks_wait_for_the_layout_lock() {
     let removal_waits = crate::files::when_reached(&super::layout_lock(&stores));
     let (removed, finished) = std::sync::mpsc::channel();
     let remover = std::thread::spawn(move || {
-        removed.send(deletion.remove_directory()).unwrap();
+        removed.send(deletion.remove_directory(None)).unwrap();
     });
     crate::clock::within(removal_waits).await.unwrap().unwrap();
     // Waiting on the layout lock, the removal has reported nothing and

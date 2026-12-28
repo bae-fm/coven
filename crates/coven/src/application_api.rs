@@ -112,9 +112,9 @@ pub use coven_foundation::files::{
 };
 pub use coven_foundation::files::{
     path_bytes, path_from_bytes, path_text, write_atomic, BootstrapDirectoryError, CopyPathError,
-    DeviceReset, DirectoryCreationError, FileBudget, FileError, FileLease, FileLock, FileName,
-    FileNameError, LeasePlace, LeaseTooLarge, LeasedFile, LockMode, PathBytesError, RelativePath,
-    RelativePathError, ReplacedBy, SettingsError, StoreDir, StoreLockError,
+    DeletionStep, DeviceReset, DirectoryCreationError, FileBudget, FileError, FileLease, FileLock,
+    FileName, FileNameError, LeasePlace, LeaseTooLarge, LeasedFile, LockMode, PathBytesError,
+    RelativePath, RelativePathError, ReplacedBy, SettingsError, StoreDir, StoreLockError,
 };
 pub use coven_foundation::id_source::MemberId;
 pub use coven_foundation::id_source::{

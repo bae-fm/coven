@@ -1,9 +1,10 @@
 //! Deleting a store from this device without losing unsent work (E1).
 
 use crate::*;
-use coven_foundation::files::StoreDirAccess;
+use coven_foundation::files::{DeletionStep, StoreDirAccess};
 #[cfg(any(test, feature = "test-utils"))]
 use coven_foundation::locks::lock_unpoisoned;
+use coven_foundation::progress::{forward, ProgressReport};
 
 pub use coven_foundation::files::IfUnsent;
 
@@ -38,24 +39,43 @@ impl CovenHandle {
     /// fails `Unfinished`, and the deletion stays recorded. Only this
     /// device leaves: the person's restore code and S3 key in iCloud
     /// Keychain stay for their other devices (§13.1).
-    pub async fn delete_store(&self, unsent: IfUnsent) -> Result<(), StoreDeletionError> {
-        self.leave(unsent).await
+    ///
+    /// `on_progress` is called on this task as the store's files are deleted:
+    /// with their count as the deletion of files starts, and as they go (E1).
+    /// A call that fails before then calls it never.
+    pub async fn delete_store(
+        &self,
+        unsent: IfUnsent,
+        on_progress: impl Fn(Progress<DeletionStep>),
+    ) -> Result<(), StoreDeletionError> {
+        let (sender, progress) = tokio::sync::watch::channel(None);
+        let report = ProgressReport::new(sender, self.clock.clone());
+        forward(progress, self.leave(unsent, report), on_progress).await
     }
 
     /// Delete the store from this device and leave it, as `delete_store`
     /// does, or finish a deletion recorded with `unsent`, in a task of its
-    /// own that runs to its end even if the caller stops waiting.
+    /// own that runs to its end even if the caller stops waiting. The files'
+    /// deletion reports into `report`.
     #[doc(hidden)]
-    pub async fn leave(&self, unsent: IfUnsent) -> Result<(), StoreDeletionError> {
+    pub async fn leave(
+        &self,
+        unsent: IfUnsent,
+        report: ProgressReport<DeletionStep>,
+    ) -> Result<(), StoreDeletionError> {
         let handle = self.clone();
         let bugs = self.database.bugs().clone();
         crate::task::spawn_completing("delete the store", bugs, async move {
-            handle.leaving(unsent).await
+            handle.leaving(unsent, report).await
         })
         .await?
     }
 
-    async fn leaving(&self, unsent: IfUnsent) -> Result<(), StoreDeletionError> {
+    async fn leaving(
+        &self,
+        unsent: IfUnsent,
+        mut report: ProgressReport<DeletionStep>,
+    ) -> Result<(), StoreDeletionError> {
         if let Some(location) = self.codes.location().await? {
             let stopped = self.database.device_stop().await.map_err(SyncError::from)?.is_some();
             let journaled =
@@ -101,7 +121,7 @@ impl CovenHandle {
         let keychain = self.keychain.clone();
         let bugs = self.database.bugs().clone();
         crate::task::blocking_completing("delete the store", bugs, move || {
-            crate::delete::<StoreDeletionError>(&directory, &keychain)
+            crate::delete::<StoreDeletionError>(&directory, &keychain, Some(&mut report))
         })
         .await?
     }

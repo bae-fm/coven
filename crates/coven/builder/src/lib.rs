@@ -99,6 +99,7 @@ use coven_format::admin::MemberRole;
 use coven_foundation::clock::Clock;
 use coven_foundation::clock::ClockRef;
 use coven_foundation::clock::SystemClock;
+use coven_foundation::files::DeletionStep;
 #[cfg(test)]
 use coven_foundation::files::DeviceReset;
 #[cfg(any(test, feature = "in-memory-keychain"))]

@@ -8,9 +8,9 @@ use coven_crypto::custody::{
 use coven_database::{DatabaseBuilder, OpenStep};
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::files::StoreFile;
-use coven_foundation::progress::Progress;
 #[cfg(test)]
 use coven_foundation::progress::RecordingClock;
+use coven_foundation::progress::{forward, Progress, ProgressReport};
 use coven_storage::{
     providers::{OAuthExchange, OAuthFlow, StorageConnector},
     Storage,
@@ -350,8 +350,13 @@ impl CovenBuilder {
     /// store as it was; from the journal on, a failure is
     /// `StoreDeletionError::Unfinished` and the deletion stays recorded
     /// (§11.6, E1). A store with no deletion recorded fails with
-    /// `StoreDeletionError::NoUnfinishedDeletion`.
-    pub async fn resume_deletion(self, store: StoreId) -> Result<(), StoreDeletionError> {
+    /// `StoreDeletionError::NoUnfinishedDeletion`. `on_progress` hears the
+    /// store's files go, as `CovenHandle::delete_store` tells them.
+    pub async fn resume_deletion(
+        self,
+        store: StoreId,
+        on_progress: impl Fn(Progress<DeletionStep>),
+    ) -> Result<(), StoreDeletionError> {
         Box::pin(async move {
             let directory = self.directories.store_dir(&store);
             let bugs = directory.bugs().clone();
@@ -361,12 +366,15 @@ impl CovenBuilder {
                 })
                 .await??
                 .ok_or(StoreDeletionError::NoUnfinishedDeletion(store))?;
+            let clock = self.clock.clone();
             let opening = self
                 .open_graph(store, Opening::ToDelete)
                 .await
                 .map_err(StoreDeletionError::Open)?;
             let handle = opening.open().await.map_err(StoreDeletionError::Open)?;
-            handle.leave(unsent).await
+            let (sender, progress) = tokio::sync::watch::channel(None);
+            let report = ProgressReport::new(sender, clock);
+            forward(progress, handle.leave(unsent, report), on_progress).await
         })
         .await
     }
@@ -933,7 +941,7 @@ impl OpeningOwners {
             setup_finishing,
             self.device,
             self.ids,
-            self.clock,
+            self.clock.clone(),
         ));
         if let Some(folders) = folders {
             storage.resume_folder_creations(folders);
@@ -952,6 +960,7 @@ impl OpeningOwners {
             self.directory,
             self.keychain,
             self.device,
+            self.clock,
         )
     }
 }
