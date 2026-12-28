@@ -892,6 +892,76 @@ async fn a_dropped_table_freezes_the_counted_removal_of_a_row_below_a_kept_row()
     db.close().await.unwrap();
 }
 
+/// Ana's album `x`, with its track `t`, is taken out by the slots alone:
+/// Ben renames it to the title album `y` claimed first, while her unsent edit
+/// of its year keeps it aside. Version 2 rebuilds `artists`, which `albums`
+/// names, so SQLite deletes its rows and runs `albums`' ON DELETE action over
+/// `x` and `y` before it drops the table, and then drops `tracks`. The frozen
+/// loss of `t` is worked out from the albums as they stood before the run.
+async fn a_dropped_table_below_a_rebuilt_parent_freezes_the_counted_removal(schema: &'static str) {
+    const MIGRATION: &str = "CREATE TABLE artists_new(id TEXT NOT NULL PRIMARY KEY, born INTEGER);
+         INSERT INTO artists_new SELECT id,NULL FROM artists;
+         DROP TABLE artists;
+         ALTER TABLE artists_new RENAME TO artists;
+         DROP TABLE tracks";
+    let tables = || synced(&["artists", "albums", "tracks"]);
+    let store = TestStore::new();
+    let initial = || vec![Migration::addition(1, "schema", schema)];
+    let db = store.builder(tables(), initial()).open().await.unwrap();
+    sql(
+        &db,
+        "INSERT INTO artists VALUES('ana'); INSERT INTO albums VALUES('y','ana','T',0);
+         INSERT INTO albums VALUES('x','ana','U',0); INSERT INTO tracks VALUES('t','x')",
+    )
+    .await
+    .unwrap();
+    count_own(&db).await;
+    sql(&db, "UPDATE albums SET year=1 WHERE id='x'").await.unwrap();
+    coven_database::test_support::remote_update_beside_queue(
+        &db,
+        "albums",
+        "x",
+        &[("title", Value::Text("T".into()))],
+    )
+    .await;
+    assert_eq!((published(&db, "albums"), published(&db, "tracks")), (1, 0));
+    db.close().await.unwrap();
+    let mut migrations = initial();
+    migrations.push(Migration::breaking(2, "drop", MIGRATION, OldWrites::Drop, tables()));
+    let db = store.builder(synced(&["artists", "albums"]), migrations).open().await.unwrap();
+    let frozen: Vec<_> =
+        counted_losses(&db).into_iter().filter(|loss| loss.row.table == "tracks").collect();
+    let [track] = &frozen[..] else { panic!("one frozen loss of the track, not {frozen:?}") };
+    assert!(track.frozen, "{track:?}");
+    db.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_dropped_table_below_a_cascading_parent_freezes_the_counted_removal() {
+    a_dropped_table_below_a_rebuilt_parent_freezes_the_counted_removal(
+        "CREATE TABLE artists(id TEXT NOT NULL PRIMARY KEY);
+         CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY,
+           artist TEXT REFERENCES artists(id) ON DELETE CASCADE, title TEXT, year INTEGER,
+           UNIQUE(artist,title));
+         CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY,
+           album TEXT REFERENCES albums(id) ON DELETE CASCADE)",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_dropped_table_below_a_nulling_parent_freezes_the_counted_removal() {
+    a_dropped_table_below_a_rebuilt_parent_freezes_the_counted_removal(
+        "CREATE TABLE artists(id TEXT NOT NULL PRIMARY KEY);
+         CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY,
+           artist TEXT REFERENCES artists(id) ON DELETE SET NULL, title TEXT, year INTEGER,
+           UNIQUE(artist,title));
+         CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY,
+           album TEXT REFERENCES albums(id) ON DELETE CASCADE)",
+    )
+    .await;
+}
+
 /// Another device's insert of `artists` row `id` at generation 1.
 fn artist_insert(id: &str) -> coven_format::write::RowChange {
     use coven_merge::{Change, ColumnValue, Operation};

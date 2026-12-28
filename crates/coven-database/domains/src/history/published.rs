@@ -369,8 +369,9 @@ pub fn rules_before_migrating(
 ///
 /// A run's statements are the app's code, so which tables it drops is known
 /// only once they have run. `kept` names, in lowercase, the tables whose every
-/// row the run has kept aside before changing them: their records hold their
-/// values under `before`, and every other table is as `before` has it.
+/// row the run has kept aside before changing them, a foreign key's action
+/// included: their records hold their values under `before`, and every other
+/// table is as `before` has it.
 ///
 /// A row's parents and rivals decide whether it shows (proofs/merge.md B9,
 /// `removal_local`), so this reads rows of the dropped tables and of the

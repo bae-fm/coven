@@ -1785,16 +1785,17 @@ recompute (§18.1). A row it doesn't touch is kept aside already if an unsent
 write reached it, and otherwise holds the state the slots give. Rows a foreign
 key's action changes count as changed too. A migration that deletes Ana from
 `artists` deletes her albums through their ON DELETE CASCADE, and the albums
-are kept aside with her row before that statement runs. One that drops
-`artists` to rebuild it sets her albums' `artist` to NULL through ON DELETE
-SET NULL; the migration's write changes those albums, and keeps them aside as
-it does any row it changes.
+are kept aside with her row before that statement runs. Dropping a table counts
+as a change to those rows too, since SQLite first deletes the table's rows and
+runs those actions. A migration that drops `artists` to rebuild it sets her
+albums' `artist` to NULL through ON DELETE SET NULL, and the albums are kept
+aside before the drop runs.
 
 A migration reads the merge records of the rows of the tables it changes, and of
 the rows its new rules read to judge those again (§8.4). One that drops a table
-also reads the rows that decide that table's taken-out records (§18.7). It reads
-no others, so adding a column to `notes` reads no track, however many tracks
-Ana's library contains.
+also reads the rows that decide that table's taken-out records (§18.7). A
+migration reads no other merge records, so one that adds a column to `notes`
+reads no track, however many tracks Ana's library contains.
 
 A slot that can't apply stops the device (§5.4): a missing key reports
 `KeyUnavailable`, a newer schema or format reports `UpdateRequired`, and a damaged
@@ -10533,11 +10534,11 @@ discard it.
   one, it works the records out from the rows it has kept aside (§6.2), which
   hold their values under the old schema.
 - A row's parents and rivals decide whether it shows
-  ([`removal_local`](proofs/merge/CovenMerge/Audience.lean)), so this reads rows
-  of the dropped tables and of the tables they reference through any chain, and
-  no other table's. Ana's migration drops `tracks`: it reads tracks, their
-  releases and albums, and no note. A migration that drops no table reads no
-  row for this.
+  ([`removal_local`](proofs/merge/CovenMerge/Audience.lean)), so the migration
+  reads rows of the dropped tables and of the tables they reference through any
+  chain, and no other table's. Ana's migration drops `tracks`: it reads tracks,
+  their releases and albums, and no note. A migration that drops no table reads
+  no row to work out taken-out records.
 - A kept row whose table a migration drops stays kept: its kept state is
   then only its lost values, frozen. The app's row may leave others frozen
   that only the unsent writes made. Ana's unsent rename of `first`, folded
