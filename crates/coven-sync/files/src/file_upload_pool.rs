@@ -350,7 +350,7 @@ impl FilesInner {
             Some(Blocked::NotSyncing)
         } else if !matches!(self.storage_state(), StorageState::Connected(_)) {
             Some(Blocked::NoStorage)
-        } else if self.changing.load(Ordering::Acquire) > 0 {
+        } else if self.connection_changing() {
             Some(Blocked::Changing)
         } else if !self.send.files_allowed() {
             Some(Blocked::CatchUp)
@@ -721,6 +721,8 @@ impl FilesInner {
         match attempted {
             Attempted::Stored => run.uploaded += 1,
             Attempted::Retired => {}
+            // The upload is still to be tried: read the queue again.
+            Attempted::Interrupted => run.stale = true,
             Attempted::Failed | Attempted::Held => {
                 if let Some(ending) = self.waits.reports_since(start.network_reports) {
                     run.crossed.insert(RetrySubject::Upload(id), ending);
@@ -731,8 +733,12 @@ impl FilesInner {
                 run.stale |= start.changes != self.changes_seen();
             }
         }
+        // An interrupted upload wasn't tried to its end: a retry covering
+        // it keeps it, for the run that answers that stop or serves it
+        // afterwards.
         for retry in lock_unpoisoned(&self.app_retries).iter_mut() {
-            if let Some(covers) = &mut retry.covers {
+            let covers = retry.covers.as_mut().filter(|_| attempted != Attempted::Interrupted);
+            if let Some(covers) = covers {
                 if covers.remove(&id) && stored {
                     retry.uploaded += 1;
                 }

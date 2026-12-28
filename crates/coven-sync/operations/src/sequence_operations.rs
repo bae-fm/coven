@@ -202,7 +202,7 @@ impl Operations {
         coven_foundation::task::spawn_completing(
             "settle operations",
             self.database.bugs().clone(),
-            settling,
+            self.unless_closing(settling),
         )
         .await?
     }
@@ -238,7 +238,7 @@ impl Operations {
         coven_foundation::task::spawn_completing(
             "publish a store's creation",
             self.database.bugs().clone(),
-            publishing,
+            self.unless_closing(publishing),
         )
         .await?
     }
@@ -329,9 +329,20 @@ impl Operations {
         coven_foundation::task::spawn_completing(
             "submit an operation",
             self.database.bugs().clone(),
-            submitting,
+            self.unless_closing(submitting),
         )
         .await?
+    }
+
+    /// `work`, what one of the tasks of their own runs, until it ends or the
+    /// store begins closing. Closing drops it where it waits; what it
+    /// journaled goes on as the store opens again.
+    fn unless_closing<T: Send + 'static>(
+        &self,
+        work: impl std::future::Future<Output = Result<T, SyncError>> + Send + 'static,
+    ) -> impl std::future::Future<Output = Result<T, SyncError>> + Send + 'static {
+        let database = self.database.clone();
+        async move { database.until_closing(work).await? }
     }
 
     /// Journal `request` as a new sequence operation, before its first step.

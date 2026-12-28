@@ -33,7 +33,9 @@ impl CovenHandle {
     /// is finished by `CovenBuilder::resume_deletion` (§11.6). Once the
     /// removal applied, or with no storage set up, it closes this handle, a
     /// failure there being `Closing`, and deletes as `Coven::discard_store`.
-    /// The call runs to its end even if the app drops its future. Only this
+    /// The call runs to its end even if the app drops its future. Closing the
+    /// store while the removal is being published ends it there: the call
+    /// fails `Unfinished`, and the deletion stays recorded. Only this
     /// device leaves: the person's restore code and S3 key in iCloud
     /// Keychain stay for their other devices (§13.1).
     pub async fn delete_store(&self, unsent: IfUnsent) -> Result<(), StoreDeletionError> {
@@ -104,11 +106,21 @@ impl CovenHandle {
         .await?
     }
 
-    /// The deletion failed connecting or publishing the removal. Before the
-    /// removal is journaled nothing in storage changed, so the record goes
-    /// and the store is as it was. From the journal on it only goes forward:
-    /// the handle closes, and the record stays for `resume_deletion`.
+    /// The deletion failed connecting or publishing the removal. A close that
+    /// ended it leaves the record. Otherwise, before the removal is journaled
+    /// nothing in storage changed, so the record goes and the store is as it
+    /// was. From the journal on it only goes forward: the handle closes, and
+    /// the record stays for `resume_deletion`.
     async fn retiring_failed(&self, error: SyncError) -> StoreDeletionError {
+        // A close ended the removal where it waited: the record stays, as
+        // after a crash, and `resume_deletion` goes on from it.
+        if matches!(
+            error,
+            SyncError::SecureStorage(KeyError::StoreClosed)
+                | SyncError::Database(DbError::StoreClosed)
+        ) {
+            return StoreDeletionError::Unfinished(error);
+        }
         let journaled = async {
             Ok::<_, SyncError>(
                 self.database.device_stop().await?.is_some()

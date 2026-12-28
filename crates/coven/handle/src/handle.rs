@@ -667,7 +667,9 @@ impl CovenHandle {
     }
 
     /// Stops operation and file work, closes connections and releases the writer
-    /// lock. Open file streams retain their shared deletion guards. Later
+    /// lock. Work that waits on the network or on a person ends where it
+    /// waits, and its caller gets `StoreClosed`; what it recorded stays, as
+    /// after a crash. Open file streams retain their shared deletion guards. Later
     /// database calls on any clone fail with `DbError::StoreClosed`; custody
     /// calls fail with `KeyError::StoreClosed`. Closing reports every failure:
     /// one alone as itself, several chained as `SyncError::Cleanup`.

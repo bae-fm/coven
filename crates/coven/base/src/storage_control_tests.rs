@@ -186,7 +186,7 @@ async fn held_pass(f: &StoreFixture, id: &'static str) -> tokio::sync::oneshot::
 }
 
 #[tokio::test]
-async fn reconnecting_without_network_is_offline_and_stop_and_close_finish_the_active_pass() {
+async fn stopping_finishes_the_active_pass_and_closing_ends_it() {
     let f = StoreFixture::synced_on_s3().await;
     f.stop().await;
     f.storage().set_online(false);
@@ -216,25 +216,77 @@ async fn reconnecting_without_network_is_offline_and_stop_and_close_finish_the_a
     f.connections.start().await.unwrap();
     f.synced_since(f.now()).await;
 
-    let resume = held_pass(&f, "held while closing").await;
-    let mut effect = RetryEffect::follow(&f.database);
+    let _held = held_pass(&f, "held while closing").await;
     let (connections, storage) = (f.connections.clone(), f.storage().clone());
     let clock = f.clock().clone();
-    {
-        let close = f.close();
-        tokio::pin!(close);
-        tokio::select! {
-            biased;
-            _ = &mut close => panic!("close ended during the pass"),
-            _ = effect.wait_for(|effect| *effect == RetryEffect::NotSyncing) => {},
-        }
-        resume.send(()).unwrap();
-        close.await;
-    }
+    // The provider never answers the pass's claim.
+    within(f.close()).await.expect("the close returns");
     let before = storage.request_count();
     clock.set(clock.now() + Duration::from_secs(60));
     assert!(connections.start().await.is_err());
     assert_eq!(storage.request_count(), before);
+}
+
+/// A close returns though storage never answers the started loop's
+/// connection attempt.
+#[tokio::test]
+async fn closing_ends_a_connection_attempt_storage_never_answers() {
+    let f = StoreFixture::synced_on_s3().await;
+    f.stop().await;
+    let (entered, entering) = tokio::sync::oneshot::channel();
+    let (_resume, resumed) = tokio::sync::oneshot::channel();
+    f.storage().hold_next_request(entered, resumed).await;
+    f.connections.start().await.unwrap();
+    within(entering).await.expect("the attempt asks").unwrap();
+    within(f.close()).await.expect("the close returns");
+}
+
+/// A close returns though storage never answers an operation an admin call
+/// runs in its own task, and the call fails as the store closes.
+#[tokio::test]
+async fn closing_ends_an_admin_call_storage_never_answers() {
+    let f = StoreFixture::synced_on_s3().await;
+    let (entered, entering) = tokio::sync::oneshot::channel();
+    let (_resume, resumed) = tokio::sync::oneshot::channel();
+    f.storage().hold_next_creation(ObjectPrefix::all(f.id()), entered, resumed).await;
+    let connections = f.connections.clone();
+    let reset = tokio::spawn(async move { connections.reset(Audience::Store).await });
+    within(entering).await.expect("the reset publishes").unwrap();
+    within(f.close()).await.expect("the close returns");
+    let reset = within(reset).await.expect("the call ends").unwrap();
+    assert!(matches!(reset, Err(SyncError::SecureStorage(KeyError::StoreClosed))), "{reset:?}");
+}
+
+/// A close returns though storage never answers a setup, which fails as the
+/// store closes; the next open undoes it, and it can be set up again.
+#[tokio::test]
+async fn closing_ends_a_setup_storage_never_answers() {
+    let f = StoreFixture::new().await;
+    let (entered, entering) = tokio::sync::oneshot::channel();
+    let (_resume, resumed) = tokio::sync::oneshot::channel();
+    f.storage().hold_next_request(entered, resumed).await;
+    let (connections, config) = (f.connections.clone(), f.storage().config());
+    let setup = tokio::spawn(async move {
+        connections
+            .setup_s3(
+                config,
+                "member-key".into(),
+                SecretText::new("secret".into()),
+                tokio::sync::watch::channel(None).0,
+            )
+            .await
+    });
+    within(entering).await.expect("the setup asks").unwrap();
+    let closed = within(f.close()).await.expect("the close returns");
+    let setup = within(setup).await.expect("the call ends").unwrap();
+    assert!(
+        matches!(setup, Err(StorageSetupError::SecureStorage(KeyError::StoreClosed))),
+        "{:?}",
+        setup.map(|done| done.connection)
+    );
+    let f = closed.open().await;
+    f.setup().await.unwrap();
+    f.close().await;
 }
 
 /// Reconnecting preserves both the failed attempt's ordinary delay and

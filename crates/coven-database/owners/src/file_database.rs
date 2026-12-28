@@ -64,6 +64,15 @@ impl<M: Mode> FileDatabase<M> {
         self.database.bugs()
     }
 
+    /// `StoreDatabase::until_closing`, for the file owner's requests to
+    /// storage.
+    pub fn until_closing<'a, F: std::future::Future + 'a>(
+        &'a self,
+        work: F,
+    ) -> impl std::future::Future<Output = Result<F::Output, DbError>> + use<'a, F, M> {
+        self.database.until_closing(work)
+    }
+
     /// The writer's file owner, which keeps file records and the upload and
     /// pin queue; a read-only handle keeps none.
     pub fn records(&self) -> Option<&FileDatabase<Writer>> {

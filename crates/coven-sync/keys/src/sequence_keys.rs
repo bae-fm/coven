@@ -42,10 +42,14 @@ impl Keys {
             owner.operations.resume_administration(&mut session, &mut ring, &member).await?;
             owner.install_key(&mut session, &mut ring, &member, target).await
         };
+        // Closing the store drops it where it waits; what it journaled goes
+        // on as the store opens again.
+        let database = self.database.clone();
+        let running = async move { database.until_closing(rotating).await? };
         coven_foundation::task::spawn_completing(
             "replace a key",
             self.database.bugs().clone(),
-            rotating,
+            running,
         )
         .await?
     }

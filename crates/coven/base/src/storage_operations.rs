@@ -14,81 +14,100 @@ impl StorageConnections {
     /// return once its slot applies (§14.1). Applying it stops this device:
     /// that is the removal taking effect, not a failure.
     pub async fn retire(&self) -> Result<(), SyncError> {
-        let mut live = self.live.lock().await;
-        self.ready(&mut live).await?;
-        let ConnectionState::Active(live) = &*live else {
-            return Err(SyncError::NoStorage);
-        };
-        match live
-            .sync
-            .operations()
-            .administer(StoreChange::RemoveDevice { device: self.device })
-            .await
-        {
-            // A device never admitted has no registration to remove (§13.2).
-            Err(SyncError::Removed(_)) => Ok(()),
-            result => result,
-        }
+        self.unless_closing(async {
+            let mut live = self.live.lock().await;
+            self.ready(&mut live).await?;
+            let ConnectionState::Active(live) = &*live else {
+                return Err(SyncError::NoStorage);
+            };
+            match live
+                .sync
+                .operations()
+                .administer(StoreChange::RemoveDevice { device: self.device })
+                .await
+            {
+                // A device never admitted has no registration to remove (§13.2).
+                Err(SyncError::Removed(_)) => Ok(()),
+                result => result,
+            }
+        })
+        .await
     }
 
     /// Snapshot an audience and claim its reset (§19.4).
     pub async fn reset(&self, audience: Audience) -> Result<(), SyncError> {
-        let mut live = self.live.lock().await;
-        self.ready(&mut live).await?;
-        let ConnectionState::Active(live) = &*live else {
-            return Err(SyncError::NoStorage);
-        };
-        live.sync.operations().reset(audience).await
+        self.unless_closing(async {
+            let mut live = self.live.lock().await;
+            self.ready(&mut live).await?;
+            let ConnectionState::Active(live) = &*live else {
+                return Err(SyncError::NoStorage);
+            };
+            live.sync.operations().reset(audience).await
+        })
+        .await
     }
 
     /// Load the store again from its snapshots.
     pub async fn reload_from_snapshot(&self) -> Result<(), SyncError> {
-        let mut live = self.live.lock().await;
-        self.ready(&mut live).await?;
-        let ConnectionState::Active(live) = &*live else {
-            return Err(SyncError::NoStorage);
-        };
-        live.sync.sequence().reload_from_snapshot().await
+        self.unless_closing(async {
+            let mut live = self.live.lock().await;
+            self.ready(&mut live).await?;
+            let ConnectionState::Active(live) = &*live else {
+                return Err(SyncError::NoStorage);
+            };
+            live.sync.sequence().reload_from_snapshot().await
+        })
+        .await
     }
 
     /// Delete the files that gone devices left in storage.
     pub async fn clean_up_gone_devices_files(&self) -> Result<(), SyncError> {
-        let mut live = self.live.lock().await;
-        self.ready(&mut live).await?;
-        let ConnectionState::Active(live) = &*live else {
-            return Err(SyncError::NoStorage);
-        };
-        live.sync.retention().clean_up_gone_devices_files().await
+        self.unless_closing(async {
+            let mut live = self.live.lock().await;
+            self.ready(&mut live).await?;
+            let ConnectionState::Active(live) = &*live else {
+                return Err(SyncError::NoStorage);
+            };
+            live.sync.retention().clean_up_gone_devices_files().await
+        })
+        .await
     }
 
     /// The person did the provider step for a lost owner device (§14.2).
     pub async fn confirm_device_cut_off(&self, device: DeviceId) -> Result<(), SyncError> {
-        let mut live = self.live.lock().await;
-        self.ready(&mut live).await?;
-        let ConnectionState::Active(live) = &*live else {
-            return Err(SyncError::NoStorage);
-        };
-        live.sync.keys().confirm_device_cut_off(device).await?;
-        // The requests it queued run in a pass.
-        self.sync_now();
-        Ok(())
+        self.unless_closing(async {
+            let mut live = self.live.lock().await;
+            self.ready(&mut live).await?;
+            let ConnectionState::Active(live) = &*live else {
+                return Err(SyncError::NoStorage);
+            };
+            live.sync.keys().confirm_device_cut_off(device).await?;
+            // The requests it queued run in a pass.
+            self.sync_now();
+            Ok(())
+        })
+        .await
     }
 
     /// Whether this device's member holds the store's account (§20.9).
     pub async fn holds_store(&self) -> Result<bool, SyncError> {
-        let mut live = self.live.lock().await;
-        self.ready(&mut live).await?;
-        let ConnectionState::Active(live) = &*live else {
-            return Err(SyncError::NoStorage);
-        };
-        live.sync.keys().holds_store().await
+        self.unless_closing(async {
+            let mut live = self.live.lock().await;
+            self.ready(&mut live).await?;
+            let ConnectionState::Active(live) = &*live else {
+                return Err(SyncError::NoStorage);
+            };
+            live.sync.keys().holds_store().await
+        })
+        .await
     }
 
     /// Use an S3 key the person made in the provider's console, for any
     /// reason, and record it as this member's (§14.3, E9). The key's check
     /// comes first, beside the store's connection, which keeps syncing; a
     /// cancel stops it between its steps, and the call fails `Cancelled`.
-    /// Once the check passes the call runs to its end: the entry setting
+    /// Once the check passes the call runs to its end, unless the store
+    /// closes: the entry setting
     /// this member's access record to the key is journaled, custody and the
     /// store's connection take the key, and the entry is claimed through
     /// the checked connection; a record that already names the key journals
@@ -178,12 +197,15 @@ impl StorageConnections {
 
     /// Replace this member's pair, returning the code for it (§12.3, E9).
     pub async fn replace_member_keys(&self) -> Result<SecretText, SyncError> {
-        let mut live = self.live.lock().await;
-        self.ready(&mut live).await?;
-        let ConnectionState::Active(live) = &*live else {
-            return Err(SyncError::NoStorage);
-        };
-        self.codes.replace_member_keys(live.sync.keys().clone()).await
+        self.unless_closing(async {
+            let mut live = self.live.lock().await;
+            self.ready(&mut live).await?;
+            let ConnectionState::Active(live) = &*live else {
+                return Err(SyncError::NoStorage);
+            };
+            self.codes.replace_member_keys(live.sync.keys().clone()).await
+        })
+        .await
     }
 }
 

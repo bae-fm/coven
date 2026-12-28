@@ -367,6 +367,36 @@ async fn unpinning_a_kept_file_mid_download_keeps_nothing() {
     f.close().await;
 }
 
+/// A connection change stops the download of a pin coven keeps rather than
+/// waiting for it, records nothing against the file, and the pin is made
+/// afterwards (§17.8, §17.9).
+#[tokio::test]
+async fn a_connection_change_stops_a_kept_pins_download() {
+    let f = Fixture::new(Provenance::UserProvided).await;
+    f.files.stop_background_for_counts().await;
+    let file = kept_original(&f, "song", &vec![57; CHUNK + 5]).await;
+    f.drain().await;
+    let (started, starting) = tokio::sync::oneshot::channel();
+    let (_resume, held) = tokio::sync::oneshot::channel();
+    f.storage.hold_next_request(started, held).await;
+    let mut keeping = Box::pin(f.files.inner.keep_pinned());
+    tokio::select! {
+        result = &mut keeping => panic!("the kept pin ended before its download: {result:?}"),
+        result = tokio::time::timeout(HANG_GUARD, starting) => result.unwrap().unwrap(),
+    }
+    let change = f.files.set_storage(Some(f.storage.clone()), std::future::ready(Ok(())));
+    let (kept, changed) = tokio::time::timeout(HANG_GUARD, async { tokio::join!(keeping, change) })
+        .await
+        .expect("the change stops the download");
+    kept.unwrap();
+    changed.unwrap();
+    assert!(!pinned(&f, file).await);
+    assert!(keep_records(&f).await.is_empty());
+    f.files.inner.keep_pinned().await.unwrap();
+    assert!(pinned(&f, file).await);
+    f.close().await;
+}
+
 /// A failed pin coven keeps is its own record, which retries by itself,
 /// and survives reopening; once storage answers, it is made.
 #[tokio::test]

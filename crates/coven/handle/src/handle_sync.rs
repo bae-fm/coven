@@ -10,7 +10,8 @@ impl CovenHandle {
     }
     /// Stop syncing: `coven_retry_effect` says sync isn't running and the
     /// waiting retries are answered `NotSyncing` first; then the active pass
-    /// and transfers finish, the provider client is released and the
+    /// finishes and each upload stops at its next part, the provider client
+    /// is released and the
     /// location recorded as custody holds it, and this returns. Once it has,
     /// no pass or upload runs until sync starts again, whatever connects the
     /// handle meanwhile. Keys remain unlocked for the

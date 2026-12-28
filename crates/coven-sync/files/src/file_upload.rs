@@ -9,6 +9,7 @@ use coven_database::{DbError, FileUpload, LocalFileStream, RetrySubject};
 use coven_format::file::{FileHeader, FILE_HEADER_LEN};
 use coven_storage::{ObjectPath, UploadSession};
 use coven_sync_base::SyncError;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How an upload attempt ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +26,9 @@ pub(super) enum Attempted {
     /// A hold stopped the attempt, and nothing failed: the upload stays
     /// queued.
     Held,
+    /// Sync stopping or a connection change stopped the attempt at a part,
+    /// and nothing failed: the upload stays queued, not yet tried to its end.
+    Interrupted,
 }
 
 impl Attempted {
@@ -34,7 +38,7 @@ impl Attempted {
         match self {
             Attempted::Stored | Attempted::Retired => TransferEnd::Finished,
             Attempted::Failed => TransferEnd::Failed,
-            Attempted::Held => TransferEnd::Held,
+            Attempted::Held | Attempted::Interrupted => TransferEnd::Held,
         }
     }
 }
@@ -55,7 +59,7 @@ impl FilesInner {
         self.forget_change_wait(RetrySubject::Upload(item.id));
         match self.upload(&item, meter).await {
             Ok(attempted) => {
-                if attempted != Attempted::Held {
+                if !matches!(attempted, Attempted::Held | Attempted::Interrupted) {
                     self.waits.forget(RetrySubject::Upload(item.id));
                     self.waits.failure_cleared(&upload_subject(&item.location), |_| true);
                 }
@@ -97,8 +101,16 @@ impl FilesInner {
                 DbError::Invariant { what: "a queued upload keeps the source fixed at staging" },
             ))?;
         let total = item.bytes_total;
-        let mut transfer =
-            FileTransfer { owner: self, item, source, key: &key, path: &path, total, meter };
+        let mut transfer = FileTransfer {
+            owner: self,
+            item,
+            source,
+            key: &key,
+            path: &path,
+            total,
+            meter,
+            interrupted: AtomicBool::new(false),
+        };
         let session = item
             .session
             .as_ref()
@@ -108,7 +120,12 @@ impl FilesInner {
             .await?
         {
             crate::recorded_upload::Uploaded::Stored(_) => {}
-            crate::recorded_upload::Uploaded::Paused => return Ok(Attempted::Held),
+            crate::recorded_upload::Uploaded::Paused => {
+                return Ok(match transfer.interrupted.load(Ordering::Acquire) {
+                    true => Attempted::Interrupted,
+                    false => Attempted::Held,
+                })
+            }
             crate::recorded_upload::Uploaded::Occupied(expected) => {
                 self.settle_occupied(storage.as_ref(), &path, expected).await?;
             }
@@ -156,6 +173,8 @@ struct FileTransfer<'a> {
     total: u64,
     /// This attempt's progress: how many of the object's bytes it has moved.
     meter: TransferMeter,
+    /// Sync stopping or a connection change told the upload to stop.
+    interrupted: AtomicBool,
 }
 impl FileTransfer<'_> {
     #[expect(
@@ -220,6 +239,12 @@ impl crate::recorded_upload::UploadSource for FileTransfer<'_> {
         self.owner.spare_connection(super::file_upload_pool::Lane::of(self.item))
     }
     fn keep_going(&self) -> bool {
+        // Sync stopping and a connection change stop either lane (§17.9).
+        if !self.owner.waits.started() || self.owner.connection_changing() {
+            self.interrupted.store(true, Ordering::Release);
+            return false;
+        }
+        // The pause and a metered network hold a trailing upload only.
         (self.item.holds.is_some() || !self.owner.trailing_held())
             && self.owner.send.files_allowed()
     }

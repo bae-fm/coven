@@ -106,7 +106,14 @@ impl ConnectionAttempts {
         let parks = coven_sync::Parks::new();
         #[cfg(any(test, feature = "test-utils"))]
         let attempt_parks = parks.clone();
-        let running = target.awaited(async move { owner.run(connects, epoch, parks).await });
+        let database = self.database.clone();
+        let running = target.awaited(async move {
+            // Closing drops the attempt where it waits, and its owner then
+            // answers the retries it took.
+            if database.until_closing(owner.run(connects, epoch, parks)).await.is_err() {
+                tracing::debug!("the store closed during a connection attempt");
+            }
+        });
         let task = crate::task::spawn_owned(
             "connect to storage",
             self.database.bugs().clone(),

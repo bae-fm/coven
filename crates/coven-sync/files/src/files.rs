@@ -57,7 +57,7 @@ pub use file_upload_settings::UploadSettings;
 use std::{
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
 };
@@ -162,9 +162,10 @@ struct FilesInner<M: FilesMode = Writer> {
     /// `app_retries`' lock: no run serves a retry once it is set, so each
     /// fails with it (E15).
     worker_ended: std::sync::OnceLock<file_upload_pool::WorkerEnd>,
-    /// Connection changes waiting for the uploads in flight to end; while
-    /// any waits, no upload starts.
-    changing: AtomicUsize,
+    /// Connection changes waiting for the transfers under way to stop; while
+    /// any waits, no upload starts, each upload in flight stops at its next
+    /// part, and the download of a pin coven keeps stops (§17.9).
+    changing: watch::Sender<usize>,
     cache: tokio::sync::RwLock<()>,
     reads: Mutex<FileReadLocks>,
     transfers: Arc<TransferBudget>,
@@ -268,7 +269,7 @@ impl<M: FilesMode> FilesInner<M> {
             drain: tokio::sync::Mutex::new(()),
             app_retries: Mutex::new(Vec::new()),
             worker_ended: std::sync::OnceLock::new(),
-            changing: AtomicUsize::new(0),
+            changing: watch::channel(0).0,
             cache: tokio::sync::RwLock::new(()),
             reads: Mutex::new(BTreeMap::new()),
             transfers,
@@ -283,8 +284,9 @@ impl<M: FilesMode> FilesInner<M> {
     }
 }
 impl<M: FilesMode> Files<M> {
-    /// Stop background work, wait for in-flight database and transfer work,
-    /// then release the storage client, while clones of this owner live on.
+    /// Stop background work, wait for in-flight database work and for the
+    /// transfers the store's closing dropped, then release the storage client,
+    /// while clones of this owner live on.
     /// An app retry still waiting fails as the store closes, as does a read
     /// of a file stream still open.
     pub async fn close(&self) {
@@ -433,9 +435,11 @@ impl Files {
         Ok(())
     }
 
-    /// Finish transfers before verifying and committing a connection change.
-    /// No upload starts meanwhile. A failed setup leaves the current
-    /// connection installed.
+    /// Stop transfers before verifying and committing a connection change:
+    /// uploads at their next part, and the download of a pin coven keeps at
+    /// once, each to go on afterwards from what it recorded; other reads and
+    /// a pin the app prepares finish. No upload starts meanwhile. A failed
+    /// setup leaves the current connection installed.
     pub async fn set_storage(
         &self,
         storage: Option<Arc<dyn Storage>>,
@@ -463,19 +467,19 @@ impl Files {
 /// lasts no upload starts, so the run in progress ends once its attempts do;
 /// as it ends, also when its caller is cancelled, the upload worker runs again.
 struct ConnectionChange<'a> {
-    changing: &'a AtomicUsize,
+    changing: &'a watch::Sender<usize>,
     wake: &'a Notify,
 }
 impl<'a> ConnectionChange<'a> {
-    fn start(changing: &'a AtomicUsize, wake: &'a Notify) -> Self {
-        changing.fetch_add(1, Ordering::AcqRel);
+    fn start(changing: &'a watch::Sender<usize>, wake: &'a Notify) -> Self {
+        changing.send_modify(|changing| *changing += 1);
         wake.notify_one();
         Self { changing, wake }
     }
 }
 impl Drop for ConnectionChange<'_> {
     fn drop(&mut self) {
-        self.changing.fetch_sub(1, Ordering::AcqRel);
+        self.changing.send_modify(|changing| *changing -= 1);
         self.wake.notify_one();
     }
 }
@@ -568,8 +572,14 @@ async fn serve_uploads(
                 Err(error) => show_worker_failure(&owner, error).await,
             }
         };
-        let ran =
-            tokio::select! { biased; _ = stopping.changed() => return None, ran = run => ran };
+        // The store beginning to close drops the run where it waits, which
+        // releases its locks to a connection's release (§17.9).
+        let ran = tokio::select! {
+            biased;
+            _ = stopping.changed() => return None,
+            ran = owner.database.until_closing(run) => ran,
+        };
+        let Ok(ran) = ran else { return None };
         if let Err(error) = ran {
             return Some(error);
         }
@@ -666,6 +676,11 @@ impl<M: FilesMode> FilesInner<M> {
             }
         };
         lock.lock_owned().await
+    }
+
+    /// Whether a connection change waits for the transfers under way.
+    fn connection_changing(&self) -> bool {
+        *self.changing.borrow() > 0
     }
 
     pub(crate) fn check_open(&self) -> Result<(), DbError> {

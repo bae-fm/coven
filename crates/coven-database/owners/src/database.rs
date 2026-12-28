@@ -140,6 +140,9 @@ pub struct StoreDatabase<M: Mode = Writer> {
     /// Marks the store's lock closing, for a wait in this process on its
     /// release, once closing begins or the last clone drops.
     closing: Arc<coven_foundation::files::StoreClosingGuard>,
+    /// Kept by each piece of work `until_closing` runs, which closing waits
+    /// for.
+    until_closing: Arc<tokio::sync::watch::Sender<()>>,
     /// What this handle keeps in memory that coven's views read (§4): the
     /// files this process is sending and downloading now, the device's
     /// network as this process last heard of it, and the sync it runs.
@@ -156,6 +159,7 @@ impl<M: Mode> Clone for StoreDatabase<M> {
             bugs: self.bugs.clone(),
             inner: self.inner.clone(),
             closing: self.closing.clone(),
+            until_closing: self.until_closing.clone(),
             facts: self.facts.clone(),
             writer: self.writer.clone(),
         }
@@ -630,6 +634,29 @@ impl<M: Mode> StoreDatabase<M> {
     }
 }
 
+impl<M: Mode> StoreDatabase<M> {
+    /// Run `work`, which may wait on the network, until it ends or the store
+    /// begins closing, which drops it where it waits: what it recorded stays,
+    /// as after a crash. Answers `StoreClosed` for work it dropped. Closing
+    /// waits until the dropped work is gone.
+    pub fn until_closing<'a, F: std::future::Future + 'a>(
+        &'a self,
+        work: F,
+    ) -> impl std::future::Future<Output = Result<F::Output, DbError>> + use<'a, F, M> {
+        // Boxed before the future below is made, which then stays small
+        // whatever `work` keeps.
+        let work = Box::pin(work);
+        async move {
+            let _running = self.until_closing.subscribe();
+            tokio::select! {
+                biased;
+                () = self.closing.closing() => Err(DbError::StoreClosed),
+                done = work => Ok(done),
+            }
+        }
+    }
+}
+
 impl StoreDatabase {
     /// Mark this instance as closing for a reopen to wait on, though workers
     /// still hold clones of it: the facade's owning scope ended (F.4).
@@ -861,6 +888,7 @@ impl StoreDatabase {
         // doesn't stop it partway; the runtime dropping that task can.
         let bugs = self.bugs.clone();
         coven_foundation::task::spawn_completing("close the store", self.bugs.clone(), async move {
+            database.until_closing.closed().await;
             let file_tasks = database.writer.file_tasks.clone().write_owned().await;
             finish_blocking(
                 blocking_completing(
@@ -922,6 +950,8 @@ impl StoreDatabase<ReadOnly> {
 
     /// Wait for active calls and close every clone of this handle.
     pub async fn close(&self) -> Result<(), DbError> {
+        self.begin_close();
+        self.until_closing.closed().await;
         let handle = self.clone();
         finish_blocking(
             blocking_completing("close the store", self.bugs.clone(), move || {

@@ -95,6 +95,17 @@ impl StoreClosingGuard {
         }
     }
 
+    /// Resolves once this instance begins closing. A guard that passed its
+    /// responsibility on never resolves.
+    pub async fn closing(&self) {
+        let Some(entry) = &self.0 else { return std::future::pending().await };
+        let mut phase = entry.phase.subscribe();
+        phase
+            .wait_for(|phase| *phase != LockPhase::Live)
+            .await
+            .expect("a registered lock keeps its sender");
+    }
+
     /// Transfer lifetime responsibility to the successfully constructed owner.
     pub fn disarm(mut self) {
         self.0.take();

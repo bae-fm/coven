@@ -271,9 +271,26 @@ impl StorageConnections {
         Ok(call)
     }
 
+    /// Run `work`, a call that waits on the network or on a person while it
+    /// keeps a lock closing takes, until it ends or the store begins closing,
+    /// which drops it where it waits: `StoreClosed` then.
+    fn unless_closing<'a, T: 'a, E: From<KeyError> + 'a>(
+        &'a self,
+        work: impl Future<Output = Result<T, E>> + 'a,
+    ) -> impl Future<Output = Result<T, E>> + 'a {
+        let ran = self.database.until_closing(work);
+        async move {
+            match ran.await {
+                Ok(done) => done,
+                Err(_closed) => Err(KeyError::StoreClosed.into()),
+            }
+        }
+    }
+
     /// Run `run` under the call lock, in a task of its own.
-    // The task owns both the call and its lock until it finishes, even if the
-    // awaiting app future is dropped. Sign-in deliberately does not spawn.
+    // The task owns both the call and its lock until it finishes or the store
+    // closes, even if the awaiting app future is dropped. Sign-in deliberately
+    // does not spawn.
     pub async fn call<T, E, F>(
         self: &Arc<Self>,
         run: impl FnOnce(Arc<Self>) -> F + Send + 'static,
@@ -290,7 +307,7 @@ impl StorageConnections {
         let owner = self.clone();
         let call = async move {
             let _call = owner.lock_open().await?;
-            Box::pin(run(owner.clone())).await
+            owner.unless_closing(run(owner.clone())).await
         };
         crate::task::spawn_completing("storage call", self.database.bugs().clone(), call).await?
     }
@@ -382,8 +399,8 @@ impl StorageConnections {
         }
     }
 
-    /// Leave the connection released. An active one closes after its pass
-    /// and transfers, and after the credential change running on it, even
+    /// Leave the connection released. An active one closes after its pass,
+    /// with its transfers stopped (§17.9), and after the credential change running on it, even
     /// one whose caller stopped waiting. Retries waiting for a pass wait on,
     /// for the connection that replaces it.
     async fn close_live(&self, live: &mut ConnectionState) -> Result<(), SyncError> {
@@ -411,7 +428,7 @@ impl StorageConnections {
         (stopped, self.close_live(live).await)
     }
 
-    /// Release the current connection after its active pass and transfers,
+    /// Release the current connection after its active pass, with its transfers stopped,
     /// with the files' provider client.
     async fn release(&self, live: &mut ConnectionState) -> Result<(), SyncError> {
         self.stop_following().await;
@@ -430,11 +447,14 @@ impl StorageConnections {
     /// Connect with custody's credentials unless this session already has a
     /// connection, without starting the loop.
     pub async fn connected(&self) -> Result<(), SyncError> {
-        let mut live = self.live.lock().await;
-        if let ConnectionState::Active(_) = &*live {
-            return Ok(());
-        }
-        self.connect(&mut live).await
+        self.unless_closing(async {
+            let mut live = self.live.lock().await;
+            if let ConnectionState::Active(_) = &*live {
+                return Ok(());
+            }
+            self.connect(&mut live).await
+        })
+        .await
     }
 
     /// Finish a setup past its point of no return (§11.6), or else reach the
@@ -500,7 +520,7 @@ impl StorageConnections {
     /// until setup publishes it.
     pub async fn authenticate(&self, access: OAuthAccess) -> Result<(), StorageSetupError> {
         let _call = self.lock_open().await?;
-        self.sign_in.authenticate(access).await
+        self.unless_closing(self.sign_in.authenticate(access)).await
     }
 
     /// Before a store's first setup at a location every member reaches

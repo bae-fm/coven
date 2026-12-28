@@ -1,113 +1,17 @@
 //! What the upload watch shows as files go to storage (§17.4).
 #![cfg(feature = "test-utils")]
 use coven::*;
-use coven_builder::test_support::*;
-use coven_database::Namespace;
 use coven_foundation::clock::HANG_GUARD;
-use coven_storage::test_utils::{BodyFailure, Faults, MemoryStorage};
-use coven_storage::ObjectPath;
-use coven_storage::Storage;
+use coven_storage::test_utils::{BodyFailure, Faults};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// A store on in-memory S3 that takes one request up to `single_limit`
-/// bytes and parts of `part_size`, with uploads paused and passes held: a copy
-/// of the store the test process makes once.
-async fn paused_store(
-    single_limit: u64,
-    part_size: usize,
-) -> (tempfile::TempDir, Arc<MemoryStorage>, CovenHandle) {
-    static MADE: MadeStore = MadeStore::new();
-    let root = tempfile::tempdir().unwrap();
-    let app = Coven::in_memory(root.path().into());
-    let memory = Arc::new(
-        MemoryStorage::builder()
-            .clock(Arc::new(SystemClock))
-            .transfer_limits(single_limit, part_size)
-            .build()
-            .unwrap(),
-    );
-    let make = || async {
-        let root = tempfile::tempdir().unwrap();
-        let app = Coven::in_memory(root.path().into());
-        let memory =
-            Arc::new(MemoryStorage::builder().clock(Arc::new(SystemClock)).build().unwrap());
-        let handle = open(&app, &memory, &closed_store(&app).await).await;
-        handle
-            .setup_s3_storage(
-                memory.config(),
-                "key".into(),
-                SecretText::new("secret".into()),
-                |_| {},
-            )
-            .await
-            .unwrap();
-        handle.set_uploads_paused(true).await.unwrap();
-        handle.close().await.unwrap();
-        (app.copy().await.unwrap(), memory.copy().await)
-    };
-    let directory = MADE.copy(&app, &memory, make).await;
-    let handle = open(&app, &memory, &directory).await;
-    handle.start_sync().await.unwrap();
-    passed(&handle).await;
-    handle.test_hold_passes(true).await;
-    (root, memory, handle)
-}
-
-async fn open(app: &Coven, memory: &Arc<MemoryStorage>, directory: &StoreDir) -> CovenHandle {
-    app.builder()
-        .storage_connector(Connector::new(memory.clone()))
-        .synced_tables(vec![
-            SyncedTable::new("photos", RowIdentity::SharedKey).file_column(FileColumn::new("file"))
-        ])
-        .namespaces(vec![Namespace::new("photos", Provenance::AppProvided, 1 << 30)])
-        .migrations(vec![Migration::addition(
-            1,
-            "photos",
-            "CREATE TABLE photos(id TEXT NOT NULL PRIMARY KEY,file TEXT)",
-        )])
-        .open(directory.id(), |_| ())
-        .await
-        .unwrap()
-}
-
-/// Stage `bytes` for a new photo row and return its file.
-async fn photo(handle: &CovenHandle, id: &str, bytes: Vec<u8>) -> FileRef {
-    let key = id.to_string();
-    let file = handle
-        .test_staged_write(
-            move |batch| Ok::<_, CovenError>(batch.put_file("photos", bytes, coven::Place::Cloud)),
-            move |sql, file| {
-                sql.execute("INSERT INTO photos(id,file) VALUES(?1,?2)", (key, file))?;
-                Ok(file)
-            },
-        )
-        .await
-        .unwrap();
-    handle.file_ref(file).await.unwrap()
-}
+#[path = "support/photos.rs"]
+mod photos;
+use photos::{paused_store, photo, stored};
 
 fn encrypted(file: &FileRef) -> u64 {
     coven_format::file::FileHeader::new(file.size()).encrypted_size().unwrap()
-}
-
-/// Let uploads go until the queue is empty, and return the file as stored,
-/// with the path of its stored object.
-async fn stored(handle: &CovenHandle, file: &FileRef) -> (FileRef, ObjectPath) {
-    handle.set_uploads_paused(false).await.unwrap();
-    let mut queue: coven::LiveQuery<_, coven::CovenError> = handle.subscribe(
-        coven_database::test_utils::LiveSql::of("SELECT count(*) FROM coven_uploads", |r| {
-            r.get::<_, i64>(0)
-        })
-        .one(),
-    );
-    while queue.next_inline().await.unwrap().unwrap() != 0 {}
-    let file = handle.file_ref(file.id()).await.unwrap();
-    let FilePlace::Cloud { location, .. } = file.place() else {
-        panic!("the upload stored the photo");
-    };
-    let object = location.path(handle.store_id());
-    (file, object)
 }
 
 /// What a reader heard of one file: how far its transfer had got, or how
@@ -183,7 +87,7 @@ fn moved(heard: &[Heard]) -> Vec<u64> {
 /// it is removed once stored (E7).
 #[tokio::test]
 async fn a_file_sent_in_one_request_shows_its_bytes_going() {
-    let (_root, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
+    let (_root, _, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
     let file = photo(&handle, "beach", vec![7; 100 * 1024]).await;
     let total = encrypted(&file);
     let mut watch = handle.subscribe_upload_transfers();
@@ -223,7 +127,7 @@ async fn a_file_sent_in_one_request_shows_its_bytes_going() {
 #[tokio::test]
 async fn a_file_sent_in_parts_shows_each_parts_bytes() {
     let part = 64 * 1024;
-    let (_root, memory, handle) = paused_store(part as u64, part).await;
+    let (_root, _, memory, handle) = paused_store(part as u64, part).await;
     let file = photo(&handle, "album", vec![9; 3 * part]).await;
     let total = encrypted(&file);
     let mut watch = handle.subscribe_upload_transfers();
@@ -253,7 +157,7 @@ async fn a_file_sent_in_parts_shows_each_parts_bytes() {
 /// (E8).
 #[tokio::test]
 async fn a_pins_download_shows_its_bytes_arriving() {
-    let (_root, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
+    let (_root, _, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
     let file = photo(&handle, "sunset", vec![3; 300 * 1024]).await;
     let total = encrypted(&file);
     let (file, object) = stored(&handle, &file).await;
@@ -296,7 +200,7 @@ async fn a_pins_download_shows_its_bytes_arriving() {
 /// not as stored (E7).
 #[tokio::test]
 async fn a_refused_upload_is_heard_as_failed() {
-    let (_root, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
+    let (_root, _, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
     let file = photo(&handle, "beach", vec![7; 100 * 1024]).await;
     let mut watch = handle.subscribe_upload_transfers();
     watch.next().await.unwrap();
@@ -317,7 +221,7 @@ async fn a_refused_upload_is_heard_as_failed() {
 #[tokio::test]
 async fn an_upload_the_pause_stops_is_heard_as_held() {
     let part = 64 * 1024;
-    let (_root, memory, handle) = paused_store(part as u64, part).await;
+    let (_root, _, memory, handle) = paused_store(part as u64, part).await;
     let file = photo(&handle, "album", vec![9; 3 * part]).await;
     let mut watch = handle.subscribe_upload_transfers();
     watch.next().await.unwrap();
@@ -337,7 +241,7 @@ async fn an_upload_the_pause_stops_is_heard_as_held() {
 /// never as finished, and its failure goes to the pin's call (E8).
 #[tokio::test]
 async fn a_pins_failed_download_is_heard_as_failed() {
-    let (_root, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
+    let (_root, _, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
     let file = photo(&handle, "sunset", vec![3; 300 * 1024]).await;
     let (file, object) = stored(&handle, &file).await;
     let mut watch = handle.subscribe_download_transfers();
@@ -371,7 +275,7 @@ async fn a_pins_failed_download_is_heard_as_failed() {
 /// (E8).
 #[tokio::test]
 async fn a_pins_dropped_download_is_heard_as_dropped() {
-    let (_root, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
+    let (_root, _, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
     let file = photo(&handle, "sunset", vec![3; 300 * 1024]).await;
     let (file, object) = stored(&handle, &file).await;
     let mut watch = handle.subscribe_download_transfers();
@@ -397,7 +301,7 @@ async fn a_pins_dropped_download_is_heard_as_dropped() {
 /// Closing the store ends the watch.
 #[tokio::test]
 async fn closing_the_store_ends_the_upload_watch() {
-    let (_root, _memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
+    let (_root, _, _memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
     let mut watch = handle.subscribe_upload_transfers();
     watch.next().await.unwrap();
     handle.close().await.unwrap();

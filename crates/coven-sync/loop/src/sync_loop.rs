@@ -186,7 +186,8 @@ impl SyncLoop {
             self.gone()
         })
     }
-    /// Queue stopping after the active pass and this connection's transfers.
+    /// Queue stopping after the active pass, releasing this connection's
+    /// transfers, which stop as a connection change stops them (§17.9).
     /// Stopping writes nothing the sync state reads; a release failure is
     /// recorded as the last pass's failure.
     /// Retry requests no pass has taken are answered `NotSyncing` now. The
@@ -213,8 +214,8 @@ impl SyncLoop {
             self.gone()
         })
     }
-    /// Finish active work and this connection's transfers, then end this
-    /// loop. The store's owner closes its transfers and database.
+    /// Finish the active pass and stop this connection's transfers, then end
+    /// this loop. The store's owner closes its transfers and database.
     pub async fn close(&self) -> Result<(), SyncError> {
         let (send, receive) = oneshot::channel();
         self.commands.send(Command::Close(send)).map_err(|_| self.gone())?;
@@ -581,7 +582,7 @@ async fn serve(
                         }
                     }
                     // Transfers outlive this connection's loop; the store's
-                    // owner closes them. This connection's transfers finish first.
+                    // owner closes them. This connection's transfers stop first.
                     Some(Command::Close(reply)) => {
                         // Held outside the work, so a panic below answers it.
                         *closing = Some(reply);
@@ -649,7 +650,14 @@ async fn serve(
                         Err(error) => break give_up(&sync, error).await,
                     };
                     let actions = sync.waits.app_actions();
-                    let (passed, moving) = moving_pass(&sync, &codes).await;
+                    let passing = sync.database.until_closing(moving_pass(&sync, &codes));
+                    let Ok((passed, moving)) = passing.await else {
+                        // The store is closing: the pass was dropped where it
+                        // waited. The owner closes this loop next.
+                        requests.answer(&RetryOutcome::NotSyncing);
+                        started = false;
+                        continue;
+                    };
                     if let Err(error) = moving {
                         let (end, shown) = fail_pass(&sync, error).await;
                         requests.answer(&PassFailure::Failed { error: shown }.into());

@@ -100,7 +100,7 @@ impl Files {
         };
         let storage = super::file_storage::connected(self.inner.settled().await?)?;
         let path = location.path(self.inner.directory.id());
-        let remote = match storage.status(&path).await? {
+        let remote = match self.inner.database.until_closing(storage.status(&path)).await?? {
             Some(object) => complete(&file, &object).map(|()| true),
             None => Ok(false),
         };

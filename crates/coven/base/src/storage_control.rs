@@ -105,7 +105,8 @@ impl StorageConnections {
         Ok(())
     }
 
-    /// Stop after the active pass and transfers, release the provider
+    /// Stop after the active pass, with each upload stopped at its next part,
+    /// release the provider
     /// client, then record the location as custody holds it; keys,
     /// credentials and location remain (E5). Retry requests no pass has
     /// taken are answered `NotSyncing` first. Stopping holds the call lock
@@ -154,7 +155,8 @@ impl StorageConnections {
         }
     }
 
-    /// Finish the connection's work, then release custody owners.
+    /// End the connection's work, then release custody owners. Closing the
+    /// database's store has dropped what waits on the network.
     pub async fn close(&self) -> Result<(), SyncError> {
         self.files.closing();
         // A sharing job being followed stops here; the next open resumes it.

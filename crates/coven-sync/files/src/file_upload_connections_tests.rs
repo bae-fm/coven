@@ -111,6 +111,71 @@ async fn a_retry_after_a_lost_reply_sends_only_the_parts_the_provider_lacks() {
     f.close().await;
 }
 
+/// A connection change waits for the part in flight, not for the file: the
+/// upload stops at its next part, and an app retry that covers it is
+/// answered once the next run has sent it (§17.9).
+#[tokio::test]
+async fn a_connection_change_stops_an_upload_at_its_next_part() {
+    let f = Fixture::with_parts_together(Provenance::AppProvided).await;
+    f.files.stop_background_for_counts().await;
+    uploads(&f, 1);
+    let gate = Arc::new(Semaphore::new(0));
+    f.storage.gate_parts(gate.clone()).await;
+    let file = f.attach("files", "video", vec![9; CHUNK * 3]).await;
+    f.set_uploads_paused(false).await;
+    let answer = f.files.inner.ask_retry().unwrap();
+    let run = f.files.inner.drain_uploads();
+    tokio::pin!(run);
+    tokio::select! {
+        ran = &mut run => panic!("the run ended with no part confirmed: {ran:?}"),
+        () = until_parts(&f, 1) => {}
+    }
+    let change = f.files.set_storage(Some(f.storage.clone()), std::future::ready(Ok(())));
+    tokio::pin!(change);
+    assert!(futures_util::poll!(&mut change).is_pending());
+    gate.add_permits(1);
+    let (ran, changed) = tokio::time::timeout(HANG_GUARD, async { tokio::join!(run, change) })
+        .await
+        .expect("the change waits for one part");
+    changed.unwrap();
+    assert_eq!(ran.unwrap(), DrainOutcome::Drained { uploaded: 0 });
+    assert_eq!(parts(&f), 1);
+    assert!(f.queued(&file).await);
+    gate.add_permits(64);
+    f.files.inner.drain_uploads().await.unwrap();
+    assert_eq!(answer.answered().await.unwrap(), DrainOutcome::Drained { uploaded: 1 });
+    assert_eq!(parts(&f), 4, "no part went twice");
+    f.close().await;
+}
+
+/// Stopping sync stops an upload at its next part while the connection is
+/// still in place, as during a pass, and an app retry that covers it hears
+/// that sync isn't running, not that the upload was tried (§17.4).
+#[tokio::test]
+async fn a_retry_covering_an_upload_that_stopping_sync_cuts_hears_not_syncing() {
+    let f = Fixture::with_parts_together(Provenance::AppProvided).await;
+    f.files.stop_background_for_counts().await;
+    uploads(&f, 1);
+    let gate = Arc::new(Semaphore::new(0));
+    f.storage.gate_parts(gate.clone()).await;
+    let file = f.attach("files", "video", vec![9; CHUNK * 3]).await;
+    f.set_uploads_paused(false).await;
+    let answer = f.files.inner.ask_retry().unwrap();
+    let run = f.files.inner.drain_uploads();
+    tokio::pin!(run);
+    tokio::select! {
+        ran = &mut run => panic!("the run ended with no part confirmed: {ran:?}"),
+        () = until_parts(&f, 1) => {}
+    }
+    f.files.inner.waits.sync_stopped().await.unwrap();
+    gate.add_permits(1);
+    tokio::time::timeout(HANG_GUARD, run).await.expect("the upload stops at its part").unwrap();
+    assert_eq!(answer.answered().await.unwrap(), DrainOutcome::NotSyncing);
+    assert_eq!(parts(&f), 1);
+    assert!(f.queued(&file).await);
+    f.close().await;
+}
+
 /// Ana's video sends two parts at once with the upload limit at 2 when she
 /// adds a photo. The photo waits for a connection; when the video's first
 /// part in flight ends, the photo takes the connection it frees, before the

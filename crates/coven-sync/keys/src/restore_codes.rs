@@ -130,11 +130,19 @@ impl RestoreCodes {
             let owner = guard.as_ref().ok_or(DbError::StoreClosed)?;
             // Reject missing location before publishing a new binding.
             coven_storage::recorded_config(&owner.directory)?.ok_or(SyncError::NoStorage)?;
-            sync.replace_member_keys().await?;
-            Ok(sync
-                .finish_member_keys(true, |identity, store| owner.refresh_code(identity, store))
-                .await?
-                .expect("the initiating replacement owns code completion"))
+            let replaced = async {
+                sync.replace_member_keys().await?;
+                Ok::<_, SyncError>(
+                    sync.finish_member_keys(true, |identity, store| {
+                        owner.refresh_code(identity, store)
+                    })
+                    .await?
+                    .expect("the initiating replacement owns code completion"),
+                )
+            };
+            // Closing the store drops the change where it waits; what it
+            // journaled goes on as the store opens again.
+            owner.database.until_closing(replaced).await?
         };
         coven_foundation::task::spawn_completing(
             "replace member keys",
@@ -191,7 +199,8 @@ impl RestoreCodes {
             let next = owner.s3_connection(key)?;
             next.validate()?;
             refuse_after_leaving(&owner.database, &owner.identity).await?;
-            sync.use_access_key(access_key_id, owner.install(next, live.as_ref())).await
+            let used = sync.use_access_key(access_key_id, owner.install(next, live.as_ref()));
+            owner.database.until_closing(used).await?
         };
         coven_foundation::task::spawn_completing("use the access key", self.bugs.clone(), using)
             .await?

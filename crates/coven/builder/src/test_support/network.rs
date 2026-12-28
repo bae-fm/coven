@@ -27,8 +27,9 @@ impl std::ops::Deref for Device {
 }
 
 impl Device {
-    /// Stop sync, which returns once the active pass and this connection's
-    /// transfers have finished and the provider's client is released (E5).
+    /// Stop sync, which returns once the active pass has finished, this
+    /// connection's transfers have stopped and the provider's client is
+    /// released (E5).
     /// Then no pass or upload runs until sync starts again.
     pub async fn stop_sync(&self) {
         self.connector.stop(&self.handle).await;

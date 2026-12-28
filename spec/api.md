@@ -3176,10 +3176,15 @@ impl CovenHandle {
 
     /// Closes the store: stops syncing, operation and file work, closes every
     /// connection, erases the unlocked custody sessions and releases the writer
-    /// lock. A deletion writing its record finishes that first, so no later open
-    /// meets the write half done. Open file streams and outstanding file I/O
-    /// retain their shared deletion guards. Later database calls on any clone
-    /// fail with `DbError::StoreClosed`; custody calls fail with `KeyError::StoreClosed`.
+    /// lock. Closing waits for no answer from storage or from a person. Coven
+    /// drops each upload, download, read and status request under way, the
+    /// sync pass, and each call waiting on storage or a sign-in; a dropped
+    /// call fails with `StoreClosed`. Coven keeps what that work recorded, and
+    /// the next open goes on from there, as after a crash (§17.9, Appendix
+    /// F.4). A deletion writing its record finishes that first, so no later
+    /// open meets the write half done. Open file streams and outstanding file
+    /// I/O retain their shared deletion guards. Later database calls on any
+    /// clone fail with `DbError::StoreClosed`; custody calls fail with `KeyError::StoreClosed`.
     /// Reports every failure of closing workers and connections, one alone as
     /// itself and several chained as `SyncError::Cleanup`; cancellation does
     /// not stop closing.
@@ -3199,7 +3204,9 @@ impl CovenHandle {
     /// removal applied, or with no storage set up, it closes, a failure
     /// there being `Closing`, and deletes as `Coven::discard_store`. A device
     /// already stopped for good publishes nothing. The call runs to its end
-    /// even if the app drops its future. Only this device leaves: the
+    /// even if the app drops its future. Closing the store while the removal
+    /// is being published ends it there: the call fails `Unfinished`, and the
+    /// deletion stays recorded, as after a crash. Only this device leaves: the
     /// person's restore code and S3 key stay.
     pub async fn delete_store(&self, unsent: IfUnsent) -> Result<(), StoreDeletionError>;
 
@@ -5416,8 +5423,8 @@ loop {
   access is published as `Set access` before committing the new credentials.
 - A started connection runs one complete sync at a time, immediately after a
   local write or `sync_now`, and every 30 seconds while idle, subject to
-  connection backoff and provider cooldowns. Stopping and closing finish the
-  active pass first.
+  connection backoff and provider cooldowns. Stopping finishes the active pass
+  first; closing ends it where it waits.
   - `sync_often(interval)` makes idle passes come at most `interval` apart
     until the `SyncOftenGuard` it returns drops, such as while a screen shows
     a restore code and waits for the new device to register. With several
@@ -5659,8 +5666,9 @@ loop {
   account and makes a new connection, with no app call.
 - `stop_sync` first records sync not running, which `coven_retry_effect`
   shows, and answers
-  the waiting retries; then the active pass and transfers finish, the
-  providers are released and the location recorded, and it returns. Once it
+  the waiting retries; then the active pass finishes, each upload stops at its
+  next part ([§17.9](coven.md#179-uploads)), the providers are released and the
+  location recorded, and it returns. Once it
   has, no pass or upload runs until sync starts again. It holds the store's
   call lock throughout, so a `start_sync` asked meanwhile starts after it, and it
   finishes even if the app drops its future. Keys, credentials and location
@@ -6948,7 +6956,8 @@ impl CovenHandle {
 
     /// Stops syncing, retaining keys, credentials and location: once
     /// `coven_retry_effect` says sync isn't running and the waiting retries
-    /// are answered `NotSyncing`, the active pass and transfers finish, the
+    /// are answered `NotSyncing`, the active pass finishes and each upload
+    /// stops at its next part, keeping what was confirmed, the
     /// providers are released, and it returns. A `start_sync` asked
     /// meanwhile starts after it; dropping the future leaves it to finish.
     /// A release failure is recorded as the last pass's failure, without a
@@ -7781,6 +7790,8 @@ impl CovenHandle {
     /// Optional early retry of recoverable uploads; coven retries on its own.
     /// It joins the uploads in progress, covers every queued file that can
     /// retry whatever its delay, and returns once each one's attempt ended.
+    /// An attempt that a connection change stops at its next part doesn't
+    /// end it: the retry is answered once a later run has tried the upload.
     /// While uploads are paused it tries only bound ones and returns
     /// `Paused`, and while the setting holds trailing uploads on a metered
     /// network it does the same and returns `Metered`. While a
@@ -8741,7 +8752,8 @@ impl CovenHandle {
     /// refuses, or one that can't write, fails the check with `Check`, and
     /// nothing changes. `cancel` stops the check after its step in flight,
     /// deleting its test object, and the call fails `Cancelled`; once the
-    /// check passed, the call ignores it and runs to its end.
+    /// check passed, the call ignores it and runs to its end, unless the store
+    /// closes.
     /// Then the call journals the admin entry that sets this member's
     /// access record to the key (§10), takes the key in custody and the
     /// connection, and claims the entry through the checked connection;

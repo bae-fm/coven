@@ -54,7 +54,7 @@ impl StorageConnections {
     /// The signed-in OneDrive account's root folder.
     pub async fn onedrive_root(&self) -> Result<StorageFolder, StorageSetupError> {
         let _call = self.lock_open().await?;
-        self.folders.onedrive_root().await
+        self.unless_closing(self.folders.onedrive_root()).await
     }
 
     /// The folders inside `parent` in the signed-in OneDrive account.
@@ -63,7 +63,7 @@ impl StorageConnections {
         parent: &StorageConfig,
     ) -> Result<Vec<StorageFolder>, StorageSetupError> {
         let _call = self.lock_open().await?;
-        self.folders.onedrive_folders(parent).await
+        self.unless_closing(self.folders.onedrive_folders(parent)).await
     }
 
     /// Create the folder `name` inside `parent` in the signed-in OneDrive account.
@@ -83,7 +83,7 @@ impl StorageConnections {
     /// The shared folders of the signed-in Dropbox account.
     pub async fn dropbox_shared_folders(&self) -> Result<Vec<StorageFolder>, StorageSetupError> {
         let _call = self.lock_open().await?;
-        self.folders.dropbox_shared_folders().await
+        self.unless_closing(self.folders.dropbox_shared_folders()).await
     }
 }
 

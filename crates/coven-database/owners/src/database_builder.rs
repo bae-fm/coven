@@ -514,6 +514,7 @@ impl DatabaseBuilder {
         let store = StoreDatabase {
             observer: observer.clone(),
             closing: Arc::new(lock.closing_guard()),
+            until_closing: Arc::new(tokio::sync::watch::Sender::new(())),
             facts: facts.clone(),
             writer: WriterParts {
                 file_tasks: Arc::new(tokio::sync::RwLock::new(())),
@@ -648,6 +649,7 @@ impl DatabaseBuilder {
         Ok(StoreDatabase {
             observer: observer.clone(),
             closing: Arc::new(lock.closing_guard()),
+            until_closing: Arc::new(tokio::sync::watch::Sender::new(())),
             facts,
             writer: (),
             bugs: self.directory.bugs().clone(),

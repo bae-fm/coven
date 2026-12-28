@@ -23,6 +23,34 @@ async fn receiver(a: &Fixture, file: &FileRef) -> (Fixture, FileRef) {
     (b, remote)
 }
 
+/// Closing the store ends a status call whose request storage never
+/// answers (§17.7).
+#[tokio::test]
+async fn closing_the_store_ends_a_status_request_never_answered() {
+    let f = Fixture::new(Provenance::AppProvided).await;
+    let file = f.attach("files", "photo", vec![1; CHUNK]).await;
+    f.drain().await;
+    let stored = f.database.file_ref(file.id()).await.unwrap();
+    let (started, starting) = tokio::sync::oneshot::channel();
+    let (_resume, held) = tokio::sync::oneshot::channel();
+    f.storage.hold_next_request(started, held).await;
+    let status = f.files.file_status(&stored);
+    tokio::pin!(status);
+    tokio::select! {
+        status = &mut status => panic!("the status request was not held: {status:?}"),
+        started = starting => started.unwrap(),
+    }
+    f.database.begin_close();
+    let status = tokio::time::timeout(coven_foundation::clock::HANG_GUARD, status)
+        .await
+        .expect("the status call ends");
+    assert!(
+        matches!(status, Err(FileReadError::Database(coven_database::DbError::StoreClosed))),
+        "{status:?}"
+    );
+    f.close().await;
+}
+
 /// A file staged on this device only, with no upload, reads here from
 /// coven's copy and is `DeviceOnly` with no storage request; another device
 /// sees it on this one, can't read it, and nothing waits for it. No device

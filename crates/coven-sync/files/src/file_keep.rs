@@ -23,8 +23,9 @@ use std::sync::Arc;
 enum Kept {
     /// The pin is made, in the write that ended its request.
     Made,
-    /// A metered network the app keeps files off held its download (§17.8):
-    /// nothing was made, and nothing failed.
+    /// A metered network the app keeps files off held its download (§17.8),
+    /// or a connection change stopped it: nothing was made, and nothing
+    /// failed.
     Held,
     /// Its request ended in a write since it was read, by the app's unpin or
     /// the file leaving: nothing was made.
@@ -75,9 +76,9 @@ impl FilesInner {
                 // The write making the pin ended its request, or a write
                 // since the read above did.
                 Ok(Kept::Made | Kept::Ended) => self.ended_here(&request),
-                // A metered network the app keeps files off holds it; the
-                // upload worker runs again as the network or the setting
-                // changes (§17.8).
+                // A metered network the app keeps files off, or a connection
+                // change, holds it; the upload worker runs again as the
+                // network or the setting changes, or the change ends (§17.8).
                 Ok(Kept::Held) => {}
                 // The file left the bytes while they downloaded: the write
                 // taking it off them ended the request, and nothing was kept.
@@ -112,7 +113,8 @@ impl FilesInner {
     }
 
     /// Make the cache copy: from coven's copy while the request keeps one,
-    /// or else downloaded; `None` when a metered network held the download.
+    /// or else downloaded; `None` when a metered network held the download,
+    /// or a connection change stopped it.
     async fn keep(
         self: &Arc<Self>,
         file: &FileRef,
@@ -137,7 +139,15 @@ impl FilesInner {
                 }
             }
         }
-        self.download_whole(file.clone()).await
+        // A connection change, a stop of sync among them, waits for the pins'
+        // lock this holds: the download stops where it is, keeping the bytes
+        // it wrote, and the worker goes on with it once the change ends.
+        let mut changing = self.changing.subscribe();
+        tokio::select! {
+            biased;
+            Ok(_) = changing.wait_for(|changing| *changing > 0) => Ok(None),
+            downloaded = self.download_whole(file.clone()) => downloaded,
+        }
     }
 
     /// Write the stored object coven's copy encrypts to, chunk by checked

@@ -6285,7 +6285,8 @@ and so does one that can read the store but not write it: the device keeps
 its key, the record and its journal as they were. The app can cancel the
 call while the check runs. The check then stops after its step in flight
 and deletes its test object, and nothing changes. Once the check passes, the
-call ignores a cancel and runs to its end.
+call ignores a cancel and runs to its end, unless the store closes
+(Appendix F.4).
 
 Nothing is held back until the entry lands. Whether a key reaches storage is
 the provider's business: a key made in the console works whether or not a
@@ -8680,11 +8681,12 @@ keeps the place until it ends.
 
   A read the cache or this device's copy serves never waits. A read that waits
   holds no lock a connection change takes, and a caller that stops waiting
-  drops it, leaving nothing behind. Closing the store ends a waiting read with
-  `StoreClosed`. An attempt that ends without a connection (sync stops, or the
-  attempt gives up) leaves the state released,
-  and the waiting read fails with `NoStorage`; one that keeps backing off keeps
-  the read waiting. Ben's phone opens with no network: the attempt backs off,
+  drops it, leaving nothing behind. Closing the store ends a read that waits,
+  for a connection or for storage's answer, with `StoreClosed`. An attempt that
+  ends without a connection (sync stops, or the attempt gives up) leaves the
+  state released, and the waiting read fails with `NoStorage`; one that keeps
+  backing off keeps the read waiting. Ben's phone opens with no network: the
+  attempt backs off,
   and the covers on screen wait, showing their plain tile, then load as it
   connects. Status (§17.6) waits and fails the same way. Uploads and pins
   don't wait inside an attempt, which would hold the locks a connection change
@@ -8705,7 +8707,8 @@ cache ranges. Two kinds of work download a file:
   file tries again (`AppAction`).
 - **A pin coven keeps** for a file kept here (§17.8). Nothing calls again for
   it, so coven retries it itself, under the shared backoff (`Automatic`), and
-  its record has subject `Keep`.
+  its record has subject `Keep`. A connection change stops its download,
+  which records nothing, and coven goes on with it afterwards (§17.9).
 
 Only a pin's failure becomes a pending record, one download record per stored
 file (§19.1), naming the first unmet condition. A pin is a lasting wish for the
@@ -9109,10 +9112,13 @@ to the same limit, so a cover never waits behind the photos (§17.4).
   catch-up (§5.4) and a connection change start no new upload of either lane.
   Uploads in flight finish or stop at their next part, and the worker starts
   again when the condition ends. A connection
-  change waits for the uploads in flight before it swaps the connection.
+  change stops them at their next part (below), and waits for that before it
+  swaps the connection.
 - `retry_uploads_now` joins the uploads in progress rather than waiting for
   them. It covers every queued file that can retry, whatever its delay, and
-  returns once each one's attempt has ended. While uploads are paused it tries
+  returns once each one's attempt has ended; an attempt that a connection
+  change stops at its next part doesn't count, so the retry waits for a later
+  run to try that upload. While uploads are paused it tries
   only bound ones, and says uploads are paused if it covers a trailing one;
   while sync is stopped it tries none, and says sync isn't running. What it
   covers comes from a read of the queue made after it was asked: one asked as
@@ -9121,9 +9127,26 @@ to the same limit, so a cover never waits behind the photos (§17.4).
 - **Same stops as writes.** File sends follow the stuck-device rule (§5.4) and the
   removal cut-off (§14.1). Parts the provider confirmed stay recorded for
   resuming; no time-based permission to send is needed.
-- **Stopping sync** waits for transfers in progress, and no upload of either
-  lane starts until sync starts again, though an admin call or unlocking the
-  store key connects the handle meanwhile (§17.4). The worker reads whether
+- **Stopping sync and a connection change stop uploads at their next part.**
+  Ana turns sync off while her 2 GB video is half sent: the part in flight is
+  confirmed and recorded, no other starts, and `stop_sync` returns without
+  waiting for the rest of the file. The upload stays queued with its provider
+  session, and resumes from every confirmed part once sync starts. A
+  connection change, as after an iCloud account change, stops uploads the same
+  way, and the worker goes on with them on the new connection; an app retry
+  covering one is answered once that later run has tried it. A file sent in
+  one request has no part to stop at, so both wait for its request. The
+  download of a pin coven keeps stops at once, keeping the bytes it wrote
+  (§17.8), and coven goes on with it afterwards. A read and a pin the app
+  prepares finish, since only their caller could start them again.
+- **Closing the store waits for no transfer.** Closing drops each upload,
+  download and read under way, so a provider that never answers holds nothing
+  up (Appendix F.4). Ana quits while a track uploads: the app closes
+  at once, and the next open resumes the track from its confirmed parts, as
+  after a crash.
+- **While sync is stopped**, the upload worker starts no upload of either
+  lane, though an admin call or unlocking the store key connects the handle
+  meanwhile (§17.4). The worker reads whether
   sync is started from `coven_retry_effect`, as the sync state's
   `NotSyncing` wait does (§19.1). Requests made outside the pass count as well
   as those inside it (§21.1).
@@ -14467,7 +14490,20 @@ above.
 ### F.4 Opening, closing and sync
 
 - **Closing.** Closing a handle, or dropping its last clone, marks its store as
-  closing before releasing its owners. Blocking work keeps the database
+  closing before releasing its owners.
+- **The mark ends what waits on the network or on a person,** so that closing
+  never waits for an answer that may not come: uploads, downloads and reads
+  under way, the sync pass, the connection attempt, the calls on the
+  connection (setup, unlocking store keys, admin calls, sign-in and folder
+  listings), and the operations and key changes that run as their own tasks.
+  Closing drops each of these where it waits, and a caller that still waits
+  gets `StoreClosed`. Closing then waits until the dropped work is gone. The
+  store keeps what that work recorded, and the next open goes on from there,
+  as after a crash: Ana quits while a setup waits on a bucket that stopped
+  answering, the window closes, and the next open undoes the setup. A
+  deletion that a close ends stays recorded (§11.6). Closing still waits for
+  what ends by itself, as the blocking work below does.
+- **Blocking work and closing.** Blocking work keeps the database
   connections and writer lock until it finishes; subscriptions keep only their
   active database reads.
 - **Bytes still being written for a call** keep them too: a pin's cache
@@ -14503,13 +14539,15 @@ above.
   Starting again keeps the running loop, or the connection attempt under way,
   which tries a failure a person clears once more (§6.7).
 - **`stop_sync`** answers the waiting retries that sync isn't running, then
-  releases the providers after the active pass and transfers, and returns.
+  releases the providers after the active pass, with each upload stopped at
+  its next part (§17.9), and returns.
   It holds the call lock throughout, so a start can't overtake its release.
   It keeps session keys, location and credentials. Status reports completion, or
   `Failed` with its cause, without a pending connection record (api.md E5).
 - **Custody.** A closed custody owner is represented by the absence of its held
   custody, with no separate closed flag. Storage calls serialize with closing;
-  calls already started finish even if the app drops their future. Sign-in stays
+  a call already started goes on though the app drops its future, until it
+  ends or the store closes. Sign-in stays
   cancellable while presenting or exchanging credentials (api.md E5).
 - **Credentials.** One credential owner serves an open store for its
   lifetime, connected or not; a change that needs the connection is given
@@ -14517,6 +14555,8 @@ above.
   a read of the restore code, the location or the credentials waits for the
   change in flight and sees what it left. A connection closes only after the
   change running on it, even one whose caller stopped waiting (api.md E9).
+  Closing the store drops that change where it waits, and the next open goes
+  on from what it journaled.
 
 ### F.5 Code conventions
 

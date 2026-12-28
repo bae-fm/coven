@@ -905,25 +905,30 @@ impl<M: FilesMode> UploadedFile<M> {
         end: u64,
         received: &ByteProgress,
     ) -> Result<Vec<u8>, FileReadError> {
-        let storage = super::file_storage::connected(self.owner.storage_state())?;
-        let size = self.header.encrypted_size().map_err(|_| self.integrity())?;
-        let parts = self
-            .parts
-            .get_or_init(|| storage.read_part_size().map(|part| parts::HeldParts::new(part, size)));
-        let (owner, file, path) = (&self.owner, &self.file, &self.path);
-        match parts {
-            None => fetch(owner, file, path, storage.as_ref(), start, end, received).await,
-            Some(parts) => {
-                parts
-                    .read(start, end, received, |from, to, heard| {
-                        let storage = storage.clone();
-                        async move {
-                            fetch(owner, file, path, storage.as_ref(), from, to, &heard).await
-                        }
-                    })
-                    .await
+        // Every request a read or a pin makes goes through here, so closing
+        // the store ends each, releasing the locks it holds.
+        let fetching = async {
+            let storage = super::file_storage::connected(self.owner.storage_state())?;
+            let size = self.header.encrypted_size().map_err(|_| self.integrity())?;
+            let parts = self.parts.get_or_init(|| {
+                storage.read_part_size().map(|part| parts::HeldParts::new(part, size))
+            });
+            let (owner, file, path) = (&self.owner, &self.file, &self.path);
+            match parts {
+                None => fetch(owner, file, path, storage.as_ref(), start, end, received).await,
+                Some(parts) => {
+                    parts
+                        .read(start, end, received, |from, to, heard| {
+                            let storage = storage.clone();
+                            async move {
+                                fetch(owner, file, path, storage.as_ref(), from, to, &heard).await
+                            }
+                        })
+                        .await
+                }
             }
-        }
+        };
+        self.owner.database.until_closing(fetching).await?
     }
 }
 
