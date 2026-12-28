@@ -1741,7 +1741,21 @@ A kept row holds only what no removal rule decides: its merge records, its
 creation, its frozen lost values and the cells concurrent writes displaced.
 Whether it shows, and the taken-out record that holds it out, are worked out
 again from those records under the schema the device has now, whenever a
-snapshot reads the kept rows or a slot puts them back. Ana's album `first` is
+snapshot reads the kept rows or a slot puts them back.
+
+A row that isn't kept can show under the unsent writes and be taken out without
+them, or the reverse. Ana's unsent write moves release `r` from album `a` to
+album `b`, and Ben deletes album `a` without having seen the move. Her move
+leaves `r` shown, so the device keeps aside `r` and none of its tracks. Without
+her write `r` and each of its tracks are out, and under it they show. So a
+snapshot works out whether a row shows, from those records, for each row the
+kept rows reach through children and rivals, as the store holds them or as the
+slots alone leave them. Every other row reads the same of itself, its parents
+and its rivals either way, so what the device recorded for it stands
+([`removal_unreached`](proofs/merge/CovenMerge/Audience.lean)). A migration
+that drops a table freezes those taken-out records of its rows (§18.7).
+
+Ana's album `first` is
 taken out by its CHECK `count > 0` once Ben sets its count to −1, while her
 title edit waits unsent and keeps the album aside. Her next migration drops
 that CHECK. A snapshot her device writes while her writes wait shows the album:
@@ -2550,6 +2564,34 @@ gives "Plan" up, and note 1's update points it at note 3, so note 3 goes in
 first: Ben's triggers see it while its parent is missing, and every foreign key
 holds again by the commit. Nothing else about the order across rows is promised;
 a reload inserts the rows it installs a table at a time (§16.5).
+
+**Which rows coven judges again.** After a write or a slot, coven judges again
+only the rows whose verdict can differ, and keeps what it recorded for the rest.
+A row below another reads two things of it: its generation, which says whether
+the reference is stale and what set null puts in its place, and whether the rules
+take it out. A rival reads what a row claims while it competes. Ana sets her
+profile picture: her row names a new file, keeps its generation and stays shown,
+so coven judges none of her 50,000 plays, on her laptop or on the phone that
+receives the write.
+
+- Coven judges each changed row with its parents and rivals, as they were before
+  the change and as they are after it.
+- Coven also judges the row's children when the row's generation differs between
+  the two, or whether it is out after the first pass or at the end (below).
+- Coven also judges the row's rivals when what it claims among the first pass's
+  survivors differs.
+- Coven repeats these steps for each row it reaches, until it reaches no more.
+  Each time coven finds children to judge, it reads twice as many levels down as
+  the time before, so a long chain of rows takes few rounds.
+
+Three kinds of change judge every row below a changed row, whatever differs,
+since what coven recorded before doesn't say what those rows were:
+
+- A row that was out, which a local write puts back. The app can put it back as
+  it was with a new row under it, which the write doesn't judge alone (§9.3).
+- The rows a migration writes, and the rows of each table whose rules it
+  changes, since the records were made under the old rules (§18.1).
+- The rows of a reload, whose records the snapshot replaced (§16.5).
 
 A row can be out for several reasons at once, and comes back only when none
 holds. Its record names every reason that holds once the rules have run. Todos
@@ -12393,14 +12435,12 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   whole merge state, uses that read. Reading them again at each stage took 25 statements a
   row instead of 22 for a write inserting tracks under existing albums, and
   four or five more for each track a move of its album carried.
-- **A local write judges the rows below a row it updates only when a rule reads
-  what changed.** The rules of §8.4 read a row's generation, references, CHECK
-  results and unique values, and its circle. An update of a shown row that leaves
-  those as they were takes no other row out and brings none back, so coven judges
-  that row with the parents and rivals its own removal depends on, and none of
-  the rows below it. When a person who has 50,000 plays changes their name, the
-  write judges none of the plays. Applying a slot judges the rows below each row
-  that the slot changes.
+- **A write and a slot judge the rows below a row only when its generation or
+  removal differs** (§8.4). A rule reads nothing else of a parent, so a new name,
+  a new unique value or a new file leaves the rows below as they were. Judging
+  the rows below every changed reference instead made setting a profile picture
+  in a test build of bae judge each of the person's 1,000 plays and ratings,
+  which took 1.4 to 2.5 seconds.
 - **A write walks its moves for new files only when a move can need one.**
   A row moved to another audience gets a new file there for each file it
   names (§17.2), so before coven records a write it finds every row the
@@ -15094,6 +15134,8 @@ Write-ups explain each model and state its assumptions:
 | After each arriving write, a device's lost values are exactly the rule's: a value is lost when some write replaced it in place (set the same cell in the same generation, or deleted that generation) and none of those writes had read it. So a lost value stops being lost only when a write that read it replaces it in place | `step_lost`, `seen_replacer_not_lost` | `proofs/merge/CovenMerge/StepLost.lean`; `proofs/merge/CovenMerge/Causality.lean` | §8.2 |
 | The removal rules give the same rows in any order | `device_converges`, `rule_order_converges` | `proofs/merge/CovenMerge/Removal.lean` | §8.4 |
 | Rows a local write adds, present, passing their CHECKs, outside deleted circles, with no rival and no row outside them pointing at them, and each reference fresh, to one of them or to a row shown without them, all show, and every other row keeps its removal | `fresh_rows_shown` | `proofs/merge/CovenMerge/Audience.lean` | §8.4, §9.3 |
+| *Body.* A change reaches no row outside a set that holds the changed rows, the children of each row in it whose generation or removal differs, and the rivals of each whose claim among the first pass's survivors differs: every other row is out exactly when it was before, naming the same rules | `removal_unreached` | `proofs/merge/CovenMerge/Audience.lean` | §6.2, §8.4 |
+| The first pass of the removal rules leaves the same rows out of a set closed under parents and rivals, whichever other rows a device has | `pass1_local` | `proofs/merge/CovenMerge/Audience.lean` | §8.4 |
 | Devices that applied the same writes in any causal order show the same rows and lost-value records, including rows hidden by a circle-deletion slot, which name that slot's entry; every order of running the removal rules that §8.4 allows gives the same rows | `entry_device_converges`, `entry_device_rule_order` | `proofs/merge/CovenMerge/Circles.lean` | §8.4, §15.9 |
 | A reference may point only into its row's own audience or the store: such a parent is readable by every member who reads the row, whoever is in which circle, and the check refuses exactly the references some membership would leave unreadable; a write, a move included, is refused exactly when one of its references, with audiences as the write leaves them, isn't allowed | `allowed_readable`, `readable_allowed`, `moved_refused_iff` | `proofs/merge/CovenMerge/References.lean` | §15.3 |
 | A deleted row is present again only through an insert made by a write that had read a delete of it, at that generation or a later one: no update, and no reason a removal rule reads, brings back a dismissed row or a key change's old row | `deleted_returns_only_by_insert` | `proofs/merge/CovenMerge/Causality.lean` | §8.4, §9.2 |

@@ -274,7 +274,16 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
             touched.extend(reach.restored().iter().cloned());
             crate::slots::queued_writes::Refold::Reached(&reach)
         };
-        crate::slots::queued_writes::overlay(db, call, schema, &mut touched, refold)?;
+        crate::slots::queued_writes::overlay(
+            db,
+            call,
+            before,
+            before_call,
+            schema,
+            &mut touched,
+            refold,
+            crate::slots::download_stage::Judging::Changed,
+        )?;
         let deleted = coven_database_domains::store::store_state_tables::deleted_circles(db)?;
         crate::slots::download_stage::materialize(
             db,

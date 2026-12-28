@@ -102,6 +102,8 @@ pub enum States<'a> {
         /// The rows the write updates.
         updates: &'a BTreeMap<RowId, RowUpdate<Value>>,
     },
+    /// The store's alone, as the slots and the queue's fold leave it.
+    Stored,
     /// The counted projection: the store's, but each row kept aside beside
     /// the queue reads as its counted state (§6.2).
     Counted,
@@ -142,18 +144,20 @@ impl<'a> DatabaseRemovalView<'a> {
         })
     }
 
-    /// The counted projection under `schema` and its synced tables'
-    /// `rules`: every row as the slots alone leave it. A row the queue
-    /// doesn't reach holds that state in `store` already; a kept row
-    /// reads its kept record. A reference only a kept record holds is no
-    /// edge here, so a recompute touches every kept row.
-    pub fn counted(
+    /// The view of `states` under `schema` and its synced tables' `rules`,
+    /// which needs no app rows: `States::Stored`, or the counted projection,
+    /// every row as the slots alone leave it. A row the queue doesn't reach
+    /// holds that state in `store` already; a kept row reads its kept record.
+    /// A reference only a kept record holds is no edge there, so a recompute
+    /// touches every kept row.
+    pub fn without_app(
         database: &'a StoreSql,
         call: &'a StoreCall<'a>,
         store: &'a MergeStore<'a>,
         schema: &'a Schema,
         rules: &'a BTreeMap<String, TableRules>,
         deleted: &'a BTreeMap<CircleId, coven_database_base::Slot>,
+        states: States<'a>,
     ) -> Self {
         Self {
             database,
@@ -161,7 +165,7 @@ impl<'a> DatabaseRemovalView<'a> {
             store,
             schema,
             rules,
-            states: States::Counted,
+            states,
             deleted,
             arriving: None,
             rows: store.row_cache_like(),
@@ -188,6 +192,7 @@ impl<'a> DatabaseRemovalView<'a> {
                     return Ok(update.state.clone());
                 }
             }
+            States::Stored => {}
             States::Counted => {
                 if let Some(state) = crate::history::published::kept_state(self.database, id)? {
                     self.store.know(&state)?;
@@ -443,10 +448,11 @@ impl RemovalView for DatabaseRemovalView<'_> {
                                 }
                             }
                         }
-                        // The app row may show the queue's state, so every
-                        // merge row of its key in the audience competes; each
-                        // claims what its counted state claims.
-                        States::Counted => members.extend(
+                        // Without the app's rows, or while they may show the
+                        // queue's state, every merge row of its key in the
+                        // audience competes; each claims what its state here
+                        // claims.
+                        States::Stored | States::Counted => members.extend(
                             self.store
                                 .key_rows(&table.name, &key.1)?
                                 .into_iter()

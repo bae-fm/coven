@@ -40,10 +40,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// - *a row the write inserts that this function returns too*: it shows, for
 ///   the reasons given here.
 /// - *a row that brings its children into the recompute's region*, so this row
-///   is judged with it: one the write inserts that this function doesn't
-///   return, one the write puts back after a rule took it out, one of which the
-///   write changes what the rules read, or one that such a change reaches from
-///   another row.
+///   is judged with it: one the write puts back after a rule took it out, or one
+///   whose generation or removal the write changes, as one has that the write
+///   inserts and this function doesn't return.
 /// - *any other row*, whether or not the write updates it: it was shown before
 ///   the write and keeps showing.
 pub fn unjudged(

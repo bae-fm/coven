@@ -34,9 +34,12 @@ pub fn stop(
         crate::slots::queued_writes::overlay(
             db,
             call,
+            before,
+            before_call,
             schema,
             &mut touched,
             crate::slots::queued_writes::Refold::Whole,
+            crate::slots::download_stage::Judging::Changed,
         )?;
         let deleted = coven_database_domains::store::store_state_tables::deleted_circles(db)?;
         crate::slots::download_stage::materialize(

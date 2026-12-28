@@ -1,4 +1,5 @@
 use crate::{Audience, ClaimOrder, MergeError, Parent, RowId, Slot};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The foreign key's ON DELETE action (§9.1).
@@ -221,112 +222,229 @@ pub fn removals<V: FullRemovalView>(view: &V) -> Result<RemovalResult, V::Error>
             return Err(MergeError::DuplicateRow(row.clone()).into());
         }
     }
-    let region = inputs(view, &mut BTreeSet::new(), seen.clone())?;
+    let mut side = Side::new(view);
+    side.read(&seen)?;
     let mut order = rows;
-    order.extend(region.keys().filter(|r| !seen.contains(*r)).cloned());
-    evaluate(view, region, &order)
+    order.extend(side.facts.keys().filter(|r| !seen.contains(*r)).cloned());
+    let outcome = judge(&side.facts, &order);
+    Ok(side.into_result(outcome))
 }
 
 /// Recompute only the rows whose removal a change can change. `updated` are the
-/// rows that a write changed and that no rule took out before it. `touched` are
-/// rows to judge again with the rows below them, whatever changed: one that was
-/// out, or whose rules changed. The rows a change starts from are the touched
-/// rows, and each updated row of which the rules read something different in
-/// the two views: an update of a column that no rule reads changes none of what
-/// they read, so it changes the removal of no other row. The region is those
-/// rows and, through any chain, their children and rivals, in the union of the
-/// before/after views, with the other updated rows. Including old edges releases
-/// former losers and children when a claim/reference changes. Their parents and
-/// rivals in the after view, closed the same way, are evaluated with them, so
-/// proofs/merge.md B9 (`Audience.lean`, `removal_local`) gives exactly the full
-/// recomputation's answer there. Every other row's inputs and dependencies are
-/// unchanged, so its removal stands; a parent's other children are never read.
-/// The caller must include admin changes' rows among `touched`. No global row
-/// enumeration is performed by this function. Each competition group is
-/// expanded at most once in each view, so rivals are visited by group
-/// membership rather than by every pair of competing rows.
+/// rows that a write changed. `touched` are rows to judge again with the rows
+/// below them, whatever changed: rows a rule had taken out, which the app can
+/// put back with new rows below them, rows whose rules changed, and rows whose
+/// stored removals the two views don't give.
+///
+/// The rows below a `touched` row, and its rivals, are judged again through any
+/// chain. An updated row is judged with its parents and rivals in both views,
+/// and reaches another row only through what that row reads of it
+/// (proofs/merge.md B9, `removal_unreached`):
+///
+/// - its children, when its generation, or whether step 1 or the last step
+///   takes it out, differs between the views;
+/// - its rivals, when what it claims among step 1's survivors differs.
+///
+/// Each row reached that way is judged the same way, until none is added. A
+/// round that finds rows below looks twice as many levels down as the one
+/// before it, so a long chain of rows takes few rounds. Every other row reads
+/// what it read before, so its removal stands; a parent's other children are
+/// never read. The caller must include admin changes' rows among `touched`
+/// when both views read the changed admin state. No global row enumeration is
+/// performed by this function, and each competition group is read at most once
+/// from each view.
 pub fn recompute<E: From<MergeError>>(
     before: &impl RemovalView<Error = E>,
     after: &impl RemovalView<Error = E>,
     touched: impl IntoIterator<Item = RowId>,
     updated: impl IntoIterator<Item = RowId>,
 ) -> Result<RemovalResult, E> {
-    let mut before_groups = BTreeSet::new();
-    let mut after_groups = BTreeSet::new();
-    let mut changed: BTreeSet<RowId> = touched.into_iter().collect();
-    let mut unmoved = BTreeSet::new();
-    for row in updated {
-        if Facts::of(before, &row)? == Facts::of(after, &row)? {
-            unmoved.insert(row);
-        } else {
-            changed.insert(row);
-        }
-    }
-    let mut pending: Vec<_> = changed.iter().cloned().collect();
+    let mut before = Side::new(before);
+    let mut after = Side::new(after);
+    let mut reached: BTreeSet<RowId> = touched.into_iter().collect();
+    let mut pending: Vec<_> = reached.iter().cloned().collect();
     while let Some(row) = pending.pop() {
         let mut dependents = BTreeSet::new();
-        for (view, groups) in [
-            (before as &dyn RemovalView<Error = E>, &mut before_groups),
-            (after as &dyn RemovalView<Error = E>, &mut after_groups),
-        ] {
-            dependents.extend(view.children(&row)?);
-            dependents.extend(rivals(view, groups, &row)?);
+        for side in [&mut before, &mut after] {
+            dependents.extend(side.view.children(&row)?);
+            dependents.extend(side.rivals(&row)?);
         }
         for dependent in dependents {
-            if changed.insert(dependent.clone()) {
+            if reached.insert(dependent.clone()) {
                 pending.push(dependent);
             }
         }
     }
-    changed.extend(unmoved);
-    let region = inputs(after, &mut after_groups, changed)?;
-    let order: Vec<_> = region.keys().cloned().collect();
-    evaluate(after, region, &order)
+    let mut compared: BTreeSet<RowId> =
+        updated.into_iter().filter(|row| reached.insert(row.clone())).collect();
+    let mut lowered = BTreeSet::new();
+    let mut contested = BTreeSet::new();
+    let mut levels = 1_usize;
+    while !compared.is_empty() {
+        before.read(&reached)?;
+        after.read(&reached)?;
+        // Every row read is judged again: a set null can give a row a claim
+        // that its rivals' groups don't list, so a row read later can change
+        // what an earlier one got.
+        let order: Vec<_> = before.facts.keys().cloned().collect();
+        let was = judge(&before.facts, &order);
+        let order: Vec<_> = after.facts.keys().cloned().collect();
+        let is = judge(&after.facts, &order);
+        let mut found = BTreeSet::new();
+        let mut parents = Vec::new();
+        for row in &compared {
+            if !lowered.contains(row)
+                && was.read_by_children(&before.facts, row)
+                    != is.read_by_children(&after.facts, row)
+            {
+                lowered.insert(row.clone());
+                parents.push(row.clone());
+            }
+            if !contested.contains(row)
+                && was.read_by_rivals(&before.facts, row) != is.read_by_rivals(&after.facts, row)
+            {
+                contested.insert(row.clone());
+                found.extend(before.rivals(row)?);
+                found.extend(after.rivals(row)?);
+            }
+        }
+        for _ in 0..levels {
+            if parents.is_empty() {
+                break;
+            }
+            let mut children = BTreeSet::new();
+            for row in &parents {
+                children.extend(before.view.children(row)?);
+                children.extend(after.view.children(row)?);
+            }
+            parents = children
+                .into_iter()
+                .filter(|child| !reached.contains(child) && found.insert(child.clone()))
+                .collect();
+        }
+        found.retain(|row| !reached.contains(row));
+        if found.is_empty() {
+            break;
+        }
+        reached.extend(found.iter().cloned());
+        compared.extend(found);
+        levels = levels.saturating_mul(2);
+    }
+    after.read(&reached)?;
+    let order: Vec<_> = after.facts.keys().cloned().collect();
+    let outcome = judge(&after.facts, &order);
+    Ok(after.into_result(outcome))
 }
 
-/// The members of the row's groups not yet expanded in this view.
-fn rivals<E: From<MergeError>>(
+/// One view of a change, and what has been read from it.
+struct Side<'a, E> {
+    view: &'a dyn RemovalView<Error = E>,
+    /// The members of each competition group read from the view.
+    members: BTreeMap<Group, BTreeSet<RowId>>,
+    /// The groups whose members [`Self::rivals`] has given.
+    spread: BTreeSet<Group>,
+    /// The groups whose members [`Self::read`] has read.
+    closed: BTreeSet<Group>,
+    /// The facts of the rows read, closed under their parents and rivals, so
+    /// judging them gives what judging every row of the view gives
+    /// (proofs/merge.md B9, `removal_local`).
+    facts: BTreeMap<RowId, Facts>,
+}
+
+impl<'a, E: From<MergeError>> Side<'a, E> {
+    fn new(view: &'a dyn RemovalView<Error = E>) -> Self {
+        Self {
+            view,
+            members: BTreeMap::new(),
+            spread: BTreeSet::new(),
+            closed: BTreeSet::new(),
+            facts: BTreeMap::new(),
+        }
+    }
+
+    /// The members of the row's groups that no earlier call gave.
+    fn rivals(&mut self, row: &RowId) -> Result<BTreeSet<RowId>, E> {
+        expand(self.view, &mut self.members, &mut self.spread, row)
+    }
+
+    /// Read `rows`, with every parent and rival they read, transitively.
+    fn read(&mut self, rows: &BTreeSet<RowId>) -> Result<(), E> {
+        let mut found = BTreeMap::new();
+        let mut pending: Vec<_> =
+            rows.iter().filter(|row| !self.facts.contains_key(*row)).cloned().collect();
+        while let Some(row) = pending.pop() {
+            if self.facts.contains_key(&row) || found.contains_key(&row) {
+                continue;
+            }
+            let data = self.view.row(&row)?;
+            if data.present() != crate::generation_present(data.generation()) {
+                return Err(MergeError::GenerationParity(data.generation()).into());
+            }
+            if let RemovalRow::Present { references, .. } = &data {
+                pending.extend(references.values().map(|r| r.parent.row.clone()));
+            }
+            pending.extend(expand(self.view, &mut self.members, &mut self.closed, &row)?);
+            found.insert(row, data);
+        }
+        let mut read = Vec::with_capacity(found.len());
+        for (row, data) in &found {
+            let facts = Facts::resolved(self.view, row, data.clone(), |parent| {
+                Ok(match found.get(parent) {
+                    Some(data) => data.generation(),
+                    None => self.facts[parent].row.generation(),
+                })
+            })?;
+            read.push((row.clone(), facts));
+        }
+        self.facts.extend(read);
+        Ok(())
+    }
+
+    /// The removals of the rows read, which `outcome` judged.
+    fn into_result(self, outcome: Outcome) -> RemovalResult {
+        let mut result = RemovalResult::default();
+        for (row, fact) in self.facts {
+            result.region.insert(row.clone());
+            if fact.row.present() {
+                if outcome.out.contains(&row) {
+                    let mut rules = monotone_rules(&fact, &outcome.out);
+                    if let Some(unique) = outcome.losers.get(&row) {
+                        rules.extend(unique.iter().cloned());
+                    }
+                    result.removed.insert(row.clone(), rules);
+                }
+                result.references.insert(row, fact.references);
+            }
+        }
+        result
+    }
+}
+
+/// The members of the row's groups not yet in `expanded`, each group read from
+/// the view once.
+fn expand<E: From<MergeError>>(
     view: &dyn RemovalView<Error = E>,
+    members: &mut BTreeMap<Group, BTreeSet<RowId>>,
     expanded: &mut BTreeSet<Group>,
     row: &RowId,
 ) -> Result<BTreeSet<RowId>, E> {
     let mut rivals = BTreeSet::new();
     for group in view.groups(row)? {
         if expanded.insert(group.clone()) {
-            rivals.extend(view.members(&group)?);
+            let group_members = match members.entry(group) {
+                Entry::Occupied(read) => read.into_mut(),
+                Entry::Vacant(unread) => {
+                    let read = view.members(unread.key())?;
+                    unread.insert(read)
+                }
+            };
+            rivals.extend(group_members.iter().cloned());
         }
     }
     Ok(rivals)
 }
 
-/// The rows' facts, with every parent and rival they read, transitively.
-fn inputs<E: From<MergeError>>(
-    view: &dyn RemovalView<Error = E>,
-    expanded: &mut BTreeSet<Group>,
-    rows: BTreeSet<RowId>,
-) -> Result<BTreeMap<RowId, RemovalRow>, E> {
-    let mut region = BTreeMap::new();
-    let mut pending: Vec<_> = rows.into_iter().collect();
-    while let Some(row) = pending.pop() {
-        if region.contains_key(&row) {
-            continue;
-        }
-        let facts = view.row(&row)?;
-        if facts.present() != crate::generation_present(facts.generation()) {
-            return Err(MergeError::GenerationParity(facts.generation()).into());
-        }
-        if let RemovalRow::Present { references, .. } = &facts {
-            pending.extend(references.values().map(|r| r.parent.row.clone()));
-        }
-        pending.extend(rivals(view, expanded, &row)?);
-        region.insert(row, facts);
-    }
-    Ok(region)
-}
-
-/// What the rules read of one row: all that its own removal, its children's and
-/// its rivals' depend on, besides the removals of the rows it depends on.
-#[derive(PartialEq, Eq)]
+/// What the rules read of one row in one view.
 struct Facts {
     row: RemovalRow,
     constraints: Constraints,
@@ -334,11 +452,6 @@ struct Facts {
 }
 
 impl Facts {
-    /// The facts of `id` in `view`.
-    fn of<E: From<MergeError>>(view: &dyn RemovalView<Error = E>, id: &RowId) -> Result<Self, E> {
-        Self::resolved(view, id, view.row(id)?, |parent| Ok(view.row(parent)?.generation()))
-    }
-
     /// The facts of `id`, which `view` gives as `row`, with its references
     /// resolved against the generations that `parent_generation` gives.
     fn resolved<E: From<MergeError>>(
@@ -360,16 +473,42 @@ impl Facts {
     }
 }
 
-fn evaluate<E: From<MergeError>>(
-    view: &dyn RemovalView<Error = E>,
-    raw: BTreeMap<RowId, RemovalRow>,
-    order: &[RowId],
-) -> Result<RemovalResult, E> {
-    let mut facts = BTreeMap::new();
-    for (row, data) in &raw {
-        let read = Facts::resolved(view, row, data.clone(), |parent| Ok(raw[parent].generation()))?;
-        facts.insert(row.clone(), read);
+/// What §8.4's three steps take out of a set of rows.
+struct Outcome {
+    /// The rows that are absent or that step 1 takes out.
+    first: BTreeSet<RowId>,
+    /// The rows that are absent or that any step takes out.
+    out: BTreeSet<RowId>,
+    /// The unique and other-audience rules that step 2 judged.
+    losers: BTreeMap<RowId, BTreeSet<Rule>>,
+}
+
+impl Outcome {
+    /// All that a child reads of `row`: its generation, which says whether the
+    /// child's reference is stale and what a set null puts in its place, and
+    /// whether step 1 and the last step take it out.
+    fn read_by_children(&self, facts: &BTreeMap<RowId, Facts>, row: &RowId) -> (u64, bool, bool) {
+        (facts[row].row.generation(), self.first.contains(row), self.out.contains(row))
     }
+
+    /// All that a rival reads of `row`: what it claims, while step 1 leaves it
+    /// to compete.
+    fn read_by_rivals<'f>(
+        &self,
+        facts: &'f BTreeMap<RowId, Facts>,
+        row: &RowId,
+    ) -> Option<(&'f BTreeMap<crate::UniqueConstraint, UniqueClaim>, Option<ClaimOrder>)> {
+        let fact = &facts[row];
+        let started = match fact.row {
+            RemovalRow::Present { started, .. } => Some(started),
+            RemovalRow::Absent { .. } => None,
+        };
+        (!self.first.contains(row)).then_some((&fact.constraints.unique, started))
+    }
+}
+
+/// Run §8.4's three steps over `facts`, which hold each row's parents.
+fn judge(facts: &BTreeMap<RowId, Facts>, order: &[RowId]) -> Outcome {
     let mut out: BTreeSet<_> =
         facts.iter().filter(|(_, f)| !f.row.present()).map(|(r, _)| r.clone()).collect();
     // Resolved references are the dependencies that propagate removal.
@@ -383,25 +522,12 @@ fn evaluate<E: From<MergeError>>(
             }
         }
     }
-    close(&facts, &children, order, &mut out);
-    let judged = judge_groups(&facts, &out);
-    out.extend(judged.keys().cloned());
-    close(&facts, &children, order, &mut out);
-    let mut result =
-        RemovalResult { region: raw.into_keys().collect(), ..RemovalResult::default() };
-    for (row, fact) in facts {
-        if fact.row.present() {
-            if out.contains(&row) {
-                let mut rules = monotone_rules(&fact, &out);
-                if let Some(unique) = judged.get(&row) {
-                    rules.extend(unique.iter().cloned());
-                }
-                result.removed.insert(row.clone(), rules);
-            }
-            result.references.insert(row, fact.references);
-        }
-    }
-    Ok(result)
+    close(facts, &children, order, &mut out);
+    let first = out.clone();
+    let losers = judge_groups(facts, &out);
+    out.extend(losers.keys().cloned());
+    close(facts, &children, order, &mut out);
+    Outcome { first, out, losers }
 }
 
 fn close(

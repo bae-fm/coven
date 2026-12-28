@@ -413,7 +413,15 @@ at.
 - **Removals on devices with different rows**: two devices take out the same
   rows among any set of rows both have that holds, for each of its rows,
   every parent its references point at and every row whose claim rivals its
-  own. Lean: `removal_local`.
+  own. Lean: `removal_local`, and `pass1_local` for step 1 alone.
+- **Rows a change reaches**: take a set of rows that holds each row whose own
+  inputs the change alters; the children of each row in it whose generation the
+  change alters, or whether step 1 or the last step takes it out; and the rivals
+  of each row in it whose claims among step 1's survivors the change alters.
+  Every row outside the set is taken out after the change exactly when it was
+  before, and names the same rules. A reference's staleness is one of a row's own
+  inputs, so a parent's new generation alters its children's. Lean:
+  `removal_unreached`.
 - **Rows a local write adds**: rows a local write adds that are present, pass
   their CHECKs, lie outside deleted circles and have no rival in either
   direction, with no row outside them pointing at one of them, and every one

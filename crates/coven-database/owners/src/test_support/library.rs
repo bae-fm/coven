@@ -118,7 +118,7 @@ pub fn assert_rules_settled(db: &StoreDatabase) {
                     coven_database_base::row_queries::read_identity,
                 )?;
                 let deleted = coven_database_domains::store::store_state_tables::deleted_circles(writer)?;
-                coven_database_transactions::slots::download_stage::rules(writer, call, writer, call, schema, &deleted, rows.into_iter().collect())?;
+                coven_database_transactions::slots::download_stage::rules(writer, call, writer, call, schema, &deleted, rows.into_iter().collect(), coven_database_transactions::slots::download_stage::Judging::All)?;
                 coven_database_transactions::slots::download_stage::finish(writer)?;
                 assert_eq!(everything(writer), before);
                 Ok::<_, coven_database_base::DbError>(())

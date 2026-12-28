@@ -43,6 +43,8 @@ open CovenMerge
 #print axioms audience_converges
 #print axioms audiences_agree
 #print axioms removal_local
+#print axioms pass1_local
+#print axioms removal_unreached
 #print axioms fresh_rows_shown
 #print axioms rivals_closed
 #print axioms Moved.agree

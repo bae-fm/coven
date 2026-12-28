@@ -160,7 +160,7 @@ fn counted_state(
             },
         )
         .unwrap();
-        let removed = coven_database_domains::history::published::removals(
+        let removals = coven_database_domains::history::published::removals(
             db,
             call,
             &schema.schema,
@@ -171,7 +171,8 @@ fn counted_state(
         coven_database_domains::history::snapshot_view::losses(
             db,
             call,
-            &removed,
+            schema,
+            &removals,
             &Audience::Store,
             |loss| {
                 taken_out |= album(&loss.row)
@@ -330,7 +331,7 @@ async fn a_kept_row_shows_under_the_rules_a_migration_leaves() {
 /// The counted losses a snapshot of the store reads.
 fn counted_losses(database: &coven_database::StoreDatabase) -> Vec<coven_format::loss::Loss> {
     database.inspect_writer_schema(|db, call, schema| {
-        let removed = coven_database_domains::history::published::removals(
+        let removals = coven_database_domains::history::published::removals(
             db,
             call,
             &schema.schema,
@@ -341,7 +342,8 @@ fn counted_losses(database: &coven_database::StoreDatabase) -> Vec<coven_format:
         coven_database_domains::history::snapshot_view::losses(
             db,
             call,
-            &removed,
+            schema,
+            &removals,
             &Audience::Store,
             |loss| {
                 losses.push(loss);
@@ -768,6 +770,80 @@ async fn a_refused_queued_write_comes_off_its_rows() {
     assert!(refused, "the write's slot is refused");
     assert_eq!(note_titles(&db), [("counted".to_owned(), "Later".to_owned())]);
     db.close().await.unwrap();
+}
+
+/// The counted losses of releases and their tracks a snapshot reads, after
+/// Ana moves release `r`, which `insert` puts under one album, to another with
+/// `moving` on this device, unsent, and Ben's slot deletes album `a` without
+/// having seen the move.
+/// Her move changes what `r` references and leaves it shown or taken out as
+/// the delete leaves album `a`, so it keeps aside `r` alone, never its track
+/// `t`. Returns those losses' tables, with the tracks the app shows.
+async fn moved_release_beside_a_deleted_album(
+    insert: &'static str,
+    moving: &'static str,
+) -> (Vec<String>, Vec<String>) {
+    const SCHEMA: &str = "CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY);
+         CREATE TABLE releases(id TEXT NOT NULL PRIMARY KEY,
+           album TEXT REFERENCES albums(id) ON DELETE CASCADE);
+         CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY,
+           release TEXT REFERENCES releases(id) ON DELETE CASCADE)";
+    let tables = || synced(&["albums", "releases", "tracks"]);
+    let store = TestStore::new();
+    let migrations = vec![Migration::addition(1, "schema", SCHEMA)];
+    let db = store.builder(tables(), migrations).open().await.unwrap();
+    sql(&db, "INSERT INTO albums VALUES('a'),('b')").await.unwrap();
+    sql(&db, insert).await.unwrap();
+    sql(&db, "INSERT INTO tracks VALUES('t','r')").await.unwrap();
+    count_own(&db).await;
+    sql(&db, moving).await.unwrap();
+    assert_eq!((published(&db, "releases"), published(&db, "tracks")), (1, 0));
+    let ben = coven_foundation::id_source::DeviceId(10_000 + db.applied_slot().await.unwrap());
+    TestStore::register(&db, ben, 2);
+    coven_database::test_support::remote_write_beside_queue(&db, album_delete("a")).await;
+    let mut counted: Vec<String> =
+        counted_losses(&db).into_iter().map(|loss| loss.row.table).collect();
+    counted.sort();
+    let shown = db.inspect_writer(|db, _| {
+        db.query("SELECT id FROM tracks ORDER BY id", [], |r| r.get(0)).unwrap()
+    });
+    db.close().await.unwrap();
+    (counted, shown)
+}
+
+/// Another device's delete of `albums` row `id` at generation 1.
+fn album_delete(id: &str) -> coven_format::write::RowChange {
+    use coven_merge::{Change, Operation};
+    coven_format::write::RowChange {
+        row: coven_database::test_support::store_row("albums", id),
+        change: Change { generation: 1, operation: Operation::Delete },
+        old: [("id".to_owned(), Value::Text(id.into()))].into(),
+        sources: Default::default(),
+        creator: None,
+        execution: Default::default(),
+    }
+}
+
+#[tokio::test]
+async fn a_snapshot_takes_out_the_rows_below_a_row_moved_off_a_deleted_parent() {
+    let (counted, shown) = moved_release_beside_a_deleted_album(
+        "INSERT INTO releases VALUES('r','a')",
+        "UPDATE releases SET album='b' WHERE id='r'",
+    )
+    .await;
+    assert_eq!(shown, ["t"], "the app shows the queue's state: the release is under `b`");
+    assert_eq!(counted, ["releases", "tracks"]);
+}
+
+#[tokio::test]
+async fn a_snapshot_shows_the_rows_below_a_row_moved_under_a_deleted_parent() {
+    let (counted, shown) = moved_release_beside_a_deleted_album(
+        "INSERT INTO releases VALUES('r','b')",
+        "UPDATE releases SET album='a' WHERE id='r'",
+    )
+    .await;
+    assert!(shown.is_empty(), "the app shows the queue's state: the release is under `a`");
+    assert!(counted.is_empty(), "{counted:?}");
 }
 
 /// Another device's insert of `artists` row `id` at generation 1.

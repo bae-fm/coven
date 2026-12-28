@@ -6,8 +6,7 @@ use coven_database_base::write_failure::{hosted, Hosted};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_format::{authorship::Creation, loss::Loss, merge_fields, snapshot_rows::MergeRow};
-use coven_merge::{Audience, RowId, Rule};
-use std::collections::{BTreeMap, BTreeSet};
+use coven_merge::{Audience, RemovalResult, RowId};
 
 /// Each counted row of `audience`.
 pub fn rows<E: From<DbError>>(
@@ -21,21 +20,20 @@ pub fn rows<E: From<DbError>>(
         .without_row_cache();
     db.for_each("SELECT table_name,key FROM _coven_rows WHERE audience=?1 UNION SELECT table_name,key FROM _coven_published_rows WHERE audience=?1 ORDER BY table_name,key",[audience],|r| hosted(|| {
         let id=RowId {table:r.get(0).map_err(DbError::from)?,key:r.get(1).map_err(DbError::from)?,audience:audience.clone()};
-        let state=match crate::history::published::kept_state(db,&id)? {
-            Some(state)=>state,
-            None=>store.row_without_losses(&id)?.state,
-        };
+        let state=crate::history::published::counted_state(db,&store,&id)?;
         if state.generations().is_empty() {return Ok(());}
         visit(MergeRow {state})
     })).map_err(Hosted::into_inner)
 }
 
-/// Each counted loss of `audience`: the stored ones, and the removal losses
-/// of the kept rows `removed` takes out (`published::removals`).
+/// Each counted loss of `audience`: the stored ones, but for the rows that
+/// `removals` judges (`published::removals`), whose removal losses are its
+/// own, and for the kept rows, whose losses are the kept ones.
 pub fn losses<E: From<DbError>>(
     db: &StoreSql,
     call: &StoreCall<'_>,
-    removed: &BTreeMap<RowId, BTreeSet<Rule>>,
+    schema: &WriteSchema,
+    removals: &RemovalResult,
     audience: &Audience,
     mut visit: impl FnMut(Loss) -> Result<(), E>,
 ) -> Result<(), E> {
@@ -43,10 +41,18 @@ pub fn losses<E: From<DbError>>(
         "CREATE TEMP TABLE _coven_snapshot_losses (
         id INTEGER PRIMARY KEY,table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,
         generation BLOB NOT NULL,column_id INTEGER,value BLOB NOT NULL,set_by BLOB NOT NULL,
-        frozen INTEGER NOT NULL,replacement_kind TEXT NOT NULL,replaced_by BLOB NOT NULL);",
+        frozen INTEGER NOT NULL,replacement_kind TEXT NOT NULL,replaced_by BLOB NOT NULL);
+        CREATE INDEX temp._coven_snapshot_losses_row ON _coven_snapshot_losses(table_name,key);",
     )
     .map_err(DbError::from)?;
     db.execute("INSERT INTO temp._coven_snapshot_losses SELECT * FROM _coven_lost l WHERE l.audience=?1 AND NOT EXISTS(SELECT 1 FROM _coven_published_rows p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience) AND NOT EXISTS(SELECT 1 FROM _coven_published_losses p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience) AND NOT EXISTS(SELECT 1 FROM _coven_published_dropped p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience)",[audience]).map_err(DbError::from)?;
+    for row in removals.region.iter().filter(|row| row.audience == *audience) {
+        db.execute(
+            "DELETE FROM temp._coven_snapshot_losses WHERE table_name=?1 AND key=?2 AND replacement_kind='rules' AND frozen=0",
+            sqlive::rusqlite::params![row.table, row.key],
+        )
+        .map_err(DbError::from)?;
+    }
     db.for_each(
         "SELECT record FROM _coven_published_losses WHERE audience=?1 ORDER BY id",
         [audience],
@@ -61,9 +67,10 @@ pub fn losses<E: From<DbError>>(
             )
         },
     )?;
-    for (row, rules) in removed.iter().filter(|(row, _)| row.audience == *audience) {
-        let state = crate::history::published::kept_state(db, row)?
-            .ok_or(DbError::Invariant { what: "a kept row's removal names a kept record" })?;
+    let store = crate::merge::merge_store::MergeStore::from_schema(db, call, &schema.schema)
+        .without_row_cache();
+    for (row, rules) in removals.removed.iter().filter(|(row, _)| row.audience == *audience) {
+        let state = crate::history::published::counted_state(db, &store, row)?;
         let loss = coven_format::loss::Loss::removed(&state, rules.clone());
         crate::merge::loss_record::put_table(
             db,

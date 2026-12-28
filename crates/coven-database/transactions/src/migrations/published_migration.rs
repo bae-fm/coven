@@ -27,9 +27,9 @@ pub fn column(
 }
 
 /// Carry the kept records through the run's identities. `removed` holds the
-/// removal losses of the kept rows the counted projection took out under the
-/// schema the run started with (`published::removal_losses`): a table the run
-/// drops keeps those losses frozen, as it keeps its rows' own (§18.7).
+/// counted removal losses under the schema the run started with
+/// (`published::removal_losses`): a table the run drops keeps those losses
+/// frozen, as it keeps its rows' own (§18.7).
 /// Returns the losses this freezes: the migration over the counted prefix,
 /// which the migration write's own freezes replace once they are put.
 pub fn carry(

@@ -1,5 +1,6 @@
 //! Reapply eligible original queue records once over counted state.
 
+use crate::slots::download_stage::Judging;
 use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
@@ -297,14 +298,25 @@ pub fn present(db: &StoreSql) -> Result<bool, DbError> {
 pub fn overlay(
     db: &StoreSql,
     call: &StoreCall<'_>,
+    before: &StoreSql,
+    before_call: &StoreCall<'_>,
     schema: &WriteSchema,
     touched: &mut BTreeSet<RowId>,
     refold: Refold<'_>,
+    judging: Judging,
 ) -> Result<(), DbError> {
     if present(db)? {
         let mut reached = touched.clone();
         reached.extend(coven_database_domains::staging::staged_rows::staged_rows(db)?);
-        crate::slots::download_stage::count(db, call, schema, reached)?;
+        crate::slots::download_stage::count(
+            db,
+            call,
+            before,
+            before_call,
+            schema,
+            reached,
+            judging,
+        )?;
         stage(db, call, schema, refold)
     } else {
         touched.extend(coven_database_domains::history::published::restore(db, call, schema)?);

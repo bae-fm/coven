@@ -1,11 +1,16 @@
-//! A local write evaluates the rows it inserts only where something the app
-//! can't see could take them out (§9.3). Each test compares the device that
-//! made the write with a device that receives it and judges every row in full.
+//! Which rows the removal views evaluate. A local write evaluates the rows it
+//! inserts only where something the app can't see could take them out (§9.3),
+//! and a write or a slot goes to the rows below a changed row only when that
+//! row's generation or removal differs (§8.4). A test of what is taken out
+//! compares the device that made a write with one that receives it.
 
 use coven_database::test_support::judging::{deliver, Pair};
+use coven_database::test_support::library::assert_rules_settled;
 use coven_database::test_support::{count, records, TestStore};
 use coven_database::StoreDatabase;
-use coven_database_base::{ApplyOutcome, OldWrites, RowIdentity, SyncedTable};
+use coven_database_base::{
+    ApplyOutcome, FileColumn, Namespace, OldWrites, Place, Provenance, RowIdentity, SyncedTable,
+};
 use coven_database_transactions::Migration;
 use coven_foundation::id_source::{CircleId, SequentialIds};
 use coven_merge::{Audience, Rule};
@@ -310,14 +315,66 @@ async fn a_write_of_new_rows_evaluates_none_of_them() {
     assert_eq!(evaluated, 0);
 }
 
-/// A row the write inserts under a parent the same write edits is judged with
-/// that parent's change, which can take the parent out and the new row with it.
+/// A row the write inserts under a parent the same write edits, which stays
+/// shown, is judged no more than one under a parent the write leaves alone.
 #[tokio::test]
-async fn a_new_track_under_an_edited_release_is_evaluated() {
+async fn a_new_track_under_an_edited_release_that_stays_shown_is_not_evaluated() {
     let edit = "UPDATE releases SET year=2001 WHERE id='r'";
     let alone = evaluating(edit).await;
     let with_track = evaluating(&format!("{edit}; INSERT INTO tracks VALUES('t3','r',3)")).await;
-    assert_eq!(with_track, alone + 1);
+    assert_eq!(with_track, alone);
+}
+
+/// Notes with a unique title in each audience, and their attachments.
+const TITLED: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL,
+        title TEXT NOT NULL, UNIQUE(audience, title));
+    CREATE TABLE attachments(id TEXT NOT NULL PRIMARY KEY,
+        note TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE)";
+
+/// Ana's note k in Gifts titled "Plan" is out, since the store's note k holds
+/// the key, and keeps its claim on "Plan". She retitles her note m "Plan" and
+/// attaches to it in one write: the claim takes m out, and the new attachment
+/// with it.
+#[tokio::test]
+async fn a_new_row_under_a_row_the_same_write_takes_out_goes_out_with_it() {
+    let pair = Pair::with(
+        vec![
+            SyncedTable::new("notes", RowIdentity::IndependentUuid).audience_column("audience"),
+            SyncedTable::new("attachments", RowIdentity::IndependentUuid).audience_from("note"),
+        ],
+        TITLED,
+    )
+    .await;
+    pair.circle(GIFTS);
+    run(
+        &pair.ana,
+        format!(
+            "INSERT INTO notes VALUES('{K}','{GIFTS}','Plan');
+             INSERT INTO notes VALUES('{M}','{GIFTS}','Gift')"
+        ),
+    )
+    .await;
+    run(&pair.ben, format!("INSERT INTO notes VALUES('{K}','store','Other')")).await;
+    deliver(&pair.ana, &pair.ben).await;
+    deliver(&pair.ben, &pair.ana).await;
+    let tables = ["notes", "attachments"];
+    assert_eq!(state(&pair.ana, &tables).0, [format!("notes {K}"), format!("notes {M}")]);
+
+    run(
+        &pair.ana,
+        format!(
+            "UPDATE notes SET title='Plan' WHERE id='{M}';
+             INSERT INTO attachments VALUES('{K}','{M}')"
+        ),
+    )
+    .await;
+    let author = state(&pair.ana, &tables);
+    deliver(&pair.ana, &pair.ben).await;
+    assert_eq!(author, state(&pair.ben, &tables));
+    assert_eq!(author.0, [format!("notes {K}")]);
+    let removed: Vec<_> = author.1.iter().map(|(table, ..)| table.as_str()).collect();
+    assert_eq!(removed, ["attachments", "notes", "notes"]);
+    pair.close().await;
 }
 
 /// An edit of the album's name changes nothing that a rule reads, so the write
@@ -341,4 +398,162 @@ async fn new_rows_are_shown_and_stored() {
     assert_eq!(count(&db, "tracks"), 3);
     assert_eq!(count(&db, "_coven_lost"), 0);
     db.close().await.unwrap();
+}
+
+/// People with a picture, and the plays that cascade from them.
+const PLAYED: &str = "CREATE TABLE people(id TEXT NOT NULL PRIMARY KEY,picture TEXT);
+    CREATE TABLE plays(id TEXT NOT NULL PRIMARY KEY,
+        person TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE)";
+
+/// A new picture changes a reference of the person's row, to a file, and no
+/// generation or removal, so the write evaluates the person and no play.
+#[tokio::test]
+async fn a_new_picture_leaves_the_plays_below_it_unevaluated() {
+    let store = TestStore::new();
+    let db = store
+        .builder(
+            vec![
+                SyncedTable::new("people", RowIdentity::SharedKey)
+                    .file_column(FileColumn::new("picture")),
+                SyncedTable::new("plays", RowIdentity::SharedKey),
+            ],
+            vec![Migration::addition(1, "played", PLAYED)],
+        )
+        .namespaces(vec![Namespace::new("people", Provenance::AppProvided, 1 << 20)])
+        .open()
+        .await
+        .unwrap();
+    run(
+        &db,
+        "INSERT INTO people VALUES('a',NULL); INSERT INTO plays VALUES('1','a'),('2','a')".into(),
+    )
+    .await;
+    let counter = coven_database::test_utils::WorkCounter::new();
+    db.test_track_work(counter.clone()).await.unwrap();
+    db.staged_write::<_, _, _, _, coven_database_base::DbError>(
+        |batch| Ok(batch.put_file("people", vec![7], Place::Cloud)),
+        |sql, file| {
+            sql.execute("UPDATE people SET picture=?1 WHERE id='a'", [file])?;
+            Ok(())
+        },
+    )
+    .await
+    .unwrap();
+    // The person before the write and after it, and the file it names now.
+    assert_eq!(counter.take().evaluated_rows, 3);
+    db.close().await.unwrap();
+}
+
+/// Ana's library of album `a`, its release `r` and `tracks` tracks, which Ben
+/// has applied, with Ben's device counting what its removal views evaluate.
+async fn received_library(tracks: usize) -> (Pair, coven_database::test_utils::WorkCounter) {
+    let tables = ["albums", "releases", "tracks"]
+        .into_iter()
+        .map(|table| SyncedTable::new(table, RowIdentity::SharedKey))
+        .collect();
+    let pair = Pair::with(tables, LIBRARY).await;
+    let mut statements = "INSERT INTO albums VALUES('a','Album'),('b','Another');
+        INSERT INTO releases VALUES('r','a',1999);"
+        .to_string();
+    for track in 1..=tracks {
+        statements.push_str(&format!("INSERT INTO tracks VALUES('t{track}','r',{track});"));
+    }
+    run(&pair.ana, statements).await;
+    deliver(&pair.ana, &pair.ben).await;
+    let counter = coven_database::test_utils::WorkCounter::new();
+    pair.ben.test_track_work(counter.clone()).await.unwrap();
+    (pair, counter)
+}
+
+/// The rows Ben's removal views evaluate while he applies Ana's write of
+/// `statements`, with `queued` writes of his own not yet sent.
+async fn evaluating_received(tracks: usize, queued: &str, statements: &str) -> usize {
+    let (pair, counter) = received_library(tracks).await;
+    if !queued.is_empty() {
+        run(&pair.ben, queued.into()).await;
+    }
+    run(&pair.ana, statements.into()).await;
+    counter.take();
+    deliver(&pair.ana, &pair.ben).await;
+    let evaluated = counter.take().evaluated_rows;
+    pair.close().await;
+    evaluated
+}
+
+/// A received `edit` that changes no generation and no removal reaches no row
+/// below, however many there are, with `queued` still unsent.
+async fn reaches_no_row_below(edit: &str, queued: &str) {
+    assert_eq!(
+        evaluating_received(2, queued, edit).await,
+        evaluating_received(20, queued, edit).await
+    );
+}
+
+/// An edit of an album's title, which no key or reference reads.
+const RETITLED: &str = "UPDATE albums SET title='Renamed' WHERE id='a'";
+
+/// An edit of a value a release's unique claim is made of.
+const RECLAIMED: &str = "UPDATE releases SET year=2001 WHERE id='r'";
+
+/// A move of the release under another album.
+const MOVED: &str = "UPDATE releases SET album='b' WHERE id='r'";
+
+/// A write of Ben's own that he hasn't sent.
+const UNSENT: &str = "UPDATE albums SET title='Ben''s' WHERE id='a'";
+
+#[tokio::test]
+async fn a_received_title_leaves_the_rows_below_it_unevaluated() {
+    reaches_no_row_below(RETITLED, "").await;
+}
+
+#[tokio::test]
+async fn a_received_title_beside_an_unsent_write_leaves_the_rows_below_it_unevaluated() {
+    reaches_no_row_below(RETITLED, UNSENT).await;
+}
+
+#[tokio::test]
+async fn a_received_unique_value_leaves_the_rows_below_it_unevaluated() {
+    reaches_no_row_below(RECLAIMED, "").await;
+}
+
+#[tokio::test]
+async fn a_received_unique_value_beside_an_unsent_write_leaves_the_rows_below_it_unevaluated() {
+    reaches_no_row_below(RECLAIMED, UNSENT).await;
+}
+
+#[tokio::test]
+async fn a_received_move_leaves_the_rows_below_it_unevaluated() {
+    reaches_no_row_below(MOVED, "").await;
+}
+
+#[tokio::test]
+async fn a_received_move_beside_an_unsent_write_leaves_the_rows_below_it_unevaluated() {
+    reaches_no_row_below(MOVED, UNSENT).await;
+}
+
+/// Ben applies Ana's delete of the album, with `queued` still unsent: the
+/// release and each track below it go, as they did on Ana's device, and
+/// judging every row changes nothing.
+async fn takes_out_each_row_below(queued: &str) {
+    let tables = ["albums", "releases", "tracks"];
+    let (pair, _counter) = received_library(5).await;
+    if !queued.is_empty() {
+        run(&pair.ben, queued.into()).await;
+    }
+    run(&pair.ana, "DELETE FROM albums WHERE id='a'".into()).await;
+    deliver(&pair.ana, &pair.ben).await;
+    assert_eq!(state(&pair.ben, &tables), state(&pair.ana, &tables));
+    assert_eq!(count(&pair.ben, "tracks"), 0);
+    assert_rules_settled(&pair.ben);
+    pair.close().await;
+}
+
+#[tokio::test]
+async fn a_received_delete_takes_out_each_row_below() {
+    takes_out_each_row_below("").await;
+}
+
+#[tokio::test]
+async fn a_received_delete_beside_an_unsent_write_takes_out_each_row_below() {
+    takes_out_each_row_below("UPDATE releases SET year=2002 WHERE id='r'").await;
 }

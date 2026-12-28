@@ -188,9 +188,12 @@ pub fn load<P: coven_database_base::PendingValue>(
         crate::slots::queued_writes::overlay(
             database,
             call,
+            before,
+            before_call,
             schema,
             &mut touched,
             crate::slots::queued_writes::Refold::Whole,
+            crate::slots::download_stage::Judging::All,
         )?;
         let region = crate::slots::download_stage::rules(
             database,
@@ -200,6 +203,7 @@ pub fn load<P: coven_database_base::PendingValue>(
             schema,
             &deleted,
             touched,
+            crate::slots::download_stage::Judging::All,
         )?;
         crate::snapshots::snapshot_materialize::materialize(database, schema, &region, files)?;
         files.retain_rows(

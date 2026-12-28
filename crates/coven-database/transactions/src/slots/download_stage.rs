@@ -239,7 +239,59 @@ pub fn stage(
     Ok(())
 }
 
-/// Install app rows once after the counted and queued folds have completed.
+/// How the removal rules reach the rows below the ones a transaction changed.
+#[derive(Clone, Copy)]
+pub enum Judging {
+    /// The stored records hold the committed state's removals, as a slot finds
+    /// them: a changed row reaches another only through what that row reads of
+    /// it (§8.4, proofs/merge.md B9).
+    Changed,
+    /// A reload replaced stored records, so each changed row is judged with
+    /// every row below it.
+    All,
+}
+
+impl Judging {
+    /// `rows`, as the touched and the updated rows `coven_merge::recompute`
+    /// takes.
+    fn split(self, rows: BTreeSet<RowId>) -> (BTreeSet<RowId>, BTreeSet<RowId>) {
+        match self {
+            Self::Changed => (BTreeSet::new(), rows),
+            Self::All => (rows, BTreeSet::new()),
+        }
+    }
+}
+
+/// Run `read` with the committed state's removal view and app rows, which a
+/// transaction's removals are compared against.
+fn against_committed<T>(
+    before: &StoreSql,
+    before_call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    read: impl FnOnce(
+        &coven_database_domains::history::removal_view::DatabaseRemovalView<'_>,
+        &AppView<'_>,
+    ) -> Result<T, DbError>,
+) -> Result<T, DbError> {
+    let app = AppView::after(before, schema).without_row_cache();
+    let store = MergeStore::from_schema(before, before_call, &schema.schema).with_recent_rows();
+    let empty = BTreeMap::new();
+    let deleted = coven_database_domains::store::store_state_tables::deleted_circles(before)?;
+    let view = coven_database_domains::history::removal_view::DatabaseRemovalView::new(
+        before,
+        before_call,
+        &store,
+        schema,
+        &app,
+        &empty,
+        &deleted,
+        None,
+    )?;
+    read(&view, &app)
+}
+
+/// Install app rows once after the counted and queued folds of a slot have
+/// completed.
 pub fn materialize(
     database: &StoreSql,
     call: &StoreCall<'_>,
@@ -250,7 +302,8 @@ pub fn materialize(
     touched: BTreeSet<RowId>,
     files: &crate::local::file_write::FileWrite<'_>,
 ) -> Result<(), DbError> {
-    let region = rules(database, call, before, before_call, schema, deleted, touched)?;
+    let region =
+        rules(database, call, before, before_call, schema, deleted, touched, Judging::Changed)?;
     files.retain_rows(
         region.into_iter().map(|row| (row.table, row.key)).collect(),
         &coven_database_domains::merge::file_protection::Merged::new(),
@@ -258,9 +311,9 @@ pub fn materialize(
     finish(database)
 }
 
-/// Run the removal rules over the rows `touched` and the staged rows reach,
-/// in both the committed state and this transaction's, and materialize the
-/// app rows of that region. Returns the region.
+/// Run the removal rules over the rows the `touched` and the staged rows reach,
+/// in both the committed state and this transaction's, as `judging` says, and
+/// materialize the app rows of that region. Returns the region.
 pub fn rules(
     database: &StoreSql,
     call: &StoreCall<'_>,
@@ -269,26 +322,17 @@ pub fn rules(
     schema: &WriteSchema,
     deleted: &BTreeMap<coven_foundation::id_source::CircleId, coven_merge::Slot>,
     mut touched: BTreeSet<RowId>,
+    judging: Judging,
 ) -> Result<BTreeSet<RowId>, DbError> {
     touched.extend(database.query("SELECT table_name,key,audience FROM temp._coven_download_rows ORDER BY table_name,key,audience",[],coven_database_base::row_queries::read_identity)?);
-    let prior = AppView::after(before, schema).without_row_cache();
-    let old_store = MergeStore::from_schema(before, before_call, &schema.schema).with_recent_rows();
-    let empty = BTreeMap::new();
-    let old = coven_database_domains::history::removal_view::DatabaseRemovalView::new(
-        before,
-        before_call,
-        &old_store,
-        schema,
-        &prior,
-        &empty,
-        deleted,
-        None,
-    )?;
-    let current = MergeStore::from_staged(database, call, &schema.schema).with_recent_rows();
-    coven_database_domains::apply::write_apply::WriteApply::new(
-        database, call, schema, &current, &prior, &prior, deleted,
-    )
-    .replace(&old, touched)
+    against_committed(before, before_call, schema, |old, prior| {
+        let current = MergeStore::from_staged(database, call, &schema.schema).with_recent_rows();
+        let (touched, updated) = judging.split(touched);
+        coven_database_domains::apply::write_apply::WriteApply::new(
+            database, call, schema, &current, prior, prior, deleted,
+        )
+        .replace(old, touched, updated)
+    })
 }
 
 /// Empty the staging once the transaction's rows are materialized.
@@ -303,23 +347,37 @@ pub fn finish(database: &StoreSql) -> Result<(), DbError> {
 /// which still holds the queue's fold, so what this records for it can be
 /// neither the counted nor the final outcome. Every row of the region is
 /// staged, so materializing works each one out again under the state the
-/// queue leaves (§6.2).
+/// queue leaves (§6.2). `rows` reach others as `judging` says, compared
+/// against the committed state.
 pub fn count(
     database: &StoreSql,
     call: &StoreCall<'_>,
+    before: &StoreSql,
+    before_call: &StoreCall<'_>,
     schema: &WriteSchema,
-    touched: BTreeSet<RowId>,
+    rows: BTreeSet<RowId>,
+    judging: Judging,
 ) -> Result<(), DbError> {
-    let app = AppView::after(database, schema).without_row_cache();
-    let store = MergeStore::from_staged(database, call, &schema.schema).with_recent_rows();
-    let empty = BTreeMap::new();
-    let deleted = coven_database_domains::store::store_state_tables::deleted_circles(database)?;
-    let view = coven_database_domains::history::removal_view::DatabaseRemovalView::new(
-        database, call, &store, schema, &app, &empty, &deleted, None,
-    )?;
-    view.prime(touched.iter().cloned())?;
-    let result =
-        coven_merge::recompute(&view, &view, touched, []).map_err(|e| e.into_db_error(None))?;
-    store.retain_materialization_values(&result.region)?;
-    coven_database_domains::apply::removal::record(database, call, &view, &result, &BTreeMap::new())
+    against_committed(before, before_call, schema, |old, _| {
+        let app = AppView::after(database, schema).without_row_cache();
+        let store = MergeStore::from_staged(database, call, &schema.schema).with_recent_rows();
+        let empty = BTreeMap::new();
+        let deleted = coven_database_domains::store::store_state_tables::deleted_circles(database)?;
+        let view = coven_database_domains::history::removal_view::DatabaseRemovalView::new(
+            database, call, &store, schema, &app, &empty, &deleted, None,
+        )?;
+        old.prime(rows.iter().cloned())?;
+        view.prime(rows.iter().cloned())?;
+        let (touched, updated) = judging.split(rows);
+        let result = coven_merge::recompute(old, &view, touched, updated)
+            .map_err(|e| e.into_db_error(None))?;
+        store.retain_materialization_values(&result.region)?;
+        coven_database_domains::apply::removal::record(
+            database,
+            call,
+            &view,
+            &result,
+            &BTreeMap::new(),
+        )
+    })
 }

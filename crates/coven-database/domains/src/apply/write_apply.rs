@@ -178,12 +178,14 @@ impl<'a> WriteApply<'a> {
         Ok(Applied { affected, merged: updates })
     }
 
-    /// Recompute and materialize the rows `touched` reaches, with no write
-    /// arriving, and return that region.
+    /// Recompute and materialize the rows that `touched` and `updated` reach
+    /// (`coven_merge::recompute`), with no write arriving, and return that
+    /// region.
     pub fn replace(
         &self,
         old: &DatabaseRemovalView<'_>,
         touched: BTreeSet<RowId>,
+        updated: BTreeSet<RowId>,
     ) -> Result<BTreeSet<RowId>, DbError> {
         let updates = BTreeMap::new();
         let new = DatabaseRemovalView::new(
@@ -196,9 +198,7 @@ impl<'a> WriteApply<'a> {
             self.deleted,
             None,
         )?;
-        self.finish(old, &new, touched, BTreeSet::new(), &BTreeSet::new(), None, || {
-            Ok(BTreeMap::new())
-        })
+        self.finish(old, &new, touched, updated, &BTreeSet::new(), None, || Ok(BTreeMap::new()))
     }
 
     /// Apply the removal rules to the rows `touched` and those the write

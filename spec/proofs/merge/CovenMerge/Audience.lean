@@ -14,8 +14,10 @@ the rest as applied (§15.6).
 * `fold_atRow`, `audiences_agree`: a row's merged state depends only on the
   changes to that row, so devices that read different audiences agree on
   every row both read.
-* `restrict`, `removal_local`: removal agrees on a set of rows both devices
-  have, closed under parents and rivals.
+* `restrict`, `removal_local`, `pass1_local`: removal agrees on a set of rows
+  both devices have, closed under parents and rivals, at each step.
+* `removal_unreached`: a change reaches no row outside a set that is closed
+  under what differs.
 * `fresh_rows_shown`: rows a local write adds, with no rival and no row
   outside them pointing at them, all show, and removal outside them is as on
   a device without them.
@@ -188,6 +190,227 @@ theorem removal_local {G : Inputs Row K} {visA visB R : Row → Bool}
   exact stratified_local (fires_monotone _) (fires_monotone _) hA hrows
     (fun D D' x hx hD => rivals_restrict_eq hc hD hx) h0
     (removal_stratified _) (removal_stratified _)
+
+/-- Step 1 is local too: a set closed under parents and rivals is enough to
+tell which of its rows a unique claim is judged among. -/
+theorem pass1_local {G : Inputs Row K} {visA visB R : Row → Bool}
+    (hc : Closure G visA visB R) :
+    ∀ x, R x = true → pass1 (restrict G visA) x = pass1 (restrict G visB) x := by
+  have hA : AgreeOn R (FiresP (fires (restrict G visA))) (FiresP (fires (restrict G visB))) := by
+    intro D D' x hx hD
+    simp only [FiresP]
+    rw [fires_restrict_eq hc hD hx]
+  have hrows : ∀ x, R x = true →
+      (x ∈ (restrict G visA).rows ↔ x ∈ (restrict G visB).rows) := by
+    intro x hx
+    have hv := hc.visible x hx
+    simp [restrict, List.mem_filter, hv.1, hv.2]
+  have h0 : ∀ x, R x = true → start (restrict G visA) x = start (restrict G visB) x := by
+    intro x hx
+    have hv := hc.visible x hx
+    simp [start, present_restrict hv.1, present_restrict hv.2]
+  exact lfp_local (fires_monotone _) (fires_monotone _) hA hrows h0
+    (close_star _ _ _) (close_normal _ _ _) (close_star _ _ _) (close_normal _ _ _)
+
+/-! ## Which rows a change can reach
+
+A write turns the inputs `G` into `G'`. coven judges again a set `S` of rows
+and keeps what it stored for every other row. `removal_unreached` says what `S`
+must contain for that. -/
+
+/-- What row `x` reads of itself is the same in `G` and `G'`. A reference
+carries whether its parent's generation was deleted since, so a row differs
+here when its parent's generation changed. -/
+structure SameOwn (G G' : Inputs Row K) (x : Row) : Prop where
+  present : G.present x = G'.present x
+  refs : G.refs x = G'.refs x
+  checkFails : G.checkFails x = G'.checkFails x
+  inDeletedCircle : G.inDeletedCircle x = G'.inDeletedCircle x
+  claims : G.claims x = G'.claims x
+  rank : G.rank x = G'.rank x
+
+/-- Outside `S`, `G` and `G'` agree on each row's own inputs and on what that
+row reads of the rows in `S`: whether step 1 and the last step took each parent
+out, and which rivals still claim before it after step 1. -/
+structure Unreached (G G' : Inputs Row K) (S : Row → Bool) : Prop where
+  rows : G.rows = G'.rows
+  own : ∀ x, S x = false → SameOwn G G' x
+  parents : ∀ x, S x = false → ∀ r ∈ G.refs x, S r.parent = true →
+    pass1 G r.parent = pass1 G' r.parent ∧ removal G r.parent = removal G' r.parent
+  rivals : ∀ x, S x = false → ∀ y ∈ G.rows, S y = true → ∀ other,
+    (rivalOf G other y x && !pass1 G y) = (rivalOf G' other y x && !pass1 G' y)
+
+theorem Unreached.symm {G G' : Inputs Row K} {S : Row → Bool} (h : Unreached G G' S) :
+    Unreached G' G S where
+  rows := h.rows.symm
+  own x hx :=
+    have o := h.own x hx
+    ⟨o.present.symm, o.refs.symm, o.checkFails.symm, o.inDeletedCircle.symm, o.claims.symm,
+      o.rank.symm⟩
+  parents x hx r hr hS := by
+    rw [← (h.own x hx).refs] at hr
+    have := h.parents x hx r hr hS
+    exact ⟨this.1.symm, this.2.symm⟩
+  rivals x hx y hy hS other := (h.rivals x hx y (h.rows ▸ hy) hS other).symm
+
+/-- A rule that fires in `G'` for a row outside `S` fires in `G`, when each
+parent that `D` has out is out in `E` too. -/
+theorem fires_unreached {G G' : Inputs Row K} {S : Row → Bool} (h : Unreached G G' S)
+    {D E : Row → Bool} {x : Row} (hx : S x = false)
+    (hp : ∀ r ∈ G.refs x, D r.parent = true → E r.parent = true)
+    (hf : fires G' D x = true) : fires G E x = true := by
+  have o := h.own x hx
+  unfold fires fkFires at hf ⊢
+  rw [o.checkFails, o.inDeletedCircle, o.refs]
+  rw [o.refs] at hp
+  simp only [Bool.or_eq_true, List.any_eq_true] at hf ⊢
+  rcases hf with (hc | ⟨r, hr, hs | hd⟩) | hc
+  · exact Or.inl (Or.inl hc)
+  · exact Or.inl (Or.inr ⟨r, hr, Or.inl hs⟩)
+  · exact Or.inl (Or.inr ⟨r, hr, Or.inr (hp r hr hd)⟩)
+  · exact Or.inr hc
+
+theorem pass1_unreached_sub {G G' : Inputs Row K} {S : Row → Bool} (h : Unreached G G' S) :
+    ∀ x, S x = false → pass1 G' x = true → pass1 G x = true := by
+  let D : Row → Bool := fun y => pass1 G' y && (S y || pass1 G y)
+  have hD : ∀ y, D y = true → pass1 G' y = true := fun y hy => by
+    simp only [D, Bool.and_eq_true] at hy
+    exact hy.1
+  have hclosed : ClosedUnder G'.rows (FiresP (fires G')) D := by
+    intro x hrows hf
+    have h' : pass1 G' x = true :=
+      normal_closed (close_normal _ _ _) x hrows (fires_monotone G' D (pass1 G') x hD hf)
+    cases hx : S x
+    · have hG : fires G (pass1 G) x = true := by
+        refine fires_unreached h hx (fun r hr hd => ?_) hf
+        simp only [D, Bool.and_eq_true, Bool.or_eq_true] at hd
+        rcases hd.2 with hS | hp
+        · rw [(h.parents x hx r hr hS).1]; exact hd.1
+        · exact hp
+      have := normal_closed (close_normal G.rows (fires G) (start G)) x (h.rows ▸ hrows) hG
+      simp only [D, Bool.and_eq_true, Bool.or_eq_true]
+      exact ⟨h', Or.inr this⟩
+    · simp [D, h', hx]
+  have hstart : ∀ y, start G' y = true → D y = true := by
+    intro y hy
+    have h' : pass1 G' y = true := star_grow (close_star _ _ _) y hy
+    cases hS : S y
+    · have : start G y = true := by
+        unfold start at hy ⊢
+        rw [(h.own y hS).present]
+        exact hy
+      have : pass1 G y = true := star_grow (close_star _ _ _) y this
+      simp [D, h', this]
+    · simp [D, h', hS]
+  intro x hx h'
+  have := (normal_least (fires_monotone G') (close_star _ _ _) (close_normal _ _ _)).2.2 D
+    hclosed hstart x h'
+  simpa [D, hx, h'] using this
+
+theorem pass1_unreached {G G' : Inputs Row K} {S : Row → Bool} (h : Unreached G G' S) :
+    ∀ x, S x = false → pass1 G x = pass1 G' x := by
+  intro x hx
+  cases a : pass1 G x
+  · cases b : pass1 G' x
+    · rfl
+    · rw [pass1_unreached_sub h x hx b] at a; cases a
+  · exact (pass1_unreached_sub h.symm x hx a).symm
+
+/-- A rival claims before a row outside `S` in `G` exactly when it does in
+`G'`. -/
+theorem rival_unreached {G G' : Inputs Row K} {S : Row → Bool} (h : Unreached G G' S)
+    {x : Row} (hx : S x = false) {y : Row} (hy : y ∈ G.rows) (other : Bool) :
+    (rivalOf G other y x && !pass1 G y) = (rivalOf G' other y x && !pass1 G' y) := by
+  cases hS : S y
+  · have e : rivalOf G other y x = rivalOf G' other y x := by
+      unfold rivalOf
+      rw [(h.own x hx).claims, (h.own x hx).rank, (h.own y hS).claims, (h.own y hS).rank]
+    rw [e, pass1_unreached h y hS]
+  · exact h.rivals x hx y hy hS other
+
+theorem removal_unreached_sub {G G' : Inputs Row K} {S : Row → Bool} (h : Unreached G G' S) :
+    ∀ x, S x = false → removal G' x = true → removal G x = true := by
+  let D : Row → Bool := fun y => removal G' y && (S y || removal G y)
+  have hD : ∀ y, D y = true → removal G' y = true := fun y hy => by
+    simp only [D, Bool.and_eq_true] at hy
+    exact hy.1
+  have hclosed : ClosedUnder G'.rows (FiresP (fires G')) D := by
+    intro x hrows hf
+    have h' : removal G' x = true :=
+      normal_closed (close_normal _ _ _) x hrows (fires_monotone G' D (removal G') x hD hf)
+    cases hx : S x
+    · have hG : fires G (removal G) x = true := by
+        refine fires_unreached h hx (fun r hr hd => ?_) hf
+        simp only [D, Bool.and_eq_true, Bool.or_eq_true] at hd
+        rcases hd.2 with hS | hp
+        · rw [(h.parents x hx r hr hS).2]; exact hd.1
+        · exact hp
+      have : removal G x = true :=
+        normal_closed (close_normal _ _ _) x (h.rows ▸ hrows) hG
+      simp only [D, Bool.and_eq_true, Bool.or_eq_true]
+      exact ⟨h', Or.inr this⟩
+    · simp [D, h', hx]
+  have hstart : ∀ y, uniqueLosers G'.rows (rivalBefore G') (pass1 G') y = true → D y = true := by
+    intro y hy
+    have h' : removal G' y = true := star_grow (close_star _ _ _) y hy
+    cases hS : S y
+    · have : uniqueLosers G.rows (rivalBefore G) (pass1 G) y = true := by
+        simp only [uniqueLosers, Bool.or_eq_true, List.any_eq_true] at hy ⊢
+        rcases hy with hp | ⟨z, hz, hr⟩
+        · exact Or.inl (by rw [pass1_unreached h y hS]; exact hp)
+        · rw [← h.rows] at hz
+          refine Or.inr ⟨z, hz, ?_⟩
+          have a := rival_unreached h hS hz false
+          have b := rival_unreached h hS hz true
+          unfold rivalBefore at hr ⊢
+          rw [Bool.and_or_distrib_right] at hr ⊢
+          rw [a, b]
+          exact hr
+      have : removal G y = true := star_grow (close_star _ _ _) y this
+      simp [D, h', this]
+    · simp [D, h', hS]
+  intro x hx h'
+  have := (normal_least (fires_monotone G') (close_star _ _ _) (close_normal _ _ _)).2.2 D
+    hclosed hstart x h'
+  simpa [D, hx, h'] using this
+
+/-- **A change reaches no row outside `S`.** When the rows outside `S` read the
+same of themselves, of their parents and of their rivals, each of them is taken
+out in `G'` exactly when it was in `G`, at each step, and names the same rules.
+So coven judges a row's children again when whether step 1 or the last step
+takes it out differs, or its generation (which its children's `SameOwn` reads),
+and its rivals when what it claims among step 1's survivors differs. -/
+theorem removal_unreached {G G' : Inputs Row K} {S : Row → Bool} (h : Unreached G G' S) :
+    ∀ x, S x = false →
+      pass1 G x = pass1 G' x ∧ removal G x = removal G' x ∧ rulesOf G x = rulesOf G' x := by
+  have hrem : ∀ x, S x = false → removal G x = removal G' x := by
+    intro x hx
+    cases a : removal G x
+    · cases b : removal G' x
+      · rfl
+      · rw [removal_unreached_sub h x hx b] at a; cases a
+    · exact (removal_unreached_sub h.symm x hx a).symm
+  intro x hx
+  refine ⟨pass1_unreached h x hx, hrem x hx, ?_⟩
+  have o := h.own x hx
+  have hfk : fkFires G (removal G) x = fkFires G' (removal G') x := by
+    unfold fkFires
+    rw [← o.refs]
+    apply any_congr_mem
+    intro r hr
+    cases hS : S r.parent
+    · rw [hrem _ hS]
+    · rw [(h.parents x hx r hr hS).2]
+  have hlost : ∀ other, lostIn2 G other x = lostIn2 G' other x := by
+    intro other
+    unfold lostIn2
+    rw [pass1_unreached h x hx, ← h.rows]
+    congr 1
+    apply any_congr_mem
+    intro y hy
+    exact rival_unreached h hx hy other
+  unfold rulesOf
+  simp only [hfk, hlost, o.checkFails, o.inDeletedCircle]
 
 /-- **Rows a local write adds show.** The rows `E` are present, pass their
 CHECKs, are outside deleted circles and have no rival in either direction; no

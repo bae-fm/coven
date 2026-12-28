@@ -53,7 +53,7 @@ pub fn write<E>(
 ) -> Result<u32, SnapshotWriteError<E>> {
     let covers = coven_database_base::sequence::applied(db)?;
     let audience = id.audience.clone();
-    let removed = coven_database_domains::history::published::removals(
+    let removals = coven_database_domains::history::published::removals(
         db,
         call,
         &schema.schema,
@@ -71,7 +71,8 @@ pub fn write<E>(
     coven_database_domains::history::snapshot_view::losses(
         db,
         call,
-        &removed,
+        schema,
+        &removals,
         &audience,
         |loss| {
             counts[section::LOSS] += 1;
@@ -147,7 +148,8 @@ pub fn write<E>(
     coven_database_domains::history::snapshot_view::losses(
         db,
         call,
-        &removed,
+        schema,
+        &removals,
         &audience,
         |loss| record(SnapshotRecord::Loss(loss)),
     )?;

@@ -481,7 +481,87 @@ fn random_causal_orders_match_the_set_definition_and_rule_orders() {
         patched.references.extend(patch.references);
         patched.region.extend(patch.region);
         assert_eq!(patched, removed, "locality, seed {seed}");
+
+        // Writes that change what the rules read one thing at a time, or
+        // several at once as a received write does, each patched over the
+        // last.
+        let mut current = view;
+        for step in 0..32 {
+            let mut next = current.clone();
+            let updated: BTreeSet<_> =
+                (0..1 + rng.pick(3)).map(|_| change_one_fact(&mut next, &mut rng)).collect();
+            let patch = recompute(&current, &next, [], updated.iter().cloned()).unwrap();
+            for r in &patch.region {
+                patched.removed.remove(r);
+                patched.references.remove(r);
+            }
+            patched.removed.extend(patch.removed);
+            patched.references.extend(patch.references);
+            patched.region.extend(patch.region);
+            let full = removals(&next).unwrap();
+            assert_eq!(patched.removed, full.removed, "seed {seed}, step {step}, {updated:?}");
+            assert_eq!(patched.references, full.references, "seed {seed}, step {step}");
+            current = next;
+        }
     }
+}
+
+/// Change one thing the rules read of one row of `view`, and return the row: a
+/// reference, a claim, a CHECK it fails or no longer fails, or its generation.
+fn change_one_fact(view: &mut MemoryView, rng: &mut Generator) -> RowId {
+    let rows = random_rows();
+    let target = rows[rng.pick(rows.len())].clone();
+    let kind = rng.pick(4);
+    let generation = view.data[&target].generation();
+    if kind == 3 || !view.data[&target].present() {
+        view.checks.remove(&target);
+        if view.data[&target].present() {
+            view.data.insert(target.clone(), RemovalRow::Absent { generation: generation + 1 });
+        } else {
+            let started = claim_order(stamp(rng.pick(100) as u64 + 1));
+            view.present(target.clone(), generation + 1, started);
+        }
+        return target;
+    }
+    match kind {
+        0 => {
+            let RemovalRow::Present { references, .. } = view.data.get_mut(&target).unwrap() else {
+                unreachable!("the row is present")
+            };
+            if !references.is_empty() && rng.pick(3) == 0 {
+                references.clear();
+            } else {
+                references.clear();
+                let parent = row(rng.pick(4) as u64);
+                let generation = view.data[&parent].generation();
+                // A present parent is named at its generation; an absent
+                // one at the generation it had, which is stale.
+                let named = if generation % 2 == 1 { generation } else { 1 };
+                let action = if rng.pick(2) == 0 {
+                    OnDelete::Cascade
+                } else {
+                    OnDelete::SetNull { permitted: true }
+                };
+                view.reference(&target, parent, named, action);
+            }
+        }
+        1 => {
+            let value = rng.pick(3);
+            if value == 2 {
+                view.checks.entry(target.clone()).or_default().unique.clear();
+            } else {
+                let order = claim_order(stamp(rng.pick(100) as u64 + 1));
+                view.claim(&target, ["title"], &value.to_string(), order);
+            }
+        }
+        _ => {
+            let failed = &mut view.checks.entry(target.clone()).or_default().failed_checks;
+            if !failed.remove("range") {
+                failed.insert("range".into());
+            }
+        }
+    }
+    target
 }
 
 mod differential {

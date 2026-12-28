@@ -5,11 +5,12 @@
 //! queued writes that reach them (§6.2). App rows are materialized only after
 //! both folds, in the enclosing transaction.
 //!
-//! The kept state holds only what no removal rule decides. Whether a kept row
-//! shows, and its removal loss, are worked out under the schema that reads
-//! them (`removals`); a breaking migration can change those rules (§6.2).
+//! The kept state holds only what no removal rule decides. Whether a row the
+//! kept rows reach shows in the counted projection, and its removal loss, are
+//! worked out under the schema that reads them (`removals`); a breaking
+//! migration can change those rules (§6.2).
 
-use crate::history::removal_view::DatabaseRemovalView;
+use crate::history::removal_view::{DatabaseRemovalView, States};
 use crate::merge::merge_store::MergeStore;
 use coven_database_base::removal_schema::TableRules;
 use coven_database_base::schema::Schema;
@@ -19,7 +20,7 @@ use coven_database_base::write_encoding::{decoded, encoded};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_format::{loss::Loss, merge_fields, snapshot_rows::MergeRow, value::Value};
-use coven_merge::{RowId, RowState, RowUpdate, Rule};
+use coven_merge::{RemovalResult, RowId, RowState, RowUpdate};
 use sqlive::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -202,9 +203,9 @@ fn name_writes(
 }
 
 /// Keep the losses of `rows` beside their records. Whether a row shows, and
-/// the removal loss that holds it out, are the current rules' outcome: the
-/// counted removal view works them out again under whatever schema reads
-/// them (`removals`). Only what no rule decides is kept: frozen losses, and
+/// the removal loss that holds it out, are the current rules' outcome:
+/// `removals` works them out again under whatever schema reads them. Only
+/// what no rule decides is kept: frozen losses, and
 /// the cells concurrent writes displaced.
 fn keep_losses(db: &StoreSql, rows: &[&RowId]) -> Result<(), DbError> {
     for chunk in rows.chunks(CAPTURE_CHUNK) {
@@ -290,18 +291,21 @@ pub fn kept_state(db: &StoreSql, row: &RowId) -> Result<Option<RowState<Value>>,
     Ok(Some(merged.state))
 }
 
-/// The removal rules that take each kept row out of the counted projection
-/// under `schema`, whose synced tables have `rules`: the rows the queue
-/// reached, as the slots alone leave them (§6.2). Every other row's removal
-/// is the one its stored state records.
+/// The counted removals under `schema`, whose synced tables have `rules`, of
+/// each row whose stored removal can differ from them (§6.2): the rows the
+/// kept rows reach, through children and rivals, as the store holds them or as
+/// the slots alone leave them. The result's region is those rows. Every other
+/// row reads the same of itself, its parents and its rivals in both, so its
+/// stored removal is the counted one (proofs/merge.md B9,
+/// `removal_unreached`).
 pub fn removals(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &Schema,
     rules: &BTreeMap<String, TableRules>,
-) -> Result<BTreeMap<RowId, BTreeSet<Rule>>, DbError> {
+) -> Result<RemovalResult, DbError> {
     if !exists(db)? {
-        return Ok(BTreeMap::new());
+        return Ok(RemovalResult::default());
     }
     let kept: BTreeSet<RowId> = db
         .query(
@@ -313,32 +317,45 @@ pub fn removals(
         .collect();
     let store = MergeStore::from_schema(db, call, schema).with_recent_rows();
     let deleted = crate::store::store_state_tables::deleted_circles(db)?;
-    let view = DatabaseRemovalView::counted(db, call, &store, schema, rules, &deleted);
-    view.prime(kept.iter().cloned())?;
-    let mut result = coven_merge::recompute(&view, &view, kept.clone(), [])
-        .map_err(|e| e.into_db_error(None))?;
-    result.removed.retain(|row, _| kept.contains(row));
-    Ok(result.removed)
+    let view = |states| {
+        DatabaseRemovalView::without_app(db, call, &store, schema, rules, &deleted, states)
+    };
+    let (stored, counted) = (view(States::Stored), view(States::Counted));
+    stored.prime(kept.iter().cloned())?;
+    counted.prime(kept.iter().cloned())?;
+    coven_merge::recompute(&stored, &counted, kept, []).map_err(|e| e.into_db_error(None))
 }
 
-/// The removal losses of the kept rows the counted projection takes out
-/// under `schema` and its synced tables' `rules`.
+/// The counted state of `row`: its kept record, or the store's where the
+/// queue didn't reach it.
+pub fn counted_state(
+    db: &StoreSql,
+    store: &MergeStore<'_>,
+    row: &RowId,
+) -> Result<RowState<Value>, DbError> {
+    Ok(match kept_state(db, row)? {
+        Some(state) => state,
+        None => store.row_without_losses(row)?.state,
+    })
+}
+
+/// The removal losses of the rows the counted projection takes out, among
+/// those `removals` judges under `schema` and its synced tables' `rules`.
 pub fn removal_losses(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &Schema,
     rules: &BTreeMap<String, TableRules>,
 ) -> Result<Vec<Loss>, DbError> {
-    let mut losses = Vec::new();
-    for (row, rules) in removals(db, call, schema, rules)? {
-        let state = kept_state(db, &row)?
-            .ok_or(DbError::Invariant { what: "a kept row's removal names a kept record" })?;
-        losses.push(Loss::removed(&state, rules));
-    }
-    Ok(losses)
+    let removed = removals(db, call, schema, rules)?.removed;
+    let store = MergeStore::from_schema(db, call, schema).without_row_cache();
+    removed
+        .into_iter()
+        .map(|(row, rules)| Ok(Loss::removed(&counted_state(db, &store, &row)?, rules)))
+        .collect()
 }
 
-/// The removal losses of the kept rows under `before`, the schema a
+/// The removal losses of `removal_losses` under `before`, the schema a
 /// migration run starts from, read before any of its statements runs. A
 /// table the run drops keeps them frozen (`published_migration::carry`):
 /// once its rules are gone, nothing could work them out again.
@@ -535,7 +552,7 @@ pub fn scan_reason(file: &str, template: &str, sql: &str, relation: &str) -> Opt
 ("published.rs", "SELECT table_name,key,audience FROM _coven_published_rows UNION SELECT table_name,key,audience FROM _coven_published_losses UNION SELECT table_name,key,audience FROM _coven_published_dropped", "_coven_published_rows" | "_coven_published_losses" | "_coven_published_dropped") =>
     Some("restoration visits every saved row identity"),
 ("published.rs", "SELECT table_name,key,audience FROM _coven_published_rows", "_coven_published_rows") =>
-    Some("the counted removal view touches every kept row"),
+    Some("the counted removals start from every kept row"),
 ("published.rs", "SELECT DISTINCT lower(table_name) FROM _coven_columns WHERE synced=1", "_coven_columns") =>
     Some("once per migration while rows are kept: discover every synced table to read its rules"),
 ("published_migration.rs", "CREATE TEMP TABLE _coven_carried_rows AS SELECT * FROM _coven_published_rows; DELETE FROM _coven_published_rows", "_coven_published_rows") =>

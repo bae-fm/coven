@@ -558,6 +558,57 @@ fn an_update_that_no_rule_reads_reaches_no_other_row() {
 }
 
 #[test]
+fn a_changed_reference_reaches_no_row_below() {
+    // Row 1 moves from row 0 to row 4, and rows 2 and 3 are row 1's.
+    let mut before = MemoryView::default();
+    for n in 0..5 {
+        before.present(row(n), 1, claim_order(stamp(n + 1)));
+    }
+    before.reference(&row(1), row(0), 1, OnDelete::Cascade);
+    before.reference(&row(2), row(1), 1, OnDelete::Cascade);
+    before.reference(&row(3), row(1), 1, OnDelete::Cascade);
+    let mut after = before.clone();
+    after.reference(&row(1), row(4), 1, OnDelete::Cascade);
+    let patch = recompute(&before, &after, [], [row(1)]).unwrap();
+    assert_eq!(patch.region, [row(1), row(4)].into());
+}
+
+#[test]
+fn a_nulled_child_that_stays_shown_reaches_no_row_below_it() {
+    // Row 0 is deleted. Row 1 reads null in its place, and row 2 is row 1's.
+    let mut before = MemoryView::default();
+    for n in 0..3 {
+        before.present(row(n), 1, claim_order(stamp(n + 1)));
+    }
+    before.reference(&row(1), row(0), 1, OnDelete::SetNull { permitted: true });
+    before.reference(&row(2), row(1), 1, OnDelete::Cascade);
+    let mut after = before.clone();
+    after.data.insert(row(0), RemovalRow::Absent { generation: 2 });
+    let patch = recompute(&before, &after, [], [row(0)]).unwrap();
+    assert_eq!(patch.region, [row(0), row(1)].into());
+    assert!(patch.removed.is_empty());
+}
+
+#[test]
+fn a_long_chain_goes_out_whole_with_its_first_row() {
+    let mut before = MemoryView::default();
+    for n in 0..100 {
+        before.present(row(n), 1, claim_order(stamp(n + 1)));
+    }
+    for n in 1..100 {
+        before.reference(&row(n), row(n - 1), 1, OnDelete::Cascade);
+    }
+    let mut after = before.clone();
+    after.checks.entry(row(0)).or_default().failed_checks.insert("valid".into());
+    let patch = recompute(&before, &after, [], [row(0)]).unwrap();
+    assert_eq!(patch.region.len(), 100);
+    assert_eq!(patch.removed, removals(&after).unwrap().removed);
+    let back = recompute(&after, &before, [], [row(0)]).unwrap();
+    assert_eq!(back.region.len(), 100);
+    assert!(back.removed.is_empty());
+}
+
+#[test]
 fn null_substitutions_feed_checks() {
     struct Resolved(MemoryView);
     impl FullRemovalView for Resolved {
