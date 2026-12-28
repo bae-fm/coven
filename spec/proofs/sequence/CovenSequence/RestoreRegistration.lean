@@ -186,8 +186,9 @@ inductive Act where
   /-- The cancelled call ends. -/
   | stop
   /-- The call fails, and ends: a network error, say. Before the record it
-  removes the installation; after, the restore stays as it is, and its
-  registration's task, if one runs, goes on. -/
+  removes the installation; after, the restore stays recorded, and closing
+  the installation ends its registration's task, which `taskFails` covers.
+  The claim stays journaled, and an attempt already sent may still land. -/
   | fail
   /-- The registration's task fails, and ends; the operation stays
   journaled. -/
