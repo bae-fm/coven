@@ -4355,7 +4355,10 @@ let moved = handle
   than that, instead of building a list over SQLite's limit.
 - *What every read costs, in tests.* With the test-utils feature, `run_reads`
   runs each compiled read of an app on a store and returns the SQLite steps and
-  the rows of each statement, or why it did not run. A statement stops after
+  the rows of each statement, or why it did not run. Before it counts a
+  step, `run_reads` replaces the query planner's statistics with those of the
+  store's rows, so two stores with the same rows give the same counts. A
+  statement stops after
   the steps the test gives, so one that would run for minutes fails in
   seconds. The app's build writes the list of its
   reads, and its test gives the values they bind. Ben's test runs his reads on
@@ -5071,6 +5074,11 @@ impl CovenHandle {
     /// rounded up to a multiple of 1,000. The read fails as interrupted. None
     /// removes the limit.
     pub async fn test_limit_read_steps(&self, most: Option<usize>) -> Result<(), DbError>;
+
+    /// Replaces the query planner's statistics with those of the store's rows
+    /// now, so SQLite plans each read from the rows alone, not from when coven
+    /// last gathered statistics.
+    pub async fn test_replace_statistics(&self) -> Result<(), DbError>;
 }
 
 /// sqlive-compose's, which coven re-exports with test-utils: the check that no
@@ -5082,7 +5090,9 @@ pub use sqlive_compose::growth;
 /// why the statement did not run to its end. `value` gives what a read's parameter binds, or none
 /// where the app has no value for it. A statement that runs past `stop_after`
 /// steps stops there, and its entry says so. The store's later reads run to
-/// their ends.
+/// their ends. `run_reads` first replaces the query planner's statistics with
+/// those of the store's rows, so two stores with the same rows give the same
+/// counts.
 #[cfg(feature = "test-utils")]
 pub async fn run_reads(
     handle: &CovenHandle,

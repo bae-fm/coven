@@ -156,6 +156,22 @@ impl<P: Policy> UpkeepThread<PlannerStatistics<P>> {
         reported
     }
 
+    /// Replace every table's statistics with those of its rows now, after any
+    /// check or run in progress. A run keeps a table's earlier statistics
+    /// until its size changes tenfold, judged by the counts its connection
+    /// read, so what it leaves depends on the runs before it. This one starts
+    /// with none, on a connection that has read none.
+    pub(crate) fn replace(&self) -> Result<(), PolicyError<P>> {
+        let statistics = self.upkeep();
+        statistics.connection.with(|connection| connection.delete_statistics())?;
+        statistics.connection.reopen()?;
+        let writer = statistics.writer.upgrade().expect("the database is open");
+        statistics.connection.with(|connection| {
+            lock_unpoisoned(&writer)
+                .keeping_table_shapes(|| connection.gather_statistics_for_every_connection())
+        })
+    }
+
     /// Pass the thread's connection to `visit`, after any check or run in
     /// progress.
     pub(crate) fn with_connection(&self, visit: impl FnOnce(&HostSql<P>)) {

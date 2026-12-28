@@ -15,6 +15,11 @@ use std::collections::BTreeMap;
 /// so: a statement whose work grows with the square of its rows would run for
 /// minutes on the largest store. The store's later reads run to their ends.
 ///
+/// `run_reads` first replaces the planner's statistics with those of the
+/// store's rows, so two stores with the same rows count the same steps. coven
+/// gathers them in the background as a store fills, at moments that differ
+/// from run to run, and SQLite picks a read's plan by them.
+///
 /// # Errors
 ///
 /// Fails when the store can't be read.
@@ -44,6 +49,7 @@ pub async fn run_reads(
             }
         }
     }
+    handle.test_replace_statistics().await?;
     let counter = WorkCounter::new();
     handle.test_track_work(counter.clone()).await?;
     handle.test_limit_read_steps(Some(stop_after)).await?;

@@ -259,6 +259,12 @@ impl StoreDatabase {
         .await
     }
 
+    /// Replace the planner's statistics of the store database with those of
+    /// its rows now, for every connection.
+    pub async fn test_replace_statistics(&self) -> Result<(), DbError> {
+        self.call(|inner| inner.access.database.replace_statistics().map_err(DbError::from)).await
+    }
+
     /// Count executed work on every connection without including counter reads.
     /// Install while the database is quiescent, before starting the measured pass.
     pub async fn test_track_work(

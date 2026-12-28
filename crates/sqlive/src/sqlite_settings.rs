@@ -613,12 +613,7 @@ impl<P: Policy> HostSql<P> {
     /// writable open runs this on a connection of its own.
     pub(crate) fn optimize(&self) -> Result<(), PolicyError<P>> {
         self.batch("PRAGMA optimize=0x10012")?;
-        let analyzed: bool = self.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='sqlite_stat1')",
-            [],
-            |r| r.get(0),
-        )?;
-        if !analyzed {
+        if !self.analyzed()? {
             return Ok(());
         }
         self.execute(
@@ -627,6 +622,15 @@ impl<P: Policy> HostSql<P> {
             [SMALL_TABLE],
         )?;
         Ok(())
+    }
+
+    /// Whether the database has SQLite's table of statistics.
+    fn analyzed(&self) -> Result<bool, PolicyError<P>> {
+        Ok(self.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='sqlite_stat1')",
+            [],
+            |r| r.get(0),
+        )?)
     }
 
     /// Whether a run of [`Self::optimize`] would keep new statistics for a
@@ -668,6 +672,16 @@ impl<P: Policy> HostSql<P> {
                 "CREATE TABLE {STATISTICS_GATHERED}(gathered); DROP TABLE {STATISTICS_GATHERED}"
             ))
         })
+    }
+
+    /// Delete the statistics of every table. A connection keeps planning with
+    /// the ones it read.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub(crate) fn delete_statistics(&self) -> Result<(), PolicyError<P>> {
+        if self.analyzed()? {
+            self.batch("DELETE FROM sqlite_stat1")?;
+        }
+        Ok(())
     }
 
     /// Gather the statistics on this connection of their own, then close it.

@@ -73,3 +73,46 @@ async fn a_table_that_fills_in_one_session_gets_statistics_before_close() {
     }
     db.close();
 }
+
+/// Statistics replaced after each table fills count its rows as they are then,
+/// though it grew less than the tenfold that has a run count it again: a table
+/// with an index, and one with none.
+#[test]
+fn replaced_statistics_count_the_rows_a_table_has_now() {
+    let db = TestDatabase::open_with(
+        "CREATE TABLE candidates(root TEXT NOT NULL, path TEXT NOT NULL,
+             file_root TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(root, path));
+         CREATE INDEX candidates_file_root ON candidates(file_root);
+         CREATE TABLE scans(number INTEGER PRIMARY KEY, started TEXT NOT NULL)",
+        TestOptions { statistics: true, ..TestOptions::default() },
+    );
+    let mut counted = Vec::new();
+    for (first, last) in [(0, 499), (500, 1_499)] {
+        let numbers = format!(
+            "WITH RECURSIVE n(i) AS (VALUES({first}) UNION ALL SELECT i+1 FROM n WHERE i<{last})"
+        );
+        db.write(&format!(
+            "{numbers} INSERT INTO candidates SELECT 'root', printf('path %05d', i),
+                 printf('folder %d', i / 3), 'valid' FROM n"
+        ))
+        .unwrap();
+        db.write(&format!("{numbers} INSERT INTO scans SELECT i, 'then' FROM n")).unwrap();
+        db.with_database(|database| database.replace_statistics()).unwrap();
+        counted.push(db.host(|writer| {
+            writer
+                .query(
+                    "SELECT stat FROM sqlite_stat1
+                     WHERE tbl='scans' OR idx='candidates_file_root' ORDER BY tbl",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap()
+        }));
+    }
+    assert_eq!(counted, [["500 3", "500"], ["1500 3", "1500"]]);
+    let indexed = "SEARCH candidates USING INDEX candidates_file_root (file_root=?)";
+    for plan in readers_candidate_plans(&db) {
+        assert!(plan.starts_with(indexed), "{plan}");
+    }
+    db.close();
+}

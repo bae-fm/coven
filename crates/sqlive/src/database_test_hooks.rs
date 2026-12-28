@@ -50,6 +50,13 @@ impl<P: Policy> Database<P> {
         self.statistics().report_runs()
     }
 
+    /// Replace the planner's statistics with those of the tables' rows now, so
+    /// that two databases with the same rows plan each statement the same way,
+    /// whenever the statistics thread ran while they filled.
+    pub fn replace_statistics(&self) -> Result<(), PolicyError<P>> {
+        self.statistics().replace()
+    }
+
     /// Return a receiver that gets a message when the next caller waits for
     /// a reader.
     pub fn observe_next_reader_wait(&self) -> tokio::sync::oneshot::Receiver<()> {

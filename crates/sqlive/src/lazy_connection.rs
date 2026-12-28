@@ -71,6 +71,16 @@ impl<P: Policy> LazyConnection<P> {
         .expect("a test's upkeep connection opens");
     }
 
+    /// Close the connection if a call opened it, so the next call opens
+    /// another.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub(crate) fn reopen(&self) -> Result<(), PolicyError<P>> {
+        match lock_unpoisoned(&self.slot).take() {
+            Some(connection) => connection.close(),
+            None => Ok(()),
+        }
+    }
+
     /// Close the connection if a call opened it.
     pub(crate) fn close(self) -> Result<(), PolicyError<P>> {
         match into_unpoisoned(self.slot) {

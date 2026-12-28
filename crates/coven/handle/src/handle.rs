@@ -798,6 +798,14 @@ impl CovenHandle {
         self.database.test_limit_read_steps(most).await
     }
 
+    /// Replace the planner's statistics with those of the store's rows now, in
+    /// application tests: SQLite then plans each read from the rows alone, not
+    /// from when coven last gathered statistics.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn test_replace_statistics(&self) -> Result<(), DbError> {
+        self.database.test_replace_statistics().await
+    }
+
     /// Count the work the store's connections run into `counter`, in
     /// application tests: its reads' SQLite steps, the app's and coven's
     /// narrowing apart. Install it between calls, before the measured one.
