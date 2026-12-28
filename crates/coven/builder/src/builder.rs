@@ -60,6 +60,9 @@ pub struct CovenBuilder {
     joining_write: Option<Arc<JoiningHook>>,
     /// The app's function that each transaction changing its rows runs last.
     before_commit: Vec<(Vec<String>, Arc<BeforeCommit>)>,
+    /// Open the store's writer with `synchronous = OFF`.
+    #[cfg(any(test, feature = "test-utils"))]
+    unsynced_commits: bool,
     /// Stop a replacement right after its swap, as if the process ended there.
     #[cfg(test)]
     interrupt_after_swap: bool,
@@ -145,6 +148,8 @@ impl CovenBuilder {
             host_tables: Vec::new(),
             joining_write: None,
             before_commit: Vec::new(),
+            #[cfg(any(test, feature = "test-utils"))]
+            unsynced_commits: false,
             #[cfg(test)]
             interrupt_after_swap: false,
             #[cfg(test)]
@@ -198,6 +203,15 @@ impl CovenBuilder {
     #[cfg(any(test, feature = "test-utils"))]
     pub fn storage_connector(mut self, connector: Arc<dyn StorageConnector>) -> Self {
         self.connector = Some(connector);
+        self
+    }
+    /// Open the store's writer with `synchronous = OFF`, so none of its
+    /// commits waits for a sync to disk, and a power loss or an operating
+    /// system's crash can damage the database. For a test that makes many
+    /// commits and cuts no power (E1).
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn unsynced_commits(mut self) -> Self {
+        self.unsynced_commits = true;
         self
     }
     fn connector(&mut self) -> Arc<dyn StorageConnector> {
@@ -539,6 +553,8 @@ impl CovenBuilder {
             let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
             database.before_commit(&tables, move |sql| function(sql))
         });
+        #[cfg(any(test, feature = "test-utils"))]
+        let database = if self.unsynced_commits { database.unsynced_commits() } else { database };
         #[cfg(test)]
         let database = if self.refuse_database_close { database.refuse_close() } else { database };
         Ok(database)

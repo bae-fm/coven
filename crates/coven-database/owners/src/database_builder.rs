@@ -53,6 +53,8 @@ pub struct DatabaseBuilder {
     upkeep_threads: Option<usize>,
     #[cfg(any(test, feature = "test-utils"))]
     refuse_close: bool,
+    #[cfg(any(test, feature = "test-utils"))]
+    unsynced_commits: bool,
 }
 
 impl DatabaseBuilder {
@@ -81,6 +83,8 @@ impl DatabaseBuilder {
             upkeep_threads: None,
             #[cfg(any(test, feature = "test-utils"))]
             refuse_close: false,
+            #[cfg(any(test, feature = "test-utils"))]
+            unsynced_commits: false,
         }
     }
 
@@ -88,6 +92,15 @@ impl DatabaseBuilder {
     #[cfg(any(test, feature = "test-utils"))]
     pub fn refuse_close(mut self) -> Self {
         self.refuse_close = true;
+        self
+    }
+
+    /// Open the store's writer with `synchronous = OFF`, so no commit of it
+    /// waits for a sync to disk (sqlive's `leave_commits_unsynced`), for a
+    /// test that makes many commits.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn unsynced_commits(mut self) -> Self {
+        self.unsynced_commits = true;
         self
     }
 
@@ -378,6 +391,10 @@ impl DatabaseBuilder {
                 statistics: true,
             },
             |writer| -> Result<_, OpenError> {
+                #[cfg(any(test, feature = "test-utils"))]
+                if self.unsynced_commits {
+                    writer.leave_commits_unsynced()?;
+                }
                 let call = &coven_database_base::store_call::StoreCall::new(
                     None,
                     Some(self.build),

@@ -19,7 +19,9 @@ use crate::connection::HostSql;
 ///
 /// The settings sqlive's guarantees rest on have no field here: the journal
 /// mode, `synchronous`, the locking mode, foreign keys and the rest stay
-/// fixed (SPEC.md section 10).
+/// fixed (SPEC.md section 10). One exception serves tests: with the
+/// `test-utils` feature, `HostSql::leave_commits_unsynced` turns
+/// `synchronous` off on the connection it is called on.
 ///
 /// ```compile_fail
 /// let _ = sqlive::SqliteSettings {
@@ -495,6 +497,15 @@ impl<P: Policy> HostSql<P> {
             return Err(crate::Error::WalUnavailable { mode });
         }
         self.batch("PRAGMA synchronous = FULL;")
+    }
+
+    /// Have this connection's commits wait for no sync to disk, so a power
+    /// loss or an operating system's crash can damage the database. A test
+    /// that makes many commits and cuts no power calls it on its writer
+    /// (SPEC.md section 10).
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn leave_commits_unsynced(&self) -> Result<(), PolicyError<P>> {
+        self.batch("PRAGMA synchronous = OFF;")
     }
 
     /// The SQLite settings in effect on this connection.

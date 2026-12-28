@@ -575,6 +575,24 @@ async fn a_rename_reads_back_after_reopening_and_read_only() {
     reader.close().await.unwrap();
 }
 
+/// A builder asked for unsynced commits opens the store's writer with
+/// `synchronous = OFF`, and one that isn't asked opens it with `FULL`.
+#[tokio::test]
+async fn only_a_builder_that_asks_for_unsynced_commits_leaves_the_sync_out() {
+    let root = tempfile::tempdir().unwrap();
+    let app = Coven::in_memory(root.path().into());
+    let directory = crate::tests::closed_store(&app).await;
+    let builder = || app.builder().synced_tables(Vec::new()).migrations(Vec::new());
+    for (builder, expected) in [(builder().unsynced_commits(), 0), (builder(), 2)] {
+        let database = builder.database(directory.clone()).unwrap().open().await.unwrap();
+        let synchronous: i64 = database.inspect_writer(|writer, _| {
+            writer.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap()
+        });
+        assert_eq!(synchronous, expected);
+        database.close().await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn the_apps_sqlite_settings_reach_both_handles_from_creation() {
     let root = tempfile::tempdir().unwrap();

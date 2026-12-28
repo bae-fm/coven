@@ -119,6 +119,24 @@ fn every_connection_takes_the_hosts_settings_and_keeps_sqlives() {
     db.close();
 }
 
+/// A test turns the writer's sync off, and only the writer's (SPEC.md
+/// section 10).
+#[test]
+fn a_writer_left_unsynced_reads_synchronous_off() {
+    let synchronous = |connection: &HostSql<NoPolicy>| -> i64 {
+        connection.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap()
+    };
+    let db = notes(SqliteSettings::default());
+    let readers = db.read(synchronous);
+    db.host(|writer| {
+        assert_eq!(synchronous(writer), 2, "FULL");
+        writer.leave_commits_unsynced().unwrap();
+        assert_eq!(synchronous(writer), 0, "OFF");
+    });
+    assert_eq!(db.read(synchronous), readers);
+    db.close();
+}
+
 #[test]
 fn unset_settings_keep_sqlites_defaults_except_sqlives_own() {
     let db = notes(SqliteSettings::default());

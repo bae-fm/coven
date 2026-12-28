@@ -2237,6 +2237,13 @@ the journal off. A notes app writing `note_search_data` itself could leave its
 search index out of step with the notes it indexes. The host's own statements
 need none of these.
 
+Tests have one exception. A test that fills a database with thousands of commits
+waits for a sync to disk at each one, and it cuts no power. With the
+`test-utils` feature, a test calls `HostSql::leave_commits_unsynced` on its
+writer, and the method sets `synchronous = OFF` on that connection. The other
+connections keep their setting. A power loss or an operating system's crash can
+then damage the database. A build without the feature has no such method.
+
 Every SQLite setting, and who chooses it. Settings marked *host* are fields of
 `SqliteSettings`; the rest have no field.
 
@@ -2256,7 +2263,7 @@ Every SQLite setting, and who chooses it. Settings marked *host* are fields of
 | `page_size` | host, at creation | fixed once the file has its first page, and WAL mode never changes it |
 | `auto_vacuum` | host, at creation | unset is `Incremental`, whose free pages past 4 MiB the host gives back with `give_back_free_pages`; turning the mode on or off later needs a `VACUUM`, which sqlive never runs |
 | `journal_mode` | sqlive: WAL | readers keep their snapshots while a write commits |
-| `synchronous` | sqlive: FULL | a committed write survives a power loss |
+| `synchronous` | sqlive: FULL; OFF on a connection a test leaves unsynced | a committed write survives a power loss; a test that never cuts the power can turn the sync off |
 | `locking_mode` | sqlive: NORMAL | an exclusive lock would shut out the readers and other processes |
 | `foreign_keys` | sqlive: ON | the schema's foreign keys hold on every connection |
 | `recursive_triggers` | sqlive: ON | a trigger's own changes run the triggers they fire, as any other statement's do |
@@ -2386,6 +2393,9 @@ impl<P: Policy> HostSql<P> {
     pub fn give_back_free_pages(&self) -> Result<(), PolicyError<P>>;
     /// Give back the cached pages no statement is using.
     pub fn release_memory(&self) -> rusqlite::Result<()>;
+    /// Have this connection's commits wait for no sync to disk, for a test.
+    #[cfg(feature = "test-utils")]
+    pub fn leave_commits_unsynced(&self) -> Result<(), PolicyError<P>>;
 }
 ```
 

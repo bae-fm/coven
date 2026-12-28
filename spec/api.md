@@ -3106,6 +3106,14 @@ impl CovenBuilder {
     /// `coven_storage::test_utils::MemoryStorage` implements this connector.
     #[cfg(feature = "test-utils")]
     pub fn storage_connector(mut self, connector: Arc<dyn StorageConnector>) -> Self;
+
+    /// Open the store's writer with `synchronous = OFF`, so none of its commits
+    /// waits for a sync to disk, and a power loss or an operating system's
+    /// crash can damage the database. A test that makes many commits and cuts
+    /// no power calls this. A build without test-utils has no way to ask for
+    /// it.
+    #[cfg(feature = "test-utils")]
+    pub fn unsynced_commits(mut self) -> Self;
 }
 
 /// How far a long operation has come: the step it is on, and how many of that

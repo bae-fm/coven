@@ -892,6 +892,11 @@ keeps an app from writing `note_search_data` itself, which could leave its
 search index out of step with the notes it indexes. Coven's own statements need
 none of these.
 
+Tests have one exception. An app's test that fills a store with thousands of
+writes waits for a sync to disk at each commit, and it cuts no power. With the
+`test-utils` feature, `CovenBuilder::unsynced_commits` opens the store's writer
+with `synchronous = OFF` (api.md E1).
+
 The app can also give SQLite orders of its own for text. Ana's notes app lists
 titles so that "Note 9" comes before "Note 10", which none of SQLite's own
 collations, `BINARY`, `NOCASE` and `RTRIM`, can do. The app registers a
