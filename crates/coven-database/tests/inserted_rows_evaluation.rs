@@ -211,6 +211,50 @@ async fn a_new_note_brings_back_the_row_stored_pointing_at_it() {
     }
 }
 
+/// Folders with unique names, notes in them, and the notes' attachments.
+const FILED: &str = "CREATE TABLE folders(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+    CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL,
+        folder TEXT REFERENCES folders(id) ON DELETE CASCADE);
+    CREATE TABLE attachments(id TEXT NOT NULL PRIMARY KEY,
+        note TEXT NOT NULL REFERENCES notes(id) ON DELETE CASCADE)";
+
+/// Both notes k are out: Ana's in Gifts lost its key to the store's, whose folder
+/// then lost its name to Ana's. Ana, who sees neither, inserts hers again as it
+/// was, with an attachment. The note stays out, and takes the attachment with it.
+#[tokio::test]
+async fn a_new_row_under_a_row_put_back_as_it_was_goes_out_with_it() {
+    let pair = Pair::with(
+        vec![
+            SyncedTable::new("folders", RowIdentity::IndependentUuid),
+            SyncedTable::new("notes", RowIdentity::IndependentUuid).audience_column("audience"),
+            SyncedTable::new("attachments", RowIdentity::IndependentUuid).audience_from("note"),
+        ],
+        FILED,
+    )
+    .await;
+    pair.circle(GIFTS);
+    let gift = format!("INSERT INTO notes VALUES('{K}','{GIFTS}',NULL)");
+    run(&pair.ana, format!("INSERT INTO folders VALUES('{K}','Plan'); {gift}")).await;
+    run(
+        &pair.ben,
+        format!("INSERT INTO folders VALUES('{M}','Plan'); INSERT INTO notes VALUES('{K}','store','{M}')"),
+    )
+    .await;
+    deliver(&pair.ana, &pair.ben).await;
+    deliver(&pair.ben, &pair.ana).await;
+    let tables = ["folders", "notes", "attachments"];
+    assert_eq!(state(&pair.ana, &tables).0, [format!("folders {K}")]);
+
+    run(&pair.ana, format!("{gift}; INSERT INTO attachments VALUES('{M}','{K}')")).await;
+    let author = state(&pair.ana, &tables);
+    deliver(&pair.ana, &pair.ben).await;
+    assert_eq!(author, state(&pair.ben, &tables));
+    assert_eq!(author.0, [format!("folders {K}")]);
+    let removed: Vec<_> = author.1.iter().map(|(table, ..)| table.as_str()).collect();
+    assert_eq!(removed, ["attachments", "folders", "notes", "notes"]);
+    pair.close().await;
+}
+
 /// Albums, releases under them and tracks on those, each with the CHECK, UNIQUE
 /// and foreign key an import's rows have.
 const LIBRARY: &str = "CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY,
@@ -274,6 +318,13 @@ async fn a_new_track_under_an_edited_release_is_evaluated() {
     let alone = evaluating(edit).await;
     let with_track = evaluating(&format!("{edit}; INSERT INTO tracks VALUES('t3','r',3)")).await;
     assert_eq!(with_track, alone + 1);
+}
+
+/// An edit of the album's name changes nothing that a rule reads, so the write
+/// evaluates the album before and after it, and no row below it.
+#[tokio::test]
+async fn an_edited_row_leaves_the_rows_below_it_unevaluated() {
+    assert_eq!(evaluating("UPDATE albums SET title='Renamed' WHERE id='a'").await, 2);
 }
 
 #[tokio::test]

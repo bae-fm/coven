@@ -155,7 +155,7 @@ fn region_expands_each_competition_group_once_per_view() {
     let mut changed = before.rows.clone();
     changed.get_mut(&row(0)).unwrap().1 = claim("new", 4);
     let after = IndexedView::new(changed);
-    let partial = recompute(&before, &after, [row(0)]).unwrap();
+    let partial = recompute(&before, &after, [row(0)], []).unwrap();
     assert_eq!(partial.region, before.rows.keys().cloned().collect());
     assert_eq!(
         partial.removed,
@@ -285,7 +285,7 @@ fn twenty_thousand_rows_cover_claims_audiences_and_deep_chains() {
     assert_eq!(before.visited.borrow().len(), before.members.len());
 
     before.reset_visits();
-    let partial = recompute(&before, &after, [row(0)]).unwrap();
+    let partial = recompute(&before, &after, [row(0)], []).unwrap();
     assert_eq!(partial.region.len(), 20_000);
     assert_eq!(partial.removed.len(), 17_997);
     for survivor in [row(1), circle(0, 1)] {

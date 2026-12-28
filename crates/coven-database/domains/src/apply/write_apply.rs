@@ -88,7 +88,8 @@ impl<'a> WriteApply<'a> {
         Self { keeps_recomputed: true, ..self }
     }
 
-    /// Apply `record` to the merge, and write the rows it `touched`.
+    /// Apply `record` to the merge, and write its rows and the `touched` ones,
+    /// which the rules judge again whether or not the record changes them.
     pub fn apply(
         &self,
         record: Option<&WriteRecord>,
@@ -120,7 +121,16 @@ impl<'a> WriteApply<'a> {
         } else {
             BTreeSet::new()
         };
-        touched.extend(updates.keys().filter(|row| !unjudged.contains(*row)).cloned());
+        let mut updated = BTreeSet::new();
+        for row in updates.keys().filter(|row| !unjudged.contains(*row)) {
+            // The app can put back a row that is out, and new rows below it,
+            // which go out with it when it stays out.
+            if self.store.row(row)?.loss.is_some() {
+                touched.insert(row.clone());
+            } else if !touched.contains(row) {
+                updated.insert(row.clone());
+            }
+        }
         let empty = BTreeMap::new();
         let old = DatabaseRemovalView::new(
             self.database,
@@ -146,6 +156,7 @@ impl<'a> WriteApply<'a> {
             &old,
             &new,
             touched,
+            updated,
             &unjudged,
             record.map(|record| record.header.position),
             || match record {
@@ -185,15 +196,19 @@ impl<'a> WriteApply<'a> {
             self.deleted,
             None,
         )?;
-        self.finish(old, &new, touched, &BTreeSet::new(), None, || Ok(BTreeMap::new()))
+        self.finish(old, &new, touched, BTreeSet::new(), &BTreeSet::new(), None, || {
+            Ok(BTreeMap::new())
+        })
     }
 
-    /// Apply the removal rules to the rows the write `touched`.
+    /// Apply the removal rules to the rows `touched` and those the write
+    /// `updated`.
     pub fn finish(
         &self,
         old: &DatabaseRemovalView<'_>,
         new: &DatabaseRemovalView<'_>,
         touched: BTreeSet<RowId>,
+        updated: BTreeSet<RowId>,
         unjudged: &BTreeSet<RowId>,
         write: Option<coven_merge::WriteId>,
         persist: impl FnOnce() -> Result<
@@ -201,11 +216,11 @@ impl<'a> WriteApply<'a> {
             DbError,
         >,
     ) -> Result<BTreeSet<RowId>, DbError> {
-        old.prime(touched.iter().cloned())?;
-        new.prime(touched.iter().cloned())?;
-        self.store
-            .load_key_rows(touched.iter().map(|row| (row.table.as_str(), row.key.as_slice())))?;
-        let removal = coven_merge::recompute(old, new, touched.clone())
+        let judged = || touched.iter().chain(&updated);
+        old.prime(judged().cloned())?;
+        new.prime(judged().cloned())?;
+        self.store.load_key_rows(judged().map(|row| (row.table.as_str(), row.key.as_slice())))?;
+        let removal = coven_merge::recompute(old, new, touched, updated)
             .map_err(|error| error.into_db_error(write))?;
         self.store.retain_materialization_values(&removal.region)?;
         // Every row this recomputes keeps its counted state first, while a

@@ -29,7 +29,7 @@ pub fn materialize_deleted(
                 key: crate::test_support::text_key(key),
                 audience: coven_merge::Audience::Circle(circle),
             });
-            let result = match coven_merge::recompute(&view, &view, rows) {
+            let result = match coven_merge::recompute(&view, &view, rows, []) {
                 Ok(result) => result,
                 Err(coven_database_domains::history::removal_view::RemovalFailure::Database(
                     error,

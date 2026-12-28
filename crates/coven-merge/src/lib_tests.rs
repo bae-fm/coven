@@ -472,7 +472,7 @@ fn random_causal_orders_match_the_set_definition_and_rule_orders() {
         let previous = History::new(writes[..writes.len() - 1].to_vec()).unwrap();
         let before = generated_view(&from_writes(&previous).unwrap(), &previous, seed);
         let mut patched = removals(&before).unwrap();
-        let patch = recompute(&before, &view, last.changes.keys().cloned()).unwrap();
+        let patch = recompute(&before, &view, [], last.changes.keys().cloned()).unwrap();
         for r in &patch.region {
             patched.removed.remove(r);
             patched.references.remove(r);

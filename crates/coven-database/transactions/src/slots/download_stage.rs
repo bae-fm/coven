@@ -319,7 +319,7 @@ pub fn count(
     )?;
     view.prime(touched.iter().cloned())?;
     let result =
-        coven_merge::recompute(&view, &view, touched).map_err(|e| e.into_db_error(None))?;
+        coven_merge::recompute(&view, &view, touched, []).map_err(|e| e.into_db_error(None))?;
     store.retain_materialization_values(&result.region)?;
     coven_database_domains::apply::removal::record(database, call, &view, &result, &BTreeMap::new())
 }

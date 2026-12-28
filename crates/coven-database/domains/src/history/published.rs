@@ -315,8 +315,8 @@ pub fn removals(
     let deleted = crate::store::store_state_tables::deleted_circles(db)?;
     let view = DatabaseRemovalView::counted(db, call, &store, schema, rules, &deleted);
     view.prime(kept.iter().cloned())?;
-    let mut result =
-        coven_merge::recompute(&view, &view, kept.clone()).map_err(|e| e.into_db_error(None))?;
+    let mut result = coven_merge::recompute(&view, &view, kept.clone(), [])
+        .map_err(|e| e.into_db_error(None))?;
     result.removed.retain(|row, _| kept.contains(row));
     Ok(result.removed)
 }

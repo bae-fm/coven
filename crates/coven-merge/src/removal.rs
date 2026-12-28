@@ -227,9 +227,15 @@ pub fn removals<V: FullRemovalView>(view: &V) -> Result<RemovalResult, V::Error>
     evaluate(view, region, &order)
 }
 
-/// Recompute only the rows whose removal a change to `touched` can change: the
-/// touched rows and, through any chain, their children and rivals, in the
-/// union of the before/after views. Including old edges releases former losers
+/// Recompute only the rows whose removal a change can change. `updated` are the
+/// rows that a write changed and that no rule took out before it. `touched` are
+/// rows to judge again with the rows below them, whatever changed: one that was
+/// out, or whose rules changed. The rows a change starts from are the touched
+/// rows, and each updated row whose [`Facts`] differ between the views: an
+/// update of a column that no rule reads leaves them as they were, so it changes
+/// the removal of no other row. The region is those rows and, through any chain,
+/// their children and rivals, in the union of the before/after views, with the
+/// other updated rows. Including old edges releases former losers
 /// and children when a claim/reference changes. Their parents and rivals in
 /// the after view, closed the same way, are evaluated with them, so
 /// proofs/merge.md B9 (`Audience.lean`, `removal_local`) gives exactly the full
@@ -243,10 +249,19 @@ pub fn recompute<E: From<MergeError>>(
     before: &impl RemovalView<Error = E>,
     after: &impl RemovalView<Error = E>,
     touched: impl IntoIterator<Item = RowId>,
+    updated: impl IntoIterator<Item = RowId>,
 ) -> Result<RemovalResult, E> {
     let mut before_groups = BTreeSet::new();
     let mut after_groups = BTreeSet::new();
     let mut changed: BTreeSet<RowId> = touched.into_iter().collect();
+    let mut unmoved = BTreeSet::new();
+    for row in updated {
+        if Facts::of(before, &row)? == Facts::of(after, &row)? {
+            unmoved.insert(row);
+        } else {
+            changed.insert(row);
+        }
+    }
     let mut pending: Vec<_> = changed.iter().cloned().collect();
     while let Some(row) = pending.pop() {
         let mut dependents = BTreeSet::new();
@@ -263,6 +278,7 @@ pub fn recompute<E: From<MergeError>>(
             }
         }
     }
+    changed.extend(unmoved);
     let region = inputs(after, &mut after_groups, changed)?;
     let order: Vec<_> = region.keys().cloned().collect();
     evaluate(after, region, &order)
@@ -308,10 +324,40 @@ fn inputs<E: From<MergeError>>(
     Ok(region)
 }
 
+/// What the rules read of one row: all that its own removal, its children's and
+/// its rivals' depend on, besides the removals of the rows it depends on.
+#[derive(PartialEq, Eq)]
 struct Facts {
     row: RemovalRow,
     constraints: Constraints,
     references: BTreeMap<crate::ForeignKey, ReferenceValue>,
+}
+
+impl Facts {
+    /// The facts of `id` in `view`.
+    fn of<E: From<MergeError>>(view: &dyn RemovalView<Error = E>, id: &RowId) -> Result<Self, E> {
+        Self::resolved(view, id, view.row(id)?, |parent| Ok(view.row(parent)?.generation()))
+    }
+
+    /// The facts of `id`, which `view` gives as `row`, with its references
+    /// resolved against the generations that `parent_generation` gives.
+    fn resolved<E: From<MergeError>>(
+        view: &dyn RemovalView<Error = E>,
+        id: &RowId,
+        row: RemovalRow,
+        parent_generation: impl Fn(&RowId) -> Result<u64, E>,
+    ) -> Result<Self, E> {
+        let mut resolved = BTreeMap::new();
+        if let RemovalRow::Present { references, .. } = &row {
+            for (name, reference) in references {
+                let generation = parent_generation(&reference.parent.row)?;
+                resolved.insert(name.clone(), resolve_reference(id, reference, generation)?);
+            }
+        }
+        let constraints =
+            if row.present() { view.constraints(id, &resolved)? } else { Constraints::default() };
+        Ok(Self { row, constraints, references: resolved })
+    }
 }
 
 fn evaluate<E: From<MergeError>>(
@@ -321,16 +367,8 @@ fn evaluate<E: From<MergeError>>(
 ) -> Result<RemovalResult, E> {
     let mut facts = BTreeMap::new();
     for (row, data) in &raw {
-        let mut resolved = BTreeMap::new();
-        if let RemovalRow::Present { references, .. } = data {
-            for (name, reference) in references {
-                let parent_gen = raw[&reference.parent.row].generation();
-                resolved.insert(name.clone(), resolve_reference(row, reference, parent_gen)?);
-            }
-        }
-        let constraints =
-            if data.present() { view.constraints(row, &resolved)? } else { Constraints::default() };
-        facts.insert(row.clone(), Facts { row: data.clone(), constraints, references: resolved });
+        let read = Facts::resolved(view, row, data.clone(), |parent| Ok(raw[parent].generation()))?;
+        facts.insert(row.clone(), read);
     }
     let mut out: BTreeSet<_> =
         facts.iter().filter(|(_, f)| !f.row.present()).map(|(r, _)| r.clone()).collect();

@@ -186,7 +186,7 @@ fn removed_parent_takes_children_out_under_every_action_and_releases_them() {
         ));
         let before = view.clone();
         view.claim(&row(46), ["title"], "Shopping", claim_order(stamp(1700)));
-        assert!(recompute(&before, &view, [row(46)]).unwrap().removed.is_empty());
+        assert!(recompute(&before, &view, [row(46)], []).unwrap().removed.is_empty());
     }
 }
 
@@ -451,7 +451,7 @@ fn deleted_circle_entries_hide_existing_and_arriving_rows_without_deleting_them(
             }
         }
         let result = removal_orders(&view);
-        assert_eq!(recompute(&before, &view, states.keys().cloned()).unwrap(), result);
+        assert_eq!(recompute(&before, &view, states.keys().cloned(), []).unwrap(), result);
         for row in states.keys() {
             assert_eq!(states[row].generation(), 1);
             assert_eq!(rules(&result, row), [Rule::DeletedCircle(entry)].into());
@@ -461,7 +461,7 @@ fn deleted_circle_entries_hide_existing_and_arriving_rows_without_deleting_them(
     assert_eq!(value(&states, &circle(7, 1), "0"), "Gift seven");
     assert_eq!(value(&states, &circle(8, 1), "0"), "Gift eight");
     assert_eq!(value(&states, &circle(9, 1), "0"), "Ana's gift");
-    let restored = recompute(&before, &original, states.keys().cloned()).unwrap();
+    let restored = recompute(&before, &original, states.keys().cloned(), []).unwrap();
     assert_eq!(restored, removals(&original).unwrap());
     assert!(restored.removed.is_empty());
 }
@@ -502,11 +502,11 @@ fn locality_uses_old_edges_and_never_enumerates_unrelated_rows() {
     before.reference(&row(3), row(2), 1, OnDelete::Cascade);
     let mut after = before.clone();
     after.claim(&row(1), ["label"], "Ideas", claim_order(stamp(12)));
-    let patch = recompute(&Indexed(before), &Indexed(after.clone()), [row(1)]).unwrap();
+    let patch = recompute(&Indexed(before), &Indexed(after.clone()), [], [row(1)]).unwrap();
     assert_eq!(patch.region, [row(1), row(2), row(3)].into());
     assert!(patch.removed.is_empty());
     assert_eq!(patch.removed, removals(&after).unwrap().removed);
-    assert!(recompute(&Indexed(after.clone()), &Indexed(after), []).unwrap().region.is_empty());
+    assert!(recompute(&Indexed(after.clone()), &Indexed(after), [], []).unwrap().region.is_empty());
 }
 
 #[test]
@@ -525,7 +525,7 @@ fn a_change_reads_its_parents_without_recomputing_their_other_children() {
     before.reference(&row(7), row(3), 1, OnDelete::Cascade);
     let mut after = before.clone();
     after.checks.entry(row(2)).or_default().failed_checks.insert("valid".into());
-    let patch = recompute(&before, &after, [row(2)]).unwrap();
+    let patch = recompute(&before, &after, [row(2)], []).unwrap();
     // Row 2's removal can only take out row 6. Rows 0 and 1 are read to
     // evaluate them; rows 3, 4, 5 and 7 depend on nothing that changed.
     assert_eq!(patch.region, [row(0), row(1), row(2), row(6)].into());
@@ -535,6 +535,26 @@ fn a_change_reads_its_parents_without_recomputing_their_other_children() {
         rules(&patch, &row(6)),
         [Rule::ForeignKey(ForeignKey::new(["parent"], "rows", ["id"]))].into()
     );
+}
+
+#[test]
+fn an_update_that_no_rule_reads_reaches_no_other_row() {
+    // Row 1 is row 0's child, and rows 2 and 3 are row 1's.
+    let mut before = MemoryView::default();
+    for n in 0..4 {
+        before.present(row(n), 1, claim_order(stamp(n + 1)));
+    }
+    before.reference(&row(1), row(0), 1, OnDelete::Cascade);
+    before.reference(&row(2), row(1), 1, OnDelete::Cascade);
+    before.reference(&row(3), row(1), 1, OnDelete::Cascade);
+    let patch = recompute(&before, &before.clone(), [], [row(1)]).unwrap();
+    assert_eq!(patch.region, [row(0), row(1)].into());
+    // Updating row 0 too, in a way that takes it out, reaches each row below it.
+    let mut after = before.clone();
+    after.checks.entry(row(0)).or_default().failed_checks.insert("valid".into());
+    let patch = recompute(&before, &after, [], [row(0), row(1)]).unwrap();
+    assert_eq!(patch.region, (0..4).map(row).collect());
+    assert_eq!(patch.removed, removals(&after).unwrap().removed);
 }
 
 #[test]

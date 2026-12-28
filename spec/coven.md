@@ -12393,6 +12393,14 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   whole merge state, uses that read. Reading them again at each stage took 25 statements a
   row instead of 22 for a write inserting tracks under existing albums, and
   four or five more for each track a move of its album carried.
+- **A local write judges the rows below a row it updates only when a rule reads
+  what changed.** The rules of §8.4 read a row's generation, references, CHECK
+  results and unique values, and its circle. An update of a shown row that leaves
+  those as they were takes no other row out and brings none back, so coven judges
+  that row with the parents and rivals its own removal depends on, and none of
+  the rows below it. When a person who has 50,000 plays changes their name, the
+  write judges none of the plays. Applying a slot judges the rows below each row
+  that the slot changes.
 - **A write walks its moves for new files only when a move can need one.**
   A row moved to another audience gets a new file there for each file it
   names (§17.2), so before coven records a write it finds every row the

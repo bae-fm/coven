@@ -35,10 +35,17 @@ use std::collections::{BTreeMap, BTreeSet};
 ///   row its arrival could bring back.
 ///
 /// Its references are fresh without a check. The write's record names each
-/// parent from the app's row, which the app shows. A parent the write changes
-/// puts its children in the recompute's region, so this row is judged with
-/// it. A parent the write doesn't change keeps the removal it had, under which
-/// the app shows it.
+/// parent from the app's row, which the app shows. Each parent is one of:
+///
+/// - *a row the write inserts that this function returns too*: it shows, for
+///   the reasons given here.
+/// - *a row that brings its children into the recompute's region*, so this row
+///   is judged with it: one the write inserts that this function doesn't
+///   return, one the write puts back after a rule took it out, one of which the
+///   write changes what the rules read, or one that such a change reaches from
+///   another row.
+/// - *any other row*, whether or not the write updates it: it was shown before
+///   the write and keeps showing.
 pub fn unjudged(
     database: &StoreSql,
     store: &MergeStore<'_>,

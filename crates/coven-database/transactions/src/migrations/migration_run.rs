@@ -463,10 +463,13 @@ pub fn finish(
                 record.header.schema_version,
             )?;
         }
+        // The rows' stored removals are from the rules before the migration, so
+        // the new rules judge each one again with the rows below it.
+        let judged = record.parts.iter().flat_map(|part| &part.rows).map(|c| c.row.clone());
         coven_database_domains::apply::write_apply::WriteApply::new(
             database, call, &schema, &store, &before, &visible, &deleted,
         )
-        .apply(Some(&record), BTreeSet::new())?;
+        .apply(Some(&record), judged.collect())?;
         record.header.disposition = WriteDisposition::Migration;
         // Migration row changes belong to the published snapshot, but remain
         // original source evidence for writes authored after the migration.
