@@ -3,8 +3,7 @@
 use crate::Sequence;
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{
-    ClaimAttempt, ClaimRead, ClaimSettlement, ClaimWork, PassMove, PassProgress, StoreDatabase,
-    TransferProgress,
+    ClaimAttempt, ClaimRead, ClaimSettlement, ClaimWork, PassMove, SlotMeter, StoreDatabase,
 };
 use coven_format::{
     sealed_slot::{SlotKind, SlotObjectPrefix},
@@ -21,16 +20,8 @@ use std::io::{Cursor, Read};
 
 struct ClaimSource {
     database: StoreDatabase,
-    /// The whole size of the claimed slot's object.
-    size: u64,
-}
-
-impl ClaimSource {
-    /// How far the pass has got with a claim of `size` bytes, `sent` of them
-    /// handed to the connection.
-    fn sending(sent: u64, size: u64) -> Option<PassProgress> {
-        Some(PassProgress::Sending(TransferProgress { bytes_transferred: sent, bytes_total: size }))
-    }
+    /// Counts this attempt's bytes for the running pass.
+    meter: std::sync::Arc<SlotMeter>,
 }
 impl UploadSource for ClaimSource {
     type Error = SyncError;
@@ -44,9 +35,8 @@ impl UploadSource for ClaimSource {
         true
     }
     fn hears(&self) -> Option<std::sync::Arc<dyn Fn(u64) + Send + Sync>> {
-        let pass = self.database.pass_progress();
-        let size = self.size;
-        Some(std::sync::Arc::new(move |sent| pass.report(Self::sending(sent, size))))
+        let meter = self.meter.clone();
+        Some(std::sync::Arc::new(move |sent| meter.reached(sent)))
     }
 }
 
@@ -138,14 +128,17 @@ impl Sequence {
         let claim = self.database.current_claim().await?.ok_or(coven_database::DbError::NoClaim)?;
         let path = claim.attempts.last().expect("claim has an attempt");
         let upload = self.database.claim_upload().await?;
-        self.database.pass_progress().report(ClaimSource::sending(0, upload.size));
-        let recorded = upload.session.map(|bytes| serde_json::from_slice(&bytes)).transpose()?;
+        let recorded: Option<UploadSession> =
+            upload.session.map(|bytes| serde_json::from_slice(&bytes)).transpose()?;
+        // A resumed session starts where the provider confirmed it.
+        let confirmed = recorded.as_ref().map_or(0, UploadSession::confirmed_bytes);
+        let meter = self.database.pass_progress().sending(confirmed, upload.size);
         let publication = match recorded_upload::create(
             self.storage.as_ref(),
             path,
             upload.size,
             recorded,
-            &mut ClaimSource { database: self.database.clone(), size: upload.size },
+            &mut ClaimSource { database: self.database.clone(), meter: std::sync::Arc::new(meter) },
         )
         .await?
         {

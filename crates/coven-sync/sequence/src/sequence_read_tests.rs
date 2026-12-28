@@ -1,10 +1,19 @@
-use crate::test_support::{insert, rows, SequenceGroup};
+use crate::test_support::{insert, rows, SequenceDevice, SequenceGroup};
 use coven_database::PassProgress;
 use coven_storage::{
     test_utils::{Faults, MemoryRequest},
     ObjectPath, Storage, StorageFailure,
 };
 use coven_sync_base::{PendingReason, PendingSubject, RequiredUpdate, SequenceStatus, SyncError};
+
+/// Ana adds `count` notes titled `title`, each sent in a slot of its own.
+async fn write_slots(ana: &SequenceDevice, count: u32, title: &'static str) {
+    for i in 0..count {
+        let id: &'static str = Box::leak(i.to_string().into_boxed_str());
+        insert(ana.database(), id, title).await;
+        ana.sequence.pass().await.unwrap();
+    }
+}
 
 /// A device far behind brackets the end of the sequence with doubling
 /// existence checks and narrows the gap by halving: the checks grow with the
@@ -16,11 +25,7 @@ async fn a_device_far_behind_finds_the_end_in_logarithmic_existence_checks() {
     let ben = group.reader(&ana).await;
     ben.sequence.pass().await.unwrap();
     let behind = ben.database().applied_slot().await.unwrap();
-    for i in 0..40u32 {
-        let id: &'static str = Box::leak(i.to_string().into_boxed_str());
-        insert(ana.database(), id, "far ahead").await;
-        ana.sequence.pass().await.unwrap();
-    }
+    write_slots(&ana, 40, "far ahead").await;
     let end = ana.database().applied_slot().await.unwrap();
     let missing = end - behind;
     assert!(missing >= 40);
@@ -142,11 +147,7 @@ async fn finding_the_sequence_never_lists() {
     let ana = group.created().await;
     let ben = group.reader(&ana).await;
     ben.sequence.pass().await.unwrap();
-    for i in 0..40u32 {
-        let id: &'static str = Box::leak(i.to_string().into_boxed_str());
-        insert(ana.database(), id, "written").await;
-        ana.sequence.pass().await.unwrap();
-    }
+    write_slots(&ana, 40, "written").await;
     ben.sequence.pass().await.unwrap();
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     laptop.sequence.pass().await.unwrap();
@@ -211,11 +212,7 @@ async fn a_missing_slot_before_a_known_later_one_is_damage_named_by_its_path() {
     let ben = group.reader(&ana).await;
     ben.sequence.pass().await.unwrap();
     let through = ben.database().applied_slot().await.unwrap();
-    for i in 0..40u32 {
-        let id: &'static str = Box::leak(i.to_string().into_boxed_str());
-        insert(ana.database(), id, "written").await;
-        ana.sequence.pass().await.unwrap();
-    }
+    write_slots(&ana, 40, "written").await;
     // After the first 32 slots the end search probes 1, 2, 4 and 8 slots past
     // the last: the eighth is known to exist, and the third, the gap, is
     // never probed.
@@ -430,31 +427,31 @@ async fn a_long_pass_reports_what_it_read_and_applied() {
     assert_eq!(ben.database().pass_progress().subscribe().next().await, Some(None));
 
     let behind = ben.database().applied_slot().await.unwrap();
-    for i in 0..40u32 {
-        let id: &'static str = Box::leak(i.to_string().into_boxed_str());
-        insert(ana.database(), id, "far ahead").await;
-        ana.sequence.pass().await.unwrap();
-    }
+    write_slots(&ana, 34, "far ahead").await;
     let total = ana.database().applied_slot().await.unwrap() - behind;
-    assert_eq!(total, 40);
-    // Held at its 36th slot, the pass has read 35 of the 40 it found.
-    let held_slot = ObjectPath::slot(group.store, (behind + 36).try_into().unwrap());
+    assert_eq!(total, 34);
+    // Held at its 34th slot, the pass has read 33 of the 34 it found.
+    let held_slot = ObjectPath::slot(group.store, (behind + 34).try_into().unwrap());
     let (started, held) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();
     ben.storage.hold_next_request_of(MemoryRequest::Read(held_slot, None), started, resumed).await;
     let heard_while_held = async {
         held.await.unwrap();
         let mut newest = watch.next().await.unwrap();
-        while newest != Some(PassProgress::Reading { read: 35, applied: 0, total }) {
+        while newest != Some(PassProgress::Reading { read: 33, applied: 0, total }) {
             newest = watch.next().await.unwrap();
         }
         resume.send(()).unwrap();
     };
-    let (passed, ()) = tokio::join!(ben.sequence.pass(), heard_while_held);
+    let (passed, ()) = coven_foundation::clock::within(async {
+        tokio::join!(ben.sequence.pass(), heard_while_held)
+    })
+    .await
+    .expect("the pass reports its reading and ends");
     passed.unwrap();
     assert_eq!(
         watch.next().await,
-        Some(Some(PassProgress::Reading { read: 40, applied: 40, total }))
+        Some(Some(PassProgress::Reading { read: 34, applied: 34, total }))
     );
     drop(pass);
     assert_eq!(watch.next().await, Some(None));
@@ -487,7 +484,11 @@ async fn a_claim_reports_its_bytes_as_they_go() {
         assert_eq!(sent.bytes_total, ana.database().claim_upload().await.unwrap().size);
         gate.add_permits(1000);
     };
-    let (passed, ()) = tokio::join!(ana.sequence.pass(), heard_while_held);
+    let (passed, ()) = coven_foundation::clock::within(async {
+        tokio::join!(ana.sequence.pass(), heard_while_held)
+    })
+    .await
+    .expect("the claim reports its bytes and the pass ends");
     passed.unwrap();
     drop(pass);
     assert_eq!(watch.next().await, Some(None));

@@ -568,7 +568,7 @@ tables like these, so the list stays one query over the database:
 | `coven_archive_bytes` (a table) | archive a reset kept | `archive`, `bytes` |
 | `coven_network` | store, always exactly one row | `usable`, `metered`, `unmetered_only` |
 | `coven_sync_state` | store, always exactly one row | `state`, `last_synced`, `pending`, `detail` |
-| `coven_upload_queue` (a table) | file waiting in this device's upload queue | `file`, `position` |
+| `coven_upload_queue` (a table) | file waiting in this device's upload queue | `file`, `position`, `stored` |
 | `coven_pins` (a table) | file this device keeps pinned | `file` |
 | `coven_pin_requests` (a table) | file a switch to the cloud asked this device to keep whole, not yet pinned | `file` |
 | `coven_moves` (a table) | file of a move to the cloud still moving or failed | `move`, `state`, `file` |
@@ -645,7 +645,10 @@ it reads only what the app's SQL may.
 `coven_upload_queue` is a table for the same reason. Local triggers on it keep
 each album's queued count, first place and bytes in the app's own table, which
 an outbox reads by index however long the queue is; grouping `coven_uploads`
-by album reads every queued file, with what each waits for.
+by album reads every queued file, with what each waits for. `stored` becomes 1
+once storage has the upload's bytes, while the file waits for the rest of its
+move, so a trigger declared `AFTER UPDATE OF stored` hears that the file's own
+bytes are there.
 
 `coven_pin_requests` and `coven_moves` are tables for the same reason. A
 trigger on `coven_pin_requests` follows each file still to be kept whole after

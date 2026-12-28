@@ -584,11 +584,12 @@ upload's bytes (`stored`): a file stays queued while other uploads of its move
 still send, and nothing else tells a trigger that the file's own bytes are
 there. Ben moves an album to the cloud: once its cover's original is stored,
 the original's entry says so while the tracks still send. Coven sets `stored`
-for each file of an upload in the statement that marks the upload stored, and a
-file that joins a stored upload is queued stored. A file's record is in
-`coven_files` as its entry is inserted, and an entry that leaves because a write
-deleted the record leaves after it, so a trigger can tell a removed file from
-one whose move failed. Ben imports 20,000 tracks, 10 to an album,
+for each file of an upload in the statement that marks the upload stored. When
+a file joins an upload that storage already has, coven inserts its entry with
+`stored` set. Coven inserts a file's entry after it inserts the file's record in
+`coven_files`. When a write deletes a record, coven deletes the record first and
+the entry second, so a trigger can tell a removed file from one whose move
+failed. Ben imports 20,000 tracks, 10 to an album,
 and his outbox shows each album's tracks still to send, the first one's place
 and their bytes. Grouping `coven_uploads` by album took 5.5 ms, and counting
 the whole queue through it 1.6 ms, since the view joins the pause, retries and
@@ -1628,8 +1629,8 @@ until one is missing.
 - **A failed request is an error, never a miss.** Only the provider's "not found"
   counts as absent.
 - **Far behind.** A device far behind finds the end quickly by checking n+1,
-  n+2, n+4, … and then narrowing the gap. A pass looks once it has read 32
-  slots. These checks only test existence; they apply nothing. A check that
+  n+2, n+4, … and then narrowing the gap. A pass starts these checks after it
+  has read 32 slots. These checks only test existence; they apply nothing. A check that
   misses reads as the end: storage whose sequence ends just before it answers
   every check the same way
   ([`end_search_sees_an_end`](proofs/sequence/CovenSequence/ReadPass.lean)).
@@ -10871,7 +10872,8 @@ slot reports the bytes it has sent of the slot's object, out of its whole size:
 one claim carries the whole send queue, so a count of writes would jump from
 none to all. A pass that reads slots reports once it has looked for the last one
 (§6.1): the slots it has read and the slots it has applied, out of the slots
-from the first it reads to the last. It reads them all and then applies them.
+from the first it reads to the last. The pass reads all of these slots before
+it applies the first one.
 Ben's phone is 166 slots behind: after slot 32 it finds the end, then reports
 its reading up to 166 of 166, and its applying up to 166 of 166. A pass that
 reads fewer than 32 slots has no count, and no pass makes a request only to

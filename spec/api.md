@@ -7067,8 +7067,7 @@ impl CovenHandle {
 
     /// How far the running sync pass has got with what it moved last, which
     /// `coven_sync_status.moved` names (§19.1): as it stands first, then
-    /// each change, until the store closes. A read-only handle runs no pass,
-    /// so it hears `None` alone.
+    /// each change, until the store closes. `CovenReadHandle` has none.
     pub fn subscribe_pass_progress(&self) -> PassProgressWatch;
 
     /// How many file uploads and file downloads run at once.

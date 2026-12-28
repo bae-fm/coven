@@ -25,7 +25,7 @@ pub use coven_database_base::{
     PreparedUserFile, Provenance, QueryMark, ReadAs, ReaderWaits, ReconfigurableLiveQuery,
     ReconfigurableLiveQueryEvent, RecordedLocation, Removal, RemovalRule, Replacement, RetryState,
     RetrySubject, RetrySync, RetryWait, RowAuthorizationFailure, RowChange, RowIdentity, RowKey,
-    SchemaDiffers, SchemaError, SecureDelete, Slot, SnapshotError, SqliteSettings,
+    SchemaDiffers, SchemaError, SecureDelete, Slot, SlotMeter, SnapshotError, SqliteSettings,
     SqliteSettingsInEffect, StagedDigest, StorageSetupOutcome, StoreCircle, StoreDevice,
     StoreIdentity, StoreMember, StoreState, StoreVersion, StoredLocation, SyncStatusRow,
     SyncedTable, TempStore, TemporaryDirectoryError, TransferChange, TransferEnd, TransferMeter,

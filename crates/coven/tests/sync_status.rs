@@ -10,6 +10,7 @@
 #![cfg(feature = "test-utils")]
 use coven::*;
 use coven_builder::test_support::*;
+use coven_foundation::clock::within;
 use coven_storage::test_utils::{Faults, MemoryRequest, MemoryStorage};
 use coven_storage::ObjectPath;
 use coven_storage::Storage;
@@ -442,6 +443,65 @@ async fn a_write_before_setup_is_sending_until_the_first_pass_sends_it() {
     resume.send(()).unwrap();
     dan.test_sync_status().wait_for(|status| status.state == SyncState::Synced).await;
     assert_eq!(dan.unsent_work().await.unwrap().writes, 0);
+    dan.close().await.unwrap();
+}
+
+/// Dan's phone, newly set up, sends one note. Its progress is unknown while
+/// its first pass reads, then counts the bytes of the slot it claims, and is
+/// over once the pass ends (§19.1).
+#[tokio::test]
+async fn a_pass_reports_the_bytes_of_the_slot_it_claims() {
+    let root = tempfile::tempdir().unwrap();
+    let app = Coven::in_memory(root.path().into());
+    let storage = std::sync::Arc::new(MemoryStorage::builder().build().unwrap());
+    let directory = closed_store(&app).await;
+    let dan = app
+        .builder()
+        .storage_connector(storage.clone())
+        .synced_tables(tables())
+        .migrations(vec![Migration::addition(1, "covers", SCHEMA)])
+        .open(directory.id(), |_| ())
+        .await
+        .unwrap();
+    dan.write(|sql| {
+        sql.execute("INSERT INTO notes(id,title) VALUES('milk','Buy milk')", [])?;
+        Ok::<_, CovenError>(())
+    })
+    .await
+    .unwrap();
+    // The first pass after setup begins by reading slot 3.
+    let next = ObjectPath::slot(directory.id(), NonZeroU64::new(3).unwrap());
+    let (started, held) = tokio::sync::oneshot::channel();
+    let (resume, resumed) = tokio::sync::oneshot::channel();
+    storage.hold_next_request_of(MemoryRequest::Read(next, None), started, resumed).await;
+    dan.setup_s3_storage(
+        storage.config(),
+        "member-key".into(),
+        SecretText::new("secret".into()),
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let mut watch = dan.subscribe_pass_progress();
+    let creations = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    within(async {
+        held.await.unwrap();
+        assert_eq!(watch.next().await, Some(None));
+        storage.gate_creations(creations.clone()).await;
+        resume.send(()).unwrap();
+        loop {
+            if let Some(PassProgress::Sending(sent)) = watch.next().await.unwrap() {
+                assert!(sent.bytes_total > 0);
+                if sent.bytes_transferred == sent.bytes_total {
+                    break;
+                }
+            }
+        }
+        creations.add_permits(1000);
+        while watch.next().await.unwrap().is_some() {}
+    })
+    .await
+    .expect("the pass reports the slot it claims and ends");
     dan.close().await.unwrap();
 }
 

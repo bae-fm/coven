@@ -106,7 +106,7 @@ pub use operation_outcome::{
     slot_json, ChangeOutcome, DeviceStop, EntryTarget, FreshChangeOutcome, InviteOutcome,
     ListedOutcome, OperationRejection, Removal, StorageSetupOutcome, UndoCause,
 };
-pub use pass_progress::{PassProgress, PassProgressWatch, PassReports, RunningPass};
+pub use pass_progress::{PassProgress, PassProgressWatch, PassReports, RunningPass, SlotMeter};
 pub use pending::{BuildId, FileWork, PendingValue};
 pub use retry::{RetrySubject, RetryWait};
 pub use row_key::RowKey;
