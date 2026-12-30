@@ -904,5 +904,5 @@ async fn a_device_restored_after_the_profile_landed_runs_the_write_and_changes_n
     owner.close().await;
 }
 
-#[path = "bootstrap_restore_gone_tests.rs"]
+#[path = "bootstrap_restore_tests/gone.rs"]
 mod gone;
