@@ -10,7 +10,7 @@
 //! the triggers' cost. Each restores from a floor, as on a store whose
 //! snapshots are a week old.
 //!
-//! `snapshot_cost` measures the two costs that set the snapshot gap's k
+//! `snapshot_cost` measures the two costs that the snapshot gap's k trades
 //! (§16.2): installing a snapshot, and replaying slots, per byte, on the
 //! plain schema.
 
@@ -289,9 +289,10 @@ async fn newest_snapshot_bytes(storage: &MemoryStorage, store: coven::StoreId) -
         .size
 }
 
-/// The snapshot gap's k is a / b (§16.2): a, what installing a snapshot
-/// costs per byte, and b, what replaying slots costs per byte, each on a
-/// restore with the fixed work of an empty store's restore taken out.
+/// a / b, a measurement's suggestion for the snapshot gap's k (§16.2): a,
+/// what installing a snapshot costs per byte, and b, what replaying slots
+/// costs per byte, each on a restore with the fixed work of an empty store's
+/// restore taken out.
 ///
 /// The same 1,000-release store is restored twice. First by replay: its
 /// floor is removed from storage, so the new device reads every slot from
@@ -358,7 +359,7 @@ async fn snapshot_and_replay_cost(releases: usize) {
     let (a, b) = (per_mb(load, snapshot_bytes), per_mb(replay, slots_bytes));
     report_cost("snapshot_cost/install_ms_per_mb", a * 1000.0, "ms");
     report_cost("snapshot_cost/replay_ms_per_mb", b * 1000.0, "ms");
-    println!("k = a / b = {:.3}", a / b);
+    println!("a / b = {:.3}", a / b);
 }
 
 /// Print coven's info lines, or what `RUST_LOG` asks for.
@@ -384,7 +385,7 @@ pub(crate) async fn restore_plain() {
     restore_cost(Library::Plain).await;
 }
 
-/// The two costs that set the snapshot gap's k, on 1,000 releases.
+/// The two costs that the snapshot gap's k trades, on 1,000 releases.
 pub(crate) async fn snapshot_cost() {
     logs();
     snapshot_and_replay_cost(1_000).await;

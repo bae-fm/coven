@@ -8,13 +8,16 @@ impl StoreDatabase {
     /// The sealed bytes a new device replays for `audience` after a
     /// snapshot's coverage (§16.2): each applied writes slot carrying one of
     /// its parts, and for the store every admin, key-copy and announcement
-    /// slot too. Local originals without a slot do not request a snapshot of
+    /// slot too, except `announced`: the announcement of the snapshot that
+    /// coverage is from, which alone can reach a small snapshot's gap and
+    /// request another of an idle store. Local originals without a slot do not request a snapshot of
     /// unpublished data, and slots this installation loaded inside a
     /// snapshot instead of reading count nothing.
     pub async fn snapshot_slot_bytes(
         &self,
         audience: coven_merge::Audience,
         after: u64,
+        announced: Option<coven_merge::Slot>,
     ) -> Result<u64, DbError> {
         self.call(move |inner| {
             inner.access.with_committed(|db, _| {
@@ -26,8 +29,8 @@ impl StoreDatabase {
                         Ok::<_, DbError>(())
                     })?;
                 if audience == coven_merge::Audience::Store {
-                    let records: i64 = db.query_row("SELECT coalesce(sum(length(record)),0) FROM _coven_slot_records WHERE slot>?1",
-                        [after.to_be_bytes()], |row| row.get(0))?;
+                    let records: i64 = db.query_row("SELECT coalesce(sum(length(record)),0) FROM _coven_slot_records WHERE slot>?1 AND slot IS NOT ?2",
+                        sqlive::rusqlite::params![after.to_be_bytes(), announced.map(|slot| slot.get().to_be_bytes())], |row| row.get(0))?;
                     let records = u64::try_from(records).map_err(|_negative| DbError::DamagedDatabase)?;
                     bytes = coven_database_base::sqlite::add_total("snapshot slot bytes", bytes, records)?;
                 }

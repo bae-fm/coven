@@ -74,8 +74,8 @@ async fn an_applied_snapshot_announcement_stops_counting_the_slots_it_covers() {
     let covered = ana.database.applied_slot().await.unwrap();
     let inserted = sealed(&group, covered - 1, covered).await;
     let below = || async {
-        ben.database.snapshot_slot_bytes(store.clone(), 0).await.unwrap()
-            - ben.database.snapshot_slot_bytes(store.clone(), covered).await.unwrap()
+        ben.database.snapshot_slot_bytes(store.clone(), 0, None).await.unwrap()
+            - ben.database.snapshot_slot_bytes(store.clone(), covered, None).await.unwrap()
     };
     let before = below().await;
     ana.operations.snapshot(store.clone()).await.unwrap();
@@ -151,18 +151,20 @@ async fn newest(
 /// Snapshots follow the slots written since the last one: k × S sealed
 /// bytes, S being the last snapshot's size. A store whose snapshot is past
 /// twice the first snapshot's threshold waits for k × S, not for that
-/// threshold, so snapshot work stays a fixed share of what is written.
+/// threshold, so snapshot work stays a fixed share of what is written. The
+/// notes that fill the gap are small, so that several fit in it.
 #[tokio::test]
 async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
     use super::{FIRST_SNAPSHOT_BYTES, SNAPSHOT_GAP_PERCENT};
     let group = RetentionGroup::new();
     let ana = group.created().await;
-    const NOTE: usize = 1024 * 1024;
+    const LARGE_NOTE: usize = 1024 * 1024;
+    const SMALL_NOTE: usize = 64 * 1024;
     let mut written = 0usize;
-    let write = |ana: &RetentionDevice, index: usize| {
+    let write = |ana: &RetentionDevice, index: usize, note: usize| {
         let database = ana.database.clone();
         async move {
-            let title = "x".repeat(NOTE);
+            let title = "x".repeat(note);
             database
                 .write(move |sql| {
                     sql.execute("INSERT INTO notes VALUES(?1,?2)", (index.to_string(), title))?;
@@ -175,7 +177,7 @@ async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
     // Grow the store until its newest snapshot is past twice the first one's
     // threshold.
     let (slot, covers, size) = loop {
-        write(&ana, written).await;
+        write(&ana, written, LARGE_NOTE).await;
         written += 1;
         ana.retention.pass().await.unwrap();
         if let Some((slot, covers, id)) = newest(&ana).await {
@@ -192,7 +194,7 @@ async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
     let next = loop {
         before = sealed(&group, covers, ana.database.applied_slot().await.unwrap()).await;
         assert!(before < gap, "no snapshot after {before} bytes of slots");
-        write(&ana, written).await;
+        write(&ana, written, SMALL_NOTE).await;
         written += 1;
         ana.retention.pass().await.unwrap();
         match newest(&ana).await {
@@ -205,6 +207,40 @@ async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
         growth >= gap,
         "a snapshot after {growth} bytes of slots, {before} before its pass, the last one {size} bytes"
     );
+    ana.database.close().await.unwrap();
+}
+
+/// The announcement of the snapshot the gap is measured from counts nothing
+/// toward the next one. A store whose names have one character each has a
+/// snapshot so small that k × S is below that announcement's slot, and it takes
+/// no snapshot after a snapshot while it is idle.
+#[tokio::test]
+async fn an_idle_store_takes_no_snapshot_for_the_last_ones_announcement() {
+    let group = RetentionGroup::new();
+    let ana = group.device(1).await;
+    ana.sequence
+        .decide_creation_through(
+            &(group.ids.clone() as coven_foundation::id_source::IdSourceRef),
+            coven_sync_operations::creation_operation,
+            "s",
+            "a",
+            vec![],
+            &group.ring,
+        )
+        .await
+        .unwrap();
+    group.create(&ana).await;
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
+    let taken = newest(&ana).await.unwrap();
+    let (slot, covers, id) = &taken;
+    let path = coven_sync_objects::snapshot_object::path(group.store, id).unwrap();
+    let size = group.storage.status(&path).await.unwrap().unwrap().size;
+    let announcement = sealed(&group, *covers, slot.get()).await;
+    let gap = size * super::SNAPSHOT_GAP_PERCENT / 100;
+    assert!(announcement >= gap, "the announcement is {announcement} bytes, the gap {gap}");
+    ana.retention.pass().await.unwrap();
+    ana.retention.pass().await.unwrap();
+    assert_eq!(newest(&ana).await.unwrap(), taken);
     ana.database.close().await.unwrap();
 }
 
@@ -321,6 +357,7 @@ async fn ben_with_an_unannounced_snapshot(
 ) -> (RetentionGroup, RetentionDevice, RetentionDevice, u64, coven_database::OperationId) {
     let group = RetentionGroup::new();
     let (ana, ben) = group.admitted().await;
+    insert_large_note(&ana.database).await;
     insert(&ana.database, "a", "before the snapshot").await;
     ana.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();

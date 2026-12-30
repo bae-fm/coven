@@ -15,12 +15,11 @@ const FIRST_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 /// k, in percent: after a snapshot of S bytes, the next is requested once
 /// the sealed slot bytes since it reach k × S (§16.2). It trades upload work
 /// against restore work at every library size: snapshots cost 1/k of what is
-/// written, and a new device replays at most k × S of slots after loading
-/// one. The two balance at k = a / b, a being what installing a snapshot
-/// costs per byte and b what replaying slots costs per byte; coven's
-/// `snapshot-cost` scenario (scripts/perf.sh) measures both. At 100, a
-/// restore replays no more slot bytes than the snapshot it loads.
-pub(crate) const SNAPSHOT_GAP_PERCENT: u64 = 100;
+/// written, and a new device replays about k × S of slots at most after
+/// loading one. Replaying a byte of slots costs several times what installing
+/// a byte of snapshot does, so k is well below 1. At 17, snapshot uploads are
+/// about 6 times the bytes of the changes.
+pub(crate) const SNAPSHOT_GAP_PERCENT: u64 = 17;
 
 impl Retention {
     /// Request the snapshots the store lacks, as a pass does.
@@ -73,14 +72,15 @@ impl Retention {
             }
             // After the first, a snapshot follows k times as many bytes of
             // slots as the last one holds, at any size.
-            let (covers, threshold) = match previous {
-                Some((_, snapshot)) => {
+            let (covers, announced, threshold) = match previous {
+                Some((slot, snapshot)) => {
                     let path = coven_sync_objects::snapshot_object::path(
                         self.history.store(),
                         &snapshot.snapshot,
                     )?;
                     (
                         snapshot.covers,
+                        Some(*slot),
                         self.operations
                             .immutable_metadata(&path)
                             .await?
@@ -89,9 +89,10 @@ impl Retention {
                             / 100,
                     )
                 }
-                None => (0, FIRST_SNAPSHOT_BYTES),
+                None => (0, None, FIRST_SNAPSHOT_BYTES),
             };
-            let growth = self.database.snapshot_slot_bytes(audience.clone(), covers).await?;
+            let growth =
+                self.database.snapshot_slot_bytes(audience.clone(), covers, announced).await?;
             let next = next_slot(covers)?
                 .max(session.floor().map_or(Slot::FIRST, |floor| floor.header.first));
             // History older than grace also asks for coverage, so retention can

@@ -198,7 +198,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "snapshot-cost",
         (Measurement(COVEN, "snapshot-cost"),),
-        "installing a snapshot and replaying slots, per byte (the snapshot gap's k)",
+        "installing a snapshot and replaying slots, per byte (for the snapshot gap's k)",
     ),
     Scenario(
         "snapshot-growth",

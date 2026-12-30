@@ -21,6 +21,7 @@ use coven_sync_keys::RestoreCodes;
 use coven_sync_retention::Retention;
 use std::sync::Arc;
 
+pub use coven_sync_retention::test_support::insert_large_note;
 pub use coven_sync_sequence::test_support::{insert, pin, pins, rows, GroupState};
 use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
 

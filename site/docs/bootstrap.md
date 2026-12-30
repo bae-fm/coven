@@ -37,7 +37,7 @@ A snapshot becomes usable in three steps, each recorded before it happens:
 
 So an announcement always names a snapshot already in storage. A device asks
 for a new snapshot of an audience once the writes to it since the last one add
-up to more than that snapshot's size, or 1 MiB if there is none yet. An
+up to 17 percent of that snapshot's size, or to 1 MiB if there is none yet. An
 announcement's coverage never goes backward for its audience.
 
 Applying an announcement reads no snapshot. A snapshot is read only when a

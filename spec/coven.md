@@ -6891,8 +6891,11 @@ announcement slot too. A refused announcement counts nothing: the device keeps
 nothing of it (§16.1), and one is rare and small. It asks for an audience's
 first snapshot once those slots reach 1 MiB. After that, with S the last
 snapshot's size, it asks for the next one once the slots since it reach k × S,
-with k = 1 today. The gap grows with the library, with no
-cap. No size trigger waits for grace.
+with k = 0.17. The gap grows with the library, with no cap. No size trigger
+waits for grace. The count after a snapshot leaves out that snapshot's own
+announcement slot. A store's snapshot can be so small that k × S is below the
+size of that slot, and an idle store would then take another snapshot for the
+last one's announcement alone.
 
 Counting the parts alone would leave a young store of small writes without a
 snapshot. Ana's note of 1,000 characters is a part of about 1.1 KB but a slot of
@@ -6921,34 +6924,55 @@ restore loads one and replays the slots after it. With a gap of k × S, snapshot
 uploads cost about 1/k of the bytes written, however large the library grows,
 and a restore replays at most k × S of slots after loading S bytes of snapshot.
 A fixed gap instead uploads a large library's snapshot ever more often for the
-same writes: this section once capped the gap at 8 MiB, and bae's 3,000-album
-snapshot, about 100 MB, was then uploaded again for every 8 MiB written, more
-than ten times the bytes written.
+same writes: with a gap of 8 MiB, bae's 3,000-album snapshot, about 100 MB,
+would be uploaded again for every 8 MiB written, more than ten times the bytes
+written.
+
+**What k = 0.17 costs.** A snapshot is a whole copy of the audience's rows, and
+a device uploads the whole copy each time, so snapshot uploads come to about
+1/k, or 6 times, the bytes of the changes. A week of edits that seal to 60 MB of
+slots, and leave a library with a 70 MB snapshot the size it was, uploads about
+five snapshots, 350 MB. Each active device that finds the gap reached in its
+sync pass takes the snapshot, a phone included, and coven takes it on a metered
+network as on any other: the app's setting for unmetered networks covers files
+alone (§17.9). A superseded snapshot stays in storage until the protections of
+§16.6 end, usually seven days, so a week of heavy writing keeps several copies.
 
 **Choosing k.** With a the cost per byte of installing a snapshot and b the cost
 per byte of replaying slots, the replay after a snapshot costs at most k × S × b
-and loading the snapshot costs S × a. They balance at k = a / b: a larger k makes
-restores replay more, a smaller one uploads snapshots more often. bae's restore
-with its own schema, on storage held in memory, measured:
+and loading the snapshot costs S × a. The two are equal at k = a / b: a larger k
+makes restores replay more, a smaller one uploads snapshots more often.
 
-| Work | Cost |
+k is 0.17, which bae's owner chose for their library, whose snapshot is 71.3 MB.
+A new device that loads it replays about 12 MB of changes at most, a few seconds
+of work, and snapshot uploads come to about 6 times the bytes of the changes.
+a / b, measured below, only suggests a value: a new measurement of a and b does
+not change k by itself.
+
+coven's `snapshot-cost` scenario measures a and b on coven's own plain schema,
+without an app's triggers. It restores a 1,000-release library on storage held
+in memory, and takes an empty store's restore out of each time:
+
+| Cost | Measured |
 |---|---|
-| replaying slots | about 1 s per MB of slots (a 1,000-album library: 104 slots, 11.9 MB, 11.7 s) |
-| downloading and installing a snapshot | about 0.28 s per MB (a 15.9 MB snapshot in about 4.4 s), in 3 requests |
-| a snapshot's size | about 3.3 times the slots it covers (40 MB for those 1,000 albums) |
-| 100 ms per request | 0.1 s more for each slot read |
+| a, installing | 0.047 s per MB of snapshot (22.5 MB) |
+| b, replaying | 0.35 s per MB of slots (104 slots, 7.6 MB) |
+| a / b | 0.13 |
 
-That puts k near 0.28. Those snapshots held each row's values a second time, in
-a record of the rows the app sees, which D7 no longer has; that record was about
-a quarter of coven's plain library below. On coven's own plain schema, with no
-app triggers, a 1,000-release library measured a = 0.049 s per MB of snapshot
-(22.4 MB, about 2.9 times the slots it covers) and b = 0.38 s per MB of slots
-(104 slots, 7.7 MB), so k near 0.13, each with an empty store's restore taken
-out. k stays 1 while bae's restore work changes
-what replaying costs; it is set again from a fresh measurement of a and b. The 8 MiB cap traded
-the other way: for the 1,000-album library, a new device made 84 requests
-instead of 230 and restored in 20 s instead of 36 s at 100 ms per request, at the
-price of those repeated uploads.
+On a Mac, a restore of that bae library streamed its 71.3 MB snapshot in 2.25 s
+and installed it in 2.5 s, so a is about 0.07 s per MB. It then replayed 28.9 MB
+of slots in 38 s, so b was about 1.3 s per MB.
+
+The coven that ran that replay did two kinds of extra work. To find each next
+record of a write, it read the write's earlier records again. For each slot, it
+also repeated setup work that grows with the app's schema. Without that work, the
+same slots take an estimated 8 to 11 s: 6 to 9 s for the 766 ordinary slots, and
+about 2 s for one slot of 14,961 rows. So b is about 0.3 to 0.4 s per MB, a / b
+about 0.2, and the 12 MB of a full gap replay in about 4 to 5 s. The figures in
+this paragraph are an estimate, not a measurement.
+
+Each slot read is also a request. At 100 ms a request, each slot adds 0.1 s, so
+a smaller gap also shortens a restore on a slow network.
 
 A byte threshold doesn't bound how many slots a restore reads. A store of small
 edits, such as bae's 300 album renames of about 1.2 KB each, never reaches 1 MiB
