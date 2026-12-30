@@ -25,10 +25,10 @@ const SORTING_THREADS: i64 = 4;
 impl<P: Policy> HostSql<P> {
     /// Run `fill`, which inserts rows into `tables`, in the open transaction.
     /// `rows` is the size of the fill, one number for all of its tables. When
-    /// it is [`FEWEST_ROWS`] or more, run `fill` without the indexes of each
-    /// table that has fewer rows than that, and make those indexes again (SPEC.md section 2). When `fill` or an index fails with an
-    /// index missing, the transaction rolls back, so none commits without its
-    /// indexes.
+    /// it is 50,000 or more, run `fill` without the indexes of each table that
+    /// has fewer rows than that, and make those indexes again (SPEC.md section
+    /// 2). When `fill` or an index fails with an index missing, the transaction
+    /// rolls back, so none commits without its indexes.
     pub fn fill_then_index<T, E: From<PolicyError<P>>>(
         &self,
         tables: &[&str],
