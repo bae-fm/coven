@@ -362,6 +362,13 @@ async fn an_unsent_dismissal_of_an_unsent_lost_value_lands_after_it() {
     assert_eq!(lost(&ben).await, []);
     assert_eq!(snapshot_losses(&ben).await, []);
 
+    // A slot reaches the edit through the row's new name, and the dismissal
+    // through the old one, so both fold again.
+    edit(&ana, "UPDATE entries SET color='red'").await;
+    ana.sync.pass().await.unwrap();
+    ben.read_forward().await;
+    assert_eq!(lost(&ben).await, []);
+
     settle(&[&ben, &ana]).await;
     for device in [&ana, &ben] {
         assert_eq!(lost(device).await, []);
