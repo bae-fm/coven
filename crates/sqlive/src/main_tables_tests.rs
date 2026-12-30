@@ -93,3 +93,18 @@ fn a_listing_says_what_each_tables_rowid_is() {
     });
     db.close();
 }
+
+/// The shapes a host has made from a listing that a later change to the schema
+/// outdated don't pass as the present schema's: the next capture or live read
+/// lists the tables again.
+#[test]
+fn an_outdated_listing_shapes_no_later_schema() {
+    let db = TestDatabase::open("CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY)");
+    db.host(|writer| {
+        let listed = writer.main_tables().unwrap();
+        writer.batch("CREATE TABLE added(id TEXT NOT NULL PRIMARY KEY)").unwrap();
+        writer.refuse_tables_without_primary_key(&listed).unwrap();
+        assert!(writer.table_shapes().unwrap().position("added").is_some());
+    });
+    db.close();
+}

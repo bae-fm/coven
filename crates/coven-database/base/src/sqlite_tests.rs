@@ -32,7 +32,7 @@ pub(crate) fn coven_tables(
 /// The database at `path`, new and empty when there is none, on a connection
 /// judged by coven's policy for the synced `tables`, with the functions the
 /// policy's judging calls.
-fn policy_connection(
+pub(crate) fn policy_connection(
     path: &std::path::Path,
     tables: &[crate::SyncedTable],
 ) -> crate::sqlite::StoreSql {

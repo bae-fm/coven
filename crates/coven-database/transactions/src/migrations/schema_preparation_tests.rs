@@ -349,3 +349,34 @@ fn an_open_checks_the_apps_host_tables_against_the_build() {
     let error = database_error(declared(&[other]).open_read_only().err().unwrap());
     assert_eq!(differ(error), ["table now_playing differs"]);
 }
+
+/// The statements of `statements` that read the columns of one of the store's
+/// tables: the app's, or one of coven's.
+fn column_reads(statements: Vec<sqlive::ProfiledStatement>) -> Vec<String> {
+    assert!(
+        statements.iter().any(|statement| statement.sql.contains("sqlite_schema")),
+        "the profile holds the open's checks"
+    );
+    let tables = ["notes'", "local_rows'", "coven_", "_coven_"];
+    statements
+        .into_iter()
+        .map(|statement| statement.sql)
+        .filter(|sql| tables.iter().any(|table| sql.contains(&format!("table_xinfo='{table}"))))
+        .collect()
+}
+
+/// An open with no migration to run reads no table's columns again: the
+/// connection's opening listed them, for the writer and for a read-only
+/// open's first reader.
+#[test]
+fn an_open_with_nothing_to_run_reads_no_table_again() {
+    let store = MigrationStore::new();
+    builder(&store, &[NOTES]).open().unwrap().close();
+    let opened = builder(&store, &[NOTES]).open().unwrap();
+    let writer = opened.store.on_writer(|writer, _| writer.profiled_statements());
+    assert_eq!(column_reads(writer), Vec::<String>::new(), "the writer");
+    opened.close();
+    let reader = builder(&store, &[NOTES]).open_read_only().unwrap();
+    assert_eq!(column_reads(reader.checked_statements()), Vec::<String>::new(), "the reader");
+    reader.close();
+}

@@ -274,7 +274,7 @@ impl<P: Policy> HostSql<P> {
             hook_panics: Arc::default(),
         };
         db.configure(settings, read_only)?;
-        db.refresh_policy(Refresh::Whole)?;
+        db.refresh_policy(Refresh::Opening)?;
         Ok(db)
     }
 
@@ -320,7 +320,7 @@ impl<P: Policy> HostSql<P> {
     }
 
     /// Have this connection's policy read the schema again (`Policy::refresh`).
-    pub fn refresh_policy(&self, extent: Refresh) -> rusqlite::Result<()> {
+    pub fn refresh_policy(&self, extent: Refresh<'_>) -> rusqlite::Result<()> {
         self.policy.refresh(self, extent)
     }
 

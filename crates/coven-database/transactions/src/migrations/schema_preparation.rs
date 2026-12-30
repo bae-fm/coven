@@ -4,23 +4,25 @@
 use crate::migrations::migration::validate_versions;
 use crate::{Migration, MigrationOutcome};
 use coven_database_base::schema::Schema;
-use coven_database_base::sqlite::StoreSql;
+use coven_database_base::sqlite::{shared_main_tables, SharedTables, StoreSql};
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::{CompiledSchema, DbError, MigrationError, OpenError, SyncedTable};
 use coven_database_domains::sql::sql_versions::prepare_internal_schema;
 
-/// The app's schema at version `version`, read and checked against `tables`,
-/// the declarations it opens with, when no migration of `migrations` is left to
-/// run.
+/// The app's schema at version `version`, read over the listing `main` of its
+/// tables and checked against `tables`, the declarations it opens with, when no
+/// migration of `migrations` is left to run.
 pub fn checked_schema(
     sql: &StoreSql,
+    main: &sqlive::MainTables,
     tables: &[SyncedTable],
     migrations: &[Migration],
     version: u32,
 ) -> Result<Schema, OpenError> {
-    let schema = Schema::read(sql, &coven_database_base::file_table::declared(tables))?;
+    let schema =
+        Schema::listed(sql, main)?.with_files(&coven_database_base::file_table::declared(tables));
     schema.validate(tables)?;
-    coven_database_base::schema::validate_local_keys(sql, &schema, tables)?;
+    coven_database_base::schema::validate_local_keys(sql, main, &schema, tables)?;
     if let Some(table) = coven_database_base::row_queries::permission_changed(sql, &schema, tables)?
     {
         return Err(DbError::Schema(coven_database_base::SchemaError::WritePermissionChanged {
@@ -125,11 +127,13 @@ pub fn check_app_schema(
 /// connection's rebuild and migration steps to `progress`. Once the app's
 /// schema is at its newest version, check it against `compiled_schema`.
 /// Return each migration's outcome and the schema the app's declarations
-/// read, which nothing changes afterwards.
+/// read, which nothing changes afterwards. `shared` is the listing of the
+/// tables that the database's connections share.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_schema(
     sql: &mut StoreSql,
     call: &StoreCall<'_>,
+    shared: &SharedTables,
     tables: &[SyncedTable],
     migrations: &[Migration],
     versions: &[coven_database_domains::sql::sql_versions::SqlVersion],
@@ -167,14 +171,21 @@ pub fn prepare_schema(
     }
     let (author, operation, audiences, before_commit, unregistered) = match preparation {
         Preparation::ReadOnly { before_commit } => {
-            let schema = checked_schema(sql, tables, migrations, current)?;
+            // A writer of another process can migrate meanwhile, so the
+            // listing and the checks' reads of the schema are of one
+            // snapshot.
+            let schema = sql.read_transaction(|| {
+                let listed = shared_main_tables(shared, sql).map_err(DbError::from)?;
+                checked_schema(sql, &listed, tables, migrations, current)
+            })?;
             coven_database_domains::sql::before_commit::validate(sql, before_commit)?;
             check_app_schema(sql, tables, compiled_schema)?;
             sql.refresh_policy(sqlive::Refresh::Changed)?;
             return Ok((Vec::new(), schema));
         }
         Preparation::Writable { before_commit, .. } if current == supported => {
-            let schema = checked_schema(sql, tables, migrations, current)?;
+            let listed = shared_main_tables(shared, sql).map_err(DbError::from)?;
+            let schema = checked_schema(sql, &listed, tables, migrations, current)?;
             coven_database_domains::sql::before_commit::validate(sql, before_commit)?;
             check_app_schema(sql, tables, compiled_schema)?;
             sql.transaction(|db| {
@@ -287,7 +298,7 @@ pub fn prepare_schema(
             coven_database_domains::merge::file_protection::settle_unreferenced(db)?;
             // The run's statements made the last change to the main schema.
             coven_database_base::row_queries::register_schema(db, &schema, tables)?;
-            db.refresh_policy(sqlive::Refresh::Whole)?;
+            db.refresh_policy(sqlive::Refresh::Listed(&db.main_tables()?))?;
             // The migrations changed the app's rows (§9.4).
             coven_database_domains::sql::before_commit::run(db, before_commit)?;
             Ok((outcomes, schema))

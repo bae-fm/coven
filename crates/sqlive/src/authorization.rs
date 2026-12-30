@@ -86,23 +86,25 @@ pub trait Policy: Sized + Send + Sync + 'static {
     fn leave(&self, scope: &Self::Scope);
     /// Read again what the policy keeps of the connection's schema: all of
     /// it, or what changed since it last read. The connection calls it with
-    /// `Refresh::Whole` as it opens and with `Refresh::Changed` before each
+    /// `Refresh::Opening` as it opens and with `Refresh::Changed` before each
     /// app statement, and the host through `refresh_policy`.
     fn refresh(
         &self,
         sql: &crate::connection::HostSql<Self>,
-        extent: Refresh,
+        extent: Refresh<'_>,
     ) -> rusqlite::Result<()>;
 }
 
 /// The error a connection judged by `P` returns.
 pub type PolicyError<P> = crate::Error<<P as Policy>::Failure, <P as Policy>::Refusal>;
 
-/// How much of the schema the policy reads again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refresh {
+/// How much of the schema the policy reads again, and who has its tables.
+#[derive(Clone, Copy, Debug)]
+pub enum Refresh<'a> {
     /// All of it, as the connection opens.
-    Whole,
+    Opening,
+    /// All of it, with the main schema's tables as the host listed them.
+    Listed(&'a crate::MainTables),
     /// What the statements since it last read changed.
     Changed,
 }

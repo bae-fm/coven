@@ -8,7 +8,7 @@ use crate::{SqlFunctions, SyncFunctions};
 use coven_database_base::app_host_tables::AppHostTables;
 use coven_database_base::app_policy::CovenPolicy;
 use coven_database_base::schema::Schema;
-use coven_database_base::sqlite::StoreSql;
+use coven_database_base::sqlite::{SharedTables, StoreSql};
 use coven_database_base::store_call::{StoreCall, TestRecords};
 use coven_database_base::store_failure::StoreHandle;
 use coven_database_base::write_schema::WriteSchema;
@@ -64,16 +64,17 @@ impl AppStore {
             &path,
             tables,
             AppStoreSetup::default(),
-            |writer, _, tables| -> Result<(Schema, ()), DbError> {
+            |writer, _, _, tables| -> Result<(Schema, ()), DbError> {
                 // What the app's migrations and the open do: create the
                 // tables, register their columns and keys, and prepare the
                 // write schema over them.
                 let schema = writer.transaction(|db| {
                     db.app_batch(schema_sql)?;
-                    let schema =
-                        Schema::read(db, &coven_database_base::file_table::declared(tables))?;
+                    let listed = db.main_tables()?;
+                    let schema = Schema::listed(db, &listed)?
+                        .with_files(&coven_database_base::file_table::declared(tables));
                     coven_database_base::row_queries::register_schema(db, &schema, tables)?;
-                    db.refresh_policy(sqlive::Refresh::Whole)?;
+                    db.refresh_policy(sqlive::Refresh::Listed(&listed))?;
                     Ok::<_, DbError>(schema)
                 })?;
                 Ok((schema, ()))
@@ -87,14 +88,20 @@ impl AppStore {
     /// Open the store's database at `database`, a file that outlives the
     /// store, as a store opens one: coven's functions and views, a writer
     /// that records its commits, then what `prepare` makes of the schema.
-    /// `prepare` returns the schema it leaves over the declarations
+    /// `prepare`, which gets the listing of the tables that the database's
+    /// connections share, returns the schema it leaves over the declarations
     /// `tables`, with whatever else it reports. Opening the same file again,
     /// once the earlier store closed, finds the earlier store's database.
     pub fn open_at<T, E>(
         database: &Path,
         tables: Vec<SyncedTable>,
         setup: AppStoreSetup,
-        prepare: impl FnOnce(&mut StoreSql, &StoreCall<'_>, &[SyncedTable]) -> Result<(Schema, T), E>,
+        prepare: impl FnOnce(
+            &mut StoreSql,
+            &StoreCall<'_>,
+            &Arc<SharedTables>,
+            &[SyncedTable],
+        ) -> Result<(Schema, T), E>,
     ) -> Result<(Self, T), E>
     where
         E: From<DbError> + From<PolicyError<CovenPolicy>>,
@@ -112,7 +119,8 @@ impl AppStore {
             .iter()
             .map(|table| table.name.to_ascii_lowercase())
             .collect();
-        let rowids = Arc::new(coven_database_base::sqlite::SharedRowids::new());
+        let shared = Arc::new(SharedTables::new());
+        let policy_shared = Arc::clone(&shared);
         let policy_tables = tables.clone();
         let host_tables = setup.host_tables;
         let tests = TestRecords::new();
@@ -124,7 +132,8 @@ impl AppStore {
                 readers: std::num::NonZeroUsize::MIN,
                 prepare_on_reader: false,
                 policy: Arc::new(move || {
-                    CovenPolicy::sharing(&policy_tables, &rowids).reading_host_tables(&host_tables)
+                    CovenPolicy::sharing(&policy_tables, &policy_shared)
+                        .reading_host_tables(&host_tables)
                 }),
                 setup: connection_setup,
                 capture: Some(recorded),
@@ -133,7 +142,7 @@ impl AppStore {
             },
             |writer: &mut StoreSql| -> Result<(WriteSchema, T), E> {
                 let call = StoreCall::new(None, Some(BuildId(1)), &tests);
-                let (schema, reported) = prepare(writer, &call, &tables)?;
+                let (schema, reported) = prepare(writer, &call, &shared, &tables)?;
                 let schema = WriteSchema::of(writer, &call, tables.clone(), schema)?;
                 coven_database_base::write_schema::prepare_evaluators(writer, &schema)?;
                 Ok((schema, reported))

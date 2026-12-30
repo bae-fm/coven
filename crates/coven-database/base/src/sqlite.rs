@@ -5,8 +5,11 @@
 pub mod app_triggers;
 #[path = "rowid_policy.rs"]
 pub mod rowid_policy;
+#[path = "shared_tables.rs"]
+pub mod shared_tables;
 pub use app_triggers::check_followed_triggers;
-pub use rowid_policy::{protect_rowids, rowid_guard, SharedRowids};
+pub use rowid_policy::{guard_rowids, rowid_guard, Guarding};
+pub use shared_tables::{shared_main_tables, SharedTables};
 
 use crate::app_policy::CovenPolicy;
 use crate::DbError;

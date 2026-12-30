@@ -128,6 +128,15 @@ so the app can't take the database out of WAL mode, which readers' snapshots
 rest on. A host that needs a different setting asks for it in `Options`
 (section 10).
 
+A policy that keeps facts about a connection's schema reads them when sqlive
+asks, through `Policy::refresh`. sqlive asks as the connection opens, with
+`Refresh::Opening`, and before each app statement, with `Refresh::Changed`, so
+a statement that follows a schema change in a migration is judged by the schema
+it runs on. A host that has listed the main schema's tables
+(`HostSql::main_tables`) asks through `HostSql::refresh_policy` with
+`Refresh::Listed` and hands the policy that listing, so the policy doesn't ask
+SQLite for the tables again.
+
 Once the host has checked a database's schema against the schema a program's
 build compiled against (section 4), every compiled footprint relies on that
 schema. So from then until the database closes, sqlive refuses every statement

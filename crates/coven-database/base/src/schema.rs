@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::declaration::AudienceSource;
 use crate::schema_sql::{guarded_trigger, table_parts};
 use crate::{DbError, RowIdentity, SchemaError, SyncedTable};
-use sqlive::sql::{identifier, tokens};
-use sqlive::Affinity;
+use sqlive::sql::identifier;
+use sqlive::{Affinity, MainTables, Rowid};
 
 #[path = "schema_collation.rs"]
 pub mod collation;
@@ -203,13 +203,13 @@ impl Schema {
     /// into `coven_files` that takes its row out, as restrict does, when its
     /// file is gone. SQLite knows nothing of these keys; coven checks them.
     pub fn read(db: &StoreSql, files: &[(String, String)]) -> Result<Self, DbError> {
-        Ok(Self::listed(db)?.with_files(files))
+        Ok(Self::listed(db, &db.main_tables()?)?.with_files(files))
     }
 
-    /// The app's schema and coven's files table as SQLite lists them, with
-    /// no file references: one read serves each set of references
-    /// [`Self::with_files`] then adds.
-    pub fn listed(db: &StoreSql) -> Result<Self, DbError> {
+    /// The app's schema and coven's files table as SQLite holds them, over
+    /// the listing `main` of the tables, with no file references: one read
+    /// serves each set of references [`Self::with_files`] then adds.
+    pub fn listed(db: &StoreSql, main: &MainTables) -> Result<Self, DbError> {
         let objects = db.query(
             "SELECT type, name, tbl_name, sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND substr(lower(name),1,7) != '_coven_' ORDER BY type, name",
             [], |row| Ok(((row.get::<_, String>(0)?, row.get::<_, String>(1)?), SchemaObject { table: row.get(2)?, sql: row.get(3)? })),
@@ -225,7 +225,7 @@ impl Schema {
         for ((kind, name), object) in &objects {
             if kind == "table" {
                 let sql = object.sql.clone().expect("table has CREATE SQL");
-                tables.insert(name.to_ascii_lowercase(), table(db, name, sql, &objects)?);
+                tables.insert(name.to_ascii_lowercase(), table(db, main, name, sql, &objects)?);
             }
         }
         let sql = db.query_row(
@@ -235,7 +235,7 @@ impl Schema {
         )?;
         tables.insert(
             crate::internal_schema::FILES.into(),
-            table(db, crate::internal_schema::FILES, sql, &objects)?,
+            table(db, main, crate::internal_schema::FILES, sql, &objects)?,
         );
         Ok(Self { objects, tables })
     }
@@ -715,18 +715,36 @@ impl Schema {
     }
 }
 
-/// One table's columns, indexes and foreign keys, as SQLite reports them.
+/// One table's columns, indexes and foreign keys, as SQLite reports them: a
+/// stored table's columns as `main` lists them, and a virtual table's as its
+/// module gives them.
 pub fn table(
     db: &StoreSql,
+    main: &MainTables,
     name: &str,
     sql: String,
     objects: &BTreeMap<(String, String), SchemaObject>,
 ) -> Result<TableSchema, DbError> {
-    let mut columns = db.query("SELECT name, type, \"notnull\", dflt_value, pk, hidden != 0 FROM pragma_table_xinfo(?1, 'main') ORDER BY cid", [name], |r| {
-        Ok(SchemaColumn { name: r.get(0)?, kind: r.get(1)?, not_null: r.get(2)?, default: r.get(3)?, primary_key: r.get(4)?, generated: r.get(5)?, collation: String::new() })
-    })?;
-    for column in &mut columns {
-        column.collation = db.column_collation(name, &column.name)?;
+    let virtual_columns;
+    let (listed, without_rowid) = match main.table(name) {
+        Some(table) => (&table.columns, table.rowid == Rowid::Absent),
+        None if main.virtual_tables().iter().any(|table| table == name) => {
+            virtual_columns = db.table_columns(name)?;
+            (&virtual_columns, false)
+        }
+        None => return Err(DbError::Invariant { what: "SQLite lists each table of its schema" }),
+    };
+    let mut columns = Vec::with_capacity(listed.len());
+    for column in listed {
+        columns.push(SchemaColumn {
+            name: column.name.clone(),
+            kind: column.declared_type.clone(),
+            not_null: column.not_null,
+            default: column.default.clone(),
+            primary_key: column.primary_key,
+            generated: column.hidden,
+            collation: db.column_collation(name, &column.name)?,
+        });
     }
     let mut indices = Vec::new();
     let mut plain_indices = Vec::new();
@@ -759,8 +777,6 @@ pub fn table(
         key.columns.push(column);
         key.target_columns.push(target_column);
     }
-    let without_rowid =
-        tokens(&sql)?.windows(2).any(|p| p[0].word("without") && p[1].word("rowid"));
     Ok(TableSchema {
         name: name.to_owned(),
         sql,
@@ -819,17 +835,17 @@ impl SchemaForeignKey {
 /// are SQLite's own.
 pub fn validate_local_keys(
     db: &StoreSql,
+    main: &MainTables,
     schema: &Schema,
     declarations: &[SyncedTable],
 ) -> Result<(), DbError> {
-    let tables = db.main_tables()?;
-    db.refuse_tables_without_primary_key(&tables)?;
+    db.refuse_tables_without_primary_key(main)?;
     let synced: BTreeSet<String> =
         declarations.iter().map(|table| table.name.to_ascii_lowercase()).collect();
-    let sqlite_own: BTreeSet<String> = tables
+    let sqlite_own: BTreeSet<String> = main
         .virtual_tables()
         .iter()
-        .chain(tables.tables().iter().filter(|table| table.shadow).map(|table| &table.name))
+        .chain(main.tables().iter().filter(|table| table.shadow).map(|table| &table.name))
         .map(|name| name.to_ascii_lowercase())
         .collect();
     for (name, table) in &schema.tables {

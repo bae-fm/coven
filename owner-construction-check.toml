@@ -1480,9 +1480,10 @@ tables = [
 # writer lock, one for a read-only handle. Opening a connection makes its
 # authorizer, which asks that policy. The connection hands itself to its
 # policy as the policy reads the connection's schema again.
-# The connections of one database share what they read of its tables' hidden
-# rowids, kept by one `SharedRowids` that the database's first policy makes.
-"crates/coven-database/base/src/rowid_policy.rs" = ["SharedRowids::new"]
+# The connections of one database share the listing of its main schema's
+# tables, kept by one `SharedTables` that the database's open makes. A lone
+# connection's policy makes its own.
+"crates/coven-database/base/src/shared_tables.rs" = ["SharedTables::new"]
 # The schema an app's build compiled against, which the app makes once and
 # gives to every open of its stores: its clones share what passed (§4.2).
 "crates/coven-database/base/src/compiled_schema.rs" = ["CompiledSchema::new"]

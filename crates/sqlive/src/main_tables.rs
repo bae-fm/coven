@@ -74,25 +74,33 @@ impl MainTables {
     pub fn virtual_tables(&self) -> &[String] {
         &self.virtual_tables
     }
+
+    /// The stored table of this name, spelled as the schema stores it.
+    pub fn table(&self, name: &str) -> Option<&ListedTable> {
+        let found = self.tables.binary_search_by(|table| table.name.as_str().cmp(name));
+        Some(&self.tables[found.ok()?])
+    }
 }
 
-/// Each column of each table that `pragma_table_list` lists, in one
-/// statement. The last value answers, on the row of an `INTEGER` column that
-/// is its table's whole primary key, whether that key has an index of its own:
-/// a key of another type or of several columns always has one, so SQLite is
-/// asked about no other table.
+/// Each column of each stored table of the schema `?1`, or of its table named
+/// `?2` alone, in one statement. The last value answers, on the row of an
+/// `INTEGER` column that is its table's whole primary key, whether that key
+/// has an index of its own: a key of another type or of several columns always
+/// has one, so SQLite is asked about no other table. `pragma_table_list` given
+/// a name lists the tables of that name alone, where given NULL it lists every
+/// table: one table is read without reading the others.
 const LISTED_COLUMNS: &str = "SELECT table_name, shadow, without_rowid, column_name, declared_type,
         not_null, default_sql, key_place, hidden,
         CASE WHEN NOT without_rowid AND key_columns = 1 AND key_place = 1
                   AND upper(declared_type) = 'INTEGER'
-             THEN EXISTS (SELECT 1 FROM pragma_index_list(table_name, 'main') WHERE origin = 'pk')
+             THEN EXISTS (SELECT 1 FROM pragma_index_list(table_name, ?1) WHERE origin = 'pk')
         END
      FROM (SELECT t.name AS table_name, t.type = 'shadow' AS shadow, t.wr AS without_rowid,
                   c.cid AS position, c.name AS column_name, c.type AS declared_type,
                   c.\"notnull\" AS not_null, c.dflt_value AS default_sql, c.pk AS key_place,
                   c.hidden <> 0 AS hidden, max(c.pk) OVER (PARTITION BY t.name) AS key_columns
-           FROM pragma_table_list AS t, pragma_table_xinfo(t.name, t.schema) AS c
-           WHERE t.schema = 'main' AND t.type IN ('table', 'shadow')
+           FROM pragma_table_list(?2) AS t, pragma_table_xinfo(t.name, t.schema) AS c
+           WHERE t.schema = ?1 AND t.type IN ('table', 'shadow')
              AND t.name NOT GLOB 'sqlite_*')
      ORDER BY table_name, position";
 
@@ -110,36 +118,58 @@ impl<P: Policy> HostSql<P> {
             // two leaves a listing under an earlier cookie, which the next
             // comparison discards.
             let cookie = self.schema_cookie()?;
-            let mut tables: Vec<ListedTable> = Vec::new();
-            self.for_each::<_, PolicyError<P>>(LISTED_COLUMNS, [], |r| {
-                let name: String = r.get(0)?;
-                if tables.last().is_none_or(|table| table.name != name) {
-                    let rowid = if r.get(2)? { Rowid::Absent } else { Rowid::Hidden };
-                    let shadow = r.get(1)?;
-                    tables.push(ListedTable { name, shadow, rowid, columns: Vec::new() });
-                }
-                let table = tables.last_mut().expect("the row's table was pushed");
-                if r.get::<_, Option<bool>>(9)? == Some(false) {
-                    table.rowid = Rowid::Key;
-                }
-                table.columns.push(ListedColumn {
-                    name: r.get(3)?,
-                    declared_type: r.get(4)?,
-                    not_null: r.get(5)?,
-                    default: r.get(6)?,
-                    primary_key: r.get(7)?,
-                    hidden: r.get(8)?,
-                });
-                Ok(())
-            })?;
+            let tables = self.listed_tables("main", None)?;
             let virtual_tables = self.query(VIRTUAL_TABLES, [], |r| r.get(0))?;
             Ok(MainTables { cookie, tables, virtual_tables })
         })
     }
 
+    /// The table `name`, in any case, of `schema`, `main` or `temp`, as
+    /// SQLite lists it now, or `None` when the schema has no such table that
+    /// SQLite stores itself: none of the name, or a virtual one.
+    pub fn stored_table(
+        &self,
+        schema: &str,
+        name: &str,
+    ) -> Result<Option<ListedTable>, PolicyError<P>> {
+        self.authorization.unrecorded(|| Ok(self.listed_tables(schema, Some(name))?.pop()))
+    }
+
+    /// The stored tables of `schema` that [`LISTED_COLUMNS`] lists, by name.
+    fn listed_tables(
+        &self,
+        schema: &str,
+        name: Option<&str>,
+    ) -> Result<Vec<ListedTable>, PolicyError<P>> {
+        let mut tables: Vec<ListedTable> = Vec::new();
+        let parameters = rusqlite::params![schema, name];
+        self.for_each::<_, PolicyError<P>>(LISTED_COLUMNS, parameters, |r| {
+            let name: String = r.get(0)?;
+            if tables.last().is_none_or(|table| table.name != name) {
+                let rowid = if r.get(2)? { Rowid::Absent } else { Rowid::Hidden };
+                let shadow = r.get(1)?;
+                tables.push(ListedTable { name, shadow, rowid, columns: Vec::new() });
+            }
+            let table = tables.last_mut().expect("the row's table was pushed");
+            if r.get::<_, Option<bool>>(9)? == Some(false) {
+                table.rowid = Rowid::Key;
+            }
+            table.columns.push(ListedColumn {
+                name: r.get(3)?,
+                declared_type: r.get(4)?,
+                not_null: r.get(5)?,
+                default: r.get(6)?,
+                primary_key: r.get(7)?,
+                hidden: r.get(8)?,
+            });
+            Ok(())
+        })?;
+        Ok(tables)
+    }
+
     /// The columns of the main schema's table `name`, in declared order. A
     /// virtual table's come from its module, which this connects.
-    pub(crate) fn table_columns(&self, name: &str) -> Result<Vec<ListedColumn>, PolicyError<P>> {
+    pub fn table_columns(&self, name: &str) -> Result<Vec<ListedColumn>, PolicyError<P>> {
         self.authorization.unrecorded(|| {
             self.query(
                 "SELECT name, type, \"notnull\", dflt_value, pk, hidden <> 0

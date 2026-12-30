@@ -215,11 +215,12 @@ impl Migrate<'_> {
             &self.store.database_path(),
             self.tables.clone(),
             setup,
-            |writer, call, tables| -> Result<(_, Vec<MigrationOutcome>), OpenError> {
+            |writer, call, shared, tables| -> Result<(_, Vec<MigrationOutcome>), OpenError> {
                 let mut progress = ProgressReport::of(&progress, self.clock.clone());
                 let (outcomes, schema) = prepare_schema(
                     writer,
                     call,
+                    shared,
                     tables,
                     &self.migrations,
                     &self.functions.versions(),
@@ -271,7 +272,8 @@ impl Migrate<'_> {
             self.functions.clone(),
             Some(views),
         );
-        let rowids = Arc::new(coven_database_base::sqlite::SharedRowids::new());
+        let shared = Arc::new(coven_database_base::sqlite::SharedTables::new());
+        let policy_shared = Arc::clone(&shared);
         let policy_tables = self.tables.clone();
         let progress = ProgressChannel::<OpenStep>::new();
         let (database, ()) = Database::open_with(
@@ -282,7 +284,8 @@ impl Migrate<'_> {
                 readers: std::num::NonZeroUsize::MIN,
                 prepare_on_reader: true,
                 policy: Arc::new(move || {
-                    CovenPolicy::sharing(&policy_tables, &rowids).reading_host_tables(&host_tables)
+                    CovenPolicy::sharing(&policy_tables, &policy_shared)
+                        .reading_host_tables(&host_tables)
                 }),
                 setup: connection_setup,
                 capture: None,
@@ -294,6 +297,7 @@ impl Migrate<'_> {
                     prepare_schema(
                         first,
                         call,
+                        &shared,
                         &self.tables,
                         &self.migrations,
                         &self.functions.versions(),
@@ -394,6 +398,11 @@ impl ReadOnlyStore {
             })
             .unwrap()
         })
+    }
+
+    /// The statements the open's checks ran, on its first reader.
+    pub fn checked_statements(&self) -> Vec<sqlive::ProfiledStatement> {
+        self.database.reader().unwrap().host(|reader| reader.profiled_statements())
     }
 
     /// Close the store.

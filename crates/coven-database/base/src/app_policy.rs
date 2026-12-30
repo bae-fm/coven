@@ -8,7 +8,8 @@ use coven_foundation::locks::lock_unpoisoned;
 
 use sqlive::rusqlite::hooks::AuthAction;
 
-use crate::sqlite::StoreSql;
+use crate::sqlite::{Guarding, SharedTables, StoreSql};
+use crate::store_failure::StoreFailure;
 use crate::{DbError, SyncedTable};
 use sqlive::rusqlite::functions::FunctionFlags;
 use sqlive::{Owner, Policy, PolicyAction, Refresh, Setup};
@@ -19,9 +20,9 @@ use sqlive::{Owner, Policy, PolicyAction, Refresh, Setup};
 #[derive(Clone)]
 pub struct CovenPolicy {
     state: Arc<Mutex<PolicyState>>,
-    /// What the connections of one database read of its tables' hidden
-    /// rowids, which a policy made by `sharing` shares with the others.
-    rowids: Arc<crate::sqlite::SharedRowids>,
+    /// The listing of the main schema's tables that a policy made by
+    /// `sharing` shares with its database's other connections.
+    listed: Arc<SharedTables>,
 }
 
 /// What the policy tracks across the statements a connection prepares.
@@ -112,18 +113,18 @@ pub fn changed_table(action: &PolicyAction<'_>) -> Option<TableChange> {
 }
 
 impl CovenPolicy {
-    /// The policy of a lone connection: it shares what it reads of the
-    /// hidden rowids with no other connection.
+    /// The policy of a lone connection: it shares its listing of the tables
+    /// with no other connection.
     pub fn new(tables: &[SyncedTable]) -> Self {
-        Self::sharing(tables, &Arc::new(crate::sqlite::SharedRowids::new()))
+        Self::sharing(tables, &Arc::new(SharedTables::new()))
     }
 
     /// The policy of one connection of a store's handle, the writer's or a
     /// read-only one, whose database's other connections made their
-    /// policies from `rowids`.
-    pub fn sharing(tables: &[SyncedTable], rowids: &Arc<crate::sqlite::SharedRowids>) -> Self {
+    /// policies from `listed`.
+    pub fn sharing(tables: &[SyncedTable], listed: &Arc<SharedTables>) -> Self {
         Self {
-            rowids: Arc::clone(rowids),
+            listed: Arc::clone(listed),
             state: Arc::new(Mutex::new(PolicyState {
                 applying: false,
                 mutations: None,
@@ -196,6 +197,22 @@ impl CovenPolicy {
             }
         }
     }
+}
+
+/// Guard the hidden rowids of the tables `guarding` names, and keep in
+/// `policy` which of them are unambiguous.
+fn guard(
+    policy: &CovenPolicy,
+    sql: &StoreSql,
+    guarding: Guarding<'_>,
+) -> Result<(), sqlive::Error<StoreFailure, DbError>> {
+    let unambiguous = crate::sqlite::guard_rowids(sql, guarding)?;
+    let read = match guarding {
+        Guarding::Named(tables) => Some(tables),
+        Guarding::All(_) => None,
+    };
+    policy.set_hidden_rowids(read, unambiguous);
+    Ok(())
 }
 
 /// The parts of coven's own work its policy judges differently.
@@ -294,18 +311,29 @@ impl Policy for CovenPolicy {
     /// after app SQL altered one. The policy reads each table once, when it
     /// appears, not again after every later statement, which in a schema of
     /// hundreds of tables would read every table after each statement.
-    fn refresh(&self, sql: &StoreSql, extent: Refresh) -> sqlive::rusqlite::Result<()> {
-        let only = match extent {
-            Refresh::Whole => None,
+    ///
+    /// A connection opens outside a transaction, where the database's shared
+    /// listing serves it. After a statement altered a table the policy lists
+    /// the tables itself and keeps nothing, since the transaction around that
+    /// statement may roll back.
+    fn refresh(&self, sql: &StoreSql, extent: Refresh<'_>) -> sqlive::rusqlite::Result<()> {
+        let guarded = match extent {
+            Refresh::Opening => crate::sqlite::shared_main_tables(&self.listed, sql)
+                .and_then(|listed| guard(self, sql, Guarding::All(&listed))),
+            Refresh::Listed(listed) => guard(self, sql, Guarding::All(listed)),
             Refresh::Changed => match self.take_changed_tables() {
                 ChangedTables::None => return Ok(()),
-                ChangedTables::Named(tables) => Some(tables),
-                ChangedTables::All => None,
+                ChangedTables::Named(tables) => guard(self, sql, Guarding::Named(&tables)),
+                ChangedTables::All => {
+                    sql.main_tables().and_then(|listed| guard(self, sql, Guarding::All(&listed)))
+                }
             },
         };
-        let unambiguous = crate::sqlite::protect_rowids(sql, only.as_ref(), &self.rowids)?;
-        self.set_hidden_rowids(only.as_ref(), unambiguous);
-        Ok(())
+        // A failure is SQLite's error, as the policy's refresh reports it.
+        guarded.map_err(|error| match error {
+            sqlive::Error::Sqlite(error) => error,
+            other => sqlive::rusqlite::Error::UserFunctionError(Box::new(other)),
+        })
     }
 }
 

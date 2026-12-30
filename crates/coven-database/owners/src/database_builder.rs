@@ -400,7 +400,8 @@ impl DatabaseBuilder {
             self.functions.clone(),
             Some(views),
         );
-        let rowids = std::sync::Arc::new(coven_database_base::sqlite::SharedRowids::new());
+        let shared = Arc::new(coven_database_base::sqlite::SharedTables::new());
+        let policy_shared = Arc::clone(&shared);
         let policy_tables = tables.clone();
         let policy_host_tables = host_tables.clone();
         let opened = Database::open_with(
@@ -411,7 +412,7 @@ impl DatabaseBuilder {
                 readers: READERS,
                 prepare_on_reader: false,
                 policy: Arc::new(move || {
-                    CovenPolicy::sharing(&policy_tables, &rowids)
+                    CovenPolicy::sharing(&policy_tables, &policy_shared)
                         .reading_host_tables(&policy_host_tables)
                 }),
                 setup,
@@ -438,6 +439,7 @@ impl DatabaseBuilder {
                     coven_database_transactions::migrations::schema_preparation::prepare_schema(
                         writer,
                         call,
+                        &shared,
                         &tables,
                         &migrations,
                         &self.functions.versions(),
@@ -527,7 +529,7 @@ impl DatabaseBuilder {
         let functions = coven_database_domains::SqlFunctions::default();
         let input_setup =
             coven_database_domains::sql::connection_setup::owned_setup(functions, None);
-        let input_rowids = Arc::new(coven_database_base::sqlite::SharedRowids::new());
+        let input_shared = Arc::new(coven_database_base::sqlite::SharedTables::new());
         let (input, ()) = Database::open_with(
             &self.directory.input_database_path(),
             observer.clone(),
@@ -535,7 +537,7 @@ impl DatabaseBuilder {
                 settings: coven_only_settings(),
                 readers: NonZeroUsize::MIN,
                 prepare_on_reader: false,
-                policy: Arc::new(move || CovenPolicy::sharing(&[], &input_rowids)),
+                policy: Arc::new(move || CovenPolicy::sharing(&[], &input_shared)),
                 setup: input_setup,
                 capture: None,
                 checkpoint_pages: Some(sqlive::CHECKPOINT_PAGES),
@@ -663,7 +665,8 @@ impl DatabaseBuilder {
         );
         let policy_tables = tables.clone();
         let policy_host_tables = host_tables.clone();
-        let read_rowids = Arc::new(coven_database_base::sqlite::SharedRowids::new());
+        let shared = Arc::new(coven_database_base::sqlite::SharedTables::new());
+        let policy_shared = Arc::clone(&shared);
         // The checks run on a reader. The cache connection, writable, opens
         // only once they pass.
         let (database, schema) = Database::open_with(
@@ -674,7 +677,7 @@ impl DatabaseBuilder {
                 readers: READERS,
                 prepare_on_reader: true,
                 policy: Arc::new(move || {
-                    CovenPolicy::sharing(&policy_tables, &read_rowids)
+                    CovenPolicy::sharing(&policy_tables, &policy_shared)
                         .reading_host_tables(&policy_host_tables)
                 }),
                 setup,
@@ -687,6 +690,7 @@ impl DatabaseBuilder {
                     let (_, schema) = coven_database_transactions::migrations::schema_preparation::prepare_schema(
                         first,
                         call,
+                        &shared,
                         &tables,
                         &migrations,
                         &self.functions.versions(),

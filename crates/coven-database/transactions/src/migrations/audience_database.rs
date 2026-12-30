@@ -271,7 +271,8 @@ pub fn verify(
                 run_migrations(scratch, scratch_call, migrations)?;
                 // The migrations may have changed which triggers there are.
                 if !taken_out.is_empty() {
-                    let triggers = Schema::listed(scratch)?.triggers();
+                    let listed = scratch.main_tables()?;
+                    let triggers = Schema::listed(scratch, &listed)?.triggers();
                     without_triggers(scratch, &triggers, || {
                         migration_deleted_circles::take_out_of_check(scratch, &schema, taken_out)
                     })?;

@@ -181,7 +181,7 @@ pub fn run<'a>(
         }
         let context = MigrationContext::new(database, before, capture);
         database.migrating(|| migration.apply(&context))?;
-        let step_listed = Schema::listed(database)?;
+        let step_listed = Schema::listed(database, &database.main_tables()?)?;
         let (effects, step_before, step_capture) = context.finish(&step_listed);
         capture = step_capture;
         let changed = capture.take_targets();
@@ -245,7 +245,12 @@ pub fn run<'a>(
         .expect("a run has a pending migration")
         .with_files(&coven_database_base::file_table::declared(tables));
     final_schema.validate(tables)?;
-    coven_database_base::schema::validate_local_keys(database, &final_schema, tables)?;
+    coven_database_base::schema::validate_local_keys(
+        database,
+        &database.main_tables()?,
+        &final_schema,
+        tables,
+    )?;
     // Only now are the run's renames known. The check comes before the kinds':
     // an addition that writes rows of a newly declared table would fail there
     // without naming what is wrong.
@@ -501,7 +506,12 @@ pub fn check_starts_from(
     let starts = &migration.starts_from;
     let schema = Schema::read(database, &coven_database_base::file_table::declared(starts))?;
     schema.validate(starts)?;
-    coven_database_base::schema::validate_local_keys(database, &schema, starts)?;
+    coven_database_base::schema::validate_local_keys(
+        database,
+        &database.main_tables()?,
+        &schema,
+        starts,
+    )?;
     if migration.version == current + 1 {
         if let Some(table) =
             coven_database_base::row_queries::permission_changed(database, &schema, starts)?

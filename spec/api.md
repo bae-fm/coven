@@ -11466,6 +11466,10 @@ pub struct CircleMemberInfo {
   `SchemaError::SyncStopsWithoutMigration`, whatever the kinds of the pending
   migrations (§18.3). Reopening checks historical declarations
   against committed classifications before running new migrations.
+- An open with no migration to run lists the tables whose rows SQLite stores
+  itself, with their columns, once as it finds the store, and once more when it
+  had to create coven's tables. Its checks and its guards of the hidden rowids
+  use that listing.
 - As a migration statement runs, coven parses it once, and finds from it both
   whether the statement breaks (§18.1) and what it renames or drops. A run
   with a breaking migration parses its statements again as it makes its
