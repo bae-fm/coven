@@ -1,25 +1,23 @@
-//! Listing snapshot folders for bodies no kept announcement names: this
+//! Listing snapshot folders for files that no load can read: this
 //! device's own, once it forgets an announcement of its own (§16.8), and
 //! those of a device gone for good, with the uploads it never finished and
 //! the floor bodies the floor does not name (§16.6, §17.10). A gone device
 //! never returns to clear them itself, and the devices that delete its files
 //! delete these too.
 
+use crate::retention_facet::kept_snapshots::JournaledWork;
 use crate::Retention;
-use coven_format::admin::SnapshotId;
 use coven_foundation::id_source::DeviceId;
 use coven_storage::{ObjectPrefix, StorageFailure};
 use coven_sync_base::SyncError;
 use coven_sync_history::Session;
-use coven_sync_objects::history::History;
-use std::collections::BTreeSet;
 
 impl Retention {
     /// End the uploads `device` left, with every session at a slot this
-    /// device has applied, whoever began it, then delete each snapshot body
-    /// in its folders that no announcement names, and each floor body the
+    /// device has applied, whoever began it, then delete each snapshot file
+    /// in its folders that no load can read, and each floor body the
     /// floor does not name. Uploads go first: a session ended here can't
-    /// store a body after the listing. A failure leaves the caller to clear
+    /// store a file after the listing. A failure leaves the caller to clear
     /// again from the start.
     pub(super) async fn clear_gone_storage(
         &self,
@@ -29,7 +27,7 @@ impl Retention {
         self.state.check()?;
         self.storage.end_device_uploads(self.history.store(), device).await?;
         self.storage.end_settled_claims(self.history.store(), session.through()).await?;
-        self.list_gone_snapshots(session.history(), device).await?;
+        self.list_snapshots(session, device).await?;
         self.list_gone_floor_bodies(session, device).await
     }
 
@@ -61,41 +59,20 @@ impl Retention {
         Ok(())
     }
 
-    /// List this device's own snapshot folders and delete every body there
-    /// that no kept announcement and no open operation names (`journaled`,
-    /// read in this pass before the listing): a body uploaded and not yet
-    /// announced is its operation's (§16.8). A failure leaves the operation
-    /// to list again from the start.
-    pub(super) async fn list_own_snapshots(
+    /// List `device`'s folder of each audience's snapshots and delete each
+    /// file there that no load can read and no open operation owns
+    /// ([`Retention::stored_snapshot_files`]). A file uploaded and not yet
+    /// announced is its operation's (§16.8), and a device gone for good
+    /// announces none any more. A failure leaves the operation to list again
+    /// from the start.
+    pub(super) async fn list_snapshots(
         &self,
-        history: &History,
-        journaled: &BTreeSet<SnapshotId>,
-    ) -> Result<(), SyncError> {
-        self.list_snapshots(history, self.device, journaled).await
-    }
-
-    /// List `device`'s folder of each audience's snapshots and delete every
-    /// body there that no kept announcement names. The device is gone for
-    /// good, so none can be announced any more; each body a kept
-    /// announcement names waits for the rules its own deletion follows. A
-    /// failure leaves the operation to list again from the start.
-    async fn list_gone_snapshots(
-        &self,
-        history: &History,
+        session: &Session,
         device: DeviceId,
     ) -> Result<(), SyncError> {
-        self.list_snapshots(history, device, &BTreeSet::new()).await
-    }
-
-    /// List `device`'s folder of each audience's snapshots and delete every
-    /// body there that neither a kept announcement nor `journaled` names.
-    async fn list_snapshots(
-        &self,
-        history: &History,
-        device: DeviceId,
-        journaled: &BTreeSet<SnapshotId>,
-    ) -> Result<(), SyncError> {
-        for audience in history.introduced_audiences() {
+        let journaled = JournaledWork::read(&self.database.operations().await?)?;
+        let stored = self.stored_snapshot_files(session, &journaled).await?;
+        for audience in session.history().introduced_audiences() {
             let folder =
                 ObjectPrefix::device_snapshots(self.history.store(), audience.clone(), device);
             for object in self.storage.list(&folder).await? {
@@ -107,12 +84,7 @@ impl Retention {
                         StorageFailure::Protocol
                             .with_source("snapshot listing names another folder")
                     })?;
-                if journaled.contains(&id)
-                    || history
-                        .announcements
-                        .values()
-                        .any(|announcement| announcement.snapshot == id)
-                {
+                if stored.contains(&id) {
                     continue;
                 }
                 self.state.check()?;

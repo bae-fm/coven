@@ -2,8 +2,10 @@
 //! again. A history that it takes goes on from that one, and otherwise it
 //! refuses the object that differs (§16.4).
 
-use crate::SequenceHistory;
-use coven_format::{path::ObjectPath, sealed_slot::SlotKind, snapshot_rows::KeptSlot};
+use crate::{ReadFile, SequenceHistory, SnapshotContents};
+use coven_format::{
+    path::ObjectPath, sealed_slot::SlotKind, sequence::SnapshotFile, snapshot_rows::KeptSlot,
+};
 use coven_merge::Slot;
 use coven_sync_base::{
     object_input::{corrupted, ObjectInput},
@@ -47,24 +49,30 @@ impl AppliedSlots {
         &self.kept[..self.kept.partition_point(|kept| kept.original().slot.get() <= end)]
     }
 
-    /// Refuse the object at `path` unless `kept`, the history in a snapshot
-    /// that covers the slots through `covers`, has through the applied slot
-    /// exactly the device's slots through the lower of the two, with the same
-    /// answers. A
-    /// snapshot needs no second read: its digest shows that these are the
-    /// announced bytes (§19.1).
-    pub(crate) fn check_snapshot(
-        &self,
-        kept: &[KeptSlot],
-        covers: u64,
-        path: &ObjectPath,
-    ) -> Result<(), SyncError> {
+    /// The first file of `snapshot` whose history doesn't have, of the slots
+    /// through the applied one that the file is of, exactly the device's slots,
+    /// with the same answers. A file needs no second read: its digest shows that
+    /// these are the announced bytes (§19.1).
+    pub(crate) fn differs<'a>(&self, snapshot: &'a SnapshotContents) -> Option<&'a ReadFile> {
+        snapshot.files().iter().find(|read| !self.agrees(read.kept(), &read.file))
+    }
+
+    /// Refuse the first file of `snapshot` that [`Self::differs`] finds.
+    pub(crate) fn check_snapshot(&self, snapshot: &SnapshotContents) -> Result<(), SyncError> {
+        match self.differs(snapshot) {
+            Some(read) => Err(wrong_identity(&read.path)),
+            None => Ok(()),
+        }
+    }
+
+    fn agrees(&self, kept: &[KeptSlot], file: &SnapshotFile) -> bool {
         let theirs =
             kept.iter().filter(|kept| kept.original().slot.get() <= self.through && compares(kept));
-        if !theirs.eq(self.up_to(covers.min(self.through))) {
-            return Err(wrong_identity(path));
-        }
-        Ok(())
+        let ours = self
+            .up_to(file.through.min(self.through))
+            .iter()
+            .filter(|kept| kept.original().slot.get() > file.after);
+        theirs.eq(ours)
     }
 
     /// Whether `input`, the slot `number` at `path` as this load read it, is

@@ -15,8 +15,8 @@ pub struct RebuildRead {
     /// circle's: its slot and coverage. None when history holds none, when
     /// the rebuild starts empty and `first` stays at the first slot.
     pub snapshot: Option<(Slot, u64)>,
-    /// The bodies of the store's raises and resets after the snapshot's
-    /// coverage. A rebuild of several steps goes on from the body of the raise
+    /// The files of the store's raises and resets after the snapshot's
+    /// coverage. A rebuild of several steps goes on from the file of the raise
     /// to the version that a step reached.
     pub replay: Vec<SnapshotId>,
 }
@@ -80,8 +80,8 @@ impl History {
         self.announcements
             .iter()
             .filter(|(_, announcement)| {
-                announcement.snapshot.audience == Audience::Store
-                    && announcement.purpose != Purpose::Ordinary
+                announcement.audience == Audience::Store
+                    && announcement.purpose() != Purpose::Ordinary
                     && announcement.breaking_version == version
                     && announcement.covers <= through
                     && self
@@ -106,7 +106,7 @@ impl History {
             self.announcements
                 .iter()
                 .filter(|(_, announcement)| {
-                    announcement.snapshot.audience == *audience
+                    announcement.audience == *audience
                         && announcement.covers <= through
                         && announcement.breaking_version <= version
                         && self.usable_at(announcement, through)
@@ -138,8 +138,8 @@ impl History {
                 .iter()
                 .rev()
                 .filter(|(_, announcement)| {
-                    announcement.snapshot.audience == Audience::Store
-                        && announcement.purpose == Purpose::Ordinary
+                    announcement.audience == Audience::Store
+                        && announcement.purpose() == Purpose::Ordinary
                         && announcement.breaking_version <= version
                 })
                 .map(|(slot, announcement)| (*slot, announcement.covers))

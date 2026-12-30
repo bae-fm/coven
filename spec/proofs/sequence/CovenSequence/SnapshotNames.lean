@@ -4,9 +4,8 @@ import CovenSequence.SnapshotFiles
 /-!
 # Announcements that name files
 
-An approved storage design that coven doesn't implement yet: an announcement
-names the files of a complete snapshot instead of one body. This module adds the
-rule of the files to today's `accepts` and `activation`, whose definitions stay
+An announcement names the files of a complete snapshot. This module adds the
+rule of the files to `accepts` and `activation`, whose definitions stay
 as they are.
 
 `fits` is the rule. The files cover each slot through the coverage. In an

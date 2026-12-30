@@ -42,7 +42,7 @@ impl Retention {
     /// it is, since it covers less than `first - 1`, and a body it alone would
     /// replace stays until a kept replacement passes grace
     /// (`Retention.kept_candidates_same_first`, `Retention.kept_replacement`).
-    pub(super) async fn newest_mature_snapshot<'a>(
+    pub(crate) async fn newest_mature_snapshot<'a>(
         &self,
         first: Slot,
         candidates: impl Iterator<Item = (&'a Slot, &'a SnapshotAnnouncement)>,

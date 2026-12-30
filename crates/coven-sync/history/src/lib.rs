@@ -21,7 +21,8 @@ pub use saved_code::{
 pub use sequence_history::key_copies::{admission_prefix, required_copies, seal_copy};
 pub use sequence_history::sequence_pass::QueuedSend;
 pub use sequence_history::sequence_reload::{
-    release, retained_slot, Installed, ReadSnapshot, ReloadInputs, ReloadStart, SelectedSnapshot,
+    release, retained_slot, Installed, ReadFile, ReadSnapshot, ReloadInputs, ReloadStart,
+    SelectedSnapshot, SnapshotContents,
 };
 pub use sequence_history::sequence_retry::{make_retry_due, OperationFailure};
 pub use sequence_history::stuck_key_scan::{ScannedSlot, StuckScan};

@@ -2414,17 +2414,17 @@ state checks, the provider or the order in which a pass runs its steps.
 ## Snapshots made of files
 
 This section models an approved storage design, which coven implements in part.
-Each device marks the rows that changed (`ChangedRows`), and a load reads a
-snapshot made of several files (`SnapshotFiles`,
-[§16.5](../coven.md#165-coming-back-after-a-long-absence)). Coven has no
-announcements that name several files, no choice of the files to write and name,
-and no deletion of files one by one.
-Today an announcement names one body, a whole snapshot
-([§16.1](../coven.md#161-what-a-snapshot-holds) to
-[§16.4](../coven.md#164-the-floor), [§16.6](../coven.md#166-deleting-history),
-[§16.8](../coven.md#168-forgetting-announcements)). In the design an announcement
-names files that together are a complete snapshot, so a device uploads a file of
-what changed and names it beside the files that are already stored.
+Each device marks the rows that changed (`ChangedRows`). An announcement names
+the files of a complete snapshot (`SnapshotNames`,
+[§16.2](../coven.md#162-taking-a-snapshot)), and a load reads them together
+(`SnapshotFiles`, [§16.5](../coven.md#165-coming-back-after-a-long-absence)). A
+device deletes its own files one by one (`SnapshotChoice`,
+[§16.6](../coven.md#166-deleting-history)), and passes over the snapshots that
+can't name an uploaded file (`SnapshotAppFiles`,
+[§17.10](../coven.md#1710-deleting-stored-files)). Coven has no choice of the
+files to write and name (`choose`): a device writes one whole file for each
+snapshot, and names it alone. In the design a device uploads a file of what
+changed and names it beside the files that are already stored.
 
 [`SnapshotFiles`](sequence/CovenSequence/SnapshotFiles.lean) models what a load gives.
 A file covers the slots after `after` through `through` and has the record at

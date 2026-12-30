@@ -116,7 +116,7 @@ async fn a_device_that_joins_deletes_the_record_that_lost_devices_left() {
     ana.retain_sequence().await.unwrap();
     let store_snapshot = ana.stored_floor().await.header.snapshots[0];
     let announced = ana.history().await.announcements[&store_snapshot].clone();
-    assert_eq!(announced.snapshot.audience, Audience::Store);
+    assert_eq!(announced.audience, Audience::Store);
     assert!(announced.covers >= deleted, "{} {deleted}", announced.covers);
     assert!(has_record(ana.database(), photo));
     assert_eq!(listed(&ana), [photo]);

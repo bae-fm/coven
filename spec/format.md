@@ -91,7 +91,7 @@ spaces only separate fields for reading. Example times are UTC.
 | · writes slot | | one device's queued writes, each an inner write | D5, D9 |
 | · key copy slot | | one audience key sealed to one member | D9, D11 |
 | · admission slot | | an admin entry admitting a member, registering their first device and making their circle, with that member's key copies and their own circle's copy, or creating the store, with that member's key copies | D6, D9, D11 |
-| · snapshot announcement slot | | a snapshot's id, coverage, breaking version, purpose, hash and, for a raise, what its signer attests | D9 |
+| · snapshot announcement slot | | a snapshot's audience, coverage, breaking version, purpose and files, each with its slots, key, size, rows and hash, and, for a raise, what its signer attests | D9 |
 | Inner write | inside a writes slot | one write: a header, then one part per audience | D5, D9 |
 | Floor pointer | `<store>/floor` | the first kept slot, and the newest floor body's writer, number and digest | D8, D9 |
 | Floor body | `<store>/floors/<device>/<n>` | the first kept slot, one snapshot per audience, and the original key copies a new device needs | D8, D9 |
@@ -265,7 +265,7 @@ reads.
 | `Timestamp` | `ms:u48 \| counter:u16 \| device:u64` | 16 bytes. Byte order is timestamp order ([§7.2](coven.md#72-timestamps)). |
 | `WriteId` | `device:u64 \| number:u64` | The number is at least 1, assigned at local commit. |
 | `Slot` | `u64` | A slot is at least 1. A consumed cursor, such as a snapshot's coverage, may be zero. |
-| `SnapshotId` | `audience:Audience \| device:DeviceId \| number:u64` | Names a snapshot's D10 path. The number is positive and only identifies an object. |
+| `SnapshotId` | `audience:Audience \| device:DeviceId \| number:u64` | Names the D10 path of one file of a snapshot. The number is positive and only identifies an object. |
 | `Audience` | `0`, or `1 \| circle:uuid` | The store sorts first, then circles by id. |
 | `Value` | `0` NULL, `1 \| i64`, `2 \| u64` (IEEE 754 bits), `3 \| text`, `4 \| bytes` | NaN and negative zero are refused. |
 | `RowId` | `table:name \| key:bytes \| audience:Audience` | `key` is an ordered key (D3). |
@@ -1091,7 +1091,7 @@ The header (kind 5) is `id:SnapshotId | schema_version:u32 | counts:13×u64`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `id` | `SnapshotId` | which snapshot (D2) |
+| `id` | `SnapshotId` | which file (D2) |
 | `schema_version` | `u32` | the writing device's app schema version, the shape of the rows it holds: the audience's raised version (§18.3) or a later one reached only by additions |
 | `counts` | `13×u64` | the number of records in each section below |
 
@@ -1949,23 +1949,48 @@ Every member can read the device and claim number; the provider can't.
 | admission | one D6 frame: admit-member, recover-member or create-store, and no other |
 | writes | `count:u64`, at least 1, then `length:u64 \| inner write` for each queued write, the length positive and within the body: in strictly increasing write-number order, all by the header's device, with no omitted unconfirmed predecessor |
 | key copy | one empty kind-16 frame |
-| announcement | one kind-15 frame: `snapshot:SnapshotId \| covers:u64 \| breaking_version:u32 \| purpose:Purpose \| digest:32 bytes \| attests:Option<32 bytes>` |
+| announcement | one kind-15 frame: `audience:Audience \| covers:u64 \| breaking_version:u32 \| content` (below) |
 
 **Announcements.**
 
-- The coverage is below the announcement's own slot.
+- The coverage is positive and below the announcement's own slot.
 - `breaking_version` is the version of the newest breaking migration the body
   went through, zero if none. Applying the announcement refuses one above the
   version its audience had reached by the coverage: its latest raise's, or
   before any raise its base, zero for the store and for a circle the one the
   slot that made it gave it (coven.md §15.5). A raise's announcement may name
   up to the version it raises to (§16.3).
-- The digest is the SHA-256 of the complete snapshot.
+- `content` starts with one byte that says the snapshot's purpose:
+
+  | Byte | Purpose | Then |
+  | --- | --- | --- |
+  | 0 | ordinary | `files:[SnapshotFile]`, at least one |
+  | 1 | raise | `version:u32 \| file:SnapshotFile \| attests:Option<32 bytes>` |
+  | 2 | reset | `file:SnapshotFile` |
+
+- A `SnapshotFile` is `device:DeviceId | number:u64 | after:u64 | through:u64 |
+  key:KeyId | size:u64 | rows:u64 | digest:32 bytes`. With the announcement's
+  audience, `device` and `number` name the file's D10 path. The file covers the
+  slots after `after` through `through`, and `after` is below `through`. `rows`
+  is how many rows the file lists (D7.1), and `size` its length in bytes, which
+  is positive. `digest` is the SHA-256 of the complete file.
+- An ordinary announcement's files are in the order of (`through`, `after`,
+  `device`, `number`), and no two have the same device and number. Their sizes
+  together fit in a `u64`. A raise's or a reset's file is the announcing
+  device's, with `after` 0 and `through` the coverage.
+- Applying the announcement refuses files that leave out a slot from 1 through
+  the coverage, or cover a slot past it. It refuses an ordinary one with a file
+  that is neither in the audience's newest usable announcement, equal in each
+  field, nor the announcing device's own with `through` at or past the
+  audience's last raise or reset entry (coven.md §16.2).
 - `attests` is the root of what a raise's signer attests (D7.5). Only a raise's
   announcement has one, and only when the signer attests some claim.
-- Applying the announcement uses only these signed fields. A reader that loads
-  the body checks it against the digest, and checks the snapshot's prefix against
-  the announced coverage and purpose.
+- Applying the announcement uses only these signed fields. A reader that loads a
+  file checks it against the digest and the size, and checks its prefix against
+  the announced audience, slots and key. An ordinary announcement can name the
+  file of a raise or a reset. The reader refuses it unless the audience's last
+  raise or reset entry through the coverage names that file. A raise's or a
+  reset's announcement refuses a file whose prefix has another purpose.
 
 **Chunking.**
 
@@ -2264,7 +2289,7 @@ provider can't move one object into another's place.
 | `<store>/seq/<n>` | One create-once sequence slot |
 | `<store>/floor` | The floor pointer: the first retained slot and the newest body's writer, number and digest, signed; conditional replacement, in one request |
 | `<store>/floors/<device>/<n>` | One floor body: signed, encrypted snapshot references, the first retained slot and the key copies; created once, deleted by its writer once the pointer names another |
-| `<store>/snapshots/<audience>/<device>/<n>` | One snapshot, discovered by its announcement; a device gone for good's folders are listed once, for bodies no announcement names (§16.6) |
+| `<store>/snapshots/<audience>/<device>/<n>` | One file of a snapshot, discovered by an announcement; a device gone for good's folders are listed once, for files that no load can read (§16.6) |
 | `<store>/files/<device>/<object>` | An uploaded file, by its object id from the app's id source |
 | `<store>/join-requests/<device>/<invite>` | A join request to the device that made the invite or pairing, a pairing's handover in the request's place, or the marker of its end |
 | `<store>/join-requests/<device>/gone` | The marker of a device gone for good, beside its requests; never deleted |

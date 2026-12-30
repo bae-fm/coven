@@ -140,18 +140,7 @@ fn already_satisfied_deletion_finishes_without_requiring_lost_membership() {
 #[test]
 fn activating_a_preparation_checks_coverage_against_later_announcements() {
     let state = household();
-    let snapshot = |number, covers| SnapshotAnnouncement {
-        snapshot: coven_format::admin::SnapshotId {
-            audience: Audience::Store,
-            device: DeviceId(1),
-            number,
-        },
-        covers,
-        breaking_version: 0,
-        purpose: Purpose::Reset,
-        digest: [number as u8; 32],
-        attests: None,
-    };
+    let snapshot = |number, covers| announced(number, covers, Purpose::Reset);
     let announcements = [(slot(4), snapshot(1, 3)), (slot(6), snapshot(2, 5))].into();
     assert!(checked_change(
         &state,
@@ -165,18 +154,17 @@ fn activating_a_preparation_checks_coverage_against_later_announcements() {
 }
 
 fn announced(number: u64, covers: u64, purpose: Purpose) -> SnapshotAnnouncement {
-    SnapshotAnnouncement {
-        snapshot: coven_format::admin::SnapshotId {
-            audience: Audience::Store,
-            device: DeviceId(1),
-            number,
-        },
-        covers,
-        breaking_version: 0,
-        purpose,
-        digest: [number as u8; 32],
-        attests: None,
-    }
+    announced_to(Audience::Store, number, covers, purpose)
+}
+
+fn announced_to(
+    audience: Audience,
+    number: u64,
+    covers: u64,
+    purpose: Purpose,
+) -> SnapshotAnnouncement {
+    let id = coven_format::admin::SnapshotId { audience, device: DeviceId(1), number };
+    coven_format::test_utils::announced(id, covers, purpose)
 }
 
 fn activate(
@@ -203,7 +191,7 @@ fn a_raise_covering_less_than_an_earlier_announcement_is_refused() {
     // Equal coverage and another audience's later coverage are allowed.
     assert!(activate(raise.clone(), &ordinary(8), &[]).unwrap().is_some());
     let mut circle = ordinary(11);
-    circle.get_mut(&slot(12)).unwrap().snapshot.audience =
+    circle.get_mut(&slot(12)).unwrap().audience =
         Audience::Circle(CircleId(uuid::Uuid::from_u128(30)));
     assert!(activate(raise, &circle, &[]).unwrap().is_some());
 }
@@ -218,7 +206,7 @@ fn a_reset_covering_less_than_a_preceding_raise_slot_is_refused() {
     let raised = coven_database::BoundaryCoverage {
         boundary: Boundary::SchemaChange(StoreVersion {
             number: 2,
-            snapshot: announcements[&slot(10)].snapshot.clone(),
+            snapshot: announcements[&slot(10)].prepared_id().unwrap(),
             entry: slot(11),
         }),
         included: 8,
@@ -257,14 +245,7 @@ fn only_an_admin_resets_the_store_and_only_a_circle_member_resets_its_circle() {
     state
         .circles
         .insert(circle, StoreCircle { name: "Gifts".into(), members: [id(1)].into(), base: 0 });
-    let announcement = |audience| SnapshotAnnouncement {
-        snapshot: coven_format::admin::SnapshotId { audience, device: DeviceId(1), number: 1 },
-        covers: 10,
-        breaking_version: 0,
-        purpose: Purpose::Reset,
-        digest: [1; 32],
-        attests: None,
-    };
+    let announcement = |audience| announced_to(audience, 1, 10, Purpose::Reset);
     let reset = |author: u64, audience: Audience| {
         checked_change(
             &state,
@@ -362,8 +343,7 @@ fn a_raise_of_a_circle_must_go_past_its_base() {
     assert_eq!(made.reached(&Audience::Circle(gifts())), 2);
     assert_eq!(made.reached(&Audience::Store), 0);
     let raise = |version| {
-        let mut announcement = announced(1, 8, Purpose::Raise(version));
-        announcement.snapshot.audience = Audience::Circle(gifts());
+        let announcement = announced_to(Audience::Circle(gifts()), 1, 8, Purpose::Raise(version));
         checked_change(
             &made,
             &header(2, 2, 19),

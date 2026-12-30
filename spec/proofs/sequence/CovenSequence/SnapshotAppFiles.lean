@@ -3,8 +3,6 @@ import CovenSequence.SnapshotNames
 /-!
 # Which snapshots still name an app's file
 
-An approved storage design that coven doesn't implement yet.
-
 A file of a snapshot that is older than a deletion can still have a name that no
 load gives, since a later file of the same snapshot has the row without it. So a
 device that decides whether to delete a stored app file takes some

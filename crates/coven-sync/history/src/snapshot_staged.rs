@@ -4,14 +4,14 @@
 use crate::SequenceHistory;
 use coven_crypto::StoreKeyring;
 use coven_database::{DbError, SnapshotError, SnapshotStaging, StagedDigest};
-use coven_format::sequence::SnapshotAnnouncement;
-use coven_storage::ObjectPath;
+use coven_format::sequence::{SnapshotAnnouncement, SnapshotFile};
 use coven_sync_base::{write_object::database_failure, SyncError};
+use coven_sync_objects::snapshot_object;
 
 impl SequenceHistory {
     /// Judge `error`, a failed load over stagings: a failure
-    /// of a stored snapshot's body, one `stored` names with its announcement
-    /// and path, is judged at that snapshot's object as `judge_staged` does,
+    /// in one file of a stored snapshot, one that `stored` names, is judged at
+    /// that file's object as `judge_staged` does,
     /// and any other failure is returned. A failed removal of the stagings
     /// the failure ends is this device's and says nothing about the
     /// snapshot's bytes, so it is reported beside that verdict, never in its
@@ -19,7 +19,7 @@ impl SequenceHistory {
     pub(crate) async fn judge_staged_body(
         &self,
         error: DbError,
-        stored: &[(SnapshotAnnouncement, ObjectPath)],
+        stored: &[SnapshotAnnouncement],
         ring: &StoreKeyring,
     ) -> SyncError {
         let (error, cleanup) = match error {
@@ -28,15 +28,20 @@ impl SequenceHistory {
         };
         let judged = match error {
             DbError::Snapshot(SnapshotError::Body { snapshot, error, staged }) => {
-                match stored.iter().find(|(stored, _)| stored.snapshot == snapshot) {
-                    Some((announcement, path)) => {
-                        self.judge_staged(
-                            database_failure(path, *error),
-                            staged,
-                            announcement,
-                            ring,
-                        )
-                        .await
+                let named = stored.iter().find_map(|announcement| {
+                    let mut files = announcement.files().iter();
+                    let file = files.find(|file| announcement.id(file) == snapshot)?;
+                    Some((announcement, file))
+                });
+                match named {
+                    Some((announcement, file)) => {
+                        match snapshot_object::path(self.store(), &snapshot) {
+                            Ok(path) => {
+                                let failed = database_failure(&path, *error);
+                                self.judge_staged(failed, staged, announcement, file, ring).await
+                            }
+                            Err(error) => error,
+                        }
                     }
                     None => {
                         DbError::Snapshot(SnapshotError::Body { snapshot, error, staged }).into()
@@ -51,10 +56,10 @@ impl SequenceHistory {
         }
     }
 
-    /// Judge `failed`, a failure of the snapshot `announcement` names met by
+    /// Judge `failed`, a failure of the snapshot's file `file` met by
     /// a check of its records as one staging held them, `staged`. Staging is
-    /// a function of the snapshot's bytes, so a refusal stands only when a
-    /// second staging, from another read of the snapshot, holds the same
+    /// a function of the file's bytes, so a refusal stands only when a
+    /// second staging, from another read of the file, holds the same
     /// records: different records mean this device's disk changed the first,
     /// and the failure is the local database's (§19.1). A failure that
     /// carries no digest had no staging to read back: a bug.
@@ -63,6 +68,7 @@ impl SequenceHistory {
         failed: SyncError,
         staged: Option<StagedDigest>,
         announcement: &SnapshotAnnouncement,
+        file: &SnapshotFile,
         ring: &StoreKeyring,
     ) -> SyncError {
         if !matches!(failed, SyncError::Damaged(_)) {
@@ -72,7 +78,7 @@ impl SequenceHistory {
             return DbError::Invariant { what: "a staged body's failure carries its digest" }
                 .into();
         };
-        match self.stage_again(announcement, ring).await {
+        match self.stage_again(announcement, file, ring).await {
             Ok(again) if again == staged => failed,
             Ok(_) => {
                 tracing::warn!(
@@ -93,6 +99,7 @@ impl SequenceHistory {
         failed: SyncError,
         staging: SnapshotStaging,
         announcement: &SnapshotAnnouncement,
+        file: &SnapshotFile,
         ring: &StoreKeyring,
     ) -> SyncError {
         let staged = match failed {
@@ -102,7 +109,9 @@ impl SequenceHistory {
         let discarded = staging.discard().await;
         let judged = match staged {
             None => failed,
-            Some(Ok(staged)) => self.judge_staged(failed, Some(staged), announcement, ring).await,
+            Some(Ok(staged)) => {
+                self.judge_staged(failed, Some(staged), announcement, file, ring).await
+            }
             Some(Err(error)) => {
                 tracing::warn!(
                     error = %failed,
@@ -117,23 +126,29 @@ impl SequenceHistory {
         }
     }
 
-    /// Read the snapshot `announcement` names again into a new staging, and
+    /// Read the snapshot's file `file` again into a new staging, and
     /// digest what it holds where staging ended: the stream's end, or a
     /// refusal, as the first staging's did.
     async fn stage_again(
         &self,
         announcement: &SnapshotAnnouncement,
+        file: &SnapshotFile,
         ring: &StoreKeyring,
     ) -> Result<StagedDigest, SyncError> {
-        let object = self.snapshot_prefix(announcement).await?;
+        let object = self.snapshot_prefix(announcement, file).await?;
         let path = object.path().clone();
-        let mut staging = self
-            .database
-            .stage_snapshot(announcement.snapshot.clone(), object.prefix().clone())
-            .await?;
+        let mut staging =
+            self.database.stage_snapshot(announcement.id(file), object.prefix().clone()).await?;
         let staged = async {
             object
-                .read_body(self.storage.as_ref(), ring, announcement, Some(&mut staging), None)
+                .read_body(
+                    self.storage.as_ref(),
+                    ring,
+                    announcement,
+                    file,
+                    Some(&mut staging),
+                    None,
+                )
                 .await?;
             staging.finish().await.map_err(|error| database_failure(&path, error))
         }

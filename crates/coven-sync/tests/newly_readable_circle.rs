@@ -283,7 +283,8 @@ async fn a_newly_readable_circle_whose_snapshot_is_missing_reports_it() {
     ana.sync.pass().await.unwrap();
     let announced = ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     ben.sync.pass().await.unwrap();
-    let snapshot = ana.history().await.announcements[&announced].snapshot.clone();
+    let snapshot =
+        coven_format::test_utils::only_file(&ana.history().await.announcements[&announced]);
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     group
         .storage

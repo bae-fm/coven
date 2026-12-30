@@ -219,9 +219,7 @@ async fn a_raise_started_before_its_circle_is_deleted_claims_nothing() {
         .history()
         .announcements
         .values()
-        .any(
-            |announcement| announcement.snapshot.audience == coven_merge::Audience::Circle(garden)
-        ));
+        .any(|announcement| announcement.audience == coven_merge::Audience::Circle(garden)));
     drop(session);
     for device in [&ana, &ben] {
         device.database.close().await.unwrap();

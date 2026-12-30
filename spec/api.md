@@ -5750,8 +5750,8 @@ loop {
   - `retry_now` is the person asking to retry everything now, such as by
     pulling to refresh. `sync_now` leaves every backoff in place; `retry_now`
     ends every ordinary one, answered or not: the connection's, operations',
-    audiences', uploads' and downloads', and those before asking again whether a
-    snapshot's body is there
+    audiences', uploads' and downloads', and those before asking again whether
+    the file that a device prepared for a raise or a reset is there
     ([§17.10](coven.md#1710-deleting-stored-files)). It requests a pass, travels and coalesces
     as a network report does, and keeps each wait's failure count, so a retry
     that fails again waits the next longer delay. Provider cooldowns,
@@ -6889,7 +6889,7 @@ pub struct DamagedObject {
     pub failure: Refusal,
 }
 
-/// One audience snapshot, identified by its storage path (§16).
+/// One file of an audience's snapshot, identified by its storage path (§16).
 pub struct SnapshotId {
     pub audience: Audience,
     pub device: DeviceId,
@@ -8054,8 +8054,8 @@ impl CovenHandle {
 
     /// Deletes the stored files of devices gone for good (§14.1) that nothing
     /// refers to (§17.10): for every such device this device is responsible
-    /// for, ends the uploads it left and deletes the snapshot bodies of its
-    /// that no announcement names (§16.6), lists its file folder again, then
+    /// for, ends the uploads it left and deletes the snapshot files of its
+    /// that no load can read (§16.6), lists its file folder again, then
     /// deletes each file found that no retained row, write or snapshot
     /// names, once every other device not
     /// gone for good has published a write that read past the listing; later

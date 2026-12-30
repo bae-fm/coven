@@ -5,7 +5,7 @@
 //! applied slot, then installed as the audience's snapshot (§18.3). One that
 //! fails for a reason of its own is kept back, and the others go on.
 
-use super::{newest_usable, release, retained_slot, Installed, ReloadStart, SelectedSnapshot};
+use super::{release, retained_slot, Installed, ReloadStart, SelectedSnapshot};
 use crate::sequence_history::sequence_applied::AppliedSlots;
 use crate::{next_slot, SequenceHistory, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
@@ -105,7 +105,7 @@ struct Attempt<'a> {
 
 /// An object of the store that a rebuild of this pass found missing or damaged.
 enum StoreObject {
-    /// A snapshot of the store, by its path.
+    /// A file of a snapshot of the store, by its path.
     Snapshot(String),
     Slot(Slot),
 }
@@ -150,7 +150,7 @@ fn circle_starts_empty_after(session: &Session, audience: &Audience) -> u64 {
         .announcements
         .iter()
         .filter_map(|original| session.history().announcements.get(&original.slot))
-        .any(|announcement| announcement.snapshot.audience == *audience);
+        .any(|announcement| announcement.audience == *audience);
     if named {
         0
     } else {
@@ -235,7 +235,8 @@ impl SequenceHistory {
         let Some(kept) = self.database.kept_audiences().await?.remove(audience) else {
             return Ok(());
         };
-        let reads = self.attempted(session, newest_usable(session.history(), audience))?;
+        let newest = session.history().newest_usable(audience);
+        let reads = self.attempted(session, newest.map(|(_, announcement)| announcement))?;
         let attempt = Attempt { audience, kept, reads };
         if !self.tries_again(session, ring, member, &attempt).await? {
             return Ok(());
@@ -374,9 +375,8 @@ impl SequenceHistory {
     ) -> Result<Vec<String>, SyncError> {
         snapshots
             .into_iter()
-            .map(|announcement| {
-                Ok(snapshot_object::path(self.store(), &announcement.snapshot)?.as_str().to_owned())
-            })
+            .flat_map(SnapshotAnnouncement::ids)
+            .map(|id| Ok(snapshot_object::path(self.store(), &id)?.as_str().to_owned()))
             .collect()
     }
 
@@ -791,10 +791,8 @@ impl RebuildRun<'_> {
             Ok(slots) => slots,
             Err(stopped) => return Err(self.release(selected, stopped).await),
         };
-        let bodies: Vec<_> = selected
-            .iter()
-            .map(|snapshot| (snapshot.announcement().clone(), snapshot.path().clone()))
-            .collect();
+        let stored: Vec<_> =
+            selected.iter().map(|snapshot| snapshot.announcement().clone()).collect();
         others.extend(selected.into_iter().map(SelectedSnapshot::into_source));
         let reload = SnapshotReload {
             snapshots: others,
@@ -821,7 +819,7 @@ impl RebuildRun<'_> {
             Ok(()) => Ok(()),
             // The load ran a converter over a landed change.
             Err(error @ DbError::ConversionFailed { .. }) => Err(Stopped::rebuild(error.into())),
-            Err(error) => Err(self.sync.judge_staged_body(error, &bodies, &self.ring).await.into()),
+            Err(error) => Err(self.sync.judge_staged_body(error, &stored, &self.ring).await.into()),
         }
     }
 
@@ -858,16 +856,14 @@ impl RebuildRun<'_> {
         to: Place,
     ) -> Result<Vec<RebuildSlot>, Stopped> {
         for snapshot in selected {
-            let SnapshotAnnouncement { snapshot: id, covers, .. } = snapshot.announcement();
-            if id.audience != Audience::Store {
+            let SnapshotAnnouncement { audience, covers, .. } = snapshot.announcement();
+            if *audience != Audience::Store {
                 continue;
             }
-            self.applied
-                .check_snapshot(&snapshot.body().kept, *covers, snapshot.path())
-                .map_err(Stopped::Failed)?;
+            self.applied.check_snapshot(snapshot.contents()).map_err(Stopped::Failed)?;
             if *covers > self.through {
                 self.history = History::restore(
-                    &snapshot.body().kept,
+                    snapshot.contents().kept(),
                     self.sync.store(),
                     &mut self.ring,
                     self.member,
@@ -876,7 +872,7 @@ impl RebuildRun<'_> {
             }
         }
         let applies = |audience: &Audience| {
-            selected.iter().any(|snapshot| snapshot.announcement().snapshot.audience == *audience)
+            selected.iter().any(|snapshot| snapshot.announcement().audience == *audience)
                 || others.iter().any(|source| match source {
                     SnapshotSource::Empty(other, _)
                     | SnapshotSource::Current(other)

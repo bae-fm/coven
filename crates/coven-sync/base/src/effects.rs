@@ -58,17 +58,16 @@ fn boundary(
         StoreChange::Reset { announcement } => (*announcement, Purpose::Reset),
         _ => return Ok(None),
     };
-    let announced = announcements
+    let snapshot = announcements
         .get(&at)
-        .filter(|a| at < slot && a.purpose == purpose)
+        .filter(|a| at < slot && a.purpose() == purpose)
+        .and_then(SnapshotAnnouncement::prepared_id)
         .ok_or(OperationRejection::NotAllowed)?;
     Ok(Some(match purpose {
-        Purpose::Raise(number) => Boundary::SchemaChange(StoreVersion {
-            number,
-            snapshot: announced.snapshot.clone(),
-            entry: slot,
-        }),
-        Purpose::Reset => Boundary::Reset { entry: slot, snapshot: announced.snapshot.clone() },
+        Purpose::Raise(number) => {
+            Boundary::SchemaChange(StoreVersion { number, snapshot, entry: slot })
+        }
+        Purpose::Reset => Boundary::Reset { entry: slot, snapshot },
         Purpose::Ordinary => unreachable!("activation selected a preparation"),
     }))
 }
@@ -91,9 +90,7 @@ pub fn checked_change(
     {
         let (audience, covers) =
             (&boundary.snapshot().audience, announcements[announcement].covers);
-        if announcements
-            .values()
-            .any(|prior| prior.snapshot.audience == *audience && prior.covers > covers)
+        if announcements.values().any(|prior| prior.audience == *audience && prior.covers > covers)
             || boundaries.iter().any(|prior| {
                 prior.boundary.snapshot().audience == *audience
                     && prior.boundary.entry().get() > covers

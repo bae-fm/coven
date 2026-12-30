@@ -106,7 +106,7 @@ impl Sequence {
     ) -> Result<ClaimSettlement, SyncError> {
         let (_, snapshot) = self.history.floor_history(floor, ring, member).await?;
         let (last_claim, digest) =
-            match snapshot.body().claims.iter().find(|claim| claim.device == self.device) {
+            match snapshot.contents().claims().iter().find(|claim| claim.device == self.device) {
                 Some(claim) => (claim.number, claim.digest),
                 None => (0, None),
             };

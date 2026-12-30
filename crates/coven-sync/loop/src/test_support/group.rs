@@ -494,29 +494,24 @@ impl Device {
         self.keys.persist(ring).unwrap();
     }
 
-    /// Read the announced snapshot's prefix as a reload does, and check it
-    /// against its announcement.
+    /// Read the prefix of the announced snapshot's last file as a reload does,
+    /// and check it against its announcement.
     pub async fn snapshot_prefix(
         &self,
         announcement: &coven_format::sequence::SnapshotAnnouncement,
     ) -> Result<coven_sync_objects::snapshot_object::SnapshotObject, SyncError> {
-        self.history.snapshot_prefix(announcement).await
+        let file = announcement.files().last().expect("a snapshot has a file");
+        self.history.snapshot_prefix(announcement, file).await
     }
 
-    /// Read the announced snapshot, and the member who wrote it as each of
-    /// `histories` resolves its author.
+    /// Read the announced snapshot, and what each of `histories` answers about
+    /// who wrote its files.
     pub async fn snapshot_authors(
         &self,
         announced: coven_format::sequence::SnapshotAnnouncement,
         histories: &[&coven_sync_objects::history::History],
-    ) -> Result<Vec<Result<MemberId, SyncError>>, SyncError> {
-        let ring = self.ring();
-        let object = self.history.snapshot_prefix(&announced).await?;
-        let read = self
-            .history
-            .read_snapshot(announced, object, &ring, None, None)
-            .await
-            .map_err(|failure| failure.error)?;
+    ) -> Result<Vec<Result<(), SyncError>>, SyncError> {
+        let read = self.history.read_snapshot(announced, &self.ring()).await?;
         Ok(histories.iter().map(|history| read.authenticate(history)).collect())
     }
 

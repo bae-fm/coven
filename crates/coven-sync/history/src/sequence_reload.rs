@@ -7,7 +7,7 @@ use coven_database::{
     IncomingSlot, LoadStep, OperationUpdate, SlotContent, SnapshotReload, SnapshotSource, Unloaded,
 };
 use coven_format::{
-    sequence::{SlotFrame, SnapshotAnnouncement},
+    sequence::{SlotFrame, SnapshotAnnouncement, SnapshotFile},
     snapshot::SnapshotRecord,
 };
 use coven_foundation::progress::ProgressReport;
@@ -63,16 +63,6 @@ pub(crate) enum Advanced {
     Read(BTreeSet<Audience>),
     /// Storage has no object at this slot.
     Missing(Slot),
-}
-
-/// The newest announcement of `audience` that `history` can use.
-fn newest_usable<'a>(
-    history: &'a History,
-    audience: &Audience,
-) -> Option<&'a SnapshotAnnouncement> {
-    history.announcements.values().rev().find(|announcement| {
-        announcement.snapshot.audience == *audience && history.usable(announcement)
-    })
 }
 
 /// Where one audience's reloaded prefix begins.
@@ -154,13 +144,13 @@ mod snapshot;
 mod supply;
 use supply::Supplied;
 
-pub use snapshot::ReadSnapshot;
 pub use snapshot::SelectedSnapshot;
+pub use snapshot::{ReadFile, ReadSnapshot, SnapshotContents};
 
 impl ReloadStart {
     fn audience(&self) -> &Audience {
         match self {
-            ReloadStart::Stored(snapshot) => &snapshot.announcement().snapshot.audience,
+            ReloadStart::Stored(snapshot) => &snapshot.announcement().audience,
             ReloadStart::Empty(audience, _) | ReloadStart::Current(audience) => audience,
         }
     }
@@ -207,7 +197,7 @@ impl SequenceHistory {
         let SlotFrame::Announcement(announcement) = frame else {
             unreachable!("floor announcement kind");
         };
-        if announcement.snapshot.audience != Audience::Store {
+        if announcement.audience != Audience::Store {
             return Err(coven_sync_base::write_object::wrong_identity(&ObjectPath::floor(
                 self.store(),
             )));
@@ -224,11 +214,7 @@ impl SequenceHistory {
         member: &MemberIdentity,
     ) -> Result<(History, ReadSnapshot), SyncError> {
         let announcement = self.floor_store_announcement(floor, ring)?;
-        let object = self.snapshot_prefix(&announcement).await?;
-        let snapshot = self
-            .read_snapshot(announcement, object, ring, None, None)
-            .await
-            .map_err(|failure| failure.error)?;
+        let snapshot = self.read_snapshot(announcement, ring).await?;
         let history = self.history_from(floor, &snapshot, ring, member).await?;
         Ok((history, snapshot))
     }
@@ -451,9 +437,9 @@ impl SequenceHistory {
                         .expect("authenticated floor announcement");
                     if coven_sync_base::effects::belongs(
                         &history.state,
-                        &announcement.snapshot.audience,
+                        &announcement.audience,
                         &member.member(),
-                    ) && !rebuilds.contains(&announcement.snapshot.audience)
+                    ) && !rebuilds.contains(&announcement.audience)
                     {
                         starts.push(ReloadStart::Stored(
                             self.select(
@@ -544,7 +530,9 @@ impl SequenceHistory {
         member: &MemberIdentity,
     ) -> Result<Installed, SyncError> {
         let mut ring = ring.clone();
-        let own = |audience: &Audience| newest_usable(&history, audience);
+        let own = |audience: &Audience| {
+            history.newest_usable(audience).map(|(_, announcement)| announcement)
+        };
         // The floor, when an audience's own start needs slots below its first
         // kept slot or has none.
         let floor = session.floor().cloned();
@@ -689,42 +677,40 @@ impl SequenceHistory {
         let applied = self.applied_slots().await?;
         let mut rows = 0;
         let mut unstaged_history = Vec::new();
-        let (mut at_target, store_covers, mut removed) = match starts.iter().find_map(|start| {
-            match start {
+        let (mut at_target, store_covers, mut removed) =
+            match starts.iter().find_map(|start| match start {
                 ReloadStart::Stored(snapshot)
-                    if snapshot.announcement().snapshot.audience == Audience::Store =>
+                    if snapshot.announcement().audience == Audience::Store =>
                 {
                     Some(snapshot)
                 }
                 _ => None,
-            }
-        }) {
-            Some(store_snapshot) => {
-                let body = store_snapshot.body();
-                let covers = store_snapshot.announcement().covers;
-                applied.check_snapshot(&body.kept, covers, store_snapshot.path())?;
-                rows = body.header.merge_rows();
-                let (history, removed) =
-                    self.restore_to_removal(&body.kept, ring, member, |_| ())?;
-                (history, store_snapshot.announcement().covers, removed)
-            }
-            None => match &store_history {
-                Some(read) => {
-                    // No row of this snapshot is staged, so the load is
-                    // given what it records of its history.
-                    let body = read.body();
-                    let path = snapshot_object::path(self.store(), &read.announcement().snapshot)?;
-                    applied.check_snapshot(&body.kept, read.announcement().covers, &path)?;
+            }) {
+                Some(store_snapshot) => {
+                    let read = store_snapshot.contents();
+                    applied.check_snapshot(read)?;
+                    rows = read.merge_rows();
                     let (history, removed) =
-                        self.restore_to_removal(&body.kept, ring, member, |incoming| {
-                            unstaged_history.extend(history_record(incoming));
-                        })?;
-                    unstaged_history.extend(body.claims.iter().cloned().map(SnapshotRecord::Claim));
-                    (history, read.announcement().covers, removed)
+                        self.restore_to_removal(read.kept(), ring, member, |_| ())?;
+                    (history, store_snapshot.announcement().covers, removed)
                 }
-                None => (session.history().clone(), session.through(), None),
-            },
-        };
+                None => match &store_history {
+                    Some(read) => {
+                        // No row of this snapshot is staged, so the load is
+                        // given what it records of its history.
+                        let read = read.contents();
+                        applied.check_snapshot(read)?;
+                        let (history, removed) =
+                            self.restore_to_removal(read.kept(), ring, member, |incoming| {
+                                unstaged_history.extend(history_record(incoming));
+                            })?;
+                        unstaged_history
+                            .extend(read.claims().iter().cloned().map(SnapshotRecord::Claim));
+                        (history, read.announcement().covers, removed)
+                    }
+                    None => (session.history().clone(), session.through(), None),
+                },
+            };
         let started = self.clock.elapsed();
         let mut bytes = 0;
         let mut slots = Vec::new();
@@ -822,7 +808,6 @@ impl SequenceHistory {
         let fetched = slots.len();
         let reading = self.clock.elapsed() - started;
         let authenticating = self.clock.elapsed();
-        // Each start's signer, in the starts' order; only stored starts have one.
         for start in starts.iter() {
             if let ReloadStart::Stored(selected) = start {
                 selected.authenticate(&history)?;
@@ -830,14 +815,12 @@ impl SequenceHistory {
         }
         self.follow_person_entries(session.history(), &at_target, member)?;
         self.keys.persist(ring)?;
-        // A failure in a stored start's body is judged at its object, once a
+        // A failure in a stored start's file is judged at its object, once a
         // second staging agrees (§19.1).
         let stored: Vec<_> = starts
             .iter()
             .filter_map(|start| match start {
-                ReloadStart::Stored(selected) => {
-                    Some((selected.announcement().clone(), selected.path().clone()))
-                }
+                ReloadStart::Stored(selected) => Some(selected.announcement().clone()),
                 ReloadStart::Current(_) | ReloadStart::Empty(..) => None,
             })
             .collect();

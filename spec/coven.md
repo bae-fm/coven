@@ -300,8 +300,10 @@ within D after that, the prefix is deleted within U + G + P + D. Newer snapshots
 do not restart the grace period (§16.6).
 
 Missing coverage gives no deadline. No absent device must acknowledge anything;
-a returning device reloads and keeps its unsent originals (§16.5). The bound
-covers history, not live rows, lost values, signature evidence, or unlimited writes.
+a returning device reloads and keeps its unsent originals (§16.5). The snapshot
+files that newer ones replaced stay for as long as the slots do (§16.6). The
+bound covers history, not live rows, lost values, signature evidence, or
+unlimited writes.
 
 Stored files have no such bound. Stored bytes stay until every active device
 besides the one deleting them has published a write that saw the last record
@@ -2219,8 +2221,8 @@ provider answered with a server error, and the upload now waits five minutes.
 Ben pulls to refresh. A pass alone would leave that wait in place, so his app
 calls `retry_now` ([api.md E5](api.md#e5-storage-and-sync)). It ends every
 ordinary wait, answered or not: the connection's, the operations', the
-audiences', the uploads' and those before asking again whether a snapshot's body is there
-(§17.10). A pass runs at once, and the photo uploads.
+audiences', the uploads' and those before asking again whether the file of a
+raise or a reset that hasn't landed is there (§17.10). A pass runs at once, and the photo uploads.
 
 - **It travels as a report.** Coven delivers the retry exactly as a network
   report: the same owners act on it when they next plan, it ends the wait of
@@ -7672,16 +7674,17 @@ journals, pending records (§19.1), file sources and caches. Reloading keeps all
 of these. A reset clears pending records only as §19.1 describes.
 
 **Marking changed rows.** Each device records, for each audience, which rows
-changed since the audience's newest ordinary snapshot ([Appendix
-C.1](#c1-covens-tables-in-the-apps-database)). A slot marks each row that its
+changed since the whole file of the audience's newest ordinary snapshot
+([Appendix C.1](#c1-covens-tables-in-the-apps-database)). A slot marks each row that its
 opened parts name, with the slot's number, also when the device refuses the
 change. It marks the row under each name that the row's table has had, because a
 past change and a frozen lost value keep the name that their write used. Ana's
 app renamed `notes` to `memos`. Ben's edit of `memos/42` can end a past change
 that a record files under `notes/42`, so his slot marks both names. A write that
 dismisses a lost value marks the row under the one name that the lost value has,
-and changes nothing under another. An ordinary announcement deletes the marks
-that it covers. A load replaces the marks of an audience that it replaces with
+and changes nothing under another. An ordinary announcement deletes the marks of
+the slots through the end of its whole file (§16.2). A later file can start at
+that end, so the marks after it stay. A load replaces the marks of an audience that it replaces with
 one for each row that it takes from a file that isn't whole (§16.5), and the
 slots that it applies after the snapshot mark their rows again.
 
@@ -7693,17 +7696,38 @@ Its own local writes that have no slot yet stay outside the snapshot.
 A snapshot becomes usable in three steps, each one recorded before it happens:
 
 1. the device journals the snapshot;
-2. it uploads the snapshot's fixed bytes;
-3. it claims a slot announcing it, naming its path, its coverage, its breaking
-   version (§16.3) and its purpose: ordinary, a schema raise (§18.3) or a reset
-   (§19.4). A raise's also names the root of what its signer attests: who made
-   the rows of the tables the raise gives owners, and what its own migration did
-   in tables that had owners (§9.6).
+2. it uploads the fixed bytes of the snapshot's file;
+3. it claims a slot announcing the snapshot (*What an announcement names*, below).
 
-So an announcement that counts always names a body already in storage. An upload
+So an announcement that counts always names files already in storage. An upload
 never announced supplies no coverage. If the operation that made it can't
 finish, the journal deletes the upload, and keeps any failure to delete it
 (§11.3).
+
+**What an announcement names.** A snapshot is one or more files. Each file
+covers the slots after one slot through another. It lists each row that those
+slots could have changed, with the row's complete records (§16.5). A *whole*
+file covers the slots from 1. An announcement names the snapshot's coverage, its
+breaking version (§16.3) and its purpose: ordinary, a schema raise (§18.3) or a
+reset (§19.4). For each file it names the path, the slots that the file covers,
+the key, the size, the number of rows listed and a hash. A raise's also names
+the root of what its signer attests: who made the rows of the tables the raise
+gives owners, and what its own migration did in tables that had owners (§9.6).
+
+Every device refuses an announcement whose files leave out a slot through its
+coverage, or cover one past it. An ordinary announcement's files each meet one
+of two conditions, too. The file is in the audience's newest usable
+announcement, with the same slots, key, size, rows and hash. Or the announcing
+device wrote the file, and it reaches the slot of the audience's last raise or
+reset entry or further. Each device deletes the files that it wrote (§16.6). So
+the device that names a file outside the newest announcement is the one that
+knows whether the file is still in storage. A raise's or a reset's announcement
+names one whole file, which the announcing device wrote.
+
+E.g. Ana's phone announced a whole file of slots 1 to 500. Every device accepts
+an announcement from Ben's laptop that names that file with one of its own of
+slots 501 to 560. A device itself writes one whole file for each snapshot, and
+names that file alone.
 
 **When.** A new device starts from the newest snapshot and replays the slots
 after it (§16.4), so how often snapshots are taken decides what a restore costs.
@@ -7858,24 +7882,29 @@ without end
 
 **Announcing and loading are separate.** Applying an announcement reads no
 snapshot: the announcement is signed and carries the coverage, the breaking
-version, the purpose and a hash of the snapshot. A device reads the body when it
-loads the snapshot or checks which files the snapshot still references before
-deleting files (§17.10).
-Both uses check the body against the announced hash, then its signature and its
-prefix ([format.md D9](format.md#d9-sealed-objects)). File deletion needs those
-checked references even when the device does not install the snapshot's rows.
-A body deleted by an undone operation never blocks applying its announcement.
+version, the purpose, and each file with its hash. A device reads the files when
+it loads the snapshot, or when it checks which uploaded files the snapshot still
+references before it deletes some (§17.10). Both uses check a file against its
+announced hash, then its signature and its prefix ([format.md
+D9](format.md#d9-sealed-objects)). File deletion needs those checked references
+even when the device does not install the snapshot's rows. A file that an undone
+operation deleted never blocks applying its announcement.
 
-**Reading a body once.** Ana's new laptop restores the Household store, whose
-store snapshot is 100 MB. It reads the body as one stream, after the prefix,
-and keeps none of its sealed bytes. As each 64 KiB chunk arrives, the laptop
-adds it to the hash and opens it. It decodes and checks the records, and stages
-them in `inputs.db`'s temporary storage, 1 MiB of plaintext at a time, each
-batch in a transaction of its own. Nothing reads the staged records until the
-whole body has arrived and checks out: the announced hash, then the signature
-and the prefix. Without this, the laptop would hold the whole body, and then
-every decoded record, at once, and a body larger than the 64 MiB a device sets
-aside for bytes read from storage could never load.
+**Reading each file once.** A device reads a snapshot's files one after another,
+each as told here, and one load takes the records of all of them together
+(§16.5). A file is damaged when an original slot in it, or an admin entry's
+answer, differs from the one that an earlier file of the snapshot has.
+
+Ana's new laptop restores the Household store, whose snapshot is one file. That
+file is 100 MB. The laptop reads its body as one stream, after the prefix, and
+keeps none of its sealed bytes. As each 64 KiB chunk arrives, the laptop adds it
+to the hash and opens it. It decodes and checks the records, and stages them in
+`inputs.db`'s temporary storage, 1 MiB of plaintext at a time, each batch in a
+transaction of its own. Nothing reads the staged records until the whole body
+has arrived and checks out: the announced hash, then the signature and the
+prefix. Without this, the laptop would hold the whole body, and then every
+decoded record, at once, and a body larger than the 64 MiB a device sets aside
+for bytes read from storage could never load.
 
 On iCloud, reading any byte of a part moves the whole 8 MiB part (Appendix
 E.1), so the prefix's two range requests and the body's stream would each move
@@ -7939,16 +7968,17 @@ through the merge took 32 statements a row for Ana's library.
   ([`checked_load_fails_damage`](proofs/io/CovenIO/Reread.lean)).
 - **Reading only the history.** A device that needs only a store snapshot's
   original slots and claims, to authenticate the floor (§16.4) or settle a claim
-  (§5.3), reads the body the same way and stages nothing.
-- **Reading only the file names.** A file check (§17.10) reads the body the
-  same way, with coven's format alone, and stages nothing, so it reads a
-  snapshot of any app version. It takes the names as the records stream past,
-  and they count once the body's hash, signature and prefix check out.
+  (§5.3), reads each file the same way and stages nothing.
+- **Reading only the file names.** A file check (§17.10) reads a file of a
+  snapshot the same way, with coven's format alone, and stages nothing, so it
+  reads a snapshot of any app version. It takes the names as the records stream
+  past, and they count once the file's hash, signature and prefix check out.
 
 **Which snapshot a device loads.** It loads the newest snapshot that applies to
-the audience's current schema version and reset. If that snapshot needs a key the
-device lacks, needs an app update, or has a damaged body, the device waits and
-reports why (§19.1). It never loads an older snapshot to get around the problem
+the audience's current schema version and reset. If that snapshot needs a key
+the device lacks, needs an app update, or has a file that is damaged, the device
+waits and reports why (§19.1). It never loads an older snapshot to get around
+the problem
 ([`unloadable_floor_snapshot_waits`](proofs/sequence/CovenSequence/Reader.lean)).
 
 #### 16.3 Snapshots for schema raises and resets
@@ -8005,10 +8035,10 @@ The rules:
   these conditions no longer hold, the device takes the snapshot again before
   trying the next slot.
 - **An abandoned preparation leaves only history.** Its operation's journal
-  deletes the body (§11.3); if the device is gone for good before that undo runs,
-  another device deletes it (§16.6). The announcement stays in the sequence but
-  supplies no usable snapshot, and an announcement alone changes no rows, schema
-  version or reset.
+  deletes its file (§11.3); if the device is gone for good before that undo
+  runs, another device deletes it (§16.6). The announcement stays in the
+  sequence but supplies no usable snapshot, and an announcement alone changes no
+  rows, schema version or reset.
 
 With these rules, a device that has an audience's key can always move forward
 and reach the end of the sequence, without anyone holding deletion back for it.
@@ -8060,19 +8090,19 @@ moves `first` to 161 and slots 1 to 160 are deleted (§16.6).
   `at` covers at least `first - 1`. A copy below `first` is therefore captured
   before retention can delete its slot.
 - **Its store snapshot has the floor's own key.** Ana replaces her pair, which
-  replaces the store's key (§12.3), and then Gifts gets a newer snapshot. A floor
-  that named it now would have copies of the new store key alone, while the
-  store's snapshot, from before the replacement, has the old one. Ana's new phone
-  looks for one store key, finds the new one in the floor, and couldn't open the
-  store's snapshot
+  replaces the store's key (§12.3), and then Gifts gets a newer snapshot. A
+  floor that named it now would have copies of the new store key alone, while
+  the store's snapshot, from before the replacement, has the old one. Ana's new
+  phone looks for one store key, finds the new one in the floor, and couldn't
+  open the store's snapshot
   ([`floor_under_new_key_strands`](proofs/sequence/CovenSequence/FloorKey.lean)).
-  So a device writes no floor until the store has a snapshot under the new key.
-  The current floor stays. It has the copies of the old key, and the slots that it
-  keeps have the copies of the new key. That wait ends at the latest once
-  the replacement's own slot passes grace, which asks for a store snapshot
-  (§16.2). A circle's snapshot can be older than the replacement: the store
-  snapshot's history has the copies of each older store key and of each circle
-  key.
+  So a device writes no floor until the store has a snapshot under the new key,
+  in its announcement's slot and in each of its files. The current floor stays.
+  It has the copies of the old key, and the slots that it keeps have the copies
+  of the new key. That wait ends at the latest once the replacement's own slot
+  passes grace, which asks for a store snapshot (§16.2). A circle's snapshot can
+  be older than the replacement: the store snapshot's history has the copies of
+  each older store key and of each circle key.
 - **It takes effect when written,** even while old slots still sit in storage.
 - **Its clear copies say who is in the store to a reader without keys.** Each
   member in the store has a copy of the floor's sealing key, sealed to their
@@ -8271,11 +8301,11 @@ after every one has reached the target, and then reads on from 561.
 **An explicit reload keeps its selection.** The app's reload (§19.2) selects the
 newest announcements and fixes its target when loading begins, in its journal.
 New writes or announcements don't restart it. Retention deletes a selected
-snapshot's body, or the slots after it, only once a newer snapshot has passed
+snapshot's files, or the slots after it, only once a newer snapshot has passed
 grace (§16.6), so only a reload left unfinished for a week can lose what it
-selected. It then ends with the error, naming the missing body or slots, and
-its journal goes with it. Called again, it selects the newest announcements
-afresh; retention keeps their bodies, and they cover at least `first - 1`.
+selected. It then ends with the error, naming the missing file or slots, and its
+journal goes with it. Called again, it selects the newest announcements afresh;
+retention keeps their files, and they cover at least `first - 1`.
 
 E.g. Ben selects store coverage 100 and Gifts coverage 40, with target 102, and
 closes his laptop before loading. A week later a floor at 104 names Gifts
@@ -8332,11 +8362,9 @@ floor would be refused as damaged
 **A load takes each row from one file.** A load can read a snapshot that is made
 of several files. Each file covers the slots after one slot through another, and
 lists each row that they could have changed, with the row's complete records
-([format.md D7.1](format.md#d71-writes-the-row-list-and-merge-records-sections-0-to-3)).
-Together the files cover each slot through the snapshot's coverage, and a load
-refuses files that leave a slot out. Devices don't write such files yet: a device
-writes one whole file, which covers the slots from 1, and an announcement names
-that one file (§16.2).
+([format.md
+D7.1](format.md#d71-writes-the-row-list-and-merge-records-sections-0-to-3)).
+Together the files cover each slot through the snapshot's coverage (§16.2).
 
 The load takes a row's records, its lost values and entries of past changes among
 them, from the file that reaches furthest of those that list the row. No later
@@ -8594,13 +8622,15 @@ keeps ownership of provider cleanup if its reply is lost (§20.6).
 journaled, and it can land long after it was journaled. Ana's floor names her
 store snapshot announced at slot 120, and its upload loses a part. The same
 day she announces a newer store snapshot at slot 160, and then her laptop
-stays closed for eight days. When the floor lands it still names the body
-from slot 120, now replaced by one past grace. So once its floor lands, the
-pass reads forward again, reading the floor back and checking it (§16.4),
-before it goes on. The snapshot bodies and files it deletes next follow that
-floor: what it names stays, and the slots below its `first` are not read.
-Without that read, the same pass would delete the body from slot 120, and
-Dan's new phone, starting from the floor, would find that body gone.
+stays closed for eight days. When the floor lands it still names the snapshot
+from slot 120. So once its floor lands, the pass reads forward again, reading
+the floor back and checking it (§16.4), before it goes on. What the pass deletes
+next follows that floor. The snapshot files that the floor names stay, and those
+that only older announcements name go. The pass also deletes the slots below the
+floor's `first`. The pass then reads the slots from `first` on that the device
+keeps no record of, to find the uploaded files that they name (§17.10). Without
+the read of the floor, it would start from the `first` of the floor that this
+one replaced, and ask storage for slots that it has deleted.
 
 **The grace period** is usually seven days from each snapshot's announcement.
 The deleting device compares its own clock with the provider's publication time
@@ -8669,27 +8699,45 @@ The rules:
   still put them below `first`.
 - **Failed deletions stay journaled and reported** (§19.1). A later floor update
   doesn't wait for them to finish.
-- **Keep the snapshots still in use:** those the floor names, those a pending
-  floor write names, and those a raise or reset still needs (next). Keep an
-  older body announced at or above `first` until a newer applicable snapshot
-  has passed grace by this device's clock, covers at least as much and keeps
-  the needed evidence. Newer announcements do not extend that wait.
-- **An open operation keeps its body.** Retention deletes no body that an open
-  snapshot, raise or reset in the device's own journal names. The body stays
+- **Keep each announcement that a load can still start from,** and the files
+  that it names. A device keeps an announcement for one of these reasons: the
+  floor names it, a pending floor write of its own does, or a raise or reset
+  still needs it (next). It keeps an older one announced at or above `first`
+  until a newer applicable snapshot has passed grace by its clock, covers at
+  least as much and keeps the needed evidence. Newer announcements do not extend
+  that wait. An announcement that was prepared for a raise or a reset waits for
+  no newer one if its entry never landed: it stays until the entry can't land any
+  more. Once none of these reasons is left, no device loads the announcement,
+  then or later
+  ([`past_stays_unloaded`](proofs/sequence/CovenSequence/SnapshotChoice.lean)).
+  A later announcement can name one of its files too, and the file stays then
+  ([`past_stays_unread`](proofs/sequence/CovenSequence/SnapshotChoice.lean)).
+- **An ordinary announcement stays until the floor names a later one of its
+  audience.** Ben's laptop journals a floor that names Ana's announcement at
+  slot 40, and goes offline. No other device sees his journal. Ana announces the
+  next snapshot at slot 60, and it passes grace. If her phone then deleted the
+  file that slot 40 alone names, Ben's floor could land, and a new device would
+  start from a file that is gone. Once the floor names slot 60, Ben's older
+  write can't land: it replaces the pointer on condition that storage has the
+  floor that he read. While no floor can be written, for want of a snapshot of
+  one audience or of one under the store's new key (§16.4), the files that newer
+  ones replaced stay.
+- **An open operation keeps its file.** Retention deletes no file that an open
+  snapshot, raise or reset in the device's own journal names. The file stays
   from the upload until the operation ends, or until the operation gives the
-  body up, by its undo or by capturing again (§16.3), and deletes it itself.
-  Once a raise's or reset's entry has landed, retention keeps its body until
-  the snapshot that the floor names covers the entry, and a circle's rebuild
-  can keep it longer (below). A newer snapshot of equal coverage does not
-  replace a body that an operation still needs. Ana captures a reset of the
-  store and Ben an ordinary snapshot, both covering slot 49. Ana announces hers
-  at slot 50, and Ben announces his at slot 51. Her entry's claim fails, and
-  her laptop stays closed for eight days. His snapshot has then passed grace
-  and covers as much as hers, and her entry can still land (§16.8). Had her
-  laptop deleted her body, the entry would name a body that isn't there. Ben's
-  snapshot covers less than the entry, so no device could apply that slot, and
-  the store's sync would stop for good
-  ([`open_operation_body_kept`, `replaced_open_body_strands`](proofs/sequence/CovenSequence/Announcements.lean)).
+  file up, by its undo or by capturing again (§16.3), and deletes it itself.
+  Once a raise's or reset's entry has landed, retention keeps its file until the
+  snapshot that the floor names covers the entry, and a circle's rebuild can
+  keep it longer (below). A newer snapshot of equal coverage does not replace a
+  file that an operation still needs. Ana captures a reset of the store and Ben
+  an ordinary snapshot, both covering slot 49. Ana announces hers at slot 50,
+  and Ben announces his at slot 51. Her entry's claim fails, and her laptop
+  stays closed for eight days. His snapshot has then passed grace and covers as
+  much as hers, and her entry can still land (§16.8). Had her laptop deleted her
+  file, the entry would name a file that isn't there. Ben's snapshot covers less
+  than the entry, so no device could apply that slot, and the store's sync would
+  stop for good ([`open_operation_body_kept`,
+  `replaced_open_body_strands`](proofs/sequence/CovenSequence/Announcements.lean)).
 - **A circle below the store's version keeps the store's history at its
   version.** A member who starts reading such a circle rebuilds it from the
   store's rows at the circle's version (§18.3). So while a circle that isn't
@@ -8726,26 +8774,26 @@ The rules:
   device that wrote it deletes it once it reads a pointer naming another. A
   body its floor write left unnamed, when another device's pointer won the
   race, goes at once. The body a pointer names stays.
-- **Each device deletes its own snapshots.** Once the protections above no
-  longer keep one of its announced snapshots, the device deletes the body. A
-  body whose announcement it has forgotten it finds by listing its own
-  folders (§16.8). An absent device's superseded snapshots wait in storage
-  until it returns. A body it uploaded and never announced is its operation's
-  journal's to delete (§16.2). The one exception is a device gone for good,
-  below.
+- **Each device deletes its own snapshot files.** A device works out which files
+  the kept announcements name and which ones its open operations need. It
+  deletes each other announced file that it wrote. A file whose announcement it
+  has forgotten it finds by listing its own folders (§16.8). An absent device's
+  superseded files wait in storage until it returns. A file it uploaded and
+  never announced is its operation's journal's to delete (§16.2). The one
+  exception is a device gone for good, below.
 - **An audience nobody can snapshot has no deadline.** If no member able to read
   a circle comes online to supply the coverage, that circle's uncovered history
   stays. History it already covers is deleted without waiting for that member.
 
 **Snapshots of a device gone for good.** A device gone for good (§14.1) never
-returns to delete its own snapshots. Without help, its superseded snapshots,
-and the body of a raise or reset it was preparing whose undo never ran, would
+returns to delete its own snapshot files. Without help, its superseded files,
+and the file of a raise or reset it was preparing whose undo never ran, would
 stay in storage forever. Ana's laptop removes her old phone at slot 90. The
 floor names the phone's store snapshot announced at slot 61, and the phone also
-left a store snapshot body numbered 5 that it uploaded for a raise and never
+left a store snapshot file numbered 5 that it uploaded for a raise and never
 announced. At its next pass, Ana's laptop ends the uploads the phone left
 (§17.10), then lists the phone's snapshot folders,
-`snapshots/<audience>/<phone>/` for the store and each circle, and deletes body
+`snapshots/<audience>/<phone>/` for the store and each circle, and deletes file
 5: no announcement names it. The snapshot from slot 61 stays while the floor
 names it, and goes once a floor names a newer one that has passed grace, as
 Ana's own would.
@@ -8760,16 +8808,15 @@ Ana's own would.
   `floors/<device>/`, with its snapshot folders and delete every body the
   pointer doesn't name. If the pointer names one, it goes once the pointer
   names another.
-- **Which bodies.** Nothing a device announces after the entry that stopped it
-  counts (§14.1), and the deleting device has applied that entry, so it holds
-  every announcement of the gone device there will ever be. A listed body none
-  of the announcements it keeps names can never count, and goes at once. An
-  announced one follows the rules above, as the device's own would: the floor
-  naming it, a pending floor write naming it, or an applied raise or reset
-  needing it keeps it. The gone device's unfinished operations can land no
-  entry, so they protect no body. The deleting device deletes a body they
-  announced once a newer snapshot of its audience that covers at least as much
-  has passed grace.
+- **Which snapshot files.** Nothing a device announces after the entry that
+  stopped it counts (§14.1), and the deleting device has applied that entry, so
+  it holds every announcement of the gone device there will ever be. A listed
+  file that none of the announcements it keeps names can never count, and goes
+  at once. An announced one follows the rules above, as the device's own would:
+  the floor naming it, a pending floor write naming it, or an applied raise or
+  reset needing it keeps it. The gone device's unfinished operations can land no
+  entry, so they protect no file. The deleting device deletes a file they
+  announced as it would one of its own that no operation needs.
 - **Once, and again for each forgotten announcement.** The deleting device
   ends the gone device's uploads and lists its folders once, journaled, and
   records that it did. A failure stays with its journal, which runs again from
@@ -9033,9 +9080,9 @@ leave it out, and its place in the device's history goes with it.
 Ana's laptop announces store snapshots at slots 30, 40 and 60, covering 29, 39
 and 59. Once the one at 60 has passed grace, her floor moves `first` to 60
 (§16.6). The announcements at 30 and 40 are below `first`, older than the
-ordinary one at 60 and cover less than it, and no raise or reset names them.
-Her laptop forgets both, and lists its own snapshot folder to delete their
-bodies.
+ordinary one at 60 and cover less than it, and no raise or reset names them. Her
+laptop forgets both, and lists its own snapshot folder to delete the files that
+they alone named.
 
 **What stays.** A device keeps an announcement while any of these reads it:
 
@@ -9089,31 +9136,30 @@ reset, and takes each announcement that it kept as accepted. The answer of any
 other entry follows from the entries before it. The device judges that entry
 again, and a stored answer that differs is damage.
 
-**Bodies.** A reader loads only the floor's snapshots, the newest usable one of
-an audience, or the body of an applied raise or reset (§16.4, §16.5). A floor
-names announcements at or after its `first`: each covers at least
-`first - 1` (§16.6), and an announcement comes after its coverage. `first`
-never moves back, so a floor written later, even one journaled long before it
-lands, names announcements at or after the `first` a device forgets by. So a
-body only forgotten announcements named is never loaded again, and goes
-without waiting for a replacement to pass grace by this device's clock: the
-floor's writer already saw one pass grace (§16.6). Its files
-need no protection (§17.10), and the absence recorded for it, if its deletion
-was already confirmed, goes with the announcement.
+**Files.** A reader loads only the floor's snapshots, the newest usable one of
+an audience, or the file of an applied raise or reset (§16.4, §16.5). A floor
+names announcements at or after its `first`: each covers at least `first - 1`
+(§16.6), and an announcement comes after its coverage. `first` never moves back,
+so a floor written later, even one journaled long before it lands, names
+announcements at or after the `first` a device forgets by. So a file that only
+forgotten announcements named is never loaded again, and goes without waiting
+for a replacement to pass grace by this device's clock: the floor's writer
+already saw one pass grace (§16.6). What it names needs no protection (§17.10),
+and the absence recorded for it, if its deletion was already confirmed, goes
+with the announcement.
 
-The device finds such a body by listing its folder, not from its history. When
+The device finds such a file by listing its folder, not from its history. When
 it forgets one of its own announcements, it journals a listing of its own
-snapshot folders, `snapshots/<audience>/<device>/`, in the same transaction:
-no body is left without the listing that finds it. The listing deletes every
-body there that no kept announcement names, except one an open operation
-names (§16.6), which it reads in the same pass before listing: a snapshot being
-captured, uploaded, announced or activated, a raise or reset waiting for its
-entry or its undo, and a body already queued for deletion. Without that, Ana's
-laptop would delete the body of a snapshot whose announcement's claim had just
-failed, and her floor would later name a body that isn't there. A body
-uploaded after the listing waits for the next. The devices that delete a
-gone device's files list its folders the same way when they forget one of
-its announcements (§16.6).
+snapshot folders, `snapshots/<audience>/<device>/`, in the same transaction: no
+file is left without the listing that finds it. The listing deletes each file
+there that no announcement a load can start from names, except one an open
+operation names (§16.6), which it reads in the same pass before listing: a
+snapshot being captured, uploaded, announced or activated, and a raise or reset
+waiting for its entry or its undo. Without that, Ana's laptop would delete the
+file of a snapshot whose announcement's claim had just failed, and her floor
+would later name a file that isn't there. A file uploaded after the listing
+waits for the next. The devices that delete a gone device's files list its
+folders the same way when they forget one of its announcements (§16.6).
 
 **Edge cases.**
 
@@ -10968,8 +11014,9 @@ longer current by the same test, with its own landed writes counted too
   other file work.
 
 - **Proof of absence must be complete.** The device reads and authenticates each
-  slot it keeps and each snapshot announced to it before it takes a file to be
-  unreferenced. Incomplete or unreadable data prevents deletion.
+  slot it keeps, and the files of each snapshot that a load can start from and
+  that may still name the file, before it takes the file to be unreferenced.
+  Incomplete or unreadable data prevents deletion.
 - **Each kept object names its files, whatever app version wrote it.** Before it
   deletes a file, the device reads which files each kept object names: the *file
   check*. The names are in coven's own file records, whose columns no app
@@ -10986,52 +11033,76 @@ longer current by the same test, with its own landed writes counted too
   and deletes one that nothing names. A device that waited for objects of its
   own version would keep both
   ([`own_version_reading_keeps_every_file`](proofs/storage/CovenStorage/Evidence.lean)).
-- **If it can't read everything, it leaves the file.** When retained data belongs
-  to an audience this device can't read, lacks a key copy, doesn't authenticate
-  or decode, or is in a newer coven format, the device can't prove the file is
-  unreferenced and leaves uploaded files in storage. Where it lacks the
-  audience or the key, the device tries again when that arrives, and on the
-  retry wait of §6.7. On that wait it learns that an owner has deleted a
-  snapshot's body. Where the data is damaged or in a newer format, the device
-  waits for an app update. No attempt downloads data again while what it needs
-  is missing.
-- **A snapshot counts while its body is in storage.** A device keeps what it
-  read of a snapshot, and later passes use it with no request, while the owner
-  can delete the body: once a newer announcement covers it and has passed
-  grace (§16.6), or at once when the owner abandons a raise or reset it had
-  announced (§16.3, §18.8). Ana raises the store, and Ben's phone reads the
-  raise's snapshot, which names a photo he uploaded. Ben deletes the photo.
-  Weeks later a newer snapshot covers the raise's, and Ana's laptop deletes its
-  body, while the applied raise's announcement stays for good. Without asking
-  again, Ben's phone would keep the photo for good
+- **If it can't read everything, it leaves the file.** When retained data
+  belongs to an audience this device can't read, lacks a key copy, doesn't
+  authenticate or decode, or is in a newer coven format, the device can't prove
+  the file is unreferenced and leaves uploaded files in storage. Where it lacks
+  the audience or the key, the device tries again when that arrives, and on the
+  retry wait of §6.7. On that wait it learns that the owner of a raise or a
+  reset that hasn't landed has deleted the file it prepared. Where the data is
+  damaged or in a newer format, the device waits for an app update. No attempt
+  downloads data again while what it needs is missing.
+- **A snapshot counts while a load can start from its announcement** (§16.6). A
+  file that is in storage doesn't show that. Ana raises the store, and the
+  raise's file names a photo. Ben deletes the photo. The snapshots after that
+  can name the raise's file again, as their oldest one, so it stays in storage,
+  and the raise's announcement stays in the history for good (§16.8). The later
+  files of those snapshots have the photo's row without the name, so no load
+  gives it. Once the floor's snapshot covers the raise's entry, no load starts
+  from the raise's own announcement, and the photo can go
+  ([`past_stays_unloaded`](proofs/sequence/CovenSequence/SnapshotChoice.lean)).
+- **A snapshot from after the name was lost can't name the file.** Each of its
+  files can still have the name, but a load of the snapshot gives no row with
+  it. So the device passes over an announcement, and reads none of its files,
+  when these hold: the announcement is ordinary, it covers the slot that the
+  candidate counts from and the audience's last raise or reset entry, and this
+  device's rows of the audience are the shared ones. They aren't while the
+  device's own raise of the audience waits, or while the audience waits for a
+  reload or a rebuild
+  ([`covered_drops`](proofs/sequence/CovenSequence/SnapshotAppFiles.lean)).
+  Photo P lost its name before the newest snapshot, and photo Q after it: P's
+  bytes go, and Q's stay until the next snapshot is the one that the floor
+  names.
+- **A waiting raise hides a name that came back.** Ana's app has migrated, and
+  her raise waits. Photo P lost its last name at slot 30. Ben, on the old app,
+  put a new record over P's bytes in a write that had read through 28, and it
+  lands at slot 45. Ana's migrated rows leave that write out, so her candidate
+  still counts from slot 30. Ben's snapshot covers slot 50 and names P. So Ana's
+  laptop reads the snapshot's files, and P stays
+  ([`waiting_raise_misses`](proofs/sequence/CovenSequence/SnapshotAppFiles.lean)).
+- **A file that a read finds missing names nothing.** Another device can write a
+  newer floor, and delete a file that this device's history still counts. The
+  device records that file absent (Appendix C.1) and goes on. The snapshot's
+  other files still count.
+- **A device asks storage about a raise's or a reset's file until the entry
+  lands.** The owner can abandon the raise or the reset and delete the file that
+  it prepared (§16.3, §18.8), and no slot says so. The announcement counts until
+  another one of the audience covers more. Without asking, a device would keep
+  each file that a deleted snapshot alone names
   ([`unasked_deleted_keeps_file`](proofs/storage/CovenStorage/Evidence.lean)).
-- **A device asks storage when a snapshot holds a file back.** What the device
-  kept of a snapshot holds a file back when a part of it was unread, or it
-  names a candidate that nothing local protects and every other device has
-  seen. The device then asks storage whether the body is there, once for that
-  snapshot in the pass, with one status lookup that downloads nothing. With no
-  object there, the snapshot names no file: the device records it absent
-  (Appendix C.1), forgets what it kept of it, and the same pass goes on without
-  it. When the device reads a snapshot for the first time and storage has no
-  body for it, the device records it absent in the same way. A body replaced or
-  damaged is still there.
-- **When the device asks again.** A snapshot with an unread part fails the
-  files operation, which waits (§6.7), and each of its attempts asks. A
-  snapshot read whole fails nothing, so when storage says its body is there,
-  the device saves a wait with what it kept, and asks again only once that wait
-  is over: after 1, 2, 4, … seconds, then every 300 (§6.7). Otherwise each pass
-  would ask while a live snapshot names a deleted photo. The wait starts no
-  pass of its own, and the sync status shows nothing, since nothing failed.
-  The person's retry ends it, as it ends every ordinary wait, and a network
-  report leaves it, since storage answered (§6.7).
+  So when a part of such a file was unread, or it names a candidate that nothing
+  local protects and every other device has seen, the device asks storage
+  whether the file is there, once in the pass, with one status lookup that
+  downloads nothing. With no object there, the device records it absent, forgets
+  what it kept of it, and the same pass goes on without it. A replaced or
+  damaged file is still there.
+- **When the device asks again.** A snapshot with an unread part fails the files
+  operation, which waits (§6.7), and each of its attempts asks about a file
+  prepared for a raise or a reset. A prepared file read whole fails nothing, so
+  when storage says it is there, the device saves a wait with what it kept, and
+  asks again only once that wait is over: after 1, 2, 4, … seconds, then every
+  300 (§6.7). Otherwise each pass would ask while a waiting reset names a
+  deleted photo. The wait starts no pass of its own, and the sync status shows
+  nothing, since nothing failed. The person's retry ends it, as it ends every
+  ordinary wait, and a network report leaves it, since storage answered (§6.7).
 - **Permission.** A device deletes uploaded files only with provider permission;
   missing permission stays visible (§19.1).
 - **No idle listing.** No quiet pass lists files. File work follows changed
-  records, uploads, retired uploads, deleted history, a device going for good
-  or another device's write reading past a waiting candidate. The
-  announcements this device keeps and the floor name the snapshots to inspect;
-  file deletion never lists snapshot folders. A body only forgotten
-  announcements named is never loaded again (§16.8), so its files need no
+  records, uploads, retired uploads, deleted history, a device going for good or
+  another device's write reading past a waiting candidate. The announcements
+  this device keeps and the floor name the snapshots to inspect; file deletion
+  never lists snapshot folders. A snapshot file that only forgotten
+  announcements named is never loaded again (§16.8), so what it names needs no
   protection.
 - **Ownership stays known.** A file's storage path and coordinates carry the
   uploader's device id, so whose bytes they are stays known after the last
@@ -11085,7 +11156,7 @@ and the reference evidence above alone decides whether it is deleted.
   app's cleanup of the files of devices gone for good
   (`clean_up_gone_devices_files`, [api.md E5](api.md#e5-storage-and-sync)) first
   ends the uploads of every such device this device is responsible for, and
-  deletes the snapshot bodies of its no announcement names (§16.6), then lists
+  deletes each of its snapshot files that no load can read (§16.6), then lists
   each one's folder again and deletes every candidate nothing refers to that
   every other device has seen, as above; later passes delete the rest once
   those devices write. It returns the
@@ -13048,36 +13119,36 @@ read, never a refusal.
   a kept size and time it would fail each later read of that object. What
   replaced one slot can have replaced others, and the device would apply a kept
   copy of a replaced writes slot without comparing it.
-- A snapshot is kept nowhere whole: its body streams once, and its announcement
-  names the digest of its bytes (§16.2). Bytes whose digest matches it are the
-  announced bytes, so the announcement checks their transfer, and a check that
-  refuses them needs no second read. A snapshot whose digest differs is read
-  again, keeping only the first read's digest, and refused as not the announced
-  snapshot only when the second read's digest is the same. Neither refusal
-  is followed by a second staging: the second read confirms the one, and a
-  check of the announced bytes themselves, such as a chunk that fails to open,
-  judges no staged record. Its signed prefix,
-  which coven keeps and checks before the digest is known, is read again as a
-  slot is when a check refuses it. Checks that run as the snapshot loads judge
-  those same announced bytes, so a snapshot whose records disagree, or whose
-  carried write evidence doesn't authenticate or names an author who couldn't
-  write it (§9.6), is refused at its own object, never taken for a failure of
-  the local database. Those checks read the records as this device staged them
-  (§16.2), a copy on its own disk, so a check that refuses them, as the
-  snapshot stages or loads, is not yet a refusal: coven stages the snapshot
-  again from another read, and refuses it only when the second staging holds
-  the same records. Staging is a function of the snapshot's bytes, so different
-  records mean this device's disk changed the first staging: the call fails
-  with `DamagedDatabase`, nothing is refused, and the next reload reads the
-  snapshot again. Say a disk error changes a
-  record Ben's laptop staged while his reload reads its slots: that reload
-  fails, and his next one loads the snapshot
+- A snapshot's file is kept nowhere whole: its body streams once, and the
+  announcement names the digest of its bytes (§16.2). Each file is judged by
+  itself, as told here of a snapshot of one. Bytes whose digest matches it are
+  the announced bytes, so the announcement checks their transfer, and a check
+  that refuses them needs no second read. A snapshot whose digest differs is
+  read again, keeping only the first read's digest, and refused as not the
+  announced snapshot only when the second read's digest is the same. Neither
+  refusal is followed by a second staging: the second read confirms the one, and
+  a check of the announced bytes themselves, such as a chunk that fails to open,
+  judges no staged record. Its signed prefix, which coven keeps and checks
+  before the digest is known, is read again as a slot is when a check refuses
+  it. Checks that run as the snapshot loads judge those same announced bytes, so
+  a snapshot whose records disagree, or whose carried write evidence doesn't
+  authenticate or names an author who couldn't write it (§9.6), is refused at
+  its own object, never taken for a failure of the local database. Those checks
+  read the records as this device staged them (§16.2), a copy on its own disk,
+  so a check that refuses them, as the snapshot stages or loads, is not yet a
+  refusal: coven stages the snapshot again from another read, and refuses it
+  only when the second staging holds the same records. Staging is a function of
+  the snapshot's bytes, so different records mean this device's disk changed the
+  first staging: the call fails with `DamagedDatabase`, nothing is refused, and
+  the next reload reads the snapshot again. Say a disk error changes a record
+  Ben's laptop staged while his reload reads its slots: that reload fails, and
+  his next one loads the snapshot
   ([`refusal_judges_stored`](proofs/io/CovenIO/Reread.lean), with the two
   stagings as its reads). A failed check ends its staging (§16.2), and when
-  removing the staging fails too, that failure is this device's and says
-  nothing about the snapshot's bytes: the check is judged as it would be alone,
-  and the call fails with its outcome, a refusal or `DamagedDatabase`, and the
-  failed removal beside it.
+  removing the staging fails too, that failure is this device's and says nothing
+  about the snapshot's bytes: the check is judged as it would be alone, and the
+  call fails with its outcome, a refusal or `DamagedDatabase`, and the failed
+  removal beside it.
 - A file's cached copy is kept only once it checked (§17.8), so a cached header
   or chunk that fails its check changed on this device, and says nothing about
   the stored file. Coven fetches those bytes from storage, judges them as any
@@ -14564,8 +14635,8 @@ Each kind of work adds its own requests:
 | a reload | the floor's named snapshots, and the slots after them it needs |
 | deleting history | the floor body's upload (its parts, or one request), one conditional pointer replacement, the next slot and the floor read back (the pointer, then its body), the body's cleanup, the deletes, and one listing of the sessions left at applied slots (§17.10); later, the delete of the superseded body |
 | files | their own reads, upload parts and deletes, outside the pass; a bound upload's requests are the same as a trailing one's, sent in its own lane (§17.4) |
-| reading an object | one bounded stream; a snapshot's start takes at most two range requests, on iCloud one stream of its first part, and the rest one more stream, read once (§6.5, §16.2) |
-| a kept snapshot holding a file back (§17.10) | one status lookup for each such snapshot in a pass: with a part unread, in each attempt of the files operation; read whole, once the wait that the device saved with what it kept is over (after 1, 2, 4, … seconds, then every 300) |
+| reading an object | one bounded stream; for each of a snapshot's files, its start takes at most two range requests, on iCloud one stream of its first part, and the rest one more stream, read once (§6.5, §16.2) |
+| a file prepared for a raise or a reset that hasn't landed, while it holds an uploaded file back (§17.10) | one status lookup for each such file in a pass: with a part unread, in each attempt of the files operation; read whole, once the wait that the device saved with what it kept is over (after 1, 2, 4, … seconds, then every 300) |
 
 If Ana added one note, Ben's next pass makes three reads: the slot, the miss
 after it, and the floor.
@@ -14623,11 +14694,11 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
 - **More history or files never make a quiet pass work harder.** A quiet pass
   decodes no history and commits no database transaction.
 - **`inputs.db` keeps one record per object it reads,** the object's path, its
-  identity and the provider's metadata, with the files it names and, for a
-  snapshot, the wait before the device next asks whether its body is there
-  (§17.10). A slot's record goes once a checked floor's `first` passes the
-  slot, and a snapshot's once its absence is recorded. A record a read in
-  progress holds waits for the next floor.
+  identity and the provider's metadata, with the files it names and, for the
+  file of a raise or a reset that hasn't landed, the wait before the device next
+  asks whether it is there (§17.10). A slot's record goes once a checked floor's
+  `first` passes the slot, and a snapshot file's once its absence is recorded. A
+  record a read in progress holds waits for the next floor.
 - **Custody is unlocked once per open handle.** Sync passes don't repeat
   passphrase derivation.
 - **The person's files open at once never pass the app's budget.** Staging's
@@ -14638,25 +14709,25 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   call, decoding, a timer or file IO, so the app's own writes never wait on the
   network. A snapshot's records are decoded as its body streams; loading takes
   the writer only to install them.
-- **Loading a snapshot holds one chunk and one batch.** While its body streams,
-  a device keeps one chunk of sealed bytes, one batch of opened plaintext (1
-  MiB) and one decoded record in memory. The staged records wait in
+- **Loading a snapshot holds one chunk and one batch.** While each of its files
+  streams, a device keeps one chunk of sealed bytes, one batch of opened
+  plaintext (1 MiB) and one decoded record in memory. The staged records wait in
   `inputs.db`'s temporary tables, which spill to a file once the connection's
-  cache, about 2 MB, fills, on Android too, where the app names the folder (api.md
-  E1). Installing reads each staged row back once, to copy it to the writer;
-  everything after that is SQL over the copies, and it holds in memory only the
-  rows the removal rules reach (§16.5). When coven makes an index after its rows
-  (§16.5), SQLite sorts the entries on four helper threads if the app leaves
-  `threads` unset, and on the app's number if the app sets one. Each thread, and
-  the one that reads the rows, sorts up to a cache's worth of entries in memory,
-  about 2 MB, and writes the rest to a temporary file. Only a store snapshot's
-  original slots and claims, and the write evidence a snapshot carries, are
-  held whole (§16.2).
+  cache, about 2 MB, fills, on Android too, where the app names the folder
+  (api.md E1). Installing reads each staged row back once, to copy it to the
+  writer; everything after that is SQL over the copies, and it holds in memory
+  only the rows the removal rules reach (§16.5). When coven makes an index after
+  its rows (§16.5), SQLite sorts the entries on four helper threads if the app
+  leaves `threads` unset, and on the app's number if the app sets one. Each
+  thread, and the one that reads the rows, sorts up to a cache's worth of
+  entries in memory, about 2 MB, and writes the rest to a temporary file. Only a
+  store snapshot's original slots and claims, and the write evidence a snapshot
+  carries, are held whole (§16.2).
 - **A file check keeps the names and the applied writes.** While a snapshot's
-  body streams past, the check holds one chunk and one record, the snapshot's
-  applied writes, which decoding its rows needs, and the file names it has
-  found so far (§17.10). A write takes about 100 bytes and a name under 40, so
-  a library of 100,000 files written in as many writes takes about 15 MB. The
+  file streams past, the check holds one chunk and one record, that file's
+  applied writes, which decoding its rows needs, and the file names it has found
+  so far (§17.10). A write takes about 100 bytes and a name under 40, so a
+  library of 100,000 files written in as many writes takes about 15 MB. The
   check stages nothing.
 - **A statement's journal stays in memory up to 124 KiB.** SQLite keeps the
   pages a statement changes so it can undo that statement alone, and moves
@@ -15241,7 +15312,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_own_reads` | for each migration of an own state, the last of this device's writes that the migration read, and the breaking version that the audience's rows had then (§18.5) |
 | `_coven_captured_changes` | each change that a migration of an own state read in this device's queue, with whether that migration saw it refused and whether it is refused now (§18.5); the rows go when no audience is in an own state |
 | `_coven_migration_writes` | each migration write that landed or waits in this device's queue, with its `read_through` and its app's schema version: they tell what a write had read of an audience (§18.5) |
-| `_coven_changed_rows` | for each audience, the last slot that could have changed a row's shared record, under each name that the row's table has had, for the slots since the audience's newest ordinary snapshot; an ordinary announcement deletes those that it covers, and a load replaces an audience's with one for each row that it takes from a file that isn't whole (§16.1, §16.5) |
+| `_coven_changed_rows` | for each audience, the last slot that could have changed a row's shared record, under each name that the row's table has had, for the slots since the whole file of the audience's newest ordinary snapshot; an ordinary announcement deletes those through the end of its whole file, and a load replaces an audience's with one for each row that it takes from a file that isn't whole (§16.1, §16.5) |
 | `_coven_forgotten_entries` | the slot through which this device has looked at every applied-write entry, and the latest stamped entry at or below it, which stays; a reload or a dropped table or column clears it, since entries it passed can come back or lose what kept them (§16.7) |
 | `_coven_unnamed_writes` | the applied writes something stopped naming since the last applied slot: a merge row's cell or generation that moved to another write, a lost value that went, the counted state let go, a device's last landed write a later one replaced. The next applied slot looks at each again (§16.7) |
 | `_coven_write_evidence` | the signed header evidence of each write that has a row in `_coven_part_leaves` or `_coven_part_proofs`, this device's own member's writes included: its cleartext prefix, sealed header chunk, part roots and header signature, its schema version, and whether it is a migration write. The row goes with the last of those rows. A migration write has none of them, and its row stays while a claim of it can need it (§16.7). A snapshot this device writes proves authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-7)) |
@@ -15252,7 +15323,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_attested_migrations` | the migration writes that the openings in `_coven_attestations` name, for each audience: the header of each stays in `_coven_write_evidence` (§16.7). The next loaded snapshot of the audience replaces them |
 | `_coven_migration_records` | this device's own migration write's row changes, whole, which its marker's slot applies, since the marker carries none (§18.4), until a loaded snapshot replaces them (§18.5) |
 | `_coven_slot_records` | the original signed admin, admission and key-copy slots, with whether each admin entry took effect, and each announcement slot this device accepted and still keeps, which store snapshots carry and history is rebuilt from when the store opens ([format.md D7.6](format.md#d76-original-slots-sections-8-to-10)). A refused announcement has none (§16.1), and a forgotten one's goes (§16.8) |
-| `_coven_absent_snapshots` | each snapshot whose body this device confirmed absent, by its deletion, by a read that found nothing or by storage's answer that there is no object, while an announcement it keeps names it: retention and file deletion skip it (§16.6, §17.10). The row goes with its last announcement (§16.8) |
+| `_coven_absent_snapshots` | each snapshot file that this device confirmed absent, by its deletion, by a read that found nothing or by storage's answer that there is no object, while an announcement it keeps names it: retention and file deletion skip it (§16.6, §17.10). The row goes with its last announcement (§16.8) |
 | `_coven_user_files` | a user-provided original's path, as the operating system's bytes, size, modification time and content hash, by file id, while the file's record exists on this device and doesn't put the file on another device only, or a reset may still bring such a record back (§17.11); `coven_user_files` lists all but the hash of those whose record is here (§17.3) |
 | `_coven_user_chunks` | the plaintext chunk hashes of each original in `_coven_user_files`, by file id, from the read that staged it or wrote its copy, until its file is stored and no reset can switch it back (§17.11); a move's upload checks against them (§17.3) |
 | `_coven_device_files` | coven's copy of each app file on this device only, by file id, with its content hash, and of each file a reset may still put back on this device only (§17.11); files over the same bytes share one copy (§17.3) |
@@ -17653,6 +17724,9 @@ Write-ups explain each model and state its assumptions:
 | Among candidates already checked for applicability, explicit reload selects one with no later candidate, independently of the floor | `newest_mem`, `newest_latest` | `proofs/sequence/CovenSequence/Reload.lean` | §16.2 |
 | *Body.* A reader loads no snapshot but the one the floor names for its audience, its newest applicable, and only with the audience's key and that body in storage; without either it waits, moving at most to its next slot, and loads no older snapshot instead | `loads_only_floor_snapshot`, `unloadable_floor_snapshot_waits` | `proofs/sequence/CovenSequence/Reader.lean` | §16.2, §16.4 |
 | *Body.* A load that takes each row's record from the file that reaches furthest of those that list it gives the record at the snapshot's coverage, when the files together cover each slot through it and each has what its writer's tables had; a row that no file lists is as it was at the start | `load_is_state`, `absent_is_start` | `proofs/sequence/CovenSequence/SnapshotFiles.lean` | §16.5 |
+| *Body.* No later load reads a file that its writer deleted once each announcement that names it was replaced, was older than the floor's, and was read by no raise, reset or rebuild to come | `past_stays_unread` | `proofs/sequence/CovenSequence/SnapshotChoice.lean` | §16.6 |
+| *Body.* No load of an ordinary announcement gives a name that this device lost at a slot it covers, when it covers the audience's last raise or reset entry and the audience waits for nothing on this device; without the last condition a waiting raise hides a name that came back | `covered_drops`, `waiting_raise_misses` | `proofs/sequence/CovenSequence/SnapshotAppFiles.lean` | §17.10 |
+| *Body.* No later load starts from an announcement that was replaced, was older than the floor's, and was read by no raise, reset or rebuild to come, also when a later announcement names its files | `past_stays_unloaded` | `proofs/sequence/CovenSequence/SnapshotChoice.lean` | §16.6, §17.10 |
 | A counted ordinary announcement covers the latest raise and reset, and matches the schema and reset state | `ordinary_covers_boundary`, `ordinary_matches_schema_reset` | `proofs/sequence/CovenSequence/Preparations.lean` | §16.3 |
 | A counted ordinary announcement names a schema version its audience had reached at its coverage | `ordinary_version_reached` | `proofs/sequence/CovenSequence/Preparations.lean` | §16.3 |
 | *Body.* A snapshot whose body is a version ahead of its audience meets every coverage rule, and only the version rule refuses it | `ahead_refused` | `proofs/sequence/CovenSequence/Preparations.lean` | §16.3 |

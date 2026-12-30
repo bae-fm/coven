@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 // The crate's other modules are children of this one, so that they read the
 // owner's private fields.
+#[path = "kept_snapshots.rs"]
+pub(crate) mod kept_snapshots;
 #[path = "sequence_files.rs"]
 pub(crate) mod sequence_files;
 #[path = "sequence_gone_storage.rs"]

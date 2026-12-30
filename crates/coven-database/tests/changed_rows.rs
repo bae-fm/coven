@@ -11,7 +11,8 @@ use coven_database_transactions::{IncomingSlot, Migration, SlotContent};
 use coven_format::admin::SnapshotId;
 use coven_format::floor::OriginalSlot;
 use coven_format::key::decode_key;
-use coven_format::sequence::{Purpose, SlotHeader, SnapshotAnnouncement};
+use coven_format::sequence::{Purpose, SlotHeader, SnapshotContent, SnapshotFile};
+use coven_format::test_utils::announced;
 use coven_foundation::id_source::{DeviceId, SequentialIds};
 use coven_merge::Audience;
 use std::sync::Arc;
@@ -53,32 +54,35 @@ async fn deliver_last(from: &StoreDatabase, to: &StoreDatabase) -> u64 {
     to.applied_slot().await.unwrap()
 }
 
-/// The accepted announcement in `slot` of another device's ordinary snapshot of
-/// the store, which covers `covers`.
-fn announcement<W>(slot: u64, covers: u64) -> IncomingSlot<W> {
+/// The accepted announcement in `slot` of an ordinary snapshot of the store: a
+/// whole file through `whole` and a file of the slots after it through `covers`.
+fn announcement<W>(slot: u64, whole: u64, covers: u64) -> IncomingSlot<W> {
     let slot = coven_merge::slot(slot);
     let device = DeviceId(900);
+    let mut accepted = announced(
+        SnapshotId { audience: Audience::Store, device, number: 1 },
+        covers,
+        Purpose::Ordinary,
+    );
+    let last = accepted.files()[0].clone();
+    accepted.content = SnapshotContent::Ordinary(vec![
+        SnapshotFile { through: whole, ..last.clone() },
+        SnapshotFile { number: 2, after: whole, ..last },
+    ]);
     IncomingSlot {
         digest: [9; 32],
         slot,
         header: SlotHeader { device, claim: 1, author: member(1), after: slot.get() - 1 },
         content: SlotContent::Announcement {
             original: OriginalSlot { slot, object: vec![9; 10] },
-            accepted: Some(SnapshotAnnouncement {
-                snapshot: SnapshotId { audience: Audience::Store, device, number: 1 },
-                covers,
-                breaking_version: 0,
-                purpose: Purpose::Ordinary,
-                digest: [0; 32],
-                attests: None,
-            }),
+            accepted: Some(accepted),
         },
     }
 }
 
 /// A slot marks the rows that its write names: an insert's, a delete's, and an
 /// edit's that loses to one it hadn't read. A write that waits here marks none.
-/// An announcement takes the marks at or below its coverage.
+/// An announcement deletes the marks through the end of its whole file.
 #[tokio::test]
 async fn a_slot_marks_each_row_its_write_names() {
     let ids = SequentialIds::new();
@@ -106,7 +110,7 @@ async fn a_slot_marks_each_row_its_write_names() {
     assert_eq!(marks(&b), [mark("notes", "m", deleted), mark("notes", "n", dismissed)]);
 
     b.apply_slot::<Record, std::io::Empty, _>(
-        announcement(dismissed + 1, deleted),
+        announcement(dismissed + 1, deleted, dismissed),
         member(1),
         idle_writers(),
         || Ok(()),
@@ -121,7 +125,7 @@ async fn a_slot_marks_each_row_its_write_names() {
 
 /// A load deletes the marks of the audience that it replaces. The writes that it
 /// replays after the snapshot mark their rows, and an ordinary announcement that
-/// it replays deletes the marks at or below its coverage.
+/// it replays deletes the marks through the end of its whole file.
 #[tokio::test]
 async fn a_load_marks_only_what_no_announced_snapshot_covers() {
     let ids = SequentialIds::new();
@@ -157,7 +161,7 @@ async fn a_load_marks_only_what_no_announced_snapshot_covers() {
         writes.push(stream(records(&a).last().unwrap()));
     }
     let mut later = load(writes).await;
-    later.slots.push(announcement(first + 3, first + 1));
+    later.slots.push(announcement(first + 3, first + 1, first + 2));
     later.target = first + 3;
     b.load_snapshots::<Record, _>(later, None).await.unwrap();
     assert_eq!(marks(&b), [mark("notes", "n", first + 2)]);

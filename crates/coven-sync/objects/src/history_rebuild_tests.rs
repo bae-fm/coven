@@ -1,25 +1,35 @@
 use super::*;
 use coven_database::{Boundary, BoundaryCoverage, StoreCircle, StoreVersion};
-use coven_format::sequence::SnapshotAnnouncement;
+use coven_format::sequence::SnapshotContent;
 use coven_foundation::id_source::{CircleId, DeviceId};
 use coven_merge::slot;
 
 fn announced(audience: Audience, number: u64, covers: u64, version: u32) -> SnapshotAnnouncement {
-    SnapshotAnnouncement {
-        snapshot: SnapshotId { audience, device: DeviceId(1), number },
-        covers,
-        breaking_version: version,
-        purpose: Purpose::Ordinary,
-        digest: [number as u8; 32],
-        attests: None,
-    }
+    prepared(audience, number, covers, version, Purpose::Ordinary)
+}
+
+fn prepared(
+    audience: Audience,
+    number: u64,
+    covers: u64,
+    version: u32,
+    purpose: Purpose,
+) -> SnapshotAnnouncement {
+    let id = SnapshotId { audience, device: DeviceId(1), number };
+    let announcement = coven_format::test_utils::announced(id, covers, purpose);
+    SnapshotAnnouncement { breaking_version: version, ..announcement }
+}
+
+/// The identity of the snapshot's one file.
+fn id(announcement: &SnapshotAnnouncement) -> SnapshotId {
+    announcement.ids().next().unwrap()
 }
 
 fn raise(number: u32, snapshot: &SnapshotAnnouncement, entry: u64) -> BoundaryCoverage {
     BoundaryCoverage {
         boundary: Boundary::SchemaChange(StoreVersion {
             number,
-            snapshot: snapshot.snapshot.clone(),
+            snapshot: id(snapshot),
             entry: slot(entry),
         }),
         included: snapshot.covers,
@@ -69,22 +79,23 @@ fn the_raises_and_resets_after_the_snapshot_are_replayed() {
     let raise = history.boundaries[0].boundary.snapshot().clone();
     let reset = announced(Audience::Store, 4, 244, 1);
     history.boundaries.push(BoundaryCoverage {
-        boundary: Boundary::Reset { entry: slot(250), snapshot: reset.snapshot.clone() },
+        boundary: Boundary::Reset { entry: slot(250), snapshot: id(&reset) },
         included: 244,
     });
     let before = announced(Audience::Store, 5, 100, 1);
     history.boundaries.push(BoundaryCoverage {
-        boundary: Boundary::Reset { entry: slot(150), snapshot: before.snapshot.clone() },
+        boundary: Boundary::Reset { entry: slot(150), snapshot: id(&before) },
         included: 100,
     });
     let reads = history.rebuild_reads();
-    assert_eq!(reads[0].replay, [raise, reset.snapshot]);
+    assert_eq!(reads[0].replay, [raise, id(&reset)]);
 }
 
-/// Announce the raise of `garden`'s store to 2 as a raise's body.
+/// Announce the raise of `garden`'s store to 2 as a raise's file.
 fn announce_raise(history: &mut History) -> SnapshotAnnouncement {
     let raise = history.announcements.get_mut(&slot(301)).unwrap();
-    raise.purpose = Purpose::Raise(2);
+    let file = raise.files()[0].clone();
+    raise.content = SnapshotContent::Raise { version: 2, file, attests: None };
     raise.clone()
 }
 
@@ -127,7 +138,7 @@ fn a_raised_or_deleted_circle_needs_no_rebuild() {
     let garden = announced(Audience::Circle(circle), 9, 305, 2);
     raised.state.schema.insert(
         Audience::Circle(circle),
-        StoreVersion { number: 2, snapshot: garden.snapshot, entry: slot(310) },
+        StoreVersion { number: 2, snapshot: id(&garden), entry: slot(310) },
     );
     assert!(raised.rebuild_reads().is_empty());
     history.state.circle_deletions.insert(circle, slot(320));

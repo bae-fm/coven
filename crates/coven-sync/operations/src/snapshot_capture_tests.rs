@@ -29,8 +29,8 @@ async fn a_captured_snapshot_counts_until_its_operation_deletes_it() {
         panic!("the snapshot stopped before its announcement");
     };
     let file = ana.operations.artifact_file(&artifact.capture.name).unwrap();
-    assert_eq!(file.open_reader().unwrap().size(), artifact.size);
-    assert_eq!(captured_bytes(ana.database()).await, i64::try_from(artifact.size).unwrap());
+    assert_eq!(file.open_reader().unwrap().size(), artifact.sealed.size);
+    assert_eq!(captured_bytes(ana.database()).await, i64::try_from(artifact.sealed.size).unwrap());
     ana.operations.retry_pending_operation(record.id).await.unwrap();
     assert!(file.open_reader().is_err());
     assert_eq!(captured_bytes(ana.database()).await, 0);

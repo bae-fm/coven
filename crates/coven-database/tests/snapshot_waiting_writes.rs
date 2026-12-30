@@ -532,17 +532,16 @@ async fn a_reload_keeps_no_refused_announcements_original() {
                 slot: coven_merge::slot(slot),
                 object: vec![slot as u8; 10],
             },
-            accepted: accepted.then(|| coven_format::sequence::SnapshotAnnouncement {
-                snapshot: coven_format::admin::SnapshotId {
-                    audience: Audience::Store,
-                    device: ben,
-                    number: slot,
-                },
-                covers: slot - 1,
-                breaking_version: 0,
-                purpose: coven_format::sequence::Purpose::Ordinary,
-                digest: [0; 32],
-                attests: None,
+            accepted: accepted.then(|| {
+                coven_format::test_utils::announced(
+                    coven_format::admin::SnapshotId {
+                        audience: Audience::Store,
+                        device: ben,
+                        number: slot,
+                    },
+                    slot - 1,
+                    coven_format::sequence::Purpose::Ordinary,
+                )
             }),
         },
     };

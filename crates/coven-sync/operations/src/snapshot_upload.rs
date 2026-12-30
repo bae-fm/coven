@@ -54,7 +54,7 @@ impl Operations {
         let reader = self.artifact_file(&artifact.capture.name)?.open_reader()?;
         let mut source =
             SnapshotUploadSource { sync: self, record, request, artifact, reader, _lock: lock };
-        let total = source.artifact.size;
+        let total = source.artifact.sealed.size;
         let recorded = source.artifact.session.clone();
         let publication = match recorded_upload::create(
             self.storage.as_ref(),

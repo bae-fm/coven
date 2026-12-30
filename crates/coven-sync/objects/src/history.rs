@@ -363,6 +363,34 @@ impl History {
             .any(|share| MemberAccess::same_account(&share.account, account))
     }
 
+    /// The audience's newest announcement that a device may still load, given
+    /// every boundary, with its slot.
+    pub fn newest_usable(&self, audience: &Audience) -> Option<(Slot, &SnapshotAnnouncement)> {
+        self.announcements
+            .iter()
+            .rev()
+            .find(|(_, announcement)| {
+                announcement.audience == *audience && self.usable(announcement)
+            })
+            .map(|(slot, announcement)| (*slot, announcement))
+    }
+
+    /// The audience's last raise or reset whose entry is at or before slot
+    /// number `through`.
+    pub fn last_boundary(
+        &self,
+        audience: &Audience,
+        through: u64,
+    ) -> Option<&coven_database::Boundary> {
+        self.boundaries
+            .iter()
+            .map(|coverage| &coverage.boundary)
+            .filter(|boundary| {
+                boundary.snapshot().audience == *audience && boundary.entry().get() <= through
+            })
+            .max_by_key(|boundary| boundary.entry())
+    }
+
     /// Whether a device may still load the announced snapshot, given every boundary.
     pub fn usable(&self, announcement: &SnapshotAnnouncement) -> bool {
         self.usable_at(announcement, u64::MAX)
@@ -376,18 +404,19 @@ impl History {
             .iter()
             .filter(|boundary| {
                 boundary.boundary.entry().get() <= through
-                    && boundary.boundary.snapshot().audience == announcement.snapshot.audience
+                    && boundary.boundary.snapshot().audience == announcement.audience
             })
             .collect();
-        let selected = match announcement.purpose {
+        let prepared = announcement.prepared_id();
+        let selected = match announcement.purpose() {
             Purpose::Ordinary => true,
             Purpose::Raise(version) => boundaries
                 .iter()
                 .rev()
                 .find_map(|coverage| match &coverage.boundary {
-                    coven_database::Boundary::SchemaChange(current) => {
-                        Some(current.number == version && current.snapshot == announcement.snapshot)
-                    }
+                    coven_database::Boundary::SchemaChange(current) => Some(
+                        current.number == version && Some(&current.snapshot) == prepared.as_ref(),
+                    ),
                     _ => None,
                 })
                 .unwrap_or(false),
@@ -396,7 +425,7 @@ impl History {
                 .rev()
                 .find_map(|coverage| match &coverage.boundary {
                     coven_database::Boundary::Reset { snapshot, .. } => {
-                        Some(snapshot == &announcement.snapshot)
+                        Some(Some(snapshot) == prepared.as_ref())
                     }
                     _ => None,
                 })
@@ -405,8 +434,7 @@ impl History {
         selected
             && boundaries.iter().all(|coverage| {
                 coverage.boundary.entry().get() <= announcement.covers
-                    || (announcement.purpose != Purpose::Ordinary
-                        && coverage.boundary.snapshot() == &announcement.snapshot)
+                    || Some(coverage.boundary.snapshot()) == prepared.as_ref()
             })
     }
 
@@ -721,10 +749,10 @@ impl History {
         let mut greatest = BTreeMap::new();
         let mut ordinary = BTreeMap::new();
         for (slot, announcement) in &self.announcements {
-            let audience = &announcement.snapshot.audience;
+            let audience = &announcement.audience;
             let covers = greatest.entry(audience).or_insert(announcement.covers);
             *covers = announcement.covers.max(*covers);
-            if announcement.purpose == coven_format::sequence::Purpose::Ordinary {
+            if announcement.purpose() == Purpose::Ordinary {
                 ordinary.insert(audience, *slot);
             }
         }
@@ -734,7 +762,7 @@ impl History {
         self.announcements
             .range(..first)
             .filter(|(slot, announcement)| {
-                let audience = &announcement.snapshot.audience;
+                let audience = &announcement.audience;
                 !self.activated.contains(slot)
                     && !rebuilds.contains(slot)
                     && !named.contains(slot)
@@ -758,11 +786,11 @@ impl History {
         let mut found = None;
         for (slot, announcement) in &self.announcements {
             let (Purpose::Raise(version), Some(root)) =
-                (announcement.purpose, announcement.attests)
+                (announcement.purpose(), announcement.attests())
             else {
                 continue;
             };
-            if announcement.snapshot != *snapshot {
+            if announcement.prepared_id().as_ref() != Some(snapshot) {
                 continue;
             }
             let applied = self.activated.contains(slot);
@@ -810,14 +838,12 @@ impl History {
     pub fn preparation_current(&self, announcement: &SnapshotAnnouncement) -> bool {
         self.announcements
             .values()
-            .filter(|prior| prior.snapshot.audience == announcement.snapshot.audience)
+            .filter(|prior| prior.audience == announcement.audience)
             .all(|prior| prior.covers <= announcement.covers)
             && self
                 .boundaries
                 .iter()
-                .filter(|prior| {
-                    prior.boundary.snapshot().audience == announcement.snapshot.audience
-                })
+                .filter(|prior| prior.boundary.snapshot().audience == announcement.audience)
                 .all(|prior| prior.boundary.entry().get() <= announcement.covers)
     }
 }

@@ -47,7 +47,11 @@ async fn retained_reload(older_circle_coverage: bool, departure: bool) {
     let old_target = ben.database().applied_slot().await.unwrap();
     let selected = if departure { circle.unwrap().1 } else { first };
     let old = ben.history().await.announcements[&selected].clone();
-    let path = coven_sync_objects::snapshot_object::path(group.store, &old.snapshot).unwrap();
+    let path = coven_sync_objects::snapshot_object::path(
+        group.store,
+        &coven_format::test_utils::only_file(&old),
+    )
+    .unwrap();
     ben.storage
         .set_faults(Faults {
             read_failures: [(path.clone(), StorageFailure::PermissionDenied)].into(),

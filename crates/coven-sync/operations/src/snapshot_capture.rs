@@ -5,7 +5,8 @@ use coven_crypto::{DerivedKeys, MemberIdentity, StoreKeyring};
 use coven_format::{
     admin::SnapshotId,
     sealed_snapshot::SnapshotObjectPrefix,
-    sequence::{Purpose, SnapshotAnnouncement},
+    sequence::{Purpose, SnapshotAnnouncement, SnapshotContent, SnapshotFile},
+    snapshot::section,
 };
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::{
@@ -27,28 +28,48 @@ pub struct Capture {
     pub(crate) name: String,
 }
 
-/// A captured snapshot body and what its upload has done.
+/// A captured snapshot file and what its upload has done.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SnapshotArtifact {
     pub(crate) capture: Capture,
-    pub(crate) covers: u64,
-    /// The newest breaking migration the body went through (§16.3).
+    pub(crate) sealed: SealedFile,
+    /// The newest breaking migration the file went through (§16.3).
     pub(crate) breaking_version: u32,
-    /// The root of what a raise's signer attests in the body (§9.6).
+    /// The root of what a raise's signer attests in the file (§9.6).
     pub(crate) attests: Option<[u8; 32]>,
-    pub(crate) digest: [u8; 32],
-    pub(crate) size: u64,
     pub(crate) session: Option<coven_storage::UploadSession>,
 }
+
+/// What a sealed snapshot file holds, for the announcement that names it.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct SealedFile {
+    /// The slots it is of: those after `after` through `through`.
+    pub(crate) after: u64,
+    pub(crate) through: u64,
+    /// How many rows it lists.
+    pub(crate) rows: u64,
+    pub(crate) size: u64,
+    pub(crate) digest: [u8; 32],
+}
+
 impl SnapshotArtifact {
+    /// The announcement of a snapshot of this file alone.
     pub(crate) fn announcement(&self) -> SnapshotAnnouncement {
+        let SnapshotId { audience, device, number } = self.capture.id.clone();
+        let SealedFile { after, through, rows, size, digest } = self.sealed;
+        let key = self.capture.key;
+        let file = SnapshotFile { device, number, after, through, key, size, rows, digest };
         SnapshotAnnouncement {
-            snapshot: self.capture.id.clone(),
-            covers: self.covers,
+            audience,
+            covers: through,
             breaking_version: self.breaking_version,
-            purpose: self.capture.purpose,
-            digest: self.digest,
-            attests: self.attests,
+            content: match self.capture.purpose {
+                Purpose::Ordinary => SnapshotContent::Ordinary(vec![file]),
+                Purpose::Raise(version) => {
+                    SnapshotContent::Raise { version, file, attests: self.attests }
+                }
+                Purpose::Reset => SnapshotContent::Reset(file),
+            },
         }
     }
 }
@@ -173,14 +194,15 @@ impl Operations {
         let key_id = capture.key;
         let purpose = capture.purpose;
         let begin = move |header: &coven_format::snapshot::SnapshotHeader| {
+            let prefix = SnapshotObjectPrefix {
+                audience: header.id.audience.clone(),
+                key: key_id,
+                after: header.after,
+                through: header.through,
+                purpose,
+            };
             header_sender
-                .send(SnapshotObjectPrefix {
-                    audience: header.id.audience.clone(),
-                    key: key_id,
-                    after: header.after,
-                    through: header.through,
-                    purpose,
-                })
+                .send((prefix, header.counts[section::LISTED]))
                 .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))
         };
         let emit = move |frame| {
@@ -215,32 +237,32 @@ impl Operations {
             }
             Ok(written) => written,
         };
-        let (covers, digest, size) = consumed?;
+        let sealed = consumed?;
         Ok(Some(SnapshotArtifact {
             capture: capture.clone(),
-            covers,
+            sealed,
             breaking_version,
             attests,
-            digest,
-            size,
             session: None,
         }))
     }
 }
 
+/// Seal the frames after the prefix that `header` sends with the number of rows
+/// that the file lists.
 #[expect(
     clippy::map_err_ignore,
     reason = "a header channel closed before its header leaves the snapshot truncated"
 )]
 async fn seal_frames(
     mut writer: coven_foundation::files::FileWriter,
-    header: tokio::sync::oneshot::Receiver<SnapshotObjectPrefix>,
+    header: tokio::sync::oneshot::Receiver<(SnapshotObjectPrefix, u64)>,
     mut receiver: tokio::sync::mpsc::Receiver<Vec<u8>>,
     path: &coven_storage::ObjectPath,
     key: DerivedKeys,
     member: &MemberIdentity,
-) -> Result<(u64, [u8; 32], u64), SyncError> {
-    let header = header.await.map_err(|_| coven_format::Error::Truncated)?;
+) -> Result<SealedFile, SyncError> {
+    let (header, rows) = header.await.map_err(|_| coven_format::Error::Truncated)?;
     let prefix = header.encode()?;
     let signature = member.keys().sign_prefix(path.as_str(), &prefix);
     let (mut sealer, start) = coven_sync_base::sealed_stream::StreamSealer::start(
@@ -271,7 +293,8 @@ async fn seal_frames(
     let (signature, digest, size) = sealer.finish(member);
     writer.append(signature.as_bytes()).await?;
     writer.finish().await?;
-    Ok((header.through, *digest.as_bytes(), size))
+    let SnapshotObjectPrefix { after, through, .. } = header;
+    Ok(SealedFile { after, through, rows, size, digest: *digest.as_bytes() })
 }
 
 /// A request for a snapshot of an audience.

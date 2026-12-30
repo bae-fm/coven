@@ -326,7 +326,7 @@ async fn an_abandoned_preparation_stays_history_and_supplies_no_snapshot() {
         let history = ben.history().await;
         let (slot, announcement) = history.announcements.last_key_value().unwrap();
         assert!(*slot > ordinary);
-        assert_eq!(announcement.purpose, coven_format::sequence::Purpose::Reset);
+        assert_eq!(announcement.purpose(), coven_format::sequence::Purpose::Reset);
         *slot
     };
     // Ana loses her admin role, so her reset can't finish and is undone.
@@ -366,7 +366,7 @@ async fn an_abandoned_preparation_stays_history_and_supplies_no_snapshot() {
         let history = ben.history().await;
         for slot in &floor.header.snapshots {
             let named = &history.announcements[slot];
-            assert_eq!(named.purpose, coven_format::sequence::Purpose::Ordinary);
+            assert_eq!(named.purpose(), coven_format::sequence::Purpose::Ordinary);
         }
     }
     let reads_body = ben.storage.request_trace().into_iter().any(|request| {

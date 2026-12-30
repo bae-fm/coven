@@ -89,9 +89,13 @@ async fn snapshot_path(group: &Group, device: &Device, audience: Audience) -> Ob
         .announcements
         .values()
         .rev()
-        .find(|announcement| announcement.snapshot.audience == audience)
+        .find(|announcement| announcement.audience == audience)
         .expect("a snapshot of the audience");
-    coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap()
+    coven_sync_objects::snapshot_object::path(
+        group.store,
+        &coven_format::test_utils::only_file(announcement),
+    )
+    .unwrap()
 }
 
 /// How many times `device` asked storage for the object at `path`.
@@ -665,9 +669,7 @@ async fn slot_both_read(group: &Group, device: &Device, circles: [CircleId; 2]) 
     let covers = history
         .announcements
         .values()
-        .filter(|announcement| {
-            circles.map(Audience::Circle).contains(&announcement.snapshot.audience)
-        })
+        .filter(|announcement| circles.map(Audience::Circle).contains(&announcement.audience))
         .map(|announcement| announcement.covers)
         .max()
         .expect("the circles' snapshots");

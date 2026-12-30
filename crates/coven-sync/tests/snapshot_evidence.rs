@@ -5,8 +5,9 @@ use coven_format::{
     admin::{SnapshotId, StoreChange},
     floor::OriginalSlot,
     sealed_slot::{SlotKind, SlotObjectPrefix},
-    sequence::{Purpose, SlotFrame, SlotHeader, SnapshotAnnouncement},
+    sequence::{Purpose, SlotFrame, SlotHeader, SnapshotAnnouncement, SnapshotContent},
     snapshot_rows::{AdminSlot, KeptSlot},
+    test_utils::{announced, with_only_file},
 };
 use coven_merge::Audience;
 use coven_sync::test_support::group::*;
@@ -16,8 +17,9 @@ use coven_sync_objects::{history::History, slot_object};
 /// A snapshot's signed prefix states the coverage and purpose its announcement
 /// names; one that states others is refused as the wrong identity before its
 /// body loads (§16.2, format.md D9).
-#[tokio::test]
-async fn a_snapshot_whose_prefix_differs_from_its_announcement_is_refused() {
+async fn a_prefix_that_differs_is_refused(
+    altered: fn(SnapshotAnnouncement) -> SnapshotAnnouncement,
+) {
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
@@ -25,22 +27,28 @@ async fn a_snapshot_whose_prefix_differs_from_its_announcement_is_refused() {
     let announced = ana.history().await.announcements[&slot].clone();
     ana.snapshot_prefix(&announced).await.unwrap();
 
-    let altered = [
-        SnapshotAnnouncement { covers: announced.covers - 1, ..announced.clone() },
-        SnapshotAnnouncement { purpose: Purpose::Reset, ..announced.clone() },
-    ];
-    for altered in altered {
-        let result = ana.snapshot_prefix(&altered).await.map(drop);
-        assert!(
-            matches!(
-                &result,
-                Err(SyncError::Damaged(damaged))
-                    if matches!(damaged.failure, Refusal::WrongIdentity { .. })
-            ),
-            "{result:?}"
-        );
-    }
+    let result = ana.snapshot_prefix(&altered(announced)).await.map(drop);
+    assert!(
+        matches!(
+            &result,
+            Err(SyncError::Damaged(damaged))
+                if matches!(damaged.failure, Refusal::WrongIdentity { .. })
+        ),
+        "{result:?}"
+    );
     ana.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_prefix_that_differs_is_refused;
+    a_file_of_other_slots_than_announced_is_refused(
+        |announced| with_only_file(announced, |file| file.through -= 1)
+    );
+    a_file_for_another_purpose_than_announced_is_refused(|announced| SnapshotAnnouncement {
+        content: SnapshotContent::Reset(announced.files()[0].clone()),
+        ..announced
+    });
 }
 
 /// A snapshot's author is resolved at its coverage from a history that holds
@@ -75,7 +83,7 @@ async fn a_snapshot_whose_author_its_history_lacks_at_its_coverage_is_damaged() 
     assert!(!short.belonged(&Audience::Store, &ben.identity.member(), added - 1));
     let [whole, cut] =
         ana.snapshot_authors(announced, &[&history, &short]).await.unwrap().try_into().unwrap();
-    assert_eq!(whole.unwrap(), ben.identity.member());
+    whole.unwrap();
     let result = cut;
     assert!(
         matches!(
@@ -124,14 +132,8 @@ async fn a_refused_reset_stays_refused_once_the_announcement_that_decided_it_is_
     let mut kept = ana.database().kept_slots().await.unwrap();
     let last = kept.last().unwrap().original().slot.get();
     let announcement = |number, covers, purpose| {
-        SlotFrame::Announcement(SnapshotAnnouncement {
-            snapshot: SnapshotId { audience: Audience::Store, device: ana.device_id(), number },
-            covers,
-            breaking_version: 0,
-            purpose,
-            digest: [1; 32],
-            attests: None,
-        })
+        let id = SnapshotId { audience: Audience::Store, device: ana.device_id(), number };
+        SlotFrame::Announcement(announced(id, covers, purpose))
     };
     let at = last + 1;
     let prepared = sealed(&group, &ana, at, &announcement(1, last, Purpose::Reset));

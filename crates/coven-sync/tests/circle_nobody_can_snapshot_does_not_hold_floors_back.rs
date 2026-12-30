@@ -34,7 +34,7 @@ async fn a_circle_nobody_can_snapshot_does_not_hold_floors_back() {
         .header
         .snapshots
         .iter()
-        .map(|slot| history.announcements[slot].snapshot.audience.clone())
+        .map(|slot| history.announcements[slot].audience.clone())
         .collect();
     assert_eq!(named, [Audience::Store]);
     assert!(history.introduced_audiences().contains(&Audience::Circle(never_opened)));

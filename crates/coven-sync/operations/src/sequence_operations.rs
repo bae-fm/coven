@@ -848,7 +848,7 @@ impl Operations {
                     };
                     let captured = match &progress {
                         OperationProgress::Running(OperationStep::Uploading(artifact)) => {
-                            Some((artifact.capture.name.clone(), artifact.size))
+                            Some((artifact.capture.name.clone(), artifact.sealed.size))
                         }
                         _ => None,
                     };

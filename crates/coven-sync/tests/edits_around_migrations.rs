@@ -261,7 +261,7 @@ async fn a_queued_old_edit_counts_after_an_addition_and_its_own_devices_raise() 
     ben.storage.set_faults(Faults::none()).await;
     let history = ben.history().await;
     assert!(history.announcements.values().any(|announcement| {
-        announcement.snapshot.audience == Audience::Store && announcement.breaking_version == 3
+        announcement.audience == Audience::Store && announcement.breaking_version == 3
     }));
     assert!(history.state.reached(&Audience::Store) < 3);
     group.clock.set(later + std::time::Duration::from_secs(3600));

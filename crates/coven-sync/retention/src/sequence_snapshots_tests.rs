@@ -88,7 +88,7 @@ async fn newest(
 ) -> Option<(coven_merge::Slot, u64, coven_format::admin::SnapshotId)> {
     let session = device.history.lock().await;
     let (slot, announcement) = session.history().announcements.last_key_value()?;
-    Some((*slot, announcement.covers, announcement.snapshot.clone()))
+    Some((*slot, announcement.covers, coven_format::test_utils::only_file(announcement)))
 }
 
 /// Move the clock past grace of every slot written so far.

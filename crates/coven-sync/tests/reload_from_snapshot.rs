@@ -73,7 +73,7 @@ async fn a_reopened_reload_keeps_its_selected_snapshot_and_target(background: bo
     let first = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
     let target = ben.database().applied_slot().await.unwrap();
-    let original = ben.history().await.announcements[&first].snapshot.clone();
+    let original = coven_format::test_utils::only_file(&ben.history().await.announcements[&first]);
     let path = coven_sync_objects::snapshot_object::path(group.store, &original).unwrap();
     ben.storage
         .set_faults(Faults {
@@ -97,7 +97,7 @@ async fn a_reopened_reload_keeps_its_selected_snapshot_and_target(background: bo
     insert(ana.database(), "later", "outside the fixed target").await;
     ana.sync.pass().await.unwrap();
     let newest = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-    let newest = ana.history().await.announcements[&newest].snapshot.clone();
+    let newest = coven_format::test_utils::only_file(&ana.history().await.announcements[&newest]);
     let newest_path = coven_sync_objects::snapshot_object::path(group.store, &newest).unwrap();
     let ben = group.reopen(ben).await;
     let mut failures =
@@ -158,7 +158,11 @@ async fn a_reload_keeps_its_selected_audiences_when_a_later_floor_records_depart
     ben.sync.pass().await.unwrap();
     let target = ben.database().applied_slot().await.unwrap();
     let selected = ben.history().await.announcements[&first].clone();
-    let path = coven_sync_objects::snapshot_object::path(group.store, &selected.snapshot).unwrap();
+    let path = coven_sync_objects::snapshot_object::path(
+        group.store,
+        &coven_format::test_utils::only_file(&selected),
+    )
+    .unwrap();
     ben.storage
         .set_faults(Faults {
             read_failures: [(path.clone(), StorageFailure::PermissionDenied)].into(),
@@ -197,7 +201,7 @@ async fn cancelling_a_reload_keeps_its_selected_target_and_waiting_writes() {
     let first = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
     let target = ben.database().applied_slot().await.unwrap();
-    let snapshot = ben.history().await.announcements[&first].snapshot.clone();
+    let snapshot = coven_format::test_utils::only_file(&ben.history().await.announcements[&first]);
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     let (started, observed) = tokio::sync::oneshot::channel();
     let (release, held) = tokio::sync::oneshot::channel();
@@ -235,7 +239,7 @@ async fn a_repeated_reload_keeps_its_refused_body(explicit: bool) {
     let (ana, ben) = group.admitted().await;
     let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
-    let snapshot = ben.history().await.announcements[&slot].snapshot.clone();
+    let snapshot = coven_format::test_utils::only_file(&ben.history().await.announcements[&slot]);
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
     group.storage.corrupt_byte(&path, size as usize - 1).await.unwrap();
@@ -349,7 +353,7 @@ async fn a_reload_waits_on_a_damaged_newest_snapshot_and_loads_no_older_one() {
     ana.sync.pass().await.unwrap();
     let newer = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
-    let snapshot = ben.history().await.announcements[&newer].snapshot.clone();
+    let snapshot = coven_format::test_utils::only_file(&ben.history().await.announcements[&newer]);
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
     group.storage.corrupt_byte(&path, size as usize - 1).await.unwrap();

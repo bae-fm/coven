@@ -15,8 +15,11 @@ async fn a_counted_announcement_names_a_stored_body_and_the_covered_slot() {
     let session = ben.history.lock().await;
     let announcement = &session.history().announcements[&announced];
     assert_eq!(announcement.covers, covered);
-    let path =
-        coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap();
+    let path = coven_sync_objects::snapshot_object::path(
+        group.store,
+        &coven_format::test_utils::only_file(announcement),
+    )
+    .unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_some());
     assert!(ana.database.operations().await.unwrap().is_empty());
     ana.database.close().await.unwrap();
@@ -45,7 +48,7 @@ async fn a_snapshot_whose_path_holds_another_copys_body_takes_the_next_number() 
 
     let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let session = ana.history.lock().await;
-    let named = &session.history().announcements[&announced].snapshot;
+    let named = &coven_format::test_utils::only_file(&session.history().announcements[&announced]);
     assert_eq!(named.number, burned + 1);
     let path = coven_sync_objects::snapshot_object::path(group.store, named).unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_some());
@@ -158,24 +161,23 @@ async fn ben_with_an_unannounced_snapshot(
     (group, ana, ben, covers, operation)
 }
 
-/// The announcement `ben` could send for the store, covering `covers`.
+/// The announcement `ben` could send for the store, covering `covers`, of a
+/// snapshot for `purpose`.
 fn announcement_by(
     ben: &RetentionDevice,
     covers: u64,
+    purpose: coven_format::sequence::Purpose,
 ) -> (coven_format::sequence::SnapshotAnnouncement, coven_format::sequence::SlotHeader) {
     (
-        coven_format::sequence::SnapshotAnnouncement {
-            snapshot: coven_format::admin::SnapshotId {
+        coven_format::test_utils::announced(
+            coven_format::admin::SnapshotId {
                 audience: coven_merge::Audience::Store,
                 device: ben.device,
                 number: 99,
             },
             covers,
-            breaking_version: 0,
-            purpose: coven_format::sequence::Purpose::Ordinary,
-            digest: [7; 32],
-            attests: None,
-        },
+            purpose,
+        ),
         coven_format::sequence::SlotHeader {
             device: ben.device,
             claim: 99,
@@ -200,7 +202,8 @@ async fn an_announcement_counts_only_at_or_above_the_coverage_and_the_latest_res
     let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let covers = ana.history.lock().await.history().announcements[&announced].covers;
     let allowed = |history: &coven_sync_objects::history::History, covers: u64| {
-        let (announcement, header) = announcement_by(&ben, covers);
+        let (announcement, header) =
+            announcement_by(&ben, covers, coven_format::sequence::Purpose::Ordinary);
         history.announcement_allowed(coven_merge::slot(1_000), &header, &announcement)
     };
     let history = ana.history.lock().await.history().clone();
@@ -243,8 +246,11 @@ async fn of_two_announcements_with_equal_coverage_a_reload_uses_the_later() {
             .announcements
             .values()
             .map(|announcement| {
-                coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot)
-                    .unwrap()
+                coven_sync_objects::snapshot_object::path(
+                    group.store,
+                    &coven_format::test_utils::only_file(announcement),
+                )
+                .unwrap()
             })
             .collect();
         (counted[1].0, paths)
@@ -306,12 +312,13 @@ async fn a_waiting_reset_keeps_its_body_past_a_newer_announcement_of_equal_cover
         let counted: Vec<_> = announced
             .iter()
             .map(|(slot, announcement)| {
-                (slot.get(), announcement.covers, announcement.snapshot.device)
+                (slot.get(), announcement.covers, announcement.files()[0].device)
             })
             .collect();
         assert_eq!(counted, [(covers + 1, covers, ana.device), (covers + 2, covers, ben.device)]);
-        let waiting = &announced[&coven_merge::slot(covers + 1)].snapshot;
-        coven_sync_objects::snapshot_object::path(group.store, waiting).unwrap()
+        let waiting =
+            coven_format::test_utils::only_file(&announced[&coven_merge::slot(covers + 1)]);
+        coven_sync_objects::snapshot_object::path(group.store, &waiting).unwrap()
     };
 
     pass_grace(&group);
@@ -378,7 +385,7 @@ async fn a_snapshot_past_the_single_request_limit_goes_up_in_parts() {
         let session = ana.history.lock().await;
         coven_sync_objects::snapshot_object::path(
             group.store,
-            &session.history().announcements[&announced].snapshot,
+            &coven_format::test_utils::only_file(&session.history().announcements[&announced]),
         )
         .unwrap()
     };
@@ -419,12 +426,9 @@ async fn an_announcement_counts_only_at_a_breaking_version_its_audience_reached(
         async |ana: &RetentionDevice, ben: &RetentionDevice, breaking_version, purpose| {
             let history = ana.history.lock().await.history().clone();
             let covers = ana.database.applied_slot().await.unwrap();
-            let (announcement, header) = announcement_by(ben, covers);
-            let announcement = coven_format::sequence::SnapshotAnnouncement {
-                breaking_version,
-                purpose,
-                ..announcement
-            };
+            let (announcement, header) = announcement_by(ben, covers, purpose);
+            let announcement =
+                coven_format::sequence::SnapshotAnnouncement { breaking_version, ..announcement };
             history.announcement_allowed(coven_merge::slot(1_000), &header, &announcement)
         };
     let history = ana.history.lock().await.history().clone();
@@ -492,7 +496,9 @@ async fn a_byte_changed_on_the_way_is_read_again(prefix: bool) {
     ana.retention.pass().await.unwrap();
     let slot = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     ben.retention.pass().await.unwrap();
-    let snapshot = ben.history.lock().await.history().announcements[&slot].snapshot.clone();
+    let snapshot = coven_format::test_utils::only_file(
+        &ben.history.lock().await.history().announcements[&slot],
+    );
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
     // Whatever of the prefix Ben's pass kept goes, so the reload reads it.

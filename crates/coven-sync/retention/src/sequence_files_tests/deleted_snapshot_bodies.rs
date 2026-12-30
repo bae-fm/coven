@@ -1,5 +1,5 @@
-//! What a device kept of a snapshot counts only while its body is in storage
-//! (§17.10).
+//! A snapshot counts while a load can start from it, and one prepared for a
+//! raise or a reset that hasn't landed while its file is in storage (§17.10).
 
 use super::*;
 use coven_database::{operation_kind, FileEvidence};
@@ -41,7 +41,11 @@ async fn recorded_absent(device: &RetentionDevice, body: &ObjectPath) -> bool {
 async fn announced_bodies(group: &RetentionGroup, device: &RetentionDevice) -> Vec<ObjectPath> {
     let history = device.history.lock().await.history().clone();
     let bodies = history.announcements.values().map(|announcement| {
-        coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap()
+        coven_sync_objects::snapshot_object::path(
+            group.store,
+            &coven_format::test_utils::only_file(announcement),
+        )
+        .unwrap()
     });
     bodies.collect()
 }
@@ -137,16 +141,22 @@ async fn close<const N: usize>(devices: [RetentionDevice; N]) {
     }
 }
 
+/// Another device of `device`'s member, with the app of [`file_database`].
+async fn laptop_of(group: &RetentionGroup, device: &RetentionDevice) -> RetentionDevice {
+    let (temp, directory) = group.directory();
+    let database = file_database(directory, 1).await;
+    let (ring, storage) = (Some(group.ring.clone()), group.storage.for_device());
+    let laptop = group.attach(temp, device.identity.clone(), ring, storage, database).await;
+    let added = StoreChange::AddDevice { name: "laptop".into(), replaces: None };
+    laptop.operations.administer(added).await.unwrap();
+    laptop
+}
+
 /// Ana's and her laptop's installations of the app of [`file_database`].
 async fn ana_and_her_laptop(group: &RetentionGroup) -> [RetentionDevice; 2] {
     let ana = file_device(group, 1).await;
     group.create(&ana).await;
-    let (temp, directory) = group.directory();
-    let database = file_database(directory, 1).await;
-    let (ring, storage) = (Some(group.ring.clone()), group.storage.for_device());
-    let laptop = group.attach(temp, ana.identity.clone(), ring, storage, database).await;
-    let added = StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None };
-    laptop.operations.administer(added).await.unwrap();
+    let laptop = laptop_of(group, &ana).await;
     ana.retention.pass().await.unwrap();
     [ana, laptop]
 }
@@ -209,171 +219,305 @@ async fn named_by_snapshots_alone(raised: bool) -> NamedBySnapshotsAlone {
     NamedBySnapshotsAlone { group, ana, uploader, object, bodies, ordinary, _copy: copy }
 }
 
-/// The uploader's device has read the snapshots that name its file. Once their
-/// owner deletes the bodies, nothing names it: it deletes it as it asks again.
-async fn a_deleted_body_lets_its_file_go(raised: bool) {
+/// The uploader's device has read the snapshot that names its file. A newer
+/// one leaves the file out, and once the floor names that one, no load can
+/// start from a snapshot that names the file: the device deletes it, and asks
+/// storage about no snapshot. The raise's file is still in storage then, and
+/// its announcement stays.
+async fn a_replaced_snapshot_lets_its_file_go(raised: bool) {
     let NamedBySnapshotsAlone { group, ana, uploader, object, bodies, ordinary, _copy } =
         named_by_snapshots_alone(raised).await;
     seen_by(&uploader, &[&ana], "seen").await;
     uploader.retention.pass().await.unwrap();
-    assert!(stored(&group, &object).await, "the snapshots name it");
-    let bodies = naming(&uploader, &bodies, &object).await;
-    assert!(bodies.contains(&ordinary), "{bodies:?}");
+    assert!(stored(&group, &object).await, "the snapshot names it");
+    assert!(naming(&uploader, &bodies, &object).await.contains(&ordinary));
+
+    ana.operations.snapshot(Audience::Store).await.unwrap();
+    for _ in 0..3 {
+        uploader.retention.pass().await.unwrap();
+    }
+    assert!(stored(&group, &object).await, "the floor names the older snapshot");
+    group.clock.advance(coven_sync_base::GRACE + Duration::from_secs(1));
+    for _ in 0..3 {
+        ana.retention.pass().await.unwrap();
+        uploader.retention.pass().await.unwrap();
+    }
+    assert!(!stored(&group, &object).await, "nothing that a load can read names it");
+    for body in &bodies {
+        assert_eq!(lookups(&uploader, body), 0);
+    }
     if raised {
         let raise = raise_body(&group, &uploader).await;
-        assert!(bodies.contains(&raise), "{bodies:?}");
-    }
-    let asked: Vec<usize> = bodies.iter().map(|body| lookups(&uploader, body)).collect();
-    ana.storage.set_faults(Faults::none()).await;
-    for body in &bodies {
-        group.storage.delete(body).await.unwrap();
-    }
-    uploader.retention.pass().await.unwrap();
-    assert!(stored(&group, &object).await, "the wait is not over");
-
-    group.clock.advance(LONGEST_WAIT);
-    uploader.retention.pass().await.unwrap();
-    assert!(!stored(&group, &object).await, "nothing names it");
-    for (body, asked) in bodies.iter().zip(asked) {
-        assert!(recorded_absent(&uploader, body).await);
-        assert_eq!(lookups(&uploader, body), asked + 1);
-        let kept = uploader.database().retained_observation(body.as_str().to_owned());
-        assert!(kept.await.unwrap().is_none(), "what was kept of it goes");
+        assert!(stored(&group, &raise).await);
+        assert!(announced_bodies(&group, &uploader).await.contains(&raise));
     }
     close([ana, uploader]).await;
 }
 
 #[tokio::test]
-async fn a_deleted_snapshot_body_lets_the_file_it_alone_named_go() {
-    a_deleted_body_lets_its_file_go(false).await;
+async fn a_file_that_a_replaced_snapshot_alone_names_goes() {
+    a_replaced_snapshot_lets_its_file_go(false).await;
 }
 
 #[tokio::test]
-async fn a_deleted_raise_body_lets_the_file_it_named_go_while_its_announcement_stays() {
-    a_deleted_body_lets_its_file_go(true).await;
+async fn a_file_that_a_past_raise_names_goes_while_the_raises_file_stays() {
+    a_replaced_snapshot_lets_its_file_go(true).await;
 }
 
-/// While every candidate waits for another device a pass makes no request for
-/// a snapshot. Then a body that exists keeps its file, and is asked about on
-/// the schedule of §6.7, which survives a reopen and which the person's retry
-/// ends, and never downloaded again. A snapshot that names no candidate is
-/// never asked about.
-#[tokio::test]
-async fn a_body_that_exists_keeps_its_file_and_is_asked_about_as_its_wait_ends() {
-    let NamedBySnapshotsAlone { group, ana, uploader: mut ben, object, bodies, ordinary, _copy } =
-        named_by_snapshots_alone(false).await;
-    let body = &ordinary;
-    let requested = |ben: &RetentionDevice| {
-        bodies.iter().map(|body| (lookups(ben, body), reads(ben, body))).collect::<Vec<_>>()
-    };
-    let before = requested(&ben);
-    for _ in 0..3 {
-        ben.retention.pass().await.unwrap();
-    }
-    assert_eq!(requested(&ben), before, "Ana has not written since");
-    // Ana's newer snapshot leaves the file out.
-    ana.retention.pass().await.unwrap();
-    let newer = ana.operations.snapshot(Audience::Store).await.unwrap();
-    let newer = announced_body(&group, &ana, newer).await;
-    seen_by(&ben, &[&ana], "seen").await;
-    let downloaded = reads(&ben, body);
-    assert!(downloaded > 0, "Ben read what it names");
-    let (asked, of_newer) = (lookups(&ben, body), lookups(&ben, &newer));
-    for _ in 0..3 {
-        ben.retention.pass().await.unwrap();
-    }
-    assert_eq!(lookups(&ben, body), asked + 1, "it asks once, then waits a second");
-    group.clock.advance(Duration::from_secs(1));
-    for _ in 0..3 {
-        ben.retention.pass().await.unwrap();
-    }
-    assert_eq!(lookups(&ben, body), asked + 2);
-    group.clock.advance(Duration::from_secs(1));
-    ben.retention.pass().await.unwrap();
-    assert_eq!(lookups(&ben, body), asked + 2, "the second wait is 2 seconds");
-    assert_eq!(reads(&ben, body), downloaded, "no body is downloaded again");
-    assert_eq!(lookups(&ben, &newer), of_newer, "it names no candidate");
-    assert!(ben.database().pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
-
-    // The person's retry ends the wait, and a network report doesn't.
-    let waits = ben.inner.inner.dependencies.waits.clone();
-    waits.report_network();
-    waits.end_reported_waits(NetworkOwner::Connection).await.unwrap();
-    ben.retention.pass().await.unwrap();
-    assert_eq!(lookups(&ben, body), asked + 2);
-    drop(waits.retry_requested().await.unwrap());
-    waits.end_reported_waits(NetworkOwner::Connection).await.unwrap();
-    ben.retention.pass().await.unwrap();
-    assert_eq!(lookups(&ben, body), asked + 3);
-
-    // The third wait is 4 seconds, as the retry kept the backoff.
-    ben = reopened(&group, ben, 1).await;
-    group.clock.advance(Duration::from_secs(3));
-    ben.retention.pass().await.unwrap();
-    assert_eq!(lookups(&ben, body), 0, "the saved wait is not over");
-    group.clock.advance(Duration::from_secs(1));
-    ben.retention.pass().await.unwrap();
-    assert_eq!((lookups(&ben, body), reads(&ben, body)), (1, 0));
-    assert!(stored(&group, &object).await);
-    close([ana, ben]).await;
+/// `device` adds a device of its member and removes it. That one had stored a
+/// file that no record names, and `device` lists it, so each check of its
+/// files reads what may name it. Returns the file.
+async fn left_by_a_removed_device(group: &RetentionGroup, device: &RetentionDevice) -> ObjectPath {
+    let laptop = laptop_of(group, device).await;
+    let object = coven_foundation::id_source::ObjectId(uuid::Uuid::from_u128(100));
+    let left = ObjectPath::file(group.store, laptop.device, object);
+    group.storage.create(&left, b"never named").await.unwrap();
+    device.retention.pass().await.unwrap();
+    let removed = StoreChange::RemoveDevice { device: laptop.device };
+    device.operations.administer(removed).await.unwrap();
+    device.retention.pass().await.unwrap();
+    close([laptop]).await;
+    left
 }
 
-/// Storage fails when it is asked about a body: nothing is deleted, and what
-/// the device kept of the snapshot stays, until a later attempt gets an
-/// answer.
-#[tokio::test]
-async fn a_failed_lookup_deletes_nothing_and_keeps_what_was_read() {
-    let NamedBySnapshotsAlone { group, ana, uploader: ben, object, bodies, ordinary, _copy } =
-        named_by_snapshots_alone(false).await;
-    seen_by(&ben, &[&ana], "seen").await;
-    let bodies = naming(&ben, &bodies, &object).await;
-    for body in &bodies {
-        group.storage.delete(body).await.unwrap();
-    }
-    ben.storage
+/// Ben announces a reset of `audience`, and his claim of its entry fails.
+/// Returns the file that he prepared, and his operation.
+async fn open_reset(
+    group: &RetentionGroup,
+    ben: &RetentionDevice,
+    audience: Audience,
+) -> (ObjectPath, coven_database::OperationId) {
+    let entry = ben.database().applied_slot().await.unwrap() + 2;
+    group
+        .storage
         .set_faults(Faults {
-            status_failures: bodies
-                .iter()
-                .map(|body| (body.clone(), StorageFailure::Network))
-                .collect(),
+            create_failures: [(
+                ObjectPath::slot(group.store, entry.try_into().unwrap()),
+                (StorageFailure::ProviderUnavailable, 503),
+            )]
+            .into(),
             ..Faults::none()
         })
         .await;
-    group.clock.advance(LONGEST_WAIT);
-    ben.retention.pass().await.unwrap();
-    assert!(stored(&group, &object).await);
-    assert!(!recorded_absent(&ben, &ordinary).await);
-    let kept = naming(&ben, &bodies, &object).await;
-    assert_eq!(kept, bodies, "what was read stays");
-
-    ben.storage.set_faults(Faults::none()).await;
-    group.clock.advance(LONGEST_WAIT);
-    ben.retention.pass().await.unwrap();
-    assert!(recorded_absent(&ben, &ordinary).await);
-    assert!(!stored(&group, &object).await);
-    close([ana, ben]).await;
+    assert!(ben.operations.reset(audience).await.is_err());
+    group.storage.set_faults(Faults::none()).await;
+    let bodies = announced_bodies(group, ben).await;
+    let operations = ben.database().operations().await.unwrap();
+    let operation = operations
+        .into_iter()
+        .find(|record| record.kind == operation_kind::SEQUENCE)
+        .expect("Ben's reset waits");
+    (bodies.into_iter().last().expect("Ben announced it"), operation.id)
 }
 
-/// Ana can't read Ben's Gifts snapshot, which stops her deletion. Each attempt
-/// of the files operation asks whether it is there, and once Ben has deleted
-/// the body her next one deletes her file, having read none of the body.
-#[tokio::test]
-async fn a_deleted_body_nobody_here_can_read_stops_no_deletion() {
+/// Ben gave up a reset of the store that he had announced, as Ana took his
+/// admin role before its entry landed. Carol had read the file he prepared,
+/// which alone names her stored recording: the floor has deleted the slots
+/// that did, and she has made the recording device-only. She doesn't know yet
+/// whether his file is in storage.
+struct NamedByAnAbandonedReset {
+    group: RetentionGroup,
+    ana: RetentionDevice,
+    ben: RetentionDevice,
+    carol: RetentionDevice,
+    object: ObjectPath,
+    /// The file that Ben prepared.
+    body: ObjectPath,
+    _copy: tempfile::TempDir,
+}
+
+/// Build [`NamedByAnAbandonedReset`]. With `refused`, storage refuses Ben the
+/// deletion of his file.
+async fn named_by_an_abandoned_reset(refused: bool) -> NamedByAnAbandonedReset {
     let group = RetentionGroup::new();
     let [ana, ben] = admitted_with_files(&group).await;
-    let object = stored_file_whose_row_was_deleted(&group, &ana).await;
+    let carol = file_device(&group, 3).await;
+    group.admit(&ana, &carol).await;
     ben.retention.pass().await.unwrap();
-    insert(ben.database(), "note", "written after the deletion").await;
-    ben.retention.pass().await.unwrap();
-    let gifts = ben.operations.create_circle(&ben.ids, "Gifts").await.unwrap();
-    let announced = ben.operations.snapshot(Audience::Circle(gifts)).await.unwrap();
-    ana.retention.pass().await.unwrap();
+    let (file, object) = stored_recording(&group, &carol, "recording").await;
+    for device in [&carol, &ana, &ben] {
+        device.retention.pass().await.unwrap();
+    }
+    // A snapshot and the floor take away the slots that name the recording.
+    // The large note keeps passes from taking snapshots of their own.
+    insert_large_note(ana.database(), "large").await;
     ana.operations.snapshot(Audience::Store).await.unwrap();
     group.clock.set(UNIX_EPOCH + coven_sync_base::GRACE + Duration::from_secs(1));
     for _ in 0..3 {
-        ana.retention.pass().await.unwrap();
+        for device in [&ana, &ben, &carol] {
+            device.retention.pass().await.unwrap();
+        }
     }
-    let body = announced_body(&group, &ana, announced).await;
+    let left = left_by_a_removed_device(&group, &carol).await;
+    for (device, note) in [(&ana, "from Ana"), (&ben, "from Ben")] {
+        device.retention.pass().await.unwrap();
+        insert(device.database(), note, "written after the listing").await;
+        device.retention.pass().await.unwrap();
+    }
+
+    // Storage lost the other snapshots, so Ben's file alone names the
+    // recording. Carol reads it to delete what her laptop left.
+    let others = announced_bodies(&group, &ben).await;
+    let (body, operation) = open_reset(&group, &ben, Audience::Store).await;
+    for other in &others {
+        group.storage.delete(other).await.unwrap();
+    }
+    carol.retention.pass().await.unwrap();
+    assert!(!stored(&group, &left).await);
+    let only = std::slice::from_ref(&body);
+    assert_eq!(naming(&carol, only, &object).await, only);
+
+    let copy = made_device_only(&carol, file).await;
+    ana.retention.pass().await.unwrap();
+    ana.operations
+        .administer(StoreChange::ChangeRole {
+            member: ben.identity.member(),
+            role: coven_format::admin::MemberRole::Member,
+        })
+        .await
+        .unwrap();
+    if refused {
+        let refused = [(body.clone(), StorageFailure::PermissionDenied)].into();
+        ben.storage.set_faults(Faults { delete_failures: refused, ..Faults::none() }).await;
+    }
+    ben.retention.retry_pending_operation(operation).await.unwrap();
+    assert_eq!(stored(&group, &body).await, refused);
+    for (device, note) in [(&ana, "Ana's last"), (&ben, "Ben's last")] {
+        device.retention.pass().await.unwrap();
+        insert(device.database(), note, "written after the switch").await;
+        device.retention.pass().await.unwrap();
+    }
+    assert_eq!(lookups(&carol, &body), 0);
+    NamedByAnAbandonedReset { group, ana, ben, carol, object, body, _copy: copy }
+}
+
+/// A prepared file that is in storage keeps the files it names, since its
+/// owner's entry may still land. Carol asks whether it is there on the
+/// schedule of §6.7, which survives a reopen and which the person's retry ends,
+/// and never downloads it again.
+#[tokio::test]
+async fn a_prepared_file_is_asked_about_as_its_wait_ends() {
+    let NamedByAnAbandonedReset { group, ana, ben, mut carol, object, body, _copy } =
+        named_by_an_abandoned_reset(true).await;
+    let body = &body;
+    let downloaded = reads(&carol, body);
+    assert!(downloaded > 0, "Carol read what it names");
+    for _ in 0..3 {
+        carol.retention.pass().await.unwrap();
+    }
+    assert_eq!(lookups(&carol, body), 1, "it asks once, then waits a second");
+    group.clock.advance(Duration::from_secs(1));
+    for _ in 0..3 {
+        carol.retention.pass().await.unwrap();
+    }
+    assert_eq!(lookups(&carol, body), 2);
+    group.clock.advance(Duration::from_secs(1));
+    carol.retention.pass().await.unwrap();
+    assert_eq!(lookups(&carol, body), 2, "the second wait is 2 seconds");
+    assert_eq!(reads(&carol, body), downloaded, "it is not downloaded again");
+    assert!(carol.database().pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
+
+    // The person's retry ends the wait, and a network report doesn't.
+    let waits = carol.inner.inner.dependencies.waits.clone();
+    waits.report_network();
+    waits.end_reported_waits(NetworkOwner::Connection).await.unwrap();
+    carol.retention.pass().await.unwrap();
+    assert_eq!(lookups(&carol, body), 2);
+    drop(waits.retry_requested().await.unwrap());
+    waits.end_reported_waits(NetworkOwner::Connection).await.unwrap();
+    carol.retention.pass().await.unwrap();
+    assert_eq!(lookups(&carol, body), 3);
+
+    // The third wait is 4 seconds, as the retry kept the backoff.
+    carol = reopened(&group, carol, 1).await;
+    group.clock.advance(Duration::from_secs(3));
+    carol.retention.pass().await.unwrap();
+    assert_eq!(lookups(&carol, body), 0, "the saved wait is not over");
+    group.clock.advance(Duration::from_secs(1));
+    carol.retention.pass().await.unwrap();
+    assert_eq!((lookups(&carol, body), reads(&carol, body)), (1, 0));
+    assert!(stored(&group, &object).await);
+    close([ana, ben, carol]).await;
+}
+
+/// Storage fails when it is asked about a prepared file: nothing is deleted,
+/// and what the device kept of it stays, until a later attempt gets an answer.
+#[tokio::test]
+async fn a_failed_lookup_deletes_nothing_and_keeps_what_was_read() {
+    let NamedByAnAbandonedReset { group, ana, ben, carol, object, body, _copy } =
+        named_by_an_abandoned_reset(false).await;
+    let only = std::slice::from_ref(&body);
+    carol
+        .storage
+        .set_faults(Faults {
+            status_failures: [(body.clone(), StorageFailure::Network)].into(),
+            ..Faults::none()
+        })
+        .await;
+    carol.retention.pass().await.unwrap();
+    assert!(stored(&group, &object).await);
+    assert!(!recorded_absent(&carol, &body).await);
+    assert_eq!(naming(&carol, only, &object).await, only, "what was read stays");
+
+    carol.storage.set_faults(Faults::none()).await;
+    group.clock.advance(LONGEST_WAIT);
+    carol.retention.pass().await.unwrap();
+    assert!(recorded_absent(&carol, &body).await);
+    assert!(!stored(&group, &object).await);
+    close([ana, ben, carol]).await;
+}
+
+/// Carol learns that Ben deleted the file he prepared as she asks about it,
+/// and deletes hers in the same pass, with no newer announcement. The
+/// announcement of his reset stays.
+#[tokio::test]
+async fn an_abandoned_resets_file_names_nothing() {
+    let NamedByAnAbandonedReset { group, ana, ben, carol, object, body, _copy } =
+        named_by_an_abandoned_reset(false).await;
+    let downloaded = reads(&carol, &body);
+    carol.retention.pass().await.unwrap();
+    assert!(!stored(&group, &object).await, "Carol deletes her file");
+    assert!(recorded_absent(&carol, &body).await);
+    assert_eq!(lookups(&carol, &body), 1);
+    assert_eq!(reads(&carol, &body), downloaded, "it is not read again");
+    let only = std::slice::from_ref(&body);
+    assert!(naming(&carol, only, &object).await.is_empty(), "what was kept of it goes");
+    assert_eq!(announced_bodies(&group, &carol).await.last(), Some(&body));
+    close([ana, ben, carol]).await;
+}
+
+/// Ana announces a snapshot that covers more than Ben's abandoned reset. His
+/// entry can't land any more, so his announcement names nothing: Carol deletes
+/// her file in her next pass, before Ana's snapshot has passed grace, and asks
+/// about Ben's file no more.
+#[tokio::test]
+async fn an_overtaken_resets_file_names_nothing() {
+    let NamedByAnAbandonedReset { group, ana, ben, carol, object, body, _copy } =
+        named_by_an_abandoned_reset(false).await;
+    let only = std::slice::from_ref(&body);
+    ana.operations.snapshot(Audience::Store).await.unwrap();
+    assert_eq!(naming(&carol, only, &object).await, only, "Carol kept what the file names");
+    carol.retention.pass().await.unwrap();
+    assert!(!stored(&group, &object).await, "Carol deletes her file");
+    assert_eq!(lookups(&carol, &body), 0);
+    close([ana, ben, carol]).await;
+}
+
+/// Ana can't read the file that Ben prepared for a reset of Gifts, which stops
+/// her deletion. Each attempt of the files operation asks whether it is there,
+/// and once Ben has deleted it her next one deletes her file, having read none
+/// of his.
+#[tokio::test]
+async fn a_deleted_prepared_file_nobody_here_can_read_stops_no_deletion() {
+    let group = RetentionGroup::new();
+    let [ana, ben] = admitted_with_files(&group).await;
+    let object = left_by_a_removed_device(&group, &ana).await;
+    ben.retention.pass().await.unwrap();
+    insert(ben.database(), "note", "written after the listing").await;
+    ben.retention.pass().await.unwrap();
+    let gifts = ben.operations.create_circle(&ben.ids, "Gifts").await.unwrap();
+    let (body, _) = open_reset(&group, &ben, Audience::Circle(gifts)).await;
+    ana.retention.pass().await.unwrap();
     let waiting = || async {
         let operations = ana.database().operations().await.unwrap();
         operations.into_iter().any(|record| record.kind == operation_kind::SEQUENCE_FILES)
@@ -395,101 +539,4 @@ async fn a_deleted_body_nobody_here_can_read_stops_no_deletion() {
     assert!(!waiting().await);
     assert!(ana.database().pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
     close([ana, ben]).await;
-}
-
-/// Ben abandons a reset he had announced, as Ana takes his admin role before
-/// its entry lands, and deletes its body, whose announcement stays. Carol has
-/// read that body, which names her file: with Ana's snapshot bodies gone too,
-/// she deletes the file as she asks again, with no newer announcement and no
-/// grace passed.
-#[tokio::test]
-async fn an_abandoned_bodys_file_goes_with_no_newer_announcement_or_grace() {
-    let group = RetentionGroup::new();
-    let [ana, ben] = admitted_with_files(&group).await;
-    let carol = file_device(&group, 3).await;
-    group.admit(&ana, &carol).await;
-    ben.retention.pass().await.unwrap();
-    let (file, object) = stored_recording(&group, &carol, "recording").await;
-    stored_recording(&group, &carol, "other").await;
-    for device in [&carol, &ana, &ben] {
-        device.retention.pass().await.unwrap();
-    }
-    // A snapshot and the floor take away the slots that name both files. The
-    // large note keeps passes from taking snapshots of their own.
-    insert_large_note(ana.database(), "large").await;
-    ana.operations.snapshot(Audience::Store).await.unwrap();
-    group.clock.set(UNIX_EPOCH + coven_sync_base::GRACE + Duration::from_secs(1));
-    for _ in 0..3 {
-        for device in [&ana, &ben, &carol] {
-            device.retention.pass().await.unwrap();
-        }
-    }
-    // A candidate the slot of its own deletion keeps naming, so that Carol's
-    // passes read the snapshots.
-    delete_recording(&carol, "other").await;
-    carol.retention.pass().await.unwrap();
-    seen_by(&carol, &[&ana, &ben], "other").await;
-
-    // Ben's reset announces its body, and his claim of its entry fails.
-    let entry = ben.database().applied_slot().await.unwrap() + 2;
-    group
-        .storage
-        .set_faults(Faults {
-            create_failures: [(
-                ObjectPath::slot(group.store, entry.try_into().unwrap()),
-                (StorageFailure::ProviderUnavailable, 503),
-            )]
-            .into(),
-            ..Faults::none()
-        })
-        .await;
-    let traced = ben.storage.request_trace().len();
-    assert!(ben.operations.reset(Audience::Store).await.is_err());
-    group.storage.set_faults(Faults::none()).await;
-    let body = ben.storage.request_trace()[traced..]
-        .iter()
-        .find_map(|request| match request {
-            MemoryRequest::Create(path) if path.snapshot_id().is_some() => Some(path.clone()),
-            _ => None,
-        })
-        .expect("Ben announced a body");
-    carol.retention.pass().await.unwrap();
-    let only = std::slice::from_ref(&body);
-    assert_eq!(naming(&carol, only, &object).await, only);
-    let _copy = made_device_only(&carol, file).await;
-
-    ana.retention.pass().await.unwrap();
-    ana.operations
-        .administer(StoreChange::ChangeRole {
-            member: ben.identity.member(),
-            role: coven_format::admin::MemberRole::Member,
-        })
-        .await
-        .unwrap();
-    let operation = ben
-        .database()
-        .operations()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|record| record.kind == operation_kind::SEQUENCE)
-        .expect("Ben's reset waits")
-        .id;
-    ben.retention.retry_pending_operation(operation).await.unwrap();
-    assert!(!stored(&group, &body).await, "Ben deletes his body");
-
-    let announced = carol.history.lock().await.history().announcements.len();
-    let downloaded = reads(&carol, &body);
-    seen_by(&carol, &[&ana, &ben], "after").await;
-    for other in announced_bodies(&group, &carol).await {
-        group.storage.delete(&other).await.unwrap();
-    }
-    group.clock.advance(LONGEST_WAIT);
-    carol.retention.pass().await.unwrap();
-    assert!(!stored(&group, &object).await, "Carol deletes her file");
-    assert!(recorded_absent(&carol, &body).await);
-    assert!(lookups(&carol, &body) > 0);
-    assert_eq!(reads(&carol, &body), downloaded, "the body is not read again");
-    assert_eq!(carol.history.lock().await.history().announcements.len(), announced);
-    close([ana, ben, carol]).await;
 }

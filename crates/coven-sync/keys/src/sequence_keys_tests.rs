@@ -396,8 +396,12 @@ async fn after_a_removal_the_next_write_and_snapshot_open_only_with_the_replacem
     assert!(matches!(refused, Err(SyncError::KeyUnavailable { .. })), "{refused:?}");
 
     let announced = history.announcements[&announcement].clone();
-    let snapshot_path =
-        coven_sync_objects::snapshot_object::path(group.store, &announced.snapshot).unwrap();
+    let file = &announced.files()[0];
+    let snapshot_path = coven_sync_objects::snapshot_object::path(
+        group.store,
+        &coven_format::test_utils::only_file(&announced),
+    )
+    .unwrap();
     let snapshot = coven_sync_objects::snapshot_object::SnapshotObject::read_prefix(
         ana.database(),
         ana.dependencies.storage.as_ref(),
@@ -406,12 +410,12 @@ async fn after_a_removal_the_next_write_and_snapshot_open_only_with_the_replacem
     .await
     .unwrap();
     snapshot
-        .read_body(ana.dependencies.storage.as_ref(), &ring, &announced, None, None)
+        .read_body(ana.dependencies.storage.as_ref(), &ring, &announced, file, None, None)
         .await
         .map(drop)
         .expect("the replacement keys open the snapshot");
     let refused = snapshot
-        .read_body(ana.dependencies.storage.as_ref(), &removed_ring, &announced, None, None)
+        .read_body(ana.dependencies.storage.as_ref(), &removed_ring, &announced, file, None, None)
         .await
         .map(drop);
     assert!(matches!(refused, Err(SyncError::KeyUnavailable { .. })), "{refused:?}");

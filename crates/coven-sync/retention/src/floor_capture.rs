@@ -14,7 +14,7 @@ use std::{
 };
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(super) struct FloorCapture {
+pub(crate) struct FloorCapture {
     /// The pointer this write observed, which its replacement is conditional
     /// on; none while the store has no floor.
     pub(super) previous: Option<StoredObject>,
@@ -29,7 +29,7 @@ pub(super) struct FloorCapture {
     #[serde(with = "coven_database::slot_json")]
     pub(super) first: Slot,
     #[serde(with = "coven_database::slot_json::list")]
-    pub(super) announcements: Vec<Slot>,
+    pub(crate) announcements: Vec<Slot>,
     pub(super) at: u64,
     pub(super) key: KeyId,
     #[serde(with = "coven_database::slot_json::list")]
@@ -37,8 +37,8 @@ pub(super) struct FloorCapture {
     pub(super) name: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
-pub(super) struct FloorArtifact {
-    pub(super) capture: FloorCapture,
+pub(crate) struct FloorArtifact {
+    pub(crate) capture: FloorCapture,
     /// The body's size, and the digest of its complete bytes.
     pub(super) size: u64,
     pub(super) digest: [u8; 32],

@@ -70,9 +70,7 @@ impl Retention {
             {
                 continue;
             }
-            let previous = session.history().announcements.iter().rev().find(|(_, snapshot)| {
-                snapshot.snapshot.audience == audience && session.history().usable(snapshot)
-            });
+            let previous = session.history().newest_usable(&audience);
             // A circle with no part and no snapshot has an empty body and
             // needs none: no floor names it (§16.4).
             if previous.is_none()
@@ -85,20 +83,8 @@ impl Retention {
             // slots as the last one holds, at any size.
             let (covers, announced, threshold) = match previous {
                 Some((slot, snapshot)) => {
-                    let path = coven_sync_objects::snapshot_object::path(
-                        self.history.store(),
-                        &snapshot.snapshot,
-                    )?;
-                    (
-                        snapshot.covers,
-                        Some(*slot),
-                        self.operations
-                            .immutable_metadata(&path)
-                            .await?
-                            .size
-                            .saturating_mul(SNAPSHOT_GAP_PERCENT)
-                            / 100,
-                    )
+                    let size: u64 = snapshot.files().iter().map(|file| file.size).sum();
+                    (snapshot.covers, Some(slot), size.saturating_mul(SNAPSHOT_GAP_PERCENT) / 100)
                 }
                 None => (0, None, FIRST_SNAPSHOT_BYTES),
             };

@@ -7,20 +7,17 @@ use crate::{
     slot_object::{DigestStream, SignedDigest},
 };
 use coven_crypto::{DerivedKeys, StoreKeyring, SIGNATURE_LEN};
-use coven_database::{DbError, LoadStep, SnapshotFileNames, SnapshotStaging};
+use coven_database::{DbError, SnapshotFileNames, SnapshotStaging};
 use coven_format::{
     chunks::CHUNK_SIZE,
     path::ObjectPath,
     sealed_stream::StreamObjectLayout,
-    sequence::SnapshotAnnouncement,
-    snapshot::{LastClaim, SnapshotHeader, SnapshotRecord},
+    sequence::{SnapshotAnnouncement, SnapshotFile},
+    snapshot::{section, LastClaim, SnapshotHeader, SnapshotRecord},
     snapshot_rows::KeptSlot,
     snapshot_stream::SnapshotChunkDecoder,
 };
-use coven_foundation::{
-    id_source::{DeviceId, ObjectId},
-    progress::ProgressReport,
-};
+use coven_foundation::id_source::{DeviceId, ObjectId};
 use coven_storage::{ObjectStream, StorageFailure};
 use coven_sync_base::{
     write_object::{checked, damaged, database_failure},
@@ -63,28 +60,33 @@ impl<E: Into<SyncError>> From<E> for BodyFailure {
     }
 }
 
+/// Told, as a body arrives, how many of the object's bytes have.
+pub type BodyProgress<'a> = dyn FnMut(u64) + Send + 'a;
+
 /// Sees each opened chunk of a body, in order.
 type EachChunk<'a> = dyn FnMut(&[u8]) -> Result<(), DbError> + Send + 'a;
 
 impl SnapshotObject {
-    /// The uploaded files this snapshot names, read whatever app version
-    /// wrote it (§17.10). They come only from an authenticated snapshot: its
-    /// prefix says what `announcement` does, its body has the announced
-    /// digest, and the device `history` names signed both.
+    /// The uploaded files that this file `file` of the snapshot `announcement`
+    /// names, read whatever app version wrote it (§17.10). They come only from
+    /// an authenticated object: its prefix says what the announcement does, its
+    /// body has the announced digest, and the device `history` names signed
+    /// both.
     pub async fn file_names(
         &self,
         storage: &dyn coven_storage::Storage,
         ring: &StoreKeyring,
         history: &History,
         announcement: &SnapshotAnnouncement,
+        file: &SnapshotFile,
     ) -> Result<BTreeSet<(DeviceId, ObjectId)>, SyncError> {
-        self.check_announced(storage, announcement).await?;
+        self.check_announced(storage, announcement, file).await?;
         let mut names = SnapshotFileNames::new(self.prefix.clone());
         let body = self
-            .read(storage, ring, announcement, None, &mut |chunk| names.read(chunk), None)
+            .read(storage, ring, announcement, file, None, &mut |chunk| names.read(chunk), None)
             .await
             .map_err(|failure| failure.error)?;
-        self.authenticate(history, &announcement.snapshot, &body.digest, &announcement.digest)?;
+        self.authenticate(history, announcement, file, &body.digest)?;
         names.finish().map_err(|error| database_failure(self.path(), error))
     }
 
@@ -95,10 +97,11 @@ impl SnapshotObject {
         storage: &dyn coven_storage::Storage,
         ring: &StoreKeyring,
         announcement: &SnapshotAnnouncement,
+        file: &SnapshotFile,
         staging: Option<&mut SnapshotStaging>,
-        progress: Option<&mut ProgressReport<LoadStep>>,
+        progress: Option<&mut BodyProgress<'_>>,
     ) -> Result<SnapshotBody, SyncError> {
-        self.read_body_confirmed(storage, ring, announcement, staging, progress)
+        self.read_body_confirmed(storage, ring, announcement, file, staging, progress)
             .await
             .map_err(|failure| failure.error)
     }
@@ -108,18 +111,19 @@ impl SnapshotObject {
     /// records are read, and each batch of plaintext goes to `staging`. No
     /// sealed byte is retained (§16.2). A body that fails its checks is read
     /// to its end, so it is refused for its digest first when that differs.
-    /// An interrupted stream starts over. The object's bytes count toward
-    /// the step `progress` is on as they arrive. The body must be the one
-    /// `announcement` names, with its digest.
+    /// An interrupted stream starts over. The object's bytes count in
+    /// `progress` as they arrive. The body must be the one that `announcement`
+    /// names as `file`, with its digest and its number of rows.
     pub async fn read_body_confirmed(
         &self,
         storage: &dyn coven_storage::Storage,
         ring: &StoreKeyring,
         announcement: &SnapshotAnnouncement,
+        file: &SnapshotFile,
         staging: Option<&mut SnapshotStaging>,
-        progress: Option<&mut ProgressReport<LoadStep>>,
+        progress: Option<&mut BodyProgress<'_>>,
     ) -> Result<SnapshotBody, BodyFailure> {
-        self.read(storage, ring, announcement, staging, &mut |_| Ok(()), progress).await
+        self.read(storage, ring, announcement, file, staging, &mut |_| Ok(()), progress).await
     }
 
     async fn read(
@@ -127,9 +131,10 @@ impl SnapshotObject {
         storage: &dyn coven_storage::Storage,
         ring: &StoreKeyring,
         announcement: &SnapshotAnnouncement,
+        file: &SnapshotFile,
         mut staging: Option<&mut SnapshotStaging>,
         each: &mut EachChunk<'_>,
-        mut progress: Option<&mut ProgressReport<LoadStep>>,
+        mut progress: Option<&mut BodyProgress<'_>>,
     ) -> Result<SnapshotBody, BodyFailure> {
         let path = &self.input.object().path;
         let size = self.input.object().size;
@@ -182,14 +187,14 @@ impl SnapshotObject {
                 Err(failure) => return Err(failure.error.into()),
             }
             // Everything but the final signature and what is still to come.
-            if let Some(progress) = progress.as_deref_mut() {
-                progress.done(size - SIGNATURE_LEN as u64 - body.remaining);
+            if let Some(progress) = &mut progress {
+                progress(size - SIGNATURE_LEN as u64 - body.remaining);
             }
         }
         let signature: [u8; SIGNATURE_LEN] =
             body.read(SIGNATURE_LEN).await?.try_into().expect("a signature's length");
-        if let Some(progress) = progress {
-            progress.done(size);
+        if let Some(progress) = &mut progress {
+            progress(size);
         }
         if let Some(response) = &mut body.response {
             if response.read(&mut [0]).await? != 0 {
@@ -197,7 +202,7 @@ impl SnapshotObject {
             }
         }
         let digest = body.digest.finish(signature);
-        if digest.complete() != &announcement.digest {
+        if digest.complete() != &file.digest {
             // Not the announced bytes: refused only when a second read's
             // digest is this read's, else a fault on the way changed one
             // (§19.1).
@@ -223,7 +228,7 @@ impl SnapshotObject {
         checked(path, opening.decoder.finish()).map_err(judged)?;
         let Opening { decoder, mut kept, claims, .. } = opening;
         let header = decoder.header().expect("finished snapshot").clone();
-        if header.id != announcement.snapshot {
+        if header.id != announcement.id(file) || header.counts[section::LISTED] != file.rows {
             return Err(judged(coven_sync_base::write_object::wrong_identity(path)));
         }
         kept.sort_by_key(|slot| slot.original().slot);

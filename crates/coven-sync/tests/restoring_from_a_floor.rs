@@ -141,7 +141,9 @@ async fn floor_store_snapshot(group: &Group, ana: &Device) -> (ObjectPath, u64) 
     let floor = ana.stored_floor().await;
     let history = ana.history().await;
     let announcement = &history.announcements[&floor.header.snapshots[0]];
-    let path = snapshot_object::path(group.store, &announcement.snapshot).unwrap();
+    let path =
+        snapshot_object::path(group.store, &coven_format::test_utils::only_file(announcement))
+            .unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
     (path, size)
 }

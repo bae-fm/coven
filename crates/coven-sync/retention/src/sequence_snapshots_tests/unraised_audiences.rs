@@ -155,9 +155,9 @@ async fn ordinary_store_snapshots(device: &RetentionDevice) -> usize {
         .announcements
         .values()
         .filter(|announcement| {
-            announcement.snapshot.audience == coven_merge::Audience::Store
-                && announcement.snapshot.device == device.device
-                && announcement.purpose == coven_format::sequence::Purpose::Ordinary
+            announcement.audience == coven_merge::Audience::Store
+                && announcement.files()[0].device == device.device
+                && announcement.purpose() == coven_format::sequence::Purpose::Ordinary
         })
         .count()
 }

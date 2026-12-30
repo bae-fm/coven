@@ -247,7 +247,8 @@ async fn newly_readable() -> (Value, Value) {
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
         .await
         .unwrap();
-    let snapshot = ana.history().await.announcements[&snapshot].snapshot.clone();
+    let snapshot =
+        coven_format::test_utils::only_file(&ana.history().await.announcements[&snapshot]);
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     during_load(&ben, path, async {
         let during = ben

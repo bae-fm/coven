@@ -477,12 +477,17 @@ mod sequence {
             )
             .unwrap();
             assert_eq!(announcement.covers, coverage);
-            assert_eq!(announcement.covers, prefix.through);
-            assert_eq!(announcement.purpose, prefix.purpose);
+            assert_eq!(announcement.purpose(), prefix.purpose);
+            assert_eq!(announcement.audience, prefix.audience);
+            assert!(announcement.complete());
+            let file = announcement.files().last().unwrap();
+            assert_eq!((file.after, file.through), (prefix.after, prefix.through));
+            assert_eq!(file.key, prefix.key);
+            assert_eq!(file.size, snapshot.len() as u64);
             let mut digest = ObjectHasher::new();
             digest.update(&snapshot);
-            assert_eq!(&announcement.digest, digest.finish().as_bytes());
-            let id = &announcement.snapshot;
+            assert_eq!(&file.digest, digest.finish().as_bytes());
+            let id = announcement.id(file);
             let path = crate::path::ObjectPath::snapshot(
                 f::STORE_ID,
                 id.audience.clone(),
@@ -515,6 +520,10 @@ mod sequence {
             decoder.finish().unwrap();
             assert_eq!(decoder.header().unwrap().schema_version, 2);
             assert_eq!(included, claims);
+            assert_eq!(
+                file.rows,
+                decoder.header().unwrap().counts[crate::snapshot::section::LISTED]
+            );
             assert!(coverage >= floor.header().first.get() - 1);
         }
         // A stored slot below the advanced floor can still exist until deletion finishes.

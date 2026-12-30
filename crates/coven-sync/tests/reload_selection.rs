@@ -28,20 +28,20 @@ async fn newest_with_floor(damaged: bool) -> (Value, Value) {
     assert!(older < newest);
     let path = coven_sync_objects::snapshot_object::path(
         group.store,
-        &ben_history.announcements[&newest].snapshot,
+        &coven_format::test_utils::only_file(&ben_history.announcements[&newest]),
     )
     .unwrap();
     let candidates: Vec<_> = ben_history
         .announcements
         .iter()
-        .filter(|(_, a)| a.snapshot.audience == Audience::Store && ben_history.usable(a))
+        .filter(|(_, a)| a.audience == Audience::Store && ben_history.usable(a))
         .map(|(slot, a)| json!({"slot":slot.get(),"audience":0,"covers":a.covers}))
         .collect();
     // Hold both possible selections so the retained operation exposes which
     // announcement the public reload chose, independently of equal final rows.
     let old_path = coven_sync_objects::snapshot_object::path(
         group.store,
-        &ana.history().await.announcements[&older].snapshot,
+        &coven_format::test_utils::only_file(&ana.history().await.announcements[&older]),
     )
     .unwrap();
     ben.storage

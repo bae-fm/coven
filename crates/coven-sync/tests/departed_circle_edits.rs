@@ -479,7 +479,7 @@ async fn a_reload_that_replays_the_slot_leaves_the_circle_as_it_is() {
     let covers = history
         .announcements
         .values()
-        .filter(|announcement| announcement.snapshot.audience == Audience::Store)
+        .filter(|announcement| announcement.audience == Audience::Store)
         .map(|announcement| announcement.covers)
         .max()
         .expect("a store snapshot");

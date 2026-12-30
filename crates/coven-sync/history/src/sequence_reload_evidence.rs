@@ -64,7 +64,7 @@ impl SequenceHistory {
             else {
                 unreachable!("floor format requires announcements");
             };
-            let audience = &announcement.snapshot.audience;
+            let audience = &announcement.audience;
             if previous.as_ref().is_some_and(|prior| prior >= audience)
                 || (previous.is_none() && *audience != Audience::Store)
                 || announcement.covers < floor.header.first.get() - 1
@@ -84,7 +84,7 @@ impl SequenceHistory {
         // audiences, and none left out that has an announced snapshot.
         let skipped_snapshot = required.difference(&included).any(|audience| {
             history.announcements.iter().any(|(slot, announced)| {
-                slot.get() <= floor.header.at && announced.snapshot.audience == *audience
+                slot.get() <= floor.header.at && announced.audience == *audience
             })
         });
         if !included.is_subset(&required) || skipped_snapshot {
@@ -97,15 +97,16 @@ impl SequenceHistory {
         Ok(())
     }
 
-    /// A snapshot's signed prefix, checked against its announcement.
+    /// The signed prefix of a snapshot's file, checked against its announcement.
     pub async fn snapshot_prefix(
         &self,
         announcement: &SnapshotAnnouncement,
+        file: &SnapshotFile,
     ) -> Result<SnapshotObject, SyncError> {
-        let path = snapshot_object::path(self.store(), &announcement.snapshot)?;
+        let path = snapshot_object::path(self.store(), &announcement.id(file))?;
         let object =
             SnapshotObject::read_prefix(&self.database, self.storage.as_ref(), &path).await?;
-        object.check_announced(self.storage.as_ref(), announcement).await?;
+        object.check_announced(self.storage.as_ref(), announcement, file).await?;
         Ok(object)
     }
 }

@@ -6,6 +6,8 @@ use crate::test_support::member;
 use crate::test_support::share;
 use crate::test_support::Household;
 use coven_format::admin::MemberRole;
+use coven_format::sequence::SnapshotContent;
+use coven_format::test_utils::announced;
 use coven_merge::slot;
 
 /// A device's removal, or its member's, stops it for good; so does a reset
@@ -440,18 +442,15 @@ fn a_raise_or_reset_of_a_deleted_circle_finds_its_target_gone() {
         let slot = slot(household.slots);
         household.history.announcements.insert(
             slot,
-            SnapshotAnnouncement {
-                snapshot: coven_format::admin::SnapshotId {
+            announced(
+                coven_format::admin::SnapshotId {
                     audience: Audience::Circle(gifts),
                     device: DeviceId(1),
                     number: slot.get(),
                 },
-                covers: slot.get() - 1,
-                breaking_version: 0,
+                slot.get() - 1,
                 purpose,
-                digest: [slot.get() as u8; 32],
-                attests: None,
-            },
+            ),
         );
         slot
     };
@@ -481,17 +480,10 @@ fn the_applied_raises_announcement_of_a_snapshot_counts() {
         number: 1,
     };
     for (at, root) in [(4, 1), (5, 2)] {
-        history.announcements.insert(
-            slot(at),
-            SnapshotAnnouncement {
-                snapshot: snapshot.clone(),
-                covers: 3,
-                breaking_version: 2,
-                purpose: Purpose::Raise(2),
-                digest: [7; 32],
-                attests: Some([root; 32]),
-            },
-        );
+        let mut raise = announced(snapshot.clone(), 3, Purpose::Raise(2));
+        let SnapshotContent::Raise { attests, .. } = &mut raise.content else { unreachable!() };
+        *attests = Some([root; 32]);
+        history.announcements.insert(slot(at), raise);
     }
     let root = |history: &History| {
         let raise = history.attesting_raise(&snapshot).unwrap().unwrap();
@@ -505,31 +497,15 @@ fn the_applied_raises_announcement_of_a_snapshot_counts() {
 #[test]
 fn a_floor_keeps_the_schema_and_reset_selected_at_its_own_prefix() {
     let mut history = History::default();
-    let ordinary = SnapshotAnnouncement {
-        snapshot: coven_format::admin::SnapshotId {
-            audience: Audience::Store,
-            device: DeviceId(1),
-            number: 1,
-        },
-        purpose: Purpose::Ordinary,
-        covers: 10,
-        breaking_version: 0,
-        digest: [7; 32],
-        attests: None,
+    let id = |number| coven_format::admin::SnapshotId {
+        audience: Audience::Store,
+        device: DeviceId(1),
+        number,
     };
-    let prepared = SnapshotAnnouncement {
-        snapshot: coven_format::admin::SnapshotId { number: 2, ..ordinary.snapshot.clone() },
-        purpose: Purpose::Reset,
-        covers: 12,
-        breaking_version: 0,
-        digest: [8; 32],
-        attests: None,
-    };
+    let ordinary = announced(id(1), 10, Purpose::Ordinary);
+    let prepared = announced(id(2), 12, Purpose::Reset);
     history.boundaries.push(coven_database::BoundaryCoverage {
-        boundary: coven_database::Boundary::Reset {
-            entry: slot(15),
-            snapshot: prepared.snapshot.clone(),
-        },
+        boundary: coven_database::Boundary::Reset { entry: slot(15), snapshot: id(2) },
         included: 12,
     });
     assert!(history.usable_at(&ordinary, 11));
@@ -537,3 +513,6 @@ fn a_floor_keeps_the_schema_and_reset_selected_at_its_own_prefix() {
     assert!(!history.usable_at(&ordinary, 15));
     assert!(history.usable_at(&prepared, 15));
 }
+
+#[path = "history_tests/announcements.rs"]
+mod announcements;

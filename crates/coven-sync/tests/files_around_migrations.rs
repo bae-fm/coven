@@ -381,8 +381,8 @@ async fn a_snapshot_whose_raise_has_not_landed_tells_which_files_it_names() {
     let ana = update_app(&group, ana, late, 3).await;
     ana.sync.pass().await.unwrap();
     assert!(ana.history().await.announcements.values().any(|announcement| {
-        announcement.snapshot.device == ben.device_id()
-            && announcement.snapshot.audience == Audience::Store
+        announcement.files()[0].device == ben.device_id()
+            && announcement.audience == Audience::Store
     }));
     assert!(!is_stored(&group, &photo).await);
     for device in [ana, ben] {
@@ -507,7 +507,7 @@ async fn a_snapshot_of_a_newer_version_tells_which_files_it_names() {
         .await
         .announcements
         .values()
-        .any(|announcement| announcement.snapshot.device == ben.device_id()));
+        .any(|announcement| announcement.files()[0].device == ben.device_id()));
     assert!(!is_stored(&group, &photo).await);
     for device in [ana, ben] {
         device.database().close().await.unwrap();

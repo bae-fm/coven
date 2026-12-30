@@ -11,7 +11,7 @@ use coven_database::{AdminEffect, IncomingSlot, SlotContent};
 use coven_format::{
     admin::StoreChange,
     sealed_slot::SlotKind,
-    sequence::{Purpose, SlotFrame},
+    sequence::{Purpose, SlotFrame, SnapshotFile},
     snapshot_rows::{AdminSlot, KeptSlot},
 };
 use coven_foundation::id_source::StoreId;
@@ -242,41 +242,52 @@ impl History {
         }
     }
 
-    /// Whether the announcement at `slot` counts.
+    /// Whether the announcement at `slot` counts. The file of a raise or a
+    /// reset is the announcing device's own. Those of an ordinary snapshot
+    /// cover each slot, and each is in the audience's newest usable
+    /// announcement, or is the announcing device's and goes through the
+    /// audience's last raise or reset (`SnapshotNames.fits`).
     pub fn announcement_allowed(
         &self,
         slot: Slot,
         header: &coven_format::sequence::SlotHeader,
         announcement: &coven_format::sequence::SnapshotAnnouncement,
     ) -> bool {
-        if !effects::belongs(&self.state, &announcement.snapshot.audience, &header.author)
+        if !effects::belongs(&self.state, &announcement.audience, &header.author)
             || !self.state.device_acts_for(&header.device, &header.author)
-            || announcement.snapshot.device != header.device
             || announcement.covers >= slot.get()
+            || !announcement.complete()
         {
             return false;
         }
         let previous = self
             .announcements
             .values()
-            .filter(|prior| prior.snapshot.audience == announcement.snapshot.audience)
+            .filter(|prior| prior.audience == announcement.audience)
             .map(|prior| prior.covers)
             .max();
         let boundary = self
-            .boundaries
-            .iter()
-            .filter(|prior| prior.boundary.snapshot().audience == announcement.snapshot.audience)
-            .map(|prior| prior.boundary.entry().get())
-            .max();
-        // Covering the latest raise, the audience's version at the coverage
-        // is its version now (§16.3).
-        let reached = match announcement.purpose {
-            Purpose::Raise(version) => version,
-            Purpose::Ordinary | Purpose::Reset => {
-                self.state.reached(&announcement.snapshot.audience)
+            .last_boundary(&announcement.audience, u64::MAX)
+            .map(|boundary| boundary.entry().get());
+        let own = |file: &SnapshotFile| {
+            file.device == header.device && boundary.is_none_or(|at| file.through >= at)
+        };
+        let fits = match announcement.prepared() {
+            Some(file) => own(file),
+            None => {
+                let named = self
+                    .newest_usable(&announcement.audience)
+                    .map_or(&[][..], |(_, newest)| newest.files());
+                announcement.files().iter().all(|file| named.contains(file) || own(file))
             }
         };
-        previous.is_none_or(|covers| announcement.covers >= covers)
+        // Covering the latest raise, the audience's version at the coverage
+        // is its version now (§16.3).
+        let reached = match announcement.purpose() {
+            Purpose::Raise(version) => version,
+            Purpose::Ordinary | Purpose::Reset => self.state.reached(&announcement.audience),
+        };
+        fits && previous.is_none_or(|covers| announcement.covers >= covers)
             && boundary.is_none_or(|at| announcement.covers >= at)
             && announcement.breaking_version <= reached
     }

@@ -713,18 +713,15 @@ async fn an_ordinary_announcement_forgets_the_slot_sizes_it_covers() {
                         slot: coven_merge::slot(slot),
                         object: vec![0; 10],
                     },
-                    accepted: Some(coven_format::sequence::SnapshotAnnouncement {
-                        snapshot: coven_format::admin::SnapshotId {
+                    accepted: Some(coven_format::test_utils::announced(
+                        coven_format::admin::SnapshotId {
                             audience: Audience::Store,
                             device: ben,
                             number: slot,
                         },
                         covers,
-                        breaking_version: 0,
                         purpose,
-                        digest: [0; 32],
-                        attests: None,
-                    }),
+                    )),
                 },
             },
             coven_database::test_support::member(1),
@@ -783,17 +780,16 @@ async fn a_refused_announcements_original_is_not_kept() {
                         slot: coven_merge::slot(slot),
                         object: vec![slot as u8; 10],
                     },
-                    accepted: accepted.then(|| coven_format::sequence::SnapshotAnnouncement {
-                        snapshot: coven_format::admin::SnapshotId {
-                            audience: Audience::Store,
-                            device: ben,
-                            number: slot,
-                        },
-                        covers: slot - 1,
-                        breaking_version: 0,
-                        purpose: coven_format::sequence::Purpose::Ordinary,
-                        digest: [0; 32],
-                        attests: None,
+                    accepted: accepted.then(|| {
+                        coven_format::test_utils::announced(
+                            coven_format::admin::SnapshotId {
+                                audience: Audience::Store,
+                                device: ben,
+                                number: slot,
+                            },
+                            slot - 1,
+                            coven_format::sequence::Purpose::Ordinary,
+                        )
                     }),
                 },
             },

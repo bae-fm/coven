@@ -3,7 +3,7 @@
 //! and a floor past history a rebuild reads is reported (§16.6).
 #![cfg(feature = "test-utils")]
 use coven_crypto::MemberIdentity;
-use coven_format::sequence::{SlotFrame, SnapshotAnnouncement};
+use coven_format::sequence::SlotFrame;
 use coven_merge::slot;
 use coven_merge::Audience;
 use coven_merge::Slot;
@@ -264,7 +264,11 @@ async fn a_store_snapshots_original_slots_are_checked_at_their_paths_and_give_th
 
     let ring = ana.ring();
     let announced = history.announcements[&slot].clone();
-    let path = coven_sync_objects::snapshot_object::path(group.store, &announced.snapshot).unwrap();
+    let path = coven_sync_objects::snapshot_object::path(
+        group.store,
+        &coven_format::test_utils::only_file(&announced),
+    )
+    .unwrap();
     let bytes = group.storage.read_object(&path, None).await.unwrap().bytes.to_vec();
     let signed =
         coven_format::sealed_snapshot::SnapshotObjectPrefix::signed_length(&bytes).unwrap();
@@ -303,7 +307,9 @@ async fn a_store_snapshots_original_slots_are_checked_at_their_paths_and_give_th
     let announcement = slot_object::seal_bounded(
         &slot_path,
         &header,
-        &SlotFrame::Announcement(SnapshotAnnouncement { digest, ..announcement }),
+        &SlotFrame::Announcement(coven_format::test_utils::with_only_file(announcement, |file| {
+            file.digest = digest
+        })),
         coven_format::sealed_slot::BoundedSlot::decode(&original).unwrap().prefix,
         &ring,
         &ana.identity,
@@ -535,8 +541,11 @@ async fn rebuild_while<F: std::future::Future<Output = ()>>(
     assert!(!laptop.database().rebuild_plans().await.unwrap().is_empty());
     let history = laptop.history().await;
     let first = history.announcements.values().next().expect("the store's snapshot");
-    let start =
-        coven_sync_objects::snapshot_object::path(below.group.store, &first.snapshot).unwrap();
+    let start = coven_sync_objects::snapshot_object::path(
+        below.group.store,
+        &coven_format::test_utils::only_file(first),
+    )
+    .unwrap();
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();
     laptop.storage.hold_next_read(start, entered, resumed).await;

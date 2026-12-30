@@ -13,6 +13,7 @@ use coven_format::{
     sealed_key::KeyCopyPrefix,
     sealed_slot::{BoxPlace, SlotObjectPrefix},
     sealed_snapshot::SnapshotObjectPrefix,
+    sequence::{Purpose, SnapshotAnnouncement, SnapshotFile},
 };
 use coven_foundation::id_source::KeyId;
 use coven_merge::Audience;
@@ -30,7 +31,7 @@ use std::{
 
 #[path = "snapshot_body.rs"]
 mod body;
-pub use body::{BodyFailure, SnapshotBody};
+pub use body::{BodyFailure, BodyProgress, SnapshotBody};
 
 /// A snapshot object whose prefix has been read.
 pub struct SnapshotObject {
@@ -131,17 +132,23 @@ impl SnapshotObject {
         }
     }
 
-    /// The prefix covers each slot from 1 through what `announcement` says, for
-    /// its purpose. A kept prefix that doesn't is refused only once a second
-    /// read agrees.
+    /// The object is what `announcement` says of its file `file`: its size, and
+    /// in its prefix the audience, the slots and the key. A preparation's file
+    /// has its purpose; what an ordinary snapshot's file was written for is
+    /// checked with its signature. A kept prefix that differs is refused only
+    /// once a second read agrees.
     pub async fn check_announced(
         &self,
         storage: &dyn Storage,
-        announcement: &coven_format::sequence::SnapshotAnnouncement,
+        announcement: &SnapshotAnnouncement,
+        file: &SnapshotFile,
     ) -> Result<(), SyncError> {
-        if self.prefix.after != 0
-            || self.prefix.through != announcement.covers
-            || self.prefix.purpose != announcement.purpose
+        let prefix = &self.prefix;
+        let prepared = announcement.prepared().is_some();
+        if self.size() != file.size
+            || prefix.audience != announcement.audience
+            || (prefix.after, prefix.through, prefix.key) != (file.after, file.through, file.key)
+            || (prepared && prefix.purpose != announcement.purpose())
         {
             let refused = coven_sync_base::write_object::wrong_identity(&self.input.object().path);
             return Err(confirm_prefix(&self.input, storage, refused).await);
@@ -149,16 +156,14 @@ impl SnapshotObject {
         Ok(())
     }
 
-    /// Check the prefix's audience and signature against `history`, and return its author.
+    /// Check that the writer belonged to the audience by `history`, and the
+    /// prefix's signature.
     pub(crate) fn verify_prefix(
         &self,
         history: &History,
         id: &SnapshotId,
-    ) -> Result<coven_foundation::id_source::MemberId, SyncError> {
+    ) -> Result<(), SyncError> {
         let path = &self.input.object().path;
-        if self.prefix.audience != id.audience {
-            return Err(coven_sync_base::write_object::wrong_identity(path));
-        }
         let (author, signer) =
             history.owner(id.device, self.prefix.through).map_err(|cause| damaged(path, cause))?;
         if !history.belonged(&id.audience, &author, self.prefix.through) {
@@ -167,23 +172,40 @@ impl SnapshotObject {
         signer
             .verify_prefix(path.as_str(), &self.prefix_bytes, &self.signature)
             .map_err(|error| damaged(path, Refusal::Signature { cause: Some(Arc::new(error)) }))?;
-        Ok(author)
+        Ok(())
     }
 
-    /// Check the body's digests against the announced digest, then its
-    /// signature and prefix (§16.2, D9).
+    /// Check the signatures of the body and the prefix by the writer that
+    /// `history` gives (§16.2, D9). [`Self::read`] checked the digest `body`
+    /// against the announcement's. An ordinary snapshot
+    /// names no file written for a raise or a reset but the one that the
+    /// audience's last raise or reset loaded: another has rows that the shared
+    /// state never had.
     pub fn authenticate(
         &self,
         history: &History,
-        id: &SnapshotId,
+        announcement: &SnapshotAnnouncement,
+        file: &SnapshotFile,
         body: &SignedDigest,
-        announced: &[u8; 32],
-    ) -> Result<coven_foundation::id_source::MemberId, SyncError> {
-        let (_, signer) = history
-            .owner(id.device, self.prefix.through)
-            .map_err(|cause| damaged(&self.input.object().path, cause))?;
-        body.verify(&self.input.object().path, &signer, Some(announced))?;
-        self.verify_prefix(history, id)
+    ) -> Result<(), SyncError> {
+        let path = &self.input.object().path;
+        let id = announcement.id(file);
+        let (_, signer) =
+            history.owner(id.device, self.prefix.through).map_err(|cause| damaged(path, cause))?;
+        body.verify(path, &signer, None)?;
+        self.verify_prefix(history, &id)?;
+        let loaded = || {
+            history
+                .last_boundary(&announcement.audience, announcement.covers)
+                .is_some_and(|boundary| *boundary.snapshot() == id)
+        };
+        if announcement.prepared().is_none()
+            && self.prefix.purpose != Purpose::Ordinary
+            && !loaded()
+        {
+            return Err(coven_sync_base::write_object::wrong_identity(path));
+        }
+        Ok(())
     }
 }
 

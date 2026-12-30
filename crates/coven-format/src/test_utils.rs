@@ -8,6 +8,7 @@ use crate::admin::*;
 use crate::codes::{InviteAdmits, InviteCode, KeychainRestoreCode, PairingCode, RestoreCode};
 use crate::key::encode_key;
 use crate::objects::*;
+use crate::sequence::{Purpose, SnapshotAnnouncement, SnapshotContent, SnapshotFile};
 use crate::snapshot::{SnapshotEncoder, SnapshotHeader, SnapshotRecord};
 use crate::snapshot_rows::*;
 use crate::value::*;
@@ -36,6 +37,25 @@ pub fn position() -> WriteId {
 /// The fixture write's timestamp.
 pub fn timestamp() -> Timestamp {
     Timestamp::new(6, 3, DeviceId(1)).unwrap()
+}
+/// The id of the one file of the snapshot that `announcement` names.
+pub fn only_file(announcement: &SnapshotAnnouncement) -> SnapshotId {
+    let [file] = announcement.files() else { panic!("the snapshot has one file") };
+    announcement.id(file)
+}
+/// `announcement`, with the one file it names changed by `change`.
+pub fn with_only_file(
+    mut announcement: SnapshotAnnouncement,
+    change: impl FnOnce(&mut SnapshotFile),
+) -> SnapshotAnnouncement {
+    change(match &mut announcement.content {
+        SnapshotContent::Ordinary(files) => match &mut files[..] {
+            [file] => file,
+            _ => panic!("the snapshot has one file"),
+        },
+        SnapshotContent::Raise { file, .. } | SnapshotContent::Reset(file) => file,
+    });
+    announcement
 }
 /// A row with a text key in the store.
 pub fn row() -> RowId {
@@ -251,15 +271,28 @@ pub fn bounded_slot(
     bytes
 }
 /// An earlier snapshot announcement preserved by the fixture snapshot.
-pub fn announcement() -> crate::sequence::SnapshotAnnouncement {
-    crate::sequence::SnapshotAnnouncement {
-        snapshot: snapshot_header().id,
-        covers: 6,
-        breaking_version: 0,
-        purpose: crate::sequence::Purpose::Ordinary,
+pub fn announcement() -> SnapshotAnnouncement {
+    announced(snapshot_header().id, 6, Purpose::Ordinary)
+}
+/// The announcement of a snapshot for `purpose` in one file, `id`, that covers
+/// `covers`, at breaking version 0.
+pub fn announced(id: SnapshotId, covers: u64, purpose: Purpose) -> SnapshotAnnouncement {
+    let file = SnapshotFile {
+        device: id.device,
+        number: id.number,
+        after: 0,
+        through: covers,
+        key: KeyId(Uuid::from_bytes([0x88; 16])),
+        size: 1,
+        rows: 0,
         digest: [0x99; 32],
-        attests: None,
-    }
+    };
+    let content = match purpose {
+        Purpose::Ordinary => SnapshotContent::Ordinary(vec![file]),
+        Purpose::Raise(version) => SnapshotContent::Raise { version, file, attests: None },
+        Purpose::Reset => SnapshotContent::Reset(file),
+    };
+    SnapshotAnnouncement { audience: id.audience, covers, breaking_version: 0, content }
 }
 /// An oracle of applied metadata that tests may populate from streamed records.
 #[derive(Clone)]

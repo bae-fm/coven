@@ -34,12 +34,11 @@ impl StoreDatabase {
         }).await
     }
 
-    /// Confirm that a snapshot no longer protects its checked file references.
-    /// The references become candidates in the same transaction as that fact.
+    /// Record that storage doesn't have the snapshot file `id`, and forget what
+    /// was kept of it.
     pub async fn record_absent_snapshot(
         &self,
         id: coven_format::admin::SnapshotId,
-        files: BTreeSet<(DeviceId, ObjectId)>,
     ) -> Result<(), DbError> {
         self.call(move |inner| {
             let number = std::num::NonZeroU64::new(id.number).ok_or(DbError::DamagedDatabase)?;
@@ -50,7 +49,6 @@ impl StoreDatabase {
                 number,
             );
             inner.access.with_writer(|writer, _| writer.transaction(|db| {
-                for (device, object) in files { insert_candidate(db, device, object)?; }
                 db.execute("INSERT INTO _coven_absent_snapshots(audience,device,number) VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
                     params![&id.audience, id.device, id.number.to_be_bytes()])?;
                 Ok::<_, DbError>(())

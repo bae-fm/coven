@@ -136,6 +136,6 @@ impl FloorSupply<'_> {
             .announcements
             .iter()
             .filter_map(|original| self.history.announcements.get(&original.slot))
-            .find(|announcement| announcement.snapshot.audience == *audience)
+            .find(|announcement| announcement.audience == *audience)
     }
 }

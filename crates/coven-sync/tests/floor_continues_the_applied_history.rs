@@ -484,8 +484,10 @@ async fn a_device_loads_a_second_floor_after_the_first() {
     ana.sync.pass().await.unwrap();
     let (_, at, _) = store_snapshot(&group, &ana).await;
     let mut stale = ana.history().await.announcements[&slot(at)].clone();
-    stale.snapshot.device = carol.device_id();
     stale.covers = 1;
+    let stale = coven_format::test_utils::with_only_file(stale, |file| {
+        (file.device, file.through) = (carol.device_id(), 1);
+    });
     let refused_announcement = applied(&ana).await + 1;
     plant_slot(
         &group,

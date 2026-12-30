@@ -41,7 +41,7 @@ async fn a_floor_names_deleted_circles_and_ones_its_writer_cannot_open() {
         .header
         .snapshots
         .iter()
-        .map(|slot| session.history().announcements[slot].snapshot.audience.clone())
+        .map(|slot| session.history().announcements[slot].audience.clone())
         .collect();
     assert_eq!(
         named,
@@ -127,9 +127,11 @@ async fn a_circle_that_gains_a_part_holds_the_floor_until_it_has_a_snapshot() {
     let floor = ana.stored_floor().await;
     assert!(floor.header.first.get() > part);
     let session = ana.history.lock().await;
-    assert!(floor.header.snapshots.iter().any(|slot| {
-        session.history().announcements[slot].snapshot.audience == Audience::Circle(gifts)
-    }));
+    assert!(floor
+        .header
+        .snapshots
+        .iter()
+        .any(|slot| { session.history().announcements[slot].audience == Audience::Circle(gifts) }));
     drop(session);
     for device in [&ana, &ben] {
         device.database.close().await.unwrap();

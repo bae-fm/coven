@@ -53,13 +53,9 @@ fn selections(history: &History, member: &MemberIdentity, breaking: u32) -> Vec<
         .state
         .readable_audiences(&member.member())
         .into_iter()
-        .map(|audience| {
-            match history.announcements.iter().rev().find(|(_, announcement)| {
-                announcement.snapshot.audience == audience && history.usable(announcement)
-            }) {
-                Some((slot, announcement)) => Selection::Stored((*slot, announcement.clone())),
-                None => Selection::Current(audience),
-            }
+        .map(|audience| match history.newest_usable(&audience) {
+            Some((slot, announcement)) => Selection::Stored((slot, announcement.clone())),
+            None => Selection::Current(audience),
         })
         .collect();
     loadable(history, newest, breaking)
@@ -74,9 +70,9 @@ fn loadable(history: &History, selections: Vec<Selection>, breaking: u32) -> Vec
         .into_iter()
         .map(|selection| match selection {
             Selection::Stored((_, announcement))
-                if history.state.rebuilt_by(&announcement.snapshot.audience, breaking) =>
+                if history.state.rebuilt_by(&announcement.audience, breaking) =>
             {
-                Selection::Current(announcement.snapshot.audience)
+                Selection::Current(announcement.audience)
             }
             selection => selection,
         })

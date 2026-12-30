@@ -383,7 +383,9 @@ pub fn newly_deleted_rows(
 /// forward and is always usable, so a new device replays for its audience
 /// only the slots after it, and those at or below it never count toward that
 /// audience's next snapshot again (§16.2): their records of the audience's
-/// parts go, and each slot's size once no audience's part records it.
+/// parts go, and each slot's size once no audience's part records it. No later
+/// file but a whole one starts before the end of the snapshot's whole file, so
+/// the marks of the slots through there go (§16.1).
 pub fn snapshot_announced(
     db: &StoreSql,
     announcement: &coven_format::sequence::SnapshotAnnouncement,
@@ -391,21 +393,23 @@ pub fn snapshot_announced(
     // No later reset of the audience names less coverage (§16.3).
     coven_database_domains::merge::reset_bytes::bound(
         db,
-        &announcement.snapshot.audience,
+        &announcement.audience,
         announcement.covers,
     )?;
-    if announcement.purpose != coven_format::sequence::Purpose::Ordinary {
+    if announcement.purpose() != coven_format::sequence::Purpose::Ordinary {
         return Ok(());
     }
-    coven_database_domains::history::changed_rows::forget_through(
-        db,
-        &announcement.snapshot.audience,
-        announcement.covers,
-    )?;
+    if let Some(through) = announcement.whole_through() {
+        coven_database_domains::history::changed_rows::forget_through(
+            db,
+            &announcement.audience,
+            through,
+        )?;
+    }
     let covers = announcement.covers.to_be_bytes();
     db.execute(
         "DELETE FROM _coven_write_slot_audiences WHERE audience=?1 AND slot<=?2",
-        sqlive::rusqlite::params![announcement.snapshot.audience, covers],
+        sqlive::rusqlite::params![announcement.audience, covers],
     )?;
     db.execute(
         "DELETE FROM _coven_write_slots WHERE slot<=?1

@@ -529,18 +529,22 @@ async fn a_refused_file_deletion_keeps_the_file_and_stays_visible() {
     ana.database().close().await.unwrap();
 }
 
-/// The snapshots a deletion decision reads are the ones announcements and
-/// the floor name, read by their paths: no pass lists a snapshot folder to
-/// find them (§17.10).
+/// The snapshot covers the slot that took the file's last name away, so it
+/// can't name the file: the deletion doesn't read it, and lists no snapshot
+/// folder (§17.10).
 #[tokio::test]
-async fn file_deletion_reads_the_snapshots_the_floor_names_and_lists_no_snapshot_folder() {
+async fn file_deletion_reads_no_snapshot_that_covers_it_and_lists_no_snapshot_folder() {
     use coven_storage::test_utils::MemoryRequest;
     let (group, ana, object) = ana_with_an_unreferenced_stored_file().await;
     let snapshots = coven_storage::ObjectPrefix::snapshots(group.store);
     let announced = {
         let session = ana.history.lock().await;
         let (_, announcement) = session.history().announcements.last_key_value().unwrap();
-        coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap()
+        coven_sync_objects::snapshot_object::path(
+            group.store,
+            &coven_format::test_utils::only_file(announcement),
+        )
+        .unwrap()
     };
     let before = ana.storage.request_trace().len();
     for _ in 0..3 {
@@ -549,7 +553,7 @@ async fn file_deletion_reads_the_snapshots_the_floor_names_and_lists_no_snapshot
     assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
     let trace = ana.storage.request_trace().split_off(before);
     assert!(
-        trace
+        !trace
             .iter()
             .any(|request| matches!(request, MemoryRequest::Read(path, _) if *path == announced)),
         "the announced snapshot is read: {trace:?}"
@@ -621,7 +625,7 @@ async fn unreadable_evidence_keeps_a_file_and_an_unchanged_pass_reads_it_no_more
         let session = ana.history.lock().await;
         coven_sync_objects::snapshot_object::path(
             group.store,
-            &session.history().announcements[&announced].snapshot,
+            &coven_format::test_utils::only_file(&session.history().announcements[&announced]),
         )
         .unwrap()
     };
@@ -877,8 +881,8 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
     let read = |path: &ObjectPath| {
         trace.iter().any(|request| matches!(request, MemoryRequest::Read(read, _) if read == path))
     };
-    assert!(read(&kept), "the kept announcement's snapshot is read: {trace:?}");
-    assert!(!read(&forgotten), "the forgotten one's is not: {trace:?}");
+    assert!(!read(&forgotten), "the forgotten announcement's snapshot is read: {trace:?}");
+    assert!(!read(&kept), "the kept one covers the deletion: {trace:?}");
     ana.files().close().await;
     ana.database().close().await.unwrap();
 }
@@ -904,10 +908,21 @@ async fn a_snapshot_whose_body_is_gone_past_a_kept_prefix_names_nothing() {
 
     let evidence = ana
         .retention
-        .snapshot_files(&announcement, &history, &group.ring, &Default::default())
+        .snapshot_files(
+            &announcement,
+            &announcement.files()[0],
+            &history,
+            &group.ring,
+            &Default::default(),
+            false,
+        )
         .await;
     assert_eq!(evidence.unwrap(), FileEvidence::Complete(Default::default()));
-    assert!(ana.database().snapshot_absent(announcement.snapshot.clone()).await.unwrap());
+    assert!(ana
+        .database()
+        .snapshot_absent(coven_format::test_utils::only_file(&announcement))
+        .await
+        .unwrap());
     assert!(retained().await.unwrap().is_none());
     ana.database().close().await.unwrap();
 }
@@ -921,6 +936,8 @@ async fn announced_body(
     device: &RetentionDevice,
     slot: coven_merge::Slot,
 ) -> ObjectPath {
-    let id = device.history.lock().await.history().announcements[&slot].snapshot.clone();
+    let id = coven_format::test_utils::only_file(
+        &device.history.lock().await.history().announcements[&slot],
+    );
     coven_sync_objects::snapshot_object::path(group.store, &id).unwrap()
 }

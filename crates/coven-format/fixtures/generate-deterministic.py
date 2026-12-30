@@ -96,6 +96,12 @@ def snapshot_id(audience, device, number):
     return audience + u64(device) + u64(number)
 
 
+def snapshot_file(device, number, after, through, key, sealed, rows):
+    """A file, as the announcement of its snapshot names it."""
+    return (u64(device) + u64(number) + u64(after) + u64(through) + key + u64(len(sealed))
+            + u64(rows) + hashlib.sha256(sealed).digest())
+
+
 def last_claim(device, number, digest):
     assert (number == 0) == (digest is None)
     return frame(6, b"\x0b" + u64(device) + u64(number)
@@ -727,6 +733,13 @@ def copies(sodium):
     return store, circle
 
 
+def listed_rows(header):
+    """How many rows a store snapshot lists, from its header frame's counts."""
+    # The frame's kind, version and length, the id and the schema version.
+    counts = 7 + len(snapshot_id(store_audience(), 1, 1)) + 4
+    return int.from_bytes(header[counts + 16:counts + 24], "big")
+
+
 def main():
     sodium = load_sodium()
     directory = Path(__file__).resolve().parent
@@ -810,9 +823,14 @@ def main():
     store_key, circle_key = copies(sodium)
     # The floor carries original copies and announcement bytes, each at its old path.
     announcement = bounded_slot(sodium, 10, 3, frame(15,
-        snapshot_id(store_audience(), 1, 1) + u64(9) + u32(2) + b"\x01" + u32(2) + hashlib.sha256(snapshot).digest() + b"\x00"), claim=9)
+        store_audience() + u64(9) + u32(2) + b"\x01" + u32(2)
+        + snapshot_file(1, 1, 0, 9, bytes([1]) * 16, snapshot, listed_rows(frames[snapshot_at + 1])) + b"\x00"), claim=9)
     circle_announcement = bounded_slot(sodium, 9, 3, frame(15,
-        snapshot_id(circle_audience(CIRCLE), 1, 1) + u64(8) + u32(0) + b"\x00" + hashlib.sha256(circle_snapshot).digest() + b"\x00"), claim=8)
+        circle_audience(CIRCLE) + u64(8) + u32(0) + b"\x00"
+        + collection([
+            # Another device's whole file, which no fixture has.
+            snapshot_file(2, 1, 0, 5, bytes([3]) * 16, b"whole", 1),
+            snapshot_file(1, 1, 5, 8, bytes([3]) * 16, circle_snapshot, 0)])), claim=8)
     path = STORE_TEXT + b"floors/1/3"
     prefix = bytes([39, 0, 1]) + bytes([1]) * 16 + u64(6)
     prefix += collection([u64(2) + text(store_key), u64(8) + text(circle_key)])

@@ -107,7 +107,9 @@ async fn a_gone_devices_body_only_a_forgotten_announcement_named_goes() {
         insert(phone.database(), id, title).await;
         phone.retention.pass().await.unwrap();
         let slot = phone.operations.snapshot(Audience::Store).await.unwrap();
-        let id = phone.history.lock().await.history().announcements[&slot].snapshot.clone();
+        let id = coven_format::test_utils::only_file(
+            &phone.history.lock().await.history().announcements[&slot],
+        );
         bodies.push(coven_sync_objects::snapshot_object::path(group.store, &id).unwrap());
     }
     laptop.operations.administer(StoreChange::RemoveDevice { device: phone.device }).await.unwrap();
@@ -224,8 +226,8 @@ async fn a_raises_announcement_stays_after_the_floor_passes_it() {
             .announcements
             .iter()
             .find(|(_, announcement)| {
-                announcement.purpose == coven_format::sequence::Purpose::Raise(2)
-                    && announcement.snapshot.audience == Audience::Store
+                announcement.purpose() == coven_format::sequence::Purpose::Raise(2)
+                    && announcement.audience == Audience::Store
             })
             .expect("the raise's announcement")
             .0
@@ -368,6 +370,8 @@ async fn announced_body(
     device: &RetentionDevice,
     slot: coven_merge::Slot,
 ) -> ObjectPath {
-    let id = device.history.lock().await.history().announcements[&slot].snapshot.clone();
+    let id = coven_format::test_utils::only_file(
+        &device.history.lock().await.history().announcements[&slot],
+    );
     coven_sync_objects::snapshot_object::path(group.store, &id).unwrap()
 }
