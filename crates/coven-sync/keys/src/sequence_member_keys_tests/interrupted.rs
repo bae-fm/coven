@@ -212,6 +212,38 @@ async fn a_pass_ends_a_landed_entrys_claim_whatever_the_records_wait_for() {
     ana.database().close().await.unwrap();
 }
 
+/// §13.1: Ana's replacement of her own keys applies, and her custody loses the
+/// store keys before the new pair is installed. The applied history binds her
+/// to the pair she is to install, so the pair she still holds unlocks.
+#[tokio::test]
+async fn an_applied_replacement_awaiting_its_install_still_unlocks() {
+    let group = KeysGroup::new();
+    let ana = group.created().await;
+    let next = ana.database().applied_slot().await.unwrap() + 1;
+    // The copies of the store's key and the private circle's land, then the
+    // replacement's slot, whose reply is lost.
+    let slot = coven_storage::ObjectPath::slot(group.store, (next + 2).try_into().unwrap());
+    ana.storage
+        .set_faults(coven_storage::test_utils::Faults {
+            lose_reply_at: [slot].into(),
+            ..coven_storage::test_utils::Faults::none()
+        })
+        .await;
+    assert!(matches!(ana.keys.replace_member_keys().await, Err(SyncError::Storage(_))));
+    ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
+    // A read applies the replacement, without the pass's step that installs
+    // the pair.
+    ana.keys.sequence.unlock().await.unwrap();
+    let identity = ana.member.read().unwrap().unwrap();
+    let candidate = identity.candidate().expect("the pair awaits its install").public_keys();
+    let state = ana.database().store_state().await.unwrap();
+    assert_eq!(state.members[&identity.member()].keys, candidate);
+    ana.database().close().await.unwrap();
+    let locked = group.open_with(ana._temp, identity, None, group.storage.for_device()).await;
+    locked.sequence.unlock().await.unwrap();
+    locked.database.close().await.unwrap();
+}
+
 /// A call of the app that lands an interrupted replacement's entry claims
 /// nothing with the pair it retired, and journals no request of its own. The
 /// rename it left has no record, and lands once the pair is installed

@@ -5261,11 +5261,33 @@ Ana types her restore code on her new laptop and signs in to her Dropbox. Then:
    can't put its keys back. That holds even when the store key was rotated after
    the replacement, so the old keys can't open the slots that follow: loading
    stops at the first such slot and reports the replacement it already applied,
-   not the key it lacks. It holds too when a floor written after the
-   replacement starts the store, so the old keys find no copy they open: the
-   floor's copies for Ana name her new pair, and finding one for her that her
-   pair can't open is the replacement. The old code fails the same way whether
-   or not history has aged into a floor since.
+   not the key it lacks. An old code also fails with `MemberKeysReplaced` on an
+   installation that applied the replacement in an earlier call. Say Ana's
+   laptop applies the replacement and a slot sealed with the rotated key, its
+   call fails, and she calls again on the laptop with her old code. Before it
+   looks for a store key, the laptop checks the code's pair against what it
+   applied: when that once bound the code's pair and now binds Ana to a pair
+   the laptop neither signs with nor is to install, the call fails, naming the
+   device that wrote the replacement
+   ([`old_pair_answers_whatever_opens`](proofs/sequence/CovenSequence/JoinScan.lean)).
+   When what the laptop applied also removed Ana, the call fails with `Removed`
+   instead, as the check after loading does. The check needs no store key, so it
+   answers the same past a floor, where the old pair opens none. Loading the
+   applied slots first would report the key the old pair lacks
+   ([`later_key_hides_replacement`](proofs/sequence/CovenSequence/JoinScan.lean)).
+   A code's pair that the applied history never bound can be newer than what
+   the laptop applied, so the laptop goes on to look for its keys
+   ([`never_bound_loads`](proofs/sequence/CovenSequence/JoinScan.lean),
+   [`other_binding_alone_is_no_replacement`](proofs/sequence/CovenSequence/JoinScan.lean)).
+   An unlock checks its pair the same way. A device that replaced Ana's keys
+   itself, and applied the replacement without installing the new pair, passes
+   the check and installs that pair (§12.3)
+   ([`uninstalled_pair_loads`](proofs/sequence/CovenSequence/JoinScan.lean)).
+   An old code also fails with `MemberKeysReplaced` on a laptop that applied
+   nothing, when a floor written after the replacement starts the store: the old
+   keys find no copy they open, the floor's copies for Ana name her new pair,
+   and finding one for her that her pair can't open is the replacement. The old
+   code fails the same way whether or not history has aged into a floor since.
 
    The laptop looks in the floor, then in the slots, for a copy that gives its
    pair a store key, and so does an unlock that holds no store key (§13.2
@@ -16797,6 +16819,8 @@ Write-ups explain each model and state its assumptions:
 | Copies sealed to the member's other pairs change nothing a join reads from its scan, under any schedule of retention | `read_ofRequest`, `other_pairs_change_nothing` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | *Body.* A join that reads another pair's copy as its replacement fails while its approval is still to come, and so does a later check, because the phone still has the record that an earlier check met the copy | `other_pair_copy_is_no_replacement` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | *Body.* A restore or an unlock whose scan opens no key gives the same answer, and keeps the same, when it scans again from what it kept over unchanged storage. A second scan from the position alone reports a missing store or a missing key where the first reported a replacement, and a missing store where the first reported a missing key | `second_scan_same_answer`, `position_alone_changes_answer` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.1 |
+| *Body.* A restore or an unlock on an installation whose applied history once bound the call's pair and binds the member to a pair the call neither signs with nor is to install answers without any key, with the removal if that history removed the member and otherwise the replacement; a pair the applied history never bound, and a replacement applied and not yet installed, go on to load | `old_pair_answers_whatever_opens`, `never_bound_loads`, `uninstalled_pair_loads` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.1 |
+| *Body.* Loading the applied slots before checking the bindings reports the missing key instead of the replacement, and a binding to another pair alone says nothing of a newer pair | `later_key_hides_replacement`, `other_binding_alone_is_no_replacement` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.1 |
 | A device approved, then replaced, finds no copy for its pair once the floor's `first` is past both admissions and its key has rotated: its join ends as declined | `replaced_past_the_floor_declines` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | A scan for a member's copies never reads past a damaged slot; recording no block, it reads past the slot once a later floor's `first` passes it, where stopping for good keeps reporting the slot | `damaged_not_passed`, `readOrDamage_undamaged`, `deleted_damage_recovers` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | *Body.* A scan that stops for good at a damaged slot never finds the key a later floor carries | `stop_strands_scan` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |

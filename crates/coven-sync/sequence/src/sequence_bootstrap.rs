@@ -56,11 +56,34 @@ impl Sequence {
         let mut ring = match self.keys.read()? {
             Some(ring) => ring,
             None => {
+                self.check_applied_pair(member).await?;
                 self.bootstrap_keys(session, member, progress.map(KeyScan::new).as_mut()).await?
             }
         };
         self.restore_history(session, &mut ring, member).await?;
         Ok(ring)
+    }
+
+    /// Fail an old pair from the state this installation applied, before it
+    /// looks for a store key: the pair may open no key that loading those
+    /// slots again needs, and past a floor no key at all (§13.1 step 2). A
+    /// pair the state never bound can be newer than what is applied. A
+    /// removed member's old pair fails as removed, as after loading.
+    async fn check_applied_pair(&self, member: &MemberIdentity) -> Result<(), SyncError> {
+        let state = self.database.store_state().await?;
+        let Some(applied) = state.members.get(&member.member()) else {
+            return Ok(());
+        };
+        if member.signs_or_installs(&applied.keys)
+            || !state.bound_keys.contains(&member.keys().public_keys())
+        {
+            return Ok(());
+        }
+        let admission = match applied.removed {
+            true => MemberBinding::Removed,
+            false => MemberBinding::Replaced,
+        };
+        restorable(admission, member, &state)
     }
 
     /// An installation that applied history before it held keys, such as a

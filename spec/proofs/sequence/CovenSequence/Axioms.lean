@@ -491,6 +491,11 @@ import SequenceApply
 #print axioms CovenSequence.JoinScan.read_advance
 #print axioms CovenSequence.JoinScan.second_scan_same_answer
 #print axioms CovenSequence.JoinScan.position_alone_changes_answer
+#print axioms CovenSequence.JoinScan.old_pair_answers_whatever_opens
+#print axioms CovenSequence.JoinScan.never_bound_loads
+#print axioms CovenSequence.JoinScan.uninstalled_pair_loads
+#print axioms CovenSequence.JoinScan.later_key_hides_replacement
+#print axioms CovenSequence.JoinScan.other_binding_alone_is_no_replacement
 
 #print axioms CovenSequence.InviteLifecycle.reachable_inv
 #print axioms CovenSequence.InviteLifecycle.finding_current

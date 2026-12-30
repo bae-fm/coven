@@ -219,18 +219,30 @@ async fn a_waiting_registration_ends_once_its_member_is_removed() {
     owner.close().await;
 }
 
-/// Ana replaces her keys, then restores her laptop from her new code, and the
-/// call fails with her restore recorded and its registration `landed` or
-/// waiting. Past a floor written after the replacement, she retries with her
-/// old code. That call fails with `MemberKeysReplaced`, which says nothing
-/// about the pair the restore recorded: the restore stays listed with that
-/// pair, and resuming finishes it (§13.1).
-async fn a_recorded_restore_retried_with_a_stale_code_stays(landed: bool) {
+/// Ana replaces her keys, the store key rotates, and she writes past the
+/// rotation. She restores her laptop from her new code, and the call fails
+/// with her restore recorded and its registration `landed` or waiting. She
+/// retries with her old code, at once or `past_floor`, a floor written after
+/// the replacement. That call fails with `MemberKeysReplaced`, naming the
+/// device that wrote the replacement the laptop applied (§12.3). It says
+/// nothing about the pair the restore recorded: the restore stays listed with
+/// that pair, and resuming finishes it (§13.1).
+async fn a_recorded_restore_retried_with_a_stale_code_stays(landed: bool, past_floor: bool) {
     let owner = Owner::new(CloudProvider::S3, false).await;
     let stale = owner.code.to_text().unwrap();
     owner.handle.replace_member_keys().await.unwrap();
     owner.sync().await;
+    owner
+        .handle
+        .write(|sql| {
+            sql.execute("INSERT INTO notes(id,body) VALUES('rotated',X'01')", [])?;
+            Ok::<_, CovenError>(())
+        })
+        .await
+        .unwrap();
+    owner.sync().await;
     let current = owner.handle.restore_code().await.unwrap();
+    let written_by = Some(crate::tests::replacer(&owner.handle).await);
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
     let restore = |code: String| {
@@ -256,10 +268,12 @@ async fn a_recorded_restore_retried_with_a_stale_code_stays(landed: bool) {
     owner.storage.set_faults(faults).await;
     assert!(restore(current.clone()).await.is_err());
     owner.storage.set_faults(Faults::none()).await;
-    age_into_a_floor(&owner).await;
+    if past_floor {
+        age_into_a_floor(&owner).await;
+    }
     let retried = restore(stale.to_string()).await;
     assert!(
-        matches!(retried, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { .. }))),
+        matches!(&retried, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { by, .. })) if *by == written_by),
         "{retried:?}"
     );
     assert_eq!(listed(&install, &owner).await, [owner.directory.id()]);
@@ -275,6 +289,8 @@ async fn a_recorded_restore_retried_with_a_stale_code_stays(landed: bool) {
 coven_foundation::test_cases! {
     tokio::test;
     a_recorded_restore_retried_with_a_stale_code_stays;
-    a_registered_restore_retried_with_a_stale_code_stays(true);
-    a_waiting_restore_retried_with_a_stale_code_stays(false);
+    a_registered_restore_retried_with_a_stale_code_stays(true, false);
+    a_waiting_restore_retried_with_a_stale_code_stays(false, false);
+    a_registered_restore_retried_past_a_floor_with_a_stale_code_stays(true, true);
+    a_waiting_restore_retried_past_a_floor_with_a_stale_code_stays(false, true);
 }

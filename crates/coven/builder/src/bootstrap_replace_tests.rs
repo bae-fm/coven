@@ -480,32 +480,127 @@ async fn a_restore_in_place_whose_keys_are_replaced_before_it_resumes_leaves_the
     network.close().await;
 }
 
-/// Carol's laptop stops past its restore's record, its fresh device
-/// registered. Past a floor written after her keys were replaced, she retries
-/// with her old code. That call fails with `MemberKeysReplaced`, which says
-/// nothing about the pair the restore recorded: the record and the new
-/// installation stay, the store refuses opens, and resuming finishes
-/// (§19.3).
-#[tokio::test]
-async fn a_recorded_restore_in_place_retried_with_a_stale_code_stays() {
+/// The store key rotates after Carol's keys are replaced, and Ana writes past
+/// the rotation. Carol's laptop stops past its restore's record, its fresh
+/// device registered. She retries with her old code, at once or `past_floor`,
+/// a floor written after the replacement. That call fails with
+/// `MemberKeysReplaced`, naming Ana's device, which wrote the replacement the
+/// new installation applied (§12.3). It says nothing about the pair the
+/// restore recorded: the record and the new installation stay, the store
+/// refuses opens, and resuming finishes (§19.3).
+async fn a_recorded_restore_in_place_retried_with_a_stale_code_stays(past_floor: bool) {
     let (network, replaced) = Network::with_keys_replaced().await;
     let store = replaced.carol.store;
     let old = held(&replaced.carol.app, store).device.unwrap();
+    network.sync(0).await;
+    let ana = &network.devices[0].handle;
+    ana.write(|sql| {
+        sql.execute("INSERT INTO parents VALUES('rotated','label',1)", [])?;
+        Ok::<_, CovenError>(())
+    })
+    .await
+    .unwrap();
+    network.sync(0).await;
+    let written_by = Some(crate::tests::replacer(ana).await);
     let builder = network.reopen(&replaced.carol).interrupt_after_registering();
     let interrupted = restore(builder, store, &replaced.keys.code).await;
     assert!(matches!(interrupted, Err(BootstrapError::Cancelled)), "{interrupted:?}");
-    for _ in 0..3 {
-        network.move_clock(std::time::Duration::from_secs(31 * 24 * 60 * 60));
-        network.sync(0).await;
+    if past_floor {
+        for _ in 0..3 {
+            network.move_clock(std::time::Duration::from_secs(31 * 24 * 60 * 60));
+            network.sync(0).await;
+        }
     }
     let retried = restore(network.reopen(&replaced.carol), store, &replaced.keys.stale).await;
     assert!(
-        matches!(retried, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { .. }))),
-        "{retried:?}"
+        matches!(&retried, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { by, .. })) if *by == written_by),
+        "{:?}",
+        retried.as_ref().err()
     );
     refuses_opens(&network, &replaced).await;
     restored(&network, &replaced, resume(&network, &replaced).await.unwrap(), old).await;
     network.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_recorded_restore_in_place_retried_with_a_stale_code_stays;
+    a_restore_in_place_retried_with_a_stale_code_stays(false);
+    a_restore_in_place_retried_past_a_floor_with_a_stale_code_stays(true);
+}
+
+/// Carol's laptop loads from her current code, and the call fails past
+/// loading, its restore `recorded` or not: the new installation keeps what it
+/// applied. Ana then replaces Carol's keys again, and Carol calls with her
+/// new code. No slot the installation applied binds that pair, so the call
+/// reads on and finishes (§13.1 step 2).
+async fn a_current_code_finishes_on_an_installation_stopped_before_its_replacement(recorded: bool) {
+    let (network, mut replaced) = Network::with_keys_replaced().await;
+    let store = replaced.carol.store;
+    let old = held(&replaced.carol.app, store).device.unwrap();
+    network.sync(0).await;
+    let ana = &network.devices[0].handle;
+    if recorded {
+        let slot = std::num::NonZeroU64::new(ana.applied_slot().await + 1).unwrap();
+        replaced
+            .carol
+            .storage
+            .set_faults(Faults {
+                create_failures: [(
+                    coven_storage::ObjectPath::slot(store, slot),
+                    (coven_storage::StorageFailure::Network, 503),
+                )]
+                .into(),
+                ..Faults::none()
+            })
+            .await;
+        let failed = restore(network.reopen(&replaced.carol), store, &replaced.keys.code).await;
+        assert!(matches!(failed, Err(BootstrapError::Sync(SyncError::Storage(_)))));
+        replaced.carol.storage.set_faults(Faults::none()).await;
+    } else {
+        // The app's step fails, after loading and before the record.
+        let (_, cancel) = watch::channel(false);
+        let failed = network
+            .reopen(&replaced.carol)
+            .restore_device(
+                store,
+                &replaced.keys.code,
+                Some(carol_key()),
+                "Carol's laptop",
+                |sql| {
+                    sql.execute("INSERT INTO parents VALUES('step','step',1)", [])?;
+                    Ok(())
+                },
+                |_| {},
+                &cancel,
+            )
+            .await;
+        assert!(matches!(
+            failed,
+            Err(BootstrapError::Store(CovenError::Database(
+                DbError::SyncedTableInBulkWrite { .. }
+            )))
+        ));
+    }
+    let pair = coven_crypto::MemberKeys::generate().unwrap();
+    let again =
+        ana.replace_member_keys_for(&replaced.keys.member, pair.public_keys()).await.unwrap();
+    crate::tests::landed(ana, again).await;
+    let current = coven_sync::read_restore_code(&replaced.keys.code).unwrap();
+    replaced.keys.code = coven_format::codes::RestoreCode { member_keys: pair, ..current }
+        .to_text()
+        .unwrap()
+        .to_string();
+    let handle = restore(network.reopen(&replaced.carol), store, &replaced.keys.code).await;
+    restored(&network, &replaced, handle.unwrap(), old).await;
+    network.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_current_code_finishes_on_an_installation_stopped_before_its_replacement;
+    a_recorded_restore_finishes_with_keys_replaced_since_it_loaded(true);
+    an_unrecorded_restore_finishes_with_keys_replaced_since_it_loaded(false);
 }
 
 /// A restore stopped right after its swap leaves the store waiting for it,

@@ -151,6 +151,39 @@ async fn a_replaced_pair_stops_at_its_replacement_before_a_slot_it_cannot_open()
     }
 }
 
+/// §13.1: Ana replaces Ben's pair and then removes him. An installation
+/// loads both with his new pair, and its custody then loses the store keys.
+/// Unlocking it with his old pair answers the removal, as the load with the
+/// new pair would, not the replacement.
+#[tokio::test]
+async fn a_removed_members_old_pair_unlocks_as_removed() {
+    let group = KeysGroup::new();
+    let (ana, ben) = group.admitted().await;
+    let member = ben.identity.member();
+    let newer =
+        coven_crypto::MemberIdentity::new(member, coven_format::test_utils::keys_from_seed(12));
+    ana.replace_member_keys_for(member, newer.keys().public_keys()).await.unwrap();
+    ana.keys
+        .operations
+        .administer(coven_format::admin::StoreChange::RemoveMember { member })
+        .await
+        .unwrap();
+    let phone = group.newcomer(newer, group.storage.for_device()).await;
+    phone.keys.sequence.unlock().await.unwrap();
+    assert!(phone.database.store_state().await.unwrap().members[&member].removed);
+    phone.database.close().await.unwrap();
+    let old =
+        group.open_with(phone._temp, ben.identity.clone(), None, group.storage.for_device()).await;
+    let unlocked = old.sequence.unlock().await;
+    assert!(
+        matches!(unlocked, Err(SyncError::Removed(coven_database::Removal::Member))),
+        "{unlocked:?}"
+    );
+    for database in [&ana.database, &ben.database, &old.database] {
+        database.close().await.unwrap();
+    }
+}
+
 /// Scan `phone`'s store, whose slots end at `end`, for its keys again, after
 /// an earlier scan found none: the scan opens its copy, and reads no slot it
 /// read before.

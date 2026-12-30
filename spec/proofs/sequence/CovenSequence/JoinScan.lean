@@ -479,6 +479,109 @@ theorem position_alone_changes_answer :
       (restore none' none' view none slotKey position).map (·.1) = some .noStore) := by
   simp [restore, read, answer]
 
+/-! ## A call on an installation that applied slots
+
+An installation keeps what it applied: the pair its state binds the member to,
+every pair its history bound, and whether it removed the member (coven.md
+§13.1 step 2). A call on it that
+holds no store key loads the applied slots again once its scan opens one. An
+old pair may open no key rotated after its replacement, and past a floor no
+key at all. So the call checks its pair against the applied bindings before it
+looks for a key. -/
+
+/-- A slot the installation applied: the key that sealed it, and the pair it
+bound to the call's member, if it bound one. -/
+structure InstalledSlot where
+  key : Nat
+  binds : Option Nat
+  deriving DecidableEq
+
+/-- The pair the applied slots bind the member to now. -/
+def boundNow (applied : List InstalledSlot) : Option Nat :=
+  (applied.filterMap InstalledSlot.binds).getLast?
+
+/-- Whether an applied slot ever bound the member to `pair`. -/
+def everBound (applied : List InstalledSlot) (pair : Nat) : Bool :=
+  applied.any (fun slot => slot.binds == some pair)
+
+/-- How a call ends on what its installation applied. -/
+inductive Loaded where
+  /-- The call's pair is an old one. -/
+  | replaced
+  /-- The call's pair is an old one, of a member since removed. -/
+  | removed
+  /-- No copy of the key `key` is for the call's pair. -/
+  | lacksKey (key : Nat)
+  /-- Every applied slot loads, and the forward read goes on. -/
+  | readsOn
+  deriving DecidableEq
+
+/-- Load the slots in order with the keys the call's pair opens. -/
+def load (opens : Nat → Bool) : List InstalledSlot → Loaded
+  | [] => .readsOn
+  | slot :: rest => if opens slot.key then load opens rest else .lacksKey slot.key
+
+/-- What a call with `pair` makes of what its installation applied: an old
+pair's answer from the bindings alone, and otherwise the load. `next` is the
+pair a self-replacement keeps to install (§12.3), and `removed` says the
+applied history removed the member. -/
+def onApplied (opens : Nat → Bool) (pair : Nat) (next : Option Nat) (removed : Bool)
+    (applied : List InstalledSlot) : Loaded :=
+  if boundNow applied != some pair && boundNow applied != next && everBound applied pair then
+    if removed then .removed else .replaced
+  else load opens applied
+
+/-- **An old pair is answered without any key.** The applied history binds the
+member to a pair the call neither signs with nor is to install, and once bound
+the call's pair: the call answers the removal or the replacement, whatever
+keys the pair opens, none included. -/
+theorem old_pair_answers_whatever_opens (opens : Nat → Bool) (pair : Nat) (next : Option Nat)
+    (removed : Bool) (applied : List InstalledSlot)
+    (bound : ∃ slot ∈ applied, slot.binds = some pair) (other : boundNow applied ≠ some pair)
+    (notNext : boundNow applied ≠ next) :
+    onApplied opens pair next removed applied = if removed then .removed else .replaced := by
+  have once : everBound applied pair = true := by
+    simpa [everBound, List.any_eq_true] using bound
+  have another : (boundNow applied != some pair) = true := by
+    simpa using other
+  have unkept : (boundNow applied != next) = true := by
+    simpa using notNext
+  simp [onApplied, once, another, unkept]
+
+/-- **A pair the applied history never bound gets no such answer**: it can be
+newer than what the installation has applied, so the call goes on to load. -/
+theorem never_bound_loads (opens : Nat → Bool) (pair : Nat) (next : Option Nat) (removed : Bool)
+    (applied : List InstalledSlot) (never : ∀ slot ∈ applied, slot.binds ≠ some pair) :
+    onApplied opens pair next removed applied = load opens applied := by
+  have unbound : everBound applied pair = false := by
+    simpa [everBound, List.any_eq_false] using never
+  simp [onApplied, unbound]
+
+/-- **A replacement applied and not yet installed passes**: the device goes on
+to load, and installs the pair it kept (§12.3). -/
+theorem uninstalled_pair_loads (opens : Nat → Bool) (pair : Nat) (next : Option Nat)
+    (removed : Bool) (applied : List InstalledSlot) (kept : boundNow applied = next) :
+    onApplied opens pair next removed applied = load opens applied := by
+  simp [onApplied, kept]
+
+/-- **Counterexample: loading the applied slots first hides the replacement.**
+Slot 1 bound Ana's pair 1 and slot 2 her pair 2; key 2, rotated since, sealed
+slot 3. A call with pair 1 that loads them before it looks at the bindings
+reports the key it lacks. -/
+theorem later_key_hides_replacement :
+    let applied : List InstalledSlot := [⟨1, some 1⟩, ⟨1, some 2⟩, ⟨2, none⟩]
+    let old := fun key : Nat => key == 1
+    onApplied old 1 none false applied = .replaced ∧ load old applied = .lacksKey 2 := by
+  decide
+
+/-- **Counterexample: a binding to another pair doesn't say the call's pair is
+old.** The installation stopped before it applied the replacement of pair 1
+by pair 2: a call with pair 2 reads on. -/
+theorem other_binding_alone_is_no_replacement :
+    let applied : List InstalledSlot := [⟨1, some 1⟩]
+    boundNow applied ≠ some 2 ∧ onApplied (fun _ => true) 2 none false applied = .readsOn := by
+  decide
+
 /-! ## A damaged slot
 
 A scan reads only each slot's clear prefix. A kept slot whose prefix is

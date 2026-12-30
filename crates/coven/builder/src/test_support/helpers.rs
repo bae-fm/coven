@@ -30,6 +30,15 @@ pub async fn passed(handle: &CovenHandle) {
     }
 }
 
+/// The device of `handle`, as `MemberKeysReplaced` names it when it wrote a
+/// member's new keys (§12.3).
+pub async fn replacer(handle: &CovenHandle) -> ReplacingDevice {
+    let members = handle.members().await.unwrap();
+    let own = members.into_iter().find(|member| member.is_self).expect("the device's member");
+    let device = own.devices.into_iter().find(|device| device.is_self).expect("its device");
+    ReplacingDevice { device: NamedDevice { id: device.id, name: device.name }, member: own.id }
+}
+
 /// How many cache files the device keeps.
 pub fn cached(device: &Device) -> usize {
     let cache =

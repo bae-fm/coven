@@ -861,6 +861,14 @@ what make one conditional floor write safe.
   value (`Kept`) answers the same over unchanged storage.
   `position_alone_changes_answer` shows that a second scan from the position
   alone can answer differently.
+- A call on an installation that applied slots checks its pair against the
+  applied bindings before it looks for a key (`onApplied`).
+  `old_pair_answers_whatever_opens` shows that a call with an old pair reports
+  the replacement, or the removal of a removed member, whatever keys the pair
+  opens. `never_bound_loads` shows that a call whose pair the applied history
+  never bound goes on to load, and `uninstalled_pair_loads` that a device goes
+  on to load when its own replacement applied and it hasn't installed the pair. `later_key_hides_replacement` shows that loading the applied
+  slots first reports the missing key instead.
 
 **The coverage argument.** The proof of `read_progress` needs every valid raise or reset of `A`
 above the floor's coverage to cover the floor's snapshot. C6 gives this for a
