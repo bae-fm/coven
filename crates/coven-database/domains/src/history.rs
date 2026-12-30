@@ -2,6 +2,7 @@
 
 pub mod authorship;
 mod authorship_claims;
+pub mod changed_rows;
 pub mod forget_entries;
 pub mod forget_records;
 pub mod own_states;

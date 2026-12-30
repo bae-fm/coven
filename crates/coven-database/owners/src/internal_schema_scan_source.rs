@@ -480,7 +480,7 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
     }
     // A write's whole records while it is judged and applied: a received
     // write's staged in the slot, this device's migration write's kept.
-    if matches!(file, "download_stage.rs" | "judge.rs" | "queued_writes.rs")
+    if matches!(file, "changed_rows.rs" | "download_stage.rs" | "judge.rs" | "queued_writes.rs")
         && sql.contains("{records}")
     {
         return ["temp._coven_received_records", "_coven_migration_records"]

@@ -374,6 +374,11 @@ pub fn snapshot_announced(
     if announcement.purpose != coven_format::sequence::Purpose::Ordinary {
         return Ok(());
     }
+    coven_database_domains::history::changed_rows::forget_through(
+        db,
+        &announcement.snapshot.audience,
+        announcement.covers,
+    )?;
     let covers = announcement.covers.to_be_bytes();
     db.execute(
         "DELETE FROM _coven_write_slot_audiences WHERE audience=?1 AND slot<=?2",

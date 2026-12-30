@@ -86,11 +86,7 @@ pub fn apply<P: coven_database_base::PendingValue>(
             }
             SlotContent::Announcement { original, accepted: Some(announcement) } => {
                 crate::slots::sequence_apply::retain(db, "announcement", original)?;
-                coven_database_domains::merge::reset_bytes::bound(
-                    db,
-                    &announcement.snapshot.audience,
-                    announcement.covers,
-                )?;
+                crate::slots::sequence_apply::snapshot_announced(db, announcement)?;
             }
             // Refused, or at or below the store snapshot's coverage, where
             // the snapshot's originals or this device's own are the kept ones.

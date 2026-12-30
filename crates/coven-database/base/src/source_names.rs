@@ -128,6 +128,17 @@ pub fn table(db: &StoreSql, from: u32, name: &str, to: u32) -> Result<Option<Str
     Ok(db.query_row("SELECT (SELECT target.name FROM _coven_table_origins source JOIN _coven_table_origins target ON target.origin_version=source.origin_version AND target.origin_name=source.origin_name WHERE source.version=?1 AND source.name=?2 AND target.version=?3)",params![from,name,to],|r| r.get(0))?)
 }
 
+/// `table` of version `version`, and each other name that the same table has
+/// had in the versions this device knows. A table that the version doesn't have
+/// has its own name alone.
+pub fn names(db: &StoreSql, version: u32, table: &str) -> Result<Vec<String>, DbError> {
+    Ok(db.query(
+        "SELECT ?2 UNION SELECT other.name FROM _coven_table_origins source JOIN _coven_table_origins other ON other.origin_version=source.origin_version AND other.origin_name=source.origin_name WHERE source.version=?1 AND source.name=?2",
+        params![version, table],
+        |r| r.get(0),
+    )?)
+}
+
 /// The column of `target` at version `to` that `name` of `table` at version
 /// `from` became.
 pub fn column(

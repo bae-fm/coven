@@ -11,7 +11,7 @@ macro_rules! coven_source_names_tables {
                 origin_name TEXT NOT NULL,
                 PRIMARY KEY(version,name)
             ) STRICT, WITHOUT ROWID;
-            CREATE INDEX _coven_table_origin ON _coven_table_origins(version,origin_version,origin_name);
+            CREATE INDEX _coven_table_origin ON _coven_table_origins(origin_version,origin_name,version);
         ");
         $visit!(_coven_column_origins, "
             CREATE TABLE _coven_column_origins (

@@ -174,6 +174,7 @@ mod fixture {
         coven_database_domains::sending::claim::fill_for_plans(&db);
         coven_database_domains::merge::loss_record::fill_for_plans(&db);
         coven_database_domains::history::past_changes::fill_for_plans(&db);
+        coven_database_domains::history::changed_rows::fill_for_plans(&db);
         coven_database_domains::history::forget_records::fill_for_plans(&db);
         coven_database_domains::store::ownership::fill_for_plans(&db);
         crate::database::file_database::cache::tests::fill_for_plans(&db);

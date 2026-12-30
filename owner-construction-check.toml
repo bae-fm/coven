@@ -674,6 +674,7 @@ table_macros = [
     "coven_local_bytes_tables",
     "coven_creations_tables",
     "coven_past_changes_tables",
+    "coven_changed_rows_tables",
     "coven_forgetting_tables",
     "coven_losses_tables",
 ]
@@ -1279,6 +1280,17 @@ homes = [
 tables = [
     "_coven_past_changes",
     "_coven_past_references",
+]
+
+[[database.domains]]
+name = "changed rows"
+owner = "coven_database_owners::database::StoreDatabase"
+homes = [
+    "crates/coven-database/domains/src/history/changed_rows.rs",
+    "crates/coven-schema/src/changed_rows_schema.rs",
+]
+tables = [
+    "_coven_changed_rows",
 ]
 
 [[database.domains]]

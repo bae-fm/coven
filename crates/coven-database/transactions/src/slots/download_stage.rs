@@ -118,6 +118,13 @@ pub fn stage(
     losses_in: impl Fn(&Audience) -> bool,
 ) -> Result<(), DbError> {
     validate(database, call, header, opened)?;
+    if let Some(slot) = slot {
+        for audience in opened {
+            coven_database_domains::history::changed_rows::landed(
+                database, header, audience, slot,
+            )?;
+        }
+    }
     let mut captured = Vec::new();
     for audience in crate::migrations::captured_changes::audiences(database, call, header)? {
         if selected(&audience)? {
@@ -244,6 +251,13 @@ pub fn stage(
     )?;
     let mut parts = BTreeMap::<Audience, WritePart>::new();
     for dismissal in dismissals {
+        if let Some(slot) = slot {
+            coven_database_domains::history::changed_rows::dismissed(
+                database,
+                &dismissal.row,
+                slot,
+            )?;
+        }
         parts
             .entry(dismissal.row.audience.clone())
             .or_insert_with(|| WritePart {

@@ -332,9 +332,9 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
                 "a reload visits every row the rules take out, through the index of rules losses: they are of audiences the reload keeps, and a replaced row can bring back any of them",
             )
         }
-        ("loss_record.rs", sql, "l" | "named") if sql.contains("_coven_table_origins named") => {
+        ("loss_record.rs", sql, "l") if sql.contains("_coven_table_origins named") => {
             Some(
-                "once for each table a migration stops: look at its frozen losses, under each name it has had, which the record of each version's table names gives",
+                "once for each table a migration stops: look at its frozen losses, under each name it has had",
             )
         }
         ("loss_record.rs", "{SELECT} ORDER BY l.id", "l") => {

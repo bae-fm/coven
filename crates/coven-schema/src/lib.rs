@@ -35,6 +35,9 @@ mod sequence;
 #[path = "authorship_schema.rs"]
 mod authorship_schema;
 #[macro_use]
+#[path = "changed_rows_schema.rs"]
+mod changed_rows_schema;
+#[macro_use]
 #[path = "claim_schema.rs"]
 mod claim_schema;
 #[macro_use]
@@ -197,6 +200,7 @@ macro_rules! coven_tables {
         coven_merge_store_tables!($visit);
         coven_write_headers_tables!($visit);
         coven_past_changes_tables!($visit);
+        coven_changed_rows_tables!($visit);
         coven_forgetting_tables!($visit);
         coven_ownership_tables!($visit);
         coven_published_tables!($visit);

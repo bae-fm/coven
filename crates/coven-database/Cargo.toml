@@ -56,6 +56,10 @@ name = "reset_ignored_write_dependency"
 required-features = ["test-utils"]
 
 [[test]]
+name = "changed_rows"
+required-features = ["test-utils"]
+
+[[test]]
 name = "snapshot_preparation"
 required-features = ["test-utils"]
 

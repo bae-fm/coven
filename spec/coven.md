@@ -7556,6 +7556,19 @@ journals, pending records (§19.1), file sources and caches. Reloading keeps all
 of these. A reset clears pending records only as §19.1 describes.
 
 A device snapshots only audiences it can read, and only slots it has applied.
+**Marking changed rows.** Each device records, for each audience, which rows
+changed since the audience's newest ordinary snapshot ([Appendix
+C.1](#c1-covens-tables-in-the-apps-database)). A slot marks each row that its
+opened parts name, with the slot's number, also when the device refuses the
+change. It marks the row under each name that the row's table has had, because a
+past change and a frozen lost value keep the name that their write used. Ana's
+app renamed `notes` to `memos`. Ben's edit of `memos/42` can end a past change
+that a record files under `notes/42`, so his slot marks both names. A write that
+dismisses a lost value marks the row under the one name that the lost value has,
+and changes nothing under another. An ordinary announcement deletes the marks
+that it covers. A load deletes each mark of an audience that it replaces, and
+the slots that it applies after the snapshot mark their rows again.
+
 Its own local writes that have no slot yet stay outside the snapshot.
 
 #### 16.2 Taking a snapshot
@@ -15015,6 +15028,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_own_reads` | for each migration of an own state, the last of this device's writes that the migration read, and the breaking version that the audience's rows had then (§18.5) |
 | `_coven_captured_changes` | each change that a migration of an own state read in this device's queue, with whether that migration saw it refused and whether it is refused now (§18.5); the rows go when no audience is in an own state |
 | `_coven_migration_writes` | each migration write that landed or waits in this device's queue, with its `read_through` and its app's schema version: they tell what a write had read of an audience (§18.5) |
+| `_coven_changed_rows` | for each audience, the last slot that could have changed a row's shared record, under each name that the row's table has had, for the slots since the audience's newest ordinary snapshot; a load deletes the rows of an audience that it replaces, and an ordinary announcement those that it covers (§16.1) |
 | `_coven_forgotten_entries` | the slot through which this device has looked at every applied-write entry, and the latest stamped entry at or below it, which stays; a reload or a dropped table or column clears it, since entries it passed can come back or lose what kept them (§16.7) |
 | `_coven_unnamed_writes` | the applied writes something stopped naming since the last applied slot: a merge row's cell or generation that moved to another write, a lost value that went, the counted state let go, a device's last landed write a later one replaced. The next applied slot looks at each again (§16.7) |
 | `_coven_write_evidence` | the signed header evidence of each write that has a row in `_coven_part_leaves` or `_coven_part_proofs`, this device's own member's writes included: its cleartext prefix, sealed header chunk, part roots and header signature, its schema version, and whether it is a migration write. The row goes with the last of those rows. A migration write has none of them, and its row stays while a claim of it can need it (§16.7). A snapshot this device writes proves authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
