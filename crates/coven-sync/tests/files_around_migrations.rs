@@ -23,10 +23,11 @@ enum Late {
 }
 
 fn tables() -> Vec<SyncedTable> {
-    vec![
-        SyncedTable::new("notes", RowIdentity::SharedKey),
-        SyncedTable::new("files", RowIdentity::SharedKey).file_column(FileColumn::new("file")),
-    ]
+    let files =
+        SyncedTable::new("files", RowIdentity::SharedKey).file_column(FileColumn::new("file"));
+    let mut tables = app_updates::group_tables();
+    tables.push(files);
+    tables
 }
 
 /// The app's migrations, in order. Versions 3 and 4 are breaking and keep the
@@ -37,15 +38,7 @@ fn migrations(late: Late) -> [Migration; 4] {
         Late::Kept => OldWrites::Convert(Arc::new(|_| Ok(()))),
     };
     [
-        Migration::addition(
-            1,
-            "notes",
-            "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
-             CREATE TABLE pins(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
-               title TEXT NOT NULL);
-             CREATE TABLE deeds(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
-               title TEXT NOT NULL)",
-        ),
+        app_updates::group_migration(),
         Migration::addition(
             2,
             "files",
