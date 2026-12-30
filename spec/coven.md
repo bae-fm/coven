@@ -7400,10 +7400,11 @@ The laptop still shows 'red scarf'
 
 - **The merge is the one every write gets.** Cells merge, removals and lost
   values count, and a later migration converts the rows. The merge refuses the
-  same changes here as elsewhere: one that builds on a dropped source (§9.5), or
-  one of a row that another member owns (§9.6). Slot cut-off never refuses a
-  device's own write (§14.1). The changes of a migration's captured write (§18.3)
-  merge the same way.
+  same changes here as elsewhere: one that builds on a dropped source (§9.5), one
+  of a row that another member owns, or one of an admin table's row once its
+  author is no admin (§9.6). Slot cut-off never refuses a device's own write
+  (§14.1). The changes of a migration's captured write (§18.3) merge the same
+  way.
 - **The step that moves the device past the slot merges it,** whatever the
   claim's settlement says by then (§5.1): the slot's own transaction, or a load's
   (§16.5). A load knows that the write landed from the claim records that it

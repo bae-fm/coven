@@ -1,6 +1,7 @@
 //! What an audience's device does from the change that turns a verdict until its
 //! rebuild commits.
 use super::*;
+use coven_database::{Replacement, RowAuthorizationFailure};
 
 /// Ben's app migrates over his edit of the rule, and he edits the note after it.
 /// The edit of the rule is refused. Until the rebuild commits, his app reads the
@@ -533,9 +534,19 @@ async fn a_load_of_another_circle_past_the_raises(leaves: bool) {
     let raised = vec!["FIRST".to_string(), "carol".to_string()];
     assert_eq!(read(ben.database(), PINS).await, if leaves { pins } else { raised });
     settle(&[&ben, &carol]).await;
-    // The lost value of Garden's seal is for those who read Garden.
+    // Each lists the rule and the seal. Once Ben has left Garden, his device
+    // merges his edit of the seal from its own record, where the raise that it
+    // didn't load judges nothing (§15.8): only an admin may make that edit.
+    // Carol's device, and his while he reads Garden, lose it to the raise.
     each_shows(&[&carol], NOTES, &["carol"], 2).await;
-    each_shows(&[&ben], NOTES, &["carol"], if leaves { 1 } else { 2 }).await;
+    each_shows(&[&ben], NOTES, &["carol"], 2).await;
+    let lost = ben.database().lost_values().await.unwrap();
+    let seal = lost.iter().find(|value| value.table == "seals").unwrap();
+    let not_admin = matches!(
+        seal.replaced_by,
+        Replacement::NotAuthorized { reason: RowAuthorizationFailure::NotAdmin, .. }
+    );
+    assert_eq!(not_admin, leaves, "{seal:?}");
     close([ana, ben, carol]).await;
 }
 
