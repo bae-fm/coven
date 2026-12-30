@@ -132,8 +132,8 @@ impl StoreDatabase {
 
     /// Commit one complete slot, its claim number and every readable effect.
     /// Authentication failure rolls back the slot and leaves its predecessor
-    /// applied. `writers` are the other devices that can still write once
-    /// the slot is applied, which kept records wait for (§16.7).
+    /// applied. `writers` are the devices that can still write once the slot
+    /// is applied, this one among them, which kept records wait for (§16.7).
     pub async fn apply_slot<P, R, F>(
         &self,
         incoming: coven_database_transactions::IncomingSlot<

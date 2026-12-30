@@ -193,7 +193,7 @@ impl Retention {
     /// count (§14.1), and this device's own unpublished writes protect what
     /// they name locally.
     async fn seen_by_all(&self, session: &Session) -> Result<impl Fn(Slot) -> bool, SyncError> {
-        let writers = session.history().writers(self.device);
+        let writers = session.history().writers().besides(self.device);
         let reads = self.database.published_reads(writers.devices().collect()).await?;
         let through = writers.through(&reads);
         Ok(move |since: Slot| since.get() <= through)

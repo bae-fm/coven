@@ -106,8 +106,8 @@ async fn land(db: &StoreDatabase, slot: u64, write: WriteRecord, writers: &[Devi
     try_land(db, slot, write, writers).await.unwrap();
 }
 
-/// Apply `write` alone in `slot`, with `writers` the other devices that can
-/// still write.
+/// Apply `write` alone in `slot`, with `writers` the devices that can still
+/// write.
 async fn try_land(
     db: &StoreDatabase,
     slot: u64,
@@ -189,7 +189,7 @@ async fn overwritten(db: &StoreDatabase, writers: &[DeviceId]) {
     land(db, 4, insert(id(BEN, 3), 4, 3, 2), writers).await;
 }
 
-/// The other devices that can still write to a store that `written_past` gives.
+/// The devices that can still write to a store that `written_past` gives.
 #[derive(Clone, Copy, PartialEq)]
 enum StillWriting {
     BenAndCleo,
@@ -302,19 +302,23 @@ coven_foundation::test_cases! {
     );
 }
 
-/// With no other device that can still write and nothing queued here, no
-/// write still to be judged can name a change that stopped by the applied
-/// slot: each slot forgets what stopped in it, the next one too.
+/// With Ben's device alone in the store, a change that stopped being current
+/// goes once his own last landed write has read the slot where it stopped, and
+/// not in that slot: until then he could still land a write that names it.
 #[tokio::test]
-async fn with_no_other_writer_each_slot_forgets_what_stopped_in_it() {
+async fn a_device_alone_forgets_what_its_own_landed_write_read_past() {
     let (_store, db) = store().await;
-    land(&db, 1, insert(id(BEN, 1), 1, 0, 1), &[]).await;
-    land(&db, 2, update(id(BEN, 2), 2, 1, id(BEN, 1), id(BEN, 1)), &[]).await;
-    land(&db, 3, update(id(CLEO, 1), 3, 2, id(BEN, 1), id(BEN, 2)), &[]).await;
+    let edited =
+        |number, setter| update(id(BEN, number), number, number - 1, id(BEN, 1), id(BEN, setter));
+    land(&db, 1, insert(id(BEN, 1), 1, 0, 1), &[BEN]).await;
+    land(&db, 2, edited(2, 1), &[BEN]).await;
+    land(&db, 3, edited(3, 2), &[BEN]).await;
+    assert_eq!(kept(&db, id(BEN, 2))[0], 1);
+    land(&db, 4, edited(4, 3), &[BEN]).await;
     assert_eq!(kept(&db, id(BEN, 2)), [0; 5]);
-    assert_eq!(kept(&db, id(CLEO, 1))[0], 1);
-    land(&db, 4, update(id(CLEO, 2), 4, 3, id(BEN, 1), id(CLEO, 1)), &[]).await;
-    assert_eq!(kept(&db, id(CLEO, 1)), [0; 5]);
+    assert_eq!(kept(&db, id(BEN, 3))[0], 1);
+    land(&db, 5, edited(5, 4), &[BEN]).await;
+    assert_eq!(kept(&db, id(BEN, 3)), [0; 5]);
     assert_eq!(kept(&db, id(BEN, 1))[0], 1);
 }
 
@@ -597,31 +601,5 @@ async fn a_reload_stages_a_write_whose_entry_was_forgotten_again() {
 
     land(&db, 6, insert(id(BEN, 4), 6, 5, 4), writers).await;
     assert_eq!(entry(&db, id(BEN, 2)), (false, false));
-    db.close().await.unwrap();
-}
-
-/// This device edits row 1 twice in one claim. With no other device that
-/// can still write, the slot that lands them forgets the first edit's
-/// entry: the second replaced its cell and is the latest stamped write. The
-/// claim still finishes, since only a write still queued keeps its entry
-/// with no slot.
-#[tokio::test]
-async fn a_claim_finishes_when_a_write_it_landed_lost_its_entry() {
-    let (_store, db) = store().await;
-    let alone = || Writers::new(BTreeMap::new());
-    coven_database::test_support::sql(&db, "INSERT INTO rows VALUES('1','a','b')").await.unwrap();
-    coven_database::test_support::publish_with(&db, u64::MAX, alone()).await.unwrap();
-    coven_database::test_support::sql(&db, "UPDATE rows SET b='c'").await.unwrap();
-    coven_database::test_support::sql(&db, "UPDATE rows SET b='d'").await.unwrap();
-    let edits: Vec<WriteId> = coven_database::test_support::records(&db)
-        .iter()
-        .map(|record| record.header.position)
-        .collect();
-    assert_eq!(edits.len(), 2);
-
-    coven_database::test_support::publish_with(&db, u64::MAX, alone()).await.unwrap();
-    assert_eq!(entry(&db, edits[0]), (false, false));
-    assert_eq!(entry(&db, edits[1]), (true, true));
-    assert!(db.current_claim().await.unwrap().is_none());
     db.close().await.unwrap();
 }

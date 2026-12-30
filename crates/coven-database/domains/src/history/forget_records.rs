@@ -18,10 +18,10 @@ use coven_merge::{Audience, RowId, RowState, Slot, WriteId};
 use sqlive::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The other devices that can still write: every device besides this one
-/// not gone for good (§14.1), each with the slot whose entry added it, when
-/// known. Stored files (§17.10) and kept records (§16.7) wait for the same
-/// devices.
+/// The devices that can still write: every device not gone for good (§14.1),
+/// this one among them, each with the slot whose entry added it, when known.
+/// Kept records wait for each of them (§16.7), and stored files for each of
+/// them [`besides`](Self::besides) this one (§17.10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Writers(BTreeMap<DeviceId, Option<u64>>);
 
@@ -29,6 +29,12 @@ impl Writers {
     /// The devices, each with the slot that added it, when known.
     pub fn new(devices: BTreeMap<DeviceId, Option<u64>>) -> Self {
         Self(devices)
+    }
+
+    /// These devices without `device`.
+    pub fn besides(mut self, device: DeviceId) -> Self {
+        self.0.remove(&device);
+        self
     }
 
     /// The devices.
@@ -39,8 +45,7 @@ impl Writers {
     /// The greatest slot every one of these devices has seen: each has landed
     /// a write that read through it, or was added after it, so writes nothing
     /// that read less. `reads` holds the `read_through` of each device's last
-    /// landed write, for those that landed one. With no other device, every
-    /// slot.
+    /// landed write, for those that landed one. With no device, every slot.
     pub fn through(&self, reads: &BTreeMap<DeviceId, u64>) -> u64 {
         self.0
             .iter()
@@ -159,12 +164,13 @@ pub fn none_current(
 }
 
 /// Forget every kept record no write still to be judged here can name: those
-/// that stopped being current at or below the slot every other device that
-/// can still write has seen, and this device's queued writes have read
-/// (§16.7). Then forget the applied-write entries no check reads any more
-/// (`forget_entries`). Run in the transaction that applies a slot, after its
-/// writes are judged; it deletes only what nothing can name, so no state is
-/// wrong before it runs.
+/// that stopped being current at or below the slot every device that can
+/// still write has seen, and this device's queued writes have read (§16.7).
+/// The queue counts apart from this device, which keeps and shows it once
+/// it is gone for good and in `writers` no more. Then forget the
+/// applied-write entries no check reads any more (`forget_entries`). Run in
+/// the transaction that applies a slot, after its writes are judged; it
+/// deletes only what nothing can name, so no state is wrong before it runs.
 pub fn forget(
     db: &StoreSql,
     call: &StoreCall<'_>,

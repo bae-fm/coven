@@ -59,11 +59,11 @@ pub enum Standing<T> {
 /// A held source that stopped being current within the write's past counts
 /// as dropped: the write claims to build on a value its author had already
 /// seen replaced, which no genuine write does. One whose write landed but
-/// whose record this device doesn't hold counts as dropped too: devices
-/// forget records at different slots, and a holder drops the same source by
-/// the first rule (§16.7). A migration write whose raise lost to another
-/// device's is such a write: no history holds its changes (§18.8), the
-/// migrating device's own marker among them while it still waits in its
+/// whose record this device doesn't hold counts as dropped too: one device
+/// can hold a record that another has forgotten, and a holder drops the same
+/// source by the first rule (§16.7). A migration write whose raise lost to
+/// another device's is such a write: no history holds its changes (§18.8),
+/// the migrating device's own marker among them while it still waits in its
 /// queue.
 pub fn standing<T>(
     db: &StoreSql,

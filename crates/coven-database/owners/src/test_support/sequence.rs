@@ -66,18 +66,9 @@ pub async fn publish(db: &StoreDatabase) -> Result<(), DbError> {
     publish_through(db, u64::MAX).await
 }
 
-pub async fn publish_through(db: &StoreDatabase, through: u64) -> Result<(), DbError> {
-    publish_with(db, through, crate::test_utils::idle_writers()).await
-}
-
 /// Claim, land and finish this device's queued writes numbered through
-/// `through` as the next slot, with `writers` the other devices that can
-/// still write.
-pub async fn publish_with(
-    db: &StoreDatabase,
-    through: u64,
-    writers: coven_database_domains::Writers,
-) -> Result<(), DbError> {
+/// `through` as the next slot.
+pub async fn publish_through(db: &StoreDatabase, through: u64) -> Result<(), DbError> {
     let records: Vec<_> = crate::test_support::records(db)
         .into_iter()
         .filter(|r| r.header.position.number <= through)
@@ -138,7 +129,7 @@ pub async fn publish_with(
                     writes: records.into_iter().map(|r| stream(r.into())).collect(),
                 },
             },
-            writers,
+            crate::test_utils::idle_writers(),
             || Ok(()),
         )
         .await?;

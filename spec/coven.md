@@ -3586,10 +3586,10 @@ as written, and a later replacement of the cell doesn't clear it.
   old value that happens to be equal, or the write that currently holds the
   generation.
 - **Sources no genuine write names.** A device forgets a change's record once
-  no write still to be judged can genuinely name it (§16.7), and devices
-  forget at different slots. A forged write can still name the change. Two
-  rules make every device judge it alike, whether it still holds the record
-  or not. Each counts the source as dropped:
+  no write still to be judged can genuinely name it, and one device can hold
+  a record that another has forgotten (§16.7). A forged write can still name
+  the change. Two rules make every device judge it alike, whether it still
+  holds the record or not. Each counts the source as dropped:
   - **A source that had stopped being current within the write's past.** A
     kept record carries the slot at which its change stopped being current
     (§16.7). A source that stopped at or below the write's `read_through`
@@ -7854,13 +7854,16 @@ has no stop slot. Its record stays.
 **When a record goes.** A device forgets a change's record once the change
 has a stop slot, say 31, and:
 
-- every other device not gone for good (§14.1) has a landed write, applied
-  here, whose `read_through` is at least 31, or was added after slot 31. This
-  is the test §17.10 makes before deleting stored files;
-- every write in this device's own queue has `read_through` at least 31.
-  Stored files leave the device out, since its queued writes protect what they
-  name locally; here its queued writes will be judged on this device when
-  they land, so they count;
+- every device not gone for good (§14.1), this one among them, has a landed
+  write, applied here, whose `read_through` is at least 31, or was added after
+  slot 31. Before a device deletes stored files, it makes this test of the
+  other devices alone (§17.10), since its own unpublished writes protect the
+  files they name. Here this device counts too, since every device judges what
+  it lands later;
+- every write in this device's own queue has `read_through` at least 31. While
+  the device can still write, its last landed write read no further than those,
+  so the queue adds nothing. A device gone for good isn't counted and keeps its
+  queue, whose edits it still shows over the shared rows (§14.1);
 - the change isn't the creation of a row of an owner table that section 5 lists
   ([format.md D7.4](format.md#d74-creations-section-5)): a snapshot proves
   who made an owned row from it
@@ -7961,15 +7964,28 @@ above read
 
 **Edge cases.**
 
-- **An idle device holds records back.** Ben's phone in a drawer holds back
-  every record that stopped after its last landed write, as it holds stored
-  files (§17.10). Removing the phone lets them go.
-- **A device alone in the store** forgets a record once its own queued
-  writes have read past the stop slot.
-- **Devices forget at different slots.** Ana's laptop counts its own queue,
-  where Ben's phone counts the writes Ana's laptop landed. While one has
-  forgotten a record and another holds it, §9.5's two rules make them judge a
-  forged write naming it alike.
+- **An idle device holds records back.** Ben's phone in a drawer holds back, on
+  every device and on itself, every record that stopped after its last landed
+  write, as it holds stored files (§17.10). Removing the phone lets them go.
+- **A device alone in the store** forgets a record once a write that it made
+  after it had applied the stop slot has landed.
+- **A device that reads and never writes** holds back every record that stopped
+  since it was added, on itself as on the others.
+- **The device that forgets could itself be the forger.** Ben's edit x was
+  replaced at slot 40, and his last landed write read through slot 20. Were
+  Ben's phone to leave itself out and forget x once the others had read past 40,
+  a changed app on it could announce a snapshot without x's record and then land
+  an edit that names x and claims to have read through 30. §7.1 allows it, since
+  30 isn't below 20. A device holding x's record would keep the edit, and one
+  that loaded the snapshot would drop it. Ben's phone waits for its own write
+  past slot 40, after which §7.1 refuses that edit's slot.
+- **Devices can hold different records at one slot.** Devices that can still
+  write find the same slot through which records may go, since they count the
+  same landed writes. Two things still make their records differ. A device that
+  received a part whole forgets its records together (above), and one that
+  loaded the part from a snapshot forgets each on its own. A reload keeps what
+  the device held (below). While one device holds a record that another forgot,
+  §9.5's two rules make them judge a forged write naming it alike.
 - **Deleting history is separate.** `first` (§16.6) deletes slots snapshots
   cover, so devices can start from a snapshot; forgetting deletes records no
   write can name. A device that loads a snapshot judges only writes that land
@@ -9791,8 +9807,9 @@ before reading slot 40, his copy among them, is published by then, and the
 evidence above sees it. A write he makes after reading slot 40 can name A's
 bytes only through a record still naming them, which keeps them anyway. Ben's
 next write after reading slot 40 lets Ana's laptop delete the bytes, if his
-copy no longer names them. Kept records of changes no longer current go by
-the same test (§16.7).
+copy no longer names them. A device forgets the kept records of changes no
+longer current by the same test, with its own landed writes counted too
+(§16.7).
 
 - **Which slot.** A candidate counts from this device's applied slot when its
   path last lost its local protection. A path named again and then left

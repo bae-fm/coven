@@ -6,10 +6,8 @@
 //! them in the edited cases; her phone reads each slot. In the cases where the
 //! phone writes, it lands an edit of the first note after each turn of edits,
 //! so no device can still name what an earlier edit replaced. In the
-//! `_idle_device` cases it lands nothing after the rows, so the Mac keeps what
-//! a late write of the phone could name. The phone itself forgets as usual,
-//! since the Mac's landed writes have read past the replaced changes and the
-//! phone's queue is empty (coven.md §16.7).
+//! `_idle_device` cases it lands nothing after the rows, so both devices keep
+//! what a late write of the phone could name (coven.md §16.7).
 
 use crate::{notes::owner_key, snapshot_growth::store_pages};
 use coven::{

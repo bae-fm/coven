@@ -721,6 +721,9 @@ stop slots (`countsBefore`). `forget_preserves_judgement` proves that, in a
 checked landing order, a write whose device passed each forgotten record's
 stop slot before it, or which read past that slot itself, gets the same
 decision with the forgotten records removed (`forget`) as with them kept.
+The premise covers each device whose write is still to be judged, the
+forgetting device among them, so a device counts its own last landed write as
+it counts the others'.
 
 `Sources.lean` proves that a genuine write's sources have all landed before it
 (coven.md §9.5). `current_run` proves a change current after writes applied

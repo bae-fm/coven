@@ -434,7 +434,7 @@ impl SequenceHistory {
         }
         let result = self
             .database
-            .apply_slot::<PendingRecord, _, _>(incoming, history.writers(self.device), || Ok(()))
+            .apply_slot::<PendingRecord, _, _>(incoming, history.writers(), || Ok(()))
             .await
             .map_err(|error| {
                 coven_sync_base::write_object::database_failure(&self.path(at), error)

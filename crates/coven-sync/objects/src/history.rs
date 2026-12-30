@@ -201,16 +201,16 @@ impl History {
         self.devices.get(&device)?.keys().next().copied()
     }
 
-    /// The other devices that can still write: every device besides `me`
-    /// not gone for good, each with the slot that added it. Deleting stored
-    /// files (§17.10) and forgetting kept records (§16.7) wait for each to
-    /// write past what they free.
-    pub fn writers(&self, me: DeviceId) -> coven_database::Writers {
+    /// The devices that can still write: every device not gone for good, this
+    /// one among them, each with the slot that added it. Forgetting kept
+    /// records waits for each to write past what it frees (§16.7), and
+    /// deleting stored files for each besides this one (§17.10).
+    pub fn writers(&self) -> coven_database::Writers {
         coven_database::Writers::new(
             self.state
                 .devices
                 .keys()
-                .filter(|device| **device != me && self.gone_for_good(**device).is_none())
+                .filter(|device| self.gone_for_good(**device).is_none())
                 .map(|device| (*device, self.added(*device)))
                 .collect(),
         )
