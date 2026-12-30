@@ -7900,8 +7900,9 @@ once, judges the copies by their tables' schemas in SQL, and writes the merge
 records from them a table at a time. The slots after the snapshot and the
 device's unsent writes then apply over those merge records, reading a row's
 values from its copy. Once the removal rules have run, loading checks that the
-cells of the rows they don't reach are what SQLite stores (§16.5), and it drops
-the staging's tables as it commits. A record stages with one statement and copies with one;
+cells of the rows they don't reach are what SQLite stores (§16.5). Loading drops
+the staging's tables once the load has committed. A record stages with one
+statement and copies with one;
 reading the records back one at a time and writing each row's merge records
 through the merge took 32 statements a row for Ana's library.
 
@@ -8283,8 +8284,14 @@ rows. If no audience he reads has a snapshot it can load, the call ends with
 an audience's snapshot in the same way when it resumes.
 
 **A reload commits all at once:** rows, merge records, lost values, the entries
-of past changes and the applied slot, in one transaction. A failed reload leaves the old
-state visible.
+of past changes and the applied slot, in one transaction of the store's
+database. A reload that fails before the commit, on a full disk for one, leaves
+the old state visible, with its indexes and triggers. So does a crash. The next
+load then works, once the disk has room. A reload that has committed has
+succeeded. Say Ben's disk fills just then, and his laptop can't drop the staged
+tables: the reload still returns success, since a failure would tell sync that
+the store has the old state when it has the new one. A new device's first load
+and a rebuilt circle's install commit in the same way.
 
 **A loaded audience is replaced whole.** Its entries of past changes (§16.7)
 become the snapshot's, with those of the slots applied after it. The device

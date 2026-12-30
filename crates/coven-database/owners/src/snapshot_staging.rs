@@ -190,10 +190,14 @@ impl InputDatabase {
         self.with_writer(|writer, _| writer.transaction(|db| remove(db, staging)))
     }
 
-    /// Run one load over `stagings`, the last phase of each:
-    /// `consume` reads their records in one input transaction, which removes
-    /// them as it commits. When it fails, the records are removed before the
-    /// failure is reported, so nothing staged outlives its operation (§16.2).
+    /// Run one load over `stagings`, the last phase of each: `consume` reads
+    /// their records in one input transaction and commits the load, and then
+    /// the records are removed, before this returns (§16.2).
+    ///
+    /// The load has one outcome, the one `consume` returns. Its commit is on
+    /// the store's database, so once it has succeeded nothing that fails on
+    /// the input connection fails the call. When `consume` fails, a removal
+    /// that fails too is reported beside it.
     pub(crate) fn read_staged<T, S: AsMut<[SnapshotStaging]>>(
         &self,
         stagings: &mut S,
@@ -213,41 +217,56 @@ impl InputDatabase {
                 })?;
                 writer.transaction(|db| damage::damage(db, first, made))?;
             }
+            // What `consume` returned once it succeeded: the load has landed.
+            let mut landed = None;
             let read = writer.transaction(|db| {
                 stagings.as_mut().iter().try_for_each(|staging| damage::unchanged(db, staging))?;
                 let inputs =
                     coven_database_domains::staging::input_preparation::PreparedInputs::new(db)?;
-                let result = consume(db, &inputs, stagings)?;
-                inputs.finish()?;
-                remove_all(db, stagings.as_mut())?;
-                Ok(result)
+                landed = Some(consume(db, &inputs, stagings)?);
+                inputs.finish()
             });
-            let result = match read {
-                Ok(result) => Ok(result),
-                Err(error) => {
-                    let error = with_staged_digest(writer, stagings.as_mut(), error);
-                    let removed = writer.transaction(|db| {
-                        #[cfg(any(test, feature = "test-utils"))]
-                        if self.fail_removal.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                            return Err(damage::removal_failure());
-                        }
-                        remove_all(db, stagings.as_mut())
-                    });
-                    match removed {
-                        Ok(()) => Err(error),
-                        // The stagings keep their tables, which dropping
-                        // them removes.
-                        Err(removal) => {
-                            return Err(DbError::StagingCleanup {
-                                operation: Box::new(error),
-                                cleanup: Box::new(removal),
-                            })
-                        }
+            let result = match (landed, read) {
+                (Some(result), read) => {
+                    if let Err(error) = read {
+                        tracing::warn!(%error, "a load landed; ending its input transaction failed");
                     }
+                    Ok(result)
                 }
+                (None, Err(error)) => Err(with_staged_digest(writer, stagings.as_mut(), error)),
+                (None, Ok(())) => Err(DbError::Invariant {
+                    what: "a load's input transaction that succeeded ran the load",
+                }),
             };
-            stagings.as_mut().iter_mut().for_each(SnapshotStaging::taken);
-            result
+            let removed = writer.transaction(|db| {
+                #[cfg(any(test, feature = "test-utils"))]
+                if self.fail_removal.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    return Err(damage::removal_failure());
+                }
+                remove_all(db, stagings.as_mut())
+            });
+            match removed {
+                Ok(()) => {
+                    stagings.as_mut().iter_mut().for_each(SnapshotStaging::taken);
+                    result
+                }
+                // Each staging keeps its tables, which dropping it removes.
+                // Should that fail too, no staging names them again, so no
+                // load reads them, and they go with the connection.
+                Err(removal) => match result {
+                    Ok(result) => {
+                        tracing::warn!(
+                            error = %removal,
+                            "a load landed; removing its staged records failed"
+                        );
+                        Ok(result)
+                    }
+                    Err(operation) => Err(DbError::StagingCleanup {
+                        operation: Box::new(operation),
+                        cleanup: Box::new(removal),
+                    }),
+                },
+            }
         })
     }
 }
@@ -307,9 +326,10 @@ impl Drop for SnapshotStaging {
         let Some(tables) = self.tables.take() else {
             return;
         };
-        // Only an abandoned staging gets here: a cancelled or panicking
-        // caller. Its connection's temporary storage goes when the store
-        // closes, which waits for this removal. Nobody waits for the removal,
+        // A staging still has its tables here when its caller abandoned it,
+        // cancelled or panicking, or when a load could not remove them. Its
+        // connection's temporary storage goes when the store closes, which
+        // waits for this removal. Nobody waits for the removal,
         // so a bug in it goes to the store's bug sink.
         let bugs = self.database.bugs.clone();
         let remove = move |inner: &DatabaseInner| {
