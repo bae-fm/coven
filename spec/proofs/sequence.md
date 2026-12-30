@@ -2651,7 +2651,7 @@ and settlement comparisons also include deterministic seeded cases.
   authentication across two credential replacements. JSON tests also vary
   authored-read prefixes, candidate keys and membership to check that those
   inputs affect the result.
-- `coven-sync-objects`'s `history::tests::sequence_key_selection_*_matches_lean`, one
+- `coven-sync-objects`'s `history::keys::tests::sequence_key_selection_*_matches_lean`, one
   test for each of nine histories, compare
   the actual history selectors, acceptance and exposure over custody subsets,
   introduction prefixes, opposite id/introduction ordering, repeated copies,
