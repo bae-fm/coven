@@ -316,6 +316,8 @@ mod bound_files;
 mod failures;
 #[path = "refused_edits_in_migrations/references.rs"]
 mod references;
+#[path = "refused_edits_in_migrations/reloads.rs"]
+mod reloads;
 #[path = "refused_edits_in_migrations/steps.rs"]
 mod steps;
 #[path = "refused_edits_in_migrations/waiting.rs"]

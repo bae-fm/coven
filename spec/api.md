@@ -7896,6 +7896,8 @@ impl CovenHandle {
 
     /// Reloads this device from the latest snapshot, keeping its waiting
     /// writes, as an operation (§19.2). It cannot bypass §5.4's stuck-device rule.
+    /// An audience that waits to be raised to this app's schema keeps its rows,
+    /// and with no other audience to reload the call ends with `NotFound`.
     /// A reload left unfinished until retention deletes what it selected ends
     /// with `NotFound`; the next call selects afresh (§16.5).
     pub async fn reload_from_snapshot(&self) -> Result<(), OperationError>;

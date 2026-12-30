@@ -46,9 +46,10 @@ impl Sequence {
     }
 }
 
-/// The newest usable announcement of each readable audience (§16.2).
-fn selections(history: &History, member: &MemberIdentity) -> Vec<Selection> {
-    history
+/// The newest usable announcement of each readable audience (§16.2), as this
+/// device can load them ([`loadable`]).
+fn selections(history: &History, member: &MemberIdentity, breaking: u32) -> Vec<Selection> {
+    let newest = history
         .state
         .readable_audiences(&member.member())
         .into_iter()
@@ -60,7 +61,36 @@ fn selections(history: &History, member: &MemberIdentity) -> Vec<Selection> {
                 None => Selection::Current(audience),
             }
         })
+        .collect();
+    loadable(history, newest, breaking)
+}
+
+/// `selections`, with the rows this device has for each audience below
+/// `breaking`, the version of its newest breaking migration: its snapshots are
+/// in a form from before the migration, and the device's own state, or its
+/// rebuild, replaces them (§16.5).
+fn loadable(history: &History, selections: Vec<Selection>, breaking: u32) -> Vec<Selection> {
+    selections
+        .into_iter()
+        .map(|selection| match selection {
+            Selection::Stored((_, announcement))
+                if history.state.rebuilt_by(&announcement.snapshot.audience, breaking) =>
+            {
+                Selection::Current(announcement.snapshot.audience)
+            }
+            selection => selection,
+        })
         .collect()
+}
+
+/// The error of a reload with no snapshot to load, if `selections` has none.
+fn any_stored(selections: &[Selection]) -> Result<(), SyncError> {
+    if selections.iter().any(|selection| matches!(selection, Selection::Stored(_))) {
+        return Ok(());
+    }
+    Err(coven_storage::StorageFailure::NotFound
+        .with_source("no snapshot that this device can load is announced for a readable audience")
+        .into())
 }
 
 impl Sequence {
@@ -83,12 +113,9 @@ impl Sequence {
                 self.settle_open(&mut session, &mut ring, &member).await?;
                 // An explicit reload chooses the newest applicable announcements
                 // (§16.2).
-                let selections = selections(session.history(), &member);
-                if !selections.iter().any(|selection| matches!(selection, Selection::Stored(_))) {
-                    return Err(coven_storage::StorageFailure::NotFound
-                        .with_source("no usable snapshot is announced for a readable audience")
-                        .into());
-                }
+                let breaking = self.database.breaking_version().await?;
+                let selections = selections(session.history(), &member, breaking);
+                any_stored(&selections)?;
                 let data = serde_json::to_vec(&ReloadWork::Loading {
                     target: session.through(),
                     selections,
@@ -168,7 +195,16 @@ impl Sequence {
         member: &MemberIdentity,
         record: OperationRecord,
     ) -> Result<(), SyncError> {
-        let work: ReloadWork = serde_json::from_slice(&record.data)?;
+        let mut work: ReloadWork = serde_json::from_slice(&record.data)?;
+        // The app can have run a breaking migration since it asked for the reload.
+        if let ReloadWork::Loading { selections, .. } = &mut work {
+            let breaking = self.database.breaking_version().await?;
+            *selections = loadable(session.history(), std::mem::take(selections), breaking);
+            if let Err(error) = any_stored(selections) {
+                self.database.finish_operation(record.id).await?;
+                return Err(error);
+            }
+        }
         loop {
             let ReloadWork::Loading { target, selections: chosen } = &work else {
                 // Cancellation may have followed the database commit before its

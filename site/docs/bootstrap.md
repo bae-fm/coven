@@ -119,7 +119,9 @@ replaced. Other audiences stay writable.
 
 The app can ask a working device to reload, for example when its data looks
 wrong, with `handle.reload_from_snapshot()`. It keeps its device id and its
-unsent writes.
+unsent writes. After a breaking migration, an audience that no device has
+[raised](/docs/schema-evolution#breaking-changes-and-the-raise) yet keeps the
+rows it has, since its snapshots are in the old schema.
 
 ## Deleting history
 

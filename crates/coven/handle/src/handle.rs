@@ -408,6 +408,8 @@ impl CovenHandle {
         self.storage.guided_access_key().await
     }
     /// Reload this device from snapshots, retaining and replaying its waiting writes (§19.2).
+    /// An audience that waits to be raised to this app's schema keeps its rows, and with no
+    /// other audience to reload the call ends with `NotFound`.
     pub async fn reload_from_snapshot(&self) -> Result<(), OperationError> {
         // An operation's state runs to tens of KiB; boxed, the future the
         // app holds stays small (application_api_tests bounds it). The other

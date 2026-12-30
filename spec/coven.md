@@ -7833,6 +7833,16 @@ closes his laptop before loading. A week later a floor at 104 names Gifts
 coverage 60, with `first` at 61. Slots 41 to 60 are gone, so Ben's reload fails,
 naming them. Tried again, it selects the newest snapshots and loads.
 
+**An explicit reload keeps the rows of an audience below the app's version.**
+Its snapshots are in the form from before the migration, which the updated app
+doesn't load. The device's own state (§18.5) has its rows until a raise lands,
+and an audience that waits for its rebuild goes on waiting. Ben's app migrates,
+he asks for a reload, and the newest snapshot of Gifts is from the old app. If
+the store has been raised, his laptop loads the store and keeps Gifts' migrated
+rows. If no audience he reads has a snapshot it can load, the call ends with
+`NotFound`. A reload that was journaled before the app updated passes over such
+an audience's snapshot in the same way when it resumes.
+
 **A reload commits all at once:** rows, merge records, lost values, the entries
 of past changes and the applied slot, in one transaction. A failed reload leaves the old
 state visible.
@@ -12300,6 +12310,8 @@ ahead for the key's copy, not by reloading (§12.1).
 - Old-schema writes received from others are converted or kept as lost values
   under §18.6. The device's own upload records stay unchanged.
 - Resets still decide which parts apply (§19.4).
+- An audience that waits to be raised to the app's version keeps its rows
+  (§16.5).
 
 #### 19.3 Another copy of the same device
 
