@@ -12,6 +12,7 @@ pub mod file_hashes;
 pub mod file_location;
 pub mod file_moves;
 pub mod file_table;
+mod fill;
 pub mod insert_rows;
 pub mod internal_schema;
 pub mod judgement;
@@ -76,7 +77,7 @@ pub mod write_rows;
 pub mod write_schema;
 pub use app_host_tables::HostTableRows;
 pub use commit_task::in_commit_scope;
-pub use compiled_schema::{check_compiled_schema, CompiledSchema};
+pub use compiled_schema::{check_compiled_fills, check_compiled_schema, CompiledSchema};
 pub use coven_merge::{Slot, WriteId};
 pub use declaration::{
     Binding, FileColumn, Namespace, Provenance, RowIdentity, SyncedTable, WritePermission,
@@ -89,6 +90,7 @@ pub use error::{sqlite_error_is_disk, DbError};
 pub use file_hashes::{FileHasher, FileHashes};
 pub use file_location::{FileLocation, FileLocationKey};
 pub use file_moves::MoveId;
+pub use fill::Fill;
 pub use internal_schema::retry_effect::{RetryState, RetrySync};
 pub use internal_schema::sync_status::{PassMove, RecordedLocation, StoredLocation, SyncStatusRow};
 #[doc(hidden)]
@@ -113,7 +115,7 @@ pub use reload_gate::KeptAudience;
 pub use retry::{RetrySubject, RetryWait};
 pub use row_key::RowKey;
 pub use schema::MigrationChange;
-pub use schema_error::SchemaError;
+pub use schema_error::{FillProblem, SchemaError};
 pub use sequence::WriteCutoff;
 pub use snapshot_error::{SnapshotError, StagedDigest};
 #[cfg(any(test, feature = "test-utils"))]

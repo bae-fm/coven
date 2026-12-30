@@ -1793,6 +1793,9 @@ pub enum DbError {
     StoreSettingsMismatch { store: StoreId },
     /// A synced table declaration or schema is invalid.
     Schema(SchemaError),
+    /// A fill's SQL failed as a load ran it, or as `check_fills` did, or a
+    /// load's fill left a foreign key broken (§9.4). Nothing committed.
+    FillFailed { fill: String, source: Box<DbError> },
     /// A write was given files staged, or a pin prepared, in another open
     /// store, or in this one before it closed: the copies they name aren't
     /// reserved here (§17.3, §17.8).
@@ -2207,6 +2210,9 @@ pub enum SchemaError {
     BeforeCommitNoTables,
     /// A before-commit function names no matching table in the main schema (§9.4).
     BeforeCommitTable { table: String },
+    /// A fill the app declared can't stand in for its triggers in a load
+    /// (§9.4).
+    Fill { fill: String, problem: FillProblem },
     /// Two namespace declarations share a name (E1).
     DuplicateNamespace { namespace: String },
     /// A synced foreign key does not reference the complete parent primary key (§9.1).
@@ -2302,6 +2308,42 @@ pub enum SchemaError {
     /// a primary key, or names the table with coven's prefix `coven_` or
     /// `_coven_` (E1). `why` says which, or gives SQLite's error.
     HostTableDeclaration { declaration: String, why: String },
+}
+
+/// Why a writable open refuses a fill (§9.4).
+pub enum FillProblem {
+    /// The main schema has no app trigger of this name.
+    MissingTrigger { trigger: String },
+    /// The main schema has no table of this name.
+    MissingTable { table: String },
+    /// The fills name the trigger twice.
+    RepeatedTrigger { trigger: String },
+    /// The fills name the table twice.
+    RepeatedTable { table: String },
+    /// A fill's table is coven's.
+    CovenTable { table: String },
+    /// A fill's table syncs.
+    SyncedTable { table: String },
+    /// A fill's trigger is declared shared.
+    SharedTrigger { trigger: String },
+    /// A fill's trigger follows a view, which no load writes.
+    ViewTrigger { trigger: String },
+    /// A trigger outside the fill writes one of its tables.
+    TableWritten { table: String, trigger: String },
+    /// A trigger outside the fill reads one of its tables.
+    TableRead { table: String, trigger: String },
+    /// A trigger outside the fill follows one of its tables.
+    TableFollowed { table: String, trigger: String },
+    /// A trigger of the fill writes a table outside it.
+    TriggerWrites { trigger: String, table: String },
+    /// The fill's SQL writes a table outside it.
+    SqlWrites { table: String },
+    /// No statement of the fill's SQL writes one of its tables.
+    TableUnwritten { table: String },
+    /// The fill's SQL reads a table of a fill declared after it.
+    SqlReads { table: String, later: String },
+    /// SQLite or coven refused the fill's SQL as it prepared it.
+    Sql { reason: String },
 }
 
 /// Coven's local tables cannot be used at this version (Appendix C.1, E1).
@@ -2958,6 +3000,16 @@ impl CovenBuilder {
     where
         F: Fn(&CommitSql<'_>) -> Result<(), DbError> + Send + Sync + 'static;
 
+    /// Give SQL that fills the local tables which some of the app's triggers
+    /// keep (§9.4). A load that brings most of the rows that those triggers
+    /// follow drops them, runs the SQL once and makes them again, in the
+    /// transaction that loads (§16.5). Fills run in the order given, so a
+    /// later one can read an earlier one's tables. A writable open refuses
+    /// one that couldn't stand in for its triggers, with `SchemaError::Fill`,
+    /// which the open returns as itself when it migrates too.
+    /// A read-only open loads nothing and checks none.
+    pub fn fill(self, fill: Fill) -> Self;
+
     /// The wall clock that timestamps use (§7.2). Defaults to the system clock.
     pub fn clock(self, clock: ClockRef) -> Self;
 
@@ -3334,6 +3386,46 @@ impl CovenHandle {
     pub async fn test_queued_writes(
         &self,
     ) -> Result<Vec<coven_format::write::WriteRecord>, DbError>;
+
+    /// Check that each fill's SQL gives the rows that its triggers left in
+    /// its tables (§9.4), for an application's test to call after its own
+    /// writes. For each fill it drops the fill's triggers as a load does,
+    /// runs the SQL, and compares the tables with what they were; a fill
+    /// whose tables differ fails with `FillCheckError::Differs`. It keeps
+    /// nothing of what it runs. It can't find a statement that fills without
+    /// emptying first, such as `INSERT OR REPLACE` with no `DELETE`, which
+    /// leaves stale rows in a load over rows.
+    #[cfg(feature = "test-utils")]
+    pub async fn check_fills(&self) -> Result<(), FillCheckError>;
+}
+
+/// SQL that fills the local tables which some of the app's triggers keep
+/// (§9.4).
+#[derive(Clone, Copy)]
+pub struct Fill {
+    /// The name that coven's errors give the fill.
+    pub name: &'static str,
+    /// The triggers of the main schema that keep `tables`.
+    pub triggers: &'static [&'static str],
+    /// The device-local tables that those triggers keep.
+    pub tables: &'static [&'static str],
+    /// One or more statements that empty `tables` and fill them from what the
+    /// store has, with the rows that the triggers would have left.
+    pub sql: &'static str,
+    // Only `triggers` write `tables`: the app's writes, bulk writes and
+    // before-commit functions don't, since a load that uses the fill would
+    // lose what they wrote. coven can't check this at the open.
+}
+
+/// Why `check_fills` failed.
+#[cfg(feature = "test-utils")]
+pub enum FillCheckError {
+    /// A fill's SQL gives other rows in one of its tables than the triggers
+    /// left there.
+    Differs { fill: &'static str, table: &'static str },
+    /// The store couldn't run the check, a fill's SQL failing among the
+    /// reasons.
+    Database(DbError),
 }
 
 /// The rows of the app's host tables, as one `change_host_tables` call

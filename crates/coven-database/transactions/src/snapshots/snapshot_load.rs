@@ -342,48 +342,57 @@ fn load_once<P: coven_database_base::PendingValue>(
             crate::slots::download_stage::Judging::All,
         )?;
         crate::migrations::rebuild_wait::check_verdicts(database, call)?;
-        let region = crate::slots::download_stage::rules(
-            database,
-            call,
-            before,
-            before_call,
-            schema,
-            &deleted,
-            touched,
-            crate::slots::download_stage::Judging::All,
-        )?;
-        crate::snapshots::snapshot_materialize::reached(database, &region)?;
-        for snapshot in installed {
-            let refused = crate::snapshots::snapshot_install::stored_cells(
+        // A fill that this load uses runs once, in place of its triggers for
+        // each row that the rules and the install put in (§16.5).
+        let fills = crate::snapshots::snapshot_fills::used(database, schema)?;
+        let triggers: Vec<_> = fills.iter().flat_map(|fill| fill.triggers).copied().collect();
+        database.without_triggers(&triggers, |database| {
+            let region = crate::slots::download_stage::rules(
                 database,
-                &layout,
-                snapshot.audience(),
-            )
-            .map_err(|error| snapshot.refused(error))?;
-            if let Some((table, key)) = refused {
-                return Err(snapshot.files()[snapshot.file_of(&table, &key)?]
-                    .refused(invalid("cell values disagree with their schema")));
+                call,
+                before,
+                before_call,
+                schema,
+                &deleted,
+                touched,
+                crate::slots::download_stage::Judging::All,
+            )?;
+            crate::snapshots::snapshot_materialize::reached(database, &region)?;
+            for snapshot in installed {
+                let refused = crate::snapshots::snapshot_install::stored_cells(
+                    database,
+                    &layout,
+                    snapshot.audience(),
+                )
+                .map_err(|error| snapshot.refused(error))?;
+                if let Some((table, key)) = refused {
+                    return Err(snapshot.files()[snapshot.file_of(&table, &key)?]
+                        .refused(invalid("cell values disagree with their schema")));
+                }
             }
-        }
-        crate::snapshots::snapshot_materialize::materialize(database, schema, &layout, files)?;
-        files.retain_rows(
-            region.into_iter().map(|row| (row.table, row.key)).collect(),
-            &coven_database_domains::merge::file_protection::Merged::new(),
-            std::collections::BTreeSet::new(),
-        )?;
-        crate::snapshots::snapshot_files::list_unnamed(database)?;
-        crate::slots::download_stage::finish(database)?;
-        crate::snapshots::snapshot_install::drop_tables(database, schema)?;
-        coven_database_base::pending::clear_covered_slots(database)?;
-        // A reload skips the slots it replaces, and with them any change that
-        // named a candidate's path and left it unnamed again, so every
-        // candidate counts from the reload's target (§17.10).
-        crate::snapshots::file_candidates::count_candidates_from(database, target)?;
-        files.before_commit()?;
-        if let Some(operation) = operation {
-            coven_database_domains::sending::operation::advance(database, operation)?;
-        }
-        coven_database_domains::sending::operation::end_on_stop(database)?;
+            crate::snapshots::snapshot_materialize::materialize(database, schema, &layout, files)?;
+            files.retain_rows(
+                region.into_iter().map(|row| (row.table, row.key)).collect(),
+                &coven_database_domains::merge::file_protection::Merged::new(),
+                std::collections::BTreeSet::new(),
+            )?;
+            crate::snapshots::snapshot_files::list_unnamed(database)?;
+            crate::slots::download_stage::finish(database)?;
+            crate::snapshots::snapshot_install::drop_tables(database, schema)?;
+            coven_database_base::pending::clear_covered_slots(database)?;
+            // A reload skips the slots it replaces, and with them any change that
+            // named a candidate's path and left it unnamed again, so every
+            // candidate counts from the reload's target (§17.10).
+            crate::snapshots::file_candidates::count_candidates_from(database, target)?;
+            files.before_commit()?;
+            if let Some(operation) = operation {
+                coven_database_domains::sending::operation::advance(database, operation)?;
+            }
+            coven_database_domains::sending::operation::end_on_stop(database)?;
+            coven_database_domains::sql::fills::run_all(database, &fills)?;
+            Ok::<_, DbError>(())
+        })?;
+        files.ran_fills(fills);
         Ok(((), true))
     })
 }

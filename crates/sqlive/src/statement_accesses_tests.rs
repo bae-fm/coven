@@ -53,3 +53,20 @@ fn a_discarded_savepoint_keeps_nothing_that_ran_in_it() {
     });
     db.close();
 }
+
+/// A foreign key's action is compiled like a trigger without a name.
+#[test]
+fn a_keys_action_has_no_name() {
+    let db = TestDatabase::open(SCHEMA);
+    db.host(|writer| {
+        let ((), found) = writer
+            .accesses(|db| db.prepare_host("DELETE FROM main.parent"))
+            .map_err(|error: TestError| error)
+            .unwrap();
+        assert!(
+            found.contains(&Access { table: "child".into(), write: true, accessor: None }),
+            "{found:?}"
+        );
+    });
+    db.close();
+}

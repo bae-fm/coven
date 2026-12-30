@@ -25,6 +25,9 @@ pub struct WriteSchema {
     pub conversions: BTreeMap<u32, crate::received_migration::ReceivedMigration>,
     /// The file namespaces this open declares (§17.1).
     pub namespaces: Vec<crate::Namespace>,
+    /// The fills this open declares, in the order the app declared them
+    /// (§9.4).
+    pub fills: Vec<crate::Fill>,
     /// For each `owner_only()` table that had none before a breaking
     /// migration, by its name now, the newest version that gave it its
     /// owners (§18.1).
@@ -61,6 +64,7 @@ impl WriteSchema {
             rules,
             conversions: BTreeMap::new(),
             namespaces: Vec::new(),
+            fills: Vec::new(),
             owners_since: BTreeMap::new(),
         };
         Ok(result)

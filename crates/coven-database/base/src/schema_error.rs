@@ -12,6 +12,15 @@ pub enum SchemaError {
         /// The registered name.
         table: String,
     },
+    /// A fill the app declared can't stand in for its triggers in a load
+    /// (§9.4).
+    #[error("fill {fill:?}: {problem}")]
+    Fill {
+        /// The fill's name.
+        fill: String,
+        /// What is wrong with it.
+        problem: FillProblem,
+    },
     /// Two namespace declarations share a name (E1).
     #[error("file namespace {namespace} is declared twice")]
     DuplicateNamespace {
@@ -303,5 +312,127 @@ pub enum SchemaError {
         declaration: String,
         /// What is wrong with it.
         why: String,
+    },
+}
+
+/// Why coven refuses a fill at open (§9.4).
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum FillProblem {
+    /// The main schema has no app trigger of this name.
+    #[error("the main schema has no trigger {trigger:?}")]
+    MissingTrigger {
+        /// The named trigger.
+        trigger: String,
+    },
+    /// The main schema has no table of this name.
+    #[error("the main schema has no table {table:?}")]
+    MissingTable {
+        /// The named table.
+        table: String,
+    },
+    /// The fills name the trigger twice.
+    #[error("the app's fills name trigger {trigger} twice")]
+    RepeatedTrigger {
+        /// The trigger.
+        trigger: String,
+    },
+    /// The fills name the table twice.
+    #[error("the app's fills name table {table} twice")]
+    RepeatedTable {
+        /// The table.
+        table: String,
+    },
+    /// A fill's table is coven's.
+    #[error("table {table} is coven's")]
+    CovenTable {
+        /// The table.
+        table: String,
+    },
+    /// A fill's table syncs.
+    #[error("table {table} syncs")]
+    SyncedTable {
+        /// The table.
+        table: String,
+    },
+    /// A fill's trigger is declared shared.
+    #[error("trigger {trigger} is shared")]
+    SharedTrigger {
+        /// The trigger.
+        trigger: String,
+    },
+    /// A fill's trigger follows a view. A load writes no view, so the fill has
+    /// nothing to stand in for.
+    #[error("trigger {trigger} follows a view, which a load doesn't write")]
+    ViewTrigger {
+        /// The trigger.
+        trigger: String,
+    },
+    /// A trigger outside the fill writes one of its tables, so the fill would
+    /// remove what it wrote.
+    #[error(
+        "trigger {trigger} writes the fill's table {table}, but the fill doesn't list that trigger"
+    )]
+    TableWritten {
+        /// The fill's table.
+        table: String,
+        /// The trigger outside the fill.
+        trigger: String,
+    },
+    /// A trigger outside the fill reads one of its tables, so it would run in
+    /// a load while the table is out of date.
+    #[error(
+        "trigger {trigger} reads the fill's table {table}, but the fill doesn't list that trigger"
+    )]
+    TableRead {
+        /// The fill's table.
+        table: String,
+        /// The trigger outside the fill.
+        trigger: String,
+    },
+    /// A trigger outside the fill follows one of its tables: the chain
+    /// belongs in the fill.
+    #[error("trigger {trigger} follows the fill's table {table}, but the fill doesn't list that trigger")]
+    TableFollowed {
+        /// The fill's table.
+        table: String,
+        /// The trigger outside the fill.
+        trigger: String,
+    },
+    /// A trigger of the fill writes a table outside it, which a load would
+    /// leave out.
+    #[error("its trigger {trigger} writes {table}, which the fill doesn't list")]
+    TriggerWrites {
+        /// The fill's trigger.
+        trigger: String,
+        /// The table outside the fill.
+        table: String,
+    },
+    /// The fill's SQL writes a table outside it.
+    #[error("its SQL writes {table}, which the fill doesn't list")]
+    SqlWrites {
+        /// The table outside the fill.
+        table: String,
+    },
+    /// No statement of the fill's SQL writes one of its tables, which a load
+    /// would leave without the rows it brought.
+    #[error("its SQL doesn't write {table}")]
+    TableUnwritten {
+        /// The fill's table.
+        table: String,
+    },
+    /// The fill's SQL reads a table of a fill declared after it, which may
+    /// still be out of date when it runs.
+    #[error("its SQL reads {table} of the fill {later:?}, which runs after it")]
+    SqlReads {
+        /// The later fill's table.
+        table: String,
+        /// The later fill's name.
+        later: String,
+    },
+    /// The fill's SQL doesn't prepare.
+    #[error("SQLite or coven refused its SQL: {reason}")]
+    Sql {
+        /// SQLite's or coven's refusal.
+        reason: String,
     },
 }

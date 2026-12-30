@@ -84,6 +84,9 @@ pub enum Preparation<'a> {
         /// The app's before-commit function, which the migration's
         /// transaction runs last (§9.4).
         before_commit: &'a coven_database_domains::sql::before_commit::BeforeCommits,
+        /// The app's fills, which an open that writes checks (§9.4). A
+        /// read-only one loads nothing, so it takes and checks none.
+        fills: &'a [coven_database_base::Fill],
         /// How the waits of an installation that isn't registered are
         /// recorded, when the composition root supplied sync's records.
         waits: Option<UnregisteredWaits>,
@@ -121,6 +124,31 @@ pub fn check_app_schema(
         Some(compiled) => coven_database_base::check_compiled_schema(compiled, sql, tables),
         None => coven_database_base::sqlite::check_followed_triggers(sql),
     }
+}
+
+/// Check that the app's `fills` can stand in for their triggers in a load
+/// (§9.4), unless they passed before under the same `compiled_schema`, synced
+/// tables and fills. The caller holds a transaction. The changes that the
+/// check prepares and nothing runs are no writes of that transaction, so they
+/// leave the tables that it may have written as they were.
+fn check_app_fills(
+    sql: &StoreSql,
+    tables: &[SyncedTable],
+    compiled_schema: Option<&CompiledSchema>,
+    fills: &[coven_database_base::Fill],
+) -> Result<(), DbError> {
+    if fills.is_empty() {
+        return Ok(());
+    }
+    let written = sql.take_tables_written();
+    let check = || coven_database_domains::sql::fills::check(sql, tables, fills);
+    let checked = match compiled_schema {
+        Some(compiled) => coven_database_base::check_compiled_fills(compiled, tables, fills, check),
+        None => check(),
+    };
+    sql.take_tables_written();
+    sql.restore_tables_written(&written);
+    checked
 }
 
 /// Prepare the app's schema as `preparation` says, reporting a writable
@@ -169,7 +197,7 @@ pub fn prepare_schema(
         )?;
         migration.check_kind(breaking)?;
     }
-    let (author, operation, audiences, before_commit, unregistered) = match preparation {
+    let (author, operation, audiences, before_commit, fills, unregistered) = match preparation {
         Preparation::ReadOnly { before_commit } => {
             // A writer of another process can migrate meanwhile, so the
             // listing and the checks' reads of the schema are of one
@@ -183,19 +211,20 @@ pub fn prepare_schema(
             sql.refresh_policy(sqlive::Refresh::Changed)?;
             return Ok((Vec::new(), schema));
         }
-        Preparation::Writable { before_commit, .. } if current == supported => {
+        Preparation::Writable { before_commit, fills, .. } if current == supported => {
             let listed = shared_main_tables(shared, sql).map_err(DbError::from)?;
             let schema = checked_schema(sql, &listed, tables, migrations, current)?;
             coven_database_domains::sql::before_commit::validate(sql, before_commit)?;
             check_app_schema(sql, tables, compiled_schema)?;
+            sql.discarded_transaction(|db| check_app_fills(db, tables, compiled_schema, fills))?;
             sql.transaction(|db| {
                 coven_database_base::row_queries::register_schema(db, &schema, tables)
             })?;
             sql.refresh_policy(sqlive::Refresh::Changed)?;
             return Ok((Vec::new(), schema));
         }
-        Preparation::Writable { author, operation, audiences, before_commit, waits } => {
-            (author, operation, audiences, before_commit, waits)
+        Preparation::Writable { author, operation, audiences, before_commit, fills, waits } => {
+            (author, operation, audiences, before_commit, fills, waits)
         }
     };
     let mut at = migrations.iter().find(|m| m.version > current).expect("pending migration");
@@ -307,6 +336,7 @@ pub fn prepare_schema(
             // The run's statements made the last change to the main schema.
             coven_database_base::row_queries::register_schema(db, &schema, tables)?;
             db.refresh_policy(sqlive::Refresh::Listed(&last_listed))?;
+            check_app_fills(db, tables, compiled_schema, fills)?;
             // The migrations changed the app's rows (§9.4).
             coven_database_domains::sql::before_commit::run(db, before_commit)?;
             Ok((outcomes, schema, last_listed))
@@ -315,7 +345,8 @@ pub fn prepare_schema(
     let (outcomes, schema, listed) = result.map_err(|source| match source {
         // The check refuses the store's schema, not a migration: the
         // migrations rolled back, and the store stays at its version.
-        DbError::CompiledSchemaDiffers(_) => source.into(),
+        DbError::CompiledSchemaDiffers(_)
+        | DbError::Schema(coven_database_base::SchemaError::Fill { .. }) => source.into(),
         source => OpenError::from(MigrationError::Failed {
             version: at.version,
             name: at.name,

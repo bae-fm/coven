@@ -409,6 +409,7 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
             | "snapshot_conflicts.rs"
             | "snapshot_materialize.rs"
             | "snapshot_files.rs"
+            | "snapshot_fills.rs"
             | "staged_rows.rs"
     ) {
         // A synced table's install table, as the fixture lays out one.
@@ -541,6 +542,7 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
                 | "derived.rs"
                 | "file_database.rs"
                 | "file_write_copies.rs"
+                | "fills.rs"
                 | "migration_deleted_circles.rs"
                 | "migration_run.rs"
                 | "migration_snapshot.rs"

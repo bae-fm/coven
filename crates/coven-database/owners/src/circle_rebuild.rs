@@ -297,6 +297,8 @@ fn before(inputs: &OpenInputs, first: usize) -> (&[Migration], &[SyncedTable]) {
 /// - `before_commit`: its functions write local tables alone, which the
 ///   exported snapshot lacks, and at an earlier version a table that one
 ///   follows may not exist yet.
+/// - `fills`: at an earlier version a trigger or table that one names may not
+///   exist yet, so a load into this store runs the triggers for each row.
 /// - `joining_write` and `migration_operation`: this store sends nothing and is
 ///   no device's own.
 /// - `pending_records` is sync's type for the record that a breaking migration

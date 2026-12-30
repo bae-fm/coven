@@ -137,6 +137,37 @@ async fn a_circle_at_version_one_opens_a_rebuild_at_that_version() {
 async fn snapshots_of_version_one_load_into_it() {
     let store = TestStore::new();
     let app = open_app(&store).await;
+    load_version_one_into_a_rebuild(app).await;
+}
+
+/// The rebuild's store leaves out the app's fills: a trigger that one names may
+/// come with a later migration.
+#[tokio::test]
+async fn a_rebuild_loads_where_a_fill_names_a_later_migrations_trigger() {
+    let store = TestStore::new();
+    let mut migrations = migrations(tables());
+    migrations.push(Migration::addition(
+        4,
+        "copies",
+        "CREATE TABLE copies(id TEXT NOT NULL PRIMARY KEY);
+         CREATE TRIGGER copied AFTER INSERT ON extra BEGIN INSERT INTO copies VALUES(new.id); END",
+    ));
+    let app = store
+        .builder(tables(), migrations)
+        .fill(coven_database_base::Fill {
+            name: "copies",
+            triggers: &["copied"],
+            tables: &["copies"],
+            sql: "DELETE FROM copies; INSERT INTO copies SELECT id FROM extra",
+        })
+        .open()
+        .await
+        .unwrap();
+    load_version_one_into_a_rebuild(app).await;
+}
+
+/// Load the snapshots of a store at version 1 into a rebuild of `app`'s.
+async fn load_version_one_into_a_rebuild(app: StoreDatabase) {
     let (_source_store, source, circle, store_frames) = version_one().await;
     let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let state = source.store_state().await.unwrap();

@@ -5,8 +5,10 @@
 //! rows changes in place each one its app's table shows differently, then
 //! deletes, children first, each one the snapshot no longer has. The rules
 //! ran first over the rows they reach, so a key or unique value one of those
-//! gives up is free before an installed row takes it, and the app's triggers
-//! see every change once, a parent's before its children's.
+//! gives up is free before an installed row takes it, and each of the app's
+//! triggers that the load keeps sees every change once, a parent's before its
+//! children's. The load drops the triggers of each fill that it uses, and runs
+//! the fill's SQL after these changes (§16.5).
 
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_encoding::{sql_value, value};
@@ -59,10 +61,24 @@ pub fn materialize(
 /// The installed row in `i` is one the rules didn't reach.
 pub fn clean(table: &TableLayout) -> String {
     format!(
-        "i.{present}=1 AND NOT EXISTS(SELECT 1 FROM temp._coven_install_region g WHERE g.table_name=?1 AND g.key=i.{key} AND g.audience=i.{audience})",
-        present = table.column("present"),
+        "{present} AND NOT EXISTS(SELECT 1 FROM temp._coven_install_region g WHERE g.table_name=?1 AND g.key=i.{key} AND g.audience=i.{audience})",
+        present = present(table),
         key = table.column("key"),
         audience = table.column("audience"),
+    )
+}
+
+/// The installed row in `i` is one the snapshot holds.
+pub fn present(table: &TableLayout) -> String {
+    format!("i.{}=1", table.column("present"))
+}
+
+/// The app's table has no row of the key of the installed row in `i`.
+fn absent_from_app(schema: &WriteSchema, table: &TableLayout) -> String {
+    format!(
+        "NOT EXISTS(SELECT 1 FROM main.{} AS a WHERE {})",
+        identifier(&table.table),
+        same_key(schema, table, "a", "i")
     )
 }
 
@@ -85,10 +101,10 @@ pub fn same_key(schema: &WriteSchema, table: &TableLayout, a: &str, b: &str) -> 
 pub fn insert(db: &StoreSql, schema: &WriteSchema, table: &TableLayout) -> Result<(), DbError> {
     let schema_table = format!("main.{}", identifier(&table.table));
     let new = format!(
-        "FROM {} AS i WHERE {} AND NOT EXISTS(SELECT 1 FROM {schema_table} AS a WHERE {})",
+        "FROM {} AS i WHERE {} AND {}",
         table.installed(),
         clean(table),
-        same_key(schema, table, "a", "i")
+        absent_from_app(schema, table)
     );
     let count: i64 =
         db.query_row(&format!("SELECT count(*) {new}"), [&table.table], |r| r.get(0))?;

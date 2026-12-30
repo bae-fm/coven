@@ -226,6 +226,7 @@ impl Migrate<'_> {
                     &self.functions.versions(),
                     self.compiled_schema.as_ref(),
                     Preparation::Writable {
+                        fills: &[],
                         waits: None,
                         author: MigrationOrigin(device, self.clock.now(), self.installation),
                         operation: self.operation.as_deref(),

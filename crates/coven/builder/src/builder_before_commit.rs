@@ -1,4 +1,5 @@
-//! The app's before-commit functions on the builder (E1).
+//! What the builder takes of the app for a transaction that changes the rows
+//! its local tables follow: its before-commit functions and its fills (E1).
 
 use super::*;
 
@@ -30,6 +31,17 @@ impl CovenBuilder {
     {
         let tables = tables.iter().map(|table| (*table).to_owned()).collect();
         self.before_commit.push((tables, Arc::new(function)));
+        self
+    }
+
+    /// Give SQL that fills the local tables which some of the app's triggers
+    /// keep (§9.4). A load that brings most of the rows those triggers follow
+    /// drops them, and runs the SQL once, in the transaction that loads.
+    /// Fills run in the order given, so a later one can read an earlier one's
+    /// tables. An open that writes refuses one that couldn't stand in for its
+    /// triggers, with `SchemaError::Fill`.
+    pub fn fill(mut self, fill: coven_database::Fill) -> Self {
+        self.fills.push(fill);
         self
     }
 }

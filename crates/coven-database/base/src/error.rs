@@ -164,6 +164,16 @@ pub enum DbError {
         /// The id in the creation entry.
         store: coven_foundation::id_source::StoreId,
     },
+    /// A fill's SQL failed as a load or the app's test ran it, so the
+    /// transaction did not commit (§9.4).
+    #[error("fill {fill:?} failed: {source}")]
+    FillFailed {
+        /// The fill's name.
+        fill: String,
+        /// Why its SQL failed.
+        #[source]
+        source: Box<DbError>,
+    },
     /// A synced table declaration or schema is invalid.
     #[error(transparent)]
     Schema(#[from] crate::SchemaError),
@@ -820,6 +830,7 @@ impl DbError {
             Self::Disk(_) => true,
             Self::Sqlite(error) => sqlite_error_is_disk(error),
             Self::Rollback { operation, .. } => operation.is_disk(),
+            Self::FillFailed { source, .. } => source.is_disk(),
             _ => false,
         }
     }

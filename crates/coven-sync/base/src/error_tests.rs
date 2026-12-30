@@ -43,6 +43,21 @@ fn merge_causality_refusal_preserves_its_native_cause() {
     );
 }
 
+/// A load's fill that fails is the app's SQL or the database under it, so the
+/// snapshot that the load read stays sound.
+#[test]
+fn a_failing_fill_is_a_database_failure_and_damages_no_snapshot() {
+    let path = ObjectPath::slot(coven_storage::test_utils::STORE_ID, 1.try_into().unwrap());
+    let error = crate::write_object::database_failure(
+        &path,
+        DbError::FillFailed {
+            fill: "titles".into(),
+            source: Box::new(DbError::Sqlite(coven_database::SqliteError::QueryReturnedNoRows)),
+        },
+    );
+    assert!(matches!(error, SyncError::Database(DbError::FillFailed { .. })), "{error:?}");
+}
+
 #[test]
 fn object_validation_keeps_causes_and_local_failures_stay_local() {
     let write = WriteId { device: DeviceId(1), number: 1 };

@@ -34,8 +34,7 @@ pub use coven_database_base::{
     WalCheckpoint, WriteBatch, WriteCutoff, WriteFailure, WriteId, WritePermission, WriteWait,
     BOUND_FILE_LIMIT,
 };
-#[cfg(any(test, feature = "test-utils"))]
-pub use coven_database_domains::UploadReadError;
+pub use coven_database_base::{Fill, FillProblem};
 pub use coven_database_domains::{
     AttestingRaise, Authorship, Circle, CircleMemberInfo, Claim, ClaimAttempt, ClaimBytes,
     ClaimRead, ClaimSettlement, ClaimUpload, ClaimWork, CommitSql, CopyDownload, Determinism,
@@ -48,6 +47,8 @@ pub use coven_database_domains::{
     UploadPlaintext, UploadProgress, UploadQueueState, UploadRecords, WaitingUpload, Writers,
     REQUEST_FIXED_STEP,
 };
+#[cfg(any(test, feature = "test-utils"))]
+pub use coven_database_domains::{FillCheckError, UploadReadError};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database_owners::StagedDamage;
 pub use coven_database_owners::{

@@ -718,6 +718,14 @@ impl CovenHandle {
         };
         crate::task::spawn_completing("close the store", bugs, closing).await?
     }
+    /// Check that each fill's SQL gives the rows that its triggers left in
+    /// its tables (§9.4), for an app's tests to call after their own writes
+    /// (test-utils). It fails with `FillCheckError::Differs` for a fill that
+    /// gives others, and keeps nothing of what it runs.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn check_fills(&self) -> Result<(), coven_database::FillCheckError> {
+        self.database.check_fills().await
+    }
     /// The last slot this installation applied.
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn applied_slot(&self) -> u64 {

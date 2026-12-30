@@ -1414,9 +1414,9 @@ refuses every statement that would create, drop or alter a table, index,
 trigger or view of its main schema, coven's own included, until it closes, so
 the schema the reads were checked against stays. The refusal lets through
 coven's temporary tables, such as those a snapshot install fills. The store
-also allows the planner's statistics runs, and the indexes that a load of a
-snapshot drops and makes again (§16.5), which leave the main schema as they
-found it
+also allows the planner's statistics runs, and the indexes and a fill's
+triggers that a load of a snapshot, or `check_fills`, drops and makes again
+(§9.4, §16.5), which leave the main schema as they found it
 ([sqlive's spec, section
 1](../crates/sqlive/SPEC.md#1-a-database-and-its-connections)). A compiled read
 on a store opened without a fingerprint fails with `CompiledSchemaUnchecked`.
@@ -3428,6 +3428,110 @@ schema after any migrations. Each list must name at least one table, using
 the table's name without a schema qualifier. A misspelled name fails the open
 so the function cannot silently miss a write.
 
+A load puts each row of a snapshot into the app's tables with SQL, so a local
+trigger runs for each of them, and each run looks up rows in a table that
+grows. One statement over the loaded rows often leaves the same rows in one
+pass. The app gives that statement as a **fill**
+([api.md E1](api.md#e1-opening)), with the triggers that it stands in for and
+the tables that they keep. Ana's notes app keeps its search index with three
+triggers, on the insert, the update and the delete of a note, and declares:
+
+```rust
+.fill(Fill {
+    name: "title index",
+    triggers: &["notes_title_in", "notes_title_index", "notes_title_out"],
+    tables: &["title_index"],
+    sql: "DELETE FROM title_index;
+          INSERT INTO title_index SELECT id, title FROM notes",
+})
+```
+
+As Ben's new phone loads 100,000 notes, coven drops the three triggers, puts
+the notes in, runs the two statements and makes the triggers again, all in the
+transaction that loads (§16.5). Nothing else runs a fill: a write, or a slot
+that a device applies, runs the triggers.
+
+The app keeps these true:
+
+- The rows that `sql` leaves are the rows that the triggers would have left.
+  `sql` empties `tables` and fills them from what the store has. An FTS5 table
+  may need another statement than `DELETE`: one over another table's rows is
+  made again by
+  `INSERT INTO note_search(note_search) VALUES('rebuild')`.
+- A chain is one fill. When a trigger on `notes` writes `a`, and a trigger on
+  `a` writes `b`, the fill has both triggers and both tables, and its `sql`
+  fills `a` and then `b`.
+- Fills run in the order in which the app declares them, so a later one can
+  read the tables of an earlier one.
+- Only the fill's triggers write its `tables`. The app's writes, bulk writes
+  and before-commit functions don't, since a load that uses the fill would lose
+  what they wrote. coven can't check this at the open. So a table that a
+  before-commit function empties, such as `words_due` above, can't be in a
+  fill.
+
+A load defers every foreign key to its commit before it runs the fills' `sql`,
+so a fill can empty a table that another table's key refers to, a `RESTRICT`
+key too, and fill it again. After the before-commit functions, which may remove
+a row whose key a fill's change left broken, coven checks the keys of the fills'
+tables and of the tables that refer to them. A broken one fails the load with
+`DbError::FillFailed`, which names the fill. A fill asks no more of its tables'
+foreign keys than §9.1 asks of any local table's: a load defers a key that its
+change fails, and the fill then removes the referring row.
+
+While a temporary table or view hides a table or view of the main schema, a
+load uses no fill, since `sql` names tables without a schema and would take the
+temporary one. The triggers run for each row.
+
+Only a load shows that a fill differs from its triggers, so an application's
+tests call `check_fills` after their own writes
+([api.md E3](api.md#e3-writing)). `check_fills` can't find a statement that
+fills without emptying first, such as `INSERT OR REPLACE` with no `DELETE`: it
+passes on a store whose tables are current, and leaves stale rows in a load over
+rows. For each fill `check_fills` drops the
+triggers, runs the `sql`, compares the tables with what the triggers left, and
+keeps nothing. `check_fills` compares rows by their columns. An FTS5 table's
+columns can come from the table that it indexes, so comparing them can't show a
+wrong index: `check_fills` compares the index's terms, each with its rowid,
+column and place, and for a table that keeps its own content its columns too.
+SQLite chooses the rowid of a row in such a table unless the trigger that
+inserts it states one, so `check_fills` compares the rowids of one only where a
+trigger of the fill inserts into it with a rowid in its column list.
+
+An open that can write checks the fills once its migrations are done, in the
+transaction that runs them, so a refusal rolls them back. The open refuses with
+`SchemaError::Fill`, also when it migrates, and the error names the fill and one
+of these problems:
+
+| The open refuses a fill | `FillProblem` |
+|---|---|
+| that names a trigger or table that the main schema lacks, or one that the fills name twice | `MissingTrigger`, `MissingTable`, `RepeatedTrigger`, `RepeatedTable` |
+| with a table that syncs or is coven's, or with a shared trigger | `SyncedTable`, `CovenTable`, `SharedTrigger` |
+| with a trigger that follows a view: a load writes no view, so the fill has nothing to stand in for | `ViewTrigger` |
+| whose table a trigger outside it writes: the fill would remove what it wrote | `TableWritten` |
+| whose table a trigger outside it reads, in its body or its `WHEN`, directly or through a view: that trigger would run in a load while the table is out of date | `TableRead` |
+| whose table a trigger outside it follows: the chain belongs in the fill | `TableFollowed` |
+| whose trigger writes a table outside it: a load would leave that out | `TriggerWrites` |
+| whose `sql` doesn't prepare, or writes a table outside it | `Sql`, `SqlWrites` |
+| with a table that no statement of its `sql` writes, without the fill's triggers: a load would leave it without the rows it brought | `TableUnwritten` |
+| whose `sql` reads a table of a later fill, which may still be out of date | `SqlReads` |
+
+SQLite names the innermost trigger or view that reads a table, so a trigger
+that reads through a view can't be told by its name. So coven drops the fill's
+own triggers, in a savepoint that it rolls back, prepares each change that
+another trigger follows, and refuses the fill when a trigger or a view still
+reads or writes one of its tables. coven drops the shared triggers there too,
+and doesn't check them: a load changes rows as applying, so no shared trigger
+runs in it. SQLite reads a view to change it, and no load changes a view, so of
+a trigger on a view coven counts what the trigger writes. A load reaches such a
+trigger through a trigger on a table, whose change prepares both, so its reads
+count there. coven prepares the changes with foreign keys off: a key's action on
+a fill's table, such as a cascade from a synced row, is no reason to refuse,
+since the fill runs after it. FTS5 reads the table that it indexes in statements
+of its own, so a statement or trigger that names such an index counts as reading
+that table too, and the tables of a view of that name. The guards that coven
+keeps on hidden rowids (§4) aren't the app's triggers. The statements that coven
+prepares for these checks write no table for the before-commit functions.
+
 A **shared** trigger runs only on the device making the write, writes only synced
 tables, and its changes become part of that write and sync with it. Setting
 `edited_at` when a body changes is a shared trigger:
@@ -3552,7 +3656,10 @@ doesn't, when the database opens and after migrating.
   schema with that value first. So when something else adds a trigger to Ana's
   store file, her next open fails with `CompiledSchemaDiffers`, which names
   that trigger. An open without a `CompiledSchema` has nothing to compare with,
-  and checks the triggers each time.
+  and checks the triggers each time. coven checks fills by the same rule, at the
+  opens that can write: at the first one that the app gives the value to, and
+  again when the synced tables or the declared fills differ. A read-only open
+  loads nothing, so it checks no fill and records none as passed.
 - **A trigger on `coven_files`, `coven_pins`, `coven_pin_requests`,
   `coven_moves`, `coven_upload_queue` or `coven_pending` reads only what app
   SQL reads.** It runs inside
@@ -8318,6 +8425,30 @@ of the app keeps its indexes, since the trigger runs for each row and may use
 them, and a table that refers to itself keeps the index on the referring column,
 which SQLite searches as the rows go in. A load that fails rolls back whole, its
 indexes with it.
+
+**Fills after the rows.** A load uses one of the app's fills (§9.4) when it
+brings 50,000 rows or more to the synced tables that the fill's triggers
+follow, `coven_files` among them, and more rows than those tables have. Both
+numbers are sums over the tables, so ten new rows in a small one don't remake
+an index over a large one. A row counts as brought when a snapshot or a slot of
+the load gives it values and the table has no row of its key. A smaller load
+runs the triggers, since dropping them changes the schema.
+
+coven counts, and drops the used fills' triggers, before it runs the removal
+rules: the rules write rows into the app's tables themselves, and each row of a
+table that refers to itself goes in there. A table whose insert trigger is
+dropped goes without its indexes too (above). After every other change of the
+load, coven defers the foreign keys, runs each used fill's `sql` as app SQL that
+writes local tables only, in the order the app declared them, and makes the
+triggers again, so that the triggers of each table stay in the order in which
+they were made. The before-commit functions and a joining write (§13.2) come
+after: they read the filled tables, and their changes run the triggers. Last,
+coven checks the keys of the fills' tables (§9.4). A fill's failure, or a key
+it leaves broken, fails the load with `DbError::FillFailed`, which names it, and
+the transaction rolls back with the triggers in place.
+
+The store that rebuilds a circle (§18.3) opens at an earlier schema version,
+where a trigger or table that a fill names may not exist, so it gets no fills.
 
 **Writing during a reload.** During an ordinary reload the app can keep writing.
 When the loaded state commits, coven applies the device's queued writes over it.
@@ -17796,6 +17927,8 @@ maps them are with each provider in Appendix E.
 | `DbError::ConstantFunction` | an app function is deterministic and takes no arguments; the open fails | §4 |
 | `DbError::VersionChangeRefused` | a collation or function a CHECK, generated column or synced unique index uses has a new version; the writable open fails and changes nothing | §4 |
 | `DbError::VersionNotRebuilt` | a read-only open registers another version of a collation or function than the store's indexes were built with | §4 |
+| `DbError::FillFailed` | a fill's SQL fails as a load runs it, or as `check_fills` does, or a load's fill leaves a foreign key broken; nothing commits | §9.4, §16.5 |
+| `SchemaError::Fill` | an open that can write finds a fill that couldn't stand in for its triggers; nothing commits, the migrations included | §9.4 |
 | `DbError::MigrationKindMismatch { version }` | a migration's declared kind, `addition` or `breaking`, disagrees with the kind coven finds; nothing commits | §18.3 |
 | `DbError::MigrationReadsAcross { table, audience }` | a breaking run's rows of `table` in `audience` differ from the same migrations run over only that audience's rows and the store's: they came from another circle, a local table or this device's own state; nothing commits | §18.1, §18.3 |
 | `DbError::UnrecordedRow { table }` | a row of a table that the last open declared has no merge record at a breaking run, so the check can't tell its audience: the database is damaged; nothing commits | §18.3 |

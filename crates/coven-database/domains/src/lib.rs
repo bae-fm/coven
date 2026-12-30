@@ -37,6 +37,8 @@ pub use sending::upload::{
     PreparedUploads, UploadBytes, UploadParts, UploadPlaintext, WaitingUpload,
 };
 pub use sql::before_commit::CommitSql;
+#[cfg(any(test, feature = "test-utils"))]
+pub use sql::fills::FillCheckError;
 pub use sql::sql_functions::{Determinism, FunctionArguments, SqlFunctions};
 pub use sql::sql_read::SqlRead;
 pub use sql::sync_facts::{

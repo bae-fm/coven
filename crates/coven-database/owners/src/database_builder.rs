@@ -53,6 +53,8 @@ pub struct DatabaseBuilder {
         Option<coven_database_transactions::migrations::schema_preparation::UnregisteredWaits>,
     joining_write: Option<Box<coven_database_transactions::local::joining_write::JoiningHook>>,
     before_commit: coven_database_domains::sql::before_commit::BeforeCommits,
+    /// The app's fills, in the order it declared them.
+    fills: Vec<coven_database_base::Fill>,
     installation: coven_database_transactions::migrations::migration_run::Installation,
     clock: Option<ClockRef>,
     ids: Option<IdSourceRef>,
@@ -85,6 +87,7 @@ impl DatabaseBuilder {
             unregistered_waits: None,
             joining_write: None,
             before_commit: Default::default(),
+            fills: Vec::new(),
             installation: coven_database_transactions::migrations::migration_run::Installation::Own,
             clock: None,
             ids: None,
@@ -233,6 +236,17 @@ impl DatabaseBuilder {
             + 'static,
     {
         self.before_commit.register(tables, Box::new(function));
+        self
+    }
+
+    /// Give SQL that fills the local tables which some of the app's triggers
+    /// keep (§9.4). A load that brings most of the rows those triggers follow
+    /// drops them, and runs the SQL once, in the transaction that loads.
+    /// Fills run in the order given, so a later one can read an earlier one's
+    /// tables. An open that writes refuses one that couldn't stand in for its
+    /// triggers, with `SchemaError::Fill`.
+    pub fn fill(mut self, fill: coven_database_base::Fill) -> Self {
+        self.fills.push(fill);
         self
     }
 
@@ -468,6 +482,7 @@ impl DatabaseBuilder {
                                 )
                             },
                             before_commit: &self.before_commit,
+                            fills: &self.fills,
                         },
                         &mut progress,
                     )?;
@@ -502,6 +517,7 @@ impl DatabaseBuilder {
                         &write_schema.conversions,
                     )?;
                 write_schema.namespaces = self.namespaces;
+                write_schema.fills = self.fills;
                 coven_database_base::write_schema::prepare_evaluators(db, &write_schema)?;
                 let migrated = clock.elapsed();
                 coven_foundation::task::operation_step(

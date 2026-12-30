@@ -46,8 +46,6 @@ pub use coven_database::stored_time;
 pub use coven_database::test_utils::{
     record_user_file, FootprintSize, StatementLog, WorkCounter, WorkCounts, WriteWork,
 };
-#[cfg(any(test, feature = "test-utils"))]
-pub use coven_database::LiveQueryRuns;
 pub use coven_database::{
     named_params, params, prepare_user_file, sqlite_error_is_disk, types, unix_seconds_and_nanos,
     Binding, Both, BulkSqlContext, ChangeOp, ChangeSource, ColumnChange, CommitSql,
@@ -67,6 +65,9 @@ pub use coven_database::{
 pub use coven_database::{
     CompiledSchema, SchemaDiffers, UndecodableFootprint, UnusableFingerprint,
 };
+pub use coven_database::{Fill, FillProblem};
+#[cfg(any(test, feature = "test-utils"))]
+pub use coven_database::{FillCheckError, LiveQueryRuns};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_format::admin::StoreChange;
 pub use coven_handle::{Circles, CovenHandle, IfUnsent};

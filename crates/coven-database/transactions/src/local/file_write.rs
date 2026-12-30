@@ -204,6 +204,8 @@ pub struct WriteFiles<'a> {
     /// The app's before-commit functions, which the transaction runs last
     /// (§9.4).
     app_before_commit: &'a coven_database_domains::sql::before_commit::BeforeCommits,
+    /// The fills that the transaction under way ran, for its last steps.
+    filled: RefCell<Vec<coven_database_base::Fill>>,
 }
 
 /// Which part of a write failed: one of the app's statements or one of
@@ -257,6 +259,7 @@ impl<'a> WriteFiles<'a> {
             failed: Cell::new(None),
             committed: RefCell::new(Vec::new()),
             app_before_commit,
+            filled: RefCell::new(Vec::new()),
         }
     }
 
@@ -825,10 +828,22 @@ impl<'a> FileWrite<'a> {
         self.call
     }
 
-    /// Run the app's before-commit function as the transaction's last step,
-    /// once every other change of the transaction is made (§9.4).
-    pub fn app_before_commit(&self) -> Result<(), DbError> {
-        coven_database_domains::sql::before_commit::run(self.database, self.files.app_before_commit)
+    /// Keep the fills that the transaction under way ran, whose keys its last
+    /// steps check (§16.5).
+    pub fn ran_fills(&self, fills: Vec<coven_database_base::Fill>) {
+        *self.files.filled.borrow_mut() = fills;
+    }
+
+    /// The transaction's last steps, once every other change of it is made:
+    /// the app's before-commit functions (§9.4), and then the check of the
+    /// keys that a load's fills left deferred, which such a function may have
+    /// mended (§16.5).
+    pub fn last_steps(&self) -> Result<(), DbError> {
+        coven_database_domains::sql::before_commit::run(
+            self.database,
+            self.files.app_before_commit,
+        )?;
+        coven_database_domains::sql::fills::check_keys(self.database, &self.files.filled.borrow())
     }
 
     /// Settle the write's files before it commits.

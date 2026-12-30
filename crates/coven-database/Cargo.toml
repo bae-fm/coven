@@ -171,6 +171,10 @@ name = "before_commit"
 required-features = ["test-utils"]
 
 [[test]]
+name = "fills"
+required-features = ["test-utils"]
+
+[[test]]
 name = "sql_read"
 required-features = ["test-utils"]
 

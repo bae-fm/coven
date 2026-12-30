@@ -56,7 +56,7 @@ pub fn stream_registering<T>(
     let Some(registering) = registering else {
         return sql.stream_transaction(|db| {
             let (result, _) = run(db)?;
-            crate::local::file_write::FileWrite::new(db, call, files).app_before_commit()?;
+            crate::local::file_write::FileWrite::new(db, call, files).last_steps()?;
             Ok(result)
         });
     };
@@ -66,7 +66,7 @@ pub fn stream_registering<T>(
         let (result, applied) = run(db)?;
         let due = applied && crate::local::joining_write::due(db, &registering)?;
         if !due {
-            crate::local::file_write::FileWrite::new(db, call, files).app_before_commit()?;
+            crate::local::file_write::FileWrite::new(db, call, files).last_steps()?;
         }
         Ok((result, due))
     };
@@ -228,7 +228,7 @@ pub fn host_phase<R, E: coven_database_base::WriteFailure>(
     }
     files.queue_uploads(now, record.map(|record| record.header.position.number))?;
     files.before_commit()?;
-    files.app_before_commit()?;
+    files.last_steps()?;
     Ok(result)
 }
 

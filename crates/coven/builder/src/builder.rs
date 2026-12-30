@@ -60,6 +60,8 @@ pub struct CovenBuilder {
     joining_write: Option<Arc<JoiningHook>>,
     /// The app's function that each transaction changing its rows runs last.
     before_commit: Vec<(Vec<String>, Arc<BeforeCommit>)>,
+    /// The app's fills, in the order it declared them.
+    fills: Vec<coven_database::Fill>,
     /// Open the store's writer with `synchronous = OFF`.
     #[cfg(any(test, feature = "test-utils"))]
     unsynced_commits: bool,
@@ -148,6 +150,7 @@ impl CovenBuilder {
             host_tables: Vec::new(),
             joining_write: None,
             before_commit: Vec::new(),
+            fills: Vec::new(),
             #[cfg(any(test, feature = "test-utils"))]
             unsynced_commits: false,
             #[cfg(test)]
@@ -562,6 +565,7 @@ impl CovenBuilder {
             let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
             database.before_commit(&tables, move |sql| function(sql))
         });
+        let database = self.fills.iter().fold(database, |database, fill| database.fill(*fill));
         #[cfg(any(test, feature = "test-utils"))]
         let database = if self.unsynced_commits { database.unsynced_commits() } else { database };
         #[cfg(test)]

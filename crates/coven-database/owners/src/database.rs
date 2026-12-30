@@ -838,6 +838,21 @@ impl StoreDatabase {
         .await
     }
 
+    /// Check that each fill's SQL gives the rows that its triggers left in
+    /// its tables (§9.4), keeping nothing of the check, for an app's tests.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn check_fills(&self) -> Result<(), coven_database_domains::FillCheckError> {
+        self.call(move |inner| {
+            inner.access.with_writer(|writer, _| {
+                coven_database_domains::sql::fills::compare(
+                    writer,
+                    &inner.access.write_schema.fills,
+                )
+            })
+        })
+        .await
+    }
+
     /// Checkpoint the store's WAL on the writer, between writes (§4).
     pub async fn checkpoint(
         &self,
