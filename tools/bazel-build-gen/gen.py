@@ -58,22 +58,25 @@ such a target hold a test, which nothing would run. A test in the body of a
 where another file of the target calls the macro (rust_facts.py).
 
 With FEATURE_OFF_TESTS, a crate with features runs tests again without them
-(`cargo test -p <crate> --no-default-features`) where that build compiles other
-code that the build with them all lacks. Its integration tests and doc tests run
-again when a file of the crate has a `not(…)` cfg or a `cfg!` that names a
-feature, or a feature turns on a dependency outside the workspace. An
-integration test does not run again when an inner `#![cfg(…)]` of its file
-leaves the file empty without the features. Its doc tests alone run again when
-the only such code is a `cfg_attr(not(feature …), doc = …)` example. Its unit
-tests compile with `test` set and with the dev-dependencies, so
-they run again only when a cfg in their sources holds without the features and
-not with them there, or a `cfg!` changes its value, or a feature turns on a
-dependency outside the workspace that is not a dev-dependency. A cfg that only
-drops code without the features leaves tests that the run with them all has
-run already. The tests without features build for one configuration
-(FEATURE_OFF_CONFIG): with the dependencies cargo gives the crate on that
-configuration's triple, and its member dependencies as the configuration builds
-them.
+(`cargo test -p <crate> --no-default-features`) where that build compiles
+other code that the build with them all lacks. Its integration tests and doc
+tests run again when a file of the crate has a `not(…)` cfg or a `cfg!` that
+names a feature, or a feature turns on a dependency outside the workspace.
+Each integration test of such a crate states its features, with
+`required-features` in Cargo.toml or with an inner `#![cfg(…)]` of its file
+that leaves the file empty without the features. A test that states a feature
+in either way does not run again, `required-features = []` means that the test
+runs again without them, and the generator fails on a test file that states
+neither. The crate's doc tests alone run again when the only such code is a
+`cfg_attr(not(feature …), doc = …)` example. Its unit tests compile with
+`test` set and with the dev-dependencies, so they run again only when a cfg in
+their sources holds without the features and not with them there, or a `cfg!`
+changes its value, or a feature turns on a dependency outside the workspace
+that is not a dev-dependency. A cfg that only drops code without the features
+leaves tests that the run with them all has run already. The tests without
+features build for one configuration (FEATURE_OFF_CONFIG): with the
+dependencies cargo gives the crate on that configuration's triple, and its
+member dependencies as the configuration builds them.
 
 Every package's BUILD.bazel calls check_srcs() (CHECK_SRCS_LOAD), and
 bazel/packages.bzl lists every package, so the top package can gather each
@@ -1755,12 +1758,24 @@ class Package:
             self.body.append(self.unit_tests("unit_tests_no_features", lib, [], CI_ONLY_UNLINTED, off))
         if self.feature_off.integration_tests:
             for test in self.tests:
-                if not test.get("required-features") and not facts_of(Path(test["src_path"])).needs_feature:
-                    self.body.append(
-                        self.integration_test(
-                            f"test_{test['name']}_no_features", test, [], f'":{lib}"', script, CI_ONLY_UNLINTED, off
-                        )
+                source = Path(test["src_path"])
+                # cargo metadata leaves the key out where Cargo.toml has none.
+                required = test.get("required-features")
+                if required or facts_of(source).needs_feature:
+                    continue
+                if required is None:
+                    sys.exit(
+                        f"{source.relative_to(ROOT).as_posix()} doesn't state which features it needs, and "
+                        f"{name}'s integration tests also run without features. In {package_dir(name)}/Cargo.toml, "
+                        f'under `[[test]]` with `name = "{test["name"]}"`, set `required-features = ["<feature>"]` '
+                        "if the test needs a feature, or `required-features = []` if it also runs without features. "
+                        f"{name}'s features: {', '.join(sorted(self.package['features']))}"
                     )
+                self.body.append(
+                    self.integration_test(
+                        f"test_{test['name']}_no_features", test, [], f'":{lib}"', script, CI_ONLY_UNLINTED, off
+                    )
+                )
         if self.feature_off.doc_tests and S.DOC_TESTS:
             self.body.append(self.doc_tests("doc_tests_no_features", lib, [], CI_ONLY_UNLINTED, off))
 

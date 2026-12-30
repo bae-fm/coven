@@ -48,6 +48,11 @@ thiserror.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
 uuid = { workspace = true, features = ["v7"] }
 
+# The app's calls, which run with coven's features and without them.
+[[test]]
+name = "api_tests"
+required-features = []
+
 # The measurements scripts/perf.sh runs: a program and no test
 # (bazel/rust_test.bzl).
 [[test]]

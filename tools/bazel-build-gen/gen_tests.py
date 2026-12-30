@@ -566,7 +566,7 @@ class FeatureOffTargetsTest(unittest.TestCase):
         "in_an_integration_test": ([], "", {"tests/it.rs": '#![cfg(feature = "extra")]\n'}),
         "integration_test_needs_feature": (
             [],
-            "",
+            '[[test]]\nname = "open"\nrequired-features = []\n',
             {
                 "src/lib.rs": '#[cfg(not(feature = "extra"))]\npub fn stub() {}\n',
                 "tests/it.rs": '//! What it checks.\n#![cfg(feature = "extra")]\n',
@@ -647,6 +647,51 @@ class FeatureOffTargetsTest(unittest.TestCase):
     def test_an_outside_dependency_gives_unit_tests_unless_it_is_a_dev_dependency(self):
         self.assert_without_features("outside_dependency", "unit_tests", "doc_tests")
         self.assert_without_features("dev_dependency", "doc_tests")
+
+
+class StatedFeaturesTest(unittest.TestCase):
+    def generate(self, manifest):
+        """Runs the generator on a workspace of one crate, `member`, whose
+        integration tests run again without features, with a file
+        tests/open.rs and `manifest` after its features `extra` and `more`.
+        Returns the run and the BUILD file."""
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary) / "workspace"
+            write_crate(workspace / "member", "member", "\n[features]\nextra = []\nmore = []\n" + manifest)
+            (workspace / "member/src/lib.rs").write_text('#[cfg(not(feature = "extra"))]\nfn stub() {}\n')
+            (workspace / "member/tests").mkdir()
+            (workspace / "member/tests/open.rs").write_text("#[test]\nfn opens() {}\n")
+            (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["member"]\nresolver = "2"\n')
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                'CONFIGS = [Config("dev", [HOST], ["--workspace", "--all-features"], universe_folder="bazel/dev-crates")]\n'
+                "FEATURE_OFF_TESTS = True\n"
+                "PACKAGE_LIST = False\n"
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(Path(temporary) / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            run = subprocess.run(
+                [sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, capture_output=True, text=True
+            )
+            build = workspace / "member/BUILD.bazel"
+            return run, build.read_text() if build.exists() else ""
+
+    def test_a_test_that_states_no_features_fails_the_generator(self):
+        run, _ = self.generate("")
+        self.assertNotEqual(run.returncode, 0)
+        for part in (
+            "member/tests/open.rs",
+            'required-features = ["<feature>"]',
+            "required-features = []",
+            "extra, more",
+        ):
+            self.assertIn(part, run.stderr)
+
+    def test_a_test_that_requires_a_feature_does_not_run_again(self):
+        run, build = self.generate('\n[[test]]\nname = "open"\nrequired-features = ["extra"]\n')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('name = "test_open",', build)
+        self.assertNotIn('name = "test_open_no_features",', build)
 
 
 class UntestedTargetTest(unittest.TestCase):
