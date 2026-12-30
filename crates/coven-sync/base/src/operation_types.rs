@@ -120,6 +120,7 @@ impl OperationKind {
                 | Self::RetainFiles
                 | Self::RequiredReload
                 | Self::RotateKey
+                | Self::SchemaChange
                 | Self::SendKeyCopy
                 | Self::RevokeAccess
         )

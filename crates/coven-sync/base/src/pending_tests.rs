@@ -81,6 +81,7 @@ fn operation_failures_retry_as_they_clear_and_only_app_operations_wait_for_it() 
             OperationKind::RequiredReload,
             OperationKind::RotateKey,
             OperationKind::RevokeAccess,
+            OperationKind::SchemaChange,
         ] {
             assert_eq!(
                 record(operation(kind), reason.clone()).retry(),
@@ -95,7 +96,6 @@ fn operation_failures_retry_as_they_clear_and_only_app_operations_wait_for_it() 
         for kind in [
             OperationKind::AddCircleMember,
             OperationKind::ReloadFromSnapshot,
-            OperationKind::SchemaChange,
             OperationKind::Reset,
         ] {
             assert_eq!(record(operation(kind), reason.clone()).retry(), app, "{kind:?} {reason:?}");

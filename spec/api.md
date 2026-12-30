@@ -7703,7 +7703,10 @@ pub enum OperationKind {
     DeleteCircle,
     /// An owner’s device grants or takes back one account’s required access.
     RevokeAccess,
-    /// Migrate the schema, snapshot it and raise the version.
+    /// Migrate the schema, snapshot it and raise the version. No call asks
+    /// for it: coven raises each audience a breaking migration captured by
+    /// itself (§18.5), so a failed raise retries as coven's other own work
+    /// does (§6.7).
     SchemaChange,
     /// Reload at the app's request.
     ReloadFromSnapshot,
