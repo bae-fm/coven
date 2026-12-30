@@ -132,8 +132,7 @@ impl Retention {
     /// Forget the announcements no rule reads any more, then delete the
     /// snapshot files of this device, and of each device gone for good
     /// whose files it deletes (§17.10), that an announcement in its history
-    /// names and no load can read any more
-    /// ([`Self::stored_snapshot_files`]). A gone device's folders are listed
+    /// names and no load can read any more. A gone device's folders are listed
     /// once, too, for files that no announcement names: it never runs the undo
     /// that would delete them.
     pub async fn retain_snapshots(
