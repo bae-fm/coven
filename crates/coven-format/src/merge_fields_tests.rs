@@ -399,7 +399,7 @@ fn unnamed_check_rules_retain_full_expressions_in_loss_fields() {
             .collect();
     let encoded = encode_rules(&rules).unwrap();
     assert_eq!(decode_rules(&encoded).unwrap(), rules);
-    let loss = crate::loss::Loss::removed(&fixture::merge_row().state, rules);
+    let loss = crate::loss::Loss::removed(&fixture::merge_row().state, rules).freeze();
     let bytes = encode_loss(&loss).unwrap();
     assert_eq!(decode_loss(&bytes).unwrap(), loss);
     let mut header = fixture::snapshot_header();

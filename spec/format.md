@@ -1124,13 +1124,11 @@ value it set.
 These sections are the audience's state, in the shape of coven's merge records
 (Appendix B.1). A row's values are its merge row's cells, and nothing else
 holds them again: a 4 MiB note's value is in its merge row, not also in a record
-of the rows the app sees. Those rows follow from the merge rows, so a device
-works them out on loading:
+of the rows the app sees. Those rows follow from the merge rows,
+so a device works them out on loading:
 
-- **A row shows** when its merge row is present and the loading device's removal
-  rules don't take it out (coven.md §16.5). An active removed-row lost value
-  says that the rules of the snapshot's author took the row out. A loader checks
-  it against the merge row and doesn't decide by it.
+- **A row shows** when its merge row is present and the device's removal rules
+  don't take it out (coven.md §16.5).
 - **Its values** are its cells, as written, and each column no cell sets holds
   the column's default. A column added after the row was written has no cell.
 - These values can differ from what the app's tables show: when a nullable
@@ -1188,10 +1186,13 @@ The sections:
 
 ### D7.2 Lost values (section 4)
 
-Every lost value uses section 4, whatever caused it: a cell lost concurrently,
-removal rules that took a row out, a schema change that excluded a write, or a
-breaking migration that froze a removed row's lost values (§18.7). Appendix B.3
-describes the same record as coven keeps it locally.
+Every lost value uses section 4, whatever caused it: a cell lost concurrently, a
+schema change that excluded a write, or a breaking migration that froze a removed
+row's lost values (§18.7). A snapshot leaves out one kind: the lost value of a
+row that removal rules take out now. The device that loads the snapshot works it
+out (coven.md §16.5), and the author's record would be out of date once a later
+slot changed the row's parent or rival. Appendix B.3 describes the same record as
+coven keeps it locally, where those values are too.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -1210,7 +1211,7 @@ record.
 | Bytes | Cause | Values |
 | --- | --- | --- |
 | `0 \| replacing:WriteId` | replaced by a write that hadn't read it (§8.2) | a cell |
-| `1 \| rules:set<Rule>` | taken out by removal rules (§8.4) | a row |
+| `1 \| rules:set<Rule>` | taken out by removal rules (§8.4), and frozen in a snapshot | a row |
 | `2 \| write:WriteId \| version:u32` | excluded by a schema change (§18.6) | a row |
 | `3 \| write:WriteId \| sources:[ChangeId]` | a dependent row change (§9.5) | |
 | `4 \| write:WriteId \| reason` | an unauthorized row change (§9.6) | |
@@ -1258,8 +1259,7 @@ rows, and for lost values frozen by a breaking migration.
 - Active cell lost values must have valid incarnations, and replacing writes
   that hadn't read their setters (§8.2). There is at most one per row, column and
   setter.
-- An active removed-row lost value must match its present merge row's generation
-  and cells.
+- A decoder refuses a snapshot with an active removed-row lost value.
 - Frozen lost values need no live cells or current schema columns.
 
 **Identity and order.** Section 4 is sorted by each record's identity: its row,

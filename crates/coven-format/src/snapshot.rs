@@ -316,6 +316,7 @@ impl SnapshotRecord {
                     require(version <= h.schema_version, "loss cause", Rule::Coverage)?;
                 }
                 if let LossCause::Rules(rules) = &v.cause {
+                    require(v.frozen, "loss that removal rules decide", Rule::Required)?;
                     for rule in rules {
                         if let coven_merge::Rule::DeletedCircle(entry) = rule {
                             require(entry.get() <= h.through, "loss cause", Rule::Coverage)?;

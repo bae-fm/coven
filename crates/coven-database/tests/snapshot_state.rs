@@ -60,7 +60,7 @@ async fn active_loss_records_require_their_merge_history_and_removed_rows_can_re
     let snapshot = frames(a, Audience::Store).await;
     let (header, snapshot_records) = decode(&snapshot);
     let original = contents(target);
-    for damage in 0..5 {
+    for damage in 0..3 {
         let mut header = header.clone();
         let mut records = snapshot_records.clone();
         match damage {
@@ -86,33 +86,7 @@ async fn active_loss_records_require_their_merge_history_and_removed_rows_can_re
                     _ => unreachable!(),
                 }
             }
-            3..=4 => {
-                let loss = records
-                    .iter_mut()
-                    .find_map(|r| match r {
-                        SnapshotRecord::Loss(loss) if matches!(loss.values, LossValues::Row(_)) => {
-                            Some(loss)
-                        }
-                        _ => None,
-                    })
-                    .unwrap();
-                if damage == 3 {
-                    loss.generation = 3;
-                } else {
-                    let LossValues::Row(cells) = &mut loss.values else { unreachable!() };
-                    cells.remove("title");
-                }
-            }
             _ => unreachable!(),
-        }
-        if damage == 1 {
-            let index = records.iter().position(|r| matches!(r, SnapshotRecord::Loss(loss) if matches!(loss.values, LossValues::Cell { .. }))).unwrap();
-            let cell = records.remove(index);
-            let end = records
-                .iter()
-                .rposition(|r| matches!(r, SnapshotRecord::Loss(_)))
-                .map_or(records.len(), |last| last + 1);
-            records.insert(end, cell);
         }
         let (mut encoder, mut plaintext) = SnapshotEncoder::start(header).unwrap();
         for record in records {

@@ -11,7 +11,7 @@ use coven_format::{
     merge_fields,
     snapshot_rows::{ListedRow, MergeRow},
 };
-use coven_merge::{Audience, RemovalResult, RowId};
+use coven_merge::{Audience, RowId};
 
 /// Each counted row of `audience`.
 pub fn rows<E: From<DbError>>(
@@ -34,19 +34,13 @@ pub fn rows<E: From<DbError>>(
 /// Gather what a snapshot's writer works out before it writes a record, in
 /// temporary tables that [`forget_gathered`] drops.
 ///
-/// The first has each counted loss of `audience`: the stored ones, but for the
-/// rows that `removals` judges (`published::removals`), whose removal losses
-/// are its own, for the kept rows, whose losses are the kept ones, and for the
-/// queue's (`loss_record::queued`), under whatever name their tables had. The
-/// second lists each row that has a record.
-pub fn gather(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    schema: &WriteSchema,
-    removals: &RemovalResult,
-    audience: &Audience,
-) -> Result<(), DbError> {
-    gather_losses(db, call, schema, removals, audience)?;
+/// The first has each counted loss of `audience` that a load can't work out:
+/// the stored ones, but for the kept rows, whose losses are the kept ones, for
+/// the queue's (`loss_record::queued`), under whatever name their tables had,
+/// and for the rows that removal rules take out now, which a load judges
+/// itself (coven.md §16.5). The second lists each row that has a record.
+pub fn gather(db: &StoreSql, call: &StoreCall<'_>, audience: &Audience) -> Result<(), DbError> {
+    gather_losses(db, call, audience)?;
     list_rows(db, audience)
 }
 
@@ -133,13 +127,7 @@ fn list_rows(db: &StoreSql, audience: &Audience) -> Result<(), DbError> {
     Ok(())
 }
 
-fn gather_losses(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    schema: &WriteSchema,
-    removals: &RemovalResult,
-    audience: &Audience,
-) -> Result<(), DbError> {
+fn gather_losses(db: &StoreSql, call: &StoreCall<'_>, audience: &Audience) -> Result<(), DbError> {
     db.batch(
         "CREATE TEMP TABLE _coven_snapshot_losses (
         id INTEGER PRIMARY KEY,table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,
@@ -147,18 +135,12 @@ fn gather_losses(
         frozen INTEGER NOT NULL,replacement_kind TEXT NOT NULL,replaced_by BLOB NOT NULL);
         CREATE INDEX temp._coven_snapshot_losses_row ON _coven_snapshot_losses(table_name,key);",
     )?;
-    db.execute("INSERT INTO temp._coven_snapshot_losses SELECT id,table_name,key,audience,generation,column_id,value,set_by,frozen,replacement_kind,replaced_by FROM _coven_lost l WHERE l.audience=?1 AND NOT EXISTS(SELECT 1 FROM _coven_published_rows p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience) AND NOT EXISTS(SELECT 1 FROM _coven_published_losses p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience) AND NOT EXISTS(SELECT 1 FROM _coven_published_dropped p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience)",[audience])?;
+    db.execute("INSERT INTO temp._coven_snapshot_losses SELECT id,table_name,key,audience,generation,column_id,value,set_by,frozen,replacement_kind,replaced_by FROM _coven_lost l WHERE l.audience=?1 AND NOT (l.replacement_kind='rules' AND l.frozen=0) AND NOT EXISTS(SELECT 1 FROM _coven_published_rows p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience) AND NOT EXISTS(SELECT 1 FROM _coven_published_losses p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience) AND NOT EXISTS(SELECT 1 FROM _coven_published_dropped p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience)",[audience])?;
     crate::merge::loss_record::forget_queued(
         db,
         crate::merge::loss_record::LossTable::SnapshotView,
         |_| false,
     )?;
-    for row in removals.region.iter().filter(|row| row.audience == *audience) {
-        db.execute(
-            "DELETE FROM temp._coven_snapshot_losses WHERE table_name=?1 AND key=?2 AND replacement_kind='rules' AND frozen=0",
-            sqlive::rusqlite::params![row.table, row.key],
-        )?;
-    }
     db.for_each(
         "SELECT record FROM _coven_published_losses WHERE audience=?1 ORDER BY id",
         [audience],
@@ -173,19 +155,6 @@ fn gather_losses(
             )
         },
     )?;
-    let store = crate::merge::merge_store::MergeStore::from_schema(db, call, &schema.schema)
-        .without_row_cache();
-    for (row, rules) in removals.removed.iter().filter(|(row, _)| row.audience == *audience) {
-        let state = crate::history::published::counted_state(db, &store, row)?;
-        let loss = coven_format::loss::Loss::removed(&state, rules.clone());
-        crate::merge::loss_record::put_table(
-            db,
-            call,
-            &loss,
-            None,
-            crate::merge::loss_record::LossTable::SnapshotView,
-        )?;
-    }
     Ok(())
 }
 

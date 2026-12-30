@@ -54,8 +54,8 @@ pub fn create_tables(database: &StoreSql) -> Result<(), DbError> {
 }
 
 /// Validate a live loss against the merged row, then store the common record.
-/// The rows that the removal rules took out for the snapshot's author aren't
-/// stored: this device's rules work out which rows go (§16.5).
+/// No snapshot has an active loss that a removal rule caused, since the loading
+/// device's rules work out which rows go (§16.5): one is damage.
 pub fn loss(
     database: &StoreSql,
     call: &StoreCall<'_>,
@@ -102,14 +102,7 @@ pub fn loss(
                     )
                     .map_err(coven_database_base::write_metadata::MetadataFailure::snapshot)?;
             }
-            (LossValues::Row(cells), LossCause::Rules(_))
-                if state.present()
-                    && state.generation() == loss.generation
-                    && state.cells() == cells => {}
             _ => return Err(invalid("active loss disagrees with merge state")),
-        }
-        if matches!(loss.cause, LossCause::Rules(_)) {
-            return Ok(());
         }
     }
     crate::merge::file_protection::keep_loss(database, call, schema, &loss)

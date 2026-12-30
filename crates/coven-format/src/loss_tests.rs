@@ -320,3 +320,24 @@ fn unauthorized_losses_round_trip_with_their_reason() {
     unfrozen.frozen = false;
     assert!(unfrozen.validate().is_err());
 }
+
+/// A device that loads a snapshot works out which rows its removal rules take
+/// out, so a snapshot has such a loss only once it is frozen.
+#[test]
+fn a_loss_that_removal_rules_decide_is_refused() {
+    let mut loss = test_utils::retained_losses().remove(1);
+    let mut header = test_utils::snapshot_header();
+    header.counts = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    let (mut encoder, first) = SnapshotEncoder::start(header.clone()).unwrap();
+    let mut decoder =
+        SnapshotDecoder::start(&first, &test_utils::snapshot_prefix(&header)).unwrap();
+    loss.frozen = false;
+    assert!(encoder.record(SnapshotRecord::Loss(loss.clone())).is_err());
+    assert!(decoder.frame(&raw(&loss), &test_utils::oracle()).is_err());
+    loss.frozen = true;
+    let frame = encoder.record(SnapshotRecord::Loss(loss.clone())).unwrap();
+    assert_eq!(
+        decoder.frame(&frame, &test_utils::oracle()).unwrap(),
+        Some(SnapshotRecord::Loss(loss))
+    );
+}

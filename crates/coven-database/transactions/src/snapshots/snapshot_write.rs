@@ -68,12 +68,6 @@ pub fn write<E>(
 ) -> Result<Written, SnapshotWriteError<E>> {
     let covers = coven_database_base::sequence::applied(db)?;
     let audience = id.audience.clone();
-    let removals = coven_database_domains::history::published::removals(
-        db,
-        call,
-        &schema.schema,
-        &schema.rules,
-    )?;
     let mut counts = [0; SECTIONS];
     let mut columns = BTreeSet::new();
     snapshot_view::rows(db, call, schema, &audience, |row| {
@@ -83,7 +77,7 @@ pub fn write<E>(
         );
         Ok::<_, DbError>(())
     })?;
-    snapshot_view::gather(db, call, schema, &removals, &audience)?;
+    snapshot_view::gather(db, call, &audience)?;
     snapshot_view::losses(db, &audience, |loss| {
         counts[section::LOSS] += 1;
         if let coven_format::loss::LossValues::Cell { column, .. } = &loss.values {

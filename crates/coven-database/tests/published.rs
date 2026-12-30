@@ -141,53 +141,80 @@ async fn slots_beside_unsent_rows_put_back_only_the_rows_they_reach() {
     db.close().await.unwrap();
 }
 
-/// The merge state of `albums` row `id` the counted projection a snapshot
-/// reads shows, or `None` while it shows no such row.
+/// The merge state that a snapshot of the slots so far gives `albums` row `id`,
+/// or `None` when it is deleted there.
 fn counted_state(
     database: &coven_database::StoreDatabase,
     id: &str,
 ) -> Option<coven_merge::RowState<Value>> {
     let key = coven_database::test_support::text_key(id);
-    let album = |row: &coven_merge::RowId| row.table == "albums" && row.key == key;
     database.inspect_writer_schema(|db, call, schema| {
         let mut state = None;
-        coven_database_domains::history::snapshot_view::rows(
-            db,
-            call,
-            schema,
-            &Audience::Store,
-            |row| {
-                if album(row.state.row()) {
-                    state = Some(row.state);
-                }
-                Ok::<_, DbError>(())
-            },
-        )
-        .unwrap();
-        let removals = coven_database_domains::history::published::removals(
-            db,
-            call,
-            &schema.schema,
-            &schema.rules,
-        )
-        .unwrap();
-        let mut taken_out = false;
-        snapshot_view::gather(db, call, schema, &removals, &Audience::Store).unwrap();
-        snapshot_view::losses(db, &Audience::Store, |loss| {
-            taken_out |=
-                album(&loss.row) && matches!(loss.cause, coven_format::loss::LossCause::Rules(_));
+        snapshot_view::rows(db, call, schema, &Audience::Store, |row| {
+            let id = row.state.row();
+            if id.table == "albums" && id.key == key {
+                state = Some(row.state);
+            }
             Ok::<_, DbError>(())
         })
         .unwrap();
-        snapshot_view::forget_gathered(db).unwrap();
-        let state = state.expect("the album has merge state");
-        (state.present() && !taken_out).then_some(state)
+        state.filter(|state: &coven_merge::RowState<Value>| state.present())
     })
 }
 
-/// Whether the counted projection a snapshot reads shows `albums` row `id`.
-fn counted_visible(database: &coven_database::StoreDatabase, id: &str) -> bool {
-    counted_state(database, id).is_some()
+/// A new device of `tables` and `migrations` that loaded a snapshot of the
+/// slots that `database` has applied. Its removal rules decide which of the
+/// counted rows show (§16.5).
+async fn loaded(
+    database: &coven_database::StoreDatabase,
+    tables: Vec<SyncedTable>,
+    migrations: Vec<Migration>,
+) -> (TestStore, coven_database::StoreDatabase) {
+    use coven_database::test_support::snapshots;
+    let snapshot = snapshots::id(Audience::Store);
+    let (prefix, bytes) = database.inspect_writer_schema(|db, call, schema| {
+        let mut prefix = None;
+        let mut bytes = Vec::new();
+        coven_database_transactions::snapshots::snapshot_write::write(
+            db,
+            call,
+            schema,
+            snapshot.clone(),
+            None,
+            |header| {
+                prefix = Some(snapshots::prefix(header));
+                Ok::<_, std::convert::Infallible>(())
+            },
+            |frame| {
+                bytes.extend(frame);
+                Ok(())
+            },
+        )
+        .unwrap();
+        (prefix.unwrap(), bytes)
+    });
+    let ids = coven_foundation::id_source::SequentialIds::new();
+    ids.skip_to(500);
+    let store = TestStore::with_ids(&ids);
+    let device = store.builder(tables, migrations).open().await.unwrap();
+    snapshots::load_one(&device, snapshot, prefix, std::io::Cursor::new(bytes)).await.unwrap();
+    (store, device)
+}
+
+/// Whether the app of a device that loaded the counted state shows `albums`
+/// row `id`.
+async fn loaded_shows_album(
+    database: &coven_database::StoreDatabase,
+    id: &str,
+    tables: Vec<SyncedTable>,
+    migrations: Vec<Migration>,
+) -> bool {
+    let (_store, device) = loaded(database, tables, migrations).await;
+    let shown = device.inspect_writer(|db, _| {
+        db.query_row("SELECT EXISTS(SELECT 1 FROM albums WHERE id=?1)", [id], |r| r.get(0)).unwrap()
+    });
+    device.close().await.unwrap();
+    shown
 }
 
 /// The counted projection a snapshot reads of `albums` row `id`: its
@@ -316,28 +343,27 @@ async fn a_kept_row_shows_under_the_rules_a_migration_leaves() {
         &[("count", Value::Integer(-1))],
     )
     .await;
-    assert!(!counted_visible(&db, "first"), "the CHECK takes the counted album out");
+    assert!(
+        !loaded_shows_album(&db, "first", tables(), initial()).await,
+        "the CHECK takes the counted album out"
+    );
     db.close().await.unwrap();
     let mut migrations = initial();
     migrations.push(Migration::breaking(2, "unchecked", UNCHECKED, OldWrites::Drop, tables()));
-    let db = store.builder(tables(), migrations).open().await.unwrap();
+    let db = store.builder(tables(), migrations.clone()).open().await.unwrap();
     assert_eq!(published(&db, "albums"), 1, "the album is still kept aside");
-    assert!(counted_visible(&db, "first"), "no rule takes the counted album out now");
+    assert!(
+        loaded_shows_album(&db, "first", tables(), migrations).await,
+        "no rule takes the counted album out now"
+    );
     db.close().await.unwrap();
 }
 
-/// The counted losses a snapshot of the store reads.
+/// The counted losses a snapshot of the store has.
 fn counted_losses(database: &coven_database::StoreDatabase) -> Vec<coven_format::loss::Loss> {
-    database.inspect_writer_schema(|db, call, schema| {
-        let removals = coven_database_domains::history::published::removals(
-            db,
-            call,
-            &schema.schema,
-            &schema.rules,
-        )
-        .unwrap();
+    database.inspect_writer(|db, call| {
         let mut losses = Vec::new();
-        snapshot_view::gather(db, call, schema, &removals, &Audience::Store).unwrap();
+        snapshot_view::gather(db, call, &Audience::Store).unwrap();
         snapshot_view::losses(db, &Audience::Store, |loss| {
             losses.push(loss);
             Ok::<_, DbError>(())
@@ -459,7 +485,7 @@ async fn moved_release_beside_a_deleted_album(
     let tables = || synced(&["albums", "releases", "tracks"]);
     let store = TestStore::new();
     let migrations = vec![Migration::addition(1, "schema", SCHEMA)];
-    let db = store.builder(tables(), migrations).open().await.unwrap();
+    let db = store.builder(tables(), migrations.clone()).open().await.unwrap();
     sql(&db, "INSERT INTO albums VALUES('a'),('b')").await.unwrap();
     sql(&db, insert).await.unwrap();
     sql(&db, "INSERT INTO tracks VALUES('t','r')").await.unwrap();
@@ -469,8 +495,10 @@ async fn moved_release_beside_a_deleted_album(
     let ben = coven_foundation::id_source::DeviceId(10_000 + db.applied_slot().await.unwrap());
     TestStore::register(&db, ben, 2);
     coven_database::test_support::remote_write_beside_queue(&db, album_delete("a")).await;
+    let (_loader, device) = loaded(&db, tables(), migrations).await;
     let mut counted: Vec<String> =
-        counted_losses(&db).into_iter().map(|loss| loss.row.table).collect();
+        dropped_tables::app_losses(&device).into_iter().map(|loss| loss.row.table).collect();
+    device.close().await.unwrap();
     counted.sort();
     let shown = db.inspect_writer(|db, _| {
         db.query("SELECT id FROM tracks ORDER BY id", [], |r| r.get(0)).unwrap()

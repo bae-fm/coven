@@ -5,38 +5,22 @@
 use coven_database::test_support;
 use coven_database::test_support::library::*;
 use coven_database::test_support::records;
-use coven_database::test_support::snapshots::{decode, frames, id, load_one};
+use coven_database::test_support::snapshots::{frames, id, load_one};
 use coven_database::test_support::{count, sql};
 use coven_database::test_support::{MadeStores, TestStore};
 use coven_database::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_format::snapshot::SnapshotRecord;
 use coven_foundation::id_source::{CircleId, SequentialIds};
 use coven_merge::Audience;
 use std::io::Cursor;
 
-/// `snapshot` with its author's removals undone: no rules loss, so each row
-/// its author's rules took out shows, as a body that only lists its author's
-/// rows would show it. The loading device's own rules must find them. Also
-/// returns how many rows its author's rules took out.
-fn without_rule_losses(snapshot: &test_support::snapshots::SnapshotFrames) -> (Vec<u8>, usize) {
-    let mut removed = 0;
-    let bytes = edited(snapshot, |header, records| {
-        removed = records.iter().filter(|record| taken_out(record)).count();
-        records.retain(|record| !taken_out(record));
-        header.counts[coven_format::snapshot::section::LOSS] -= removed as u64;
-    });
-    (bytes, removed)
+/// How many rows `db`'s removal rules take out.
+fn taken_out(db: &StoreDatabase) -> i64 {
+    count(db, "_coven_lost WHERE replacement_kind='rules' AND frozen=0")
 }
 
-/// Whether `record` is a row that its author's removal rules took out.
-fn taken_out(record: &SnapshotRecord) -> bool {
-    matches!(record, SnapshotRecord::Loss(loss) if matches!(loss.cause, coven_format::loss::LossCause::Rules(_)))
-}
-
-/// The rows a snapshot's author showed are only what its author's rules
-/// gave: a device runs the rules itself. A body that shows the rows its
-/// author took out, without their losses, has them taken out here again.
+/// A snapshot doesn't say which rows its author's rules took out: a device
+/// runs the rules itself, and takes the same rows out.
 #[tokio::test]
 async fn rows_a_snapshot_shows_are_taken_out_by_this_devices_rules() {
     let ids = SequentialIds::new();
@@ -44,9 +28,9 @@ async fn rows_a_snapshot_shows_are_taken_out_by_this_devices_rules() {
     let c_store = TestStore::with_ids(&ids);
     let c = open(&c_store).await;
     let snapshot = frames(&a, Audience::Store).await;
-    let (bytes, taken_out) = without_rule_losses(&snapshot);
-    assert!(taken_out > 0);
-    load_one(&c, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(bytes)).await.unwrap();
+    assert!(taken_out(&a) > 0);
+    let bytes = Cursor::new(snapshot.concat());
+    load_one(&c, id(Audience::Store), snapshot.prefix.clone(), bytes).await.unwrap();
     assert_installed(&a, &c, &[Audience::Store]).await;
     for db in [a, b, c] {
         db.close().await.unwrap();
@@ -463,13 +447,11 @@ async fn a_random_history_installs_what_replay_gives(seed: u64) {
     .await
     .unwrap();
     assert_installed(&a, &installed, &[Audience::Store]).await;
+    let taken_out = taken_out(&a);
     for db in [a, b, installed] {
         db.close().await.unwrap();
     }
-    assert!(
-        decode(&snapshot).1.iter().any(taken_out),
-        "the history left no rows the rules take out"
-    );
+    assert!(taken_out > 0, "the history left no rows the rules take out");
 }
 
 coven_foundation::test_cases! {

@@ -12,7 +12,9 @@ fn lost_title(loss: &coven_format::loss::Loss) -> &Value {
 }
 
 /// The losses the app shows.
-fn app_losses(database: &coven_database::StoreDatabase) -> Vec<coven_format::loss::Loss> {
+pub(super) fn app_losses(
+    database: &coven_database::StoreDatabase,
+) -> Vec<coven_format::loss::Loss> {
     database.inspect_writer(|db, _| {
         let mut losses = Vec::new();
         coven_database_domains::merge::loss_record::visit_table(
@@ -67,7 +69,9 @@ async fn a_dropped_table_freezes_a_kept_rows_counted_removal() {
         &[("count", Value::Integer(-1))],
     )
     .await;
-    let [counted] = &counted_losses(&db)[..] else { panic!("one counted removal loss") };
+    let (_loader, device) = loaded(&db, synced(&["albums", "notes"]), initial()).await;
+    let [counted] = &app_losses(&device)[..] else { panic!("one counted removal loss") };
+    device.close().await.unwrap();
     assert!(!counted.frozen);
     assert_eq!(lost_title(counted), &Value::Text("First".into()));
     db.close().await.unwrap();
@@ -124,7 +128,9 @@ async fn a_migration_write_reaches_the_counted_removal_it_replaces_with_none() {
         &[("b", Value::Integer(0))],
     )
     .await;
-    let [counted] = &counted_losses(&db)[..] else { panic!("one counted removal loss") };
+    let (_loader, device) = loaded(&db, synced(&["albums", "notes"]), initial()).await;
+    let [counted] = &app_losses(&device)[..] else { panic!("one counted removal loss") };
+    device.close().await.unwrap();
     assert!(!counted.frozen);
     assert!(app_losses(&db).is_empty(), "{:?}", app_losses(&db));
     db.close().await.unwrap();
@@ -327,7 +333,7 @@ async fn a_recreated_tables_row_keeps_its_counted_state_under_a_dropped_rows_nam
     let note = [("title", Value::Text("Ben's note".into()))];
     coven_database::test_support::remote_update_beside_queue(&db, "notes", "n", &note).await;
     assert_eq!(shown(&db), [("first".to_owned(), "Ben's".to_owned())]);
-    assert!(counted_visible(&db, "first"));
+    assert!(counted_state(&db, "first").is_some());
     assert!(counted_losses(&db).is_empty(), "{:?}", counted_losses(&db));
     assert_eq!(db.lost_values().await.unwrap().len(), 1, "the app keeps Ana's title frozen");
     db.close().await.unwrap();

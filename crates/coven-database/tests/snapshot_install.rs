@@ -267,22 +267,14 @@ fn without(
 
 type TrackCells = BTreeMap<String, coven_merge::Cell<coven_format::value::Value>>;
 
-/// Change the cells of the track of the encoded key `key` with `edit`.
-fn edit_track_key(
-    records: &mut [SnapshotRecord],
-    key: Vec<u8>,
-    edit: impl FnOnce(&mut TrackCells),
-) {
+/// Change track `key`'s cells with `edit`.
+fn edit_track(records: &mut [SnapshotRecord], key: &str, edit: impl FnOnce(&mut TrackCells)) {
+    let key = test_support::text_key(key);
     test_support::snapshots::edit_cells(
         records,
         |row| row.table == "tracks" && row.key == key,
         edit,
     );
-}
-
-/// Change track `key`'s cells with `edit`.
-fn edit_track(records: &mut [SnapshotRecord], key: &str, edit: impl FnOnce(&mut TrackCells)) {
-    edit_track_key(records, test_support::text_key(key), edit);
 }
 
 #[tokio::test]
@@ -350,36 +342,40 @@ async fn inconsistent_library_snapshots_are_refused_with_their_reason_and_change
     }
 }
 
-/// A row its author took out keeps its cells as written, and only a
-/// row that the removal rules don't reach has to fit its table.
+/// Whether the app of `db` shows `track`.
+fn shows_track(db: &StoreDatabase, track: &str) -> bool {
+    app_rows(db)["tracks"]
+        .iter()
+        .any(|row| row[0] == coven_database_base::types::Value::Text(track.to_owned()))
+}
+
+/// Tracks t3 and t4 both claim position 3: the one that `db`'s rules take out,
+/// then the one that shows.
+fn rivals(db: &StoreDatabase) -> (&'static str, &'static str) {
+    let (out, rival) = if shows_track(db, "t3") { ("t4", "t3") } else { ("t3", "t4") };
+    assert!(shows_track(db, rival) && !shows_track(db, out));
+    (out, rival)
+}
+
+/// A row that the rules take out keeps its cells as written, so nothing
+/// compares them with what its table stores: only a row that shows has to fit
+/// it.
 #[tokio::test]
-async fn a_row_its_author_took_out_need_not_fit_its_table() {
-    use coven_format::{loss::LossCause, loss::LossValues, value::Value};
+async fn a_row_that_is_taken_out_need_not_fit_its_table() {
+    use coven_format::value::Value;
     let ids = SequentialIds::new();
     let (_stores, [a, b]) = concurrent_devices(&ids).await;
     let c_store = TestStore::with_ids(&ids);
     let c = open(&c_store).await;
     let snapshot = frames(&a, Audience::Store).await;
-    let unfitting = Value::Text("1".into());
+    let (out, _) = rivals(&a);
     let bytes = edited(&snapshot, |_, records| {
-        let (key, loss) = records
-            .iter_mut()
-            .find_map(|record| match record {
-                SnapshotRecord::Loss(loss)
-                    if loss.row.table == "tracks" && matches!(loss.cause, LossCause::Rules(_)) =>
-                {
-                    Some((loss.row.key.clone(), loss))
-                }
-                _ => None,
-            })
-            .expect("the library has a track its author took out");
-        let LossValues::Row(cells) = &mut loss.values else { panic!("a removed row") };
-        cells.get_mut("position").unwrap().value.value = unfitting.clone();
-        edit_track_key(records, key, |cells| {
-            cells.get_mut("position").unwrap().value.value = unfitting.clone();
+        edit_track(records, out, |cells| {
+            cells.get_mut("position").unwrap().value.value = Value::Text("3".into());
         });
     });
     load_one(&c, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(bytes)).await.unwrap();
+    assert!(!shows_track(&c, out));
     for db in [a, b, c] {
         db.close().await.unwrap();
     }
@@ -390,33 +386,15 @@ async fn a_row_its_author_took_out_need_not_fit_its_table() {
 /// column stores, and it shows as a device that read the slots shows it.
 #[tokio::test]
 async fn a_slot_brings_back_a_row_that_need_not_fit_its_table() {
-    use coven_format::{loss::LossCause, loss::LossValues, value::Value};
+    use coven_format::value::Value;
     let ids = SequentialIds::new();
     let (_stores, [a, b]) = concurrent_devices(&ids).await;
     let c_store = TestStore::with_ids(&ids);
     let c = open(&c_store).await;
     let snapshot = frames(&a, Audience::Store).await;
-    // Tracks t3 and t4 both claim position 3, and one of them is taken out.
-    let shown = |db: &StoreDatabase, track: &str| {
-        let shown = app_rows(db)["tracks"]
-            .iter()
-            .any(|row| row[0] == coven_database_base::types::Value::Text(track.to_owned()));
-        shown
-    };
-    let (out, rival) = if shown(&a, "t3") { ("t4", "t3") } else { ("t3", "t4") };
-    assert!(shown(&a, rival) && !shown(&a, out));
+    let (out, rival) = rivals(&a);
     let unfitting = Value::Text("3".into());
     let bytes = edited(&snapshot, |_, records| {
-        for record in records.iter_mut() {
-            if let SnapshotRecord::Loss(loss) = record {
-                if loss.row.key == test_support::text_key(out)
-                    && matches!(loss.cause, LossCause::Rules(_))
-                {
-                    let LossValues::Row(cells) = &mut loss.values else { panic!("a removed row") };
-                    cells.get_mut("position").unwrap().value.value = unfitting.clone();
-                }
-            }
-        }
         edit_track(records, out, |cells| {
             cells.get_mut("position").unwrap().value.value = unfitting.clone();
         });
@@ -424,7 +402,7 @@ async fn a_slot_brings_back_a_row_that_need_not_fit_its_table() {
     sql(&a, format!("DELETE FROM tracks WHERE id='{rival}'").leak()).await.unwrap();
     let deletion = records(&a).pop().unwrap();
     publish(&a, &[&a]).await;
-    assert!(shown(&a, out));
+    assert!(shows_track(&a, out));
     c.load_snapshots::<test_support::pending::Record, _>(
         test_support::reload(
             &c,

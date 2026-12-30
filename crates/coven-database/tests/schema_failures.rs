@@ -3,9 +3,9 @@
 //! refuses. Each device takes it out, records the same loss, and goes on.
 
 use coven_database::test_support::judging::deliver;
-use coven_database::test_support::library::{assert_rules_settled, edited};
+use coven_database::test_support::library::assert_rules_settled;
 use coven_database::test_support::removal::{losses, table};
-use coven_database::test_support::snapshots::{frames, id, load_one, SnapshotFrames};
+use coven_database::test_support::snapshots::{frames, id, load_one};
 use coven_database::test_support::{count, sql, TestStore};
 use coven_database::StoreDatabase;
 use coven_database_base::types::Value;
@@ -13,7 +13,6 @@ use coven_database_base::{DbError, RowIdentity, SyncedTable};
 use coven_database_domains::sql::sql_functions::{Determinism, SqlFunctions};
 use coven_database_transactions::snapshots::snapshot_install::JUDGED_AT_ONCE;
 use coven_database_transactions::Migration;
-use coven_format::snapshot::SnapshotRecord;
 use coven_foundation::id_source::SequentialIds;
 use coven_merge::{Audience, ForeignKey, Rule};
 use sqlive::rusqlite::{ffi, Error};
@@ -373,17 +372,6 @@ fn shown(db: &StoreDatabase) -> Vec<Vec<String>> {
     MANY_TABLES.iter().map(|name| lines(db, &format!("SELECT * FROM {name} ORDER BY id"))).collect()
 }
 
-/// `snapshot` without its `taken_out` losses, so the device that loads it
-/// must find each row its author took out.
-fn without_losses(snapshot: &SnapshotFrames, taken_out: usize) -> Vec<u8> {
-    edited(snapshot, |header, records| {
-        let removed = |record: &SnapshotRecord| matches!(record, SnapshotRecord::Loss(_));
-        assert_eq!(records.iter().filter(|record| removed(record)).count(), taken_out);
-        records.retain(|record| !removed(record));
-        header.counts[coven_format::snapshot::section::LOSS] -= taken_out as u64;
-    })
-}
-
 /// A device loads Ana's snapshot of rows that fail and ends with the rows and
 /// the losses of the devices that applied the writes: its own rules find each
 /// row that Ana's took out.
@@ -480,14 +468,9 @@ async fn a_reload_judges_batches_as_it_judges_each_row() {
     let snapshot = frames(&ana, Audience::Store).await;
     let store = TestStore::with_ids(&ids);
     let carol = store.schema(declared, CHECKED).await.unwrap();
-    load_one(
-        &carol,
-        id(Audience::Store),
-        snapshot.prefix.clone(),
-        Cursor::new(without_losses(&snapshot, 3)),
-    )
-    .await
-    .unwrap();
+    load_one(&carol, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(snapshot.concat()))
+        .await
+        .unwrap();
     assert_eq!(shown(&carol), shown(&ana));
     assert_eq!(losses(&carol), losses(&ana));
     assert_rules_settled(&carol);

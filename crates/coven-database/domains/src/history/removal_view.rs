@@ -102,13 +102,9 @@ pub enum States<'a> {
         /// The rows the write updates.
         updates: &'a BTreeMap<RowId, RowUpdate<Value>>,
     },
-    /// The store's alone, as the slots and the queue's fold leave it.
-    Stored,
-    /// The counted projection: the store's, but each row kept aside beside
-    /// the queue reads as its counted state (§6.2).
-    Counted,
-    /// The counted projection once a migration's statements have run:
-    /// `Counted`, but every row of the tables `kept` names, in lowercase, is
+    /// The counted projection once a migration's statements have run: the
+    /// store's, but each row kept aside beside the queue reads as its counted
+    /// state (§6.2), and every row of the tables `kept` names, in lowercase, is
     /// kept aside. Their records hold their values under the view's schema,
     /// which the app's tables may no longer have, so no claim is looked up in
     /// those tables.
@@ -153,20 +149,21 @@ impl<'a> DatabaseRemovalView<'a> {
         })
     }
 
-    /// The view of `states` under `schema` and its synced tables' `rules`,
-    /// which takes no write's app rows: `States::Stored`, or the counted
-    /// projection, every row as the slots alone leave it. A row the queue
+    /// The view of the counted projection while a migration runs, under `schema`
+    /// and its synced tables' `rules`: every row as the slots alone leave it.
+    /// Every row of the tables `kept` names is kept aside
+    /// ([`States::Migrating`]). A row the queue
     /// doesn't reach holds that state in `store` already; a kept row reads the
     /// state kept apart. A reference only that state has is no edge there, so
     /// a recompute touches every kept row it judges.
-    pub fn without_app(
+    pub fn migrating(
         database: &'a StoreSql,
         call: &'a StoreCall<'a>,
         store: &'a MergeStore<'a>,
         schema: &'a Schema,
         rules: &'a BTreeMap<String, TableRules>,
         deleted: &'a BTreeMap<CircleId, coven_database_base::Slot>,
-        states: States<'a>,
+        kept: &'a BTreeSet<String>,
     ) -> Self {
         Self {
             database,
@@ -174,7 +171,7 @@ impl<'a> DatabaseRemovalView<'a> {
             store,
             schema,
             rules,
-            states,
+            states: States::Migrating { kept },
             deleted,
             arriving: None,
             rows: store.row_cache_like(),
@@ -201,8 +198,7 @@ impl<'a> DatabaseRemovalView<'a> {
                     return Ok(update.state.clone());
                 }
             }
-            States::Stored => {}
-            States::Counted | States::Migrating { .. } => {
+            States::Migrating { .. } => {
                 if let Some(state) = crate::history::published::kept_state(self.database, id)? {
                     self.store.know(&state)?;
                     return Ok(state);
@@ -464,13 +460,12 @@ impl RemovalView for DatabaseRemovalView<'_> {
                         // queue's state, every merge row of its key in the
                         // audience competes; each claims what its state here
                         // claims.
-                        States::Stored | States::Counted | States::Migrating { .. } => members
-                            .extend(
-                                self.store
-                                    .key_rows(&table.name, &key.1)?
-                                    .into_iter()
-                                    .filter(|row| &row.audience == audience),
-                            ),
+                        States::Migrating { .. } => members.extend(
+                            self.store
+                                .key_rows(&table.name, &key.1)?
+                                .into_iter()
+                                .filter(|row| &row.audience == audience),
+                        ),
                     }
                 }
                 members.extend(coven_database_base::row_queries::claimants(

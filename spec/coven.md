@@ -1846,27 +1846,28 @@ A kept row holds only what no removal rule decides: its merge records, its
 creation, its frozen lost values except those of unsent writes, and the cells
 concurrent writes displaced. Whether it shows, and the taken-out record that
 holds it out, are worked out again from those records under the schema the
-device has now, whenever a snapshot reads the kept rows or a slot puts them
-back.
+device has now, whenever a device loads them from a snapshot or a slot puts
+them back.
 
 A row that isn't kept can show under the unsent writes and be taken out without
 them, or the reverse. Ana's unsent write moves release `r` from album `a` to
 album `b`, and Ben deletes album `a` without having seen the move. Her move
 leaves `r` shown, so the device keeps aside `r` and none of its tracks. Without
-her write `r` and each of its tracks are out, and under it they show. So a
-snapshot works out whether a row shows, from those records, for each row the
-kept rows reach through children and rivals, as the store holds them or as the
-slots alone leave them. Every other row reads the same of itself, its parents
-and its rivals either way, so what the device recorded for it stands
-([`removal_unreached`](proofs/merge/CovenMerge/Audience.lean)). A migration
-that drops a table freezes those taken-out records of its rows (§18.7).
+her write `r` and each of its tracks are out, and under it they show. A
+snapshot of the slots says nothing of this: the device that loads it works out
+which rows show (§16.5). A migration that drops the table of the tracks has to
+know it, because it freezes the taken-out records of the table's rows (§18.7).
+It works them out as the slots alone leave the rows, for each row the kept rows
+reach through children and rivals. Every other row reads the same of itself, its
+parents and its rivals either way, so what the device recorded for it stands
+([`removal_unreached`](proofs/merge/CovenMerge/Audience.lean)).
 
 Ana's album `first` is
 taken out by its CHECK `count > 0` once Ben sets its count to −1, while her
 title edit waits unsent and keeps the album aside. Her next migration drops
-that CHECK. A snapshot her device writes while her writes wait shows the album:
-under the new rules the slots alone no longer take it out. A result kept from
-the old rules would still hide it.
+that CHECK. A device that loads a snapshot of those slots under the new rules
+shows the album: they no longer take it out. A result kept from the old rules
+would still hide it.
 
 The device keeps aside the rows of a write a chunk of 500 at a time: one
 statement reads which of them are kept already, and one each keeps their
@@ -7509,8 +7510,11 @@ A snapshot records one audience after applying through a slot. Its coverage is
 that slot number, and it counts every slot up to it, including writes that were
 consumed without effect, such as refused writes. A snapshot holds:
 
-- the audience's merge records and lost values: a row's values are its cells,
-  and which rows show follows from them, so nothing holds them a second time;
+- the audience's merge records, and the lost values that they don't give: a
+  row's values are its cells, and a device that loads the snapshot works out
+  which rows show and which its removal rules take out (§16.5), so the snapshot
+  has neither. A taken-out row's lost value that a migration froze is there
+  (§18.7), because no device can work it out again;
 - the applied writes whose timestamps and slots later checks read: those its
   merge rows and active lost values name, and each device's last write. A
   write named only by identity is covered by a later write of its device
@@ -8201,8 +8205,7 @@ taken out only for a reason of its own or of a row it depends on, so the rules
 start from the rows that have one: a reference to a parent generation that isn't
 current, values that fail the row's schema (§9.3), a deleted circle, a key
 another audience has, and a unique value two rows hold or a row with another key
-shows now. A snapshot also lists the rows its author took out. Coven checks each
-of them against the row's merged state and doesn't start from them: Ben's phone
+shows now. A snapshot doesn't say which rows its author took out. Ben's phone
 takes such a row out when it finds a reason itself. It finds none when a slot
 after the snapshot ended the reason, or when the reason is a row in a circle
 that Ben can't read. Whether a row's values pass its schema depends on that row alone, so
