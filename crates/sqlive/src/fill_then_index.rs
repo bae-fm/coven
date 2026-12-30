@@ -153,9 +153,9 @@ impl<P: Policy> HostSql<P> {
         self.without(&dropped, || run(self))
     }
 
-    /// Whether `rows` new rows are most of the rows of `tables`: [`FEWEST_ROWS`]
-    /// or more, and more than `tables` have together. It counts no more of
-    /// their rows than `rows`.
+    /// Whether `rows` new rows are most of the rows of `tables`: 50,000 or
+    /// more, and more than `tables` have together. It counts no more of their
+    /// rows than `rows`.
     pub fn brings_most_rows(&self, tables: &[&str], rows: u64) -> Result<bool, PolicyError<P>> {
         if rows == 0 || rows < self.fewest_filled_rows() {
             return Ok(false);
