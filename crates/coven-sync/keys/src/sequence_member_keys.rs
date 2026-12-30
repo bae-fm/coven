@@ -29,6 +29,18 @@ enum MemberKeysWork {
 }
 impl OperationState for MemberKeysWork {}
 
+/// Who advances a self-replacement, and so what becomes of the entry that
+/// binds its candidate once the journal holds it.
+#[derive(Clone, Copy)]
+enum Advancer {
+    /// The app's call: it runs the journaled entry and receives its error,
+    /// as asking again does for an operation (§11.4).
+    Call,
+    /// A pass: it ran the entry with the other journaled operations, and
+    /// the entry's record says what it waits for.
+    Pass,
+}
+
 /// This member's held active pair, or its kept candidate, must be its
 /// current binding: only those sign or install the replacement (§12.3).
 fn held_current(session: &Session, identity: &MemberIdentity) -> Result<(), SyncError> {
@@ -82,7 +94,7 @@ impl Keys {
                     .await?
             }
         };
-        match self.advance_member_keys(&mut session, &mut ring, id).await {
+        match self.advance_member_keys(&mut session, &mut ring, id, Advancer::Call).await {
             Ok(Some(identity)) => Ok(identity),
             Ok(None) => unreachable!("a self-replacement call runs to its binding"),
             Err(error) => {
@@ -161,7 +173,7 @@ impl Keys {
             let scope = self.waits.begin_attempt(record.id);
             let result = coven_database::in_commit_scope(
                 scope,
-                self.advance_member_keys(session, ring, record.id),
+                self.advance_member_keys(session, ring, record.id, Advancer::Pass),
             )
             .await;
             self.history
@@ -171,11 +183,15 @@ impl Keys {
         Ok(())
     }
 
+    /// Run the self-replacement `id` as far as it goes, and return the
+    /// identity it installed. A pass that leaves the journaled entry to run
+    /// again returns `None`.
     async fn advance_member_keys(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,
         id: OperationId,
+        advancer: Advancer,
     ) -> Result<Option<MemberIdentity>, SyncError> {
         loop {
             let record = self.database.operation(id).await?.ok_or(SyncError::NotPending(id))?;
@@ -238,12 +254,24 @@ impl Keys {
                 expected: identity.keys().public_keys(),
                 keys: candidate,
             };
-            match self
-                .operations
-                .start_request(session, ring, &identity, Request::Change(change), MEMBER_KEYS)
-                .await
-                .and_then(coven_sync_base::operation_outcome::EntryOutcome::into_slot)
-            {
+            // One entry binds the candidate: a second would meet the first's
+            // claim.
+            let request = Request::Change(change);
+            let journaled =
+                self.operations.journaled(|journaled| journaled.carries(&request)).await?;
+            let ran = match (journaled, advancer) {
+                (Some(_), Advancer::Pass) => return Ok(None),
+                (Some(entry), Advancer::Call) => {
+                    self.history.retry_operation(entry).await?;
+                    self.operations.run_administration(session, ring, &identity, entry).await
+                }
+                (None, _) => {
+                    self.operations
+                        .start_request(session, ring, &identity, request, MEMBER_KEYS)
+                        .await
+                }
+            };
+            match ran.and_then(coven_sync_base::operation_outcome::EntryOutcome::into_slot) {
                 Ok(_) => continue,
                 Err(SyncError::Rejected(reason)) => {
                     // Contention may have installed an unheld pair or this

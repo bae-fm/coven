@@ -4329,6 +4329,9 @@ snapshot body is deleted (§16.3).
   Asking again to reset an audience, to remove this device or to record an
   S3 key (§14.3) runs the journaled one the same way. A record that refuses
   a retry refuses the call too.
+  A member's replacement of their own keys (§12.3) keeps one entry for its
+  new pair. Once it is journaled, asking again runs that one, and a pass runs
+  it with the other journaled operations while the replacement waits on it.
 - **Occupied paths.** Preparation that creates objects outside the sequence (a
   snapshot, a join request) uses fixed paths. An occupied one
   counts as this attempt's only under §19.3's complete byte comparison with what

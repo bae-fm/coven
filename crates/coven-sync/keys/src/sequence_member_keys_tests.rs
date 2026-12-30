@@ -578,6 +578,69 @@ async fn a_resumed_replacement_past_its_failure_ends_its_wait() {
     ana.database().close().await.unwrap();
 }
 
+/// The journal entries that bind a self-replacement's candidate.
+async fn entries(device: &KeysDevice) -> usize {
+    let records = device.database().operations().await.unwrap();
+    records
+        .iter()
+        .filter(|record| record.started_by == "member-keys" && record.kind != "member-keys")
+        .count()
+}
+
+/// §11.4: asking again runs the journaled entry and returns its error, and
+/// the journal keeps that one entry.
+#[tokio::test]
+async fn asking_again_to_replace_ones_keys_runs_the_journaled_entry() {
+    let group = KeysGroup::new();
+    let ana = group.created().await;
+    let next = ana.database().applied_slot().await.unwrap() + 1;
+    ana.storage
+        .set_faults(coven_storage::test_utils::Faults {
+            create_failures: [(
+                coven_storage::ObjectPath::slot(group.store, next.try_into().unwrap()),
+                (coven_storage::StorageFailure::Network, 500),
+            )]
+            .into(),
+            ..coven_storage::test_utils::Faults::none()
+        })
+        .await;
+    for _ in 0..2 {
+        assert!(matches!(ana.keys.replace_member_keys().await, Err(SyncError::Storage(_))));
+        assert_eq!(entries(&ana).await, 1);
+    }
+    let candidate = ana.member.read().unwrap().unwrap().candidate().unwrap().public_keys();
+    ana.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
+    let installed = ana.keys.replace_member_keys().await.unwrap();
+    assert_eq!(installed.keys().public_keys(), candidate);
+    assert_eq!(entries(&ana).await, 0);
+    ana.database().close().await.unwrap();
+}
+
+/// A finished replacement leaves no entry that a later one could take for
+/// its own: the next replacement binds its own candidate.
+#[tokio::test]
+async fn a_second_self_replacement_binds_its_own_candidate() {
+    let mut group = KeysGroup::new();
+    group.custody = Custody::Passphrase;
+    let ana = group.device(1).await;
+    group.create(&ana).await;
+    let (owner, _) = ana.restore_codes(Keychain::in_memory("second-replacement").unwrap());
+    let mut bound = Vec::new();
+    for _ in 0..2 {
+        owner.replace_member_keys(ana.keys.clone()).await.unwrap();
+        assert!(ana.database().operations().await.unwrap().is_empty());
+        let state = ana.database().store_state().await.unwrap();
+        bound.push(state.members[&ana.identity.member()].keys);
+        assert_eq!(
+            ana.member.read().unwrap().unwrap().keys().public_keys(),
+            bound[bound.len() - 1]
+        );
+    }
+    assert_ne!(bound[0], bound[1]);
+    owner.close().await;
+    ana.database().close().await.unwrap();
+}
+
 /// An admin replacing their own pair uses `replace_member_keys`: aiming
 /// `replace_member_keys_for` at themselves is refused as not allowed and
 /// journals nothing (E9).
