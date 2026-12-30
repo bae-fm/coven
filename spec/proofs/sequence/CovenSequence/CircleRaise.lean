@@ -16,6 +16,10 @@ store's rows besides the audience's own, never another circle's
 (`Rules.migrate_reads`, coven.md §18.1). Whether this device can make the
 raise depends on what it held:
 
+- No circle is made below the store's version
+  (`CircleLifecycle.made_at_store_version`), so a device meets a circle below
+  the store only after a raise of the store left it there, with the history a
+  rebuild reads still in storage (`claim_made`).
 - A circle its own member's creation entry made holds no rows yet. Its honest
   raise body at a coverage before any slot touches it is the empty initial
   rows, which the device holds, as long as migrating leaves an empty audience

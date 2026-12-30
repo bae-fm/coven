@@ -49,12 +49,12 @@ async fn garden_before_ben() -> (RetentionGroup, RetentionDevice, RetentionDevic
 }
 
 /// Ana's phone prepares Garden on the old app, so its creation entry records
-/// base 0, and her app updates with a breaking migration before the entry
-/// applies. Her migration raised only what she read then, the store, and that
-/// raise has finished. Garden has no rows when its creation applies, so her
-/// phone holds its state at version 2 and raises it; without that, Garden
-/// would stay below her version and none of her Garden snapshots would count
-/// (§15.5, §18.3).
+/// version 0, and her app updates with a breaking migration before the entry
+/// applies. The entry applies before her raise of the store, so Garden starts
+/// at base 0, and her migration, which raises what she read then, leaves it
+/// out. Garden has no rows when its creation applies, so her phone holds its
+/// state at version 2 and raises it; without that, Garden would stay below her
+/// version and none of her Garden snapshots would count (§15.5, §18.3).
 #[tokio::test]
 async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
     use coven_foundation::id_source::{IdSource, KeyId};
@@ -62,14 +62,6 @@ async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
     let group = RetentionGroup::new();
     group.journal_raises();
     let (ana, ben) = group.admitted().await;
-    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
-    let ana = group.reopen(ana).await;
-    ana.retention.pass().await.unwrap();
-    ana.retention.pass().await.unwrap();
-    assert_eq!(ana.database.store_state().await.unwrap().reached(&coven_merge::Audience::Store), 2);
-    assert!(ana.database.raise_captures().await.unwrap().is_empty());
-    assert!(ana.database.operations().await.unwrap().is_empty());
-
     // The entry as her phone prepared it before the update, its key in
     // custody.
     let garden = CircleId(group.ids.new_id());
@@ -91,12 +83,16 @@ async fn a_circle_its_maker_migrated_before_creating_is_raised_by_the_maker() {
         )
         .await
         .unwrap();
+    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
+    let ana = group.reopen(ana).await;
+    ana.keys.persist(&ring).unwrap();
     for _ in 0..3 {
         ana.retention.pass().await.unwrap();
     }
     let state = ana.database.store_state().await.unwrap();
     assert!(state.reads_circle(garden, &ana.identity.member()));
     assert_eq!(state.circles[&garden].base, 0);
+    assert_eq!(state.reached(&coven_merge::Audience::Store), 2);
     assert_eq!(state.reached(&coven_merge::Audience::Circle(garden)), 2);
     assert!(ana.database.raise_captures().await.unwrap().is_empty());
     let announced = ana.operations.snapshot(coven_merge::Audience::Circle(garden)).await.unwrap();

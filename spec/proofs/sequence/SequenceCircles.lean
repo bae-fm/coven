@@ -5,7 +5,7 @@ import CovenSequence.RemovedReload
 /-! Circle histories, as the Rust differential runs them through
 `checked_change`, decided by `CircleLifecycle.effect`. One case carries many
 histories, each from the same start: the `active` members, every other id in
-`people` never added, and no circles. Each slot also shows what a device of
+`people` never added, no circles, and the store at version `store`. Each slot also shows what a device of
 each member `devices` lists holds after it (`ownStep`), and what such a device
 installs when it reloads to that slot from history's states
 (`RemovedReload.reload`). -/
@@ -26,13 +26,15 @@ def readEntry (people circles : List Nat) (j : Json) : Except String (Entry Nat 
     let author ← person "author"
     let member ← person "member"
     let name ← j.getObjValAs? String "name"
-    return if kind == "admit" then .admit author member c name else .recover author member c name
+    let recorded ← nat j "base"
+    return if kind == "admit" then .admit author member c name recorded
+      else .recover author member c name recorded
   | kind =>
     let author ← person "author"
     let c ← nat j "circle"
     if c ∉ circles then throw s!"circle {c} is not in circles"
     let change ← match kind with
-      | "create" => pure (.create c (← j.getObjValAs? String "name"))
+      | "create" => pure (.create c (← j.getObjValAs? String "name") (← nat j "base"))
       | "rename" => pure (.rename c (← j.getObjValAs? String "name"))
       | "delete" => pure (.delete c)
       | "add" => pure (.add c (← person "member"))
@@ -59,6 +61,7 @@ def stateFields (people circles : List Nat) (s : State Nat Nat) : List (String �
     | none => Json.null
     | some x => Json.mkObj [("name", toJson x.name),
         ("members", toJson (x.members.mergeSort (· ≤ ·))),
+        ("base", toJson x.base),
         ("deleted", toJson (s.deleted c))]]))]
 
 /-- Each member's state as JSON, beside the member. -/
@@ -105,8 +108,9 @@ def readCase (j : Json) : Except String Json := do
   if devices.any (· ∉ people) then throw "a device's member is not in people"
   let histories ← (← j.getObjValAs? (List (List Json)) "histories").mapM
     (·.mapM (readEntry people circles))
+  let store ← nat j "store"
   let init : State Nat Nat :=
-    ⟨fun m => if m ∈ active then .active else .absent, fun _ => none, fun _ => none⟩
+    ⟨fun m => if m ∈ active then .active else .absent, fun _ => none, fun _ => none, store⟩
   return toJson (histories.map (run people circles devices init))
 
 end SequenceCircles

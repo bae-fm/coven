@@ -9,7 +9,7 @@ use crate::{next_slot, SequenceHistory, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{RebuildDatabase, SnapshotReload, SnapshotSource};
 use coven_format::write::WriteHeader;
-use coven_merge::{Audience, SlotRange};
+use coven_merge::{Audience, Slot, SlotRange};
 use coven_sync_base::{PendingRecord, Refusal, SyncError};
 use coven_sync_objects::{history::History, slot_object, snapshot_authorship::SnapshotAuthorship};
 use std::sync::Arc;
@@ -45,6 +45,21 @@ fn circle_covers(
     }
 }
 
+/// The first slot a rebuild of `audience` from `starts` reads.
+fn first_read(
+    session: &Session,
+    audience: &Audience,
+    starts: &coven_sync_objects::history_rebuild::RebuildStarts,
+) -> u64 {
+    // The store's own rebuild reads only the store's start.
+    let own = (*audience != Audience::Store).then(|| circle_covers(session, audience, starts));
+    own.into_iter()
+        .chain([starts.store.as_ref().map_or(0, |announcement| announcement.covers)])
+        .min()
+        .unwrap_or(0)
+        + 1
+}
+
 /// A rebuild's failure, kept with its cause as a database failure.
 fn failed(error: coven_database::RebuildError) -> SyncError {
     SyncError::Failed { failure: coven_sync_base::LocalFailure::Database, source: Arc::new(error) }
@@ -55,13 +70,25 @@ impl SequenceHistory {
     /// (§18.3). A rebuild that fails leaves the circle waiting, the real store
     /// as it was and nothing of the rebuild behind; the pass reports the
     /// failure and the next one runs it again.
+    ///
+    /// A recorded wait can name a circle that history has at this app's
+    /// version. No rebuild runs for it: the circle loads as one a slot made
+    /// readable does, which ends its wait.
     pub async fn resume_rebuilds(
         &self,
         session: &mut Session,
         ring: &StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
+        let breaking = self.database.breaking_version().await?;
         for (audience, marker) in self.database.rebuilds_waiting().await? {
+            if !session.history().state.rebuilt_by(&audience, breaking) {
+                let applied = Slot::new(session.through()).expect("a wait follows an applied slot");
+                let history = session.history().clone();
+                self.reload_activation(session, applied, &[audience], history, ring, member)
+                    .await?;
+                continue;
+            }
             // One with no marker waits for this device's registration.
             let Some(marker) = marker else {
                 continue;
@@ -85,17 +112,33 @@ impl SequenceHistory {
         let version = session.history().state.reached(&audience);
         let starts = session.history().rebuild_starts(&audience, version, header.read_through);
         // Retention may have removed the slots after the starts while the
-        // marker was in flight: a new marker reads through the slot applied
-        // now, and the next pass rebuilds from it.
-        // The store's own rebuild reads only the store's start.
-        let own = (audience != Audience::Store).then(|| circle_covers(session, &audience, &starts));
-        let needed = own
-            .into_iter()
-            .chain([starts.store.as_ref().map_or(0, |announcement| announcement.covers)])
-            .min()
-            .unwrap_or(0)
-            + 1;
-        if session.floor().is_some_and(|floor| floor.header.first.get() > needed) {
+        // marker was in flight. A new marker changes one thing, the slot the
+        // starts are chosen through: it helps when the starts chosen through
+        // the slot applied now have their slots, and the next pass rebuilds
+        // from it. When even those start below the floor, the history is gone
+        // for good, which storage in good order never allows (§16.6).
+        let needed = first_read(session, &audience, &starts);
+        if let Some(floor) = session.floor().filter(|floor| floor.header.first.get() > needed) {
+            // Only history read through the floor says what it names.
+            if session.through() < floor.header.at {
+                tracing::warn!(
+                    ?audience,
+                    applied = session.through(),
+                    floor_at = floor.header.at,
+                    first = floor.header.first.get(),
+                    "a rebuild waits for the slots through its floor to be read"
+                );
+                return Ok(());
+            }
+            let now = session.history().rebuild_starts(&audience, version, session.through());
+            let needed = first_read(session, &audience, &now);
+            if floor.header.first.get() > needed {
+                let missing = Slot::new(needed).expect("the slot after a coverage");
+                return Err(coven_sync_base::write_object::damaged(
+                    &self.path(missing),
+                    Refusal::Parse { cause: None },
+                ));
+            }
             self.database.restart_rebuilds().await?;
             return Ok(());
         }

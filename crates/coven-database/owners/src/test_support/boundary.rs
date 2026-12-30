@@ -78,6 +78,26 @@ impl StoreDatabase {
         let entry = self.check_boundary_fixture(boundary).await?;
         self.coverage_fixture(entry, audience, included)
     }
+    /// Record that `audience` waits for its rebuild under a marker queued
+    /// now, as applying a slot that makes it readable below the app's version
+    /// does (§18.3).
+    pub fn rebuild_wait_fixture<P: coven_database_base::PendingValue>(
+        &self,
+        audience: Audience,
+        now: std::time::SystemTime,
+    ) -> Result<(), DbError> {
+        self.inspect_writer_schema(|db, call, schema| {
+            db.transaction(|db| {
+                coven_database_transactions::migrations::rebuild_wait::begin::<P>(
+                    db,
+                    call,
+                    schema,
+                    now,
+                    &[audience],
+                )
+            })
+        })
+    }
     pub fn coverage_fixture(
         &self,
         entry: Slot,

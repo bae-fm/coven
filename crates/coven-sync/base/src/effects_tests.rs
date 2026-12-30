@@ -347,9 +347,8 @@ fn any_member_creates_a_circle_and_only_its_members_manage_it() {
     }
 }
 
-/// A circle starts at the breaking version its creation recorded: a raise
-/// of it to that version changes nothing, and one past it applies (§15.5,
-/// §18.3).
+/// A raise of a circle to its base changes nothing, and one past it applies
+/// (§15.5, §18.3).
 #[test]
 fn a_raise_of_a_circle_must_go_past_its_base() {
     let StoreChange::CreateCircle { circle, name, key, key_hash, .. } =

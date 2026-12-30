@@ -231,8 +231,7 @@ theorem ahead_refused :
   decide
 
 open ReaderExamples in
-/-- A circle whose creation entry recorded breaking version 2: its audience
-starts at that version, its base. -/
+/-- A circle whose base is 2: its audience starts at that version. -/
 def basedRules : Rules sig := { rules with aud0 := fun _ => { aud0 with version := 2 } }
 
 open ReaderExamples in
@@ -244,10 +243,10 @@ def based : Nat → Slot sig
   | _ => .writes () 0 (fun _ => none)
 
 open ReaderExamples in
-/-- **A circle starts at the breaking version its creation recorded.** With no
-raise of its own, it counts a snapshot at that version, which a circle with
-base zero refuses, and a raise of it must go past that version: one to the
-same version is refused. -/
+/-- **A circle starts at its base** (coven.md §15.5). With no raise of its
+own, it counts a snapshot at that version, which a circle with base zero
+refuses, and a raise of it must go past that version: one to the same version
+is refused. -/
 theorem based_counted :
     AppliedTo basedRules based () 1 ∧ ¬ AppliedTo rules based () 1 ∧
     ¬ AppliedTo basedRules based () 2 := by

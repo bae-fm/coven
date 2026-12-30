@@ -93,10 +93,10 @@ def starts (R : Circles Aud) (v : Nat) (a : Announcement Aud) : Bool :=
 
 /-- `live es` is versions of circles below the store after `es`, and each was
 one that the store had reached when it entered `live`: each ordinary announcement
-of the store before it is at that version or a lower one. A circle that the
-store's raise left below has such a version. A circle whose creation lands after
-that raise, with a base below the store's version, may not: a device can have
-forgotten the store's announcement at that version by then. -/
+of the store before it is at that version or a lower one. Each circle below the
+store has such a version: a circle is made at no lower a version than the
+store's (`CircleLifecycle.made_at_store_version`), so it enters `live` only by
+a raise of the store. -/
 structure Reached (N : Naming Aud) (C : Checks Aud) (R : Circles Aud)
     (live : List (Announcements.Entry Aud) → List Nat) (es : List (Announcements.Entry Aud)) :
     Prop where

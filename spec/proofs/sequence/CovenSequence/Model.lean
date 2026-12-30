@@ -196,8 +196,9 @@ structure Rules (S : Sig) where
   digest : Nat → Slot S → S.Digest
   ledger0 : Ledger S
   /-- Each audience before its first slot. Its version is the audience's base:
-  zero for the store, and for a circle the breaking version its creation entry
-  recorded (coven.md §16.3). -/
+  zero for the store, and for a circle the later of the breaking version its
+  creation entry recorded and the store's version at that slot (coven.md
+  §15.5, §16.3). -/
   aud0 : S.Aud → AudLedger S
   rows0 : S.Aud → S.Rows
 

@@ -25,41 +25,6 @@ open CovenSequence
 section General
 variable {S : Sig} (R : Rules S)
 
-/-- One slot never lowers an audience's version. -/
-theorem step_version (L : Ledger S) (P : AudLedger S) (k : Nat) (A : S.Aud) (x : Slot S) :
-    P.version ≤ (audStep R L P k A x).version := by
-  unfold audStep
-  split
-  · split
-    · rename_i valid
-      cases x with
-      | boundary d a kind c p =>
-        cases kind with
-        | raise v =>
-          simp only [audValid, Bool.and_eq_true, decide_eq_true_eq] at valid
-          simp only [audEffect]
-          omega
-        | reset => simp [audEffect]
-      | writes d g parts =>
-        simp only [audEffect]
-        split <;> exact Nat.le_refl _
-      | _ => simp [audEffect]
-    · simp [refuseAud]
-  · exact Nat.le_refl _
-
-theorem version_mono (seq : Nat → Slot S) (A : S.Aud) (j : Nat) :
-    ∀ k, j ≤ k → (audAt R seq A j).version ≤ (audAt R seq A k).version
-  | k, hk => by
-    induction k with
-    | zero =>
-      have : j = 0 := by omega
-      subst this; exact Nat.le_refl _
-    | succ k ih =>
-      by_cases hj : j = k + 1
-      · subst hj; exact Nat.le_refl _
-      · rw [audAt_succ]
-        exact Nat.le_trans (ih (by omega)) (step_version R _ _ _ _ _)
-
 /-- **A part sent once its audience reached its version counts on that
 clause wherever it lands.** The device has applied `j` slots, where the
 audience is at the part's version or later; the part lands at slot `k`

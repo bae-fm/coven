@@ -7097,9 +7097,17 @@ Making one is a step of a write (§11.1): it returns the circle's id at once,
 and its first key, the copy that hands the key to its maker and its
 introduction follow in a pass. The entry records its maker's *breaking
 version*, the version of the newest breaking migration the maker's app had run
-when the pass prepared it, zero if none (§18.1): the circle starts at that
-schema version, its base, and keeps it until a raise of its own goes past it
-(§16.3, §18.3). A row goes into the circle only once that slot
+when the pass prepared it, zero if none (§18.1). The circle starts at that
+version, or at the version the store has reached at the entry's slot if that is
+later: its *base*, which it keeps until a raise of its own goes past it (§16.3,
+§18.3). Ana's phone, on version 1, prepares Garden. Ben's phone raises
+Household to version 2 before the entry lands, so Garden starts at 2. A device
+rebuilds a circle below the store from the store's history at the circle's
+version (§18.3). Retention keeps that history only while a circle is at that
+version, so it may delete it before the circle is made, and then no device
+could rebuild the circle
+([`made_at_store_version`](proofs/sequence/CovenSequence/CircleLifecycle.lean)).
+A row goes into the circle only once that slot
 applies, since a write checks membership against the slots its device has
 applied (§15.6). Its own
 members rename it, add and remove its members, rotate its key and delete it; an
@@ -7109,8 +7117,10 @@ Renames take effect in slot order, and the latest valid rename supplies the name
 A rename after the circle's deletion fails its check, because the target is
 deleted.
 
-An admission makes a circle too: the person's own, with them alone in it, at the
-base version the request named, in the slot that admits them (§13.2). Its key is
+An admission makes a circle too: the person's own, with them alone in it, in
+the slot that admits them (§13.2). Its base follows the same rule from the
+breaking version the request named: Dan asked to join from an app on version 1
+and Ana admits him once Household is at 2, so his circle starts at 2. Its key is
 introduced by that entry, and its one copy is the person's own copy in the slot's
 prefix.
 
@@ -7577,7 +7587,7 @@ The rules:
   breaking migration its body went through, or zero if none (§18.1). It must be
   no higher than the version the audience had reached by its coverage: the one
   its latest raise selected, or before any raise its *base*, zero for the
-  store and for a circle the breaking version its creation entry recorded
+  store and for a circle the base the slot that made it gave it
   (§15.5). A raise's own snapshot may name up to the version it raises to.
   Without the rule, a device on the old app would find the floor naming a
   snapshot it can't read; the checked counterexample is
@@ -8001,7 +8011,10 @@ The rules:
   at 1. It keeps too the bodies of the store's raises and resets after that
   snapshot, through the slot before the store's raise past the circle's
   version: the rebuild replays them, and a body deleted once the floor covers
-  its entry would stop it.
+  its entry would stop it. No circle is made below the store's version
+  (§15.5), so only a raise of the store leaves one there, while this history is
+  still in storage
+  ([`claim_made`](proofs/sequence/CovenSequence/Retention.lean)).
   Garden is at version 1, and Ben raised the store to version 2 at slot 300.
   The store's version 1 snapshot announced at slot 241, covering 240, stays,
   and `first` stays at or below 241, until Garden is raised or deleted. Without
@@ -10746,17 +10759,19 @@ the version her app runs. Ben's phone on an app before version 2 then stops with
 version 2 snapshot it can't read.
 
 **Who raises a circle.** A device raises the audiences it read when its app
-migrated: their raise bodies are the rows it held then, migrated. A circle it held
-is raised like the store: its writes aren't gated and nothing is rebuilt, and a
-write that lands between the device's migration and its raise is late, judged
-by the converters as any late write is (§18.6). A circle its
-member makes later starts at the base its creation recorded (§15.5). When the
-entry was prepared before the update and applies after it, that base is below
-the device's newest breaking version, and the device raises the circle as the
-entry applies. The circle has no rows yet, so the rows the device holds are its
-raise body
+migrated: their raise bodies are the rows it held then, migrated. A circle it
+held is raised like the store: its writes aren't gated and nothing is rebuilt,
+and a write that lands between the device's migration and its raise is late,
+judged by the converters as any late write is (§18.6). A circle its member makes
+later starts at its base (§15.5). A device may prepare the entry before an
+update to a newer breaking version. When the entry then applies before the
+store's raise to that version, the circle's base is below it, and the device
+raises the circle as the entry applies. The circle has no rows yet, so the rows
+the device holds are its raise body
 ([`fresh_raise_body`](proofs/sequence/CovenSequence/CircleRaise.lean)), and the
-device's later writes wait for that raise as they wait for a migration's.
+device's later writes wait for that raise as they wait for a migration's. An
+entry that applies after the store's raise needs no raise of the circle: the
+circle starts at the store's version.
 
 A device that starts reading a circle with history after it migrated never held
 the circle's rows at the circle's version. Converting each part as it reads it
@@ -10939,7 +10954,15 @@ own there.
   the snapshots the rebuild would start from while the marker was in flight,
   the device queues a new marker, read through the slot it has applied then,
   points the waiting rebuilds at it, and rebuilds from it once it lands. The
-  old marker counts as an empty write.
+  old marker counts as an empty write. A new marker changes one thing, the slot
+  the rebuild's snapshots are chosen through. So the device queues one only
+  when the snapshots chosen through the slot it has applied now have their
+  slots. When even those start below the floor's first kept slot, no marker
+  helps: storage in good order keeps that history (§16.6), so the device
+  reports the first slot it can't read as damaged and queues none.
+- **A wait for a circle at the device's version.** A recorded wait can name a
+  circle that history has at the version the device's app runs. No rebuild runs
+  for it: the circle loads as one a slot made readable does, and the wait ends.
 - **A store below the circle's version.** A circle's base can be ahead of the
   store's version, when its maker's app had migrated and the store's raise
   hadn't gone out yet. The rebuild then opens at the store's version, loads
@@ -10948,8 +10971,10 @@ own there.
   changes come only from the store (§18.1).
 - **History it needs.** Retention keeps the store's snapshot at the circle's
   version, and the slots after it, while the circle is below the store's
-  version (§16.6). A missing body, slot or key makes the device wait and say
-  why, as any load does (§16.2, §19.1).
+  version (§16.6). No circle is made there (§15.5), so the history is in
+  storage when a raise of the store leaves a circle below it. A missing body,
+  slot or key makes the device wait and say why, as any load does (§16.2,
+  §19.1).
 - **Nothing stays behind.** The rebuild's database goes when the rebuild
   commits or fails. A failed rebuild changes nothing, and the next pass starts
   it again. The database is a coven store of its own, in the folder `rebuild`
@@ -16320,6 +16345,7 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A reload that reads history's states up to its target and stops at the first slot that stops the device installs what a device that read every slot holds; a device of the member a store's removal removes that reloads past the removal installs the member removed and every circle as history held it before the slot, and nothing of history after it | `reload_eq_slotPath`, `own_reload`, `reload_keeps_circles_at_removal` | `proofs/sequence/CovenSequence/RemovedReload.lean` | §14.1, §16.5 |
 | A deletion is permanent: the deleted circle keeps no members and its deletion slot at every later prefix, and making a circle under its id is refused | `deleted_stays`, `deleted_target_refused` | `proofs/sequence/CovenSequence/CircleLifecycle.lean` | §15.8, §15.9 |
 | An admission or a recovery makes its member's circle with the member alone in it, refuses a circle id already used, live or deleted, and changes nothing when repeated once the circle holds the member under that name | `admission_makes_circle`, `used_circle_refuses_admission`, `admission_repeat_unchanged` | `proofs/sequence/CovenSequence/CircleLifecycle.lean` | §13.2, §15.5 |
+| *Body.* No circle is made below the store's version: whichever entry makes it, its base is the later of the breaking version it recorded and the version the store has reached | `made_at_store_version` | `proofs/sequence/CovenSequence/CircleLifecycle.lean` | §15.5 |
 | A recovery takes its member out of every live circle they alone are in, which deletes it at the recovery's slot, and keeps them in every circle someone else is in; after it, the member no longer reads such a circle, and still reads the shared ones and the new circle with the new pair | `recovery_deletes_lone_circles`, `recovery_keeps_shared_circles`, `recovery_leaves_lone_circle` | `proofs/sequence/CovenSequence/CircleLifecycle.lean`, `proofs/sequence/CovenSequence/CopyOrderExamples.lean` | §13.3, §15.8 |
 
 ### G.5 Snapshots, the floor and reloads (§16)
@@ -16332,7 +16358,7 @@ Write-ups explain each model and state its assumptions:
 | A counted ordinary announcement covers the latest raise and reset, and matches the schema and reset state | `ordinary_covers_boundary`, `ordinary_matches_schema_reset` | `proofs/sequence/CovenSequence/Preparations.lean` | §16.3 |
 | A counted ordinary announcement names a schema version its audience had reached at its coverage | `ordinary_version_reached` | `proofs/sequence/CovenSequence/Preparations.lean` | §16.3 |
 | *Body.* A snapshot whose body is a version ahead of its audience meets every coverage rule, and only the version rule refuses it | `ahead_refused` | `proofs/sequence/CovenSequence/Preparations.lean` | §16.3 |
-| *Body.* A circle with no raise of its own counts a snapshot at its base, the breaking version its creation recorded, and refuses a raise to that version | `based_counted` | `proofs/sequence/CovenSequence/Preparations.lean` | §15.5, §16.3 |
+| *Body.* A circle with no raise of its own counts a snapshot at its base, and refuses a raise to that version | `based_counted` | `proofs/sequence/CovenSequence/Preparations.lean` | §15.5, §16.3 |
 | *Body.* A device reading a circle below its breaking version gets none of its snapshots counted until a raise reaches that version | `below_refused_until_raised` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
 | *Body.* A circle no slot has touched holds its initial rows, which are its raise body when migrating leaves an empty audience empty | `untouched_rows`, `fresh_raise_body` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
 | *Body.* A device that started reading a circle after migrating holds only converted parts, not the migrated rows a raise covering them must carry | `joiner_cannot_raise` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
@@ -16345,7 +16371,8 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A rebuild under a marker queued as its device's registration applied has read the registration, and the circle and the store read through that slot give the raise body prepared there | `registered_rebuild` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
 | *Body.* A migration that reads a second circle gives a member of both circles and a rebuilder of one other bodies at the same coverage, which is why a breaking migration may read only its audience's rows and the store's | `cross_read_rebuild_differs` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.1 |
 | *Body.* In the model, a part ahead of its audience's version doesn't count at its slot, and the same part at the audience's version counts | `ahead_part_refused` | `proofs/sequence/CovenSequence/WriteVersion.lean` | §18.5 |
-| *Body.* An audience's version never goes down, so a part sent once its audience reached its version counts on that rule wherever it lands | `step_version`, `version_mono`, `waiting_part_counts` | `proofs/sequence/CovenSequence/WriteVersion.lean` | §18.5 |
+| *Body.* An audience's version never goes down | `step_version`, `version_mono` | `proofs/sequence/CovenSequence/Reader.lean` | §18.5 |
+| *Body.* A part sent once its audience reached its version counts on that rule wherever it lands | `waiting_part_counts` | `proofs/sequence/CovenSequence/WriteVersion.lean` | §18.5 |
 | *Body.* An audience no one may raise, such as a deleted circle, keeps its version, so a part ahead of it never meets the version rule wherever it lands | `closed_step_version`, `closed_version`, `closed_part_never_counts` | `proofs/sequence/CovenSequence/WriteVersion.lean` | §18.5 |
 | *Body.* A raise to a version its audience has reached in the prefix its operation validated against, or of an audience no one may raise from there on, is refused at every later slot, so that operation adopts the state instead of claiming | `satisfied_raise_never_counts` | `proofs/sequence/CovenSequence/WriteVersion.lean` | §15.9, §18.3, §18.8 |
 | *Body.* A raise body of rows migrated before a part and one with the part converted after agree when the converter does what the migration does to it | `one_part_agrees` | `proofs/sequence/CovenSequence/RaiseBody.lean` | §18.5 |
@@ -16392,6 +16419,7 @@ Write-ups explain each model and state its assumptions:
 | Deleting history keeps kept slots genuine, floor snapshots honest, raise and reset bodies kept, and every sound reader sound | `store_good`, `store_reader` | `proofs/sequence/CovenSequence/Retention.lean` | §16.6 |
 | A slot deletion that fails leaves storage good and holds no later floor write back: each deletion is a storage step of its own, and a floor write takes no premise on the slots below `first` | `store_good`, `stores_good` | `proofs/sequence/CovenSequence/Retention.lean` | §16.6 |
 | *Body.* Storage keeps what a rebuild reads: for each circle that is not deleted and is below the store's version, the store's newest ordinary snapshot at a version of at most the circle's, with its state, and the first kept slot at most the slot after its coverage (1 with none). `first` held back by the circles' caps meets the floor write's rules, never moves back while within the caps, and is the ordinary choice when no cap binds; a floor within the caps and a body deletion that spares the snapshot keep storage good. Storage also keeps the bodies of the store's raises and resets after that snapshot, through the slot before the store's raise past the circle's version, and a body deletion that spares them keeps storage good. A rebuild finds a sound store reader at the snapshot's coverage and every slot after it | `first_spares_rebuild_store`, `floor_write_spared`, `floor_within_caps_spares_rebuild`, `rebuild_store_start`, `store_good` | `proofs/sequence/CovenSequence/Retention.lean` | §16.6, §18.3 |
+| *Body.* The claim of a slot that makes a circle, at a version of at least the store's, keeps what rebuilds read, whatever history the floor has deleted | `claim_made` | `proofs/sequence/CovenSequence/Retention.lean` | §16.6 |
 | Under any interleaving of storage and device steps, a device can still reach the full state at the end of the sequence | `deletion_keeps_reachable` | `proofs/sequence/CovenSequence/Device.lean` | §16.6 |
 | Correctness needs no grace: the storage model's floor write waits for none, so storage stays good and a device can still reach the end of the sequence whatever grace retention waited | `deletion_keeps_reachable` | `proofs/sequence/CovenSequence/Device.lean` | §16.6 |
 | Model premise: the floor names ordinary snapshots; prepared snapshots load at their raise or reset entries | (model premise) | `proofs/sequence/CovenSequence/Retention.lean` | §16.3, §16.6 |

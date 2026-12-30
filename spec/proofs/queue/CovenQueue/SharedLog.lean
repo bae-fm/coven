@@ -180,12 +180,14 @@ def landedIn (log : List Slot) (k : Nat) : List (Nat × Write) :=
     | _ => []
 
 /-- The version that audience `a` had reached at slot `k`: 0 for a circle that
-nobody had made. -/
+nobody had made. A circle is made at the later of the version its creation
+recorded and the store's at that slot (§15.5). -/
 def reached (log : List Slot) (a k : Nat) : Nat :=
-  (log.take k).foldl (init := if a == 0 then 1 else 0) fun v s => match s with
-    | .make _ b base => if a == b then base else v
-    | .raise _ b ver _ _ => if a == b then max v ver else v
-    | _ => v
+  ((log.take k).foldl (init := (if a == 0 then 1 else 0, 1)) fun (v, store) s => match s with
+    | .make _ b base => (if a == b then max base store else v, store)
+    | .raise _ b ver _ _ =>
+      (if a == b then max v ver else v, if b == 0 then max store ver else store)
+    | _ => (v, store)).1
 
 def deleted (log : List Slot) (k a : Nat) : Bool :=
   (log.take k).any fun | .delete b => a == b | _ => false
@@ -390,16 +392,18 @@ def applySlot (S : Setting) (log : List Slot) (dv : Device) (k ts : Nat) (slot :
   | .delete a => return { dv with
       captures := dv.captures.filter (·.aud != a), taken := dv.taken.filter (·.1 != a)
       held := match dv.held[a]! with | .waiting _ | .unmarked => dv.held.set a .unread | _ => dv.held }
-  | .make e a base =>
+  | .make e a _ =>
     if e != d then return dv
-    -- a circle prepared before this device's migration applies after it: the
-    -- circle has no rows yet, so its state at the newer version is the device's
-    if base < breaking then
+    let made := reached log a k
+    -- a circle prepared before this device's migration applies before the
+    -- store's raise: the circle has no rows yet, so its state at the newer
+    -- version is the device's
+    if made < breaking then
       let through := ((dv.captures.map (·.through)).max?).getD (dv.next - 1)
       return { dv with
         held := dv.held.set a (.state (noRow breaking) (some ⟨dv.next, []⟩))
         captures := dv.captures ++ [⟨a, dv.app, through⟩] }
-    return { dv with held := dv.held.set a (.state (noRow (breakingAt S.app base)) none) }
+    return { dv with held := dv.held.set a (.state (noRow (breakingAt S.app made)) none) }
   | .admit e a =>
     if e != d || deleted log k a then return dv
     if breakingAt S.app (reached log a k) < breaking then return wait S log dv [a] k ts

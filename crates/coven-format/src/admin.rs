@@ -63,9 +63,9 @@ pub struct NewCircle {
     pub circle: CircleId,
     /// The circle's name.
     pub name: String,
-    /// The newest breaking migration its maker's app had run, zero if none:
-    /// the circle's schema version until a raise of its own goes past it
-    /// (§15.5, §16.3).
+    /// The newest breaking migration its maker's app had run, zero if none.
+    /// The circle's base is the later of this and the store's version at the
+    /// slot that makes it (§15.5).
     pub breaking_version: u32,
     /// The first circle key, introduced by the creation or admission.
     pub key: KeyId,
@@ -211,8 +211,8 @@ pub enum StoreChange {
         /// The circle's name.
         name: String,
         /// The newest breaking migration its maker's app had run, zero if
-        /// none: the circle's schema version until a raise of its own goes
-        /// past it (§15.5, §16.3).
+        /// none. The circle's base is the later of this and the store's
+        /// version at this slot (§15.5).
         breaking_version: u32,
         /// The first circle key, introduced by this entry.
         key: KeyId,

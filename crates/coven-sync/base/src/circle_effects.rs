@@ -9,21 +9,28 @@ use crate::{EntryTarget, OperationRejection};
 use coven_database::{StoreCircle, StoreState};
 use coven_format::admin::StoreChange;
 use coven_foundation::id_source::{CircleId, MemberId};
-use coven_merge::Slot;
+use coven_merge::{Audience, Slot};
 use std::collections::BTreeMap;
 
 /// Make `circle` with `author` its first member. An id the state already
 /// holds, deleted or not, is gone: a deleted circle is never made again.
+///
+/// Its base is the later of `recorded`, the breaking version its creation
+/// recorded, and the store's version here (§15.5; Lean
+/// `CircleLifecycle.made_at_store_version`). A circle made below the store
+/// would have to be rebuilt from the store's history at its version, which
+/// retention may have deleted while no circle was at that version.
 pub(crate) fn create(
     next: &mut StoreState,
     circle: CircleId,
     name: &str,
     author: MemberId,
-    base: u32,
+    recorded: u32,
 ) -> Result<(), OperationRejection> {
     if next.circles.contains_key(&circle) {
         return Err(OperationRejection::TargetGone(EntryTarget::Circle(circle)));
     }
+    let base = recorded.max(next.reached(&Audience::Store));
     next.circles.insert(circle, StoreCircle { name: name.into(), members: [author].into(), base });
     Ok(())
 }

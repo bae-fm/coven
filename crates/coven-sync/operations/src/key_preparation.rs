@@ -114,8 +114,9 @@ impl Operations {
             }
         };
         let change = match target {
-            // The circle starts at the version this app's newest breaking
-            // migration reached, its base (§15.5).
+            // The entry records the version this app's newest breaking
+            // migration reached; the circle starts at it or at the store's,
+            // whichever is later (§15.5).
             KeyPreparation::Circle { circle, name, key } => StoreChange::CreateCircle {
                 circle,
                 name,

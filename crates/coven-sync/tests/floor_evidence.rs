@@ -1,5 +1,6 @@
 //! A floor binds its snapshots, its signer and its copies only once they are
-//! verified against the history through its `at` (§16.2, format.md D7 to D9).
+//! verified against the history through its `at` (§16.2, format.md D7 to D9),
+//! and a floor past history a rebuild reads is reported (§16.6).
 #![cfg(feature = "test-utils")]
 use coven_crypto::MemberIdentity;
 use coven_format::sequence::{SlotFrame, SnapshotAnnouncement};
@@ -406,6 +407,70 @@ async fn a_floor_whose_signer_or_copies_fail_verification_commits_no_reload() {
         .await;
     }
     for device in [&ana, &ben, &carol] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// A floor that deleted the store's history of a circle below the store, which
+/// no device writes (§16.6): a new device's rebuild of the circle reports the
+/// first slot it can't read, and queues no marker after its first, since a
+/// marker read through a later slot starts at the same snapshots (§18.3).
+#[tokio::test]
+async fn a_rebuild_whose_history_no_marker_can_reach_is_reported() {
+    let group = Group::new();
+    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (ana, ben) = group.admitted().await;
+    // Ben's own circle would wait for a rebuild beside Garden's.
+    let own = private_circle(&ben).await;
+    ben.sync
+        .operations()
+        .administer(coven_format::admin::StoreChange::DeleteCircle { circle: own })
+        .await
+        .unwrap();
+    let garden = ben.invites().create_circle("Garden".into()).await.unwrap();
+    ana.sync.pass().await.unwrap();
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    let history = ana.history().await;
+    let kept = history.announcements.values().next().expect("the store's snapshot").covers;
+    // Slots between the store's snapshot and Garden's.
+    pin(ben.database(), "00000000-0000-4000-8000-000000000001", garden, "early").await;
+    ben.sync.pass().await.unwrap();
+    ben.sync.operations().snapshot(Audience::Circle(garden)).await.unwrap();
+
+    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
+    let ana = group.reopen(ana).await;
+    for _ in 0..3 {
+        ana.sync.pass().await.unwrap();
+    }
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Circle(private_circle(&ana).await)).await.unwrap();
+    group.clock.set(UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+    ana.retain_sequence().await.unwrap();
+    let floor = ana.stored_floor().await;
+    assert!(floor.header.first.get() <= kept + 1, "Garden keeps the store's history");
+
+    // Past what the rebuild reads, and within what each named snapshot covers.
+    let mut header = floor.header.clone();
+    header.first = slot(kept + 3);
+    plant_floor(&group, &ana, header, &floor.copies, &floor.announcements, &ana.identity).await;
+    group.joining.store(true, std::sync::atomic::Ordering::SeqCst);
+    let laptop = group.laptop(&ben).await;
+
+    let mut markers = std::collections::BTreeSet::new();
+    let mut outcomes = Vec::new();
+    for _ in 0..6 {
+        outcomes.push(laptop.sync.pass().await);
+        markers.extend(laptop.database().rebuilds_waiting().await.unwrap().into_values().flatten());
+    }
+    let missing = ObjectPath::slot(group.store, slot(kept + 1).into());
+    for outcome in &outcomes[3..] {
+        assert!(
+            matches!(outcome, Err(SyncError::Damaged(damaged)) if damaged.path == missing.as_str()),
+            "{outcome:?}"
+        );
+    }
+    assert_eq!(markers.len(), 1);
+    for device in [&ana, &ben, &laptop] {
         device.database().close().await.unwrap();
     }
 }

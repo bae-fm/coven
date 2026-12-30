@@ -9,6 +9,10 @@ and the slot that deleted it. `Model`'s ledger keeps circles abstract (`aux`);
 this model is concrete and stands alone, and the Rust tests
 `own_removal::tests::circle_lifecycle_*` run the same histories through both.
 
+- A circle's base is the later of the breaking version its creation recorded
+  and the store's version at that slot, so no circle is made below the store
+  (`made_at_store_version`). Store raises are not modelled here: a state
+  carries the version the store has reached.
 - A circle's name is its creation's, then each valid rename's in slot order
   (`name_is_latest_rename`).
 - A rename of a deleted circle, or an addition to it or a removal from it,
@@ -56,16 +60,20 @@ inductive Standing where
 structure Circle (M : Type) where
   name : String
   members : List M
+  /-- Its schema version until a raise of its own goes past it. -/
+  base : Nat
 
 structure State (M C : Type) where
   standing : M → Standing
   circles : C → Option (Circle M)
   /-- The slot that deleted the circle; `none` while it is live. -/
   deleted : C → Option Nat
+  /-- The store's schema version. -/
+  store : Nat
 
 /-- An admin entry that runs a circle. -/
 inductive Change (M C : Type) where
-  | create (circle : C) (name : String)
+  | create (circle : C) (name : String) (recorded : Nat)
   | rename (circle : C) (name : String)
   | delete (circle : C)
   | add (circle : C) (member : M)
@@ -77,10 +85,10 @@ inductive Entry (M C : Type) where
   | removeMember (member : M)
   /-- An admin's admission of a new person, who comes with a circle named
   `name` that they alone are in. -/
-  | admit (author : M) (member : M) (circle : C) (name : String)
+  | admit (author : M) (member : M) (circle : C) (name : String) (recorded : Nat)
   /-- An admin's recovery of a member who lost their keys, who comes with a
   new circle named `name` that they alone are in. -/
-  | recover (author : M) (member : M) (circle : C) (name : String)
+  | recover (author : M) (member : M) (circle : C) (name : String) (recorded : Nat)
 
 /-- Why a check refuses an entry, as `OperationRejection` names it:
 `NotAllowed`, or `TargetGone` naming the circle or the member. -/
@@ -138,8 +146,9 @@ def mayLeave (author m : M) (x : Circle M) : Bool :=
 def changeEffect (s : State M C) (k : Nat) (author : M) (change : Change M C) : Outcome M C :=
   if s.standing author ≠ .active then .refused .notAllowed else
   match change with
-  | .create c name =>
-    if (s.circles c).isSome then .refused .goneCircle else .applied (s.set c ⟨name, [author]⟩)
+  | .create c name recorded =>
+    if (s.circles c).isSome then .refused .goneCircle
+    else .applied (s.set c ⟨name, [author], max recorded s.store⟩)
   | .rename c name => managed s c author fun x =>
     if x.name = name then .unchanged else .applied (s.set c { x with name })
   | .delete c =>
@@ -188,19 +197,19 @@ id unused; a recovered member must be active and the circle's id unused. The
 same entry again, once the circle holds the member under that name, changes
 nothing. -/
 def admissionEffect (s : State M C) (k : Nat) (author m : M) (c : C) (name : String)
-    (recovery : Bool) : Outcome M C :=
+    (recorded : Nat) (recovery : Bool) : Outcome M C :=
   if s.standing author ≠ .active then .refused .notAllowed
   else if madeFor s c m name && decide (s.standing m = .active) then .unchanged
   else if s.standing m ≠ (if recovery then .active else .absent) then .refused .goneMember
   else if (s.circles c).isSome then .refused .goneCircle
-  else .applied { (admitted s k m recovery).set c ⟨name, [m]⟩ with
+  else .applied { (admitted s k m recovery).set c ⟨name, [m], max recorded s.store⟩ with
     standing := fun m' => if m' = m then .active else s.standing m' }
 
 def effect (s : State M C) (k : Nat) : Entry M C → Outcome M C
   | .circle author change => changeEffect s k author change
   | .removeMember m => removalEffect s k m
-  | .admit author m c name => admissionEffect s k author m c name false
-  | .recover author m c name => admissionEffect s k author m c name true
+  | .admit author m c name recorded => admissionEffect s k author m c name recorded false
+  | .recover author m c name recorded => admissionEffect s k author m c name recorded true
 
 /-- The state a slot commits: a refused entry, or one already in place, leaves
 it as it was. -/
@@ -229,8 +238,8 @@ def stateAt (init : State M C) (seq : Nat → Option (Entry M C)) : Nat → Stat
 
 /-- The name an entry gives circle `c` if its check accepts it. -/
 def naming (c : C) : Entry M C → Option String
-  | .circle _ (.create c' n) | .circle _ (.rename c' n)
-  | .admit _ _ c' n | .recover _ _ c' n => if c' = c then some n else none
+  | .circle _ (.create c' n _) | .circle _ (.rename c' n)
+  | .admit _ _ c' n _ | .recover _ _ c' n _ => if c' = c then some n else none
   | _ => none
 
 /-- The name after an entry that gives circle `c` the name `named`, if any:
@@ -280,8 +289,8 @@ def Names (s : State M C) (c : C) (named : Option String) : Outcome M C → Prop
   | .applied next => (next.circles c).map (·.name) = named.or ((s.circles c).map (·.name))
 
 theorem admission_names (s : State M C) (k : Nat) (a m : M) (c c' : C) (n : String)
-    (rec : Bool) :
-    Names s c (if c' = c then some n else none) (admissionEffect s k a m c' n rec) := by
+    (b : Nat) (rec : Bool) :
+    Names s c (if c' = c then some n else none) (admissionEffect s k a m c' n b rec) := by
   unfold admissionEffect
   by_cases active : s.standing a ≠ .active
   · rw [if_pos active]; trivial
@@ -306,7 +315,7 @@ theorem admission_names (s : State M C) (k : Nat) (a m : M) (c c' : C) (n : Stri
         by_cases used : (s.circles c').isSome = true
         · rw [if_pos used]; trivial
         · rw [if_neg used]
-          show (((admitted s k m rec).set c' ⟨n, [m]⟩).circles c).map (·.name) = _
+          show (((admitted s k m rec).set c' ⟨n, [m], max b s.store⟩).circles c).map (·.name) = _
           rw [set_name, admitted_name]
           by_cases same : c' = c
           · subst c'; simp
@@ -318,12 +327,12 @@ theorem effect_names (s : State M C) (k : Nat) (e : Entry M C) (c : C) :
   | removeMember m =>
     simp only [naming, effect, removalEffect]
     split <;> simp [Names, leave_name]
-  | admit a m c' n => exact admission_names s k a m c c' n false
-  | recover a m c' n => exact admission_names s k a m c c' n true
+  | admit a m c' n b => exact admission_names s k a m c c' n b false
+  | recover a m c' n b => exact admission_names s k a m c c' n b true
   | circle a change =>
     by_cases active : s.standing a = .active
     · cases change with
-      | create c' n =>
+      | create c' n b =>
         by_cases made : (s.circles c').isSome
         · simp [effect, changeEffect, active, made, Names]
         · by_cases same : c' = c
@@ -514,8 +523,9 @@ theorem admitted_unused (s : State M C) (k : Nat) (m : M) (rec : Bool) (c : C)
   · simp [State.leave, alone, free]
   · exact ⟨free, rfl⟩
 
-theorem admission_moves (s : State M C) (k : Nat) (a m : M) (c' : C) (n : String) (rec : Bool)
-    (next : State M C) (applied : admissionEffect s k a m c' n rec = .applied next) (c : C) :
+theorem admission_moves (s : State M C) (k : Nat) (a m : M) (c' : C) (n : String) (b : Nat)
+    (rec : Bool) (next : State M C) (applied : admissionEffect s k a m c' n b rec = .applied next)
+    (c : C) :
     Move k (s.circles c, s.deleted c) (next.circles c, next.deleted c) := by
   unfold admissionEffect at applied
   by_cases active : s.standing a ≠ .active
@@ -533,8 +543,8 @@ theorem admission_moves (s : State M C) (k : Nat) (a m : M) (c' : C) (n : String
           cases applied
           have none : s.circles c' = none := by simpa using used
           show Move k (s.circles c, s.deleted c)
-            (((admitted s k m rec).set c' ⟨n, [m]⟩).circles c,
-              ((admitted s k m rec).set c' ⟨n, [m]⟩).deleted c)
+            (((admitted s k m rec).set c' ⟨n, [m], max b s.store⟩).circles c,
+              ((admitted s k m rec).set c' ⟨n, [m], max b s.store⟩).deleted c)
           by_cases same : c = c'
           · subst c
             obtain ⟨-, kept⟩ := admitted_unused s k m rec c' none
@@ -554,14 +564,14 @@ theorem effect_moves (s : State M C) (k : Nat) (e : Entry M C) (next : State M C
     · cases applied
     · cases applied
     · cases applied; exact leave_moves s k m (fun _ => true) c
-  | admit a m c' n => exact admission_moves s k a m c' n false next applied c
-  | recover a m c' n => exact admission_moves s k a m c' n true next applied c
+  | admit a m c' n b => exact admission_moves s k a m c' n b false next applied c
+  | recover a m c' n b => exact admission_moves s k a m c' n b true next applied c
   | circle a change =>
     simp only [effect, changeEffect] at applied
     split at applied
     · cases applied
     · cases change with
-      | create c' n =>
+      | create c' n b =>
         simp only at applied
         split at applied
         · cases applied
@@ -763,13 +773,13 @@ theorem deleted_made (s : State M C) (wf : Wf s) (c : C) (gone : (s.deleted c).i
 /-- **Nothing changes a deleted circle** (§15.5, §15.8, §15.9): a rename of it,
 an addition to it or a removal from it fails because its target is gone, a
 second deletion changes nothing, and making a circle under its id fails too. -/
-theorem deleted_target_refused (s : State M C) (k : Nat) (a m : M) (c : C) (n : String)
+theorem deleted_target_refused (s : State M C) (k : Nat) (a m : M) (c : C) (n : String) (b : Nat)
     (wf : Wf s) (gone : (s.deleted c).isSome) (active : s.standing a = .active) :
     effect s k (.circle a (.rename c n)) = .refused .goneCircle ∧
       effect s k (.circle a (.add c m)) = .refused .goneCircle ∧
       effect s k (.circle a (.remove c m)) = .refused .goneCircle ∧
       effect s k (.circle a (.delete c)) = .unchanged ∧
-      effect s k (.circle a (.create c n)) = .refused .goneCircle := by
+      effect s k (.circle a (.create c n b)) = .refused .goneCircle := by
   obtain ⟨x, made⟩ := deleted_made s wf c gone
   simp [effect, changeEffect, managed, active, gone, made]
 
@@ -822,9 +832,10 @@ that applies leaves the member active and alone in the circle it names, whose
 id no circle, live or deleted, held before; a new person was unknown, and a
 recovered member active. -/
 theorem admission_makes_circle (s : State M C) (k : Nat) (a m : M) (c : C) (n : String)
-    (rec : Bool) (next : State M C) (applied : admissionEffect s k a m c n rec = .applied next) :
+    (b : Nat) (rec : Bool) (next : State M C)
+    (applied : admissionEffect s k a m c n b rec = .applied next) :
     s.standing a = .active ∧ s.circles c = none ∧
-      next.circles c = some ⟨n, [m]⟩ ∧ next.standing m = .active ∧
+      next.circles c = some ⟨n, [m], max b s.store⟩ ∧ next.standing m = .active ∧
       s.standing m = (if rec = true then .active else .absent) := by
   unfold admissionEffect at applied
   by_cases active : s.standing a ≠ .active
@@ -847,9 +858,9 @@ theorem admission_makes_circle (s : State M C) (k : Nat) (a m : M) (c : C) (n : 
 /-- **A circle id already used refuses an admission** (§13.2): live or deleted,
 a circle under the id leaves a new person unknown and the store unchanged. -/
 theorem used_circle_refuses_admission (s : State M C) (k : Nat) (a m : M) (c : C) (n : String)
-    (active : s.standing a = .active) (unknown : s.standing m = .absent)
+    (b : Nat) (active : s.standing a = .active) (unknown : s.standing m = .absent)
     (used : (s.circles c).isSome) :
-    effect s k (.admit a m c n) = .refused .goneCircle := by
+    effect s k (.admit a m c n b) = .refused .goneCircle := by
   have notMade : (madeFor s c m n && decide (s.standing m = .active)) = false := by simp [unknown]
   simp [effect, admissionEffect, active, notMade, unknown, used]
 
@@ -857,19 +868,21 @@ theorem used_circle_refuses_admission (s : State M C) (k : Nat) (a m : M) (c : C
 it gave, changes nothing (§13.2): the check that finds an admission already
 done requires the circle too. -/
 theorem admission_repeat_unchanged (s : State M C) (k : Nat) (a m : M) (c : C) (n : String)
-    (x : Circle M) (active : s.standing a = .active) (member : s.standing m = .active)
+    (b : Nat) (x : Circle M) (active : s.standing a = .active) (member : s.standing m = .active)
     (made : s.circles c = some x) (live : s.deleted c = none) (held : m ∈ x.members)
     (named : x.name = n) :
-    effect s k (.admit a m c n) = .unchanged ∧ effect s k (.recover a m c n) = .unchanged := by
+    effect s k (.admit a m c n b) = .unchanged ∧
+      effect s k (.recover a m c n b) = .unchanged := by
   simp [effect, admissionEffect, active, madeFor, made, live, held, named, member]
 
-/-- What a recovery that applies does to every circle but its new one: it is
-as the recovered member's leaving of their lone circles left it. -/
-theorem recovery_elsewhere (s : State M C) (k : Nat) (a m : M) (c d : C) (n : String)
-    (next : State M C) (applied : admissionEffect s k a m c n true = .applied next)
-    (other : d ≠ c) :
-    next.circles d = (s.leave k m (alone s m)).circles d ∧
-      next.deleted d = (s.leave k m (alone s m)).deleted d := by
+/-- What an admission that applies does to every circle but its new one: for
+a recovery, it is as the recovered member's leaving of their lone circles left
+it. -/
+theorem admission_elsewhere (s : State M C) (k : Nat) (a m : M) (c d : C) (n : String)
+    (b : Nat) (rec : Bool) (next : State M C)
+    (applied : admissionEffect s k a m c n b rec = .applied next) (other : d ≠ c) :
+    next.circles d = (admitted s k m rec).circles d ∧
+      next.deleted d = (admitted s k m rec).deleted d := by
   unfold admissionEffect at applied
   by_cases active : s.standing a ≠ .active
   · rw [if_pos active] at applied; cases applied
@@ -877,50 +890,156 @@ theorem recovery_elsewhere (s : State M C) (k : Nat) (a m : M) (c d : C) (n : St
     by_cases made : (madeFor s c m n && decide (s.standing m = .active)) = true
     · rw [if_pos made] at applied; cases applied
     · rw [if_neg made] at applied
-      by_cases standing : s.standing m ≠ (if true = true then .active else .absent)
+      by_cases standing : s.standing m ≠ (if rec = true then .active else .absent)
       · rw [if_pos standing] at applied; cases applied
       · rw [if_neg standing] at applied
         by_cases used : (s.circles c).isSome = true
         · rw [if_pos used] at applied; cases applied
         · rw [if_neg used] at applied
           cases applied
-          simp [State.set, admitted, other]
+          simp [State.set, other]
 
 /-- **A recovery deletes the circles its member alone was in** (§13.3,
 §15.8). The recovery replaces the member's keys, so no device holds the key
 of a live circle they alone are in: the recovery takes them out of it, which
 deletes it at the recovery's slot. -/
 theorem recovery_deletes_lone_circles (s : State M C) (k : Nat) (a m : M) (c d : C)
-    (n : String) (x : Circle M) (lone : s.circles d = some x) (only : x.members = [m])
+    (n : String) (b : Nat) (x : Circle M) (lone : s.circles d = some x) (only : x.members = [m])
     (live : s.deleted d = none) (next : State M C)
-    (applied : admissionEffect s k a m c n true = .applied next) :
+    (applied : admissionEffect s k a m c n b true = .applied next) :
     next.circles d = some { x with members := [] } ∧ next.deleted d = some k := by
   have other : d ≠ c := by
     intro same
     subst same
-    have := (admission_makes_circle s k a m d n true next applied).2.1
+    have := (admission_makes_circle s k a m d n b true next applied).2.1
     rw [lone] at this
     cases this
-  obtain ⟨circles, deleted⟩ := recovery_elsewhere s k a m c d n next applied other
+  obtain ⟨circles, deleted⟩ := admission_elsewhere s k a m c d n b true next applied other
   rw [circles, deleted]
-  simp [State.leave, alone, lone, only, live, emptied]
+  simp [admitted, State.leave, alone, lone, only, live, emptied]
 
 /-- **A recovery keeps its member in every circle someone else is in**
 (§13.3): another member there holds its keys and sends the recovered member
 copies (§12.1). -/
 theorem recovery_keeps_shared_circles (s : State M C) (k : Nat) (a m : M) (c d : C)
-    (n : String) (x : Circle M) (shared : s.circles d = some x) (others : x.members ≠ [m])
-    (next : State M C) (applied : admissionEffect s k a m c n true = .applied next) :
+    (n : String) (b : Nat) (x : Circle M) (shared : s.circles d = some x)
+    (others : x.members ≠ [m]) (next : State M C)
+    (applied : admissionEffect s k a m c n b true = .applied next) :
     next.circles d = s.circles d ∧ next.deleted d = s.deleted d := by
   have other : d ≠ c := by
     intro same
     subst same
-    have := (admission_makes_circle s k a m d n true next applied).2.1
+    have := (admission_makes_circle s k a m d n b true next applied).2.1
     rw [shared] at this
     cases this
-  obtain ⟨circles, deleted⟩ := recovery_elsewhere s k a m c d n next applied other
+  obtain ⟨circles, deleted⟩ := admission_elsewhere s k a m c d n b true next applied other
   rw [circles, deleted]
-  simp [State.leave, alone, shared, others]
+  simp [admitted, State.leave, alone, shared, others]
+
+/-! ## A circle's base -/
+
+/-- The breaking version an entry records for the circle it makes; none for an
+entry that makes no circle. -/
+def records : Entry M C → Option Nat
+  | .circle _ (.create _ _ recorded)
+  | .admit _ _ _ _ recorded | .recover _ _ _ _ recorded => some recorded
+  | _ => none
+
+/-- **A circle's base is the later of the version its creation records and the
+store's** (§15.5), whichever entry makes it. So no circle is made below the
+store's version, also when its creation was prepared before the store's raise,
+or a person asked to join from an app on an older version. -/
+theorem made_at_store_version (s : State M C) (k : Nat) (e : Entry M C) (next : State M C)
+    (applied : effect s k e = .applied next) (c : C) (fresh : s.circles c = none)
+    (x : Circle M) (made : next.circles c = some x) :
+    (records e).map (max · s.store) = some x.base := by
+  have gone : ∀ (j : Nat) (m : M) (which : C → Bool), (s.leave j m which).circles c = none := by
+    intro j m which
+    unfold State.leave
+    simp only
+    split <;> simp [fresh]
+  have admission : ∀ (a m : M) (c' : C) (n : String) (b : Nat) (rec : Bool),
+      admissionEffect s k a m c' n b rec = .applied next → max b s.store = x.base := by
+    intro a m c' n b rec applied
+    by_cases same : c = c'
+    · subst same
+      rw [(admission_makes_circle s k a m c n b rec next applied).2.2.1] at made
+      cases made
+      rfl
+    · rw [(admission_elsewhere s k a m c' c n b rec next applied same).1] at made
+      unfold admitted at made
+      split at made
+      · rw [gone] at made; cases made
+      · rw [fresh] at made; cases made
+  cases e with
+  | admit a m c' n b => exact congrArg some (admission a m c' n b false applied)
+  | recover a m c' n b => exact congrArg some (admission a m c' n b true applied)
+  | removeMember m =>
+    simp only [effect, removalEffect] at applied
+    split at applied
+    · cases applied
+    · cases applied
+    · cases applied
+      simp [gone] at made
+  | circle a change =>
+    simp only [effect, changeEffect] at applied
+    split at applied
+    · cases applied
+    -- A change to an existing circle leaves one that isn't made unmade.
+    have existing : ∀ (c' : C) (act : Circle M → Outcome M C),
+        (∀ y after, act y = .applied after → c ≠ c' → after.circles c = none) →
+        managed s c' a act = .applied next → False := by
+      intro c' act keeps applied
+      unfold managed at applied
+      cases found : s.circles c' with
+      | none => simp [found] at applied
+      | some y =>
+        simp only [found] at applied
+        split at applied
+        · cases applied
+        · split at applied
+          · have other : c ≠ c' := by
+              intro same
+              rw [← same, fresh] at found
+              cases found
+            rw [keeps y next applied other] at made
+            cases made
+          · cases applied
+    cases change with
+    | create c' n b =>
+      simp only at applied
+      split at applied
+      · cases applied
+      · cases applied
+        by_cases same : c = c'
+        · subst same
+          simp [State.set] at made
+          cases made
+          rfl
+        · simp [State.set, same, fresh] at made
+    | rename c' n =>
+      refine (existing c' _ (fun y after h other => ?_) applied).elim
+      split at h <;> cases h
+      simp [State.set, other, fresh]
+    | delete c' =>
+      simp only at applied
+      split at applied
+      · cases applied
+      · refine (existing c' _ (fun y after h other => ?_) applied).elim
+        cases h
+        simp [State.set, other, fresh]
+    | add c' m =>
+      refine (existing c' _ (fun y after h other => ?_) applied).elim
+      split at h
+      · cases h
+      · split at h <;> cases h
+        simp [State.set, other, fresh]
+    | remove c' m =>
+      refine (existing c' _ (fun y after h other => ?_) applied).elim
+      split at h
+      · split at h <;> cases h
+        exact gone _ _ _
+      · cases h
 
 /-! ## A removed member's own devices
 

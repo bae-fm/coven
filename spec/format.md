@@ -998,8 +998,8 @@ request (D8).
 - The slot's own body is sealed with one of the store keys it copies.
 - Applying it binds the pair, records the access, registers the device for the
   member and makes the circle with the member as its first and only member and
-  `breaking_version` as its base, in one transaction, and replaces the
-  member's admission facts with its own. An admission whose member, pair, role,
+  the base its `breaking_version` gives it (below), in one transaction, and
+  replaces the member's admission facts with its own. An admission whose member, pair, role,
   access and device all match the state already, with the circle there
   holding the member under that name, is satisfied and changes nothing.
 
@@ -1048,9 +1048,10 @@ that set-access, is refused (`StoreOwner`).
 state, including deleting a circle whose last member leaves.
 
 **A circle's base.** Create-circle's `breaking_version` is the version of the
-newest breaking migration its author's app had run, zero if none. The circle
-holds that schema version until a raise of its own, which must name a higher
-one (§15.5, §16.3).
+newest breaking migration its author's app had run, zero if none. The circle's
+base is the later of that version and the store's version at the slot that
+makes it (coven.md §15.5). The circle holds that schema version until a raise
+of its own, which must name a higher one (§16.3).
 
 **Keys.** `key` and `key_hash` name the key being introduced, and the SHA-256 of
 its exact 32 bytes. Both are inside the encryption.
@@ -1910,9 +1911,9 @@ Every member can read the device and claim number; the provider can't.
 - `breaking_version` is the version of the newest breaking migration the body
   went through, zero if none. Applying the announcement refuses one above the
   version its audience had reached by the coverage: its latest raise's, or
-  before any raise its base, zero for the store and for a circle its
-  create-circle's `breaking_version`. A raise's announcement may name up to the
-  version it raises to (§16.3).
+  before any raise its base, zero for the store and for a circle the one the
+  slot that made it gave it (coven.md §15.5). A raise's announcement may name
+  up to the version it raises to (§16.3).
 - The digest is the SHA-256 of the complete snapshot.
 - `attests` is the root of what a raise's signer attests of the tables the raise
   gives owners (D7.5). Only a raise's announcement has one, and only when those

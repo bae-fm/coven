@@ -31,8 +31,10 @@ pub(super) async fn prepare_request(
     let identity = match terms {
         RequestTerms::Given { device_name, name, circle_name } => {
             let device = directory.settings().map_err(CovenError::from)?.device_id;
-            // The circle starts at the version this app's newest breaking
-            // migration reaches, as a store's first run of them would (§15.5).
+            // The request names the version this app's newest breaking
+            // migration reaches, as a store's first run of them would; the
+            // circle starts at it or at the store's, whichever is later
+            // (§15.5).
             let migrations = builder
                 .migrations
                 .as_deref()

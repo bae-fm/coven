@@ -19,6 +19,8 @@ What happens to storage while devices read it:
 - the first kept slot is no later than the slot after the store snapshot such
   a rebuild starts from (`floor_within_caps_spares_rebuild`,
   `Retention.first_spares_rebuild_store`);
+- a circle is made at no lower a version than the store's, so the claim of the
+  slot that makes one asks nothing of the floor (`claim_made`);
 - a snapshot body is uploaded to a fresh path no applied raise or reset names.
 
 There is no separate step that advertises a floor before it takes effect:
@@ -198,6 +200,67 @@ theorem stores_good {seq : Nat → Slot S} {st st' : Store S} (run : StoreSteps 
   induction run with
   | refl => exact g
   | step s _ ih => exact ih (store_good R s g)
+
+/-- **The claim of a slot that makes a circle asks nothing of the floor.** A
+circle is made at a version of at least the store's there (coven.md §15.5,
+`CircleLifecycle.made_at_store_version`): the rule reads `aud0`, the version a
+circle starts at, against the store's version before its slot. So it needs no
+rebuild where it is made, whatever history the floor has deleted, and the
+claim takes its place with what rebuilds read still in storage. Only a later
+raise of the store leaves it below, and that claim keeps the store's snapshot
+and the slots after it, as for each circle it leaves below. -/
+theorem claim_made {seq : Nat → Slot S} {st : Store S} (g : Good R st seq)
+    (author : S.Dev) (e : Entry S) (slot : seq (st.head + 1) = .admin author e)
+    (made : ∀ A, Raisable R seq A (st.head + 1) → ¬ Raisable R seq A st.head →
+      (audAt R seq R.store st.head).version ≤ (R.aud0 A).version) :
+    StoreStep R seq st
+      { st with
+        slot := fun i => if i = st.head + 1 then some (seq (st.head + 1)) else st.slot i
+        first := fun i => if i = st.head + 1 then some (seq (st.head + 1)) else st.first i
+        head := st.head + 1 } := by
+  refine StoreStep.claim st (fun _ _ _ _ _ _ h => ?_) (fun _ _ _ _ _ h => ?_) (fun A need => ?_)
+  · rw [slot] at h; cases h
+  · rw [slot] at h; cases h
+  have same : ∀ B, audAt R seq B (st.head + 1) = audAt R seq B st.head := by
+    intro B
+    rw [audAt_succ, slot]
+    simp [audStep, touches]
+  have below := need.2.2
+  rw [same A, same R.store] at below
+  have old : Raisable R seq A st.head := by
+    apply Classical.byContradiction
+    intro fresh
+    have start : (R.aud0 A).version ≤ (audAt R seq A st.head).version := by
+      have := version_mono R seq A 0 st.head (Nat.zero_le _)
+      rwa [audAt] at this
+    have := made A need.2.1 fresh
+    omega
+  have before : storeBefore R seq (audAt R seq A st.head).version (st.head + 1) =
+      storeBefore R seq (audAt R seq A st.head).version st.head := by
+    rw [storeBefore, same R.store, if_neg (by omega)]
+  have snapshots : ∀ v a cs p,
+      StoreSnapshotAt R seq (st.head + 1) v a cs p ↔ StoreSnapshotAt R seq st.head v a cs p := by
+    intro v a cs p
+    constructor
+    · rintro ⟨positive, bound, ⟨au, w, announced, version⟩, applied⟩
+      have : a ≠ st.head + 1 := by
+        intro h
+        rw [h, slot] at announced
+        cases announced
+      exact ⟨positive, by omega, ⟨au, w, announced, version⟩, applied⟩
+    · rintro ⟨positive, bound, rest⟩
+      exact ⟨positive, by omega, rest⟩
+  have starts : ∀ a cs p,
+      RebuildSnapshot R seq (st.head + 1) A a cs p ↔ RebuildSnapshot R seq st.head A a cs p := by
+    intro a cs p
+    simp only [RebuildSnapshot, same A, snapshots]
+  have kept := g.rebuild_kept A ⟨need.1, old, below⟩
+  refine ⟨fun a cs p snap => ?_, fun none => kept.2 fun ⟨a, cs, p, snap⟩ =>
+    none ⟨a, cs, p, (starts a cs p).mpr snap⟩⟩
+  obtain ⟨body, start, replayed⟩ := kept.1 a cs p ((starts a cs p).mp snap)
+  refine ⟨body, start, fun r au v c q after bound => ?_⟩
+  rw [same A, before] at bound
+  exact replayed r au v c q after bound
 
 /-- What holds the first kept slot back for the circle `A` that needs a
 rebuild: the coverage plus one of the store snapshot its rebuild starts from,

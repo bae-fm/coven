@@ -264,6 +264,7 @@ import SequenceApply
 #print axioms CovenSequence.CircleLifecycle.deleted_at_slot
 #print axioms CovenSequence.CircleLifecycle.deleted_stays
 #print axioms CovenSequence.CircleLifecycle.admission_makes_circle
+#print axioms CovenSequence.CircleLifecycle.made_at_store_version
 #print axioms CovenSequence.CircleLifecycle.used_circle_refuses_admission
 #print axioms CovenSequence.CircleLifecycle.admission_repeat_unchanged
 #print axioms CovenSequence.CircleLifecycle.recovery_deletes_lone_circles
@@ -275,8 +276,8 @@ import SequenceApply
 #print axioms CovenSequence.RemovedReload.becomes_removed
 #print axioms CovenSequence.RemovedReload.own_reload
 #print axioms CovenSequence.RemovedReload.reload_keeps_circles_at_removal
-#print axioms CovenSequence.WriteVersion.step_version
-#print axioms CovenSequence.WriteVersion.version_mono
+#print axioms CovenSequence.step_version
+#print axioms CovenSequence.version_mono
 #print axioms CovenSequence.WriteVersion.waiting_part_counts
 #print axioms CovenSequence.WriteVersion.ahead_part_refused
 #print axioms CovenSequence.WriteVersion.closed_step_version
@@ -449,6 +450,7 @@ import SequenceApply
 #print axioms CovenSequence.Retention.floor_write_rules
 #print axioms CovenSequence.Retention.first_spares_rebuild_store
 #print axioms CovenSequence.Retention.floor_write_spared
+#print axioms CovenSequence.claim_made
 #print axioms CovenSequence.floor_within_caps_spares_rebuild
 #print axioms CovenSequence.rebuild_store_start
 #print axioms CovenSequence.store_rebuild_reads_kept

@@ -190,7 +190,10 @@ version `dv` belongs to the reading device alone; storage doesn't know it
 def NeedsStoreRebuild (seq : Nat → Slot S) (head dv : Nat) : Prop :=
   Raisable R seq R.store head ∧ (audAt R seq R.store head).version < dv
 
-/-- **Storage keeps what a rebuild reads** (coven.md §16.6): for each circle
+/-- **Storage keeps what a rebuild reads** (coven.md §16.6). A circle is made
+at no lower a version than the store's, so each circle that needs a rebuild was
+left below by a raise of the store after it was made, and its history was in
+storage then (`claim_made`). For each circle
 that needs a rebuild, the store snapshot it starts from is in storage with its
 state, the first kept slot is no later than the slot after it, and the bodies
 of the store's raises and resets after the snapshot, through the slot before
@@ -241,6 +244,41 @@ structure ReaderOk (st : Store S) (seq : Nat → Slot S) (A : S.Aud) (d : Reader
   buf : ∀ i x, d.buf i = some x → st.floor.start ≤ i → 1 ≤ i ∧ i ≤ st.head ∧ x = seq i
 
 /-! ## Monotone audience facts -/
+
+/-- One slot never lowers an audience's version. -/
+theorem step_version (L : Ledger S) (P : AudLedger S) (k : Nat) (A : S.Aud) (x : Slot S) :
+    P.version ≤ (audStep R L P k A x).version := by
+  unfold audStep
+  split
+  · split
+    · rename_i valid
+      cases x with
+      | boundary d a kind c p =>
+        cases kind with
+        | raise v =>
+          simp only [audValid, Bool.and_eq_true, decide_eq_true_eq] at valid
+          simp only [audEffect]
+          omega
+        | reset => simp [audEffect]
+      | writes d g parts =>
+        simp only [audEffect]
+        split <;> exact Nat.le_refl _
+      | _ => simp [audEffect]
+    · simp [refuseAud]
+  · exact Nat.le_refl _
+
+theorem version_mono (seq : Nat → Slot S) (A : S.Aud) (j : Nat) :
+    ∀ k, j ≤ k → (audAt R seq A j).version ≤ (audAt R seq A k).version
+  | k, hk => by
+    induction k with
+    | zero =>
+      have : j = 0 := by omega
+      subst this; exact Nat.le_refl _
+    | succ k ih =>
+      by_cases hj : j = k + 1
+      · subst hj; exact Nat.le_refl _
+      · rw [audAt_succ]
+        exact Nat.le_trans (ih (by omega)) (step_version R _ _ _ _ _)
 
 theorem step_maxCover (L : Ledger S) (P : AudLedger S) (k : Nat) (A : S.Aud) (x : Slot S) :
     P.maxCover ≤ (audStep R L P k A x).maxCover := by

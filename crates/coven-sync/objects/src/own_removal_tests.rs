@@ -1,14 +1,14 @@
 //! `checked_change`, whose circle entries, admissions and member removals
 //! these effects carry out, against the sequence model's circle lifecycle
 //! (`CircleLifecycle.effect`): the same circle histories, slot by slot, give
-//! the same verdicts, names, members, deletion slots and member standing
-//! (§13.2, §15.5, §15.8, §15.9).
+//! the same verdicts, names, members, bases, deletion slots and member
+//! standing (§13.2, §15.5, §15.8, §15.9).
 use super::OwnRemoval;
-use coven_database::{AdminEffect, StoreState};
-use coven_format::admin::{MemberRole, NewCircle, StoreChange};
+use coven_database::{AdminEffect, StoreState, StoreVersion};
+use coven_format::admin::{MemberRole, NewCircle, SnapshotId, StoreChange};
 use coven_foundation::id_source::CircleId;
 use coven_foundation::id_source::DeviceId;
-use coven_merge::slot;
+use coven_merge::{slot, Audience};
 use coven_sync_base::effects::checked_change;
 use coven_sync_base::test_support::effects::{
     admit, apply, circle as admission_circle, create_circle, gifts, header, household, id, keys,
@@ -23,6 +23,11 @@ use std::collections::BTreeMap;
 const PEOPLE: [u128; 4] = [1, 2, 3, 4];
 const CIRCLES: [u128; 2] = [1, 2];
 const NAMES: [&str; 2] = ["Gifts", "Presents"];
+/// The breaking version a circle's creation records, by its name: one below
+/// the store's version and one past it.
+const RECORDED: [u32; 2] = [0, 3];
+/// The store's version through every history.
+const STORE: u32 = 2;
 /// The setup's slots come first: a history's slot `i` is `slot(BEFORE + i)`.
 const BEFORE: u64 = 5;
 
@@ -77,7 +82,8 @@ impl Entry {
     fn json(self) -> Value {
         let (kind, author, circle, field) = match self {
             Self::Create { author, circle, name } => {
-                ("create", author, circle, Some(("name", json!(NAMES[name]))))
+                return json!({"kind": "create", "author": author as u64, "circle": circle as u64,
+                    "name": NAMES[name], "base": RECORDED[name]});
             }
             Self::Rename { author, circle, name } => {
                 ("rename", author, circle, Some(("name", json!(NAMES[name]))))
@@ -96,7 +102,7 @@ impl Entry {
             | Self::Recover { author, member, circle, name } => {
                 let kind = if matches!(self, Self::Admit { .. }) { "admit" } else { "recover" };
                 return json!({"kind": kind, "author": author as u64, "member": member as u64,
-                    "circle": circle as u64, "name": NAMES[name]});
+                    "circle": circle as u64, "name": NAMES[name], "base": RECORDED[name]});
             }
         };
         let mut entry = json!({"kind": kind, "author": author as u64, "circle": circle as u64});
@@ -183,7 +189,14 @@ impl Entry {
 
     fn plain(self) -> StoreChange {
         match self {
-            Self::Create { circle: c, name, .. } => create_circle(circle(c), NAMES[name]),
+            Self::Create { circle: c, name, .. } => {
+                let mut change = create_circle(circle(c), NAMES[name]);
+                let StoreChange::CreateCircle { breaking_version, .. } = &mut change else {
+                    unreachable!()
+                };
+                *breaking_version = RECORDED[name];
+                change
+            }
             Self::Rename { circle: c, name, .. } => {
                 StoreChange::RenameCircle { circle: circle(c), name: NAMES[name].into() }
             }
@@ -200,7 +213,12 @@ impl Entry {
 
 /// The circle an admission makes: id `c` of this test's circles, named `name`.
 fn new_circle(c: u128, name: usize) -> NewCircle {
-    NewCircle { circle: circle(c), name: NAMES[name].into(), ..admission_circle(0) }
+    NewCircle {
+        circle: circle(c),
+        name: NAMES[name].into(),
+        breaking_version: RECORDED[name],
+        ..admission_circle(0)
+    }
 }
 
 /// Every entry over the people and circles above, with removals of the
@@ -368,7 +386,8 @@ fn state_fields(state: &StoreState) -> Value {
                 let members: Vec<_> = record.members.iter().map(|m| m.0.as_u128() as u64).collect();
                 let deleted =
                     state.circle_deletions.get(&circle(c)).map(|slot| slot.get() - BEFORE);
-                json!({"name": record.name, "members": members, "deleted": deleted})
+                json!({"name": record.name, "members": members, "base": record.base,
+                    "deleted": deleted})
             });
             json!([c as u64, record])
         })
@@ -425,9 +444,17 @@ fn lifecycles_match_lean(histories: Vec<Vec<Entry>>) {
         histories.iter().map(|history| history.iter().map(|e| e.json()).collect()).collect();
     let input = json!({"kind": "circleLifecycle", "people": PEOPLE.map(|m| m as u64),
         "active": [1, 2, 3], "circles": CIRCLES.map(|c| c as u64),
-        "devices": DEVICES.map(|m| m as u64), "histories": cases});
+        "devices": DEVICES.map(|m| m as u64), "store": STORE, "histories": cases});
     let lean = coven_sync_base::test_support::run_lean("COVEN_SEQUENCE_LEAN", &input);
-    let start = with_a_plain_member(&household());
+    let mut start = with_a_plain_member(&household());
+    start.schema.insert(
+        Audience::Store,
+        StoreVersion {
+            number: STORE,
+            snapshot: SnapshotId { audience: Audience::Store, device: DeviceId(1), number: 1 },
+            entry: slot(BEFORE),
+        },
+    );
     let mut seen = BTreeMap::<&str, usize>::new();
     let lean = lean.as_array().unwrap();
     assert_eq!(lean.len(), histories.len());

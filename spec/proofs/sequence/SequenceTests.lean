@@ -704,24 +704,24 @@ def keyCase (slots held current : List Json) : Json := json% {
     Json.mkObj ([("kind", toJson kind), ("author", toJson author), ("circle", toJson circle)] ++
       extra)
   let history := [
-    entry "create" 2 1 [("name", toJson "Gifts")],
+    entry "create" 2 1 [("name", toJson "Gifts"), ("base", toJson (0 : Nat))],
     entry "add" 2 1 [("member", toJson 3)],
     entry "rename" 3 1 [("name", toJson "Presents")],
     entry "remove" 3 1 [("member", toJson 2)],
     json% {"kind": "removeMember", "member": 3},
     entry "rename" 2 1 [("name", toJson "Again")],
     entry "add" 1 1 [("member", toJson 2)],
-    entry "create" 1 1 [("name", toJson "Gifts")],
+    entry "create" 1 1 [("name", toJson "Gifts"), ("base", toJson (0 : Nat))],
     entry "rename" 3 1 [("name", toJson "Again")],
     entry "delete" 2 1 []]
   let out ← run (json% {"kind": "circleLifecycle", "people": [1, 2, 3, 4], "active": [1, 2, 3],
-    "circles": [1], "devices": [3], "histories": [$(toJson history)]})
+    "circles": [1], "devices": [3], "store": 0, "histories": [$(toJson history)]})
   let slots := ["0"]
   let kept := json% [[3, {"standing": [[1, "active"], [2, "active"], [3, "removed"],
-      [4, "absent"]], "circles": [[1, {"name": "Presents", "members": [3], "deleted": null}]]}]]
+      [4, "absent"]], "circles": [[1, {"name": "Presents", "members": [3], "base": 0, "deleted": null}]]}]]
   checkField out (slots ++ ["3", "devices"])
     (json% [[3, {"standing": [[1, "active"], [2, "active"], [3, "active"], [4, "absent"]],
-      "circles": [[1, {"name": "Presents", "members": [3], "deleted": null}]]}]])
+      "circles": [[1, {"name": "Presents", "members": [3], "base": 0, "deleted": null}]]}]])
   checkField out (slots ++ ["4", "devices"]) kept
   checkField out (slots ++ ["9", "devices"]) kept
   -- A device of Cy that reloads to any slot from his removal on stops there
@@ -729,56 +729,57 @@ def keyCase (slots held current : List Json) : Json := json% {
   checkField out (slots ++ ["4", "reloads"]) kept
   checkField out (slots ++ ["9", "reloads"]) kept
   checkField out (slots ++ ["3", "circles"])
-    (json% [[1, {"name": "Presents", "members": [3], "deleted": null}]])
+    (json% [[1, {"name": "Presents", "members": [3], "base": 0, "deleted": null}]])
   checkField out (slots ++ ["4", "circles"])
-    (json% [[1, {"name": "Presents", "members": [], "deleted": 5}]])
+    (json% [[1, {"name": "Presents", "members": [], "base": 0, "deleted": 5}]])
   checkField out (slots ++ ["4", "standing"])
     (json% [[1, "active"], [2, "active"], [3, "removed"], [4, "absent"]])
   for (i, outcome) in [((5 : Nat), "goneCircle"), (6, "goneCircle"), (7, "goneCircle"),
       (8, "notAllowed"), (9, "unchanged")] do
     checkField out (slots ++ [toString i, "outcome"]) (toJson outcome)
   checkField out (slots ++ ["9", "circles"])
-    (json% [[1, {"name": "Presents", "members": [], "deleted": 5}]])
+    (json% [[1, {"name": "Presents", "members": [], "base": 0, "deleted": 5}]])
   -- A member can't remove themselves while others stay: the removal's new key
   -- would be one they made. Left alone, they can.
   let selfLeave ← run (json% {"kind": "circleLifecycle", "people": [1, 2, 3], "active": [1, 2, 3],
-    "circles": [1], "histories": [[
-      {"kind": "create", "author": 2, "circle": 1, "name": "Gifts"},
+    "circles": [1], "store": 0, "histories": [[
+      {"kind": "create", "author": 2, "circle": 1, "name": "Gifts", "base": 0},
       {"kind": "add", "author": 2, "circle": 1, "member": 3},
       {"kind": "remove", "author": 2, "circle": 1, "member": 2},
       {"kind": "remove", "author": 3, "circle": 1, "member": 2},
       {"kind": "remove", "author": 3, "circle": 1, "member": 3}]]})
   checkField selfLeave ["0", "2", "outcome"] (toJson "notAllowed")
   checkField selfLeave ["0", "2", "circles"]
-    (json% [[1, {"name": "Gifts", "members": [2, 3], "deleted": null}]])
+    (json% [[1, {"name": "Gifts", "members": [2, 3], "base": 0, "deleted": null}]])
   checkField selfLeave ["0", "3", "outcome"] (toJson "applied")
   checkField selfLeave ["0", "4", "circles"]
-    (json% [[1, {"name": "Gifts", "members": [], "deleted": 5}]])
+    (json% [[1, {"name": "Gifts", "members": [], "base": 0, "deleted": 5}]])
   rejects (json% {"kind": "circleLifecycle", "people": [1], "active": [1], "circles": [1],
-    "histories": [[{"kind": "add", "author": 1, "circle": 1, "member": 2}]]})
+    "store": 0, "histories": [[{"kind": "add", "author": 1, "circle": 1, "member": 2}]]})
 
 -- Ana (1) admits Dan (4) with his circle 1, and an admission of Eve (5) under
 -- the same circle id is refused as gone. The same admission again changes
 -- nothing. Ana recovers Ben (2) with a new circle 2, and a recovery of Eve,
--- unknown, is refused as a gone member.
+-- unknown, is refused as a gone member. The store is at version 2: Dan's
+-- request named version 0, so his circle starts at 2, and Ben's named 3.
 #eval do
   let out ← run (json% {"kind": "circleLifecycle", "people": [1, 2, 3, 4, 5],
-    "active": [1, 2, 3], "circles": [1, 2], "histories": [[
-      {"kind": "admit", "author": 1, "member": 4, "circle": 1, "name": "Dan"},
-      {"kind": "admit", "author": 1, "member": 5, "circle": 1, "name": "Eve"},
-      {"kind": "admit", "author": 1, "member": 4, "circle": 1, "name": "Dan"},
-      {"kind": "recover", "author": 1, "member": 2, "circle": 2, "name": "Ben"},
-      {"kind": "recover", "author": 1, "member": 5, "circle": 2, "name": "Eve"}]]})
+    "active": [1, 2, 3], "circles": [1, 2], "store": 2, "histories": [[
+      {"kind": "admit", "author": 1, "member": 4, "circle": 1, "name": "Dan", "base": 0},
+      {"kind": "admit", "author": 1, "member": 5, "circle": 1, "name": "Eve", "base": 0},
+      {"kind": "admit", "author": 1, "member": 4, "circle": 1, "name": "Dan", "base": 0},
+      {"kind": "recover", "author": 1, "member": 2, "circle": 2, "name": "Ben", "base": 3},
+      {"kind": "recover", "author": 1, "member": 5, "circle": 2, "name": "Eve", "base": 0}]]})
   for (i, outcome) in [((0 : Nat), "applied"), (1, "goneCircle"), (2, "unchanged"),
       (3, "applied"), (4, "goneMember")] do
     checkField out ["0", toString i, "outcome"] (toJson outcome)
   checkField out ["0", "0", "circles"]
-    (json% [[1, {"name": "Dan", "members": [4], "deleted": null}], [2, null]])
+    (json% [[1, {"name": "Dan", "members": [4], "base": 2, "deleted": null}], [2, null]])
   checkField out ["0", "0", "standing"]
     (json% [[1, "active"], [2, "active"], [3, "active"], [4, "active"], [5, "absent"]])
   checkField out ["0", "3", "circles"]
-    (json% [[1, {"name": "Dan", "members": [4], "deleted": null}],
-      [2, {"name": "Ben", "members": [2], "deleted": null}]])
+    (json% [[1, {"name": "Dan", "members": [4], "base": 2, "deleted": null}],
+      [2, {"name": "Ben", "members": [2], "base": 3, "deleted": null}]])
 
 -- A batch answers each case as the case alone, in order, and names a failing
 -- case by its index.

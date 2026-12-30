@@ -135,8 +135,8 @@ impl StoreState {
 
     /// The schema version `audience` has reached: the one its latest kept
     /// raise selected, or before any raise its base, zero for the store and
-    /// for a circle the breaking version its creation recorded. A raise goes
-    /// past the base, so this is the greater of the two (§16.3, §18.3).
+    /// [`StoreCircle::base`] for a circle. A raise goes past the base, so
+    /// this is the greater of the two (§16.3, §18.3).
     pub fn reached(&self, audience: &Audience) -> u32 {
         self.schema.get(audience).map(|raised| raised.number).unwrap_or_else(|| match audience {
             Audience::Store => 0,
@@ -304,8 +304,9 @@ pub struct StoreCircle {
     pub name: String,
     /// Current members; empty after deletion.
     pub members: BTreeSet<MemberId>,
-    /// The breaking version its creation entry recorded: its schema version
-    /// until a raise of its own goes past it (§15.5, §16.3).
+    /// The later of the breaking version its creation entry recorded and the
+    /// store's version at that entry's slot: its schema version until a raise
+    /// of its own goes past it (§15.5, §16.3).
     pub base: u32,
 }
 

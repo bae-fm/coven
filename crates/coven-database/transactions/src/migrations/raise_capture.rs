@@ -99,10 +99,11 @@ pub fn capture_created(
     Ok(())
 }
 
-/// Raise a circle this device's member just made, when the base its creation
-/// recorded is below this installation's newest breaking migration: it was
-/// prepared before that migration and applied after it, so the migration's
-/// capture didn't include it. The circle has no rows yet, so this device holds
+/// Raise a circle this device's member just made, when its base
+/// (`StoreCircle::base`) is below this installation's newest breaking
+/// migration: it was prepared before that migration and applies after it,
+/// before the store's raise to that version, so the migration's capture didn't
+/// include it. The circle has no rows yet, so this device holds
 /// its state at its own version, and its later writes wait for the raise as
 /// a migration's do. A device that starts reading a circle with history holds
 /// none of it at the circle's version, and waits for a device that held it

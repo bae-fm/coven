@@ -115,7 +115,8 @@ These are the validity rules:
   preparation may name at most the version it raises to. Coven names the
   breaking version (coven.md §16.3), as the model has no additions. `A` starts
   at its initial ledger's version, its base: zero for the store, and for a
-  circle the breaking version its creation entry recorded.
+  circle the later of the breaking version its creation entry recorded and the
+  store's version at that slot (coven.md §15.5).
 
 ## Claiming a slot
 
@@ -594,8 +595,9 @@ admin entries that run a circle, and the store's removal of a member, as
 Rust's `checked_change` decides them (`crates/coven-sync/base/src/effects.rs`,
 whose circle effects are in `circle_effects.rs`). It
 stands alone rather than filling `Model`'s `aux`. Its state is each member
-id's standing (never added, a member, removed), each circle's name and
-members, and the slot that deleted it. An entry's check refuses it, finds it
+id's standing (never added, a member, removed), each circle's name, members
+and base, the slot that deleted it, and the version the store has reached.
+Store raises are not modelled here. An entry's check refuses it, finds it
 already in place, or gives the state its slot commits; the refusals are
 `NotAllowed` and `TargetGone` naming the circle or the member, in the order
 `checked_change` makes them. A removal's admin authority is `Authority`'s, and
@@ -607,6 +609,11 @@ others stay is refused as `NotAllowed` (`mayLeave`).
 - `name_is_latest_rename`: a circle's name is its creation's, then each valid
   rename's in slot order. A refused rename, by someone outside the circle or
   after its deletion, leaves the name.
+- `made_at_store_version`: whichever entry makes a circle, its base is the
+  later of the breaking version the entry records and the store's version, so
+  no circle is made below the store (coven.md §15.5). The Rust differential
+  runs creations and admissions that record a version below the store's and
+  one past it.
 - `deleted_target_refused`: once a circle is deleted, a rename of it, an
   addition to it or a removal from it by an active member is refused because
   its target is gone, as is making a circle under its id; a second deletion
@@ -737,6 +744,11 @@ storage meanwhile:
   rebuild replays; a body deletion must spare them.
   `rebuild_store_start` reads it back: a rebuild finds a sound store reader at
   the snapshot's coverage, its body, and every slot after.
+- **A circle's creation:** a circle is made at a version of at least the
+  store's (`Rules.aud0`, `made_at_store_version`), so it needs no rebuild
+  where it is made. `claim_made`: the claim of a slot that makes a circle
+  takes its place with what rebuilds read still in storage, whatever the first
+  kept slot. Only a later raise of the store leaves the circle below it.
 - **Uploads:** a body uploaded to a fresh path.
 
 `floorStart` takes one optional coverage per named audience.
@@ -1095,7 +1107,8 @@ at the slot before the store's raise past `A`'s version when that comes first
 [`WriteVersion`](sequence/CovenSequence/WriteVersion.lean) gives the sending
 side of the rule that a part counts only at a version its audience has reached.
 
-- `step_version`, `version_mono`: no slot lowers an audience's version.
+- `step_version`, `version_mono` (in `Reader`): no slot lowers an audience's
+  version.
 - `waiting_part_counts`: a part sent once the sender's applied prefix shows
   its audience at the part's version meets that rule at any later landing slot.
 - `ahead_part_refused`: in the model, a circle at version 1 doesn't count a
@@ -2308,11 +2321,12 @@ history has the answer that each raise and reset entry got.
 - `rebuild_same` and `deleted_stays_unbuilt`: each device rebuilds a circle below
   the store from the same announcement, and no device deletes a file that this
   announcement names. Both need the circle's version to be one that the store had
-  reached when the circle came to be below it (`Reached`). A circle that a raise
-  of the store left below has such a version. Not covered: a circle whose creation
-  lands after the store's raise with a base below the store's version
-  ([§18.3](../coven.md#183-breaking-changes-and-the-raise)), since a device may
-  have forgotten the store's announcement at that version by then.
+  reached when the circle came to be below it (`Reached`). Each circle below the
+  store has such a version: a circle is made at no lower a version than the
+  store's (`made_at_store_version`,
+  [§15.5](../coven.md#155-running-a-circle)). So only a raise of the store
+  leaves a circle below it. That holds too for a circle whose maker prepared its
+  creation before that raise.
 - `judging_again_differs`: a loader that judged a reset again from the
   announcements it has could apply one that every other device refused. The
   files written before and after a device forgot two announcements can have the
