@@ -570,7 +570,7 @@ impl Device {
 
     /// The slot a join's scan of the sequence has read through.
     pub async fn scanned(&self) -> coven_merge::Slot {
-        self.history.lock().await.scanned()
+        self.history.lock().await.copy_scan().next
     }
 
     /// The slot this installation's session has applied through.

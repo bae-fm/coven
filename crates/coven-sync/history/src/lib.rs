@@ -26,5 +26,5 @@ pub use sequence_history::sequence_reload::{
 pub use sequence_history::sequence_retry::{make_retry_due, OperationFailure};
 pub use sequence_history::stuck_key_scan::{ScannedSlot, StuckScan};
 pub use sequence_history::{next_slot, SequenceHistory};
-pub use session::Session;
+pub use session::{CopyScan, Session};
 pub use slot_reads::SlotReads;

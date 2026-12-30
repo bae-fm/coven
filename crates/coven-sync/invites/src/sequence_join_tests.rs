@@ -62,7 +62,7 @@ async fn a_rejected_oauth_sign_in_is_no_lost_access() {
 async fn a_joiner_whose_request_disappears_reads_forward_before_concluding() {
     let group = clocks(UNIX_EPOCH, UNIX_EPOCH);
     let (ana, mut carol) = waiting(&group).await;
-    let scanned = carol.device.history.lock().await.scanned();
+    let scanned = carol.device.history.lock().await.copy_scan().next;
     let (missed, miss) = tokio::sync::oneshot::channel();
     let (resume, held) = tokio::sync::oneshot::channel();
     carol
@@ -105,10 +105,10 @@ async fn a_failed_scan_does_not_advance_past_the_keys_it_could_not_keep() {
             ..coven_storage::test_utils::Faults::none()
         })
         .await;
-    let scanned = carol.device.history.lock().await.scanned();
+    let scanned = carol.device.history.lock().await.copy_scan().next;
     assert!(matches!(carol.device.invites.join_outcome(&mut carol.request).await,
         Err(coven_sync_base::SyncError::Storage(error)) if error.failure() == coven_storage::StorageFailure::Network));
-    assert_eq!(carol.device.history.lock().await.scanned(), scanned);
+    assert_eq!(carol.device.history.lock().await.copy_scan().next, scanned);
     carol.device.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     assert_eq!(
         carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
@@ -167,7 +167,7 @@ async fn a_failed_first_load_keeps_the_scans_keys() {
 async fn a_routing_scan_records_no_applied_slot() {
     let group = InvitesGroup::shared();
     let (ana, mut carol) = waiting(&group).await;
-    let before = carol.device.history.lock().await.scanned();
+    let before = carol.device.history.lock().await.copy_scan().next;
     for name in ["Family", "Home"] {
         ana.invites
             .operations
@@ -179,7 +179,7 @@ async fn a_routing_scan_records_no_applied_slot() {
         carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
         JoinOutcome::Waiting
     );
-    let scanned = carol.device.history.lock().await.scanned();
+    let scanned = carol.device.history.lock().await.copy_scan().next;
     assert!(scanned > before, "the scan read the slots written while the request waited");
     assert_eq!(carol.device.database().applied_slot().await.unwrap(), 0);
     assert!(carol.device.keys.read().unwrap().is_none());

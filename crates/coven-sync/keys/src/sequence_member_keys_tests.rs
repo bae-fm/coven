@@ -1,4 +1,4 @@
-use crate::test_support::{admission, KeysGroup};
+use crate::test_support::{admission, KeysDevice, KeysGroup};
 use coven_sync_base::*;
 use coven_sync_history::test_support::Custody;
 use coven_sync_sequence::test_support::{insert, rows};
@@ -147,6 +147,93 @@ async fn a_replaced_pair_stops_at_its_replacement_before_a_slot_it_cannot_open()
     let result = restored.keys.sequence.unlock().await;
     assert!(matches!(result, Err(SyncError::MemberKeysReplaced { .. })), "{result:?}");
     for device in [&ana, &ben, &restored] {
+        device.database.close().await.unwrap();
+    }
+}
+
+/// Scan `phone`'s store, whose slots end at `end`, for its keys again, after
+/// an earlier scan found none: the scan opens its copy, and reads no slot it
+/// read before.
+async fn opens_from_where_it_stopped(phone: &KeysDevice, end: u64) {
+    // Nothing the earlier scan read stays held, so reading one of its slots
+    // again would request it.
+    let budget = phone.database.input_budget().await.unwrap().maximum;
+    phone.database.set_input_budget(0).await.unwrap();
+    phone.database.set_input_budget(budget).await.unwrap();
+    let sent = phone.storage.request_trace().len();
+    let mut session = phone.history.lock().await;
+    let ring = phone.keys.sequence.ring(&mut session, &phone.identity).await;
+    assert!(ring.is_ok(), "{ring:?}");
+    let read: Vec<u64> = phone
+        .storage
+        .request_trace()
+        .into_iter()
+        .skip(sent)
+        .filter_map(|request| match request {
+            coven_storage::test_utils::MemoryRequest::Read(path, None) => {
+                path.slot_number().map(|slot| slot.get())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!read.is_empty() && read.iter().all(|slot| *slot > end), "{end}: {read:?}");
+}
+
+/// §13.1: each scan of a phone whose pair was replaced reports it, until an
+/// admin binds the phone's pair, and the next scan opens the copy that
+/// replacement carries. The store has no floor.
+#[tokio::test]
+async fn a_replaced_pair_scans_as_replaced_until_a_replacement_binds_it() {
+    let group = KeysGroup::new();
+    let (ana, ben) = group.admitted().await;
+    let prepared = coven_crypto::MemberIdentity::new(
+        ben.identity.member(),
+        coven_format::test_utils::keys_from_seed(12),
+    );
+    let phone = group.newcomer(prepared.clone(), group.storage.for_device()).await;
+    for scan in ["first", "second"] {
+        let unlocked = phone.keys.sequence.unlock().await;
+        assert!(
+            matches!(&unlocked, Err(SyncError::MemberKeysReplaced { member, .. }) if *member == ben.identity.member()),
+            "{scan} scan: {unlocked:?}"
+        );
+    }
+    let end = ana.database.applied_slot().await.unwrap();
+    ana.replace_member_keys_for(ben.identity.member(), prepared.keys().public_keys())
+        .await
+        .unwrap();
+    opens_from_where_it_stopped(&phone, end).await;
+    for device in [&ana, &ben, &phone] {
+        device.database.close().await.unwrap();
+    }
+}
+
+/// §13.1: each scan of a phone no copy names reports the store key it lacks,
+/// until an admin admits its pair, and the next scan opens the copy that
+/// admission carries. The store has no floor.
+#[tokio::test]
+async fn a_pair_without_a_copy_scans_as_lacking_the_key_until_an_admission_binds_it() {
+    let group = KeysGroup::new();
+    let ana = group.created().await;
+    let phone = group.newcomer(group.member(12), group.storage.for_device()).await;
+    let key = group.ring.store_key_ids().next().unwrap();
+    for scan in ["first", "second"] {
+        let unlocked = phone.keys.sequence.unlock().await;
+        assert!(
+            matches!(&unlocked, Err(SyncError::KeyUnavailable { key: missing, .. }) if *missing == key),
+            "{scan} scan: {unlocked:?}"
+        );
+    }
+    let end = ana.database.applied_slot().await.unwrap();
+    coven_sync_operations::test_support::admit_as_admin(
+        &group,
+        &ana.keys.operations,
+        &phone,
+        &phone.identity,
+    )
+    .await;
+    opens_from_where_it_stopped(&phone, end).await;
+    for device in [&ana, &phone] {
         device.database.close().await.unwrap();
     }
 }

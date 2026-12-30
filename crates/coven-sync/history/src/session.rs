@@ -2,10 +2,36 @@
 //! serializes every read and write of it (§5, §12.1).
 
 use crate::sequence_history::stuck_key_scan::StuckScan;
+use coven_crypto::CircleKey;
+use coven_foundation::id_source::KeyId;
 use coven_merge::Slot;
 use coven_storage::StoredObject;
 use coven_sync_base::PendingRecord;
 use coven_sync_objects::{floor_object::FloorObject, history::History};
+
+/// What the scans for this member's store keys keep while they have found
+/// none: how far they got together with what they read on the way. A position
+/// without what was read before it answers wrongly (§13.1).
+#[derive(Clone)]
+pub struct CopyScan {
+    /// The next slot to inspect.
+    pub next: Slot,
+    /// The sealing key of the newest floor read, or while no floor has been
+    /// read, that of the first slot read.
+    pub sealed_with: Option<KeyId>,
+    /// A copy names this member but a pair this installation doesn't hold.
+    pub routed_past: bool,
+    /// The circle keys the slots' copies opened. The floor's aren't kept:
+    /// each scan reads the floor again.
+    pub circles: Vec<CircleKey>,
+}
+
+impl CopyScan {
+    /// Nothing read yet.
+    fn unread() -> Self {
+        Self { next: Slot::FIRST, sealed_with: None, routed_past: false, circles: Vec::new() }
+    }
+}
 
 /// The applied history and the position and records that belong to it. Its
 /// fields are private: a facet reads the history, the slot applied and the
@@ -19,8 +45,8 @@ pub struct Session {
     /// the check reads, never changes once applied.
     checked_floor: Option<StoredObject>,
     blocked: Option<PendingRecord>,
-    /// The next slot a member without store keys inspects for its copies.
-    scanned: Slot,
+    /// What a member without store keys has read in search of its copies.
+    copy_scan: CopyScan,
     /// How far the scan for the circle key a stuck slot waits on got, while
     /// this owner is open (§5.4, §12.1).
     stuck_scan: Option<StuckScan>,
@@ -43,7 +69,7 @@ impl Session {
             floor: None,
             checked_floor: None,
             blocked,
-            scanned: Slot::FIRST,
+            copy_scan: CopyScan::unread(),
             stuck_scan: None,
             locked,
         }
@@ -74,9 +100,9 @@ impl Session {
         self.blocked.as_ref()
     }
 
-    /// The next slot the scan for store keys inspects.
-    pub fn scanned(&self) -> Slot {
-        self.scanned
+    /// What the scan for store keys has read.
+    pub fn copy_scan(&self) -> &CopyScan {
+        &self.copy_scan
     }
 
     /// How far the scan for a stuck slot's circle key got.
@@ -141,14 +167,21 @@ impl Session {
         self.locked = false;
     }
 
-    /// The scan for store keys starts no earlier than `slot`.
+    /// The scan for store keys starts no earlier than `slot`. What it has
+    /// read stays kept.
     pub fn scan_from(&mut self, slot: Slot) {
-        self.scanned = self.scanned.max(slot);
+        self.copy_scan.next = self.copy_scan.next.max(slot);
     }
 
-    /// The scan for store keys got as far as `slot`.
-    pub fn scanned_to(&mut self, slot: Slot) {
-        self.scanned = slot;
+    /// A scan for store keys found none, having read `scan`.
+    pub fn keep_copy_scan(&mut self, scan: CopyScan) {
+        self.copy_scan = scan;
+    }
+
+    /// This member got another pair: what the scan for store keys read, it
+    /// read for the pairs held before.
+    pub fn drop_copy_scan(&mut self) {
+        self.copy_scan = CopyScan::unread();
     }
 
     /// The scan for a stuck slot's circle key got as far as `scan` says.

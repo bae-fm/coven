@@ -479,6 +479,9 @@ import SequenceApply
 #print axioms CovenSequence.JoinScan.other_pairs_change_nothing
 #print axioms CovenSequence.JoinScan.other_pair_copy_is_no_replacement
 #print axioms CovenSequence.JoinScan.replaced_past_the_floor_declines
+#print axioms CovenSequence.JoinScan.read_advance
+#print axioms CovenSequence.JoinScan.second_scan_same_answer
+#print axioms CovenSequence.JoinScan.position_alone_changes_answer
 
 #print axioms CovenSequence.InviteLifecycle.reachable_inv
 #print axioms CovenSequence.InviteLifecycle.finding_current

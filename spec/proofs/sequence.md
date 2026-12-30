@@ -844,6 +844,10 @@ what make one conditional floor write safe.
   `JoinScanExamples.exponential_probes_miss_approval` and
   `missing_below_existing_is_deleted` show why a missing slot below a kept
   one is read as deleted history, not probed past.
+- A restore or an unlock that finds no key answers from what its scan read
+  (`restore`). `second_scan_same_answer` shows that a second scan from the kept
+  value (`Kept`) answers the same over unchanged storage, and
+  `position_alone_changes_answer` that one from the position alone doesn't.
 
 **The coverage argument.** The proof of `read_progress` needs every valid raise or reset of `A`
 above the floor's coverage to cover the floor's snapshot. C6 gives this for a

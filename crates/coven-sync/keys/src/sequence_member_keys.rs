@@ -211,6 +211,7 @@ impl Keys {
                         // it can apply unrecorded (§12.3).
                         self.database.hold_member_keys(vec![keys]).await?;
                         self.member.persist(&identity.with_candidate(candidate))?;
+                        session.drop_copy_scan();
                         keys
                     }
                 };

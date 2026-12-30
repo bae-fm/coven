@@ -24,6 +24,29 @@ async fn a_newcomer_without_a_copy_reports_the_key_it_lacks() {
     }
 }
 
+#[tokio::test]
+async fn a_second_pass_of_a_replaced_pair_still_reports_the_replacement() {
+    let group = SequenceGroup::new();
+    let ana = group.created().await;
+    // Ana's member id with a pair her history never bound, over a store with
+    // no floor: slot 1 carries a copy for her own pair.
+    let replaced = coven_crypto::MemberIdentity::new(
+        ana.identity.member(),
+        coven_format::test_utils::keys_from_seed(5),
+    );
+    let device = group.newcomer(replaced, group.storage.for_device()).await;
+    for pass in ["first", "second"] {
+        let passed = device.sequence.pass().await;
+        assert!(
+            matches!(&passed, Err(SyncError::MemberKeysReplaced { member, .. }) if *member == ana.identity.member()),
+            "{pass} pass: {passed:?}"
+        );
+    }
+    for device in [&ana, &device] {
+        device.database.close().await.unwrap();
+    }
+}
+
 /// Custody that lost its store keys after this installation applied history
 /// opens them again from this member's copies, then keeps them (§12.1).
 #[tokio::test]
