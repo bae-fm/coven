@@ -45,6 +45,8 @@ import CovenMerge.OwnerSnapshotAuthors
 import CovenMerge.References
 import CovenMerge.ReferenceSetters
 import CovenMerge.ForgetEdits
+import CovenMerge.RowRecord
+import CovenMerge.RowReferences
 import CovenMerge.ForgetEntries
 import CovenMerge.Sources
 import CovenMerge.AppTable

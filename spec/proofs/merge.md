@@ -1505,3 +1505,80 @@ through `exec`, which has to accept each one and end at the target. The nodes'
 device-local children have to stay. The three tests of
 `rows_with_no_other_value_leave_and_come_back` do the same with an index of few
 values, without the model, whose table has no such index.
+
+### B22 Judging a source from its row
+
+These two models are of an approved design that coven doesn't implement yet: a
+device judges a source from the row and from a short entry, and stores no copy of
+the source's change. Today coven keeps a record of each accepted change, which
+B17 describes
+([§9.5](../coven.md#95-dependent-changes),
+[§9.6](../coven.md#96-owner-and-admin-tables),
+[§16.7](../coven.md#167-forgetting-kept-records)).
+
+[`RowRecord.lean`](merge/CovenMerge/RowRecord.lean) models what a device stores of
+one row. A write *holds* something of the row while it sets one of the row's
+cells or supplies its generation. An accepted change that holds nothing has an
+*entry*: the write, and its *end*, the slot at which it stopped holding anything.
+`Record.next` is the one function that changes a record. The theorems cover an
+operation that `Fits`: a write that holds something afterwards held it before, or
+the operation brings that write. `step_fits` proves this of coven's merge, and
+`columns_drop_fits` of a migration that drops columns.
+
+- `counts_accepted`: a source that counts was accepted, for a forged write too.
+- `author_names`, `genuine_counts`: a genuine write names a source that its author
+  saw hold something, and such a source counts exactly when it was accepted. Each
+  end that the author hadn't seen has to be above what the write had read, and a
+  migration write without a slot has to land later (`Lands`).
+- `ended_stays`, `one_entry`: a write with an entry doesn't hold anything of the
+  row again, and has one entry. Each change has to land once: no operation brings
+  a write that has an entry (`New`).
+- `redated_counts`: a device that migrates changes its rows before its raise has a
+  slot, so it can't yet give the entries it makes an end. It gives each write the
+  same verdict whichever slots they get later, as long as each slot is above what
+  the write had read.
+- `forget_run`: a device can forget the entries at or below a slot that each write
+  still to be judged has read past, and no verdict changes.
+- `queue_lands`: an author's verdicts on its unsent writes are those that they get
+  when they land one after another, with no other write between them. The theorem
+  takes a verdict as a function of the rows and of which sources count.
+- `tracks_counts`, `tracks_next`: over merges of writes that have landed, the
+  verdicts are those of B17's kept records (`ForgetEdits.counts`). The arriving
+  write has to be one with no kept record yet.
+
+[`RowReferences.lean`](merge/CovenMerge/RowReferences.lean) gives each foreign key
+of a column a record of the same shape, for one incarnation of the row. A
+receiver uses it to recompute a write's foreign-key actions
+([B18](#b18-owner-tables-and-row-authenticity)).
+
+- `reference_run`, `drop_fits`: coven's merge of a column, and a migration that
+  drops the column or the foreign key, are operations that `RowRecord`'s theorems
+  cover.
+- `read_was_written`, `dropped_was_written`: a receiver reads a value only when an
+  accepted change of the named write set that column of that row, in the
+  incarnation being changed. The first covers merges, and the second a history in
+  which a migration drops the foreign key. Both hold for a forged write. A receiver
+  uses such values to decide whether a foreign-key action may change another
+  member's row.
+- `dropped_read`, `dropped_key_counts`: a write whose author hadn't read the slot
+  of a migration still finds a reference whose column or foreign key that
+  migration dropped.
+- `read_iff_counts`: a receiver that reads the setter's entry before the row's cell
+  finds a value exactly when the setter counts. The cell has to show the parent
+  that its setter wrote while the setter holds the reference, and none once the
+  foreign key is dropped. `cell_first_loses` is a case where the other order loses
+  a reference that counts.
+
+Not covered:
+
+- a check that reads more than the rows and which sources count, such as an
+  entry's end, on an unsent write;
+- a change that a migration or a reset ends, compared with today: §16.7 gives its
+  kept record no stop slot, so a forged write that claims to have read past the
+  raise can name it today, and can't by its entry;
+- a row whose setter is a migration write although this device refused that
+  write's change of the row: the kept record says refused, and the row says that
+  the write counts;
+- which rows a foreign-key action reaches;
+- the translation of the app's names between schema versions, and a converter's
+  change of a value.
