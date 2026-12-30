@@ -457,8 +457,8 @@ async fn bootstrap_device(
             Err(error) => Err(error),
         },
         Err(error) => match &request {
-            BootstrapRequest::Restore { .. } => {
-                restore::ended(&builder, &pending, &device_entries, error).await
+            BootstrapRequest::Restore { code, .. } => {
+                restore::ended(&builder, &pending, &device_entries, code, error).await
             }
             BootstrapRequest::Join { .. } if matches!(error, BootstrapError::Cancelled) => {
                 match record_ending(&request, &pending) {
@@ -751,11 +751,22 @@ async fn prepare_and_load(
             requests = %storage.requests().since(&unlocking.1),
             "read the store forward with this member's keys"
         );
+        // A restore records its code to finish from, so one whose member
+        // history removed, or whose pair it replaced, goes no further
+        // (§13.1 step 2).
+        let state = database.store_state().await?;
+        match state.members.get(&member.member()) {
+            Some(bound) if bound.removed => {
+                return Err(SyncError::Removed(coven_database::Removal::Member).into())
+            }
+            Some(bound) if !member.signs_or_installs(&bound.keys) => {
+                return Err(SyncError::keys_replaced(&state, member.member()).into())
+            }
+            _ => {}
+        }
         // The folder's label as this member's account names it (§20.2).
         let labelled = storage.labelled_config().await.map_err(SyncError::from)?;
-        let registered = database
-            .store_state()
-            .await?
+        let registered = state
             .devices
             .get(&settings.device_id)
             .is_some_and(|device| device.member == member.member());

@@ -480,6 +480,34 @@ async fn a_restore_in_place_whose_keys_are_replaced_before_it_resumes_leaves_the
     network.close().await;
 }
 
+/// Carol's laptop stops past its restore's record, its fresh device
+/// registered. Past a floor written after her keys were replaced, she retries
+/// with her old code. That call fails with `MemberKeysReplaced`, which says
+/// nothing about the pair the restore recorded: the record and the new
+/// installation stay, the store refuses opens, and resuming finishes
+/// (§19.3).
+#[tokio::test]
+async fn a_recorded_restore_in_place_retried_with_a_stale_code_stays() {
+    let (network, replaced) = Network::with_keys_replaced().await;
+    let store = replaced.carol.store;
+    let old = held(&replaced.carol.app, store).device.unwrap();
+    let builder = network.reopen(&replaced.carol).interrupt_after_registering();
+    let interrupted = restore(builder, store, &replaced.keys.code).await;
+    assert!(matches!(interrupted, Err(BootstrapError::Cancelled)), "{interrupted:?}");
+    for _ in 0..3 {
+        network.move_clock(std::time::Duration::from_secs(31 * 24 * 60 * 60));
+        network.sync(0).await;
+    }
+    let retried = restore(network.reopen(&replaced.carol), store, &replaced.keys.stale).await;
+    assert!(
+        matches!(retried, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { .. }))),
+        "{retried:?}"
+    );
+    refuses_opens(&network, &replaced).await;
+    restored(&network, &replaced, resume(&network, &replaced).await.unwrap(), old).await;
+    network.close().await;
+}
+
 /// A restore stopped right after its swap leaves the store waiting for it,
 /// with the keychain untouched. Opening names the call that finishes it, and
 /// the store still lists with its name and that state. A reset is refused

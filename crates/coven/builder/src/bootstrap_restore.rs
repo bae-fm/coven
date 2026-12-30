@@ -286,7 +286,7 @@ pub(crate) async fn resume_restore(
 /// or any failure removes its installation (§11.6). Once the restore is
 /// recorded it only goes forward, and stays for the next call, unless the
 /// facts end it, and the restore removes everything it kept. A call that
-/// learned the installation is gone for good ends it (`gone_for_good`). A
+/// learned the installation is gone for good ends it (`record_gone`). A
 /// cancel or a refused registration ends it only when nothing in storage
 /// stands for the device: no registration is journaled and the history the
 /// installation applied doesn't name the device as active, or names it as
@@ -296,14 +296,18 @@ pub(super) async fn ended(
     builder: &CovenBuilder,
     pending: &BootstrapStore,
     entries: &StoreKeychain,
+    code: &RestoreCode,
     error: BootstrapError,
 ) -> Result<Option<CovenHandle>, BootstrapError> {
-    let recorded = match entries.restore_record() {
-        Ok(record) => record.is_some(),
+    let record = match entries.restore_record() {
+        Ok(Some((record, _))) => record,
+        Ok(None) => return remove_unfinished(entries, pending, Err(error)),
         Err(read) => return combine(Err(error), Err(read.into())),
     };
-    if !recorded || gone_for_good(&error) {
-        return remove_unfinished(entries, pending, Err(error));
+    match record_gone(&record, code, &error) {
+        Ok(true) => return remove_unfinished(entries, pending, Err(error)),
+        Ok(false) => {}
+        Err(read) => return combine(Err(error), Err(read)),
     }
     let cancelled = matches!(error, BootstrapError::Cancelled);
     if !cancelled && !matches!(error, BootstrapError::Sync(SyncError::Rejected(_))) {
@@ -315,6 +319,21 @@ pub(super) async fn ended(
         Ok(true) => Err(error),
         Err(read) => combine(Err(error), Err(read)),
     }
+}
+
+/// Whether the call that failed with `error` learned that the recorded
+/// installation is gone for good: `error` says so (`gone_for_good`), and the
+/// call ran with the member and pair of `record`'s code. A call given another
+/// code learns nothing about the recorded restore.
+pub(super) fn record_gone(
+    record: &SecretText,
+    code: &RestoreCode,
+    error: &BootstrapError,
+) -> Result<bool, BootstrapError> {
+    let recorded = coven_sync::read_restore_code(record.as_str())?;
+    Ok(gone_for_good(error)
+        && recorded.member == code.member
+        && recorded.member_keys.public_keys() == code.member_keys.public_keys())
 }
 
 /// Whether storage may name this installation's device as active. The

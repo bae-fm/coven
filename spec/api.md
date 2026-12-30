@@ -9292,10 +9292,12 @@ pub enum ProviderSignOut {
   then fails with `BootstrapError::RestoreRegistered`, the restore still
   listed. A call that learns that an admin removed the member or the device,
   or that another device replaced the member's keys, ends the restore
-  instead, cancelled or not. So does a cancel or a refused registration,
-  while the history the installation applied names the device as gone for
-  good, or doesn't name it and no registration of it is journaled. Ending
-  deletes the kept sign-in, the record and the installation, in that order.
+  instead, cancelled or not, when it ran with the recorded code's member
+  and keys; a call given another code fails and leaves the restore as it
+  was. A cancel or a refused registration ends the restore too, while the
+  history the installation applied names the device as gone for good, or
+  doesn't name it and no registration of it is journaled. Ending deletes
+  the kept sign-in, the record and the installation, in that order.
 - A device that still holds the store under member keys another device
   replaced restores in place with `CovenBuilder::restore_device`
   ([§13.1](coven.md#131-a-persons-new-device-pairing-and-the-restore-code)). The code must

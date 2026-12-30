@@ -5389,6 +5389,12 @@ its sign-in (§13.2). From the record on, the restore only goes forward
   floor written past the replacement deletes the slots below it, where an
   attempt that arrives late can still put its bytes (§5.2); those bytes stay
   as unused space.
+- A call given another code says nothing about the recorded restore. Carol's
+  restore recorded her current code, and she retries with her old one, which
+  fails with `MemberKeysReplaced`. The restore stays listed with her current
+  code, and only a call with that code's member and keys ends it on such an
+  error. A call checks its code's pair against history (step 2) before it
+  records the code, so her old one never takes the current one's place.
 - A floor can hide a removal. Once a floor is written past Carol's removal,
   no copy names her, so a resume fails with `KeyUnavailable` (step 2), which
   names no removal. The restore stays listed until the app calls

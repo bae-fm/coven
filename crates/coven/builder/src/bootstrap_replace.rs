@@ -214,7 +214,12 @@ pub(super) async fn replace_installation(
     let Loaded { code, location, credentials, sign_in, ring, database, waits, .. } = match loaded {
         Ok(Some(loaded)) => loaded,
         Ok(None) => unreachable!("only a join waits for approval"),
-        Err(error) => return ended(&builder, replacement, &entries, error).await,
+        Err(error) => {
+            let BootstrapRequest::Restore { code, .. } = &request else {
+                unreachable!("a replacement restores from a code")
+            };
+            return ended(&builder, replacement, &entries, code, error).await;
+        }
     };
     #[cfg(test)]
     if builder.interrupt_after_registering {
@@ -321,7 +326,7 @@ pub(super) async fn record_replacement(
 /// new installation: the store stays exactly as it was; any other failure
 /// keeps the loaded work for the next call. From the record on, it stays for
 /// the next call unless the facts end it before the swap, as they end a
-/// restore: the fresh installation gone for good (`gone_for_good`), or a
+/// restore: the fresh installation gone for good (`record_gone`), or a
 /// cancel or its registration refused while nothing in storage stands for the
 /// fresh device. Then the record, what it kept and the new installation go,
 /// and the old installation is the store again. A cancel the facts don't end
@@ -330,6 +335,7 @@ async fn ended(
     builder: &CovenBuilder,
     replacement: ReplacementStore,
     entries: &StoreKeychain,
+    code: &RestoreCode,
     error: BootstrapError,
 ) -> Result<CovenHandle, BootstrapError> {
     if !replacement.is_recorded() {
@@ -341,7 +347,14 @@ async fn ended(
         }
         return Err(error);
     }
-    let gone = gone_for_good(&error);
+    let gone = match entries.replacement_record() {
+        Ok(Some((record, _))) => match restore::record_gone(&record, code, &error) {
+            Ok(gone) => gone,
+            Err(read) => return combine(Err(error), Err(read)),
+        },
+        Ok(None) => false,
+        Err(read) => return combine(Err(error), Err(read.into())),
+    };
     let cancelled = matches!(error, BootstrapError::Cancelled);
     let refused = matches!(error, BootstrapError::Sync(SyncError::Rejected(_)));
     if !(gone || cancelled || refused) || replacement.is_swapped() {

@@ -74,6 +74,15 @@ async fn a_waiting_registration_ends_once_its_member_keys_are_replaced() {
     owner.close().await;
 }
 
+/// Age Household's history until retention has written a floor past every
+/// slot written so far.
+async fn age_into_a_floor(owner: &Owner) {
+    for _ in 0..3 {
+        owner.clock.set(owner.clock.now() + PAST_GRACE);
+        owner.sync().await;
+    }
+}
+
 /// As above, with Household's history aged into a floor written past the
 /// replacement before Ana resumes. The floor's copies name her new pair
 /// alone, so the resume opens no store key and reads no history.
@@ -82,15 +91,90 @@ async fn a_waiting_registration_ends_past_a_floor_written_after_its_keys_were_re
     let owner = Owner::new(CloudProvider::S3, false).await;
     let (install, path) = waiting_registration(&owner).await;
     owner.handle.replace_member_keys().await.unwrap();
-    for _ in 0..3 {
-        owner.clock.set(owner.clock.now() + PAST_GRACE);
-        owner.sync().await;
-    }
+    age_into_a_floor(&owner).await;
     assert!(
         owner.storage.status(&path).await.unwrap().is_none(),
         "retention moved the floor past the replacement"
     );
     ended_by_new_keys(&install, &owner, resume(&install, &owner).await).await;
+    owner.close().await;
+}
+
+/// Carol joins Ana's store on her phone, which then closes: her member id and
+/// the restore code the phone shows.
+async fn carol_joins(owner: &Owner, invite: &Invite) -> (MemberId, String) {
+    let joined = Installation::new();
+    let (_, cancel) = watch::channel(false);
+    let control = JoinControl::new();
+    let joining = joined.run(
+        owner,
+        Installation::join_request(invite, &control),
+        owner.recipient(),
+        &cancel,
+        |_| {},
+    );
+    let (result, carol) = owner.join_and_approve(joining, &control, |_| async {}).await;
+    let phone = result.unwrap().unwrap();
+    let code = phone.restore_code().await.unwrap().to_string();
+    phone.close().await.unwrap();
+    owner.sync().await;
+    (carol, code)
+}
+
+/// Carol restores on a new phone from `code`, with the S3 key her invite made.
+async fn carol_restores(
+    builder: CovenBuilder,
+    code: &str,
+    cancel: &watch::Receiver<bool>,
+) -> Result<CovenHandle, BootstrapError> {
+    let credentials = S3Credentials {
+        access_key_id: "invited-key".into(),
+        secret_access_key: SecretText::new("invited-secret".into()),
+    };
+    restore_from_code(builder, code, Some(credentials), "Carol’s new phone", |_| {}, cancel).await
+}
+
+/// Ana replaces Carol's keys, and no store key is rotated yet, so Carol's old
+/// pair still opens what her new one does. A restore from Carol's current code
+/// leaves its registration waiting, and she retries with her old code. That
+/// call fails with `MemberKeysReplaced` before it records its code: the
+/// restore keeps the current one, and resuming finishes it (§13.1).
+#[tokio::test]
+async fn a_recorded_restore_keeps_its_code_when_retried_before_the_key_rotates() {
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
+    let (carol, stale) = carol_joins(&owner, &invite).await;
+    let pair = coven_crypto::MemberKeys::generate().unwrap();
+    let replaced = owner.handle.replace_member_keys_for(&carol, pair.public_keys()).await.unwrap();
+    crate::tests::landed(&owner.handle, replaced).await;
+    let old = coven_sync::read_restore_code(&stale).unwrap();
+    let current = coven_format::codes::RestoreCode { member_keys: pair, ..old }.to_text().unwrap();
+    let slot = std::num::NonZeroU64::new(owner.applied().await + 1).unwrap();
+    owner
+        .storage
+        .set_faults(Faults {
+            create_failures: [(
+                ObjectPath::slot(owner.directory.id(), slot),
+                (StorageFailure::Network, 503),
+            )]
+            .into(),
+            ..Faults::none()
+        })
+        .await;
+    let install = Installation::new();
+    let (_, cancel) = watch::channel(false);
+    let builder = install.authenticated_builder(&owner, owner.storage.clone()).await;
+    let ended = carol_restores(builder, current.as_str(), &cancel).await;
+    assert!(matches!(ended, Err(BootstrapError::Sync(SyncError::Storage(_)))), "{ended:?}");
+    owner.storage.set_faults(Faults::none()).await;
+    let builder = install.authenticated_builder(&owner, owner.storage.clone()).await;
+    let retried = carol_restores(builder, &stale, &cancel).await;
+    assert!(
+        matches!(&retried, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { member, .. })) if *member == carol),
+        "{retried:?}"
+    );
+    let handle = resume(&install, &owner).await.unwrap();
+    assert_eq!(handle.restore_code().await.unwrap().as_str(), current.as_str());
+    handle.close().await.unwrap();
     owner.close().await;
 }
 
@@ -100,20 +184,8 @@ async fn a_waiting_registration_ends_past_a_floor_written_after_its_keys_were_re
 #[tokio::test]
 async fn a_waiting_registration_ends_once_its_member_is_removed() {
     let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
-    let joined = Installation::new();
+    let (carol, code) = carol_joins(&owner, &invite).await;
     let (_, cancel) = watch::channel(false);
-    let control = JoinControl::new();
-    let joining = joined.run(
-        &owner,
-        Installation::join_request(&invite, &control),
-        owner.recipient(),
-        &cancel,
-        |_| {},
-    );
-    let (result, carol) = owner.join_and_approve(joining, &control, |_| async {}).await;
-    let carol_phone = result.unwrap().unwrap();
-    let code = carol_phone.restore_code().await.unwrap();
-    carol_phone.close().await.unwrap();
     owner.sync().await;
     let slot = std::num::NonZeroU64::new(owner.applied().await + 1).unwrap();
     owner
@@ -129,18 +201,7 @@ async fn a_waiting_registration_ends_once_its_member_is_removed() {
         .await;
     let install = Installation::new();
     let builder = install.authenticated_builder(&owner, owner.storage.clone()).await;
-    let ended = restore_from_code(
-        builder,
-        &code,
-        Some(S3Credentials {
-            access_key_id: "invited-key".into(),
-            secret_access_key: SecretText::new("invited-secret".into()),
-        }),
-        "Carol’s new phone",
-        |_| {},
-        &cancel,
-    )
-    .await;
+    let ended = carol_restores(builder, &code, &cancel).await;
     assert!(matches!(ended, Err(BootstrapError::Sync(SyncError::Storage(_)))), "{ended:?}");
     owner.storage.set_faults(Faults::none()).await;
     crate::tests::landed(&owner.handle, owner.handle.remove_member(&carol).await.unwrap()).await;
@@ -156,4 +217,64 @@ async fn a_waiting_registration_ends_once_its_member_is_removed() {
     install.absent(owner.directory.id()).await;
     assert!(!install.root.path().join("stores").join(owner.directory.id().to_string()).exists());
     owner.close().await;
+}
+
+/// Ana replaces her keys, then restores her laptop from her new code, and the
+/// call fails with her restore recorded and its registration `landed` or
+/// waiting. Past a floor written after the replacement, she retries with her
+/// old code. That call fails with `MemberKeysReplaced`, which says nothing
+/// about the pair the restore recorded: the restore stays listed with that
+/// pair, and resuming finishes it (§13.1).
+async fn a_recorded_restore_retried_with_a_stale_code_stays(landed: bool) {
+    let owner = Owner::new(CloudProvider::S3, false).await;
+    let stale = owner.code.to_text().unwrap();
+    owner.handle.replace_member_keys().await.unwrap();
+    owner.sync().await;
+    let current = owner.handle.restore_code().await.unwrap();
+    let install = Installation::new();
+    let (_, cancel) = watch::channel(false);
+    let restore = |code: String| {
+        let (install, owner, cancel) = (&install, &owner, &cancel);
+        async move {
+            let builder = install.authenticated_builder(owner, owner.storage.clone()).await;
+            let credentials = owner.s3_credentials();
+            restore_from_code(builder, &code, credentials, "Ana’s laptop", |_| {}, cancel).await
+        }
+    };
+    let slot = std::num::NonZeroU64::new(owner.applied().await + 1).unwrap();
+    let faults = match landed {
+        true => Faults { refuse_after_storing: 1, ..Faults::none() },
+        false => Faults {
+            create_failures: [(
+                ObjectPath::slot(owner.directory.id(), slot),
+                (StorageFailure::Network, 503),
+            )]
+            .into(),
+            ..Faults::none()
+        },
+    };
+    owner.storage.set_faults(faults).await;
+    assert!(restore(current.clone()).await.is_err());
+    owner.storage.set_faults(Faults::none()).await;
+    age_into_a_floor(&owner).await;
+    let retried = restore(stale.to_string()).await;
+    assert!(
+        matches!(retried, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { .. }))),
+        "{retried:?}"
+    );
+    assert_eq!(listed(&install, &owner).await, [owner.directory.id()]);
+    let device = laptop(&install, &owner);
+    let handle = resume(&install, &owner).await.unwrap();
+    assert_eq!(handle.restore_code().await.unwrap(), current);
+    handle.close().await.unwrap();
+    assert!(ana_devices(&owner).await.iter().any(|known| known.id == device));
+    assert!(listed(&install, &owner).await.is_empty());
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_recorded_restore_retried_with_a_stale_code_stays;
+    a_registered_restore_retried_with_a_stale_code_stays(true);
+    a_waiting_restore_retried_with_a_stale_code_stays(false);
 }
