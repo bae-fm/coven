@@ -98,6 +98,11 @@ impl TestStore {
         Self { directory, _temporary: temporary }
     }
 
+    /// A copy of `store`, which is closed.
+    pub fn copy_of(store: &TestStore) -> Self {
+        Self::holding(&store.directory.read_files().unwrap())
+    }
+
     /// A store holding `files`, a closed store's.
     fn holding(files: &StoreFiles) -> Self {
         let (layout, temporary) = store_layout(coven_foundation::task::HeardBugs::shared());

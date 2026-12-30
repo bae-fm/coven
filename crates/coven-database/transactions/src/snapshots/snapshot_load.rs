@@ -98,6 +98,8 @@ fn load_once<P: coven_database_base::PendingValue>(
         files,
     )?;
     crate::local::local_write::stream_registering(database, call, files, registering, |database| {
+        #[cfg(any(test, feature = "test-utils"))]
+        database.test_point("load began");
         let files = &crate::local::file_write::FileWrite::new(database, call, files);
         let crate::SnapshotReload {
             snapshots,

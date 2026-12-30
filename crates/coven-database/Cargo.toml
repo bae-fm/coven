@@ -88,6 +88,10 @@ name = "snapshot_install"
 required-features = ["test-utils"]
 
 [[test]]
+name = "load_full_disk"
+required-features = ["test-utils"]
+
+[[test]]
 name = "snapshot_load"
 required-features = ["test-utils"]
 

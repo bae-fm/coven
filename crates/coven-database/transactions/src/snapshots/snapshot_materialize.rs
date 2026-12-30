@@ -131,6 +131,8 @@ pub fn insert(db: &StoreSql, schema: &WriteSchema, table: &TableLayout) -> Resul
     if inserted as i64 != count {
         return Err(sqlive::rusqlite::Error::StatementChangedRows(inserted).into());
     }
+    #[cfg(any(test, feature = "test-utils"))]
+    db.test_point(&format!("inserted {}", table.table));
     Ok(())
 }
 

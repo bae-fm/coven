@@ -7915,6 +7915,15 @@ through the merge took 32 statements a row for Ana's library.
   with the load whether it commits or fails, and a reload that needs the
   snapshot again stages it afresh. Staged records belong to the connection, so a
   restart finds none.
+- **Removing the staged records can fail on a full disk too.** SQLite writes
+  staged records to temporary files. When the disk has no room for them, the
+  call fails with `DiskFull` (§19.1). Coven then removes the records, and when
+  that fails as well, it tries once more as the call ends. A load that has
+  committed still succeeds (§16.5). When both removals fail, the tables stay
+  until the store closes, and no load reads them: each staging has tables of
+  its own. SQLite keeps the pages of a dropped temporary table in its
+  temporary file and fills them with the next table, so the app gets that
+  disk space back only when it closes the store.
 - **Staging ends with a digest of its records, and the load compares it.**
   Records on this device's disk can change after they are staged, to others
   that are still valid, which no check of the records would notice. When the

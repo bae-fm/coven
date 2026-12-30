@@ -146,6 +146,8 @@ pub fn change_app_rows<T>(
     match change() {
         Err(error) if fails_a_key(&error) => {
             database.batch("PRAGMA defer_foreign_keys=ON")?;
+            #[cfg(any(test, feature = "test-utils"))]
+            database.test_point("keys deferred");
             change()
         }
         changed => changed,

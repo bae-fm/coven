@@ -101,6 +101,47 @@ pub fn everything(db: &StoreSql) -> Vec<(String, Vec<Vec<coven_database_base::ty
         .collect()
 }
 
+/// What a store has: its schema, and every table's rows.
+#[derive(Debug, PartialEq)]
+pub struct Held {
+    schema: Vec<(String, String, Option<String>)>,
+    tables: BTreeMap<String, Vec<Vec<coven_database_base::types::Value>>>,
+}
+
+impl Held {
+    /// All that `db` has but the sizes of its own files, which a checkpoint
+    /// changes.
+    pub fn of(db: &StoreDatabase) -> Self {
+        db.inspect_writer(|db, _| {
+            let schema = db
+                .query(
+                    "SELECT type,name,sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*'
+                     ORDER BY type,name",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            let mut tables: BTreeMap<_, _> = everything(db).into_iter().collect();
+            tables.remove("coven_library_bytes");
+            Self { schema, tables }
+        })
+    }
+
+    /// The rows of each of `tables`.
+    pub fn rows(&self, tables: &[&str]) -> Vec<&[Vec<coven_database_base::types::Value>]> {
+        tables.iter().map(|table| self.tables[*table].as_slice()).collect()
+    }
+
+    /// The writes that wait to be sent.
+    pub fn queued(&self) -> Vec<&[Vec<coven_database_base::types::Value>]> {
+        self.tables
+            .iter()
+            .filter(|(name, _)| name.starts_with("_coven_write_queue"))
+            .map(|(_, rows)| rows.as_slice())
+            .collect()
+    }
+}
+
 /// Running the removal rules over every row of every audience changes
 /// nothing an install left: the rows the rules didn't reach show what the
 /// rules give them, with their losses, claims and written values.

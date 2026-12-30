@@ -14,8 +14,8 @@ use coven_storage::{
 use coven_sync::test_support::app_updates::waiting;
 use coven_sync::test_support::{group::*, history::Custody};
 use coven_sync::{
-    LastPass, NetworkOwner, PendingReason, PendingRecord, PendingSubject, Prerequisite,
-    StatusFailure, SyncCause, SyncError, SyncLoop, SyncState, SyncWait,
+    LastPass, LocalFailure, NetworkOwner, PendingReason, PendingRecord, PendingSubject,
+    Prerequisite, StatusFailure, SyncCause, SyncError, SyncLoop, SyncState, SyncWait,
 };
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::{Duration, UNIX_EPOCH};
@@ -30,6 +30,11 @@ const LATE: &str = "00000000-0000-4000-8000-000000000003";
 /// app, is added to both, and has read that and sent his markers: the next
 /// pass rebuilds them, in the order given.
 async fn two_waiting() -> (Group, Device, Device, [CircleId; 2]) {
+    two_waiting_with("first").await
+}
+
+/// `two_waiting`, with `title` in the first circle's pin.
+async fn two_waiting_with(title: &'static str) -> (Group, Device, Device, [CircleId; 2]) {
     let group = Group::new();
     group.raises.store(true, SeqCst);
     let (ana, ben) = group.admitted().await;
@@ -38,7 +43,7 @@ async fn two_waiting() -> (Group, Device, Device, [CircleId; 2]) {
         ana.invites().create_circle("Shed".into()).await.unwrap(),
     ];
     circles.sort();
-    pin(ana.database(), EARLY, circles[0], "first").await;
+    pin(ana.database(), EARLY, circles[0], title).await;
     pin(ana.database(), OTHER, circles[1], "second").await;
     ana.sync.pass().await.unwrap();
     for circle in circles {
@@ -184,6 +189,90 @@ async fn storage_that_cannot_be_reached_ends_the_pass() {
     ben.sync.pass().await.unwrap();
     assert!(audiences_waiting(&ben).await.is_empty());
     close(&[&ana, &ben]).await;
+}
+
+/// What stops the install of a rebuilt circle on Ben's device: no failure
+/// of its snapshot in storage.
+#[derive(Clone, Copy, Debug)]
+enum Stop {
+    /// His disk fills.
+    FullDisk,
+    /// A fact his store holds no longer decodes.
+    StoreDamage,
+    /// What his load staged changes on his disk before he installs it.
+    StagedDamage,
+}
+
+/// The pass fails with the database's own error, which records no failed
+/// rebuild: both circles wait as they did, and the next pass loads them
+/// (§16.2, §19.1).
+async fn an_install_stopped_by_the_device_leaves_the_circle_waiting(stop: Stop) {
+    // A title of more pages than the store has free, which its install needs.
+    let (_group, ana, ben, circles) = two_waiting_with("a".repeat(256 * 1024).leak()).await;
+    let once = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let stopping = once.clone();
+    match stop {
+        Stop::FullDisk | Stop::StoreDamage => ben.database().inspect_writer(|db, _| {
+            db.on_test_point(move |db, name| {
+                if name != "load began" || !stopping.swap(false, SeqCst) {
+                    return;
+                }
+                match stop {
+                    Stop::FullDisk => {
+                        let pages: u32 =
+                            db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+                        db.batch(&format!("PRAGMA max_page_count={pages}")).unwrap();
+                    }
+                    // The load's own transaction, which rolls it back.
+                    _ => db
+                        .batch(
+                            "PRAGMA ignore_check_constraints=ON;
+                 UPDATE _coven_sequence SET applied=x'00';
+                 PRAGMA ignore_check_constraints=OFF;",
+                        )
+                        .unwrap(),
+                }
+            })
+        }),
+        Stop::StagedDamage => ben
+            .database()
+            .damage_next_staged_read(coven_database::StagedDamage::Record)
+            .await
+            .unwrap(),
+    }
+
+    let error = ben.sync.pass().await.unwrap_err();
+    let failed = match stop {
+        Stop::FullDisk => {
+            matches!(&error, SyncError::Database(error) if error.is_disk_full())
+                && error.local_failure() == LocalFailure::DiskFull
+        }
+        Stop::StoreDamage | Stop::StagedDamage => {
+            matches!(&error, SyncError::Database(coven_database::DbError::DamagedDatabase))
+        }
+    };
+    assert!(failed, "{stop:?}: {error:?}");
+    assert_eq!(audiences_waiting(&ben).await, circles.map(Audience::Circle));
+    for circle in circles {
+        assert!(!record(&ben, circle).await.is_some_and(|record| record.keeps_audience_back()));
+    }
+    assert_eq!(ben.database().staged_snapshot_records().await.unwrap(), 0);
+
+    ben.database().inspect_writer(|db, _| {
+        db.on_test_point(|_, _| {});
+        db.batch("PRAGMA max_page_count=1073741823").unwrap();
+    });
+    ben.sync.pass().await.unwrap();
+    assert!(audiences_waiting(&ben).await.is_empty());
+    close(&[&ana, &ben]).await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_install_stopped_by_the_device_leaves_the_circle_waiting;
+    a_disk_that_fills_in_a_rebuilt_circles_install_fails_the_pass(Stop::FullDisk);
+    a_store_damaged_in_a_rebuilt_circles_install_fails_the_pass(Stop::StoreDamage);
+    staged_damage_in_a_rebuilt_circles_install_fails_the_pass(Stop::StagedDamage);
 }
 
 /// Garden's snapshot isn't in storage: nothing asks for it until its wait ends,

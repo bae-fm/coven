@@ -72,6 +72,38 @@ async fn a_staged_snapshot_damaged_while_it_stages_is_not_refused() {
     reloads_after_local_damage(&ana, &ben).await;
 }
 
+/// A fact Ben's own store holds stops decoding in his load: the reload fails
+/// with his store's damage, which refuses nothing of the snapshot, and the
+/// next one loads it (§19.1, §19.3).
+#[tokio::test]
+async fn a_store_damaged_in_a_load_fails_the_reload() {
+    let (_group, ana, ben) = snapshotted().await;
+    ben.database().inspect_writer(|db, _| {
+        db.on_test_point(|db, name| {
+            if name == "load began" {
+                // The load's own transaction, which rolls it back.
+                db.batch(
+                    "PRAGMA ignore_check_constraints=ON;
+                 UPDATE _coven_sequence SET applied=x'00';
+                 PRAGMA ignore_check_constraints=OFF;",
+                )
+                .unwrap();
+            }
+        })
+    });
+    let result = ben.sync.sequence().reload_from_snapshot().await;
+    assert!(
+        matches!(&result, Err(SyncError::Database(coven_database::DbError::DamagedDatabase))),
+        "{result:?}"
+    );
+    assert_eq!(ben.database().staged_snapshot_records().await.unwrap(), 0);
+    ben.database().inspect_writer(|db, _| db.on_test_point(|_, _| {}));
+    ben.sync.sequence().reload_from_snapshot().await.unwrap();
+    assert_eq!(rows(ben.database()).await, rows(ana.database()).await);
+    ana.database().close().await.unwrap();
+    ben.database().close().await.unwrap();
+}
+
 /// Both stagings of the snapshot hold the same failing records, as every
 /// staging of a snapshot whose own records fail does: the refusal stands,
 /// as the staging's check or as the load's (§19.1).

@@ -1,5 +1,7 @@
 use super::*;
 use crate::database::circle_rebuild::tests::{garden, rebuild_folder, reload_into};
+use crate::database::snapshots::tests::load_stops::{self, Report, Stop};
+use crate::test_support::library::Held;
 use crate::test_support::migrations::connect;
 use crate::test_support::snapshots::SnapshotFrames;
 use crate::test_support::{MadeStores, TestStore};
@@ -575,6 +577,48 @@ fn circle_snapshot_id(holder: &Holder) -> coven_format::admin::SnapshotId {
     }
 }
 
+/// Install into `app` the circle staged as `circle`, beside the holder's
+/// store as `store`, which ends the wait that `marker` began. The holder
+/// applied `next` after its snapshots.
+async fn install(
+    app: &StoreDatabase,
+    holder: &Holder,
+    marker: &WriteRecord,
+    next: &[WriteRecord],
+    store: (coven_format::admin::SnapshotId, crate::SnapshotStaging),
+    circle: crate::SnapshotStaging,
+) {
+    let state = holder.db.store_state().await.unwrap();
+    app.install_rebuilt::<crate::test_support::pending::Record, std::io::Empty>(
+        coven_database_transactions::SnapshotReload {
+            snapshots: vec![
+                coven_database_transactions::SnapshotSource::file(store.0, store.1),
+                coven_database_transactions::SnapshotSource::file(
+                    circle_snapshot_id(holder),
+                    circle,
+                ),
+            ],
+            slots: vec![],
+            target: holder.saw.applied + next.len() as u64,
+            reads: state.readable_circles(&crate::test_support::member(1)),
+            not_left: state.readable_circles(&crate::test_support::member(1)),
+            state,
+            roles: Vec::new(),
+            cutoffs: vec![],
+            provider_access: Vec::new(),
+            boundaries: vec![],
+            operation: None,
+            rebuilds: Vec::new(),
+            member: crate::test_support::member(1),
+            authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
+        },
+        Audience::Circle(garden()),
+        marker.header.position,
+    )
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is_gone() {
     let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop), &[]).await;
@@ -602,35 +646,7 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
         crate::test_utils::stage_plaintext(&app, store_id.clone(), store_prefix, store_input)
             .await
             .unwrap();
-    let state = holder.db.store_state().await.unwrap();
-    app.install_rebuilt::<crate::test_support::pending::Record, std::io::Empty>(
-        coven_database_transactions::SnapshotReload {
-            snapshots: vec![
-                coven_database_transactions::SnapshotSource::file(store_id, store_staging),
-                coven_database_transactions::SnapshotSource::file(
-                    circle_snapshot_id(&holder),
-                    staging,
-                ),
-            ],
-            slots: vec![],
-            target: holder.saw.applied + next.len() as u64,
-            reads: state.readable_circles(&crate::test_support::member(1)),
-            not_left: state.readable_circles(&crate::test_support::member(1)),
-            state,
-            roles: Vec::new(),
-            cutoffs: vec![],
-            provider_access: Vec::new(),
-            boundaries: vec![],
-            operation: None,
-            rebuilds: Vec::new(),
-            member: crate::test_support::member(1),
-            authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
-        },
-        Audience::Circle(garden()),
-        marker.header.position,
-    )
-    .await
-    .unwrap();
+    install(&app, &holder, &marker, &next, (store_id, store_staging), staging).await;
     let garden_audience = Audience::Circle(garden());
     assert_eq!(
         body_of(&counted_frames(&app, garden_audience.clone()).await),
@@ -639,6 +655,156 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
     assert_eq!(app.staged_snapshot_records().await.unwrap(), 0);
     holder.db.close().await.unwrap();
     app.close().await.unwrap();
+}
+
+/// The stops of the install of a rebuilt circle.
+const INSTALL_STOPS: [Stop; 8] = [
+    Stop::MidStaging,
+    Stop::Staged,
+    Stop::At("indexes dropped from _coven_rows"),
+    Stop::At("inserted pins"),
+    Stop::At("indexes made on _coven_rows"),
+    Stop::BeforeCommit,
+    Stop::BetweenCommits,
+    Stop::Loaded,
+];
+
+/// Rebuild Garden for `app`, which waits for that, and install it. With
+/// `stop`, end the process where it says, after reporting what `app` holds
+/// before the install and the pins that the install leaves.
+async fn install_garden(app: &StoreDatabase, stop: Option<(&Report, Stop)>) -> String {
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop), &[]).await;
+    let [first, second, third] = holder.saw.late.clone();
+    let next = [first, second, marker.clone(), third];
+    for write in &next {
+        holder.db.receive(write.clone().into()).await.unwrap();
+    }
+    let rebuild = rebuilt_to_the_end(app, &holder, &marker, &next).await;
+    let (staging, _) = rebuild
+        .export(
+            circle_snapshot_id(&holder),
+            KeyId(uuid::Uuid::from_u128(7)),
+            crate::test_utils::TestAuthorship::key().derive().authorship_hasher(),
+            app,
+        )
+        .await
+        .unwrap();
+    let (store_id, store_prefix, store_input) =
+        counted_frames(&holder.db, Audience::Store).await.input();
+    let body = store_input.into_inner();
+    let mut store_staging = app.stage_snapshot(store_id.clone(), store_prefix).await.unwrap();
+    let (first, rest) = body.split_at(body.len() / 2);
+    store_staging.stage(first.to_vec()).await.unwrap();
+    if let Some((report, stop)) = stop {
+        report.at(stop, Stop::MidStaging);
+    }
+    store_staging.stage(rest.to_vec()).await.unwrap();
+    store_staging.finish().await.unwrap();
+    let pins = format!("{:?}", crate::test_support::contents(&holder.db)["pins"]);
+    if let Some((report, stop)) = stop {
+        report.write("before", format!("{:?}", Held::of(app)));
+        report.write("pins", &pins);
+        report.at(stop, Stop::Staged);
+        report.stop_in(app, stop);
+    }
+    install(app, &holder, &marker, &next, (store_id, store_staging), staging).await;
+    if let Some((report, stop)) = stop {
+        report.at(stop, Stop::Loaded);
+    }
+    holder.db.close().await.unwrap();
+    pins
+}
+
+/// The rebuilding app's store at `directory`.
+async fn waiting_app(directory: coven_foundation::files::StoreDir) -> StoreDatabase {
+    crate::DatabaseBuilder::new(directory, crate::test_utils::BUILD)
+        .synced_tables(filled_tables())
+        .migrations(filled_migrations(FILL, OldWrites::Drop))
+        .loading_store()
+        .open()
+        .await
+        .unwrap()
+}
+
+/// Have `app` wait for the rebuild of Garden.
+fn wait_for_garden(app: &StoreDatabase) {
+    app.inspect_writer(|writer, call| {
+        writer.transaction(|writer| {
+            coven_database_base::reload_gate::require_rebuild::<crate::test_support::pending::Record>(
+                writer,
+                call,
+                &Audience::Circle(garden()),
+                None,
+            )
+        })
+    })
+    .unwrap();
+}
+
+async fn waits_for_garden(app: &StoreDatabase) -> bool {
+    app.rebuilds_waiting().await.unwrap().contains_key(&Audience::Circle(garden()))
+}
+
+/// The child process: the install into a store of its own, which its parent
+/// reads once it ended.
+#[tokio::test]
+async fn install_child() {
+    let Some((report, what)) = Report::of_child() else {
+        return;
+    };
+    let stop = INSTALL_STOPS[what.parse::<usize>().unwrap()];
+    let store = TestStore::with_ids(&SequentialIds::new());
+    report.write("database", store.database_path().to_str().unwrap());
+    let app = waiting_app(store.directory()).await;
+    wait_for_garden(&app);
+    install_garden(&app, Some((&report, stop))).await;
+}
+
+/// The install of a rebuilt circle loads its snapshot and ends its wait in one
+/// commit: a process that stops in it leaves the store as it was, waiting, or
+/// with the whole circle and no wait.
+async fn an_install_that_a_process_stops_in_leaves_the_store_whole(at: usize) {
+    let shared = tempfile::tempdir().unwrap();
+    let report = Report::run_child(
+        shared.path(),
+        "database::circle_rebuild::migration::tests::install_child",
+        &at.to_string(),
+    );
+    let database = std::path::PathBuf::from(report.read("database"));
+    let stop = INSTALL_STOPS[at];
+    let app = waiting_app(load_stops::directory_at(&database)).await;
+    assert_eq!(app.staged_snapshot_records().await.unwrap(), 0);
+    if stop.landed() {
+        assert!(!waits_for_garden(&app).await, "{stop:?}");
+        let pins = format!("{:?}", crate::test_support::contents(&app)["pins"]);
+        assert_eq!(pins, report.read("pins"), "{stop:?}");
+    } else {
+        assert!(waits_for_garden(&app).await, "{stop:?}");
+        // A stop in staging comes before the child reports what it held.
+        if stop != Stop::MidStaging {
+            assert_eq!(format!("{:?}", Held::of(&app)), report.read("before"), "{stop:?}");
+        } else {
+            assert!(crate::test_support::contents(&app)["pins"].is_empty());
+        }
+        // The next rebuild installs the circle.
+        let pins = install_garden(&app, None).await;
+        assert!(!waits_for_garden(&app).await);
+        assert_eq!(format!("{:?}", crate::test_support::contents(&app)["pins"]), pins);
+    }
+    app.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_install_that_a_process_stops_in_leaves_the_store_whole;
+    an_install_stopped_in_staging(0);
+    an_install_stopped_before_it_installs(1);
+    an_install_stopped_without_its_indexes(2);
+    an_install_stopped_in_its_app_rows(3);
+    an_install_stopped_with_its_indexes_back(4);
+    an_install_stopped_before_its_commit(5);
+    an_install_stopped_between_its_commits(6);
+    an_install_stopped_once_it_returned(7);
 }
 
 #[tokio::test]

@@ -4,6 +4,20 @@
 use super::{HostSql, Policy};
 
 impl<P: Policy> HostSql<P> {
+    /// Run `run` at each named point this connection passes from now on
+    /// ([`Self::test_point`]), in place of what an earlier call set.
+    pub fn on_test_point(&self, run: impl Fn(&Self, &str) + Send + 'static) {
+        *self.test_points.borrow_mut() = Some(Box::new(run));
+    }
+
+    /// Pass the point `name`: coven and sqlive call this where a test may
+    /// stop or change their work.
+    pub fn test_point(&self, name: &str) {
+        if let Some(run) = self.test_points.borrow().as_ref() {
+            run(self, name);
+        }
+    }
+
     /// Fail each statement that fires `event` with `message`, through a
     /// trigger named `name`.
     pub fn fail_at(&self, name: &str, event: &str, message: &str) {

@@ -137,6 +137,11 @@ pub struct HostSql<P: Policy> {
     commit_order: Arc<crate::snapshot_rows::CommitOrder>,
     #[cfg(any(test, feature = "test-utils"))]
     commit_points: std::cell::RefCell<Option<crate::test_records::CommitPointObserver>>,
+    /// What a test runs at each named point this connection passes
+    /// (`test_hooks.rs`).
+    #[cfg(any(test, feature = "test-utils"))]
+    pub(crate) test_points:
+        std::cell::RefCell<Option<crate::test_records::TestPointObserver<Self>>>,
     #[cfg(any(test, feature = "profiles"))]
     scans: Arc<std::sync::Mutex<Vec<ProfiledStatement>>>,
     /// How many profiles are open: a profile inside another, as a
@@ -281,6 +286,8 @@ impl<P: Policy> HostSql<P> {
             commit_order: Arc::new(crate::snapshot_rows::CommitOrder::new()),
             #[cfg(any(test, feature = "test-utils"))]
             commit_points: std::cell::RefCell::new(None),
+            #[cfg(any(test, feature = "test-utils"))]
+            test_points: std::cell::RefCell::new(None),
             #[cfg(any(test, feature = "profiles"))]
             scans: Arc::new(std::sync::Mutex::new(Vec::new())),
             #[cfg(any(test, feature = "profiles"))]

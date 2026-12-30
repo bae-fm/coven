@@ -31,6 +31,8 @@ mod connection_setup;
 mod database;
 mod database_changes;
 mod error;
+#[cfg(any(test, feature = "test-utils"))]
+pub mod full_disk;
 mod handle;
 mod host_judge;
 mod host_tables;

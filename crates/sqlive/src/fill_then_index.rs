@@ -92,7 +92,20 @@ impl<P: Policy> HostSql<P> {
                 }));
             }
         }
-        self.without(&dropped, || fill(self))
+        if dropped.is_empty() {
+            return fill(self);
+        }
+        let filled = self.without::<T, E>(&dropped, || {
+            #[cfg(any(test, feature = "test-utils"))]
+            self.test_point(&format!("indexes dropped from {}", tables.join(",")));
+            let filled = fill(self)?;
+            #[cfg(any(test, feature = "test-utils"))]
+            self.test_point(&format!("filled {}", tables.join(",")));
+            Ok(filled)
+        })?;
+        #[cfg(any(test, feature = "test-utils"))]
+        self.test_point(&format!("indexes made on {}", tables.join(",")));
+        Ok(filled)
     }
 
     /// Run `run` in the open transaction without the triggers of the main

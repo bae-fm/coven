@@ -133,6 +133,10 @@ pub enum CommitPoint {
 /// What a connection calls at each commit point.
 pub(crate) type CommitPointObserver = Box<dyn Fn(CommitPoint) + Send>;
 
+/// What a test runs at each named point a connection `C` passes, with the
+/// connection, so that it can stop the process there or change a setting.
+pub(crate) type TestPointObserver<C> = Box<dyn Fn(&C, &str) + Send>;
+
 /// One measured number, as a line `scripts/perf.sh` reads:
 /// `COST metric=<name> value=<n> unit=<ms|ratio|count>`. Lower is better in
 /// every unit. A character in `metric` outside letters, digits and `_./-`
