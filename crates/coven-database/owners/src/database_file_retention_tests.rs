@@ -369,11 +369,12 @@ async fn a_frozen_loss_protects_its_file_until_its_last_local_reference_goes() {
     assert!(db.file_candidates(candidates_of(device)).await.unwrap().is_empty());
     db.dismiss_lost_values(&db.lost_values().await.unwrap()).await.unwrap();
     assert!(db.file_candidates(candidates_of(device)).await.unwrap().is_empty());
-    // The dismissal is published in slot 4, which the candidate counts from.
+    // The candidate counts from the slot that the dismissal is published in.
     crate::test_support::publish(&db).await.unwrap();
+    let published = slot(db.applied_slot().await.unwrap());
     assert_eq!(
         db.file_candidates(candidates_of(device)).await.unwrap(),
-        vec![FileCandidate { device, object: file, protected: false, since: slot(4) }]
+        vec![FileCandidate { device, object: file, protected: false, since: published }]
     );
 }
 

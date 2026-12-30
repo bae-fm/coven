@@ -37,7 +37,7 @@ pub fn protect(
                 "INSERT INTO temp._coven_install_protected(table_name,key)
                  SELECT c.table_name,c.key FROM (
                    SELECT table_name,key FROM temp._coven_install_changed WHERE table_name=?1
-                   UNION SELECT table_name,key FROM temp._coven_install_lost WHERE table_name=?1) AS c
+                   UNION SELECT table_name,key FROM temp._coven_download_lost WHERE table_name=?1) AS c
                  WHERE NOT EXISTS(SELECT 1 FROM temp._coven_install_region g WHERE g.table_name=?1 AND g.key=c.key)
                  AND NOT EXISTS(SELECT 1 FROM _coven_lost l WHERE l.table_name=?1 AND l.key=c.key)
                  AND NOT EXISTS(SELECT 1 FROM _coven_rows r WHERE r.table_name=?1 AND r.key=c.key
@@ -47,7 +47,7 @@ pub fn protect(
             db.for_each(
                 "SELECT c.key FROM (
                    SELECT key FROM temp._coven_install_changed WHERE table_name=?1
-                   UNION SELECT key FROM temp._coven_install_lost WHERE table_name=?1) AS c
+                   UNION SELECT key FROM temp._coven_download_lost WHERE table_name=?1) AS c
                  WHERE NOT EXISTS(SELECT 1 FROM temp._coven_install_protected p WHERE p.table_name=?1 AND p.key=c.key)
                  ORDER BY c.key",
                 [&table.table],
@@ -67,7 +67,7 @@ pub fn protect(
     // Any other table's rows reference files only through the lost values
     // of a column once declared one.
     db.for_each(
-        "SELECT table_name,key FROM temp._coven_install_lost ORDER BY table_name,key",
+        "SELECT table_name,key FROM temp._coven_download_lost ORDER BY table_name,key",
         [],
         |r| {
             let key: (String, Vec<u8>) = (r.get(0)?, r.get(1)?);

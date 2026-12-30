@@ -256,16 +256,15 @@ pub fn stage(
             .push(dismissal);
     }
     // Rows whose lost values another device dismissed keep only what still
-    // protects their files; a file left with no reference waits for this
-    // device's own write to delete its record (§17.2).
+    // protects their files, once the transaction's rows show; a file left
+    // with no reference waits for this device's own write to delete its
+    // record (§17.2).
     for key in coven_database_domains::apply::dismissal::apply(
         database,
         call,
         &WriteRecord { header: header.clone(), parts: parts.into_values().collect() },
     )? {
-        coven_database_domains::merge::file_protection::refresh_received(
-            database, call, schema, &key,
-        )?;
+        coven_database_domains::staging::staged_rows::note_lost(database, &key)?;
     }
     database.execute("DELETE FROM temp._coven_download_dismissals", [])?;
     Ok(())
@@ -337,7 +336,11 @@ pub fn materialize(
     let region =
         rules(database, call, before, before_call, schema, deleted, touched, Judging::Changed)?;
     files.retain_rows(
-        region.into_iter().map(|row| (row.table, row.key)).collect(),
+        region
+            .into_iter()
+            .map(|row| (row.table, row.key))
+            .chain(coven_database_domains::staging::staged_rows::lost_keys(database)?)
+            .collect(),
         &coven_database_domains::merge::file_protection::Merged::new(),
     )?;
     finish(database)
@@ -370,7 +373,7 @@ pub fn rules(
 /// Empty the staging once the transaction's rows are materialized.
 pub fn finish(database: &StoreSql) -> Result<(), DbError> {
     Ok(database.batch(
-        "DELETE FROM temp._coven_download_rows; DELETE FROM temp._coven_download_dismissals; DELETE FROM temp._coven_download_replaced",
+        "DELETE FROM temp._coven_download_rows; DELETE FROM temp._coven_download_dismissals; DELETE FROM temp._coven_download_lost; DELETE FROM temp._coven_download_replaced",
     )?)
 }
 

@@ -5,7 +5,7 @@
 use crate::staging::snapshot_layout::TableLayout;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_encoding::{encoded, sql_value, value};
-use coven_database_base::write_rows::AppValues;
+use coven_database_base::write_rows::{AppKey, AppValues};
 use coven_database_base::DbError;
 use coven_format::{
     merge_fields,
@@ -17,7 +17,8 @@ use sqlive::sql::identifier;
 
 /// The staging of one transaction's merged values: the rows its writes
 /// staged one at a time, and the audiences a reload replaces whole, whose
-/// other rows are staged in the snapshot's install tables. The tables stay on
+/// other rows are staged in the snapshot's install tables; and the keys whose
+/// lost values it changed ([`note_lost`]). The tables stay on
 /// the writer's connection, empty between transactions: creating or dropping
 /// a temporary table expires every statement prepared on the connection, so
 /// SQLite would parse and plan each again in every slot. A transaction that
@@ -26,11 +27,13 @@ use sqlive::sql::identifier;
 pub fn begin(database: &StoreSql) -> Result<(), DbError> {
     database.batch("CREATE TEMP TABLE IF NOT EXISTS _coven_download_rows(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,columns BLOB,PRIMARY KEY(table_name,key,audience)) WITHOUT ROWID;
         CREATE TEMP TABLE IF NOT EXISTS _coven_download_dismissals(id INTEGER PRIMARY KEY,record BLOB NOT NULL);
+        CREATE TEMP TABLE IF NOT EXISTS _coven_download_lost(table_name TEXT NOT NULL,key BLOB NOT NULL,PRIMARY KEY(table_name,key)) WITHOUT ROWID;
         CREATE TEMP TABLE IF NOT EXISTS _coven_download_replaced(audience TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;
         CREATE TEMP TABLE IF NOT EXISTS _coven_received_records(write_id BLOB NOT NULL,audience TEXT NOT NULL,table_name TEXT NOT NULL,key BLOB NOT NULL,record BLOB NOT NULL,PRIMARY KEY(write_id,audience,table_name,key)) WITHOUT ROWID;")?;
     let staged: bool = database.query_row(
         "SELECT EXISTS(SELECT 1 FROM temp._coven_download_rows)
              OR EXISTS(SELECT 1 FROM temp._coven_download_dismissals)
+             OR EXISTS(SELECT 1 FROM temp._coven_download_lost)
              OR EXISTS(SELECT 1 FROM temp._coven_download_replaced)
              OR EXISTS(SELECT 1 FROM temp._coven_received_records)",
         [],
@@ -42,6 +45,24 @@ pub fn begin(database: &StoreSql) -> Result<(), DbError> {
         });
     }
     Ok(())
+}
+
+/// The transaction took a lost value of the row `key` away, so what the row
+/// protects (§17.10) is brought up to date once the transaction's rows show:
+/// until then the app's table can lack a row that the merge records have.
+pub fn note_lost(database: &StoreSql, key: &AppKey) -> Result<(), DbError> {
+    database.execute(
+        "INSERT INTO temp._coven_download_lost(table_name,key) VALUES(?1,?2) ON CONFLICT DO NOTHING",
+        params![key.0, key.1],
+    )?;
+    Ok(())
+}
+
+/// The keys whose lost values the transaction took away.
+pub fn lost_keys(database: &StoreSql) -> Result<Vec<AppKey>, DbError> {
+    Ok(database.query("SELECT table_name,key FROM temp._coven_download_lost", [], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?)
 }
 
 /// The reload replaces `audience` with the snapshot it installed: the rows

@@ -455,6 +455,96 @@ async fn a_load_lists_no_file_that_a_lost_value_alone_names() {
     }
 }
 
+/// `pics` rows name a file, and a CHECK can fail once two devices' cells merge.
+const PICS: &str = "CREATE TABLE pics(id TEXT NOT NULL PRIMARY KEY,file TEXT,title TEXT,
+    low INTEGER NOT NULL,high INTEGER NOT NULL,CHECK(low<high));
+    CREATE INDEX pics_file ON pics(file);";
+
+async fn open_pics(store: &TestStore) -> StoreDatabase {
+    let pics =
+        SyncedTable::new("pics", RowIdentity::SharedKey).file_column(FileColumn::new("file"));
+    store
+        .builder(vec![pics], vec![Migration::addition(1, "pics", PICS)])
+        .namespaces(namespaces(Provenance::AppProvided))
+        .open()
+        .await
+        .unwrap()
+}
+
+/// Ana's and Ben's writes, `anas` and `bens`, each title one picture, so its
+/// row has a lost title in Ana's snapshot. In a slot after the snapshot she
+/// dismisses it. A new device loads both, and the picture's file is protected
+/// as on Ana's device, `shown` or taken out by the CHECK.
+async fn a_load_applies_a_later_dismissal(anas: &str, bens: &str, shown: i64) {
+    let ids = SequentialIds::new();
+    let [a_store, b_store, c_store] = [(); 3].map(|()| TestStore::with_ids(&ids));
+    let a = open_pics(&a_store).await;
+    let b = open_pics(&b_store).await;
+    a.staged_write::<_, _, _, _, DbError>(
+        |batch| Ok(batch.put_file("files", b"photo".to_vec(), Place::Cloud)),
+        |sql, photo| {
+            sql.execute("INSERT INTO pics VALUES('p',?1,'first',1,10)", [photo])?;
+            Ok(())
+        },
+    )
+    .await
+    .unwrap();
+    publish(&a, &[&a, &b]).await;
+    write_sql(&a, anas).await;
+    write_sql(&b, bens).await;
+    publish(&a, &[&a, &b]).await;
+    publish(&b, &[&a, &b]).await;
+    let snapshot = frames(&a, Audience::Store).await;
+    let titles: Vec<_> = a
+        .lost_values()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|value| matches!(value.lost, coven_database_base::Lost::Cell(_)))
+        .collect();
+    assert_eq!(titles.len(), 1);
+    a.dismiss_lost_values(&titles).await.unwrap();
+    let dismissal = records(&a).pop().unwrap();
+    assert_eq!(dismissal.parts[0].dismissals.len(), 1);
+    publish(&a, &[&a]).await;
+    let c = open_pics(&c_store).await;
+    let reload = test_support::reload(
+        &c,
+        vec![(id(Audience::Store), snapshot.prefix.clone(), Cursor::new(snapshot.concat()))],
+        vec![stream(&dismissal)],
+        authorship(),
+    )
+    .await;
+    c.load_snapshots::<test_support::pending::Record, _>(reload, None).await.unwrap();
+    assert_eq!(count(&c, "pics"), shown);
+    let references = |db: &StoreDatabase| {
+        protection(db).into_iter().find(|(table, _)| table == "_coven_file_references").unwrap().1
+    };
+    assert_eq!(references(&c).len(), 1);
+    assert_eq!(references(&c), references(&a));
+    assert_eq!(listed(&c), listed(&a));
+    assert_eq!(c.lost_values().await.unwrap(), a.lost_values().await.unwrap());
+    assert_protection_settled(&c);
+    for db in [a, b, c] {
+        db.close().await.unwrap();
+    }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_load_applies_a_later_dismissal;
+    a_load_applies_a_dismissal_of_a_row_the_rules_take_out(
+        "UPDATE pics SET title='ana',low=5",
+        "UPDATE pics SET title='ben',high=3",
+        0
+    );
+    a_load_applies_a_dismissal_of_a_row_it_shows(
+        "UPDATE pics SET title='ana'",
+        "UPDATE pics SET title='ben'",
+        1
+    );
+}
+
 /// The rows of `tree` reference rows of the same table and name files.
 #[tokio::test]
 async fn a_load_lists_no_file_of_a_self_referencing_table() {

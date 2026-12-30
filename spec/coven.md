@@ -8097,7 +8097,7 @@ updates in place each one it shows differently, then deletes, children first,
 each one the snapshot no longer has. What those rows protect (§17.10), the files
 they reference and the stored files their records name, is brought up to date
 the same way, a table at a time, for each row shown differently and each whose
-lost values the snapshot replaced; a row with a lost
+lost values the snapshot replaced or a later slot dismissed; a row with a lost
 value, a row in an audience the reload keeps, or one the rules reach is brought
 up to date one at a time. A table whose references lead back to itself, as a
 folder inside a folder does, has its rows put in order with those the rules

@@ -204,7 +204,7 @@ pub fn losses(
         },
     )?;
     for key in &released {
-        coven_database_domains::merge::file_protection::refresh_received(db, call, schema, key)?;
+        coven_database_domains::staging::staged_rows::note_lost(db, key)?;
     }
     Ok(())
 }

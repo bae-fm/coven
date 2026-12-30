@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 /// Delete the audience's merge records before its snapshot's are written,
 /// keeping in `_coven_install_before` which of its rows there were and
 /// which the app showed: at an odd generation, with no rules loss; and in
-/// `_coven_install_lost` the keys whose lost values it deletes, whose
+/// `_coven_download_lost` the keys whose lost values it deletes, whose
 /// protection the install brings up to date once its rows are in. Whatever
 /// state this device had of the audience ends (§18.5).
 pub fn begin(database: &StoreSql, audience: &Audience) -> Result<(), DbError> {
@@ -27,7 +27,7 @@ pub fn begin(database: &StoreSql, audience: &Audience) -> Result<(), DbError> {
         [&audience],
     )?;
     database.execute(
-        "INSERT INTO temp._coven_install_lost(table_name,key)
+        "INSERT INTO temp._coven_download_lost(table_name,key)
          SELECT DISTINCT table_name,key FROM _coven_lost WHERE audience=?1 ON CONFLICT DO NOTHING",
         [&audience],
     )?;
