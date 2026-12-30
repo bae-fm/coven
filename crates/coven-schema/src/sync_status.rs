@@ -66,7 +66,8 @@ pub(crate) const VIEW: &str =
 /// queue's writes and the upload queue's uploads, counted; whether a bound
 /// upload has bytes to send; the bound uploads the state can show, as a JSON
 /// array; the pending records the state reads, as a JSON array; the sync
-/// scope's backoff; and each operation's backoff, as a JSON array.
+/// scope's backoff; each operation's backoff, as a JSON array; and each
+/// audience's backoff, as a JSON array.
 ///
 /// `facts!` reads each kind of bound upload the state can show from the
 /// table where that kind has the fewest rows: the uploads with a record from
@@ -78,8 +79,8 @@ pub(crate) const VIEW: &str =
 /// `[id, stored, sending, retry seconds, retry nanos, record position]`, the
 /// retry time as `_coven_unix_seconds` and `_coven_unix_nanos` give it, since
 /// JSON holds no bytes. A record is `[position, record, cause]`, in the order
-/// the records arose, and an operation's backoff `[operation, seconds,
-/// nanos]`.
+/// the records arose, an operation's backoff `[operation, seconds, nanos]`,
+/// and an audience's `[record position, seconds, nanos]`.
 #[macro_export]
 macro_rules! facts {
     () => {
@@ -143,7 +144,13 @@ macro_rules! facts {
              (SELECT t.not_before FROM _coven_retries AS t WHERE t.scope='sync'),
              (SELECT json_group_array(json_array(t.operation,_coven_unix_seconds(t.not_before),
                      _coven_unix_nanos(t.not_before)))
-                 FROM _coven_retries AS t WHERE t.operation>0)"
+                 FROM _coven_retries AS t WHERE t.operation>0),
+             (SELECT json_group_array(json_array(p.id,_coven_unix_seconds(t.not_before),
+                     _coven_unix_nanos(t.not_before)))
+                 FROM _coven_retries AS t
+                 JOIN _coven_data_reloads AS d ON d.id=t.audience
+                 JOIN _coven_pending AS p ON p.subject=d.subject
+                 WHERE t.audience>0)"
         )
     };
 }

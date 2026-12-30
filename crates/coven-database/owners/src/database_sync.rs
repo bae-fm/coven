@@ -257,6 +257,50 @@ impl StoreDatabase {
         .await
     }
 
+    /// Every audience waiting for its rebuild, with what is kept of a failed
+    /// attempt (§18.3).
+    pub async fn kept_audiences(
+        &self,
+    ) -> Result<
+        std::collections::BTreeMap<
+            coven_merge::Audience,
+            coven_database_base::reload_gate::KeptAudience,
+        >,
+        DbError,
+    > {
+        self.call(move |inner| {
+            inner.access.with_reader(|db, _| coven_database_base::reload_gate::kept_audiences(db))
+        })
+        .await
+    }
+
+    /// The load or rebuild of `audience` failed, having read `attempted`:
+    /// keep `record` of it and the backoff `wait`, if it has one, in one
+    /// transaction (§18.3).
+    pub async fn keep_back<P: coven_database_base::PendingValue>(
+        &self,
+        audience: coven_merge::Audience,
+        attempted: Vec<u8>,
+        record: P,
+        wait: Option<coven_database_base::retry::RetryWait>,
+    ) -> Result<(), DbError> {
+        self.call(move |inner| {
+            inner.access.with_writer(|writer, call| {
+                coven_database_base::pending::state_transaction(writer, |db| {
+                    coven_database_base::reload_gate::keep_back(
+                        db,
+                        call,
+                        &audience,
+                        &attempted,
+                        &record,
+                        wait.as_ref(),
+                    )
+                })
+            })
+        })
+        .await
+    }
+
     /// The rebuilds of waiting audiences that can run now (§18.3).
     pub async fn rebuild_plans(
         &self,

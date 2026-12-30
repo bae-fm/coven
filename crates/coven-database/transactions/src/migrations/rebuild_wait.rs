@@ -343,7 +343,12 @@ pub fn plans(
         && !coven_database_base::reload_gate::reloading(db, &Audience::Store)?;
     let captured_in_store = own_states::captured_in_store(db)?;
     let mut plans = Vec::new();
+    let newest = breaking.iter().copied().max().unwrap_or(0);
     for (audience, wait) in waiting {
+        // One that history has at the app's version loads with no rebuild.
+        if !state.rebuilt_by(&audience, newest) {
+            continue;
+        }
         // An audience with no marker waits for this device's registration.
         let Some(first) = wait.marker else { continue };
         let own = own_states::state(db, &audience)?;

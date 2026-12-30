@@ -150,6 +150,7 @@ fn load_once<P: coven_database_base::PendingValue>(
         let resets = crate::slots::write_boundary::replace(database, boundaries.clone())?;
         if !resets.is_empty() {
             coven_database_base::pending::reset(database)?;
+            coven_database_base::reload_gate::forget_failures(database)?;
         }
         // The install ends the own state of the circle that this device rebuilt.
         let made = match rebuilt {

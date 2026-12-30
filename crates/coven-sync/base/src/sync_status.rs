@@ -538,7 +538,7 @@ impl PendingReason {
 
     /// Whether the record names a state of its own, which fails the
     /// upload it is about (the model's `Reason.state` is some).
-    pub(crate) fn names_a_state(&self) -> bool {
+    pub fn names_a_state(&self) -> bool {
         self.names().is_some()
     }
 
@@ -579,6 +579,9 @@ impl StatusFailure {
                 .reason
                 .names()
                 .or_else(|| (!record.reason.clears_by_itself()).then_some(Named::Failed)),
+            // Its key or its object is a wait; a refused object and a key no
+            // member holds name failed.
+            Self::Audience(record) => record.reason.names(),
             Self::Other => Some(Named::Failed),
         }
     }
@@ -592,9 +595,12 @@ impl StatusFailure {
                     && crate::pending::storage_clears(*failure) == crate::pending::Clears::ByItself
             }
             Self::Operation(record) => record.reason.retries(),
-            Self::UpdateRequired(_) | Self::Removed(_) | Self::DeviceIdInUse(_) | Self::Other => {
-                false
-            }
+            // Its backoff holds the audience alone, never the next pass.
+            Self::Audience(_)
+            | Self::UpdateRequired(_)
+            | Self::Removed(_)
+            | Self::DeviceIdInUse(_)
+            | Self::Other => false,
         }
     }
 }

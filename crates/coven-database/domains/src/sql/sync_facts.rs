@@ -36,7 +36,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How many expressions `facts!` lists: the arguments `_coven_sync_state`
 /// takes.
-pub const FACTS: i32 = 14;
+pub const FACTS: i32 = 15;
 
 /// The facts in one row.
 pub const READ: &str =
@@ -76,6 +76,9 @@ pub struct SyncFacts<P> {
     /// When each journal operation's own backoff ends: the next try of
     /// coven's own operation a failed pass names.
     pub operation_retries: Vec<(coven_database_base::OperationId, SystemTime)>,
+    /// When the backoff of each audience that waits for a missing object ends,
+    /// by the position of its pending record (§18.3).
+    pub audience_retries: Vec<(i64, SystemTime)>,
 }
 
 /// One bound upload in the queue, as the sync state reads it.
@@ -157,6 +160,10 @@ impl<P: coven_database_base::PendingValue + Clone> SyncFacts<P> {
                 Ok((coven_database_base::OperationId(operation), unix_time(seconds, nanos)?))
             })
             .collect::<Result<_, DbError>>()?;
+        let audience_retries = json::<Vec<(i64, i64, u32)>>(&values.get::<String>(14)?)?
+            .into_iter()
+            .map(|(position, seconds, nanos)| Ok((position, unix_time(seconds, nanos)?)))
+            .collect::<Result<_, DbError>>()?;
         Ok(Self {
             row,
             sync,
@@ -170,6 +177,7 @@ impl<P: coven_database_base::PendingValue + Clone> SyncFacts<P> {
                 .map(coven_database_base::user_file::decode_time)
                 .transpose()?,
             operation_retries,
+            audience_retries,
         })
     }
 }

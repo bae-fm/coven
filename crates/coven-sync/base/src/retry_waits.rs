@@ -337,6 +337,15 @@ impl RetryWaits {
         self.lock().armed.retain(|subject, _| keep(subject));
     }
 
+    /// Forget the audiences' waits that are in none of `live`, whose
+    /// audiences no longer wait.
+    pub fn retain_audiences(&self, live: &std::collections::BTreeSet<i64>) {
+        self.retain(|subject| match subject {
+            RetrySubject::Audience(id) => live.contains(id),
+            _ => true,
+        });
+    }
+
     /// Forget operation waits whose operations no longer exist.
     pub fn retain_operations(
         &self,

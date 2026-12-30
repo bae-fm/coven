@@ -413,7 +413,7 @@ private partial def reason (j : Json) : Except String Reason := do
 
 /-- A failed pass: `offline`, `updateRequired`, `removedDevice`, `removedMember`,
 `neverAdmitted`, `replaced`, `deviceIdInUse`, `other`, or `{"storage": failure}`, `{"operation": reason}`,
-`{"blocked": reason}`. -/
+`{"blocked": reason}`, `{"audience": reason}`. -/
 private def passFailure (j : Json) : Except String PassFailure := do
   if let .ok name := j.getStr? then
     return ← named [("offline", .offline), ("updateRequired", .updateRequired), ("removedDevice", .removed .device),
@@ -423,6 +423,7 @@ private def passFailure (j : Json) : Except String PassFailure := do
   if let .ok f := j.getObjVal? "storage" then return .storage (← failure f)
   if let .ok r := j.getObjVal? "operation" then return .operation (← reason r)
   if let .ok r := j.getObjVal? "blocked" then return .blocked (← reason r)
+  if let .ok r := j.getObjVal? "audience" then return .audience (← reason r)
   throw s!"unknown pass failure {j.compress}"
 
 def stateName : State → String

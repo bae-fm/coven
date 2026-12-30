@@ -1,6 +1,7 @@
 //! Reading one announced snapshot: its body streamed once, before it
 //! authenticates, and staged for the one load that installs it (§16.2).
 
+use super::Advanced;
 use crate::SequenceHistory;
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{LoadStep, SnapshotSource, SnapshotStaging};
@@ -10,7 +11,7 @@ use coven_sync_base::{write_object::database_failure, SyncError};
 use coven_sync_objects::{
     floor_object::FloorObject,
     history::History,
-    snapshot_object::{BodyFailure, SnapshotBody, SnapshotObject},
+    snapshot_object::{self, BodyFailure, SnapshotBody, SnapshotObject},
 };
 
 /// A snapshot whose body streamed once, before it authenticates.
@@ -131,8 +132,22 @@ impl SequenceHistory {
     }
 
     /// [`Self::select`], staging into the rebuild's store `rebuild` when
-    /// given, which loads it, and into this one's otherwise.
+    /// given, which loads it, and into this one's otherwise. A snapshot that
+    /// storage doesn't have is named by the failure.
     pub(crate) async fn select_into(
+        &self,
+        announcement: SnapshotAnnouncement,
+        ring: &StoreKeyring,
+        progress: Option<&mut ProgressReport<LoadStep>>,
+        rebuild: Option<&coven_database::RebuildDatabase>,
+    ) -> Result<SelectedSnapshot, SyncError> {
+        let path = snapshot_object::path(self.store(), &announcement.snapshot)?;
+        self.stage_selected(announcement, ring, progress, rebuild)
+            .await
+            .map_err(|error| error.absent_at(&path))
+    }
+
+    async fn stage_selected(
         &self,
         announcement: SnapshotAnnouncement,
         ring: &StoreKeyring,
@@ -198,14 +213,18 @@ impl SequenceHistory {
             authenticating = ?(self.clock.elapsed() - authenticating),
             "read the history in the floor's store snapshot"
         );
-        self.advance_history(
-            &mut history,
-            snapshot.announcement().covers,
-            floor.header.at,
-            ring,
-            member,
-        )
-        .await?;
+        let read = self
+            .advance_history(
+                &mut history,
+                snapshot.announcement().covers,
+                floor.header.at,
+                ring,
+                member,
+            )
+            .await?;
+        if let Advanced::Missing(slot) = read {
+            return Err(self.damaged_slot(slot));
+        }
         self.authenticate_floor(floor, &history, ring, member).await?;
         Ok(history)
     }

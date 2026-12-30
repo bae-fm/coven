@@ -12,7 +12,7 @@ use coven_format::{
 use coven_foundation::progress::ProgressReport;
 use coven_merge::{Audience, Slot, SlotRange};
 use coven_storage::ObjectPath;
-use coven_sync_base::{PendingReason, PendingRecord, PendingSubject, Refusal, SyncError};
+use coven_sync_base::{PendingReason, PendingRecord, PendingSubject, SyncError};
 use coven_sync_objects::own_removal::OwnRemoval;
 use coven_sync_objects::{
     chunk_reader::PartPlaintext,
@@ -39,6 +39,39 @@ pub async fn release<T>(
         }
     }
     result
+}
+
+/// How a load of selected starts ended, when no failure ended it.
+pub enum Installed {
+    /// The starts and the slots after them are committed.
+    Loaded,
+    /// Retention removed slots the starts needed: nothing local changed, and
+    /// the newer floor's snapshots are the starts now.
+    NewerFloor(Box<FloorObject>),
+    /// This slot, which the starts needed, isn't in storage, and no floor
+    /// covers it: nothing local changed.
+    MissingSlot(Slot),
+    /// The floor couldn't be read or didn't check out: nothing local changed.
+    /// A failure of the store's floor, not of an audience's data (§18.3).
+    FloorFailed(Box<SyncError>),
+}
+
+/// What reading the slots up to a floor's `at` found.
+pub(crate) enum Advanced {
+    /// The history holds them, and they make these audiences read anew.
+    Read(BTreeSet<Audience>),
+    /// Storage has no object at this slot.
+    Missing(Slot),
+}
+
+/// The newest announcement of `audience` that `history` can use.
+fn newest_usable<'a>(
+    history: &'a History,
+    audience: &Audience,
+) -> Option<&'a SnapshotAnnouncement> {
+    history.announcements.values().rev().find(|announcement| {
+        announcement.snapshot.audience == *audience && history.usable(announcement)
+    })
 }
 
 /// Where one audience's reloaded prefix begins.
@@ -113,6 +146,7 @@ mod snapshot;
 
 #[path = "sequence_reload_supply.rs"]
 mod supply;
+use supply::Supplied;
 
 pub use snapshot::ReadSnapshot;
 pub use snapshot::SelectedSnapshot;
@@ -219,7 +253,7 @@ impl SequenceHistory {
         through: u64,
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
-    ) -> Result<BTreeSet<Audience>, SyncError> {
+    ) -> Result<Advanced, SyncError> {
         let started = self.clock.elapsed();
         let mut bytes = 0;
         let mut reloads = BTreeSet::new();
@@ -228,14 +262,15 @@ impl SequenceHistory {
         let mut reads = crate::SlotReads::new(self, range);
         for number in range {
             let path = self.path(number);
-            let input = reads.next().await?.ok_or_else(|| {
-                coven_sync_base::write_object::damaged(&path, Refusal::Parse { cause: None })
-            })?;
-            let slot =
-                slot_object::open(input.local_bytes().await?, &path, ring, history, |audience| {
+            let Some(input) = reads.next().await? else { return Ok(Advanced::Missing(number)) };
+            let size = input.object().size;
+            // No read stays unpolled beside the second read of a refused slot.
+            let slot = reads
+                .beside(self.open_confirmed(input, &path, ring, history, |audience| {
                     coven_sync_base::effects::belongs(&history.state, audience, &member.member())
-                })?;
-            bytes += input.object().size;
+                }))
+                .await?;
+            bytes += size;
             let consumed = history.consume(slot, member.member());
             if let SlotContent::Admin { effect: Some(effect), .. } = consumed.content {
                 reloads.extend(effect.reload);
@@ -250,7 +285,29 @@ impl SequenceHistory {
                 "read the slots between a snapshot and the floor"
             );
         }
-        Ok(reloads)
+        Ok(Advanced::Read(reloads))
+    }
+
+    /// How a load stops at `slot`, which storage doesn't have, having begun
+    /// with the floor `began`: the floor read after the miss tells whether
+    /// retention deleted the slot meanwhile (§18.3).
+    pub(crate) async fn missed(
+        &self,
+        began: Option<&FloorObject>,
+        slot: Slot,
+        ring: &mut StoreKeyring,
+        member: &MemberIdentity,
+    ) -> Installed {
+        match self.read_floor(began, ring, member).await {
+            Ok(Some(floor))
+                if floor.header.first > slot
+                    && began.is_none_or(|began| began.header.first <= slot) =>
+            {
+                Installed::NewerFloor(Box::new(floor))
+            }
+            Ok(_) => Installed::MissingSlot(slot),
+            Err(error) => Installed::FloorFailed(Box::new(error)),
+        }
     }
 
     /// Load the floor's snapshots and the slots after them to a common
@@ -373,7 +430,7 @@ impl SequenceHistory {
                 .max()
                 .expect("store snapshot")
                 .max(session.through());
-            match self
+            let installed = self
                 .install_selected(
                     session,
                     starts,
@@ -390,17 +447,19 @@ impl SequenceHistory {
                     Some(&floor),
                     progress.is_some(),
                 )
-                .await?
-            {
+                .await?;
+            match installed {
                 // The slots the snapshots needed are gone: loading starts
                 // over from the newer floor's snapshots.
-                Some(newer) => {
-                    floor = newer;
+                Installed::NewerFloor(newer) => {
+                    floor = *newer;
                     if let Some(progress) = progress.as_deref_mut() {
                         progress.restart();
                     }
                 }
-                None => {
+                Installed::MissingSlot(slot) => return Err(self.damaged_slot(slot)),
+                Installed::FloorFailed(error) => return Err(*error),
+                Installed::Loaded => {
                     *ring = tentative_ring;
                     if let Some((slot, _, _)) = waiting {
                         self.database.clear_pending(PendingSubject::Slot(slot)).await?;
@@ -426,13 +485,9 @@ impl SequenceHistory {
         history: History,
         ring: &StoreKeyring,
         member: &MemberIdentity,
-    ) -> Result<(), SyncError> {
+    ) -> Result<Installed, SyncError> {
         let mut ring = ring.clone();
-        let own = |audience: &Audience| {
-            history.announcements.values().rev().find(|announcement| {
-                announcement.snapshot.audience == *audience && history.usable(announcement)
-            })
-        };
+        let own = |audience: &Audience| newest_usable(&history, audience);
         // The floor, when an audience's own start needs slots below its first
         // kept slot or has none.
         let floor = session.floor().cloned();
@@ -444,7 +499,15 @@ impl SequenceHistory {
         };
         let supply = match &floor {
             Some(floor) if short(floor) => {
-                Some(self.floor_supply(floor, &history, slot, &mut ring, member).await?)
+                match self.floor_supply(floor, &history, slot, &mut ring, member).await? {
+                    Supplied::Supply(supply) => Some(supply),
+                    Supplied::Missing(slot) => {
+                        return Ok(self.missed(Some(floor), slot, &mut ring, member).await)
+                    }
+                    Supplied::FloorFailed(error) => {
+                        return Ok(Installed::FloorFailed(Box::new(error)))
+                    }
+                }
             }
             _ => None,
         };
@@ -455,7 +518,10 @@ impl SequenceHistory {
             for audience in required {
                 starts.extend(match (own(audience), &supply) {
                     (own, Some(supply)) => {
-                        supply.required(self, audience, own, &ring, member).await?
+                        match supply.required(self, audience, own, &ring, member).await? {
+                            Ok(start) => start,
+                            Err(deleted) => return Ok(Some(deleted)),
+                        }
                     }
                     (Some(own), None) => {
                         Some(ReloadStart::Stored(self.select(own.clone(), &ring, None).await?))
@@ -476,7 +542,7 @@ impl SequenceHistory {
             for audience in readable.iter().filter(others).filter(|audience| !replaced(audience)) {
                 starts.push(ReloadStart::Current(audience.clone()));
             }
-            let Some(supply) = &supply else { return Ok(()) };
+            let Some(supply) = &supply else { return Ok(None) };
             let breaking = self.database.breaking_version().await?;
             for audience in supply.replaced.iter().filter(others) {
                 // One below this device's version waits for its rebuild (§18.3).
@@ -486,48 +552,43 @@ impl SequenceHistory {
                     starts.push(supply.start(self, audience, &ring).await?);
                 }
             }
-            Ok(())
+            Ok::<_, SyncError>(None)
         }
         .await;
-        if let Err(error) = selected {
-            return release(starts, Err(error)).await;
+        match selected {
+            Ok(None) => {}
+            Ok(Some(slot)) => {
+                let stopped = self.missed(floor.as_ref(), slot, &mut ring, member).await;
+                return release(starts, Ok(stopped)).await;
+            }
+            Err(error) => return release(starts, Err(error)).await,
         }
         let (target, history) = match supply {
             Some(supply) => (supply.target, supply.history),
             None => (slot.get(), history),
         };
-        if let Some(newer) = self
-            .install_selected(
-                session,
-                starts,
-                ReloadInputs {
-                    target,
-                    history,
-                    through: target,
-                    operation: None,
-                    rebuilds,
-                    store_history: None,
-                },
-                &mut ring,
-                member,
-                floor.as_ref(),
-                false,
-            )
-            .await?
-        {
-            // This activation remains pending; a later pass retries its exact
-            // required reload using the newly observed floor.
-            session.found_floor(Some(newer));
-            return Err(SyncError::Pending(Box::new(coven_sync_base::PendingRecord::new(
-                coven_sync_base::PendingSubject::Slot(slot),
-                coven_sync_base::PendingReason::Waits(coven_sync_base::Prerequisite::Floor),
-            ))));
-        }
-        Ok(())
+        self.install_selected(
+            session,
+            starts,
+            ReloadInputs {
+                target,
+                history,
+                through: target,
+                operation: None,
+                rebuilds,
+                store_history: None,
+            },
+            &mut ring,
+            member,
+            floor.as_ref(),
+            false,
+        )
+        .await
     }
 
-    /// Returns a newer floor if retention removed a required suffix. No local
-    /// state has changed in that case; the fixed target's data is selected again.
+    /// Install the starts and the slots after them, or say why nothing local
+    /// changed: a newer floor, after which the fixed target's data is selected
+    /// again, or a missing slot.
     /// Every selected start's staged records are gone when this returns:
     /// the load took them, or the reload removed them (§16.2).
     pub async fn install_selected(
@@ -539,7 +600,7 @@ impl SequenceHistory {
         member: &MemberIdentity,
         previous_floor: Option<&FloorObject>,
         reporting: bool,
-    ) -> Result<Option<FloorObject>, SyncError> {
+    ) -> Result<Installed, SyncError> {
         let installed = self
             .install_starts(session, &mut starts, inputs, ring, member, previous_floor, reporting)
             .await;
@@ -560,7 +621,7 @@ impl SequenceHistory {
         member: &MemberIdentity,
         previous_floor: Option<&FloorObject>,
         reporting: bool,
-    ) -> Result<Option<FloorObject>, SyncError> {
+    ) -> Result<Installed, SyncError> {
         let ReloadInputs { target, history, through, operation, rebuilds, store_history } = inputs;
         let first = starts
             .iter()
@@ -619,10 +680,11 @@ impl SequenceHistory {
                 break;
             };
             bytes += input.object().size;
-            let received =
-                slot_object::open(input.local_bytes().await?, &path, ring, &history, |audience| {
+            let received = self
+                .open_confirmed(input, &path, ring, &history, |audience| {
                     starts.iter().any(|start| start.audience() == audience)
-                })?;
+                })
+                .await?;
             if number.get() > session.through() && number.get() > store_covers {
                 self.check_copy(&received, &path).await?;
             }
@@ -645,21 +707,25 @@ impl SequenceHistory {
         if let Some(removed) = removed {
             return Err(self.stop_at_removal(session, &at_target, removed, member).await);
         }
-        let floor = self.read_floor(previous_floor, ring, member).await?;
-        if floor.as_ref().is_some_and(|floor| floor.header.first > from) {
-            return Ok(floor);
+        let floor = match self.read_floor(previous_floor, ring, member).await {
+            Ok(floor) => floor,
+            Err(error) => return Ok(Installed::FloorFailed(Box::new(error))),
+        };
+        if let Some(newer) = floor.as_ref().filter(|floor| floor.header.first > from) {
+            return Ok(Installed::NewerFloor(Box::new(newer.clone())));
         }
         if let Some(number) = missing {
-            return Err(coven_sync_base::write_object::damaged(
-                &self.path(number),
-                Refusal::Parse { cause: None },
-            ));
+            return Ok(Installed::MissingSlot(number));
         }
         // This floor can be newer than the target: one written after a later
         // announcement names it. It is checked against the history through
         // its `at` (§16.4, §16.5).
         if let Some(floor) = &floor {
-            self.authenticate_floor_from(floor, &history, through, ring, member).await?;
+            let checked =
+                self.authenticate_floor_from(floor, &history, through, ring, member).await;
+            if let Err(error) = checked {
+                return Ok(Installed::FloorFailed(Box::new(error)));
+            }
         }
         let fetched = slots.len();
         let reading = self.clock.elapsed() - started;
@@ -749,7 +815,7 @@ impl SequenceHistory {
         );
         session.reloaded(at_target, target, floor);
         self.check_binding(session, member)?;
-        Ok(None)
+        Ok(Installed::Loaded)
     }
 }
 impl SequenceHistory {

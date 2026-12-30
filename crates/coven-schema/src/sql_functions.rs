@@ -32,7 +32,7 @@ pub const SQL_FUNCTIONS: [SqlFunction; 21] = [
     function("_coven_stored_device", 1, true),
     function("_coven_stored_object", 1, true),
     function("_coven_stored_object_path", 1, true),
-    function("_coven_sync_state", 14, false),
+    function("_coven_sync_state", 15, false),
     function("_coven_unix_ms", 1, true),
     function("_coven_unix_nanos", 1, true),
     function("_coven_unix_seconds", 1, true),

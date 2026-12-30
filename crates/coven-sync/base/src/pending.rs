@@ -275,7 +275,7 @@ pub enum PendingReason {
         key: KeyId,
         /// The members that hold the key, as the history this device applied
         /// names them, when the record was made with that history at hand: a
-        /// stuck slot's, and the first queued write's. `Some` and empty means
+        /// stuck slot's, the first queued write's, and a waiting audience's. `Some` and empty means
         /// no member can ever send a copy (§12.1), which only Failed says.
         /// `None` is a record made without the history (the start of a
         /// connection, an operation's failure): it names no state.
@@ -384,6 +384,19 @@ impl PendingRecord {
     /// The record of `subject`'s first unmet condition, with no cause.
     pub fn new(subject: PendingSubject, reason: PendingReason) -> Self {
         Self { subject, reason, cause: None }
+    }
+
+    /// Whether this records a failed load or rebuild of an audience, which a
+    /// pass goes on past and so doesn't end synced (§18.3). An audience's
+    /// other records wait for a reload, or say its migration can't run.
+    pub fn keeps_audience_back(&self) -> bool {
+        matches!(self.subject, PendingSubject::Audience(_))
+            && matches!(
+                self.reason,
+                PendingReason::Missing { .. }
+                    | PendingReason::KeyUnavailable { .. }
+                    | PendingReason::Refused(_)
+            )
     }
 
     /// Retry according to the cause and the owner of the unfinished work.

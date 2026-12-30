@@ -30,8 +30,8 @@ use std::{
 /// An owner of waits that acts on reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NetworkOwner {
-    /// The connection and its sync loop: the connection's backoff and
-    /// coven's own operations.
+    /// The connection and its sync loop: the connection's backoff, coven's
+    /// own operations and the audiences waiting for an object.
     Connection,
     /// The upload worker: queued uploads, and the pins coven keeps, which it
     /// makes after each run.
@@ -41,7 +41,10 @@ pub enum NetworkOwner {
 impl NetworkOwner {
     fn retries(self, subject: &RetrySubject) -> bool {
         match self {
-            Self::Connection => matches!(subject, RetrySubject::Sync | RetrySubject::Operation(_)),
+            Self::Connection => matches!(
+                subject,
+                RetrySubject::Sync | RetrySubject::Operation(_) | RetrySubject::Audience(_)
+            ),
             Self::Uploads => matches!(subject, RetrySubject::Upload(_) | RetrySubject::Pin(_)),
         }
     }
@@ -119,7 +122,9 @@ fn record_for<'a>(
         RetrySubject::Pin(id) => {
             PendingSubject::Keep { file: pins.iter().find(|request| request.id == id)?.file }
         }
-        RetrySubject::Join | RetrySubject::Provider => return None,
+        // An audience waits for an object that an answered request found
+        // missing, so no report of a network ends its wait.
+        RetrySubject::Audience(_) | RetrySubject::Join | RetrySubject::Provider => return None,
     };
     pending.iter().find(|record| record.subject == wanted)
 }

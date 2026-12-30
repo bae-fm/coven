@@ -71,7 +71,8 @@ pub struct Facts {
     /// every request.
     pub(crate) sync: RetrySync,
     /// When the next try of the pass's failure is, if its backoff is armed:
-    /// the sync scope's, or, for coven's own operation, the operation's.
+    /// the sync scope's, or, for coven's own operation, the operation's, or,
+    /// for an audience the pass kept back, the audience's.
     pub(crate) pass_retry: Option<SystemTime>,
 }
 
@@ -142,6 +143,25 @@ impl Facts {
         }
     }
 
+    /// What the last pass waits for, as it shows: for a pass that kept an
+    /// audience back, what holds every transfer, else the audience's key copy
+    /// or backoff, which holds no write and no upload; otherwise what the next
+    /// pass waits for (the model's `Facts.endedWait`).
+    fn ended_wait(&self) -> Option<SyncWait> {
+        match &self.last {
+            Some(LastPass::Failed { failure: StatusFailure::Audience(record), .. }) => {
+                self.held_all().or_else(|| match &record.reason {
+                    reason @ PendingReason::KeyUnavailable { .. } => reason.slot_wait(),
+                    PendingReason::Missing { .. } => {
+                        self.pass_retry.map(|at| SyncWait::Retrying { at })
+                    }
+                    _ => None,
+                })
+            }
+            _ => self.pass_wait(),
+        }
+    }
+
     /// What one queued bound upload waits for: what holds every transfer
     /// first, then its backoff; with neither its turn has come (the model's
     /// `Facts.uploadWait`).
@@ -206,7 +226,7 @@ impl Facts {
                 let ended = Candidate::State(last.ended(
                     self.unsent_work(),
                     self.unsent,
-                    self.pass_wait(),
+                    self.ended_wait(),
                     provider,
                 ));
                 if matches!(ended, Candidate::State(SyncState::Syncing(_))) {
@@ -266,6 +286,17 @@ impl Facts {
         };
         let last = last_pass(row.last_pass)?;
         let pass_retry = match last.as_ref() {
+            // The audience's own backoff, which its record's position names;
+            // none once the record is gone.
+            Some(LastPass::Failed { failure: StatusFailure::Audience(record), .. }) => {
+                let position = facts.records.iter().find_map(|(position, held)| {
+                    (held.subject == record.subject).then_some(*position)
+                });
+                facts
+                    .audience_retries
+                    .iter()
+                    .find_map(|(audience, at)| (Some(*audience) == position).then_some(*at))
+            }
             Some(LastPass::Failed { failure: StatusFailure::Operation(record), .. }) => {
                 match record.subject {
                     crate::PendingSubject::Operation { id, .. } => facts

@@ -6,7 +6,7 @@ use coven_database::{NewOperation, OperationRecord};
 use coven_format::sequence::SnapshotAnnouncement;
 use coven_merge::{Audience, Slot};
 use coven_sync_base::SyncError;
-use coven_sync_history::{release, OperationState, ReloadInputs, ReloadStart, Session};
+use coven_sync_history::{release, Installed, OperationState, ReloadInputs, ReloadStart, Session};
 use coven_sync_objects::history::History;
 use serde::{Deserialize, Serialize};
 
@@ -284,8 +284,10 @@ impl Sequence {
                 .install_selected(session, starts, inputs, ring, member, floor.as_ref(), false)
                 .await?
             {
-                Some(newer) => session.found_floor(Some(newer)),
-                None => {
+                Installed::NewerFloor(newer) => session.found_floor(Some(*newer)),
+                Installed::MissingSlot(slot) => return Err(self.history.damaged_slot(slot)),
+                Installed::FloorFailed(error) => return Err(*error),
+                Installed::Loaded => {
                     self.database.finish_operation(record.id).await?;
                     return Ok(());
                 }

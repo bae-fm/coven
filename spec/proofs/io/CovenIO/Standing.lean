@@ -43,6 +43,7 @@ def PassFailure.removal : PassFailure → Option Removal
   | .removed r => some r
   | .operation r => r.removal
   | .blocked r => r.removal
+  | .audience r => r.removal
   | _ => none
 
 /-- The reset reason a failed pass names. -/
@@ -51,6 +52,7 @@ def PassFailure.reset : PassFailure → Option ResetReason
   | .deviceIdInUse => some .deviceIdInUse
   | .operation r => r.reset
   | .blocked r => r.reset
+  | .audience r => r.reset
   | _ => none
 
 theorem reason_removal_iff (r : Reason) : r.state = some .removed ↔ r.removal.isSome = true := by
@@ -100,6 +102,7 @@ theorem pass_removal_iff (p : PassFailure) : p.state = some .removed ↔ p.remov
           simp only [Reason.slotState, h] at no ⊢
           rw [hn]
           exact ⟨fun e => absurd e no, fun e => by simp at e⟩
+  | audience r => exact reason_removal_iff r
   | _ => simp [PassFailure.state, PassFailure.removal]
 
 theorem pass_reset_iff (p : PassFailure) : p.state = some .needsReset ↔ p.reset.isSome = true := by
@@ -128,6 +131,7 @@ theorem pass_reset_iff (p : PassFailure) : p.state = some .needsReset ↔ p.rese
           simp only [Reason.slotState, h] at no ⊢
           rw [hn]
           exact ⟨fun e => absurd e no, fun e => by simp at e⟩
+  | audience r => exact reason_reset_iff r
   | _ => simp [PassFailure.state, PassFailure.reset]
 
 /-- The removals the facts name, in the order candidates are taken: the last

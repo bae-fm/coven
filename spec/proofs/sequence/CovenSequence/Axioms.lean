@@ -703,3 +703,15 @@ import SequenceApply
 #print axioms CovenSequence.OperationFailure.running_applied
 #print axioms CovenSequence.OperationFailure.operation_failure_goes_on
 #print axioms CovenSequence.OperationFailure.kept_failure_leaves_slot_unapplied
+#print axioms CovenSequence.RebuildFailure.foundBad_fails
+#print axioms CovenSequence.RebuildFailure.others_decide_nothing
+#print axioms CovenSequence.RebuildFailure.count_readsOf
+#print axioms CovenSequence.RebuildFailure.unread_starts
+#print axioms CovenSequence.RebuildFailure.found_is_not_read
+#print axioms CovenSequence.RebuildFailure.shared_read_once
+#print axioms CovenSequence.RebuildFailure.due_iff
+#print axioms CovenSequence.RebuildFailure.key_waits_for_the_key
+#print axioms CovenSequence.RebuildFailure.kept_back_reads_nothing
+#print axioms CovenSequence.RebuildFailure.synced_keeps_none
+#print axioms CovenSequence.RebuildFailure.failed_is_not_synced
+#print axioms CovenSequence.RebuildFailure.stopping_at_first_failure_keeps_others_waiting

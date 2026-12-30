@@ -115,13 +115,16 @@ def Facts.waitHolds (f : Facts) : SyncWait → Prop
   | .keyCopy =>
       (f.running = true ∧ f.cooling = false ∧
         ∃ r, f.last = .failed (.blocked r) ∧ r.slotWait = some .keyCopy) ∨
+      (f.running = true ∧ f.cooling = false ∧
+        ∃ r, f.last = .failed (.audience r) ∧ r.audienceWait f.passRetrying = some .keyCopy) ∨
       (f.unsent = true ∧ f.writeKey = true ∧ f.passWait = none ∧ f.fileWait = none)
   | .snapshot =>
       f.running = true ∧ f.cooling = false ∧
         ∃ r, f.last = .failed (.blocked r) ∧ r.slotWait = some .snapshot
   | .retrying =>
       f.heldAll = none ∧
-        ((∃ u ∈ f.bound, u.retrying = true) ∨ (f.lastRetries = true ∧ f.passRetrying = true))
+        ((∃ u ∈ f.bound, u.retrying = true) ∨ (f.lastRetries = true ∧ f.passRetrying = true) ∨
+          (f.passRetrying = true ∧ f.last = .failed (.audience .missing)))
 
 theorem held_holds (f : Facts) (w : SyncWait) (h : f.heldAll = some w) : f.waitHolds w := by
   simp only [Facts.heldAll] at h
@@ -155,13 +158,48 @@ theorem pass_wait_holds (f : Facts) (w : SyncWait) (h : f.passWait = some w) :
       by_cases r : (f.lastRetries && f.passRetrying) = true
       · simp only [r, ite_true, Option.some.injEq] at h
         subst h
-        exact ⟨hh, .inr (by simpa using r)⟩
+        exact ⟨hh, .inr (.inl (by simpa using r))⟩
       · simp only [r] at h
         cases h
   | some x =>
       simp only [Facts.passWait, hh, Option.some.injEq] at h
       subst h
       exact held_holds f x hh
+
+/-- What the last pass waits for holds: for a pass that kept an audience back,
+what holds every transfer, else the audience's key or its missing object. -/
+theorem ended_wait_holds (f : Facts) (w : SyncWait) (h : f.endedWait = some w) :
+    f.waitHolds w := by
+  unfold Facts.endedWait at h
+  split at h
+  · rename_i r last
+    cases hh : f.heldAll with
+    | some x =>
+        rw [hh] at h
+        simp only [Option.orElse_some, Option.some.injEq] at h
+        subst h
+        exact held_holds f _ hh
+    | none =>
+        rw [hh] at h
+        simp only [Option.orElse_none] at h
+        have ⟨running, cooling⟩ : f.running = true ∧ f.cooling = false := by
+          unfold Facts.heldAll at hh
+          cases hr : f.running <;> cases hc : f.cooling <;> simp [hr, hc] at hh ⊢
+        cases r with
+        | keyUnavailable holders =>
+            cases holders
+            · simp [Reason.audienceWait] at h
+            · simp only [Reason.audienceWait, Option.some.injEq] at h
+              subst h
+              exact .inr (.inl ⟨running, cooling, _, last, rfl⟩)
+        | missing =>
+            cases retrying : f.passRetrying
+            · simp [Reason.audienceWait, retrying] at h
+            · simp only [Reason.audienceWait, retrying, ite_true, Option.some.injEq] at h
+              subst h
+              exact ⟨hh, .inr (.inr ⟨retrying, last⟩)⟩
+        | _ => simp [Reason.audienceWait] at h
+  · exact pass_wait_holds f w h
 
 /-- A bound upload's wait holds for what the upload waits for. -/
 theorem upload_wait_holds (f : Facts) (u : Upload) (mu : u ∈ f.bound) (w : SyncWait)
@@ -216,7 +254,7 @@ theorem write_wait_holds (f : Facts) (unsent : f.unsent = true) (w : SyncWait)
           · simp [hk] at h
           · simp [hk] at h
             subst h
-            exact .inr ⟨unsent, hk, hp, hf⟩
+            exact .inr (.inr ⟨unsent, hk, hp, hf⟩)
 
 /-- **Why waiting to sync waits.** Each wait named holds for the fact that
 names it: sync stopped, a cooldown, a key or a snapshot a slot waits for, a
@@ -225,7 +263,7 @@ theorem wait_facts (f : Facts) (w : SyncWait) (h : w ∈ f.waits) : f.waitHolds 
   simp only [Facts.waits, List.mem_append, List.mem_filterMap] at h
   rcases h with (pass | ⟨u, mu, hu⟩) | write
   · split at pass
-    · exact pass_wait_holds f w (Option.mem_toList.mp pass)
+    · exact ended_wait_holds f w (Option.mem_toList.mp pass)
     · simp at pass
   · split at hu
     · exact upload_wait_holds f u mu w hu

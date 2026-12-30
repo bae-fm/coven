@@ -109,6 +109,7 @@ pub use operation_outcome::{
 };
 pub use pass_progress::{PassProgress, PassProgressWatch, PassReports, RunningPass, SlotMeter};
 pub use pending::{BuildId, FileWork, PendingValue};
+pub use reload_gate::KeptAudience;
 pub use retry::{RetrySubject, RetryWait};
 pub use row_key::RowKey;
 pub use schema::MigrationChange;

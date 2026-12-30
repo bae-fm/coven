@@ -1404,6 +1404,29 @@ with its record, and the pass goes on.
 
 The model has one claim open at a time, and it leaves out why a step failed.
 
+## An audience's failure and the pass's
+
+[`RebuildFailure`](sequence/CovenSequence/RebuildFailure.lean) models a pass
+over the audiences that wait for their data (§18.3). Each attempt loads,
+fails for its audience alone with a missing key or a missing or refused object,
+meets a newer floor, or meets a failure that ends the pass. A kept failure
+records what the attempt read, the build of coven and when its wait ends.
+
+- `others_decide_nothing`: a pass that ends on no failure does with each
+  audience what a pass over that audience alone does.
+- `due_iff`, `key_waits_for_the_key` and `kept_back_reads_nothing`: an audience
+  whose attempt failed is tried again when what it would read changed, or its own
+  failure's condition ended, and until then costs no read.
+- `shared_read_once` and `found_is_not_read`: a pass reads a bad object of the
+  store once, however many audiences start from it.
+- `synced_keeps_none` and `failed_is_not_synced`: a pass that leaves an audience
+  with a failed attempt doesn't end synced.
+- `stopping_at_first_failure_keeps_others_waiting` is the counterexample for
+  ending the pass at the first failure.
+
+The model takes what an attempt reads as one number, so it leaves out how a
+rebuild picks its starts.
+
 ## Invites and the app's operations
 
 [`InviteLifecycle`](sequence/CovenSequence/InviteLifecycle.lean) models one

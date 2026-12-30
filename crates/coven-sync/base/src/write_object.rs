@@ -35,6 +35,10 @@ pub fn database_failure(path: &ObjectPath, error: coven_database::DbError) -> Sy
         DbError::Snapshot(SnapshotError::Schema { snapshot, database }) if snapshot > database => {
             SyncError::UpdateRequired(crate::RequiredUpdate::AppSchema { version: snapshot })
         }
+        // Write evidence names a key this device lacks, which may arrive.
+        DbError::Snapshot(SnapshotError::KeyUnavailable { audience, key }) => {
+            SyncError::KeyUnavailable { audience, key }
+        }
         // A snapshot's body failed as the loader read it.
         DbError::Snapshot(SnapshotError::Body { error, .. }) => database_failure(path, *error),
         // Write evidence a snapshot carries that doesn't authenticate, or

@@ -1,6 +1,7 @@
 //! The handles and the session every part of the sequence reads, applies and
 //! blocks through.
 
+use crate::sequence_history::sequence_reload::Installed;
 use crate::Session;
 use coven_crypto::{
     custody::{KeySession, PersonEntries},
@@ -11,14 +12,16 @@ use coven_foundation::{
     files::StoreDir,
     id_source::{DeviceId, StoreId},
 };
-use coven_merge::Slot;
+use coven_merge::{Audience, Slot};
 use coven_storage::{ObjectPath, Storage, StorageFailure};
 use coven_sync_base::{
     object_input::ObjectInput, PendingReason, PendingRecord, PendingSubject, Prerequisite,
     SequenceState, SequenceStatus, SyncError,
 };
 use coven_sync_objects::{
-    chunk_reader::PartPlaintext, history::History, slot_object::ReceivedSlot,
+    chunk_reader::PartPlaintext,
+    history::History,
+    slot_object::{self, ReceivedSlot},
 };
 use std::sync::Arc;
 use tokio::sync::{Mutex, MutexGuard};
@@ -79,6 +82,26 @@ pub struct SequenceHistory {
     /// The steps `unlock` reports as it loads the store (§13.4).
     progress: coven_foundation::progress::ProgressChannel<LoadStep>,
     session: Arc<Mutex<Session>>,
+}
+
+/// Why a slot didn't open.
+pub(crate) struct SlotFailure {
+    pub(crate) error: SyncError,
+    /// A check refused the stored slot, and refuses it for a reader of the
+    /// store's parts alone too: the store's own data is damaged (§18.3).
+    pub(crate) of_store: bool,
+}
+
+impl From<SyncError> for SlotFailure {
+    fn from(error: SyncError) -> Self {
+        Self { error, of_store: false }
+    }
+}
+
+impl From<SlotFailure> for SyncError {
+    fn from(failure: SlotFailure) -> Self {
+        failure.error
+    }
 }
 
 impl SequenceHistory {
@@ -206,6 +229,44 @@ impl SequenceHistory {
         ObjectInput::receive_response(&self.database, self.storage.as_ref(), path, response)
             .await
             .map(Some)
+    }
+
+    /// The refusal of a sequence with no object at `slot`, which history needs
+    /// and no floor covers.
+    pub fn damaged_slot(&self, slot: Slot) -> SyncError {
+        coven_sync_base::write_object::damaged(
+            &self.path(slot),
+            coven_sync_base::Refusal::Parse { cause: None },
+        )
+    }
+
+    /// Open the slot `input` holds, as `slot_object::open` does. A check that
+    /// refuses it stands only once a second read returns the same bytes
+    /// (§19.1): different bytes drop the copy and fail with `Corrupted`, and
+    /// storage with no object for the second read fails as a missing one.
+    pub(crate) async fn open_confirmed(
+        &self,
+        input: ObjectInput,
+        path: &ObjectPath,
+        ring: &StoreKeyring,
+        history: &History,
+        readable: impl Fn(&Audience) -> bool,
+    ) -> Result<ReceivedSlot, SlotFailure> {
+        let open = |bytes, readable: &dyn Fn(&Audience) -> bool| {
+            slot_object::open(bytes, path, ring, history, readable)
+        };
+        let refused = match open(input.local_bytes().await?, &readable) {
+            Err(refused @ SyncError::Damaged(_)) => refused,
+            opened => return Ok(opened?),
+        };
+        let stored = input.same_as_stored(self.storage.as_ref()).await;
+        if !stored.map_err(|error| error.absent_at(path))? {
+            input.discard().await?;
+            return Err(coven_sync_base::object_input::corrupted(path).into());
+        }
+        let store = open(input.local_bytes().await?, &|audience| *audience == Audience::Store);
+        let of_store = matches!(store, Err(SyncError::Damaged(_)));
+        Err(SlotFailure { error: refused, of_store })
     }
 
     /// A refusal judges the stored slot, not one read of it, and nothing
@@ -456,7 +517,22 @@ impl SequenceHistory {
             | (
                 coven_database::ApplyOutcome::Waiting(coven_database::WriteWait::Reload(_)),
                 false,
-            ) => self.reload_activation(session, at, &reloads, history, ring, member).await,
+            ) => {
+                match self.reload_activation(session, at, &reloads, history, ring, member).await? {
+                    Installed::Loaded => Ok(()),
+                    // This activation remains pending; a later pass retries its
+                    // exact required reload using the newly observed floor.
+                    Installed::NewerFloor(newer) => {
+                        session.found_floor(Some(*newer));
+                        Err(SyncError::Pending(Box::new(PendingRecord::new(
+                            PendingSubject::Slot(at),
+                            PendingReason::Waits(Prerequisite::Floor),
+                        ))))
+                    }
+                    Installed::MissingSlot(slot) => Err(self.damaged_slot(slot)),
+                    Installed::FloorFailed(error) => Err(*error),
+                }
+            }
             (coven_database::ApplyOutcome::Waiting(wait), _) => Err(self.waiting_slot(at, wait)),
         }
     }

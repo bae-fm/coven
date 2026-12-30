@@ -38,6 +38,7 @@ impl FilesInner {
             RetrySubject::Pin(_) => true,
             RetrySubject::Upload(id) => connected && (!held || bound.contains(id)),
             RetrySubject::Operation(_)
+            | RetrySubject::Audience(_)
             | RetrySubject::Join
             | RetrySubject::Sync
             | RetrySubject::Provider => false,

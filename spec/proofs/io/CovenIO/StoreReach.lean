@@ -104,7 +104,8 @@ theorem quiet_shows {f : Facts} (q : Quiet f) (last : LastPass) (now : Nat) :
       CovenIO.SyncState.Facts.files, CovenIO.SyncState.Facts.writes,
       CovenIO.SyncState.Facts.others, CovenIO.SyncState.Facts.loop,
       CovenIO.SyncState.Facts.ended, CovenIO.SyncState.Facts.unsentWork,
-      CovenIO.SyncState.Facts.bound, CovenIO.SyncState.Facts.passWait,
+      CovenIO.SyncState.Facts.bound, CovenIO.SyncState.Facts.endedWait,
+      CovenIO.SyncState.Facts.passWait,
       CovenIO.SyncState.Facts.heldAll, CovenIO.SyncState.Facts.slotWait,
       CovenIO.SyncState.Facts.lastRetries, q.noUploads, q.noRecords, q.noWrites]
 
@@ -181,7 +182,8 @@ theorem key_wait_reached {st : Store S} {seq : Nat → Slot S} (g : Good R st se
       CovenIO.SyncState.Facts.loop, CovenIO.SyncState.Facts.ended,
       CovenIO.SyncState.PassFailure.state, CovenIO.SyncState.Reason.state,
       CovenIO.SyncState.Reason.slotState, CovenIO.SyncState.Reason.slotWait,
-      CovenIO.SyncState.Facts.waits, CovenIO.SyncState.Facts.passWait,
+      CovenIO.SyncState.Facts.waits, CovenIO.SyncState.Facts.endedWait,
+      CovenIO.SyncState.Facts.passWait,
       CovenIO.SyncState.Facts.heldAll, CovenIO.SyncState.Facts.slotWait, CovenIO.SyncState.Facts.bound,
       CovenIO.SyncState.Facts.lastRetries,
       CovenIO.SyncState.State.work, q.noUploads,

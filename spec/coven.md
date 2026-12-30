@@ -2118,9 +2118,11 @@ them, so nothing durable is recorded from them (§17.9). A request sent again,
 as after a refreshed sign-in (§20.2), is heard again from its start.
 
 **Retry timing.** Automatic waits, including those of operations, invites,
-joining, missing keys and uploads, share one schedule of delays: 1, 2, 4, …, 256
-seconds, then 300.
-Unrelated commits and finished passes don't reset the delay.
+joining, missing keys, uploads and audiences that wait for a missing object,
+share one schedule of delays: 1, 2, 4, …, 256 seconds, then 300.
+Unrelated commits and finished passes don't reset the delay. An audience that
+waits for a key has no timer: the key's arrival is what it waits for, and no
+request would bring it sooner (§18.3).
 
 A pass or a connection attempt that storage refuses for want of space retries on
 this schedule, and so does one that stops on another failure that clears by
@@ -2225,7 +2227,7 @@ provider answered with a server error, and the upload now waits five minutes.
 Ben pulls to refresh. A pass alone would leave that wait in place, so his app
 calls `retry_now` ([api.md E5](api.md#e5-storage-and-sync)). It ends every
 ordinary wait, answered or not: the connection's, the operations', the
-uploads' and those before asking again whether a snapshot's body is there
+audiences', the uploads' and those before asking again whether a snapshot's body is there
 (§17.10). A pass runs at once, and the photo uploads.
 
 - **It travels as a report.** Coven delivers the retry exactly as a network
@@ -11088,8 +11090,8 @@ its verdict, and the rows leave out what was refused.
    marker, and the circle's gate and wait end. The circle is then in the device's
    own state (§18.5), and stops that are pending in the rebuild's snapshot stay
    pending. Every other audience stays as it is. A pass that reaches this runs
-   only after the newest marker has a slot. A rebuild that fails changes nothing,
-   and the circle still waits.
+   only after the newest marker has a slot. A rebuild that fails changes none of
+   the circle's rows, and the circle still waits (below).
 
 Ben's app migrates to version 2 while he reads only Household's store, and his
 raise of the store waits for his queued writes to land. Ana, on the old app,
@@ -11213,6 +11215,72 @@ and captures, even while its installation is still unpublished. The database a
 rebuild migrates is no device's own: it makes no marker, capture or wait of its
 own there.
 
+**When one audience can't be rebuilt.** Ben's laptop waits to rebuild Gifts and
+Garden, and the snapshot of Gifts is damaged. If the pass ended there, Garden
+would refuse writes and Ben's queued edit of a note would stay on his laptop,
+though neither needs Gifts. So the device records a failure that is about
+one audience for that audience, in `_coven_pending` under the audience's subject
+(§19.1), and the pass goes on: it rebuilds Garden, and then sends the writes
+that nothing holds. Gifts still waits, and writes into it fail with
+`AudienceReloading`. A load that ends a wait with no rebuild (below) fails the
+same way. What the pass
+does with one audience is what a pass over that audience alone would do
+([`others_decide_nothing`](proofs/sequence/CovenSequence/RebuildFailure.lean)).
+
+Three failures are about one audience. Each has its own condition for another
+try, since an earlier one would read the same and fail the same way:
+
+| Record | What the load or rebuild met | Tried again |
+|---|---|---|
+| `KeyUnavailable`, naming the members that hold the key | a part or a body sealed with a key that this device holds no copy of | once the key ring has the key, which takes no request to check. No timer tries it |
+| `Missing`, naming the path | an object that storage doesn't have, a slot included | when the audience's wait ends (§6.7), or at the person's retry |
+| `Refused` | a damaged snapshot or slot | under another build of coven (§19.1) |
+
+The device also tries each again once what it would read changes: another
+snapshot is one that the attempt would start from, or there is a newer floor. The
+device knows both from the history that it has applied, with no request
+([`due_iff`](proofs/sequence/CovenSequence/RebuildFailure.lean),
+[`kept_back_reads_nothing`](proofs/sequence/CovenSequence/RebuildFailure.lean)).
+So a later snapshot of Gifts that another device announces loads in the pass
+that reads the announcement. The device saves the record,
+what the attempt read and the wait in one transaction, and removes them when the
+audience's wait ends: with its install, a new reload or rebuild of it, its
+deletion, or the member's leaving it. A reset clears them too (§19.1).
+
+A slot that is missing during a rebuild is a missing object, unless retention
+deleted it while the rebuild ran. So after the miss the rebuild reads the floor.
+Retention deleted the slot meanwhile when that floor's `first` is past the slot
+and the `first` of the floor that the rebuild began with was not. The device
+then takes the newer floor, leaves the audience's wait and record as they were,
+and goes on. A second try in the same pass would miss the same slot: the rebuild
+picks its starts from the history that the device has applied, and a later pass
+has applied the history that the new floor names. Otherwise the device records
+`Missing` for the slot, with its wait, also when the floor that the rebuild
+began with was already past the slot. A load that meets a newer floor is no
+failure either: the audience keeps its wait and loads from that floor, in this
+pass or the next (§19.1).
+
+Each other failure ends the pass as it would elsewhere, with no record for an
+audience: storage that can't be reached or that refuses the sign-in, a floor
+that the rebuild can't read or that fails its checks, a full disk, a cancelled
+pass, a bug, or a cut-off of this device. Each step after it would meet it too,
+and the next pass tries each audience again.
+
+**A snapshot or a slot of the store** that a circle's rebuild reads is the
+store's data. When a pass finds a store snapshot or a slot damaged or missing,
+it reads that object for one rebuild and tries no other rebuild that reads it:
+each of those audiences gets a record that names the object
+([`shared_read_once`](proofs/sequence/CovenSequence/RebuildFailure.lean)). A
+circle whose rebuild has several migration steps waits for the store instead
+(below), with no record of its own. A slot that fails its checks only in a
+circle's part is that circle's failure, and each other rebuild that reads the
+slot opens its own parts.
+
+A pass that leaves an audience with one of these records doesn't end synced and
+doesn't move the last synced time
+([`synced_keeps_none`](proofs/sequence/CovenSequence/RebuildFailure.lean)). The
+sync state shows what the record names (§19.1).
+
 **Edge cases of a rebuild.**
 
 - **Writes into the circle.** Until the rebuild commits, they fail with
@@ -11261,18 +11329,21 @@ own there.
   §19.1), and doesn't run that rebuild again. The device goes on reading its other
   audiences. When the audience is in the device's own state, the writes after the
   newest marker stay in the queue, whichever audience they change, since they wait for
-  the raise (§18.5) and a device sends its writes in number order (§6.3). A circle
+  the raise (§18.5) and a device sends its writes in number order (§6.3). The same
+  holds for an audience in the device's own state that waits for a key or an
+  object. A circle
   that the device starts to read below its version has nothing of the device's to
   raise yet, so only writes into that circle are refused, and writes into the other
   audiences go out. A converter that fails on a landed change of the audience fails
   its rebuild in the same way. Another device's raise of the audience, a later marker,
   or opening the store again, as an updated app does, ends that. A reset can't: a
   device on an older app stops at the marker, and one at the marker's version raises
-  the audience before it can reset it. A failure that can pass, such as a full disk or
-  storage that can't be reached, is reported and tried again on the next pass.
+  the audience before it can reset it.
 - **A wait for a circle at the device's version.** A recorded wait can name a
   circle that history has at the version the device's app runs. No rebuild runs
   for it: the circle loads as one a slot made readable does, and the wait ends.
+  The device records a failure of that load for the circle, as it records a
+  rebuild's.
 - **A store below the circle's version.** A circle's base can be ahead of the store's
   version, when its maker's app had migrated and the store's raise hadn't gone out
   yet. The rebuild then opens at the store's version, loads the store alone, and
@@ -11296,7 +11367,8 @@ own there.
   slot or key makes the device wait and say why, as any load does (§16.2,
   §19.1).
 - **Nothing stays behind.** The rebuild's database goes when the rebuild commits
-  or fails. A failed rebuild changes nothing. The database is a coven store of
+  or fails. A failed rebuild changes none of the store's rows: it keeps only the
+  audience's record, and its wait. The database is a coven store of
   its own, in the folder `rebuild` of the store's folder, with the store's id
   and this device's, opened at the circle's version like any store. The store's
   own reads and writes go on meanwhile. A folder a crash left is removed before
@@ -12024,6 +12096,10 @@ The app reads the list with `pending()`, or as a live query over the
   audience, `RebuildFailed`, whose cause is the database's error (§18.3). Only
   another app can clear it here, so the app tells the person to update, and a
   retry leaves it. The rest of the store syncs on.
+- **An audience whose data can't be loaded** has a record about it,
+  `KeyUnavailable`, `Missing` or `Refused` (§18.3). The pass that leaves it
+  ends as failed on that audience, though it did the rest of its work, so the
+  state doesn't show synced while a circle is missing.
 - **Refused writes stay reported.** Writes refused by a cut-off keep their
   `WritesRefused` record (§14.1). No later slot reverses that verdict.
 - **These stay visible:** missing keys, required updates, failed reloads,
@@ -12079,7 +12155,8 @@ The state is one of, in the order an app lists them:
   finds nothing never shows it.
 - **Waiting to sync:** a wait that can last minutes or hours holds the work,
   and nothing moves: the last pass was held back, at a slot that can't apply
-  yet (§5.4) or by a provider's cooldown (§6.7), or it, a bound file or a
+  yet (§5.4) or by a provider's cooldown (§6.7), or it couldn't load or rebuild
+  an audience for want of a key or an object (§18.3), or it, a bound file or a
   write waits out a retry, or sync isn't running. It names what the pass
   waits for, else what the first bound file waits for, else what the write
   waits for: sync isn't running, a provider's cooldown, the key a slot or a
@@ -12166,6 +12243,11 @@ which state each fact names, and
   until the key comes, though nothing of hers is queued. A key that no other
   member holds is no wait, since no copy of it will ever be sent: the state is
   failed ([`no_holder_is_failed`](proofs/io/CovenIO/SyncState.lean), §12.1).
+  An audience that a pass couldn't load or rebuild waits the same way, for its
+  key's copy or for the next try for its missing object, but that wait holds no
+  write and no upload ([`audience_holds_nothing`](proofs/io/CovenIO/SyncState.lean)). A
+  refused object, or a key that no member holds, shows failed
+  ([`audience_pass_names`](proofs/io/CovenIO/SyncState.lean)).
 - **A wait for a bound file names waiting to sync too.** The same cooldown
   or blocked slot holds the upload queue, and there a bound file isn't in
   storage yet. Which wait it names follows the order above: what holds every
@@ -14381,7 +14463,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | Table | Holds |
 |---|---|
 | `_coven_store` | the store id, current name and the slot that set it, which a saved restore code's name is compared by (§13.1); before a joined store has loaded, the name its invite carried, as set by the slot the invite names (§13.2); the member an installation is for until its device is registered (§18.3); and whether the joining write is owed from the registration (§13.2) |
-| `_coven_data_reloads` | each audience that waits for replacement data, which refuses writes: for a reload, until its load installs; for a rebuild, until its install, with the migration marker that its first migration step runs under, or with none before the device is registered. A rebuild that can't run over the landed rows also has the marker of its last migration step, and the audience's pending record from before the failure, which comes back when the store opens (§16.5, §18.3) |
+| `_coven_data_reloads` | each audience that waits for replacement data, which refuses writes: for a reload, until its load installs; for a rebuild, until its install, with the migration marker that its first migration step runs under, or with none before the device is registered. A rebuild that can't run over the landed rows also has the marker of its last migration step, and the audience's pending record from before the failure, which comes back when the store opens. An audience whose load or rebuild failed for a missing key or a missing or refused object has what that attempt read, and `_coven_retries` has its backoff for a missing object (§16.5, §18.3) |
 | `_coven_members` | each member of the applied history, removed ones too: their pair and the device that wrote the entry that bound it, role and storage access, and the facts of their latest admission, or of slot 1 for the store's creator, the person's name (none after a recovery) and the circle it made, which the joining write reads as a device of theirs registers (§10.3, §13.2); `coven_members` shows none of those facts |
 | `_coven_uploads` | each write record waiting to be sent (§4) |
 | `_coven_upload_keys` | the format and key ids a waiting write's first attempt fixed, which every retry seals with again (§6.3) |
@@ -16998,6 +17080,11 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A settlement that takes only a claim number at or above its own as another copy misses a copy that reused an earlier number | `earlier_claim_counterexample` | `proofs/sequence/CovenSequence/Settle.lean` | §19.3 |
 | *Body.* A registration that replaces nothing is no cut-off of any device under any key generation, and leaves every other device's batches counting; the fresh id's registration is valid and binds the id to its member when no applied history names it and the member's current keys authorize it, and a member no longer in the store refuses it | `rejoin_cuts_nothing`, `rejoin_registers`, `rejoin_refused_for_removed_member` | `proofs/sequence/CovenSequence/Rejoin.lean` | §19.3 |
 | *Body.* Of two copies of one device id from their parting, the one that finds the other landed no slot since and has every write it numbered since unsent; the other is never stopped once the first is | `detector_landed_nothing`, `keeper_never_detects` | `proofs/sequence/CovenSequence/Rejoin.lean` | §19.3 |
+| *Body.* What a pass that ends on no failure does with each audience that waits is what a pass over that audience alone does, whatever the others met | `others_decide_nothing` | `proofs/sequence/CovenSequence/RebuildFailure.lean` | §18.3 |
+| *Body.* An audience whose load or rebuild failed is tried again exactly when what it would read changed, its key arrived, the wait for its missing object ended or another build runs, and until then it costs no read | `due_iff`, `kept_back_reads_nothing`, `key_waits_for_the_key` | `proofs/sequence/CovenSequence/RebuildFailure.lean` | §18.3 |
+| *Body.* A pass reads a damaged or missing object of the store once, however many audiences start from it | `shared_read_once`, `found_is_not_read` | `proofs/sequence/CovenSequence/RebuildFailure.lean` | §18.3 |
+| *Body.* A pass that ends synced leaves no audience's load or rebuild failed; a pass that ended at the first failure would leave other audiences waiting | `synced_keeps_none`, `failed_is_not_synced`, `stopping_at_first_failure_keeps_others_waiting` | `proofs/sequence/CovenSequence/RebuildFailure.lean` | §18.3 |
+| *Body.* A pass that couldn't load or rebuild an audience shows failed for a refused object and for a key no member holds, waiting to sync for a key a member holds and while the wait for a missing object runs, and syncing once it ends; that wait holds no write and no upload | `audience_pass_names`, `audience_holds_nothing`, `ended_wait_holds` | `proofs/io/CovenIO/SyncState.lean`, `proofs/io/CovenIO/SyncReach.lean` | §18.3, §19.1 |
 
 ### G.8 Storage (§20, Appendix E)
 
@@ -17112,7 +17199,7 @@ the constraint or foreign key (§9, §15.1, §15.2, Appendix A).
 
 | Name | Raised when | Section |
 |---|---|---|
-| `KeyUnavailable` | a slot, or a row's file, needs a key the device doesn't hold yet; names the key, its audience and the members that hold it | §5.4, §6.2, §12.1, §17.7 |
+| `KeyUnavailable` | a slot, a row's file, or an audience's load or rebuild needs a key the device doesn't hold yet; names the key, its audience and the members that hold it | §5.4, §6.2, §12.1, §17.7, §18.3 |
 | `UpdateRequired` | a slot needs a newer schema or format | §5.4, §18.3, C.2 |
 | `Refused` (the `Refusal` variant) | a completely downloaded immutable object or independently authenticated file chunk failed a check; file calls use `Integrity` while pending records keep the refusal category | §5.4, §6.2, §19.1 |
 | `WritesRefused` | writes cut off by a removal or key replacement were consumed; names the deciding entry | §14.1, §19.1 |
@@ -17189,6 +17276,10 @@ recorded, comes before them all.
 | a record's `MemberKeysReplaced` | device needs reset, naming `MemberKeysReplaced` |
 | the last pass blocked at a slot whose reason names a state | what the slot's reason names |
 | the last pass failed on coven's own operation | what its record's reason names, else none when the reason clears by itself, else failed |
+| the last pass couldn't load or rebuild an audience (§18.3) for a key a member holds | waiting to sync, key copy, which holds no write and no upload |
+| ... for a missing object, while the audience's wait runs | waiting to sync, retrying, which holds no write and no upload |
+| ... for a missing object once that wait has ended | none: the next pass's turn, syncing, receiving |
+| ... for a key no member holds, or a refused object | failed |
 | any other failed pass | failed |
 | a record's `Refused`, `RebuildFailed`, `FileUnavailable`, `Original` or `Failed` other than `Shutdown`, about the sequence or a bound file | failed |
 | a record's `Cleanup` | what its cleanup's reason names |
@@ -17205,7 +17296,12 @@ queue is recorded as waiting for a key (`KeyCopy`); the last pass, a slot's
 application, coven's own operation
 or, for a bound file, its own attempt failed with a failure that clears by
 itself, and it waits out its backoff (`Retrying`). With none of these the
-work's turn has come, and the state is syncing.
+work's turn has come, and the state is syncing. A pass that couldn't load or
+rebuild an audience names, after what holds every transfer, that audience's key
+(`KeyCopy`) or its wait (`Retrying`), which no bound file and no queued write
+waits for. When several audiences have such a record, the state takes the one
+recorded first among those whose reason names a state, a refused object or a key
+that no member holds, and else the one recorded first.
 
 What syncing names (`SyncActivity`), the first that holds: the running pass's
 last move, a slot it read (`Receiving`) or claimed (`Sending`); a bound file

@@ -188,6 +188,7 @@ fn a_closed_store_shows_what_opening_shows() {
         records: Vec::new(),
         pass_retry: None,
         operation_retries: Vec::new(),
+        audience_retries: Vec::new(),
     };
     assert_eq!(
         Facts::read(facts.clone()).unwrap().0.state(),

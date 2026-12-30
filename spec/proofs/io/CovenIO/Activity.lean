@@ -93,11 +93,12 @@ theorem syncing_iff (f : Facts) :
     simp [recorded]
 
 /-- **A turn that hasn't come is never a wait.** Waiting to sync shows only while
-something holds the work: sync stopped, a cooldown, a slot that can't apply, or
-a retry, the pass's or a bound upload's. -/
+something holds the work: sync stopped, a cooldown, a slot that can't apply, a
+retry, the pass's or a bound upload's, or an audience the pass kept back. -/
 theorem waiting_holds (f : Facts) (h : state f = .waitingToSync) :
     f.heldAll ≠ none ∨ (f.lastRetries = true ∧ f.passRetrying = true) ∨
-      (∃ u ∈ f.bound, u.retrying = true) ∨ f.writeKey = true := by
+      (∃ u ∈ f.bound, u.retrying = true) ∨ f.writeKey = true ∨
+      (∃ r, f.last = .failed (.audience r) ∧ (r.audienceWait f.passRetrying).isSome) := by
   obtain ⟨nonempty, _, _⟩ := waiting_not_moving f h
   obtain ⟨w, hw⟩ := List.exists_mem_of_ne_nil _ nonempty
   have := wait_facts f w hw
@@ -106,15 +107,20 @@ theorem waiting_holds (f : Facts) (h : state f = .waitingToSync) :
   | notSyncing => left; simp [Facts.heldAll, this]
   | coolingDown => left; simp [Facts.heldAll, this.1, this.2]
   | keyCopy =>
-      rcases this with ⟨r1, r2, r, e, h⟩ | ⟨_, key, _⟩
+      rcases this with ⟨r1, r2, r, e, h⟩ | ⟨_, _, r, e, h⟩ | ⟨_, key, _⟩
       · left
         simp [Facts.heldAll, Facts.slotWait, r1, r2, e, h]
-      · exact .inr (.inr (.inr key))
+      · exact .inr (.inr (.inr (.inr ⟨r, e, by simp [h]⟩)))
+      · exact .inr (.inr (.inr (.inl key)))
   | snapshot =>
       left
       obtain ⟨r1, r2, r, e, h⟩ := this
       simp [Facts.heldAll, Facts.slotWait, r1, r2, e, h]
-  | retrying => exact this.2.elim (fun u => .inr (.inr (.inl u))) (fun l => .inr (.inl l))
+  | retrying =>
+      rcases this.2 with u | l | ⟨retrying, e⟩
+      · exact .inr (.inr (.inl u))
+      · exact .inr (.inl l)
+      · exact .inr (.inr (.inr (.inr ⟨_, e, by simp [Reason.audienceWait, retrying]⟩)))
 
 /-- The pass's move comes first. -/
 theorem move_first (f : Facts) (m : Moved) (h : f.moved = some m) :

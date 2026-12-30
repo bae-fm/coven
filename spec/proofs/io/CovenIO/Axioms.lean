@@ -127,6 +127,8 @@ import CovenIO
 #print axioms CovenIO.RetryAnswer.Examples.carol_stops_first
 #print axioms CovenIO.RetryAnswer.Examples.ana_starts_after_fixing_the_permission
 #print axioms CovenIO.SyncState.rank_injective
+#print axioms CovenIO.SyncState.audience_pass_names
+#print axioms CovenIO.SyncState.audience_holds_nothing
 #print axioms CovenIO.SyncState.one_state
 #print axioms CovenIO.SyncState.loop_state
 #print axioms CovenIO.SyncState.not_synced_iff
@@ -177,6 +179,7 @@ import CovenIO
 #print axioms CovenIO.SyncState.candidate_iff
 #print axioms CovenIO.SyncState.synced_iff
 #print axioms CovenIO.SyncState.pass_wait_holds
+#print axioms CovenIO.SyncState.ended_wait_holds
 #print axioms CovenIO.SyncState.wait_facts
 #print axioms CovenIO.SyncState.upload_wait_holds
 #print axioms CovenIO.SyncState.file_wait_holds

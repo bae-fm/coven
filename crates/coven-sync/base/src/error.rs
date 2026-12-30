@@ -6,7 +6,7 @@ use coven_database::{DbError, StoreState};
 use coven_foundation::files::{FileError, ObservationError, StoreLockError};
 use coven_foundation::id_source::{KeyId, MemberId};
 use coven_merge::Audience;
-use coven_storage::{StorageError, StorageFailure};
+use coven_storage::{ObjectPath, StorageError, StorageFailure};
 use std::sync::Arc;
 
 /// Why `confirm_device_cut_off` refused (§14.2, §20.9). Each is a reason the
@@ -234,6 +234,10 @@ impl From<DbError> for SyncError {
             error @ DbError::Invariant { .. } => {
                 Self::Failed { failure: crate::LocalFailure::Bug, source: Arc::new(error) }
             }
+            // A snapshot's write evidence names a key this device lacks.
+            DbError::Snapshot(coven_database::SnapshotError::KeyUnavailable { audience, key }) => {
+                Self::KeyUnavailable { audience, key }
+            }
             // The process is ending the call; the database did not fail.
             DbError::Shutdown(shutdown) => Self::Shutdown(shutdown),
             DbError::Bug(bug) => Self::Bug(bug),
@@ -339,6 +343,82 @@ impl SyncError {
         }
     }
 
+    /// This error, from reading the object at `path`: an answer that the
+    /// object isn't there keeps the path, which `audience_failure` reads. It
+    /// stays the same storage failure for every other caller. A read that also
+    /// failed to clean up is no plain absence, and keeps no path.
+    pub fn absent_at(self, path: &ObjectPath) -> Self {
+        match self {
+            Self::Storage(error) if error.own_failure() == Some(StorageFailure::NotFound) => {
+                Self::Storage(
+                    StorageFailure::NotFound.with_source(Absent { path: path.clone(), error }),
+                )
+            }
+            Self::Cleanup { operation, cleanup } => {
+                Self::Cleanup { operation: Box::new(operation.absent_at(path)), cleanup }
+            }
+            error => error,
+        }
+    }
+
+    /// Whether this is the failure of the object at `path` itself: it is
+    /// damaged, or `absent_at` found it absent.
+    pub fn names_object(&self, path: &str) -> bool {
+        match self {
+            Self::Damaged(object) => object.path == path,
+            Self::Storage(error) => absent(error).is_some_and(|named| named.as_str() == path),
+            _ => false,
+        }
+    }
+
+    /// Why a load or rebuild of one audience failed, when the failure is that
+    /// audience's alone to keep: a key this device lacks, a missing object or
+    /// a refused one (§18.3). `None` for a failure that each other step of a
+    /// pass would meet, such as storage that can't be reached, a full disk, a
+    /// cancelled pass, a bug or a cut-off of this device: it ends the pass.
+    /// Every variant is matched by name, so a new one is classified here.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    pub fn audience_failure(&self) -> Option<crate::PendingReason> {
+        use crate::PendingReason;
+        match self {
+            Self::KeyUnavailable { audience, key } => Some(PendingReason::KeyUnavailable {
+                audience: audience.clone(),
+                key: *key,
+                holders: None,
+            }),
+            Self::Damaged(object) => Some(PendingReason::Refused(object.failure.clone())),
+            Self::Storage(error) => {
+                absent(error).map(|path| PendingReason::Missing { path: path.clone() })
+            }
+            Self::Pending(_)
+            | Self::Failed { .. }
+            | Self::Cleanup { .. }
+            | Self::NoStorage
+            | Self::StoreOwner
+            | Self::InvitationChanged
+            | Self::NotPending(_)
+            | Self::ReloadPending(_)
+            | Self::SnapshotPending(_)
+            | Self::OperationData(_)
+            | Self::SequenceExhausted
+            | Self::Database(_)
+            | Self::SecureStorage(_)
+            | Self::Crypto(_)
+            | Self::Format(_)
+            | Self::Key(_)
+            | Self::Rejected(_)
+            | Self::CutOffRefused(_)
+            | Self::Removed(_)
+            | Self::DeviceIdInUse(_)
+            | Self::MemberKeysReplaced { .. }
+            | Self::UpdateRequired(_)
+            | Self::Code(_)
+            | Self::Shutdown(_)
+            | Self::Bug(_)
+            | Self::WorkerFailed(_) => None,
+        }
+    }
+
     /// A local file, directory or store-lock failure, retaining its cause.
     pub fn disk(error: impl std::error::Error + Send + Sync + 'static) -> Self {
         Self::Failed { failure: crate::LocalFailure::of_disk(&error), source: Arc::new(error) }
@@ -414,6 +494,28 @@ impl SyncError {
     }
 }
 
+/// The object a read found absent, as the cause of its `NotFound`.
+#[derive(Debug, thiserror::Error)]
+#[error("storage has no object at {}: {error}", .path.as_str())]
+struct Absent {
+    path: ObjectPath,
+    #[source]
+    error: StorageError,
+}
+
+/// The path of the object `error` says is absent, when `absent_at` named it.
+fn absent(error: &StorageError) -> Option<&ObjectPath> {
+    match error {
+        StorageError::Caused { source, .. } => {
+            source.downcast_ref::<Absent>().map(|absent| &absent.path)
+        }
+        StorageError::Failure(_)
+        | StorageError::Provider { .. }
+        | StorageError::Cleanup { .. }
+        | StorageError::Bug(_) => None,
+    }
+}
+
 impl From<StorageError> for SyncError {
     fn from(error: StorageError) -> Self {
         match error {
@@ -485,6 +587,10 @@ pub enum SyncFailure {
     /// it keeps, and the text names it.
     #[error("coven's own work failed its last attempt: {0}")]
     Operation(Box<crate::PendingRecord>),
+    /// The pass finished, but it couldn't load or rebuild this audience: a key
+    /// is missing, or an object is missing or refused (§18.3).
+    #[error("this device could not load an audience's data: {0}")]
+    Audience(Box<crate::PendingRecord>),
     /// Any other failure, retaining its typed cause.
     #[error("sync failed: {0}")]
     Other(#[source] Arc<dyn std::error::Error + Send + Sync>),

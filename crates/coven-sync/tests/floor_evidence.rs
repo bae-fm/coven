@@ -411,11 +411,19 @@ async fn a_floor_whose_signer_or_copies_fail_verification_commits_no_reload() {
     }
 }
 
-/// A floor that deleted the store's history of a circle below the store, which
-/// no device writes (§16.6): a new device's rebuild of the circle reports the
-/// first slot it can't read, and queues no marker after its first (§18.3).
-#[tokio::test]
-async fn a_rebuild_whose_history_was_deleted_is_reported() {
+/// A circle below the store, whose rebuild starts from the store's first
+/// snapshot, which covers slot `kept`, and reads every slot after it, and a
+/// floor that keeps them.
+struct BelowTheStore {
+    group: Group,
+    ana: Device,
+    ben: Device,
+    garden: coven_foundation::id_source::CircleId,
+    kept: u64,
+    floor: FloorObject,
+}
+
+async fn below_the_store() -> BelowTheStore {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let (ana, ben) = group.admitted().await;
@@ -447,22 +455,56 @@ async fn a_rebuild_whose_history_was_deleted_is_reported() {
     ana.retain_sequence().await.unwrap();
     let floor = ana.stored_floor().await;
     assert!(floor.header.first.get() <= kept + 1, "Garden keeps the store's history");
+    BelowTheStore { group, ana, ben, garden, kept, floor }
+}
 
-    // Past what the rebuild reads, and within what each named snapshot covers.
-    let mut header = floor.header.clone();
-    header.first = slot(kept + 3);
-    plant_floor(&group, &ana, header, &floor.copies, &floor.announcements, &ana.identity).await;
-    for deleted in [kept + 1, kept + 2] {
-        let path = ObjectPath::slot(group.store, slot(deleted).into());
-        group.storage.delete(&path).await.unwrap();
+impl BelowTheStore {
+    /// A floor past what Garden's rebuild reads, and within what each named
+    /// snapshot covers, whose deleted slots are gone.
+    async fn delete_what_the_rebuild_reads(&self) {
+        let mut header = self.floor.header.clone();
+        header.first = slot(self.kept + 3);
+        let floor = &self.floor;
+        let identity = &self.ana.identity;
+        plant_floor(&self.group, &self.ana, header, &floor.copies, &floor.announcements, identity)
+            .await;
+        for deleted in [self.kept + 1, self.kept + 2] {
+            let path = ObjectPath::slot(self.group.store, slot(deleted).into());
+            self.group.storage.delete(&path).await.unwrap();
+        }
     }
-    group.joining.store(true, std::sync::atomic::Ordering::SeqCst);
-    let laptop = group.laptop(&ben).await;
+
+    async fn laptop(&self) -> Device {
+        self.group.joining.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.group.laptop(&self.ben).await
+    }
+
+    /// The record that says the first deleted slot is missing.
+    async fn missing(&self, laptop: &Device) -> Option<PendingReason> {
+        let subject = PendingSubject::Audience(Audience::Circle(self.garden));
+        let records = laptop.database().pending::<PendingRecord>().await.unwrap();
+        records.into_iter().find(|record| record.subject == subject).map(|record| record.reason)
+    }
+
+    fn first_deleted(&self) -> PendingReason {
+        let path = ObjectPath::slot(self.group.store, slot(self.kept + 1).into());
+        PendingReason::Missing { path }
+    }
+}
+
+/// A floor that deleted the store's history of a circle below the store, which
+/// no device writes (§16.6): a new device's rebuild of the circle records the
+/// first slot it can't read as missing, and queues no marker after its first
+/// (§18.3).
+#[tokio::test]
+async fn a_rebuild_whose_history_was_deleted_is_reported() {
+    let below = below_the_store().await;
+    below.delete_what_the_rebuild_reads().await;
+    let laptop = below.laptop().await;
 
     let mut markers = std::collections::BTreeSet::new();
-    let mut outcomes = Vec::new();
     for _ in 0..6 {
-        outcomes.push(laptop.sync.pass().await);
+        laptop.sync.pass().await.unwrap();
         markers.extend(
             laptop
                 .database()
@@ -473,15 +515,80 @@ async fn a_rebuild_whose_history_was_deleted_is_reported() {
                 .filter_map(|wait| wait.marker),
         );
     }
-    let missing = ObjectPath::slot(group.store, slot(kept + 1).into());
-    for outcome in &outcomes[3..] {
-        assert!(
-            matches!(outcome, Err(SyncError::Damaged(damaged)) if damaged.path == missing.as_str()),
-            "{outcome:?}"
-        );
-    }
+    assert_eq!(below.missing(&laptop).await, Some(below.first_deleted()));
     assert_eq!(markers.len(), 1);
-    for device in [&ana, &ben, &laptop] {
+    for device in [&below.ana, &below.ben, &laptop] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// Run one pass of a new laptop's Garden rebuild, with `during` run while it
+/// reads the store's snapshot.
+async fn rebuild_while<F: std::future::Future<Output = ()>>(
+    below: &BelowTheStore,
+    laptop: &Device,
+    during: F,
+) -> Result<(), SyncError> {
+    // The pass that sends the marker.
+    laptop.sync.pass().await.unwrap();
+    assert!(!laptop.database().rebuild_plans().await.unwrap().is_empty());
+    let history = laptop.history().await;
+    let first = history.announcements.values().next().expect("the store's snapshot");
+    let start =
+        coven_sync_objects::snapshot_object::path(below.group.store, &first.snapshot).unwrap();
+    let (entered, entering) = tokio::sync::oneshot::channel();
+    let (resume, resumed) = tokio::sync::oneshot::channel();
+    laptop.storage.hold_next_read(start, entered, resumed).await;
+    let held = async {
+        entering.await.unwrap();
+        during.await;
+        resume.send(()).unwrap();
+    };
+    tokio::join!(laptop.sync.pass(), held).0.map(drop)
+}
+
+/// The floor moves past a slot while Garden's rebuild runs: the pass ends with
+/// no record of it, and Garden waits as it did. The next attempt begins with
+/// that floor, so it records the slot as missing.
+#[tokio::test]
+async fn a_floor_that_moves_during_a_rebuild_leaves_the_circle_as_it_was() {
+    let below = below_the_store().await;
+    let laptop = below.laptop().await;
+    rebuild_while(&below, &laptop, below.delete_what_the_rebuild_reads()).await.unwrap();
+    let waits = laptop.database().rebuilds_waiting().await.unwrap();
+    assert!(waits.contains_key(&Audience::Circle(below.garden)), "{waits:?}");
+    assert!(!matches!(below.missing(&laptop).await, Some(PendingReason::Missing { .. })));
+
+    laptop.sync.pass().await.unwrap();
+    assert_eq!(below.missing(&laptop).await, Some(below.first_deleted()));
+    for device in [&below.ana, &below.ben, &laptop] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// The floor that moved past a slot is damaged: that is no failure of Garden's,
+/// so the pass ends with it and Garden gets no record of a failure.
+#[tokio::test]
+async fn a_damaged_floor_during_a_rebuild_ends_the_pass() {
+    let below = below_the_store().await;
+    let laptop = below.laptop().await;
+    let mut body = None;
+    let damage = async {
+        below.delete_what_the_rebuild_reads().await;
+        let (device, number) = below.ana.stored_floor().await.body();
+        let path = ObjectPath::floor_body(below.group.store, device, number.into());
+        below.group.storage.corrupt_byte(&path, 0).await.unwrap();
+        body = Some(path);
+    };
+    let pass = rebuild_while(&below, &laptop, damage).await;
+    let body = body.expect("the floor was damaged");
+    assert!(
+        matches!(&pass, Err(SyncError::Damaged(damaged)) if damaged.path == body.as_str()),
+        "{pass:?}"
+    );
+    let reason = below.missing(&laptop).await;
+    assert!(matches!(reason, Some(PendingReason::Waits(_))), "{reason:?}");
+    for device in [&below.ana, &below.ben, &laptop] {
         device.database().close().await.unwrap();
     }
 }

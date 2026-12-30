@@ -290,20 +290,21 @@ pub const FOLLOWED: [FollowedTable; 6] = [
 /// - `_coven_undoable_files`, which `coven_user_files` reads;
 /// - `_coven_write_pause`, which `operation::journal!` writes when it
 ///   journals an operation that pauses writes;
-/// - `_coven_moves` and `_coven_pin_requests`, which the pending records,
-///   the uploads and the retry waits reference: their foreign keys need
-///   the tables;
+/// - `_coven_moves`, `_coven_pin_requests` and `_coven_data_reloads`, which
+///   the pending records, the uploads or the retry waits reference: their
+///   foreign keys need the tables, and `coven_sync_state` reads the last;
 /// - `_coven_cache`, whose rows the triggers of `_coven_cache_budgets`
 ///   count, and `_coven_copy_sizes` and `_coven_capture_sizes`, whose rows
 ///   the triggers of `coven_library_bytes` count: SQLite makes a trigger
 ///   only on a table that exists.
-pub const OUTSIDE_STORE_TABLES: [&str; 28] = [
+pub const OUTSIDE_STORE_TABLES: [&str; 29] = [
     "_coven_user_files",
     "_coven_user_chunks",
     "_coven_undoable_files",
     "_coven_write_pause",
     "_coven_moves",
     "_coven_pin_requests",
+    "_coven_data_reloads",
     "_coven_uploads",
     "_coven_file_uploads",
     "_coven_upload_files",

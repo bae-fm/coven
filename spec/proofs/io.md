@@ -393,6 +393,10 @@ itself and names no state of its own is one wait: `self_clearing_waits` proves
 a pass ending on it never names failed, and `one_retry` that the same failure
 as the pass's, as a slot's block or as coven's own operation's names the same
 candidate, waiting to sync, retrying, once the sync scope's backoff is armed.
+A pass that kept an audience back (`PassFailure.audience`, §18.3) ends on its
+reason's state, or else waits for the key's copy or for the next try
+(`audience_pass_names`), a wait that holds no upload and no write
+(`audience_holds_nothing`).
 
 [Transfers.lean](io/CovenIO/Transfers.lean) models what the sync state leaves
 out: the phase of each upload in the queue, the one a host shows where files

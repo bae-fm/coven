@@ -308,7 +308,8 @@ fn passes() -> Vec<Option<LastPass>> {
     passes.extend(failures().into_iter().map(|failure| failed(StatusFailure::Storage(failure))));
     for reason in reasons() {
         passes.push(Some(LastPass::Blocked { slot: slot(7), reason: reason.clone(), error: None }));
-        passes.push(failed(StatusFailure::Operation(record(reason))));
+        passes.push(failed(StatusFailure::Operation(record(reason.clone()))));
+        passes.push(failed(StatusFailure::Audience(record(reason))));
     }
     passes
 }
@@ -365,6 +366,7 @@ fn pass_json(last: &Option<LastPass>) -> Value {
             }
             StatusFailure::Storage(failure) => json!({"storage": failure_name(*failure)}),
             StatusFailure::Operation(record) => json!({"operation": reason_json(&record.reason)}),
+            StatusFailure::Audience(record) => json!({"audience": reason_json(&record.reason)}),
             StatusFailure::Other => json!("other"),
         },
     };

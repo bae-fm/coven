@@ -222,12 +222,13 @@ impl SyncLoop {
         receive.await.map_err(|_| self.gone())?
     }
 }
-/// Coven's own operation whose last attempt failed, if any, with the cause
-/// its record keeps: it retries under its own backoff, but the pass that
-/// left it did not end synced (E5).
-async fn failing(sync: &SequenceSync) -> Result<Option<coven_sync_base::PendingRecord>, SyncError> {
+/// What keeps a pass that finished from ending synced, if anything does:
+/// coven's own operation whose last attempt failed, which retries under its
+/// own backoff (E5), else an audience the pass kept back (§18.3). Either comes
+/// with the cause its record keeps.
+async fn failing(sync: &SequenceSync) -> Result<Option<SyncFailure>, SyncError> {
     let records = sync.database.pending::<coven_sync_base::PendingRecord>().await?;
-    Ok(records.into_iter().find(|record| {
+    let operation = records.iter().find(|record| {
         let coven_owned = matches!(
             record.subject,
             coven_sync_base::PendingSubject::Operation { kind, .. } if kind.coven_owned()
@@ -239,14 +240,22 @@ async fn failing(sync: &SequenceSync) -> Result<Option<coven_sync_base::PendingR
                     | coven_sync_base::PendingReason::Refused(_)
                     | coven_sync_base::PendingReason::Failed(_)
             )
-    }))
+    });
+    if let Some(record) = operation {
+        return Ok(Some(SyncFailure::Operation(Box::new(record.clone()))));
+    }
+    // The first that names a state, such as failed, shows over one that waits.
+    let kept: Vec<_> =
+        records.into_iter().filter(coven_sync_base::PendingRecord::keeps_audience_back).collect();
+    let shown = kept.iter().position(|record| record.reason.names_a_state()).unwrap_or(0);
+    Ok(kept.into_iter().nth(shown).map(|record| SyncFailure::Audience(Box::new(record))))
 }
 
 /// Complete a pass and member-key custody (§11.5).
 async fn pass(
     sync: &SequenceSync,
     codes: &coven_sync_keys::RestoreCodes,
-) -> Result<Option<coven_sync_base::PendingRecord>, SyncError> {
+) -> Result<Option<SyncFailure>, SyncError> {
     sync.pass().await?;
     codes.resume_member_keys(sync.keys()).await?;
     failing(sync).await
@@ -307,7 +316,7 @@ async fn ended(sync: &SequenceSync, last: LastPass) -> Result<(), DbError> {
 async fn moving_pass(
     sync: &SequenceSync,
     codes: &coven_sync_keys::RestoreCodes,
-) -> (Result<Option<coven_sync_base::PendingRecord>, SyncError>, Result<(), DbError>) {
+) -> (Result<Option<SyncFailure>, SyncError>, Result<(), DbError>) {
     let mut moves = sync.state.pass_begins();
     let _progress = sync.database.pass_progress().pass_begins();
     let passing = coven_foundation::task::named("a sync pass", pass(sync, codes));
@@ -505,11 +514,16 @@ async fn serve(
                 }
             }
             // A requested pass waits only for the connection's backoff; an idle
-            // loop also wakes for operations' waits and their evidence.
+            // loop also wakes for the waits of operations and their evidence,
+            // and of audiences.
             let mut wakes = if pending { Vec::new() } else { sync.waits.evidence_wakes() };
             wakes.extend(sync.waits.next_wake(|subject| {
                 *subject == RetrySubject::Sync
-                    || (!pending && matches!(subject, RetrySubject::Operation(_)))
+                    || (!pending
+                        && matches!(
+                            subject,
+                            RetrySubject::Operation(_) | RetrySubject::Audience(_)
+                        ))
             }));
             let work_wake = async {
                 if wakes.is_empty() {
@@ -680,12 +694,14 @@ async fn serve(
                                     }
                                     RetryOutcome::Synced { finished_at }
                                 }
-                                Some(record) => {
+                                Some(failure) => {
                                     // Work that never clears stops sync until a
                                     // person resets it (E5).
-                                    started = record.retry() != coven_sync_base::Retry::Never;
+                                    if let SyncFailure::Operation(record) = &failure {
+                                        started = record.retry() != coven_sync_base::Retry::Never;
+                                    }
                                     pending = false;
-                                    PassFailure::Failed { error: SyncFailure::Operation(Box::new(record)) }.into()
+                                    PassFailure::Failed { error: failure }.into()
                                 }
                             },
                             Err(error) => {

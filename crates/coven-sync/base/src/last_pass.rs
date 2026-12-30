@@ -35,7 +35,8 @@ pub enum LastPass {
         /// has none until a pass of its own meets the error.
         error: Option<String>,
     },
-    /// Storage refused the whole pass, or coven's own operation failed.
+    /// Storage refused the whole pass, coven's own operation failed, or the
+    /// pass kept an audience back.
     Failed {
         /// What failed.
         failure: StatusFailure,
@@ -59,6 +60,9 @@ pub enum StatusFailure {
     /// The pass finished, but this work of coven's own failed its last
     /// attempt; it retries under backoff.
     Operation(PendingRecord),
+    /// The pass finished, but it couldn't load or rebuild this audience
+    /// (§18.3).
+    Audience(PendingRecord),
     /// Any other failure.
     Other,
 }
@@ -74,6 +78,7 @@ impl LastPass {
             SyncFailure::DeviceIdInUse(evidence) => StatusFailure::DeviceIdInUse(evidence),
             SyncFailure::Storage(storage) => StatusFailure::Storage(storage.failure()),
             SyncFailure::Operation(record) => StatusFailure::Operation(*record),
+            SyncFailure::Audience(record) => StatusFailure::Audience(*record),
             SyncFailure::Other(_) => StatusFailure::Other,
         };
         Self::Failed { failure, error }
@@ -170,7 +175,8 @@ pub enum PassFailure {
         /// pending record keeps.
         error: Option<String>,
     },
-    /// Storage refused the whole pass, or coven's own operation failed.
+    /// Storage refused the whole pass, coven's own operation failed, or the
+    /// pass kept an audience back.
     Failed {
         /// The failure and its original cause.
         error: SyncFailure,

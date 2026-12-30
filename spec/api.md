@@ -5629,7 +5629,7 @@ loop {
   - `retry_now` is the person asking to retry everything now, such as by
     pulling to refresh. `sync_now` leaves every backoff in place; `retry_now`
     ends every ordinary one, answered or not: the connection's, operations',
-    uploads' and downloads', and those before asking again whether a
+    audiences', uploads' and downloads', and those before asking again whether a
     snapshot's body is there
     ([§17.10](coven.md#1710-deleting-stored-files)). It requests a pass, travels and coalesces
     as a network report does, and keeps each wait's failure count, so a retry
@@ -6890,8 +6890,8 @@ pub enum PendingReason {
     Missing { path: ObjectPath },
     Waits(Prerequisite),
     /// `holders`: the members that hold the key, as the history applied when
-    /// the record was made names them, for a stuck slot's record and the first
-    /// write's. `Some` and empty: no member holds the key, so no copy will be
+    /// the record was made names them, for a stuck slot's record, the first
+    /// write's and a waiting audience's. `Some` and empty: no member holds the key, so no copy will be
     /// sent, and the record names `Failed`. `None`: the record was made without
     /// the history, and names no state.
     KeyUnavailable { audience: Audience, key: KeyId, holders: Option<Vec<KeyHolder>> },
@@ -7118,8 +7118,8 @@ impl CovenHandle {
     pub fn sync_now(&self);
 
     /// The person asked to retry everything now. Ends every ordinary
-    /// backoff, answered or not: the connection's, operations' and
-    /// uploads'; each keeps its failure count. Syncs now, as
+    /// backoff, answered or not: the connection's, operations', audiences'
+    /// and uploads'; each keeps its failure count. Syncs now, as
     /// `sync_now` does. Provider cooldowns and failures that never retry
     /// hold. Requests coalesce with network reports (§6.7). The answer
     /// resolves when the first pass after the request ends, or at once as
@@ -7227,6 +7227,10 @@ pub enum SyncFailure {
     /// it keeps, and the failure's text names the subject, the reason and
     /// that error.
     Operation(Box<PendingRecord>),
+    /// The pass finished, but it couldn't load or rebuild this audience: a key
+    /// is missing, or an object is missing or refused (§18.3). The record names
+    /// which.
+    Audience(Box<PendingRecord>),
     /// Any other failure, retaining its typed cause.
     Other(Arc<dyn std::error::Error + Send + Sync>),
 }
@@ -7449,7 +7453,8 @@ pub enum LastPass {
     /// has none until a pass of its own meets the error. Coven logs it when
     /// the blocked slot or its reason changes.
     Blocked { slot: Slot, reason: PendingReason, error: Option<String> },
-    /// Storage refused the whole pass, or coven's own operation failed.
+    /// Storage refused the whole pass, coven's own operation failed, or the
+    /// pass couldn't load or rebuild an audience.
     Failed { failure: StatusFailure, error: String },
 }
 
@@ -7461,6 +7466,7 @@ pub enum StatusFailure {
     DeviceIdInUse(DeviceIdEvidence),
     Storage(StorageFailure),
     Operation(PendingRecord),
+    Audience(PendingRecord),
     Other,
 }
 

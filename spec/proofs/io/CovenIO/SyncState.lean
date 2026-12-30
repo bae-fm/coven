@@ -42,6 +42,9 @@ A wait names no failure: a pass held on a key, a snapshot or a provider's
 cooldown. Such a pass didn't get everything in or out, so it shows waiting to
 sync, naming what holds it (`Facts.passWait`, `blocked_names_its_wait`), and
 only a pass that ended synced can show synced (`failed_pass_not_synced`). A
+pass that left an audience waiting for a key, a missing object or a refused one
+didn't end synced either (`audience_pass_names`): it holds back no write and no
+upload (`audience_holds_nothing`). A
 slot whose reload met a newer floor holds nothing: the next pass retries it,
 and its turn is syncing (`floor_is_a_turn`). Nor does it move the time of the last finished
 sync, which only a pass reaching the read end sets. That time is kept across
@@ -280,6 +283,9 @@ inductive PassFailure
   | operation (reason : Reason)
   /-- A slot can't apply, for this reason. -/
   | blocked (reason : Reason)
+  /-- The pass finished, but it keeps an audience back for this reason: its
+  load or rebuild lacks a key, or met a missing or refused object (§18.3). -/
+  | audience (reason : Reason)
   | other
   deriving DecidableEq, Repr
 
@@ -302,6 +308,7 @@ def PassFailure.state : PassFailure → Option State
       | some s => some s
       | none => if r.byItself then none else some .failed
   | .blocked r => r.slotState
+  | .audience r => r.state
   | .other => some .failed
 
 /-- The failures that retry under the sync scope's backoff: those that clear by
@@ -405,8 +412,9 @@ structure Facts where
   /-- The first write in the send queue is recorded as waiting for a key this
   device holds no copy of (`PendingReason::KeyUnavailable` about a write). -/
   writeKey : Bool
-  /-- The sync scope's backoff runs: the last pass failed and retries then
-  (`_coven_retries`, scope `sync`). -/
+  /-- The backoff of the last pass's failure runs: the sync scope's, coven's
+  own operation's, or the wait of the audience the pass kept back
+  (`_coven_retries`). -/
   passRetrying : Bool
   /-- The time of the last pass that reached the read end. -/
   lastSynced : Option Nat
@@ -467,6 +475,27 @@ def Facts.passWait (f : Facts) : Option SyncWait :=
   | some w => some w
   | none => if f.lastRetries && f.passRetrying then some .retrying else none
 
+/-- What a kept audience waits for: its key's copy, or the wait for its missing
+object. A refused object's reason names a state instead. -/
+def Reason.audienceWait (retrying : Bool) : Reason → Option SyncWait
+  | .keyUnavailable true => some .keyCopy
+  | .missing => if retrying then some .retrying else none
+  | _ => none
+
+/-- What the last pass waits for, as it shows: for a pass that kept an audience
+back, what holds every transfer, else what the audience waits for, which holds
+no write and no upload; otherwise what the next pass waits for. -/
+def Facts.endedWait (f : Facts) : Option SyncWait :=
+  match f.last with
+  | .failed (.audience r) => f.heldAll.orElse fun _ => r.audienceWait f.passRetrying
+  | _ => f.passWait
+
+/-- Whether a backoff shows in what the last pass waits for. -/
+def Facts.backoffShows (f : Facts) : Bool :=
+  match f.last with
+  | .failed (.audience _) => f.passRetrying
+  | _ => f.lastRetries && f.passRetrying
+
 /-- What one queued bound upload waits for: what holds every transfer first,
 then its backoff; with neither its turn has come. -/
 def Facts.uploadWait (f : Facts) (u : Upload) : Option SyncWait :=
@@ -491,7 +520,7 @@ def Facts.ended (f : Facts) : State :=
       match p.state with
       | some .offline => if f.unsentWork then .offlineUnsent else .offline
       | some s => s
-      | none => .work f.passWait.isSome
+      | none => .work f.endedWait.isSome
 
 /-- The loop's own candidate: syncing while a slot moves, else how the last
 pass ended. -/
@@ -560,7 +589,7 @@ def state (f : Facts) : State :=
 waiting to sync, in queue order, then a queued write; waiting to sync names
 the first. -/
 def Facts.waits (f : Facts) : List SyncWait :=
-  (if f.loop = .waitingToSync then f.passWait.toList else []) ++
+  (if f.loop = .waitingToSync then f.endedWait.toList else []) ++
     f.bound.filterMap (fun u =>
       if u.candidate f.held = some .waitingToSync then f.uploadWait u else none) ++
     (if f.unsent then f.writeWait.toList else [])
@@ -569,7 +598,7 @@ def Facts.waits (f : Facts) : List SyncWait :=
 network and `lastSynced` it doesn't. -/
 def Facts.view (f : Facts) :=
   (f.storage, f.last, f.moved, f.bound, f.unsent, f.records, f.running, f.cooling,
-    f.lastRetries && f.passRetrying, f.writeKey)
+    f.backoffShows, f.writeKey)
 
 theorem state_view {f g : Facts} (h : f.view = g.view) : state f = state g := by
   simp only [Facts.view, Prod.mk.injEq] at h
@@ -577,12 +606,26 @@ theorem state_view {f g : Facts} (h : f.view = g.view) : state f = state g := by
   have hu : f.unsentWork = g.unsentWork := by simp [Facts.unsentWork, h4, h5]
   have hb : f.slotWait = g.slotWait := by simp [Facts.slotWait, h2]
   have hh : f.heldAll = g.heldAll := by simp [Facts.heldAll, hb, h7, h8]
-  have hp : f.passWait = g.passWait := by simp [Facts.passWait, hh, h9]
+  have hr' : (f.lastRetries && f.passRetrying) = (g.lastRetries && g.passRetrying) := by
+    unfold Facts.backoffShows at h9
+    unfold Facts.lastRetries at h9 ⊢
+    rw [h2] at h9 ⊢
+    cases hl : g.last with
+    | synced => simp
+    | failed p => cases p <;> simp_all [PassFailure.retries]
+  have hp : f.passWait = g.passWait := by simp [Facts.passWait, hh, hr']
+  have hw' : f.endedWait = g.endedWait := by
+    unfold Facts.backoffShows at h9
+    unfold Facts.endedWait
+    rw [h2] at h9 ⊢
+    cases hl : g.last with
+    | synced => exact hp
+    | failed p => cases p <;> simp_all
   have hheld : f.held = g.held := by simp [Facts.held, hh]
   have huw : ∀ u, f.uploadWait u = g.uploadWait u := by intro u; simp [Facts.uploadWait, hh]
   have hfw : f.fileWait = g.fileWait := by simp [Facts.fileWait, h4, hheld, huw]
   have hw : f.writeWait = g.writeWait := by simp [Facts.writeWait, hp, hfw, h10]
-  have he : f.ended = g.ended := by simp [Facts.ended, hu, h2, hp]
+  have he : f.ended = g.ended := by simp [Facts.ended, hu, h2, hw']
   have hl : f.loop = g.loop := by simp [Facts.loop, he, h3]
   have hr : f.rest = g.rest := by
     simp [Facts.rest, Facts.files, Facts.writes, Facts.others, Facts.held, h1, h4, h5, h6, hh, hw]
@@ -651,6 +694,7 @@ theorem pass_named (p : PassFailure) (s : State) (h : p.state = some s) :
           simp only [Option.some.injEq] at h
           subst h; exact reason_named r x hr
   | blocked r => exact .inl (slot_named r s h)
+  | audience r => exact .inl (reason_named r s h)
   | _ => left; simp [PassFailure.state] at h; subst h; rfl
 
 theorem ended_kind (f : Facts) :
@@ -666,7 +710,7 @@ theorem ended_kind (f : Facts) :
       rcases pass_named p s hp with n | o
       · exact .inr (.inr (.inr (.inr (.inl n))))
       · exact absurd o ne
-    · rcases work_cases f.passWait.isSome with e | e <;> rw [e] <;> simp
+    · rcases work_cases f.endedWait.isSome with e | e <;> rw [e] <;> simp
 
 /-- A pass that didn't end synced never ends synced: it failed, or a wait
 held it back. -/
@@ -681,7 +725,7 @@ theorem failed_ended (f : Facts) (p : PassFailure) (h : f.last = .failed p) :
     rcases pass_named p s hp with n | o
     · intro e; subst e; simp [State.named] at n
     · exact absurd o ne
-  · rcases work_cases f.passWait.isSome with e | e <;> rw [e] <;> simp
+  · rcases work_cases f.endedWait.isSome with e | e <;> rw [e] <;> simp
 
 theorem loop_cases (f : Facts) : f.loop = .syncing ∨ f.loop = f.ended := by
   unfold Facts.loop
@@ -837,7 +881,7 @@ theorem ended_offline (f : Facts) :
       rcases pass_named p s hp with n | o
       · constructor <;> intro e <;> subst e <;> simp [State.named] at n
       · exact absurd o ne
-    · rcases work_cases f.passWait.isSome with e | e <;> rw [e] <;> simp
+    · rcases work_cases f.endedWait.isSome with e | e <;> rw [e] <;> simp
 
 /-- When the state is offline or offline with unsent changes, which of the
 two it is says whether a write or an upload is queued. -/
@@ -876,7 +920,7 @@ theorem waiting_not_moving (f : Facts) (h : state f = .waitingToSync) :
   · rcases List.mem_cons.mp mem with e | m
     · intro empty
       have lw : f.loop = .waitingToSync := e.symm
-      have pw : f.passWait.isSome = true := by
+      have pw : f.endedWait.isSome = true := by
         unfold Facts.loop at lw
         split at lw
         · cases lw
@@ -889,7 +933,7 @@ theorem waiting_not_moving (f : Facts) (h : state f = .waitingToSync) :
               rcases pass_named _ s hp with n | o
               · rw [lw] at n; simp [State.named] at n
               · exact absurd o ne
-            · cases hp : f.passWait.isSome
+            · cases hp : f.endedWait.isSome
               · simp [State.work, hp] at lw
               · rfl
       obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp pw
@@ -1095,10 +1139,10 @@ theorem quiet_pass_keeps (f : Facts) (idle : f.passing = false) (still : f.moved
       (run f [.begin, .finish f.last now]).map state = some (state f) := by
   constructor
   · simp only [step, idle, Bool.false_eq_true, ite_false, Option.map_some, Option.some.injEq]
-    exact state_view (by cases hl : f.last <;> simp [Facts.view, Facts.bound, still, Facts.lastRetries, hl])
+    exact state_view (by cases hl : f.last <;> simp [Facts.view, Facts.bound, still, Facts.backoffShows, Facts.lastRetries, hl])
   · simp only [run, step, idle, Bool.false_eq_true, ite_false, ite_true, Option.bind_some,
       Option.map_some, Option.some.injEq]
-    exact state_view (by cases hl : f.last <;> simp [Facts.view, Facts.bound, still, Facts.lastRetries, hl])
+    exact state_view (by cases hl : f.last <;> simp [Facts.view, Facts.bound, still, Facts.backoffShows, Facts.lastRetries, hl])
 
 /-- The time of the last finished sync never goes backward, whatever the
 clock says. -/
@@ -1174,7 +1218,7 @@ theorem ended_queued (f : Facts) (h : f.ended = .offline) :
     · rename_i s ne _; intro e; exact absurd e ne
     · intro e
       exfalso
-      rcases work_cases f.passWait.isSome with w | w <;> rw [w] at e <;> cases e
+      rcases work_cases f.endedWait.isSome with w | w <;> rw [w] at e <;> cases e
 
 /-- A write committed while offline turns offline into offline with unsent
 changes in that same step: no pass runs for it. -/
@@ -1269,13 +1313,13 @@ theorem waiting_pass_waits (f : Facts) :
         Facts).ended = .waitingToSync := by
   refine ⟨?_, ?_, ?_⟩
   · cases f.running <;> cases f.cooling <;>
-      simp [Facts.ended, PassFailure.state, Reason.slotState, Reason.state, Facts.passWait,
-        Facts.heldAll, Facts.slotWait, Reason.slotWait, State.work]
+      simp [Facts.ended, PassFailure.state, Reason.slotState, Reason.state, Facts.endedWait,
+        Facts.passWait, Facts.heldAll, Facts.slotWait, Reason.slotWait, State.work]
   · cases f.running <;> cases f.cooling <;>
-      simp [Facts.ended, PassFailure.state, Reason.slotState, Reason.state, Facts.passWait,
-        Facts.heldAll, Facts.slotWait, Reason.slotWait, State.work]
-  · simp [Facts.ended, PassFailure.state, Failure.named, Failure.byItself, Facts.passWait,
-      Facts.heldAll, State.work]
+      simp [Facts.ended, PassFailure.state, Reason.slotState, Reason.state, Facts.endedWait,
+        Facts.passWait, Facts.heldAll, Facts.slotWait, Reason.slotWait, State.work]
+  · simp [Facts.ended, PassFailure.state, Failure.named, Failure.byItself, Facts.endedWait,
+      Facts.passWait, Facts.heldAll, State.work]
 
 /-- **A blocked slot names its wait.** A pass blocked with a reason that names no
 state but a wait, a key or a snapshot, waits for that wait, and so does every
@@ -1312,9 +1356,36 @@ floor names no wait and no state: with sync running and no cooldown, the pass
 retries at once, which is syncing. -/
 theorem floor_is_a_turn (f : Facts) (running : f.running = true) (cooling : f.cooling = false) :
     ({ f with last := .failed (.blocked .waitsFloor) } : Facts).ended = .syncing := by
-  simp [Facts.ended, PassFailure.state, Reason.slotState, Reason.state, Facts.passWait,
-    Facts.heldAll, Facts.slotWait, Reason.slotWait, Facts.lastRetries, PassFailure.retries,
+  simp [Facts.ended, PassFailure.state, Reason.slotState, Reason.state, Facts.endedWait,
+    Facts.passWait, Facts.heldAll, Facts.slotWait, Reason.slotWait, Facts.lastRetries,
+    PassFailure.retries,
     Reason.byItself, running, cooling, State.work]
+
+/-! ## An audience kept back -/
+
+/-- **What a pass that kept an audience back shows**, with sync running and no
+cooldown: failed for a refused object and for a key no member holds; waiting to
+sync for a key a member holds, and for a missing object while its wait runs;
+and syncing once that wait has ended. -/
+theorem audience_pass_names (f : Facts) (running : f.running = true) (cooling : f.cooling = false) :
+    ({ f with last := .failed (.audience .refused) } : Facts).ended = .failed ∧
+      ({ f with last := .failed (.audience (.keyUnavailable false)) } : Facts).ended = .failed ∧
+      ({ f with last := .failed (.audience (.keyUnavailable true)) } : Facts).ended =
+        .waitingToSync ∧
+      ({ f with last := .failed (.audience .missing), passRetrying := true } : Facts).ended =
+        .waitingToSync ∧
+      ({ f with last := .failed (.audience .missing), passRetrying := false } : Facts).ended =
+        .syncing := by
+  simp [Facts.ended, PassFailure.state, Reason.state, Facts.endedWait, Facts.heldAll,
+    Facts.slotWait, Reason.audienceWait, State.work, running, cooling]
+
+/-- **A kept audience holds back nothing else**: after a pass that kept one,
+with sync running and no cooldown, no write and no upload waits on the pass. -/
+theorem audience_holds_nothing (f : Facts) (r : Reason) (last : f.last = .failed (.audience r))
+    (running : f.running = true) (cooling : f.cooling = false) :
+    f.heldAll = none ∧ f.passWait = none := by
+  simp [Facts.passWait, Facts.heldAll, Facts.slotWait, Facts.lastRetries, PassFailure.retries,
+    last, running, cooling]
 
 /-! ## One retry wait -/
 
@@ -1340,7 +1411,7 @@ theorem one_retry (f : Facts) (fail : Failure) (answered : Bool)
     state f = .waitingToSync ∧ f.waits.head? = some .retrying := by
   rcases last with h | h | h <;>
     simp [state, connected, top, Facts.rest, Facts.files, Facts.writes, Facts.others, Facts.loop,
-      Facts.ended, Facts.bound, Facts.waits, Facts.passWait, Facts.heldAll,
+      Facts.ended, Facts.bound, Facts.waits, Facts.endedWait, Facts.passWait, Facts.heldAll,
       Facts.slotWait, Facts.lastRetries, PassFailure.state, PassFailure.retries, Reason.state,
       Reason.slotState, Reason.slotWait,
       Reason.byItself, State.work, still, idle, noWrites, noRecords, running, cooling, backoff, h,
@@ -1529,6 +1600,23 @@ example : (run connected [.uploads [⟨.queued, true, true, none⟩], .pending [
     state = some .failed := by decide
 example : (run connected [.uploads [⟨.queued, false, true, some .originalMissing⟩]]).map
     state = some .synced := by decide
+
+/-- Ana's phone lacks Garden's key while it rebuilds Garden: the pass goes on,
+and she waits to sync, on the key, with the last synced time still at 100. A
+note she then writes into Household is next in line. -/
+example : (run connected [.begin, .finish (.failed (.audience (.keyUnavailable true))) 150]).map
+    (fun f => (state f, f.waits, f.lastSynced)) =
+    some (.waitingToSync, [.keyCopy], some 100) := by decide
+example : (run connected [.begin, .finish (.failed (.audience (.keyUnavailable true))) 150,
+    .queue true]).map state = some .syncing := by decide
+
+/-- Garden's snapshot is damaged: failed. Its snapshot is missing: waiting to
+sync, retrying, while the wait runs. -/
+example : (run connected [.begin, .finish (.failed (.audience .refused)) 150]).map state =
+    some .failed := by decide
+example : (run connected [.backoff true, .begin,
+    .finish (.failed (.audience .missing)) 150]).map (fun f => (state f, f.waits)) =
+    some (.waitingToSync, [.retrying]) := by decide
 
 /-- Carol's upload meets a full Dropbox while the pass syncs: storage full. -/
 example : (run connected [.pending [.storage .quotaExceeded true]]).map state =
