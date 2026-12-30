@@ -61,21 +61,30 @@ pub(crate) async fn store_pages(handle: &CovenHandle) -> Vec<(String, i64)> {
         .unwrap()
 }
 
-/// The bytes stored under the store's prefix: snapshot bodies, sequence
-/// slots, and the floor with everything else.
-async fn stored(storage: &MemoryStorage, store: coven::StoreId) -> (u64, u64, u64) {
-    let mut bytes = (0, 0, 0);
+/// What is stored under the store's prefix.
+#[derive(Default)]
+pub(crate) struct Stored {
+    /// How many snapshot bodies there are, and their bytes.
+    pub(crate) snapshots: usize,
+    pub(crate) snapshot_bytes: u64,
+    pub(crate) slot_bytes: u64,
+    /// The floor's bytes, and those of each other object.
+    other_bytes: u64,
+}
+
+pub(crate) async fn stored(storage: &MemoryStorage, store: coven::StoreId) -> Stored {
+    let mut stored = Stored::default();
     for object in storage.list(&ObjectPrefix::all(store)).await.unwrap() {
-        let path = object.path.as_str();
-        if path.contains("/snapshots/") {
-            bytes.0 += object.size;
-        } else if path.contains("/seq/") {
-            bytes.1 += object.size;
+        if object.path.as_str().contains("/snapshots/") {
+            stored.snapshots += 1;
+            stored.snapshot_bytes += object.size;
+        } else if object.path.slot_number().is_some() {
+            stored.slot_bytes += object.size;
         } else {
-            bytes.2 += object.size;
+            stored.other_bytes += object.size;
         }
     }
-    bytes
+    stored
 }
 
 /// Print every table or index of `pages` holding more than one page.
@@ -138,7 +147,9 @@ pub(crate) async fn snapshot_growth() {
         passed(&handle).await;
 
         let sections = handle.test_snapshot_section_bytes().await.unwrap();
-        let (snapshots, slots, floor) = stored(&storage, handle.store_id()).await;
+        let stored = stored(&storage, handle.store_id()).await;
+        let (snapshots, slots, floor) =
+            (stored.snapshot_bytes, stored.slot_bytes, stored.other_bytes);
         let pages = store_pages(&handle).await;
         let used: i64 = pages.iter().map(|(_, bytes)| bytes).sum();
         let code = (at == LISTED).then(|| handle.restore_code());

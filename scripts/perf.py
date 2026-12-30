@@ -211,6 +211,11 @@ SCENARIOS: tuple[Scenario, ...] = (
         "a snapshot's and a store's bytes as one note is edited (unit count)",
     ),
     Scenario(
+        "snapshot-files",
+        (Measurement(COVEN, "snapshot-files"),),
+        "what a store's snapshots upload for each changed row (unit count), and a restore after",
+    ),
+    Scenario(
         "edited-store",
         (Measurement(COVEN, "edited-store"),),
         "the bytes coven keeps for each row (unit count) and an edit's time, as another device writes or idles",

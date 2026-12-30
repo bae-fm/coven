@@ -9,6 +9,8 @@ mod grace_clock;
 mod notes;
 #[path = "measure/restore.rs"]
 mod restore;
+#[path = "measure/snapshot_files.rs"]
+mod snapshot_files;
 #[path = "measure/snapshot_growth.rs"]
 mod snapshot_growth;
 
@@ -21,6 +23,7 @@ fn main() {
         ("restore-projections", restore_projections),
         ("snapshot-cost", snapshot_cost),
         ("snapshot-growth", growth),
+        ("snapshot-files", files),
         ("edited-store", edited),
     ]);
 }
@@ -48,6 +51,11 @@ async fn snapshot_cost() {
 #[tokio::main]
 async fn growth() {
     snapshot_growth::snapshot_growth().await;
+}
+
+#[tokio::main]
+async fn files() {
+    snapshot_files::snapshot_files().await;
 }
 
 #[tokio::main]
