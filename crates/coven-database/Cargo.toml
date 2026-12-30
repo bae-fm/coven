@@ -333,3 +333,7 @@ required-features = ["test-utils"]
 [[test]]
 name = "valid_updates"
 required-features = ["test-utils"]
+
+[[test]]
+name = "schema_failures"
+required-features = ["test-utils"]
