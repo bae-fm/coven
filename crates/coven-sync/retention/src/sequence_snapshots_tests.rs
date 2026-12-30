@@ -86,7 +86,7 @@ async fn sealed(group: &RetentionGroup, after: u64, through: u64) -> u64 {
 /// The newest announcement's slot, coverage and snapshot.
 async fn newest(
     device: &RetentionDevice,
-) -> Option<(coven_merge::Slot, u64, coven_format::admin::SnapshotId)> {
+) -> Option<(coven_merge::Slot, u64, coven_format::admin::SnapshotFileId)> {
     let session = device.history.lock().await;
     let (slot, announcement) = session.history().announcements.last_key_value()?;
     Some((*slot, announcement.covers, coven_format::test_utils::newest_file(announcement)))
@@ -313,7 +313,7 @@ async fn work_a_pass_starts_that_ends_refused_leaves_the_pass_going() {
         .into_iter()
         .filter(|request| {
             matches!(request, coven_storage::test_utils::MemoryRequest::Create(path)
-                if path.snapshot_id().is_some())
+                if path.snapshot_file_id().is_some())
         })
         .collect();
     let [coven_storage::test_utils::MemoryRequest::Create(body)] = &created[..] else {

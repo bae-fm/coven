@@ -197,7 +197,7 @@ async fn judgments_clear_only_with_a_committed_changed_reset() {
     let entry = coven_merge::slot(1);
     db.check_boundary_fixture(coven_database_base::Boundary::Reset {
         entry,
-        snapshot: coven_format::admin::SnapshotId {
+        snapshot: coven_format::admin::SnapshotFileId {
             audience: coven_merge::Audience::Store,
             device: DeviceId(99),
             number: 1,

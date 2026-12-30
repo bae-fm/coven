@@ -2,7 +2,7 @@
 //! marker (§16.1).
 //! The caller stages records and supplies the applied write metadata to merge.
 
-use crate::admin::SnapshotId;
+use crate::admin::SnapshotFileId;
 use crate::authorship::Evidence;
 use crate::encode_frame_with;
 use crate::error::{require, Error, Rule};
@@ -17,7 +17,7 @@ use coven_merge::{RowId, WriteId, WriteOracle};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnapshotHeader {
     /// Writing device, snapshot number and audience.
-    pub id: SnapshotId,
+    pub id: SnapshotFileId,
     /// The app schema version.
     pub schema_version: u32,
     /// The slot after which its changes start, from the signed sealed prefix;

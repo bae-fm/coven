@@ -20,7 +20,7 @@ fn shared() -> Household {
 /// The file `number` of `device`, of the store's slots after `after` through
 /// `through`.
 fn file(device: u64, number: u64, after: u64, through: u64) -> SnapshotFile {
-    let id = SnapshotId { audience: Audience::Store, device: DeviceId(device), number };
+    let id = SnapshotFileId { audience: Audience::Store, device: DeviceId(device), number };
     let whole = announced(id, through, Purpose::Ordinary).files()[0].clone();
     SnapshotFile { after, ..whole }
 }

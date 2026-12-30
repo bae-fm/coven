@@ -6,7 +6,7 @@ use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::operation_kind;
 use coven_database::{DownloadedPartStream, FileEvidence, NewOperation, Slot};
 use coven_format::{
-    admin::SnapshotId,
+    admin::SnapshotFileId,
     sealed_write::WriteObjectPrefix,
     sequence::{SnapshotAnnouncement, SnapshotFile},
 };
@@ -465,7 +465,7 @@ impl Retention {
     /// saved with it is over (§17.10).
     async fn prepared_files(
         &self,
-        snapshot: &SnapshotId,
+        snapshot: &SnapshotFileId,
         input: ObjectInput,
         evidence: FileEvidence,
         asked: &BTreeSet<(DeviceId, ObjectId)>,
@@ -503,7 +503,7 @@ impl Retention {
     /// shows that the file is gone. Any other failure is returned.
     async fn absent_snapshot_files(
         &self,
-        snapshot: &SnapshotId,
+        snapshot: &SnapshotFileId,
         error: SyncError,
     ) -> Result<FileEvidence, SyncError> {
         match error {
@@ -516,7 +516,7 @@ impl Retention {
 
     /// Record that the snapshot file `id` is gone, which forgets what was kept of
     /// it, the wait before asking about it again included.
-    pub(crate) async fn record_gone_snapshot(&self, id: &SnapshotId) -> Result<(), SyncError> {
+    pub(crate) async fn record_gone_snapshot(&self, id: &SnapshotFileId) -> Result<(), SyncError> {
         self.database.record_absent_snapshot(id.clone()).await?;
         self.waits.forget_presence(&snapshot_object::path(self.history.store(), id)?);
         Ok(())
@@ -524,7 +524,10 @@ impl Retention {
 
     /// A snapshot's file that storage doesn't have names nothing: record its
     /// absence. The snapshot's other files still count.
-    async fn gone_snapshot_files(&self, snapshot: &SnapshotId) -> Result<FileEvidence, SyncError> {
+    async fn gone_snapshot_files(
+        &self,
+        snapshot: &SnapshotFileId,
+    ) -> Result<FileEvidence, SyncError> {
         self.record_gone_snapshot(snapshot).await?;
         Ok(FileEvidence::Complete(BTreeSet::new()))
     }

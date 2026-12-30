@@ -49,7 +49,7 @@ async fn loading_a_snapshot_moves_each_part_once() {
         .unwrap()
         .into_iter()
         .map(|object| object.path)
-        .find(|path| path.snapshot_id().is_some())
+        .find(|path| path.snapshot_file_id().is_some())
         .expect("the snapshot is uploaded");
     let size = group.storage.status(&snapshot).await.unwrap().expect("the snapshot").size;
     assert!(size > 2 * PART as u64, "the snapshot spans several parts: {size}");

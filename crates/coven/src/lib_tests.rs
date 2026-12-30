@@ -29,11 +29,11 @@ async fn storage_metadata_and_snapshot_subjects_are_available_through_the_facade
     });
     assert_eq!(checksum, None);
 
-    let snapshot: SnapshotId = path.snapshot_id().unwrap();
+    let snapshot: SnapshotFileId = path.snapshot_file_id().unwrap();
     assert_eq!(snapshot.device, device);
     assert_eq!(snapshot.number, 3);
     assert_eq!(snapshot.audience, Audience::Store);
     let record =
-        PendingRecord::new(PendingSubject::Snapshot(snapshot), PendingReason::Missing { path });
+        PendingRecord::new(PendingSubject::SnapshotFile(snapshot), PendingReason::Missing { path });
     assert_eq!(record.retry(), Retry::Automatic);
 }

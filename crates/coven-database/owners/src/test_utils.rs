@@ -109,7 +109,7 @@ pub fn signer() -> coven_crypto::SigningKey {
 /// sync stages an opened body (§16.2).
 pub async fn stage_plaintext(
     database: &crate::StoreDatabase,
-    id: coven_format::admin::SnapshotId,
+    id: coven_format::admin::SnapshotFileId,
     prefix: coven_format::sealed_snapshot::SnapshotObjectPrefix,
     mut input: impl std::io::Read,
 ) -> Result<crate::SnapshotStaging, coven_database_base::DbError> {
@@ -238,7 +238,7 @@ impl coven_database_domains::Authorship for TestAuthorship {
 
     fn raise(
         &self,
-        _snapshot: &coven_format::admin::SnapshotId,
+        _snapshot: &coven_format::admin::SnapshotFileId,
     ) -> Result<Option<coven_database_domains::AttestingRaise>, coven_database_base::DbError> {
         Ok(None)
     }

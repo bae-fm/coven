@@ -1,7 +1,7 @@
 //! Membership and audience state after one committed sequence prefix.
 use crate::DbError;
 use coven_crypto::MemberPublicKeys;
-use coven_format::admin::{MemberRole, SnapshotId};
+use coven_format::admin::{MemberRole, SnapshotFileId};
 use coven_foundation::id_source::{CircleId, DeviceId, MemberId, StoreId};
 use coven_merge::{Audience, Slot};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,7 +17,7 @@ pub enum Boundary {
         /// The reset's counted slot.
         entry: Slot,
         /// Its snapshot, including the audience.
-        snapshot: SnapshotId,
+        snapshot: SnapshotFileId,
     },
 }
 
@@ -31,7 +31,7 @@ impl Boundary {
     }
 
     /// The immutable snapshot named by this boundary.
-    pub fn snapshot(&self) -> &SnapshotId {
+    pub fn snapshot(&self) -> &SnapshotFileId {
         match self {
             Self::SchemaChange(version) => &version.snapshot,
             Self::Reset { snapshot, .. } => snapshot,
@@ -40,12 +40,12 @@ impl Boundary {
 
     /// The no-op rule for a raise: one that doesn't go past the version its
     /// audience has reached, a circle's base included, changes nothing.
-    pub fn schema_in_place(state: &StoreState, version: u32, snapshot: &SnapshotId) -> bool {
+    pub fn schema_in_place(state: &StoreState, version: u32, snapshot: &SnapshotFileId) -> bool {
         version <= state.reached(&snapshot.audience)
     }
 
     /// Repeating the current reset does not introduce a new boundary.
-    pub fn reset_in_place(state: &StoreState, snapshot: &SnapshotId) -> bool {
+    pub fn reset_in_place(state: &StoreState, snapshot: &SnapshotFileId) -> bool {
         state.resets.get(&snapshot.audience) == Some(snapshot)
     }
 
@@ -100,7 +100,7 @@ pub struct StoreState {
     /// [`Self::reached`] gives an audience's version, a circle's base included.
     pub schema: BTreeMap<Audience, StoreVersion>,
     /// The last kept reset of each audience (§19.4).
-    pub resets: BTreeMap<Audience, SnapshotId>,
+    pub resets: BTreeMap<Audience, SnapshotFileId>,
 }
 
 impl StoreState {
@@ -316,7 +316,7 @@ pub struct StoreVersion {
     /// The raised schema version.
     pub number: u32,
     /// The snapshot in this version.
-    pub snapshot: SnapshotId,
+    pub snapshot: SnapshotFileId,
     /// The kept raise that selected it.
     pub entry: Slot,
 }

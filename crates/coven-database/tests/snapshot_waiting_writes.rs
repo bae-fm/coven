@@ -534,7 +534,7 @@ async fn a_reload_keeps_no_refused_announcements_original() {
             },
             accepted: accepted.then(|| {
                 coven_format::test_utils::announced(
-                    coven_format::admin::SnapshotId {
+                    coven_format::admin::SnapshotFileId {
                         audience: Audience::Store,
                         device: ben,
                         number: slot,

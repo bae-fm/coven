@@ -39,17 +39,17 @@ impl Wire for MemberRole {
     }
 }
 
-/// A snapshot's identity without a storage path (§16.2).
+/// One file of a snapshot, identified by its storage path (§16.2).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct SnapshotId {
-    /// The rows the snapshot covers.
+pub struct SnapshotFileId {
+    /// The audience whose rows the file lists.
     pub audience: Audience,
-    /// The device that wrote the snapshot.
+    /// The device that wrote the file.
     pub device: DeviceId,
-    /// The positive number in this device's snapshot sequence.
+    /// The file's positive number among that device's snapshot files.
     pub number: u64,
 }
-wire_struct!(SnapshotId, audience, device, number);
+wire_struct!(SnapshotFileId, audience, device, number);
 
 /// A circle that creating a store or admitting a member makes, with the
 /// commitment to the circle key it introduces (§10.3, §13.2, D6). A creation's

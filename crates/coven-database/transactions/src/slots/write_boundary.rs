@@ -135,7 +135,7 @@ pub fn replace(
 /// The slot of the raise whose snapshot is `snapshot`, if one is.
 pub fn raised_by(
     database: &StoreSql,
-    snapshot: &coven_format::admin::SnapshotId,
+    snapshot: &coven_format::admin::SnapshotFileId,
 ) -> Result<Option<Slot>, DbError> {
     Ok(database
         .query(

@@ -17,7 +17,7 @@ use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
 use coven_database_domains::staging::snapshot_layout::staged_table_name;
 use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_format::{
-    admin::SnapshotId,
+    admin::SnapshotFileId,
     merge_fields,
     sealed_snapshot::SnapshotObjectPrefix,
     snapshot::{SnapshotHeader, SnapshotRecord},
@@ -278,7 +278,7 @@ impl InputDatabase {
 /// records, as by a cancelled or panicking caller, it removes them.
 pub struct SnapshotStaging {
     database: StoreDatabase,
-    expected: SnapshotId,
+    expected: SnapshotFileId,
     /// Absent once the load that read them removed them.
     tables: Option<StagedTables>,
     phase: Phase,
@@ -371,7 +371,7 @@ impl StoreDatabase {
     /// (§16.2). Nothing outside the loader reads what it stages.
     pub async fn stage_snapshot(
         &self,
-        id: SnapshotId,
+        id: SnapshotFileId,
         prefix: SnapshotObjectPrefix,
     ) -> Result<SnapshotStaging, DbError> {
         let (tables, inserts) =
@@ -619,7 +619,7 @@ fn stage(
     )]
     call: &StoreCall<'_>,
     schema: &WriteSchema,
-    expected: &SnapshotId,
+    expected: &SnapshotFileId,
     staging: i64,
     state: &mut StagingState,
     mut bytes: &[u8],
@@ -915,7 +915,7 @@ fn put_parents<'a>(
 
 fn check_header(
     schema: &WriteSchema,
-    expected: &SnapshotId,
+    expected: &SnapshotFileId,
     header: &SnapshotHeader,
 ) -> Result<(), DbError> {
     if header.id != *expected {

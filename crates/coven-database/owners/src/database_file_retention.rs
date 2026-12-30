@@ -25,7 +25,7 @@ impl StoreDatabase {
     /// A snapshot whose absence was confirmed by an exact read or deletion.
     pub async fn snapshot_absent(
         &self,
-        id: coven_format::admin::SnapshotId,
+        id: coven_format::admin::SnapshotFileId,
     ) -> Result<bool, DbError> {
         self.call(move |inner| {
                         inner.access.with_reader(|db, _| Ok(db.query_row(
@@ -38,7 +38,7 @@ impl StoreDatabase {
     /// was kept of it.
     pub async fn record_absent_snapshot(
         &self,
-        id: coven_format::admin::SnapshotId,
+        id: coven_format::admin::SnapshotFileId,
     ) -> Result<(), DbError> {
         self.call(move |inner| {
             let number = std::num::NonZeroU64::new(id.number).ok_or(DbError::DamagedDatabase)?;
@@ -64,7 +64,7 @@ impl StoreDatabase {
     pub async fn forget_announcements(
         &self,
         slots: BTreeSet<Slot>,
-        snapshots: BTreeSet<coven_format::admin::SnapshotId>,
+        snapshots: BTreeSet<coven_format::admin::SnapshotFileId>,
         listings: Vec<coven_database_domains::NewOperation>,
     ) -> Result<(), DbError> {
         self.call(move |inner| {

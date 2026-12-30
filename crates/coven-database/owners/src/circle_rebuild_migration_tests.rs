@@ -339,8 +339,11 @@ async fn counted_frames(db: &StoreDatabase, audience: Audience) -> SnapshotFrame
     let metadata = std::sync::Arc::new(std::sync::Mutex::new(None));
     let output = frames.clone();
     let start = metadata.clone();
-    let id =
-        coven_format::admin::SnapshotId { audience, device: db.local_device().unwrap(), number: 1 };
+    let id = coven_format::admin::SnapshotFileId {
+        audience,
+        device: db.local_device().unwrap(),
+        number: 1,
+    };
     db.write_counted_snapshot(
         id,
         KeyId(uuid::Uuid::from_u128(7)),
@@ -569,8 +572,8 @@ async fn rebuilt_to_the_end(
     rebuild
 }
 
-fn circle_snapshot_id(holder: &Holder) -> coven_format::admin::SnapshotId {
-    coven_format::admin::SnapshotId {
+fn circle_snapshot_id(holder: &Holder) -> coven_format::admin::SnapshotFileId {
+    coven_format::admin::SnapshotFileId {
         audience: Audience::Circle(garden()),
         device: holder.store.device(),
         number: 1,
@@ -585,7 +588,7 @@ async fn install(
     holder: &Holder,
     marker: &WriteRecord,
     next: &[WriteRecord],
-    store: (coven_format::admin::SnapshotId, crate::SnapshotStaging),
+    store: (coven_format::admin::SnapshotFileId, crate::SnapshotStaging),
     circle: crate::SnapshotStaging,
 ) {
     let state = holder.db.store_state().await.unwrap();

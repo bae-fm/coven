@@ -181,7 +181,7 @@ fn pending_subjects_keep_their_variant_and_snapshot_order() {
     use uuid::Uuid;
 
     let snapshot = |audience, device, number| {
-        PendingSubject::Snapshot(SnapshotId { audience, device: DeviceId(device), number })
+        PendingSubject::SnapshotFile(SnapshotFileId { audience, device: DeviceId(device), number })
     };
     let expected = vec![
         PendingSubject::Write(WriteId { device: DeviceId(9), number: 9 }),
@@ -207,7 +207,7 @@ fn pending_subjects_keep_their_variant_and_snapshot_order() {
     let mut subjects: Vec<_> = expected.iter().rev().cloned().collect();
     subjects.sort();
     assert_eq!(subjects, expected);
-    let encoded = r#"{"Snapshot":["store",2,1]}"#;
+    let encoded = r#"{"SnapshotFile":["store",2,1]}"#;
     assert_eq!(serde_json::to_string(&subjects[5]).unwrap(), encoded);
     assert_eq!(serde_json::from_str::<PendingSubject>(encoded).unwrap(), subjects[5]);
 }

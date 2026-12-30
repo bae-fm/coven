@@ -575,7 +575,7 @@ async fn a_waiting_raise_keeps_ordinary_snapshots_behind_it() {
     let own = async |ana: &Device| {
         let device = ana.handle.device_id();
         stored(&ana.storage, ana.store, |path| {
-            path.snapshot_id().is_some_and(|snapshot| snapshot.device == device)
+            path.snapshot_file_id().is_some_and(|snapshot| snapshot.device == device)
         })
         .await
         .len()

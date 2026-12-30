@@ -9,7 +9,7 @@ use coven_database::test_utils::TestAuthorship;
 use coven_database::{AttestingRaise, Authorship, StoreDatabase};
 use coven_database_base::{DbError, SyncedTable};
 use coven_database_transactions::Migration;
-use coven_format::admin::SnapshotId;
+use coven_format::admin::SnapshotFileId;
 use coven_format::authorship::WriteEvidence;
 use coven_format::snapshot::{SnapshotEncoder, SnapshotRecord};
 use coven_format::value::Value;
@@ -89,7 +89,7 @@ async fn audience_raise_frames(
     let device = coven_database::test_support::local_device(db);
     let written = db
         .write_raise_snapshot(
-            SnapshotId { audience, device, number },
+            SnapshotFileId { audience, device, number },
             version,
             KEY,
             hasher(),
@@ -181,7 +181,7 @@ async fn the_capture_stops_at_the_marker_and_later_app_writes_stay_outside() {
     // A raise captured at another version cannot be sealed under this one.
     assert!(db
         .write_raise_snapshot(
-            SnapshotId { audience: Audience::Store, device, number: 8 },
+            SnapshotFileId { audience: Audience::Store, device, number: 8 },
             3,
             KEY,
             hasher(),
@@ -387,7 +387,7 @@ async fn a_raise_snapshot_after_another_slot_applies_fails_as_capture_changed() 
     assert!(capture.covers < db.applied_slot().await.unwrap());
     coven_database::test_support::publish_through(&db, capture.through.number).await.unwrap();
     let device = coven_database::test_support::local_device(&db);
-    let id = SnapshotId { audience: Audience::Store, device, number: 3 };
+    let id = SnapshotFileId { audience: Audience::Store, device, number: 3 };
     let refused = db
         .write_raise_snapshot(
             id,
@@ -666,7 +666,7 @@ fn owned_notes() -> Vec<SyncedTable> {
 
 /// A history that holds the announcement of the raise snapshot `snapshot`.
 struct Announced {
-    snapshot: SnapshotId,
+    snapshot: SnapshotFileId,
     raise: AttestingRaise,
 }
 
@@ -679,7 +679,7 @@ impl Authorship for Announced {
         TestAuthorship.hasher(audience, key)
     }
 
-    fn raise(&self, snapshot: &SnapshotId) -> Result<Option<AttestingRaise>, DbError> {
+    fn raise(&self, snapshot: &SnapshotFileId) -> Result<Option<AttestingRaise>, DbError> {
         Ok((*snapshot == self.snapshot).then_some(self.raise))
     }
 }

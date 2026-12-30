@@ -571,7 +571,7 @@ impl SequenceHistory {
         first: &RebuildStep,
         database: RebuildDatabase,
     ) -> Result<(), SyncError> {
-        let id = coven_format::admin::SnapshotId {
+        let id = coven_format::admin::SnapshotFileId {
             audience: audience.clone(),
             device: self.device,
             number: self.database.reserve_snapshot_number().await?.get(),

@@ -48,7 +48,9 @@ async fn uploaded(
     group.storage.set_faults(Faults::none()).await;
     let bodies = device.storage.request_trace().split_off(traced);
     let body = bodies.into_iter().find_map(|request| match request {
-        coven_storage::test_utils::MemoryRequest::Create(path) if path.snapshot_id().is_some() => {
+        coven_storage::test_utils::MemoryRequest::Create(path)
+            if path.snapshot_file_id().is_some() =>
+        {
             Some(path)
         }
         _ => None,

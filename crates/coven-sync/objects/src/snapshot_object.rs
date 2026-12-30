@@ -7,7 +7,7 @@ use crate::{
 use coven_crypto::{MemberIdentity, Signature, StoreKeyring, SIGNATURE_LEN};
 use coven_database::StoreDatabase;
 use coven_format::{
-    admin::SnapshotId,
+    admin::SnapshotFileId,
     floor::OriginalSlot,
     path::ObjectPath,
     sealed_key::KeyCopyPrefix,
@@ -48,7 +48,7 @@ pub struct SnapshotObject {
 /// The path of the snapshot `id` in `store`.
 pub fn path(
     store: coven_foundation::id_source::StoreId,
-    id: &SnapshotId,
+    id: &SnapshotFileId,
 ) -> Result<ObjectPath, SyncError> {
     Ok(ObjectPath::snapshot(
         store,
@@ -161,7 +161,7 @@ impl SnapshotObject {
     pub(crate) fn verify_prefix(
         &self,
         history: &History,
-        id: &SnapshotId,
+        id: &SnapshotFileId,
     ) -> Result<(), SyncError> {
         let path = &self.input.object().path;
         let (author, signer) =

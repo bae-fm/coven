@@ -2,7 +2,7 @@
 use crate::{BoundaryCoverage, IncomingSlot};
 use coven_database_base::StoreState;
 use coven_database_domains::OperationUpdate;
-use coven_format::admin::{MemberRole, SnapshotId, StoreChange};
+use coven_format::admin::{MemberRole, SnapshotFileId, StoreChange};
 use coven_foundation::id_source::{CircleId, MemberId};
 use coven_merge::{Audience, Slot};
 use std::collections::BTreeSet;
@@ -23,7 +23,7 @@ pub struct RoleChange {
 /// One of the files that a stored snapshot is made of.
 pub struct SnapshotInput<R> {
     /// Expected object identity.
-    pub id: SnapshotId,
+    pub id: SnapshotFileId,
     /// Its staged records, from a body that authenticated (§16.2).
     pub input: R,
 }
@@ -51,7 +51,7 @@ pub enum SnapshotSource<R> {
 
 impl<R> SnapshotSource<R> {
     /// The stored snapshot that is the one file `id`, staged as `input`.
-    pub fn file(id: SnapshotId, input: R) -> Self {
+    pub fn file(id: SnapshotFileId, input: R) -> Self {
         Self::Stored { audience: id.audience.clone(), files: vec![SnapshotInput { id, input }] }
     }
 }

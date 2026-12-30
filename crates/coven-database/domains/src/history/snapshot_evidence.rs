@@ -27,7 +27,7 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{counter, decoded, encoded};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
-use coven_format::admin::SnapshotId;
+use coven_format::admin::SnapshotFileId;
 use coven_format::authorship::{
     Attestation, AttestedLeaf, Evidence, Leaf, Multiproof, WriteEvidence,
 };
@@ -51,7 +51,7 @@ pub trait Authorship: Send + Sync {
 
     /// What the announcement of the raise snapshot `snapshot` says its signer
     /// attested, if history holds such an announcement.
-    fn raise(&self, snapshot: &SnapshotId) -> Result<Option<AttestingRaise>, DbError>;
+    fn raise(&self, snapshot: &SnapshotFileId) -> Result<Option<AttestingRaise>, DbError>;
 }
 
 /// What history holds of one raise snapshot's attestation (D7.5).
@@ -77,7 +77,7 @@ fn missing(write: WriteId) -> DbError {
 /// What this device keeps of one applied raise's attestation, and which of
 /// its openings the snapshot being written needs.
 struct Held {
-    snapshot: SnapshotId,
+    snapshot: SnapshotFileId,
     version: u32,
     after: u32,
     key: KeyId,
@@ -108,7 +108,8 @@ fn held(db: &StoreSql, audience: &Audience) -> Result<Vec<(Held, Vec<AttestedLea
     for (device, number, version, after, key, proof, hashes) in rows {
         let proof = decoded(merge_fields::decode_multiproof(&proof))?;
         let leaves = proof.attested()?;
-        let snapshot = SnapshotId { device, number: counter(number)?, audience: audience.clone() };
+        let snapshot =
+            SnapshotFileId { device, number: counter(number)?, audience: audience.clone() };
         let hashes = hash_list(&hashes)?;
         let keep = vec![false; leaves.len()];
         all.push((Held { snapshot, version, after, key, proof, hashes, keep }, leaves));
@@ -193,7 +194,7 @@ pub fn evidence(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
-    id: &SnapshotId,
+    id: &SnapshotFileId,
     attester: Option<&Attester>,
 ) -> Result<SnapshotEvidence, DbError> {
     let audience = &id.audience;
@@ -438,7 +439,7 @@ pub struct AuthenticatedWrite {
 /// snapshot.
 pub fn authenticate(
     authorship: &dyn Authorship,
-    loading: &SnapshotId,
+    loading: &SnapshotFileId,
     evidence: Evidence,
 ) -> Result<Authenticated, DbError> {
     let invalid = coven_database_base::snapshot_error::invalid;

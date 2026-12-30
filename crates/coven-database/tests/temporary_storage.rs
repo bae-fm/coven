@@ -3,7 +3,7 @@
 //! the folder is named before any store opens.
 use coven_database::{set_temporary_directory, DatabaseBuilder, TemporaryDirectoryError};
 use coven_format::{
-    admin::SnapshotId,
+    admin::SnapshotFileId,
     sealed_snapshot::SnapshotObjectPrefix,
     sequence::Purpose,
     snapshot::{LastClaim, SnapshotEncoder, SnapshotHeader, SnapshotRecord, SECTIONS},
@@ -15,7 +15,7 @@ use coven_foundation::{
 use coven_merge::Audience;
 
 /// A store snapshot of `claims` last-claim records, about 57 bytes each.
-fn claims_snapshot(id: &SnapshotId, covers: u64, claims: u64) -> Vec<u8> {
+fn claims_snapshot(id: &SnapshotFileId, covers: u64, claims: u64) -> Vec<u8> {
     let mut counts = [0; SECTIONS];
     counts[coven_format::snapshot::section::CLAIM] = claims;
     let (mut encoder, mut bytes) = SnapshotEncoder::start(SnapshotHeader {
@@ -73,7 +73,7 @@ async fn staged_records_spill_to_files_in_the_named_temporary_folder() {
 
     // 60,000 records, about 3 MB staged: past the connection's 2 MiB
     // cache, so the temporary database must be a file.
-    let id = SnapshotId { device: DeviceId(99), number: 1, audience: Audience::Store };
+    let id = SnapshotFileId { device: DeviceId(99), number: 1, audience: Audience::Store };
     let prefix = SnapshotObjectPrefix {
         audience: Audience::Store,
         key: coven_foundation::id_source::KeyId(uuid::Uuid::from_u128(1)),

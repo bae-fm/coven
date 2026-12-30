@@ -3,7 +3,8 @@
 use crate::Operations;
 use coven_crypto::{DerivedKeys, MemberIdentity, StoreKeyring};
 use coven_format::{
-    admin::SnapshotId, sealed_snapshot::SnapshotObjectPrefix, sequence::Purpose, snapshot::section,
+    admin::SnapshotFileId, sealed_snapshot::SnapshotObjectPrefix, sequence::Purpose,
+    snapshot::section,
 };
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::{
@@ -17,8 +18,8 @@ use serde::{Deserialize, Serialize};
 /// The snapshot a request asked for, as captured.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Capture {
-    #[serde(with = "coven_sync_base::pending_encoding::snapshot_id")]
-    pub(crate) id: SnapshotId,
+    #[serde(with = "coven_sync_base::pending_encoding::snapshot_file_id")]
+    pub(crate) id: SnapshotFileId,
     #[serde(with = "purpose")]
     pub(crate) purpose: Purpose,
     pub(crate) key: KeyId,
@@ -54,7 +55,7 @@ impl crate::journaled_operation::SequenceOperation {
     /// uploading, announcing, activating or finishing, or whose upload it
     /// deletes. Its journal still owns the references the capture
     /// holds (§17.10), and a listing of its folder leaves it (§16.8).
-    pub fn snapshot(&self) -> Option<&SnapshotId> {
+    pub fn snapshot(&self) -> Option<&SnapshotFileId> {
         use crate::journaled_operation::{OperationProgress, OperationStep};
         let (OperationProgress::Running(step) | OperationProgress::Undo { step, .. }) =
             &self.progress;

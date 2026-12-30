@@ -12,7 +12,7 @@ use coven_database::test_utils::stage_plaintext;
 use coven_database::StoreDatabase;
 use coven_database_base::{DbError, OldWrites, RowIdentity, SnapshotError, SyncedTable};
 use coven_database_transactions::Migration;
-use coven_format::admin::SnapshotId;
+use coven_format::admin::SnapshotFileId;
 use coven_format::authorship::Evidence;
 use coven_format::snapshot::SnapshotRecord;
 use coven_format::value::Value;
@@ -145,7 +145,7 @@ async fn a_file_has_the_rows_that_changed_and_the_writes_they_need() {
 /// left no staged record and no row. The failure has the digest of the refused
 /// file as a second staging has it, by which the device tells the file's own
 /// damage from its disk's (§19.1).
-async fn refused(files: &[SnapshotFrames]) -> (SnapshotId, DbError) {
+async fn refused(files: &[SnapshotFrames]) -> (SnapshotFileId, DbError) {
     let store = TestStore::new();
     let db = open(&store).await;
     let refused = match load_files(&db, files).await {

@@ -4,7 +4,7 @@ use crate::history::History;
 use coven_crypto::{AuthorshipHasher, StoreKeyring};
 use coven_database::{AttestingRaise, Authorship, DbError, SnapshotError};
 use coven_format::{
-    admin::SnapshotId, authorship::WriteEvidence, sealed_write::WriteObjectPrefix,
+    admin::SnapshotFileId, authorship::WriteEvidence, sealed_write::WriteObjectPrefix,
     write_stream::WriteHeaderFrame,
 };
 use coven_foundation::id_source::{KeyId, StoreId};
@@ -20,7 +20,7 @@ pub struct SnapshotAuthorship {
     pub ring: StoreKeyring,
     /// The snapshot a rebuild on this device wrote, which no announcement
     /// names, with what it attests.
-    pub rebuilt: Option<(SnapshotId, AttestingRaise)>,
+    pub rebuilt: Option<(SnapshotFileId, AttestingRaise)>,
 }
 impl SnapshotAuthorship {
     /// The derived keys of `audience`'s key `key`, if this device holds it.
@@ -62,7 +62,7 @@ impl Authorship for SnapshotAuthorship {
     fn hasher(&self, audience: &Audience, key: KeyId) -> Result<AuthorshipHasher, DbError> {
         Ok(self.key(audience, key)?.authorship_hasher())
     }
-    fn raise(&self, snapshot: &SnapshotId) -> Result<Option<AttestingRaise>, DbError> {
+    fn raise(&self, snapshot: &SnapshotFileId) -> Result<Option<AttestingRaise>, DbError> {
         match &self.rebuilt {
             Some((rebuilt, raise)) if rebuilt == snapshot => Ok(Some(*raise)),
             _ => self.history.attesting_raise(snapshot),

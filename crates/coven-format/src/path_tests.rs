@@ -54,7 +54,10 @@ fn all_layouts_are_canonical_and_store_scoped() {
         assert_eq!(path.store(), STORE_ID);
         assert!(ObjectPrefix::all(STORE_ID).contains(&path));
         assert_eq!(ObjectPrefix::slots(STORE_ID).contains(&path), path.slot_number().is_some());
-        assert_eq!(ObjectPrefix::snapshots(STORE_ID).contains(&path), path.snapshot_id().is_some());
+        assert_eq!(
+            ObjectPrefix::snapshots(STORE_ID).contains(&path),
+            path.snapshot_file_id().is_some()
+        );
         let parts = path.components();
         for end in 1..parts.len() {
             validate_directory(&parts[..end].join("/")).unwrap();
@@ -84,7 +87,7 @@ fn file_scans_keep_device_prefixes_and_snapshot_paths_keep_their_audience() {
     assert!(!ObjectPrefix::device_files(STORE_ID, DeviceId(2)).contains(&path));
     for audience in [Audience::Store, Audience::Circle(CircleId(uuid::Uuid::from_u128(17)))] {
         let path = ObjectPath::snapshot(STORE_ID, audience.clone(), DeviceId(42), NonZeroU64::MIN);
-        let id = path.snapshot_id().unwrap();
+        let id = path.snapshot_file_id().unwrap();
         assert_eq!(id.audience, audience);
         assert_eq!(id.device, DeviceId(42));
         assert_eq!(id.number, 1);

@@ -86,7 +86,7 @@ impl StoreDatabase {
     /// breaking version, for its announcement (§16.3).
     pub async fn write_snapshot<B, F, E>(
         &self,
-        id: coven_format::admin::SnapshotId,
+        id: coven_format::admin::SnapshotFileId,
         earlier: Option<coven_format::next_file::EarlierSnapshot>,
         begin: B,
         emit: F,
@@ -130,7 +130,7 @@ impl StoreDatabase {
     /// that against.
     pub(crate) async fn write_counted_snapshot<B, F, E>(
         &self,
-        id: coven_format::admin::SnapshotId,
+        id: coven_format::admin::SnapshotFileId,
         key: coven_foundation::id_source::KeyId,
         hasher: coven_crypto::AuthorshipHasher,
         begin: B,
@@ -262,7 +262,7 @@ impl StoreDatabase {
     /// (§9.6).
     pub async fn write_raise_snapshot<B, F, E>(
         &self,
-        id: coven_format::admin::SnapshotId,
+        id: coven_format::admin::SnapshotFileId,
         version: u32,
         key: coven_foundation::id_source::KeyId,
         hasher: coven_crypto::AuthorshipHasher,

@@ -113,7 +113,7 @@ async fn each_kind_of_work_adds_the_requests_the_cost_table_names() {
         })
         .collect();
     assert_eq!(creates.len(), 2);
-    assert!(creates[0].snapshot_id().is_some() && creates[1].slot_number().is_some());
+    assert!(creates[0].snapshot_file_id().is_some() && creates[1].slot_number().is_some());
 
     // The floor write naming it, and the pass that wrote it reading that
     // floor back once, beside the quiet pass's floor read.

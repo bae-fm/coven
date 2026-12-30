@@ -714,7 +714,7 @@ async fn an_ordinary_announcement_forgets_the_slot_sizes_it_covers() {
                         object: vec![0; 10],
                     },
                     accepted: Some(coven_format::test_utils::announced(
-                        coven_format::admin::SnapshotId {
+                        coven_format::admin::SnapshotFileId {
                             audience: Audience::Store,
                             device: ben,
                             number: slot,
@@ -782,7 +782,7 @@ async fn a_refused_announcements_original_is_not_kept() {
                     },
                     accepted: accepted.then(|| {
                         coven_format::test_utils::announced(
-                            coven_format::admin::SnapshotId {
+                            coven_format::admin::SnapshotFileId {
                                 audience: Audience::Store,
                                 device: ben,
                                 number: slot,

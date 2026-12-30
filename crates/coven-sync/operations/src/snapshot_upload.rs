@@ -109,7 +109,7 @@ impl Operations {
         self.remove_artifact(&artifact.capture.name).await?;
         let number = self.database.reserve_snapshot_number().await?.get();
         let capture = Capture {
-            id: coven_format::admin::SnapshotId { number, ..artifact.capture.id },
+            id: coven_format::admin::SnapshotFileId { number, ..artifact.capture.id },
             name: format!("snapshot-{number}.sealed"),
             ..artifact.capture
         };

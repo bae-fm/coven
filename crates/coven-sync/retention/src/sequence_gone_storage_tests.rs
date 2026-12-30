@@ -170,7 +170,7 @@ async fn announcements_the_floor_passed_are_forgotten() {
         ana.retention.pass().await.unwrap();
         announced.push(ana.operations.snapshot(Audience::Store).await.unwrap());
     }
-    let probe = coven_format::admin::SnapshotId {
+    let probe = coven_format::admin::SnapshotFileId {
         audience: Audience::Store,
         device: ana.device,
         number: 1_000,

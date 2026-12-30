@@ -94,7 +94,7 @@ async fn an_abandoned_preparation_deletes_its_body_and_keeps_a_failed_deletion()
         .into_iter()
         .find_map(|request| match request {
             coven_storage::test_utils::MemoryRequest::Create(path)
-                if path.snapshot_id().is_some() =>
+                if path.snapshot_file_id().is_some() =>
             {
                 Some(path)
             }
@@ -198,7 +198,7 @@ fn announcement_by(
 ) -> (coven_format::sequence::SnapshotAnnouncement, coven_format::sequence::SlotHeader) {
     (
         coven_format::test_utils::announced(
-            coven_format::admin::SnapshotId {
+            coven_format::admin::SnapshotFileId {
                 audience: coven_merge::Audience::Store,
                 device: ben.device,
                 number: 99,
@@ -291,7 +291,7 @@ async fn of_two_announcements_with_equal_coverage_a_reload_uses_the_later() {
         .iter()
         .filter_map(|request| match request {
             coven_storage::test_utils::MemoryRequest::Read(path, ..)
-                if path.snapshot_id().is_some() =>
+                if path.snapshot_file_id().is_some() =>
             {
                 Some(path.clone())
             }

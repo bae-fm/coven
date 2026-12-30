@@ -63,7 +63,7 @@ fn a_database_failure_says_whether_the_disk_caused_it() {
         DbError::FileCleanup { write: Err(Box::new(full())), failures: vec![] },
         DbError::StagingCleanup { operation: Box::new(full()), cleanup: Box::new(full()) },
         DbError::Snapshot(crate::SnapshotError::Body {
-            snapshot: coven_format::admin::SnapshotId {
+            snapshot: coven_format::admin::SnapshotFileId {
                 audience: coven_merge::Audience::Store,
                 device: coven_foundation::id_source::DeviceId(1),
                 number: 1,

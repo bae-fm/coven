@@ -841,7 +841,7 @@ impl Operations {
                         };
                         let number = self.database.reserve_snapshot_number().await?.get();
                         OperationStep::Capturing(Capture {
-                            id: coven_format::admin::SnapshotId {
+                            id: coven_format::admin::SnapshotFileId {
                                 audience: request.audience.clone(),
                                 device: self.device,
                                 number,

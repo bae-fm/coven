@@ -265,7 +265,7 @@ reads.
 | `Timestamp` | `ms:u48 \| counter:u16 \| device:u64` | 16 bytes. Byte order is timestamp order ([§7.2](coven.md#72-timestamps)). |
 | `WriteId` | `device:u64 \| number:u64` | The number is at least 1, assigned at local commit. |
 | `Slot` | `u64` | A slot is at least 1. A consumed cursor, such as a snapshot's coverage, may be zero. |
-| `SnapshotId` | `audience:Audience \| device:DeviceId \| number:u64` | Names the D10 path of one file of a snapshot. The number is positive and only identifies an object. |
+| `SnapshotFileId` | `audience:Audience \| device:DeviceId \| number:u64` | Names the D10 path of one file of a snapshot. The number is positive and only identifies an object. |
 | `Audience` | `0`, or `1 \| circle:uuid` | The store sorts first, then circles by id. |
 | `Value` | `0` NULL, `1 \| i64`, `2 \| u64` (IEEE 754 bits), `3 \| text`, `4 \| bytes` | NaN and negative zero are refused. |
 | `RowId` | `table:name \| key:bytes \| audience:Audience` | `key` is an ordered key (D3). |
@@ -1087,11 +1087,11 @@ audience's state and the evidence old writes still need.
 A snapshot's plaintext is a header frame, its record frames in order, then an
 end frame (kind 7).
 
-The header (kind 5) is `id:SnapshotId | schema_version:u32 | counts:13×u64`:
+The header (kind 5) is `id:SnapshotFileId | schema_version:u32 | counts:13×u64`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `id` | `SnapshotId` | which file (D2) |
+| `id` | `SnapshotFileId` | which file (D2) |
 | `schema_version` | `u32` | the writing device's app schema version, the shape of the rows it holds: the audience's raised version (§18.3) or a later one reached only by additions |
 | `counts` | `13×u64` | the number of records in each section below |
 
@@ -1505,7 +1505,7 @@ neither.
   seals the raise's snapshot. Its root is the announcement's `attests` (D9).
 
 An attestation record is
-`snapshot:SnapshotId | key:KeyId | proof:Multiproof`:
+`snapshot:SnapshotFileId | key:KeyId | proof:Multiproof`:
 
 | Field | Meaning |
 | --- | --- |
@@ -1551,7 +1551,7 @@ these:
 - an attestation whose raise gave the table its owners;
 - an attestation of a raise before which the table had owners, when the claim
   names a migration write of the device that signed the raise: the `device` of the
-  attestation's `SnapshotId`. The write's evidence, with its header, shows that
+  attestation's `SnapshotFileId`. The write's evidence, with its header, shows that
   it is a migration write. The migration writes of D7.8 don't: they are the
   snapshot signer's word alone, and a circle's snapshot lists none.
 

@@ -706,7 +706,7 @@ impl AttestedLeaf {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attestation {
     /// The raise's snapshot, whose announcement holds the root.
-    pub snapshot: crate::admin::SnapshotId,
+    pub snapshot: crate::admin::SnapshotFileId,
     /// The audience key that hashes the leaves.
     pub key: coven_foundation::id_source::KeyId,
     /// The openings.

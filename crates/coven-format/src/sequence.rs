@@ -1,6 +1,6 @@
 //! Plaintext slot headers and snapshot announcements (D9).
 
-use crate::admin::{SnapshotId, StoreChange};
+use crate::admin::{SnapshotFileId, StoreChange};
 use crate::error::{require, Error, Rule};
 use crate::path::ObjectPath;
 use crate::value::{positive, Slot};
@@ -283,7 +283,7 @@ impl SnapshotAnnouncement {
     }
 
     /// The identity of the prepared file.
-    pub fn prepared_id(&self) -> Option<SnapshotId> {
+    pub fn prepared_id(&self) -> Option<SnapshotFileId> {
         self.prepared().map(|file| self.id(file))
     }
 
@@ -296,12 +296,12 @@ impl SnapshotAnnouncement {
     }
 
     /// The identity of `file`, one of the snapshot's.
-    pub fn id(&self, file: &SnapshotFile) -> SnapshotId {
-        SnapshotId { audience: self.audience.clone(), device: file.device, number: file.number }
+    pub fn id(&self, file: &SnapshotFile) -> SnapshotFileId {
+        SnapshotFileId { audience: self.audience.clone(), device: file.device, number: file.number }
     }
 
     /// The identities of the snapshot's files, in their order.
-    pub fn ids(&self) -> impl Iterator<Item = SnapshotId> + '_ {
+    pub fn ids(&self) -> impl Iterator<Item = SnapshotFileId> + '_ {
         self.files().iter().map(|file| self.id(file))
     }
 

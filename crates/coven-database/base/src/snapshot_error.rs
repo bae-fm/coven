@@ -9,7 +9,7 @@ pub enum SnapshotError {
     #[error("reload snapshot {snapshot:?}: {error}")]
     Body {
         /// The supplied snapshot's identity.
-        snapshot: coven_format::admin::SnapshotId,
+        snapshot: coven_format::admin::SnapshotFileId,
         /// The failed read or check.
         #[source]
         error: Box<crate::DbError>,

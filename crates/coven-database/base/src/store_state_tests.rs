@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Boundary, StoreVersion};
-use coven_format::admin::SnapshotId;
+use coven_format::admin::SnapshotFileId;
 use coven_foundation::id_source::{CircleId, DeviceId};
 use coven_merge::{slot, Audience};
 
@@ -60,11 +60,11 @@ fn only_circles_below_the_breaking_version_are_rebuilt() {
 
 #[test]
 fn an_established_version_does_not_select_a_later_preparation() {
-    let first = SnapshotId { audience: Audience::Store, device: DeviceId(1), number: 1 };
+    let first = SnapshotFileId { audience: Audience::Store, device: DeviceId(1), number: 1 };
     let mut state = StoreState::default();
     Boundary::SchemaChange(StoreVersion { number: 2, snapshot: first, entry: slot(4) })
         .apply(&mut state);
-    let later = SnapshotId { audience: Audience::Store, device: DeviceId(2), number: 1 };
+    let later = SnapshotFileId { audience: Audience::Store, device: DeviceId(2), number: 1 };
     assert!(Boundary::schema_in_place(&state, 2, &later));
     assert!(!Boundary::schema_in_place(&state, 3, &later));
 }

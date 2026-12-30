@@ -194,7 +194,7 @@ fn sqlites_full_disk_is_a_full_disk() {
     };
     let body = |error| {
         DbError::Snapshot(coven_database::SnapshotError::Body {
-            snapshot: coven_format::admin::SnapshotId {
+            snapshot: coven_format::admin::SnapshotFileId {
                 audience: coven_merge::Audience::Store,
                 device: DeviceId(1),
                 number: 1,
@@ -307,7 +307,7 @@ fn a_table_the_app_does_not_declare_needs_an_update(read: Read) {
     let error = match read {
         Read::Write => undeclared,
         Read::SnapshotBody => DbError::Snapshot(coven_database::SnapshotError::Body {
-            snapshot: coven_format::admin::SnapshotId {
+            snapshot: coven_format::admin::SnapshotFileId {
                 audience: coven_merge::Audience::Store,
                 device: DeviceId(1),
                 number: 1,
@@ -475,7 +475,7 @@ fn a_failed_writes_cleanup_follows_the_steps_own_error() {
 #[test]
 fn a_snapshots_invalid_write_evidence_refuses_the_snapshot() {
     use coven_database::SnapshotError;
-    let snapshot = coven_format::admin::SnapshotId {
+    let snapshot = coven_format::admin::SnapshotFileId {
         audience: coven_merge::Audience::Store,
         device: DeviceId(1),
         number: 1,

@@ -1465,8 +1465,8 @@ impl ObjectPath {
     /// The writer and number a floor body's path names.
     pub fn floor_body_id(&self) -> Option<(DeviceId, NonZeroU64)>;
 
-    /// The identity carried by a snapshot path.
-    pub fn snapshot_id(&self) -> Option<SnapshotId>;
+    /// The snapshot file that a snapshot path names.
+    pub fn snapshot_file_id(&self) -> Option<SnapshotFileId>;
 
     /// A snapshot written by a device (§16).
     pub fn snapshot(
@@ -2172,7 +2172,7 @@ pub enum SnapshotError {
     /// is the digest of its staged records as the failed read left them,
     /// which sync compares with a second staging's to tell damage on this
     /// device from the snapshot's own (§19.1).
-    Body { snapshot: SnapshotId, error: Box<DbError>, staged: Option<StagedDigest> },
+    Body { snapshot: SnapshotFileId, error: Box<DbError>, staged: Option<StagedDigest> },
     /// Reading the plaintext supplied by sync failed.
     Read(std::io::Error),
     /// A frame or its merge state failed the format's checks.
@@ -4656,7 +4656,7 @@ let moved = handle
 | | `cause` | the text of the error behind the record, written with it, when this run met that error and no app call received it; NULL otherwise (E5) |
 | | `move` | for a record about a move, such as its original found missing, the move, read as `MoveId` and joined to `coven_uploads.move`; NULL otherwise |
 | | `operation` | for a record about an operation, the operation, read as `i64` for `OperationId` and joined to `coven_invites.operation` and `coven_operations.operation`; NULL otherwise |
-| | `subject_kind` | the kind of `PendingSubject` the record is about, in snake case: `write`, `slot`, `key_copy`, `snapshot`, `upload`, `download`, `keep`, `move`, `operation`, `retention`, `audience` or `connection` |
+| | `subject_kind` | the kind of `PendingSubject` the record is about, in snake case: `write`, `slot`, `key_copy`, `snapshot_file`, `upload`, `download`, `keep`, `move`, `operation`, `retention`, `audience` or `connection` |
 | | `reason_kind` | the kind of `PendingReason` the record gives, in snake case: `missing`, `waits`, `key_unavailable`, `original`, `paused`, `failed` and so on, one for each variant |
 | | `original_path` | for a record whose reason is `original`, the original's path as the operating system's bytes, the form `coven_user_files.path` holds, so a join on it finds the original's row; NULL otherwise |
 | | `id` | the row's key, which SQLite picks: it names the row for live queries and means nothing else |
@@ -6890,7 +6890,7 @@ pub struct DamagedObject {
 }
 
 /// One file of an audience's snapshot, identified by its storage path (§16).
-pub struct SnapshotId {
+pub struct SnapshotFileId {
     pub audience: Audience,
     pub device: DeviceId,
     pub number: u64,
@@ -6918,7 +6918,7 @@ pub enum PendingSubject {
     Slot(Slot),
     KeyCopy { audience: Audience, key: KeyId, member: MemberId, sealing: SealingKey },
 
-    Snapshot(SnapshotId),
+    SnapshotFile(SnapshotFileId),
     /// This device's upload of a stored object, and its reads of its staged
     /// original while the upload waits.
     Upload { device: DeviceId, object: ObjectId },

@@ -38,7 +38,7 @@ async fn a_member_removed_from_a_circle_no_longer_snapshots_it() {
     let uploaded = |audience: Audience| {
         ben.storage.request_trace().into_iter().any(|request| {
             matches!(request, MemoryRequest::Create(path)
-            if path.snapshot_id().is_some_and(|snapshot| {
+            if path.snapshot_file_id().is_some_and(|snapshot| {
                 snapshot.device == ben.device_id() && snapshot.audience == audience
             }))
         })

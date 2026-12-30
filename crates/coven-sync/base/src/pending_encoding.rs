@@ -65,13 +65,13 @@ mod audiences {
     pub(super) struct Item(#[serde(with = "audience")] pub(super) Audience);
 }
 
-/// Serde for a `SnapshotId`.
-pub mod snapshot_id {
+/// Serde for a `SnapshotFileId`.
+pub mod snapshot_file_id {
     use super::*;
-    use coven_format::admin::SnapshotId;
+    use coven_format::admin::SnapshotFileId;
     /// Write the id as its audience, device and number.
     pub fn serialize<S: serde::Serializer>(
-        value: &SnapshotId,
+        value: &SnapshotFileId,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         let number = std::num::NonZeroU64::new(value.number)
@@ -81,10 +81,10 @@ pub mod snapshot_id {
     /// Read the id, refusing a zero number.
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<SnapshotId, D::Error> {
+    ) -> Result<SnapshotFileId, D::Error> {
         let (audience, device, number) =
             <(audiences::Item, DeviceId, std::num::NonZeroU64)>::deserialize(deserializer)?;
-        Ok(SnapshotId { audience: audience.0, device, number: number.get() })
+        Ok(SnapshotFileId { audience: audience.0, device, number: number.get() })
     }
 }
 

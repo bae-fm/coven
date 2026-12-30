@@ -443,7 +443,7 @@ fn a_raise_or_reset_of_a_deleted_circle_finds_its_target_gone() {
         household.history.announcements.insert(
             slot,
             announced(
-                coven_format::admin::SnapshotId {
+                coven_format::admin::SnapshotFileId {
                     audience: Audience::Circle(gifts),
                     device: DeviceId(1),
                     number: slot.get(),
@@ -474,7 +474,7 @@ fn a_raise_or_reset_of_a_deleted_circle_finds_its_target_gone() {
 #[test]
 fn the_applied_raises_announcement_of_a_snapshot_counts() {
     let mut history = History::default();
-    let snapshot = coven_format::admin::SnapshotId {
+    let snapshot = coven_format::admin::SnapshotFileId {
         audience: Audience::Store,
         device: DeviceId(1),
         number: 1,
@@ -497,7 +497,7 @@ fn the_applied_raises_announcement_of_a_snapshot_counts() {
 #[test]
 fn a_floor_keeps_the_schema_and_reset_selected_at_its_own_prefix() {
     let mut history = History::default();
-    let id = |number| coven_format::admin::SnapshotId {
+    let id = |number| coven_format::admin::SnapshotFileId {
         audience: Audience::Store,
         device: DeviceId(1),
         number,

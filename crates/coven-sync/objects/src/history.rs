@@ -5,7 +5,7 @@ use coven_database::{
     AdminEffect, DeviceStop, Removal, StoreCircle, StoreDevice, StoreMember, StoreState,
 };
 use coven_format::{
-    admin::{SnapshotId, StoreChange},
+    admin::{SnapshotFileId, StoreChange},
     sealed_key::{CopyBox, KeyCopyPrefix},
     sealed_slot::{BoxPlace, SlotObjectPrefix},
     sequence::{Purpose, SlotFrame, SlotHeader, SnapshotAnnouncement},
@@ -781,7 +781,7 @@ impl History {
     /// the one that counts.
     pub fn attesting_raise(
         &self,
-        snapshot: &SnapshotId,
+        snapshot: &SnapshotFileId,
     ) -> Result<Option<coven_database::AttestingRaise>, coven_database::DbError> {
         let mut found = None;
         for (slot, announcement) in &self.announcements {

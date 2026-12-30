@@ -95,7 +95,7 @@ pub use coven_database::{
     WalAutocheckpoint, WalCheckpoint,
 };
 pub use coven_database::{LocalBytes, NamespaceBytes};
-pub use coven_format::admin::{MemberRole, SnapshotId};
+pub use coven_format::admin::{MemberRole, SnapshotFileId};
 pub use coven_format::chunks::CHUNK_SIZE;
 pub use coven_format::value::StorageTime;
 pub use coven_format::{BothAccesses, MemberAccess};

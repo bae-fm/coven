@@ -418,7 +418,7 @@ pub fn begin_installing(
 /// other snapshot has one (§18.5).
 fn pending_stops(
     database: &StoreSql,
-    id: &coven_format::admin::SnapshotId,
+    id: &coven_format::admin::SnapshotFileId,
     rebuilt: bool,
 ) -> Result<PendingStops, DbError> {
     if rebuilt {

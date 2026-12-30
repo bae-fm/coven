@@ -850,7 +850,7 @@ impl CovenHandle {
         [u64; coven_format::snapshot::SECTIONS],
         coven_database::SnapshotWriteError<std::convert::Infallible>,
     > {
-        let id = coven_format::admin::SnapshotId {
+        let id = coven_format::admin::SnapshotFileId {
             audience: coven_merge::Audience::Store,
             device: self.device_id(),
             number: 1,

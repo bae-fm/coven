@@ -4,7 +4,7 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_state::*;
 use coven_database_base::write_encoding::{audience, counter, damaged, stored};
 use coven_database_base::DbError;
-use coven_format::admin::SnapshotId;
+use coven_format::admin::SnapshotFileId;
 use coven_foundation::id_source::{CircleId, DeviceId, MemberId, StoreId};
 use coven_merge::{Audience, Slot};
 use sqlive::rusqlite::{params, types::Type, Row};
@@ -299,7 +299,7 @@ pub fn retained_boundary(
     row: &sqlive::rusqlite::Row<'_>,
     first: usize,
 ) -> sqlive::rusqlite::Result<RetainedBoundary> {
-    let snapshot = SnapshotId {
+    let snapshot = SnapshotFileId {
         audience: audience(row, first + 2)?,
         device: row.get::<_, DeviceId>(first + 3)?,
         number: counter(row.get(first + 4)?)?,

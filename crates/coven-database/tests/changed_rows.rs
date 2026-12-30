@@ -8,7 +8,7 @@ use coven_database::test_utils::{idle_writers, TestAuthorship};
 use coven_database::StoreDatabase;
 use coven_database_base::{DbError, OldWrites, RowIdentity, SyncedTable};
 use coven_database_transactions::{IncomingSlot, Migration, SlotContent};
-use coven_format::admin::SnapshotId;
+use coven_format::admin::SnapshotFileId;
 use coven_format::floor::OriginalSlot;
 use coven_format::key::decode_key;
 use coven_format::sequence::{Purpose, SlotHeader, SnapshotContent, SnapshotFile};
@@ -60,7 +60,7 @@ fn announcement<W>(slot: u64, whole: u64, covers: u64) -> IncomingSlot<W> {
     let slot = coven_merge::slot(slot);
     let device = DeviceId(900);
     let mut accepted = announced(
-        SnapshotId { audience: Audience::Store, device, number: 1 },
+        SnapshotFileId { audience: Audience::Store, device, number: 1 },
         covers,
         Purpose::Ordinary,
     );

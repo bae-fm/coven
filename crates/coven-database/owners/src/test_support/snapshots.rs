@@ -2,7 +2,7 @@
 
 use crate::test_support::records;
 use crate::StoreDatabase;
-use coven_format::admin::SnapshotId;
+use coven_format::admin::SnapshotFileId;
 use coven_format::snapshot::SnapshotDecoder;
 use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
 use coven_format::snapshot_rows::{AppliedWrite, Stop};
@@ -80,8 +80,8 @@ pub fn unstored_title(records: &mut [SnapshotRecord]) {
     );
 }
 
-pub fn id(audience: Audience) -> SnapshotId {
-    SnapshotId { device: DeviceId(99), number: 1, audience }
+pub fn id(audience: Audience) -> SnapshotFileId {
+    SnapshotFileId { device: DeviceId(99), number: 1, audience }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,8 +109,11 @@ impl SnapshotFrames {
     }
     pub fn input(
         &self,
-    ) -> (SnapshotId, coven_format::sealed_snapshot::SnapshotObjectPrefix, std::io::Cursor<Vec<u8>>)
-    {
+    ) -> (
+        SnapshotFileId,
+        coven_format::sealed_snapshot::SnapshotObjectPrefix,
+        std::io::Cursor<Vec<u8>>,
+    ) {
         (decode(self).0.id, self.prefix.clone(), std::io::Cursor::new(self.concat()))
     }
 }
@@ -129,7 +132,7 @@ pub async fn frames(database: &StoreDatabase, audience: Audience) -> SnapshotFra
     frames_for(database, id(audience)).await
 }
 
-pub async fn frames_for(database: &StoreDatabase, id: SnapshotId) -> SnapshotFrames {
+pub async fn frames_for(database: &StoreDatabase, id: SnapshotFileId) -> SnapshotFrames {
     for record in records(database) {
         database.receive(record.into()).await.unwrap();
     }
@@ -137,14 +140,14 @@ pub async fn frames_for(database: &StoreDatabase, id: SnapshotId) -> SnapshotFra
 }
 
 /// The snapshot of the database as it stands, without applying its queue.
-pub async fn capture(database: &StoreDatabase, id: SnapshotId) -> SnapshotFrames {
+pub async fn capture(database: &StoreDatabase, id: SnapshotFileId) -> SnapshotFrames {
     capture_after(database, id, None).await
 }
 
 /// The file `id` of the database as it stands, that it adds to `earlier`.
 async fn capture_after(
     database: &StoreDatabase,
-    id: SnapshotId,
+    id: SnapshotFileId,
     earlier: Option<coven_format::next_file::EarlierSnapshot>,
 ) -> SnapshotFrames {
     let frames = Arc::new(Mutex::new(Vec::new()));
@@ -218,7 +221,7 @@ pub fn stream(
 /// named this snapshot.
 pub async fn load_one<R: std::io::Read + Send + 'static>(
     database: &StoreDatabase,
-    expected: SnapshotId,
+    expected: SnapshotFileId,
     prefix: coven_format::sealed_snapshot::SnapshotObjectPrefix,
     plaintext: R,
 ) -> Result<(), coven_database_base::DbError> {
@@ -229,7 +232,7 @@ pub async fn load_one<R: std::io::Read + Send + 'static>(
 /// [`load_one`], authenticating the snapshot's evidence by `authorship`.
 pub async fn load_one_by<R: std::io::Read + Send + 'static>(
     database: &StoreDatabase,
-    expected: SnapshotId,
+    expected: SnapshotFileId,
     prefix: coven_format::sealed_snapshot::SnapshotObjectPrefix,
     plaintext: R,
     authorship: Arc<dyn coven_database_domains::Authorship>,
@@ -244,7 +247,7 @@ pub async fn load_one_by<R: std::io::Read + Send + 'static>(
 /// `target`.
 pub async fn load_staged(
     database: &StoreDatabase,
-    expected: SnapshotId,
+    expected: SnapshotFileId,
     target: u64,
     staged: crate::SnapshotStaging,
     authorship: Arc<dyn coven_database_domains::Authorship>,
@@ -306,7 +309,7 @@ async fn load_source(
 /// after `after`, beside one of the slots before that lists far more rows.
 pub async fn file_after(database: &StoreDatabase, after: u64, number: u64) -> SnapshotFrames {
     let file = if after == 0 {
-        capture_after(database, SnapshotId { number, ..id(Audience::Store) }, None).await
+        capture_after(database, SnapshotFileId { number, ..id(Audience::Store) }, None).await
     } else {
         file_beside(database, after, 1_000, number).await
     };
@@ -327,7 +330,7 @@ pub async fn file_beside(
     let barred = Default::default();
     let earlier =
         coven_format::next_file::EarlierSnapshot { covers: through, files: vec![whole], barred };
-    capture_after(database, SnapshotId { number, ..id(Audience::Store) }, Some(earlier)).await
+    capture_after(database, SnapshotFileId { number, ..id(Audience::Store) }, Some(earlier)).await
 }
 
 /// The snapshot file with `header`, but for its counts, and `records`.

@@ -4,7 +4,7 @@
 use crate::retention_facet::sequence_retention::RetentionWork;
 use crate::Retention;
 use coven_database::{operation_kind, OperationRecord};
-use coven_format::admin::SnapshotId;
+use coven_format::admin::SnapshotFileId;
 use coven_format::sequence::{Purpose, SnapshotAnnouncement};
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{Audience, Slot};
@@ -22,9 +22,9 @@ pub(crate) struct JournaledWork {
     /// The snapshot files that an open operation owns: one being captured,
     /// uploaded, announced or activated, and that of a raise or reset that
     /// waits for its entry or its undo.
-    pub(crate) open: BTreeSet<SnapshotId>,
+    pub(crate) open: BTreeSet<SnapshotFileId>,
     /// The snapshot files queued for deletion.
-    pub(crate) deleting: BTreeSet<SnapshotId>,
+    pub(crate) deleting: BTreeSet<SnapshotFileId>,
     /// The devices gone for good whose folders a journaled listing will list.
     pub(crate) gone_listings: BTreeSet<DeviceId>,
     /// Whether a listing of this device's own folders is journaled.
@@ -122,7 +122,7 @@ impl Retention {
         let mut named = journaled.floors.clone();
         named.extend(floor.values().map(|(slot, _)| *slot));
         named.extend(rebuilds.iter().filter_map(|read| read.snapshot.map(|(slot, _)| slot)));
-        let replayed: BTreeSet<&SnapshotId> =
+        let replayed: BTreeSet<&SnapshotFileId> =
             rebuilds.iter().flat_map(|read| &read.replay).collect();
         let mut loadable = BTreeSet::new();
         for (slot, announcement) in &history.announcements {
@@ -181,7 +181,7 @@ impl Retention {
         &self,
         session: &Session,
         journaled: &JournaledWork,
-    ) -> Result<BTreeSet<SnapshotId>, SyncError> {
+    ) -> Result<BTreeSet<SnapshotFileId>, SyncError> {
         let loadable = self.loadable_announcements(session, journaled).await?;
         let mut files = journaled.open.clone();
         files.extend(loadable.iter().flat_map(|slot| session.history().announcements[slot].ids()));

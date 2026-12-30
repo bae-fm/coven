@@ -123,7 +123,7 @@ impl RebuildDatabase {
     /// removed, nothing stays staged in `into` and the failure is returned.
     pub async fn export(
         mut self,
-        id: coven_format::admin::SnapshotId,
+        id: coven_format::admin::SnapshotFileId,
         key: KeyId,
         hasher: coven_crypto::AuthorshipHasher,
         into: &StoreDatabase,
@@ -144,7 +144,7 @@ impl RebuildDatabase {
 
     async fn stage_export(
         &self,
-        id: coven_format::admin::SnapshotId,
+        id: coven_format::admin::SnapshotFileId,
         key: KeyId,
         hasher: coven_crypto::AuthorshipHasher,
         into: &StoreDatabase,

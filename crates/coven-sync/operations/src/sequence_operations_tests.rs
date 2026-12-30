@@ -219,8 +219,11 @@ async fn journal_store_snapshot(
     ben: &OperationsDevice,
 ) -> (coven_database::OperationId, ObjectPath) {
     let number = ben.database().reserve_snapshot_number().await.unwrap().get() + 1;
-    let id =
-        coven_format::admin::SnapshotId { audience: Audience::Store, device: ben.device, number };
+    let id = coven_format::admin::SnapshotFileId {
+        audience: Audience::Store,
+        device: ben.device,
+        number,
+    };
     let body = snapshot_object::path(group.store, &id).unwrap();
     let request = crate::Request::Snapshot(crate::SnapshotRequest {
         audience: Audience::Store,
@@ -474,7 +477,7 @@ async fn a_failed_undo_keeps_both_causes_in_the_journal_and_retries() {
             .into_iter()
             .find_map(|request| match request {
                 coven_storage::test_utils::MemoryRequest::Create(path)
-                    if path.snapshot_id().is_some() =>
+                    if path.snapshot_file_id().is_some() =>
                 {
                     Some(path)
                 }
@@ -710,14 +713,14 @@ async fn a_losing_raise_deletes_its_announced_body_and_publishes_no_entry() {
         .iter()
         .find_map(|request| match request {
             coven_storage::test_utils::MemoryRequest::Create(path)
-                if path.snapshot_id().is_some() =>
+                if path.snapshot_file_id().is_some() =>
             {
                 Some(path.clone())
             }
             _ => None,
         })
         .expect("Ben announced a body");
-    let announced = body.snapshot_id().unwrap();
+    let announced = body.snapshot_file_id().unwrap();
 
     ana.operations.raise_schema(Audience::Store, 2).await.unwrap();
     let operation = ben.database().operations().await.unwrap()[0].id;

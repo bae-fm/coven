@@ -3,7 +3,7 @@
 use super::pending_encoding as encoding;
 use crate::{OperationId, OperationKind, Refusal};
 use coven_database::{BuildId, OpenError, PendingValue, RebuildError};
-use coven_format::{admin::SnapshotId, path::ObjectPath};
+use coven_format::{admin::SnapshotFileId, path::ObjectPath};
 use coven_foundation::files::{SettingsError, StoreLockError};
 use coven_foundation::id_source::{DeviceId, FileId, KeyId, MemberId, ObjectId};
 use coven_merge::{Audience, Slot, WriteId};
@@ -118,8 +118,8 @@ pub enum PendingSubject {
         #[serde(with = "encoding::sealing")]
         sealing: coven_crypto::SealingKey,
     },
-    /// A numbered snapshot.
-    Snapshot(#[serde(with = "crate::pending_encoding::snapshot_id")] SnapshotId),
+    /// One file of a snapshot.
+    SnapshotFile(#[serde(with = "crate::pending_encoding::snapshot_file_id")] SnapshotFileId),
     /// This device's upload of a stored object, and its reads of its staged
     /// original while the upload waits.
     Upload {

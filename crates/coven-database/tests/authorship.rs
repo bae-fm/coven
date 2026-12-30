@@ -8,7 +8,7 @@ use coven_database::test_utils::TestAuthorship;
 use coven_database::StoreDatabase;
 use coven_database_base::{types, DbError, RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
-use coven_format::admin::SnapshotId;
+use coven_format::admin::SnapshotFileId;
 use coven_format::authorship::{CellKind, Evidence, Leaf, Multiproof, WriteEvidence};
 use coven_format::merge_fields;
 use coven_format::snapshot::{SnapshotEncoder, SnapshotRecord};
@@ -178,7 +178,8 @@ async fn a_write_by_this_devices_member_keeps_its_evidence() {
         assert_eq!(kept(table, &own), 1, "{table}");
         assert_eq!(kept(table, &other), 1, "{table}");
     }
-    let snapshot_id = SnapshotId { device: store.device(), number: 1, audience: Audience::Store };
+    let snapshot_id =
+        SnapshotFileId { device: store.device(), number: 1, audience: Audience::Store };
     let snapshot = frames_for(&db, snapshot_id.clone()).await;
     let carried: Vec<_> = evidence(&snapshot).iter().map(|evidence| evidence.write).collect();
     assert_eq!(carried, [own.header.position, other.header.position]);

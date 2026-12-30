@@ -349,7 +349,7 @@ async fn a_member_who_loaded_a_snapshot_writes_the_next_one() {
     let storage = &network.devices[0].storage;
     assert!(snapshots(storage, store).await.iter().any(|object| object
         .path
-        .snapshot_id()
+        .snapshot_file_id()
         .unwrap()
         .device
         == dan_device));
@@ -408,7 +408,10 @@ async fn loaded_before_notes_had_owners(second: Option<MemberRole>) -> Network {
 }
 
 /// The ids of the store snapshots that the device of `handle` has written.
-async fn own_snapshots(network: &Network, index: usize) -> Vec<coven_format::admin::SnapshotId> {
+async fn own_snapshots(
+    network: &Network,
+    index: usize,
+) -> Vec<coven_format::admin::SnapshotFileId> {
     let members = network.devices[index].handle.members().await.unwrap();
     let device = members.iter().find(|m| m.is_self).unwrap().devices.iter().find(|d| d.is_self);
     let device = device.unwrap().id;
@@ -416,7 +419,7 @@ async fn own_snapshots(network: &Network, index: usize) -> Vec<coven_format::adm
     snapshots(&network.devices[0].storage, store)
         .await
         .iter()
-        .map(|object| object.path.snapshot_id().unwrap())
+        .map(|object| object.path.snapshot_file_id().unwrap())
         .filter(|id| id.device == device && id.audience == coven_merge::Audience::Store)
         .collect()
 }
@@ -477,7 +480,7 @@ async fn a_member_raises_another_members_rows_to_owned() {
     let dan_device = members.iter().find(|m| m.is_self).unwrap().devices[0].id;
     let storage = &network.devices[0].storage;
     for object in snapshots(storage, store).await {
-        let snapshot = object.path.snapshot_id().unwrap();
+        let snapshot = object.path.snapshot_file_id().unwrap();
         if snapshot.device == dan_device && snapshot.audience == coven_merge::Audience::Store {
             storage.delete(&object.path).await.unwrap();
         }

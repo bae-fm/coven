@@ -12,7 +12,7 @@ use coven_database_domains::history::snapshot_view;
 use coven_format::next_file::EarlierSnapshot;
 use coven_format::snapshot_rows::KeptSlot;
 use coven_format::{
-    admin::SnapshotId,
+    admin::SnapshotFileId,
     merge_fields,
     snapshot::{section, SnapshotEncoder, SnapshotHeader, SnapshotRecord, SECTIONS},
     snapshot_rows::{AppliedWrite, SyncedColumn},
@@ -71,7 +71,7 @@ pub fn write<E>(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
-    id: SnapshotId,
+    id: SnapshotFileId,
     earlier: Option<&EarlierSnapshot>,
     attester: Option<&Attester>,
     begin: impl FnOnce(&SnapshotHeader) -> Result<(), E>,

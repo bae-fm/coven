@@ -5,7 +5,7 @@ use crate::test_support::{notes, TestStore, NOTES};
 use crate::StoreDatabase;
 use coven_database_base::{Boundary, DbError, StoreVersion};
 use coven_database_transactions::BoundaryCoverage;
-use coven_format::admin::{SnapshotId, StoreChange};
+use coven_format::admin::{SnapshotFileId, StoreChange};
 use coven_foundation::id_source::DeviceId;
 use coven_merge::slot;
 use coven_merge::{Audience, Slot};
@@ -64,7 +64,7 @@ impl StoreDatabase {
         let slot = slot(self.applied_slot().await? + 1);
         Ok(Boundary::SchemaChange(StoreVersion {
             number: version,
-            snapshot: SnapshotId { audience, device: DeviceId(98), number: slot.get() },
+            snapshot: SnapshotFileId { audience, device: DeviceId(98), number: slot.get() },
             entry: slot,
         }))
     }
@@ -137,7 +137,7 @@ impl StoreDatabase {
     ) -> Result<bool, DbError> {
         self.check_boundary_fixture(Boundary::Reset {
             entry,
-            snapshot: SnapshotId {
+            snapshot: SnapshotFileId {
                 audience: audience.clone(),
                 device: DeviceId(99),
                 number: entry.get(),

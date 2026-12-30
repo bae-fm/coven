@@ -10,7 +10,7 @@ use coven_database_base::write_schema::breaking_version;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_database_domains::history::own_states;
-use coven_format::admin::SnapshotId;
+use coven_format::admin::SnapshotFileId;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{Audience, WriteId};
 use sqlive::rusqlite::params;
@@ -327,7 +327,7 @@ pub fn captures(db: &StoreSql, device: DeviceId) -> Result<Vec<RaiseCapture>, Db
 /// Refuse the raise snapshot of `id`'s audience at `version` unless its
 /// capture still covers the applied slot and the capture's last write's claim
 /// settled.
-pub fn check(db: &StoreSql, id: &SnapshotId, version: u32) -> Result<(), DbError> {
+pub fn check(db: &StoreSql, id: &SnapshotFileId, version: u32) -> Result<(), DbError> {
     let capture = captures(db, id.device)?
         .into_iter()
         .find(|capture| capture.audience == id.audience && capture.version == version)

@@ -279,7 +279,7 @@ pub async fn stored(
 
 /// The snapshot bodies in storage.
 pub async fn snapshots(storage: &MemoryStorage, store: StoreId) -> Vec<StoredObject> {
-    stored(storage, store, |path| path.snapshot_id().is_some()).await
+    stored(storage, store, |path| path.snapshot_file_id().is_some()).await
 }
 
 /// A restore code as coven saves it in iCloud Keychain, with the name its

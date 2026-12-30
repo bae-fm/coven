@@ -2,7 +2,7 @@
 //! and the history at its coverage (§16.2, format.md D9).
 #![cfg(feature = "test-utils")]
 use coven_format::{
-    admin::{SnapshotId, StoreChange},
+    admin::{SnapshotFileId, StoreChange},
     floor::OriginalSlot,
     sealed_slot::{SlotKind, SlotObjectPrefix},
     sequence::{Purpose, SlotFrame, SlotHeader, SnapshotAnnouncement, SnapshotContent},
@@ -132,7 +132,7 @@ async fn a_refused_reset_stays_refused_once_the_announcement_that_decided_it_is_
     let mut kept = ana.database().kept_slots().await.unwrap();
     let last = kept.last().unwrap().original().slot.get();
     let announcement = |number, covers, purpose| {
-        let id = SnapshotId { audience: Audience::Store, device: ana.device_id(), number };
+        let id = SnapshotFileId { audience: Audience::Store, device: ana.device_id(), number };
         SlotFrame::Announcement(announced(id, covers, purpose))
     };
     let at = last + 1;

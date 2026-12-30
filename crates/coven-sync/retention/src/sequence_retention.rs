@@ -4,7 +4,7 @@ use crate::Retention;
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::operation_kind;
 use coven_database::{NewOperation, OperationRecord};
-use coven_format::{admin::SnapshotId, sequence::Purpose};
+use coven_format::{admin::SnapshotFileId, sequence::Purpose};
 use coven_foundation::id_source::{DeviceId, KeyId};
 use coven_merge::{Audience, Slot};
 use coven_storage::{ObjectPath, StorageFailure, StoredObject};
@@ -25,7 +25,7 @@ mod maturity;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum RetentionWork {
-    Snapshot(#[serde(with = "coven_sync_base::pending_encoding::snapshot_id")] SnapshotId),
+    Snapshot(#[serde(with = "coven_sync_base::pending_encoding::snapshot_file_id")] SnapshotFileId),
     /// Clear what a device gone for good left besides its files: end its
     /// uploads, then list its snapshot folders, deleting each file there that
     /// no load can read ([`Retention::stored_snapshot_files`]).
@@ -228,7 +228,7 @@ impl Retention {
             if forgotten.contains(slot) { &mut files } else { &mut named }
                 .extend(announcement.ids());
         }
-        let files: BTreeSet<SnapshotId> = files.difference(&named).cloned().collect();
+        let files: BTreeSet<SnapshotFileId> = files.difference(&named).cloned().collect();
         let devices: BTreeSet<DeviceId> = files.iter().map(|id| id.device).collect();
         let mut work = Vec::new();
         if devices.contains(&self.device) && !journaled.own_listing {

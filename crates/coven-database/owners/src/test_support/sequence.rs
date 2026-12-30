@@ -370,7 +370,7 @@ pub fn data(
 pub async fn reload<R: std::io::Read, W>(
     db: &StoreDatabase,
     snapshots: Vec<(
-        coven_format::admin::SnapshotId,
+        coven_format::admin::SnapshotFileId,
         coven_format::sealed_snapshot::SnapshotObjectPrefix,
         R,
     )>,

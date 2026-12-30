@@ -216,7 +216,7 @@ impl RebuildDatabase {
     /// Begin staging a snapshot into the rebuild's store (§16.2).
     pub async fn stage_snapshot(
         &self,
-        id: coven_format::admin::SnapshotId,
+        id: coven_format::admin::SnapshotFileId,
         prefix: coven_format::sealed_snapshot::SnapshotObjectPrefix,
     ) -> Result<crate::SnapshotStaging, DbError> {
         let Some(database) = &self.database else {

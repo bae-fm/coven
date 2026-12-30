@@ -40,7 +40,7 @@ pub fn timestamp() -> Timestamp {
 }
 /// The id of the file with the newest slots of the snapshot that `announcement`
 /// names.
-pub fn newest_file(announcement: &SnapshotAnnouncement) -> SnapshotId {
+pub fn newest_file(announcement: &SnapshotAnnouncement) -> SnapshotFileId {
     let newest = announcement.files().iter().max_by_key(|file| file.through);
     announcement.id(newest.expect("a snapshot has a file"))
 }
@@ -277,7 +277,7 @@ pub fn announcement() -> SnapshotAnnouncement {
 }
 /// The announcement of a snapshot for `purpose` in one file, `id`, that covers
 /// `covers`, at breaking version 0.
-pub fn announced(id: SnapshotId, covers: u64, purpose: Purpose) -> SnapshotAnnouncement {
+pub fn announced(id: SnapshotFileId, covers: u64, purpose: Purpose) -> SnapshotAnnouncement {
     let file = SnapshotFile {
         device: id.device,
         number: id.number,
@@ -383,7 +383,7 @@ pub fn merge_row_of(row: RowId, value: Value) -> MergeRow {
 /// The header for the fixture's snapshot sections.
 pub fn snapshot_header() -> SnapshotHeader {
     SnapshotHeader {
-        id: SnapshotId { device: DeviceId(1), number: 1, audience: Audience::Store },
+        id: SnapshotFileId { device: DeviceId(1), number: 1, audience: Audience::Store },
         schema_version: 2,
         after: 0,
         through: 9,

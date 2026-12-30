@@ -163,7 +163,7 @@ fn announced_to(
     covers: u64,
     purpose: Purpose,
 ) -> SnapshotAnnouncement {
-    let id = coven_format::admin::SnapshotId { audience, device: DeviceId(1), number };
+    let id = coven_format::admin::SnapshotFileId { audience, device: DeviceId(1), number };
     coven_format::test_utils::announced(id, covers, purpose)
 }
 

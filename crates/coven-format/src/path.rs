@@ -44,13 +44,13 @@ impl ObjectPath {
             _ => None,
         }
     }
-    /// The identity carried by a snapshot path.
-    pub fn snapshot_id(&self) -> Option<crate::admin::SnapshotId> {
+    /// The snapshot file that a snapshot path names.
+    pub fn snapshot_file_id(&self) -> Option<crate::admin::SnapshotFileId> {
         let rest = self.relative().strip_prefix("snapshots/")?;
         let (audience, rest) = rest.split_once('/').expect("validated snapshot path");
         let (device, number) = rest.split_once('/').expect("validated snapshot path");
         let audience: Audience = audience.parse().expect("validated audience");
-        Some(crate::admin::SnapshotId {
+        Some(crate::admin::SnapshotFileId {
             audience,
             device: DeviceId(device.parse().expect("validated device")),
             number: number.parse().expect("validated number"),

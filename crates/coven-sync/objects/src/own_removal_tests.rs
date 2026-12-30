@@ -5,7 +5,7 @@
 //! standing (§13.2, §15.5, §15.8, §15.9).
 use super::OwnRemoval;
 use coven_database::{AdminEffect, StoreState, StoreVersion};
-use coven_format::admin::{MemberRole, NewCircle, SnapshotId, StoreChange};
+use coven_format::admin::{MemberRole, NewCircle, SnapshotFileId, StoreChange};
 use coven_foundation::id_source::CircleId;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{slot, Audience};
@@ -451,7 +451,7 @@ fn lifecycles_match_lean(histories: Vec<Vec<Entry>>) {
         Audience::Store,
         StoreVersion {
             number: STORE,
-            snapshot: SnapshotId { audience: Audience::Store, device: DeviceId(1), number: 1 },
+            snapshot: SnapshotFileId { audience: Audience::Store, device: DeviceId(1), number: 1 },
             entry: slot(BEFORE),
         },
     );

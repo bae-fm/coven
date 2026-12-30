@@ -3,7 +3,7 @@
 
 use crate::history::History;
 use coven_format::{
-    admin::SnapshotId,
+    admin::SnapshotFileId,
     sequence::{Purpose, SnapshotAnnouncement},
 };
 use coven_merge::{Audience, Slot};
@@ -18,7 +18,7 @@ pub struct RebuildRead {
     /// The files of the store's raises and resets after the snapshot's
     /// coverage. A rebuild of several steps goes on from the file of the raise
     /// to the version that a step reached.
-    pub replay: Vec<SnapshotId>,
+    pub replay: Vec<SnapshotFileId>,
 }
 
 impl RebuildRead {

@@ -312,7 +312,7 @@ async fn an_abandoned_preparation_stays_history_and_supplies_no_snapshot() {
         .rev()
         .find_map(|request| match request {
             coven_storage::test_utils::MemoryRequest::Create(path)
-                if path.snapshot_id().is_some() =>
+                if path.snapshot_file_id().is_some() =>
             {
                 Some(path)
             }

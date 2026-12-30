@@ -644,7 +644,7 @@ impl Authorship for NoSnapshotEvidence {
     }
     fn raise(
         &self,
-        _: &coven_format::admin::SnapshotId,
+        _: &coven_format::admin::SnapshotFileId,
     ) -> Result<Option<coven_database::AttestingRaise>, DbError> {
         panic!("empty prefixes carry no evidence")
     }
@@ -653,13 +653,13 @@ impl Authorship for NoSnapshotEvidence {
 #[tokio::test]
 async fn snapshot_claim_digests_survive_loading_and_writing() {
     use coven_format::{
-        admin::SnapshotId,
+        admin::SnapshotFileId,
         sealed_snapshot::SnapshotObjectPrefix,
         sequence::Purpose,
         snapshot::{LastClaim, SnapshotEncoder, SnapshotHeader, SnapshotRecord, SECTIONS},
     };
     let (_temp, db) = open(false).await;
-    let id = SnapshotId { device: DeviceId(99), number: 1, audience: Audience::Store };
+    let id = SnapshotFileId { device: DeviceId(99), number: 1, audience: Audience::Store };
     let prefix = SnapshotObjectPrefix {
         audience: Audience::Store,
         key: coven_foundation::id_source::KeyId(uuid::Uuid::from_u128(1)),

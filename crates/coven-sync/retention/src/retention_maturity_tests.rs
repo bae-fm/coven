@@ -143,7 +143,7 @@ async fn a_circle_below_the_store_keeps_the_stores_snapshot_at_its_version() {
                 Audience::Circle(circle),
                 StoreVersion {
                     number: 2,
-                    snapshot: coven_format::admin::SnapshotId {
+                    snapshot: coven_format::admin::SnapshotFileId {
                         audience: Audience::Circle(circle),
                         ..announced.clone()
                     },
@@ -219,7 +219,7 @@ async fn the_bodies_a_rebuild_reads_survive_the_deletion_walk() {
         let (slot, _) = reads[0].snapshot.expect("the old store snapshot is the start");
         assert_eq!(slot, old);
         assert_eq!(reads[0].replay.len(), 2, "the reset and her raise are replayed over it");
-        let path = |id: &coven_format::admin::SnapshotId| {
+        let path = |id: &coven_format::admin::SnapshotFileId| {
             coven_sync_objects::snapshot_object::path(group.store, id).unwrap()
         };
         (

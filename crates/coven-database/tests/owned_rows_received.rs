@@ -576,7 +576,8 @@ impl Receipt for LoadedAlike {
         // The device holding the history writes the snapshot as its own, as
         // every device does.
         let device = coven_database::test_support::local_device(to);
-        let id = coven_format::admin::SnapshotId { device, number: 1, audience: Audience::Store };
+        let id =
+            coven_format::admin::SnapshotFileId { device, number: 1, audience: Audience::Store };
         let snapshot = coven_database::test_support::snapshots::frames_for(to, id).await;
         let (id, prefix, input) = snapshot.input();
         coven_database::test_support::snapshots::load_one(&fresh, id, prefix, input).await.unwrap();

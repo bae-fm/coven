@@ -78,7 +78,7 @@ impl Retention {
             for object in self.storage.list(&folder).await? {
                 let id = object
                     .path
-                    .snapshot_id()
+                    .snapshot_file_id()
                     .filter(|id| id.audience == audience && id.device == device)
                     .ok_or_else(|| {
                         StorageFailure::Protocol

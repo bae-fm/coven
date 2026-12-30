@@ -592,7 +592,7 @@ async fn a_resumed_raise_that_fails_is_the_last_passes_operation(claimed: bool) 
         // announcement the one after it.
         ana.history.path(coven_merge::slot(ana.database().applied_slot().await.unwrap() + 2))
     } else {
-        let body = coven_format::admin::SnapshotId {
+        let body = coven_format::admin::SnapshotFileId {
             audience: coven_merge::Audience::Store,
             device: ana.device_id(),
             number,
@@ -781,7 +781,7 @@ async fn an_ended_wait_behind_an_open_claim_wakes_no_further_pass() {
         .operations()
         .journal(coven_format::admin::StoreChange::RenameStore { name: "Ours".into() })
         .await;
-    let body = coven_format::admin::SnapshotId {
+    let body = coven_format::admin::SnapshotFileId {
         audience: coven_merge::Audience::Store,
         device: ana.device_id(),
         number,

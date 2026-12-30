@@ -51,7 +51,7 @@ async fn stored(group: &RetentionGroup, object: &ObjectPath) -> bool {
 }
 
 async fn recorded_absent(device: &RetentionDevice, body: &ObjectPath) -> bool {
-    device.database().snapshot_absent(body.snapshot_id().unwrap()).await.unwrap()
+    device.database().snapshot_absent(body.snapshot_file_id().unwrap()).await.unwrap()
 }
 
 /// The path of every body an announcement `device` keeps names.

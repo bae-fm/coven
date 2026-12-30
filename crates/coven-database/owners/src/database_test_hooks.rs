@@ -288,7 +288,7 @@ impl StoreDatabase {
     /// what the sealed object's size can't tell apart.
     pub async fn test_snapshot_section_bytes(
         &self,
-        id: coven_format::admin::SnapshotId,
+        id: coven_format::admin::SnapshotFileId,
     ) -> Result<
         [u64; coven_format::snapshot::SECTIONS],
         coven_database_transactions::SnapshotWriteError<std::convert::Infallible>,

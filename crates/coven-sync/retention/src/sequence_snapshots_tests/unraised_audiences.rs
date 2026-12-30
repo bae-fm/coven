@@ -239,7 +239,7 @@ async fn no_snapshot_is_taken_of_an_audience_not_raised_to_the_devices_migration
     let uploaded = |audience: coven_merge::Audience| {
         ben.storage.request_trace().into_iter().any(|request| {
             matches!(request, coven_storage::test_utils::MemoryRequest::Create(path)
-            if path.snapshot_id().is_some_and(|snapshot| {
+            if path.snapshot_file_id().is_some_and(|snapshot| {
                 snapshot.device == ben.device && snapshot.audience == audience
             }))
         })

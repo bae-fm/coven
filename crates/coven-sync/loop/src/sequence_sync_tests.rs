@@ -96,7 +96,7 @@ async fn a_slot_whose_reload_read_fails_blocks_and_the_next_pass_loads_it() {
         .iter()
         .find_map(|request| match request {
             coven_storage::test_utils::MemoryRequest::Create(path)
-                if path.snapshot_id().is_some() =>
+                if path.snapshot_file_id().is_some() =>
             {
                 Some(path.clone())
             }

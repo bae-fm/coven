@@ -15,13 +15,13 @@ fn prepared(
     version: u32,
     purpose: Purpose,
 ) -> SnapshotAnnouncement {
-    let id = SnapshotId { audience, device: DeviceId(1), number };
+    let id = SnapshotFileId { audience, device: DeviceId(1), number };
     let announcement = coven_format::test_utils::announced(id, covers, purpose);
     SnapshotAnnouncement { breaking_version: version, ..announcement }
 }
 
 /// The identity of the snapshot's one file.
-fn id(announcement: &SnapshotAnnouncement) -> SnapshotId {
+fn id(announcement: &SnapshotAnnouncement) -> SnapshotFileId {
     announcement.ids().next().unwrap()
 }
 
