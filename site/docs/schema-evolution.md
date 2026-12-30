@@ -122,6 +122,10 @@ changed. A cell the migration left as it was keeps the write that set it, so a
 late write competes with that write, not with the migration. A renamed column
 keeps its cells' writes under its new name.
 
+A table that starts syncing is different: the app may have changed its rows with
+no record, so the migration write holds each row the table has, and deletes each
+recorded row the table no longer has.
+
 Ana's migration renames `title` to `name` and fills a new column `slug` from it.
 Each note's `name` keeps the write that last set its title, and each `slug` is
 set by the migration write. The migration write reaches other devices only

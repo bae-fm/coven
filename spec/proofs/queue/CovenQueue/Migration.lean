@@ -100,4 +100,62 @@ theorem retired_edit_cannot_touch_readded {W Col : Type} [DecidableEq W]
     CovenMerge.cellStep M current old column edit (some ⟨.upd, g, fun _ => true⟩) = old := by
   simp [CovenMerge.cellStep, CovenMerge.Change.inc, Nat.ne_of_lt h]
 
+/-- The migration write's changes to a table that the last open didn't declare
+(§18.4). The app may have changed any of its rows with no record, and a cell's
+record has no value to compare with. So the write states each row that the app's
+table `has`, with each of its synced columns: an insert where no present
+generation is recorded, and an update at the recorded generation where one is.
+It states a delete for each recorded present row that the table lacks. A row is
+one table, key and audience, so a row that the app moved to another audience is
+a delete and an insert. -/
+def restatedWrites {W Row Col : Type} [DecidableEq W]
+    (M : CovenMerge.Writes W Row Col) (s : CovenMerge.St W Row Col)
+    (migration : W) (has : Row → Bool) : CovenMerge.Writes W Row Col :=
+  { M with chg := fun w row => if w = migration then
+      if has row then
+        some ⟨if s.gen row % 2 = 0 then .ins else .upd, s.gen row, fun _ => true⟩
+      else if s.gen row % 2 = 1 then some ⟨.del, s.gen row, fun _ => false⟩ else none
+    else M.chg w row }
+
+/-- After the migration write, a row is recorded as present exactly when the
+app's table has it, and the migration write sets each of its cells, so each
+device that loads the raise shows the app's values. The write is newer than
+every record. -/
+theorem restated_rows_recorded {W Row Col : Type} [DecidableEq W]
+    (M : CovenMerge.Writes W Row Col) (s : CovenMerge.St W Row Col)
+    (migration : W) (has : Row → Bool) (row : Row) (column : Col)
+    (newer : ∀ a, s.cell row column = some a → M.ts a < M.ts migration) :
+    let after := CovenMerge.step (restatedWrites M s migration has) s migration
+    (after.gen row % 2 = 1 ↔ has row = true) ∧
+      (has row = true → after.cell row column = some migration) := by
+  cases present : has row <;> by_cases even : s.gen row % 2 = 0
+  · have : ¬ s.gen row % 2 = 1 := by omega
+    simp [CovenMerge.step, CovenMerge.genStep, restatedWrites, present, this]
+  · have odd : s.gen row % 2 = 1 := by omega
+    have next : (s.gen row + 1) % 2 = 0 := by omega
+    simp [CovenMerge.step, CovenMerge.genStep, restatedWrites, present, odd, next]
+  · have next : (s.gen row + 1) % 2 = 1 := by omega
+    simp [CovenMerge.step, CovenMerge.genStep, CovenMerge.cellStep, restatedWrites, present,
+      even, next]
+  · have odd : s.gen row % 2 = 1 := by omega
+    cases set : s.cell row column with
+    | none =>
+      simp [CovenMerge.step, CovenMerge.genStep, CovenMerge.cellStep, CovenMerge.Change.inc,
+        CovenMerge.maxBy, restatedWrites, present, odd, set]
+    | some a =>
+      have older : M.ts a < M.ts migration := newer a set
+      simp [CovenMerge.step, CovenMerge.genStep, CovenMerge.cellStep, CovenMerge.Change.inc,
+        CovenMerge.maxBy, restatedWrites, present, odd, set, older]
+
+/-- The differences between the app's table before and after a migration don't
+give that: a row that the write leaves unstated keeps its records as they were,
+so one that the app inserted while the table was undeclared has none, and one
+that it changed keeps the setter of another value. -/
+theorem unstated_row_keeps_record {W Row Col : Type} [DecidableEq W]
+    (M : CovenMerge.Writes W Row Col) (s : CovenMerge.St W Row Col)
+    (migration : W) (row : Row) (column : Col) (unstated : M.chg migration row = none) :
+    let after := CovenMerge.step M s migration
+    after.gen row = s.gen row ∧ after.cell row column = s.cell row column := by
+  simp [CovenMerge.step, CovenMerge.genStep, CovenMerge.cellStep, unstated]
+
 end CovenQueue

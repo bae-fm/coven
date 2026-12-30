@@ -484,9 +484,9 @@ pub enum DbError {
         /// What about the header the store refused.
         reason: &'static str,
     },
-    /// A synced row of a table that synced before a breaking run has no merge
-    /// record, so the check of what the run reads can't tell its audience:
-    /// the database is damaged.
+    /// A row of a table that the last open declared synced has no merge record
+    /// at a breaking run, so the check of what the run reads can't tell its
+    /// audience: the database is damaged.
     #[error("a synced row of {table} has no merge record")]
     UnrecordedRow {
         /// The table holding the row.

@@ -25,6 +25,8 @@ import CovenQueue
 #print axioms CovenQueue.failed_reload_unchanged
 #print axioms CovenQueue.frozen_values_keep_setters
 #print axioms CovenQueue.hidden_row_retired_and_frozen
+#print axioms CovenQueue.restated_rows_recorded
+#print axioms CovenQueue.unstated_row_keeps_record
 #print axioms CovenQueue.Kinds.local_table_needs_a_breaking_start
 #print axioms CovenQueue.Kinds.breaking_start_opens
 #print axioms CovenQueue.Kinds.renamed_table_follows_its_old_name

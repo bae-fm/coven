@@ -665,8 +665,9 @@ fn a_synced_table_that_a_run_renames_keeps_its_cells_setters() {
     db.close();
 }
 
-/// After `DROP TABLE b; ALTER TABLE a RENAME TO b`, the new `b` is the old `a`,
-/// which the last open declared: the open passes, and it keeps its records.
+/// After `DROP TABLE b; ALTER TABLE a RENAME TO b`, the new `b` is the old `a`:
+/// with `a` synced it keeps its records, and with `b` synced and `a` local its
+/// rows get records.
 fn a_table_renamed_onto_another(synced: &'static str) {
     let store = existing(
         vec![table(synced)],
@@ -691,6 +692,7 @@ coven_foundation::test_cases! {
     test;
     a_table_renamed_onto_another;
     a_synced_table_renamed_onto_a_local_one_opens("a");
+    a_local_table_renamed_onto_a_synced_one_records_its_rows("b");
 }
 
 #[test]
@@ -730,7 +732,70 @@ fn a_table_that_stops_in_one_open_and_starts_in_a_later_one_records_its_rows() {
     db.close();
 }
 
+/// A store whose app synced `cache` and stopped declaring it, and has since
+/// deleted the row it had and inserted another.
+fn stopped_cache_written_since() -> MigrationStore {
+    let store = unsynced_cache(true);
+    let db = store.migrate(notes(), tables_v1()).open().unwrap();
+    db.sql("DELETE FROM cache; INSERT INTO cache VALUES('d','value')").unwrap();
+    db.close();
+    store
+}
+
 const CREATE_CACHE: &str = "CREATE TABLE cache(id TEXT NOT NULL PRIMARY KEY, value TEXT)";
+
+/// An addition may rename a table that doesn't sync, and create another under
+/// its old name. The rows, and the records of a table that stopped, are found
+/// under the name before the run.
+fn an_addition_renames_a_table_that_then_starts_to_sync(stopped: bool) {
+    let (store, row) =
+        if stopped { (stopped_cache_written_since(), "d") } else { (unsynced_cache(false), "c") };
+    let mut update = tables_v1();
+    update.push(Migration::addition(
+        2,
+        "rename",
+        "ALTER TABLE cache RENAME TO drafts; CREATE TABLE cache(id TEXT NOT NULL PRIMARY KEY, value TEXT)",
+    ));
+    update.push(breaking(3, "", notes()));
+    let db = store.migrate(vec![table("notes"), table("drafts")], update).open().unwrap();
+    assert_eq!(kinds(&db), [MigrationChange::NoChange, Breaking]);
+    assert_eq!(present_rows(&db, "drafts"), [(text_key(row), "store".to_owned())]);
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    an_addition_renames_a_table_that_then_starts_to_sync;
+    a_local_table_an_addition_renames_starts_to_sync(false);
+    a_stopped_table_an_addition_renames_keeps_its_records_to_delete(true);
+}
+
+/// An addition may rebuild a table that doesn't sync under its own name, by
+/// renaming it away, before the migration that starts it. The check of what the
+/// run reads still finds the rows it copies, and no record of a row that the
+/// app deleted stays present.
+fn a_table_an_addition_rebuilds_then_starts_to_sync(stopped: bool) {
+    let (store, row) =
+        if stopped { (stopped_cache_written_since(), "d") } else { (unsynced_cache(false), "c") };
+    let mut update = tables_v1();
+    update.push(Migration::addition(
+        2,
+        "rebuild",
+        "ALTER TABLE cache RENAME TO old_cache; CREATE TABLE cache(id TEXT NOT NULL PRIMARY KEY, value TEXT); INSERT INTO cache SELECT * FROM old_cache",
+    ));
+    update.push(breaking(3, "DROP TABLE old_cache", notes()));
+    let db = store.migrate(notes_and_cache(), update).open().unwrap();
+    assert_eq!(kinds(&db), [MigrationChange::NoChange, Breaking]);
+    assert_eq!(present_rows(&db, "cache"), [(text_key(row), "store".to_owned())]);
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_table_an_addition_rebuilds_then_starts_to_sync;
+    a_local_table_an_addition_rebuilds_starts_to_sync(false);
+    a_stopped_table_an_addition_rebuilds_keeps_no_record_of_a_deleted_row(true);
+}
 
 /// A release drops `cache`, and a later one creates a synced table of that
 /// name: a device that skipped the first opens, and no record of the old
@@ -741,7 +806,7 @@ fn a_table_dropped_and_created_again_starts_to_sync(stopped: bool) {
     update.push(Migration::addition(3, "cache again", CREATE_CACHE));
     let db = unsynced_cache(stopped).migrate(notes_and_cache(), update).open().unwrap();
     assert_eq!(kinds(&db), [Breaking, Addition]);
-    assert!(recorded_rows(&db, "cache").iter().all(|(_, generation)| generation % 2 == 0));
+    assert!(present_rows(&db, "cache").is_empty());
     db.close();
 }
 
@@ -750,6 +815,122 @@ coven_foundation::test_cases! {
     a_table_dropped_and_created_again_starts_to_sync;
     a_local_table_dropped_and_created_again_opens(false);
     a_stopped_table_dropped_and_created_again_opens(true);
+}
+
+const FOLDERS: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL); CREATE TABLE folders(id TEXT NOT NULL PRIMARY KEY); CREATE TABLE drafts(id TEXT NOT NULL PRIMARY KEY, folder TEXT REFERENCES folders(id) ON DELETE CASCADE)";
+
+/// The update that starts syncing `drafts`, whose rows reference the local
+/// `folders`, by `sql`.
+fn start_drafts(sql: &'static str) -> Option<OpenError> {
+    let v1 = || vec![Migration::addition(1, "tables", FOLDERS)];
+    let store = existing(
+        notes(),
+        v1(),
+        "INSERT INTO folders VALUES('f'); INSERT INTO drafts VALUES('d','f')",
+    );
+    let mut update = v1();
+    update.push(breaking(2, sql, notes()));
+    match store.migrate(vec![table("notes"), table("drafts")], update).open() {
+        Ok(db) => {
+            assert_eq!(present_rows(&db, "drafts"), [(text_key("d"), "store".to_owned())]);
+            db.close();
+            None
+        }
+        Err(error) => Some(error),
+    }
+}
+
+#[test]
+fn a_table_that_starts_to_sync_may_drop_its_references_to_a_local_table() {
+    let error = start_drafts(
+        "CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY, folder TEXT); INSERT INTO rebuilt SELECT id, folder FROM drafts; DROP TABLE drafts; ALTER TABLE rebuilt RENAME TO drafts",
+    );
+    assert!(error.is_none(), "{error:?}");
+}
+
+#[test]
+fn a_table_that_starts_to_sync_cannot_keep_a_reference_to_a_local_table() {
+    let error = database_error(start_drafts("").expect("refused"));
+    assert!(matches!(error, DbError::ReferenceAudience { .. }), "{error:?}");
+}
+
+/// `albums` carry an audience and `tracks` follow their album's.
+fn albums_and_tracks() -> Vec<SyncedTable> {
+    let table = |name: &str| SyncedTable::new(name, RowIdentity::IndependentUuid);
+    vec![table("albums").audience_column("audience"), table("tracks").audience_from("album_id")]
+}
+
+const ALBUMS: &str = "CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL); CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY, album_id TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE)";
+
+/// The key and audience of each row of `table` recorded as present.
+fn present_rows(db: &Migrated, table: &'static str) -> Vec<(Vec<u8>, String)> {
+    db.store.on_writer(|writer, _| {
+        crate::migrations::audience_database::row_audiences(writer, table)
+            .unwrap()
+            .into_iter()
+            .map(|(key, audience)| (key, audience.to_string()))
+            .collect()
+    })
+}
+
+fn uuid(number: u8) -> String {
+    format!("00000000-0000-4000-8000-{number:012}")
+}
+
+/// A table that starts to sync, whose rows follow their parent's audience: the
+/// check of what the run reads holds each row with its parent. A table that
+/// stopped has records of rows that the app has since deleted, and of rows
+/// whose parent it has since moved.
+fn rows_that_follow_a_circles_row_start_to_sync(stopped: bool) {
+    let circle = coven_foundation::id_source::CircleId(uuid::Uuid::from_u128(1));
+    let shared = coven_merge::Audience::Circle(circle).to_string();
+    let migrations = || vec![Migration::addition(1, "albums", ALBUMS)];
+    let albums = || vec![albums_and_tracks().remove(0)];
+    let store = MigrationStore::new();
+    let declared = if stopped { albums_and_tracks() } else { albums() };
+    let db = store.migrate(declared, migrations()).open().unwrap();
+    db.connect();
+    db.join_circle(circle);
+    let (kept, moved) = (uuid(1), uuid(2));
+    db.sql(&format!(
+        "INSERT INTO albums VALUES('{kept}','{shared}'),('{moved}','{shared}');
+         INSERT INTO tracks VALUES('{}','{kept}'),('{}','{kept}'),('{}','{moved}')",
+        uuid(3),
+        uuid(4),
+        uuid(5),
+    ))
+    .unwrap();
+    db.close();
+    let db = store.migrate(albums(), migrations()).open().unwrap();
+    db.sql(&format!(
+        "DELETE FROM tracks WHERE id='{}';
+         INSERT INTO tracks VALUES('{}','{kept}');
+         UPDATE albums SET audience='store' WHERE id='{moved}'",
+        uuid(4),
+        uuid(6),
+    ))
+    .unwrap();
+    db.close();
+    let mut update = migrations();
+    update.push(breaking(2, "", albums()));
+    let db = store.migrate(albums_and_tracks(), update).open().unwrap();
+    assert_eq!(kinds(&db), [Breaking]);
+    assert_eq!(
+        present_rows(&db, "tracks"),
+        [
+            (text_key(&uuid(3)), shared.clone()),
+            (text_key(&uuid(5)), "store".to_owned()),
+            (text_key(&uuid(6)), shared),
+        ]
+    );
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    rows_that_follow_a_circles_row_start_to_sync;
+    a_local_tables_rows_follow_their_circles_row(false);
+    a_stopped_tables_rows_follow_their_circles_row(true);
 }
 
 const CREATE_AND_FILL: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL); INSERT INTO notes VALUES('n','Title')";

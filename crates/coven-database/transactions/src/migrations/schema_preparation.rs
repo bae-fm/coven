@@ -30,9 +30,10 @@ pub fn checked_schema(sql: &StoreSql, tables: &[SyncedTable]) -> Result<Schema, 
     }
     // With no migration to run, each table keeps its name and nothing starts
     // to sync.
-    crate::migrations::migration_run::check_sync_starts(
+    crate::migrations::migration_run::sync_starts(
         sql,
         tables,
+        |table| Some(table.to_owned()),
         |table| Some(table.to_owned()),
         |_| false,
     )?;
@@ -174,17 +175,23 @@ pub fn prepare_schema(
     }
     let result = sql.with_profile(|db| {
         db.transaction(|db| {
-            let crate::migrations::migration_run::MigrationRun { outcomes, marker, schema } =
-                crate::migrations::migration_run::run(
-                    db, call, tables, migrations, current, supported, author, &mut at, progress,
-                )?;
+            let crate::migrations::migration_run::MigrationRun {
+                outcomes,
+                marker,
+                schema,
+                started,
+            } = crate::migrations::migration_run::run(
+                db, call, tables, migrations, current, supported, author, &mut at, progress,
+            )?;
             // The migrations brought the schema to its newest version, which
             // the before-commit functions' compiled reads, and every later
             // step, rely on.
             coven_database_domains::sql::before_commit::validate(db, before_commit)?;
             check_app_schema(db, tables, compiled_schema)?;
             if let Some(staged) = staged.as_mut() {
-                crate::migrations::audience_database::verify(staged, db, call, &pending, tables)?;
+                crate::migrations::audience_database::verify(
+                    staged, db, call, &pending, tables, &started,
+                )?;
             }
             let breaking = outcomes
                 .iter()

@@ -10587,10 +10587,19 @@ back before the migrations run, so a shared trigger's writes (§9.4) appear only
 where the migration's own statements fire it.
 Each database holds the file records (`coven_files`) of its audience and the
 store, so a migration that joins them reads what it reads in the real run.
-Every synced row has a merge record, so a row of a table that synced before the
-run and has none fails the open with `DbError::UnrecordedRow { table }`; coven
-never guesses its audience. A table that was local until this run and is synced
-from it on has rows without records; every run holds them.
+Every synced row has a merge record, so a row of a table that the last open
+declared and that has none fails the open with
+`DbError::UnrecordedRow { table }`; coven never guesses its audience. Coven
+checks a table that the last open didn't declare, and that syncs after the run,
+as a local table: the app may have changed its rows since any record of them,
+so the check reads no record. Coven copies the table's rows into every run's
+database, except a row that references a circle's row, through any chain. Coven
+copies that row into that circle's run only, because only that run has its
+parent. A row that references rows of two circles goes into one of those
+circles' runs only, so a migration that removes that reference and keeps the
+other fails with `DbError::MigrationReadsAcross`. Such a table may reference a
+table that stays local: the open succeeds when the migration removes those
+references, and fails with `DbError::ReferenceAudience` when it keeps them.
 Coven can't take the rule on the app's word, and can't find which rows a
 statement read: tracking the tables it reads would refuse the many migrations
 that read only their own audience's rows of a table every audience shares.
@@ -10863,6 +10872,32 @@ inserted or deleted, and each cell whose value changed.
 Ana's migration renames `title` to `name` and fills a new column `slug` from it.
 Each note's `name` keeps the write that last set its title, and each `slug` is set
 by the migration write.
+
+**The migration write records each row of a table that the last open didn't
+declare.** Ana's app stops
+declaring `drafts` with no migration. Her phone then edits one draft, deletes
+another and adds a third, with no record of any of it, and updates to a version
+whose breaking migration starts syncing `drafts` again. The records still show
+the drafts as they were, and a cell's record has no value to compare with. So
+for a table that syncs after the run and that the last open didn't declare,
+matched to its name before the run as above, the migration write doesn't go by
+the differences:
+
+- it inserts each row the table has where no present generation is recorded, and
+  updates it at the recorded generation where one is, each with each of its
+  synced columns;
+- it deletes each recorded present row that the table no longer has. It deletes
+  a row that a removal rule had hidden, and freezes its lost value (§18.7), only
+  when the table doesn't have the row, since the app may have inserted it again;
+- for a row that the app moved to another audience, it deletes the row from the
+  old one and inserts it in the new one, and the row keeps its creation (§9.6).
+
+The raise's snapshot then has exactly the rows the app shows
+([`restated_rows_recorded`](proofs/queue/CovenQueue/Migration.lean)). The
+differences alone would leave the added draft without a record
+([`unstated_row_keeps_record`](proofs/queue/CovenQueue/Migration.lean)). For a
+table that the last open declared, the differences are enough, also when one run
+stops syncing it and starts again.
 
 **A migration that writes into a deleted circle fails.** No device can show a row
 of a deleted circle, so the open that runs the migration fails with
@@ -11223,7 +11258,9 @@ receiver.
 #### 18.7 Lost values across a migration
 
 **Rows already taken out.** A breaking migration deletes rows that removal rules
-(§8.4) are already hiding, through the ordinary generation path.
+(§8.4) are already hiding, through the ordinary generation path. Of a table that
+the last open didn't declare, it deletes only those the app's table doesn't
+have (§18.4).
 
 - Its migration write moves each such row to the next even generation, a delete.
   Coven keeps the row's generation records, so late edits at the old generation
@@ -16269,6 +16306,7 @@ Write-ups explain each model and state its assumptions:
 | A changed declaration makes its migration breaking on a new install and on an existing device; the change belongs to the migration that made it, also when one run upgrades through several; a new file reference column of a table that syncs after the migration is breaking, and so is a table that starts syncing at it or that the app stops declaring at it; a table counts as synced before the app stops syncing it, and so does a new table that the migration fills | `declaration_change_breaking_on_each_device`, `change_belongs_to_its_migration`, `new_file_column_breaking`, `left_table_breaking`, `started_table_breaking`, `stopped_table_counts_before_it_stops`, `filled_new_table_breaking` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.1 |
 | *Body.* A device refuses a breaking migration whose tables declare otherwise a table its last open declared, or leave out one that the app declares after it; a table that has stopped syncing refuses nothing | `omitted_table_refused`, `changed_declaration_refused`, `skipped_release_admitted` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
 | *Body.* A table that existed, that the last open didn't declare and that the app declares is refused unless a breaking migration of the run starts syncing it, followed back through each migration of the run; a table the run creates and a table the last open declared are not | `local_table_needs_a_breaking_start`, `breaking_start_opens`, `renamed_table_follows_its_old_name`, `recreated_table_opens`, `declared_table_opens`, `created_table_opens`, `undeclared_table_refused` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
+| *Body.* A migration write that states each row of a table's app rows, and deletes each recorded present row the table lacks, records exactly the app's rows with each cell its own; the differences alone leave a row it doesn't state as it was recorded | `restated_rows_recorded`, `unstated_row_keeps_record` | `proofs/queue/CovenQueue/Migration.lean` | §18.4 |
 | *Body.* A breaking change declared as an addition, and an addition declared as breaking, are refused, and no part of the run commits; a migration that changes only local tables must be declared `addition` | `undeclared_breaking_refused`, `declared_breaking_addition_refused`, `accepted_prefix_does_not_commit_on_mismatch`, `local_only_requires_addition` | `proofs/queue/CovenQueue/ConversionChain.lean` | §18.3 |
 | Migrating keeps every queued original, tried or untried | `conversions_preserve_uploads`, `conversions_preserve_attempt`, `conversions_preserve_untried` | `proofs/queue/CovenQueue/Conversion.lean` | §18.5 |
 | *Body.* A source that a genuine write names counts exactly when the state that judges it accepted the source, for the shared state and for a device's own, given that each raise's state follows from the shared state its raiser's migration had read, with each stop since at the raise | `genuine_counts` | `proofs/queue/CovenQueue/OwnState.lean` | §9.5, §18.5 |
@@ -16402,7 +16440,7 @@ maps them are with each provider in Appendix E.
 | `DbError::VersionNotRebuilt` | a read-only open registers another version of a collation or function than the store's indexes were built with | §4 |
 | `DbError::MigrationKindMismatch { version }` | a migration's declared kind, `addition` or `breaking`, disagrees with the kind coven finds; nothing commits | §18.3 |
 | `DbError::MigrationReadsAcross { table, audience }` | a breaking run's rows of `table` in `audience` differ from the same migrations run over only that audience's rows and the store's: they came from another circle, a local table or this device's own state; nothing commits | §18.1, §18.3 |
-| `DbError::UnrecordedRow { table }` | a synced row of a table that synced before a breaking run has no merge record, so the check can't tell its audience: the database is damaged; nothing commits | §18.3 |
+| `DbError::UnrecordedRow { table }` | a row of a table that the last open declared has no merge record at a breaking run, so the check can't tell its audience: the database is damaged; nothing commits | §18.3 |
 | `AlreadyOpen` | the store is still open in this process, or locked by another process | F.4 |
 | `BootstrapPending` | a first installation, by restore, join or pairing, is unfinished; only that call resumes it, and a pairing, or the other of a restore and a join, is refused on it | §13.4 |
 | `ReplacementUnfinished` | a reset or restore in place swapped the new installation in but did not finish; names the call that finishes it, and refuses the other | §13.1, §19.3 |

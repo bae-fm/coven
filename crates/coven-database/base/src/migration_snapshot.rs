@@ -9,6 +9,7 @@ use crate::write_rows::{key_columns, AppKey, AppRow, AppValues};
 use crate::DbError;
 use sqlive::rusqlite::{params, params_from_iter};
 use sqlive::sql::identifier;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The synced rows before a run's first breaking migration, in temporary
@@ -22,6 +23,9 @@ pub struct MigrationSnapshot<'c> {
 pub struct SnapshotTable {
     temporary: String,
     columns: BTreeMap<String, String>,
+    /// The last open didn't declare the table, so the app may have written its
+    /// rows since any record of them (§18.4).
+    undeclared: bool,
 }
 
 impl<'c> MigrationSnapshot<'c> {
@@ -56,9 +60,46 @@ impl<'c> MigrationSnapshot<'c> {
                 .collect::<Vec<_>>()
                 .join(",");
             db.batch(&format!("CREATE TEMP TABLE {} AS SELECT {} AS coven_key,{projection} FROM main.{}; CREATE UNIQUE INDEX temp.{} ON {}(coven_key)",identifier(&temporary),key_sql(table,""),identifier(&table.name),identifier(&format!("{temporary}_key")),identifier(&temporary)))?;
-            tables.insert(table.name.clone(), SnapshotTable { temporary, columns });
+            tables.insert(
+                table.name.clone(),
+                SnapshotTable { temporary, columns, undeclared: false },
+            );
         }
         Ok(Self { database: db, tables })
+    }
+
+    /// Take the recorded rows of `table`, which the last open didn't declare,
+    /// as its rows before the migration, and count each of its rows and columns
+    /// as changed. The app may have written the table since any record, and a
+    /// record holds no value, so a recorded row that the copy lacks has none
+    /// there. The records are under the table's name after the run.
+    pub fn restate(&mut self, table: &TableSchema) -> Result<(), DbError> {
+        let db = self.database;
+        let number = self.tables.len();
+        let snapshot = match self.tables.entry(table.name.clone()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let temporary = format!("_coven_migration_restated_{number}");
+                let columns: BTreeMap<_, _> = table
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| (c.name.clone(), format!("v{i}")))
+                    .collect();
+                let list = columns.values().map(|slot| identifier(slot)).collect::<Vec<_>>();
+                db.batch(&format!("CREATE TEMP TABLE {}(coven_key,{}); CREATE UNIQUE INDEX temp.{} ON {}(coven_key)",identifier(&temporary),list.join(","),identifier(&format!("{temporary}_key")),identifier(&temporary)))?;
+                entry.insert(SnapshotTable { temporary, columns, undeclared: true })
+            }
+        };
+        snapshot.undeclared = true;
+        db.execute(
+            &format!(
+                "INSERT OR IGNORE INTO temp.{}(coven_key) SELECT key FROM _coven_rows WHERE table_name=?1",
+                identifier(&snapshot.temporary)
+            ),
+            [&table.name],
+        )?;
+        Ok(())
     }
 
     /// Follow the renames in `names`.
@@ -84,6 +125,12 @@ impl<'c> MigrationSnapshot<'c> {
             })
             .collect();
         Ok(())
+    }
+
+    /// Whether `table` is one whose records the last open's app may have
+    /// written past: it didn't declare the table (§18.4).
+    pub fn undeclared(&self, table: &str) -> bool {
+        self.tables.get(table).is_some_and(|table| table.undeclared)
     }
 
     /// The row `key` as it stood before the migration, if it was there.
@@ -179,7 +226,10 @@ impl<'c> MigrationSnapshot<'c> {
                     if references.get(&table.name).is_some_and(|cs| cs.contains(&column.name)) {
                         return "1".to_owned();
                     }
-                    match snapshot.and_then(|s| s.columns.get(&column.name)) {
+                    match snapshot
+                        .filter(|s| !s.undeclared)
+                        .and_then(|s| s.columns.get(&column.name))
+                    {
                         Some(slot) => format!(
                             "NOT {}",
                             crate::schema_sql::same_value(

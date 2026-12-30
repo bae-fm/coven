@@ -4,7 +4,8 @@
 //! The database holds the app's schema as it was, the rows of the store and
 //! of each circle the device reads, and none of the device's local tables or
 //! coven state, so a migration run there can read only what an audience
-//! holds. Running the migrations there once per audience and comparing the
+//! holds. A table that the last open didn't declare is local: only once the
+//! run shows that it starts to sync do its rows go into the runs. Running the migrations there once per audience and comparing the
 //! result with the real run's finds every read across audiences.
 
 use crate::migrations::migration_capture::MigrationCapture;
@@ -15,7 +16,9 @@ use coven_database_base::schema::{Schema, TableSchema};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{audience, value};
-use coven_database_base::write_rows::{column_list, key_columns, AppValues, AppView};
+use coven_database_base::write_rows::{
+    column_list, column_name, key_columns, target_columns, AppValues, AppView,
+};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, SyncedTable};
 use coven_foundation::files::{StoreDir, StoreDirAccess};
@@ -41,6 +44,12 @@ pub struct AudienceDatabase {
     circles: BTreeSet<Audience>,
     /// The staged tables: each one's name, its staging table and its columns.
     staged: Vec<Staged>,
+    /// The app's schema before the run.
+    before: Schema,
+    /// A reader of the live database, which sees it as it was before the run
+    /// until the run commits: the rows of the tables that turn out to start
+    /// syncing, under any name, come from it.
+    live_before: StoreSql,
     /// The app's triggers by name and creating SQL: none fires on a copied
     /// row, so a run takes them out while it inserts its circle's rows.
     triggers: Vec<(String, String)>,
@@ -91,6 +100,13 @@ impl AudienceDatabase {
             sqlite,
             &coven_database_domains::sql::connection_setup::setup(functions, Some(&views)),
         )?;
+        let live_before = StoreSql::open(
+            &directory.database_path(),
+            true,
+            CovenPolicy::new(tables).reading_host_tables(host_tables),
+            sqlite,
+            &coven_database_domains::sql::connection_setup::setup(functions, None),
+        )?;
         // From here every way out removes the files.
         let mut result = Self {
             database: Some(database),
@@ -98,16 +114,16 @@ impl AudienceDatabase {
             circles: BTreeSet::new(),
             staged: Vec::new(),
             triggers: before.triggers(),
+            before: before.clone(),
+            live_before,
         };
         let database = result.database.as_mut().expect("open");
         // The tables that synced before this run, as the last open declared
-        // them, and those that sync after it.
+        // them.
         let before_run: BTreeSet<String> = coven_database_base::row_queries::declared_tables(live)?
             .into_iter()
             .map(|table| table.to_ascii_lowercase())
             .collect();
-        let mut synced = before_run.clone();
-        synced.extend(tables.iter().map(|table| table.name.to_ascii_lowercase()));
         let (mut circles, mut staged) = (BTreeSet::new(), Vec::new());
         // One transaction makes the whole copy, coven's tables included: on
         // their own, each of their statements commits, and syncs, alone.
@@ -129,17 +145,15 @@ impl AudienceDatabase {
                 scratch.batch(sql)?;
             }
             for table in before.tables.values() {
-                let name = table.name.to_ascii_lowercase();
                 // Coven's files table is synced, and a migration may read it
                 // (a join to a file's size), so its rows are copied like any.
-                if !(coven_database_base::file_table::is_files(&table.name) || synced.contains(&name))
+                if !(coven_database_base::file_table::is_files(&table.name)
+                    || before_run.contains(&table.name.to_ascii_lowercase()))
                     || key_columns(table).is_empty()
                 {
                     continue;
                 }
-                let synced_before_run =
-                    coven_database_base::file_table::is_files(&table.name) || before_run.contains(&name);
-                copy_rows(live, scratch, table, synced_before_run, &mut circles, &mut staged)?;
+                copy_rows(live, scratch, table, &mut circles, &mut staged)?;
             }
             for kind in ["index", "view", "trigger"] {
                 for sql in before.create_sql(kind) {
@@ -166,13 +180,15 @@ impl Drop for AudienceDatabase {
 /// Run `migrations` over the store's rows alone, then over each circle's rows
 /// with the store's, and compare each audience's rows, and the store's, with
 /// `live`'s after the real run. The first table whose rows differ is
-/// `MigrationReadsAcross`.
+/// `MigrationReadsAcross`. `started` names, before the run and after it, the
+/// tables that sync after it and that the last open didn't declare.
 pub fn verify(
     audiences: &mut AudienceDatabase,
     live: &StoreSql,
     call: &StoreCall<'_>,
     migrations: &[&Migration],
     tables: &[SyncedTable],
+    started: &BTreeMap<String, String>,
 ) -> Result<(), DbError> {
     let schema = WriteSchema::read(live, call, tables.to_vec())?;
     let view = AppView::after(live, &schema);
@@ -191,58 +207,83 @@ pub fn verify(
     let runs: Vec<Audience> =
         std::iter::once(Audience::Store).chain(audiences.circles.iter().cloned()).collect();
     let staged = &audiences.staged;
+    let (before, live_before) = (&audiences.before, &audiences.live_before);
     let triggers = &audiences.triggers;
     let database = audiences.database.as_mut().expect("open");
     let difference = coven_database_base::store_call::outside_store(|scratch_call| {
         database.transaction(|scratch| {
-        for run in &runs {
-            scratch.batch("SAVEPOINT reads_across")?;
-            if *run != Audience::Store {
-                // The store's rows were copied before the app's triggers
-                // existed; the circle's go in the same way, so none fires on
-                // a copied row. The savepoint's rollback restores them.
-                for (name, _) in triggers {
-                    scratch.batch(&format!("DROP TRIGGER main.{}", identifier(name)))?;
+            // Rows go in a table at a time, a child's perhaps before its parent's.
+            scratch.batch("PRAGMA defer_foreign_keys=ON")?;
+            let mut starting = Vec::new();
+            for (number, old) in started.keys().enumerate() {
+                let table = &before.tables[&old.to_ascii_lowercase()];
+                starting.push(keep_rows(live_before, scratch, table, number)?);
+            }
+            follow_parents(scratch, before, staged, &starting)?;
+            let store_starting: Vec<&Staged> = starting.iter().collect();
+            let staged: Vec<&Staged> = staged.iter().chain(&starting).collect();
+            for run in &runs {
+                scratch.batch("SAVEPOINT reads_across")?;
+                // The store's rows of the tables that start to sync, which
+                // every run holds. One may reference a local table, which is
+                // empty here: the rollback takes the row out again, so no
+                // commit finds the reference.
+                insert_rows(scratch, &store_starting, &Audience::Store, triggers)?;
+                if *run != Audience::Store {
+                    insert_rows(scratch, &staged, run, triggers)?;
                 }
-                for stage in staged {
-                    let columns = stage.columns.iter().map(|c| identifier(c)).collect::<Vec<_>>().join(",");
-                    scratch.execute(
-                        &format!(
-                            "INSERT INTO main.{t}({columns}) SELECT {columns} FROM temp.{s} WHERE coven_audience=?1",
-                            t = identifier(&stage.table),
-                            s = identifier(&stage.staging),
-                        ),
-                        [run.to_string()],
-                    )?;
+                run_migrations(scratch, scratch_call, migrations)?;
+                let mut difference = None;
+                // One table's rows at a time, so a large library holds no more
+                // than its largest table.
+                for table in &compared {
+                    let live_rows = read_live(live, &view, table)?;
+                    let scratch_rows = read_table(scratch, table)?;
+                    if let Some(audience) = differing(run, &live_rows, &scratch_rows) {
+                        difference = Some((table.name.clone(), audience));
+                        break;
+                    }
                 }
-                for (_, sql) in triggers {
-                    scratch.batch(sql)?;
+                scratch.batch("ROLLBACK TO reads_across; RELEASE reads_across")?;
+                if difference.is_some() {
+                    return Ok::<_, DbError>(difference);
                 }
             }
-            run_migrations(scratch, scratch_call, migrations)?;
-            let mut difference = None;
-            // One table's rows at a time, so a large library holds no more
-            // than its largest table.
-            for table in &compared {
-                let live_rows = read_live(live, &view, table)?;
-                let scratch_rows = read_table(scratch, table)?;
-                if let Some(audience) = differing(run, &live_rows, &scratch_rows) {
-                    difference = Some((table.name.clone(), audience));
-                    break;
-                }
-            }
-            scratch.batch("ROLLBACK TO reads_across; RELEASE reads_across")?;
-            if difference.is_some() {
-                return Ok::<_, DbError>(difference);
-            }
-        }
-        Ok(None)
-    })
+            Ok(None)
+        })
     })?;
     match difference {
         Some((table, audience)) => Err(DbError::MigrationReadsAcross { table, audience }),
         None => Ok(()),
     }
+}
+
+/// Insert the rows that `staged` holds for `audience`. No app trigger fires on
+/// a copied row: the triggers go out while the rows go in.
+pub fn insert_rows(
+    scratch: &StoreSql,
+    staged: &[&Staged],
+    audience: &Audience,
+    triggers: &[(String, String)],
+) -> Result<(), DbError> {
+    for (name, _) in triggers {
+        scratch.batch(&format!("DROP TRIGGER main.{}", identifier(name)))?;
+    }
+    for stage in staged {
+        let columns = stage.columns.iter().map(|c| identifier(c)).collect::<Vec<_>>().join(",");
+        scratch.execute(
+            &format!(
+                "INSERT INTO main.{t}({columns}) SELECT {columns} FROM temp.{s} WHERE coven_audience=?1",
+                t = identifier(&stage.table),
+                s = identifier(&stage.staging),
+            ),
+            [audience.to_string()],
+        )?;
+    }
+    for (_, sql) in triggers {
+        scratch.batch(sql)?;
+    }
+    Ok(())
 }
 
 /// The audience whose rows differ between the real run's rows and a run over
@@ -327,77 +368,156 @@ pub fn read_table(
     Ok(rows)
 }
 
-/// Copy `table`'s rows from `live`: the store's into `scratch`'s table, a
-/// circle's into a staging table with its audience.
+/// Copy the rows of `table`, which the last open declared, from `live`: the
+/// store's into `scratch`'s table, a circle's into a staging table with its
+/// audience.
 ///
 /// Every write that makes a synced row records it (a write, a received
-/// change, an installed snapshot, a migration's own changes), so a row of a
-/// table that synced before this run and has no merge record is damage:
-/// `UnrecordedRow`, never a guessed audience. The one table whose rows can
-/// have none is one that was local before and is synced from this run on
-/// (`synced_before_run` is false): its rows belong to this device alone and
-/// every run holds them, as it holds the store's.
+/// change, an installed snapshot, a migration's own changes), so a row of such
+/// a table with no merge record is damage: `UnrecordedRow`, never a guessed
+/// audience.
 pub fn copy_rows(
     live: &StoreSql,
     scratch: &StoreSql,
     table: &TableSchema,
-    synced_before_run: bool,
     circles: &mut BTreeSet<Audience>,
     staged: &mut Vec<Staged>,
 ) -> Result<(), DbError> {
     let audiences = row_audiences(live, &table.name)?;
     let columns: Vec<String> = table.synced_columns().map(|c| c.name.clone()).collect();
     let list = columns.iter().map(|c| identifier(c)).collect::<Vec<_>>().join(",");
-    let staging = format!("_coven_audience_stage_{}", staged.len());
-    let mut stage = None;
+    let stage = Staged {
+        table: table.name.clone(),
+        staging: format!("_coven_audience_stage_{}", staged.len()),
+        columns,
+    };
+    let mut insert_circle = None;
     let insert_store = format!(
         "INSERT INTO main.{}({list}) VALUES({})",
         identifier(&table.name),
-        vec!["?"; columns.len()].join(",")
+        vec!["?"; stage.columns.len()].join(",")
     );
     let sql = format!("SELECT {},{list} FROM main.{}", key_sql(table, ""), identifier(&table.name));
     live.for_each::<_, DbError>(&sql, [], |r| {
         let key: Vec<u8> = r.get(0)?;
-        let values = (0..columns.len())
+        let values = (0..stage.columns.len())
             .map(|i| r.get::<_, SqlValue>(i + 1))
             .collect::<sqlive::rusqlite::Result<Vec<_>>>()?;
-        let audience = match audiences.get(&key) {
-            Some(audience) => audience.clone(),
-            None if !synced_before_run => Audience::Store,
-            None => return Err(DbError::UnrecordedRow { table: table.name.clone() }),
-        };
+        let audience = audiences
+            .get(&key)
+            .ok_or_else(|| DbError::UnrecordedRow { table: table.name.clone() })?;
         match audience {
             Audience::Store => {
                 scratch.execute(&insert_store, params_from_iter(values))?;
             }
             circle => {
-                if stage.is_none() {
-                    scratch.batch(&format!(
-                        "CREATE TEMP TABLE {}(coven_audience TEXT NOT NULL,{})",
-                        identifier(&staging),
-                        columns.iter().map(|c| identifier(c)).collect::<Vec<_>>().join(",")
-                    ))?;
-                    stage = Some(format!(
-                        "INSERT INTO temp.{}(coven_audience,{list}) VALUES(?,{})",
-                        identifier(&staging),
-                        vec!["?"; columns.len()].join(",")
-                    ));
+                if insert_circle.is_none() {
+                    insert_circle = Some(create_staging(scratch, &stage)?);
                 }
                 let mut parameters = vec![SqlValue::Text(circle.to_string())];
                 parameters.extend(values);
                 scratch.execute(
-                    stage.as_ref().expect("staging table made"),
+                    insert_circle.as_ref().expect("staging table made"),
                     params_from_iter(parameters),
                 )?;
-                circles.insert(circle);
+                circles.insert(circle.clone());
             }
         }
         Ok(())
     })?;
-    if stage.is_some() {
-        staged.push(Staged { table: table.name.clone(), staging, columns });
+    if insert_circle.is_some() {
+        staged.push(stage);
     }
     Ok(())
+}
+
+/// Keep aside the rows of `table`, which starts to sync and which the last open
+/// didn't declare, as `live_before` has them, each as the store's until
+/// `follow_parents` finds it a circle's. No record is read: the app may have
+/// changed these rows since any record of them.
+pub fn keep_rows(
+    live_before: &StoreSql,
+    scratch: &StoreSql,
+    table: &TableSchema,
+    number: usize,
+) -> Result<Staged, DbError> {
+    let stage = Staged {
+        table: table.name.clone(),
+        staging: format!("_coven_audience_starting_{number}"),
+        columns: table.synced_columns().map(|c| c.name.clone()).collect(),
+    };
+    let insert = create_staging(scratch, &stage)?;
+    let list = stage.columns.iter().map(|c| identifier(c)).collect::<Vec<_>>().join(",");
+    let sql = format!("SELECT {list} FROM main.{}", identifier(&table.name));
+    live_before.for_each::<_, DbError>(&sql, [], |r| {
+        let mut parameters = vec![SqlValue::Text(Audience::Store.to_string())];
+        for i in 0..stage.columns.len() {
+            parameters.push(r.get::<_, SqlValue>(i)?);
+        }
+        scratch.execute(&insert, params_from_iter(parameters))?;
+        Ok(())
+    })?;
+    Ok(stage)
+}
+
+/// Make the temporary table of `stage`, and return the statement that inserts a
+/// row, its audience first.
+pub fn create_staging(scratch: &StoreSql, stage: &Staged) -> Result<String, DbError> {
+    let list = stage.columns.iter().map(|c| identifier(c)).collect::<Vec<_>>().join(",");
+    let staging = identifier(&stage.staging);
+    scratch.batch(&format!("CREATE TEMP TABLE {staging}(coven_audience TEXT NOT NULL,{list})"))?;
+    Ok(format!(
+        "INSERT INTO temp.{staging}(coven_audience,{list}) VALUES(?,{})",
+        vec!["?"; stage.columns.len()].join(",")
+    ))
+}
+
+/// Give each row of the `starting` tables that references a circle's row,
+/// through any chain, that circle: only its run holds the parent. Every other
+/// row stays the store's, which every run holds (§18.3).
+pub fn follow_parents(
+    scratch: &StoreSql,
+    before: &Schema,
+    staged: &[Staged],
+    starting: &[Staged],
+) -> Result<(), DbError> {
+    let store = Audience::Store.to_string();
+    let mut statements = Vec::new();
+    for child in starting {
+        let table = &before.tables[&child.table.to_ascii_lowercase()];
+        for key in &table.foreign_keys {
+            for parent in staged.iter().chain(starting) {
+                if !parent.table.eq_ignore_ascii_case(&key.target) {
+                    continue;
+                }
+                let target = &before.tables[&parent.table.to_ascii_lowercase()];
+                let references = key
+                    .columns
+                    .iter()
+                    .zip(target_columns(target, key))
+                    .map(|(c, p)| {
+                        format!("p.{}=c.{}", identifier(&p), identifier(column_name(table, c)))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                statements.push(format!(
+                    "UPDATE temp.{} AS c SET coven_audience=p.coven_audience FROM temp.{} AS p WHERE c.coven_audience=?1 AND p.coven_audience<>?1 AND {references}",
+                    identifier(&child.staging),
+                    identifier(&parent.staging),
+                ));
+            }
+        }
+    }
+    // A chain of references takes a pass for each link.
+    loop {
+        let mut changed = 0;
+        for statement in &statements {
+            changed += scratch.execute(statement, [&store])?;
+        }
+        if changed == 0 {
+            return Ok(());
+        }
+    }
 }
 
 /// The audience of each row of `table` that is present, by key.
