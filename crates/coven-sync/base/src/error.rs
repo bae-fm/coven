@@ -243,6 +243,10 @@ impl From<DbError> for SyncError {
             DbError::UndeclaredTable { table } => {
                 Self::UpdateRequired(crate::RequiredUpdate::SyncedTable { table })
             }
+            // A load of no stored object, as a rebuilt circle's install is:
+            // the failure is the database's own, whichever snapshot it met it
+            // reading (§19.1).
+            DbError::Snapshot(coven_database::SnapshotError::Body { error, .. }) => (*error).into(),
             // The process is ending the call; the database did not fail.
             DbError::Shutdown(shutdown) => Self::Shutdown(shutdown),
             DbError::Bug(bug) => Self::Bug(bug),
@@ -434,7 +438,7 @@ impl SyncError {
     pub fn local_failure(&self) -> crate::LocalFailure {
         match self {
             Self::Failed { failure, .. } => *failure,
-            Self::Database(_) => crate::LocalFailure::Database,
+            Self::Database(error) => crate::LocalFailure::of_database(error),
             Self::SecureStorage(_) => crate::LocalFailure::KeyCustody,
             Self::Crypto(_) | Self::Key(_) => crate::LocalFailure::Crypto,
             Self::Cleanup { operation, .. } => operation.local_failure(),
