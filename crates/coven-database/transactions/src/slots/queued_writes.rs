@@ -1,7 +1,6 @@
 //! Reapply eligible original queue records once over counted state.
 
 use crate::slots::download_stage::Judging;
-use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
@@ -281,11 +280,6 @@ pub fn put_back(
     Ok(())
 }
 
-/// Whether any write is queued.
-pub fn present(db: &StoreSql) -> Result<bool, DbError> {
-    Ok(db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM _coven_uploads u JOIN _coven_writes w ON {WRITE_DEVICE_SQL}=u.device AND w.number=u.number WHERE w.slot IS NULL)"),[],|r|r.get(0))?)
-}
-
 /// After an applied slot, fold the queued writes `refold` names over the
 /// counted state again, keeping aside the counted state of only the rows
 /// they write: `stage` keeps each queued write's rows before it changes them
@@ -306,7 +300,7 @@ pub fn overlay(
     refold: Refold<'_>,
     judging: Judging,
 ) -> Result<(), DbError> {
-    if present(db)? {
+    if coven_database_domains::sending::upload::waiting(db)? {
         let mut reached = touched.clone();
         reached.extend(coven_database_domains::staging::staged_rows::staged_rows(db)?);
         crate::slots::download_stage::count(

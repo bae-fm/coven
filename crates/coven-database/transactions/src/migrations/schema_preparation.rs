@@ -199,8 +199,18 @@ pub fn prepare_schema(
                 waits,
                 schema,
                 started,
+                taken_out,
             } = crate::migrations::migration_run::run(
-                db, call, tables, migrations, current, supported, author, &mut at, progress,
+                db,
+                call,
+                tables,
+                migrations,
+                current,
+                supported,
+                author,
+                staged.as_ref(),
+                &mut at,
+                progress,
             )?;
             // The migrations brought the schema to its newest version, which
             // the before-commit functions' compiled reads, and every later
@@ -209,7 +219,7 @@ pub fn prepare_schema(
             check_app_schema(db, tables, compiled_schema)?;
             if let Some(staged) = staged.as_mut() {
                 crate::migrations::audience_database::verify(
-                    staged, db, call, &pending, tables, &started,
+                    staged, db, call, &pending, tables, &started, &taken_out,
                 )?;
             }
             let breaking = outcomes

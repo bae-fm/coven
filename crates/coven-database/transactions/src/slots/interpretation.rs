@@ -178,6 +178,9 @@ impl<'a> Interpreter<'a> {
                 ));
             }
             match interpreter.parts.get(&row.audience) {
+                // coven judges no change of a table that the app stopped
+                // declaring.
+                Some(PartAdmission::Judged(_)) if interpreter.stopped(&row)? => (),
                 Some(PartAdmission::Judged(_)) => {
                     if let OriginalRow::Change(change) = &record {
                         coven_database_domains::store::ownership::offer_change(
@@ -248,8 +251,12 @@ impl<'a> Interpreter<'a> {
         match admission {
             PartAdmission::Refused | PartAdmission::Ignored(_) => Ok(None),
             PartAdmission::Excluded(version) => {
-                // Operations alone have no values to keep.
+                // Operations alone have no values to keep, and a table that
+                // the app stopped declaring keeps none of a change (§18.3).
                 for change in &part.rows {
+                    if self.stopped(&change.row)? {
+                        continue;
+                    }
                     freeze(
                         database,
                         self.call,
@@ -271,6 +278,11 @@ impl<'a> Interpreter<'a> {
                 // reaches a converter (E13).
                 let mut applied = Vec::new();
                 for change in std::mem::take(&mut part.rows) {
+                    // A table the app doesn't declare is the app's own here,
+                    // so no change of it merges or reaches a converter (§18.3).
+                    if self.stopped(&change.row)? {
+                        continue;
+                    }
                     let verdict = self.verdict(&change.row)?;
                     let cause = match verdict {
                         ChangeVerdict::NotAuthorized(reason) => LossCause::NotAuthorized {
@@ -329,6 +341,30 @@ impl<'a> Interpreter<'a> {
         }
     }
 
+    /// Whether the table that `row`'s table is now is one the app doesn't
+    /// declare, so coven keeps nothing of a change there (§18.3). A device on
+    /// a release that syncs the table sends such changes, and this device
+    /// queued some before its app stopped declaring it.
+    fn stopped(&self, row: &RowId) -> Result<bool, DbError> {
+        let current =
+            coven_database_base::transaction_constants::schema_version(self.database, self.call)?;
+        Ok(coven_database_base::source_names::table(
+            self.database,
+            self.header.schema_version,
+            &row.table,
+            current,
+        )?
+        .is_some_and(|table| self.schema.local(&table)))
+    }
+
+    /// Whether `row`'s change is one that the state kept aside for the row
+    /// takes as this device's write lands: of a part that is judged, and of a
+    /// table the app doesn't declare (§6.2).
+    pub fn kept_beside(&self, row: &RowId) -> Result<bool, DbError> {
+        Ok(matches!(self.parts.get(&row.audience), Some(PartAdmission::Judged(_)))
+            && self.stopped(row)?)
+    }
+
     /// Whether `row`'s change is accepted: its part is judged, and nothing
     /// refuses the change.
     pub fn accepts(&self, row: &RowId) -> Result<bool, DbError> {
@@ -336,6 +372,7 @@ impl<'a> Interpreter<'a> {
             Some(PartAdmission::Judged(converts)) => {
                 (self.header.disposition != WriteDisposition::Migration
                     || matches!(converts, Interpretation::Captured(_)))
+                    && !self.stopped(row)?
                     && self.verdict(row)?.accepted()
             }
             _ => false,

@@ -50,6 +50,7 @@ pub fn losses<E: From<DbError>>(
     crate::merge::loss_record::forget_queued(
         db,
         crate::merge::loss_record::LossTable::SnapshotView,
+        |_| Ok(false),
     )?;
     for row in removals.region.iter().filter(|row| row.audience == *audience) {
         db.execute(

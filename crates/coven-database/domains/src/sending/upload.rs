@@ -402,6 +402,15 @@ pub fn dismissed(database: &StoreSql, write: WriteId) -> Result<Vec<coven_merge:
     )?)
 }
 
+/// Whether any write is queued: in the queue, and in no slot yet.
+pub fn waiting(database: &StoreSql) -> Result<bool, DbError> {
+    Ok(database.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM _coven_uploads u JOIN _coven_writes w ON {WRITE_DEVICE_SQL}=u.device AND w.number=u.number WHERE w.slot IS NULL)"),
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 /// The writes `device`'s landed claim `claim` carried leave the queue.
 pub fn forget_claimed(database: &StoreSql, device: DeviceId, claim: u64) -> Result<(), DbError> {
     database.execute(

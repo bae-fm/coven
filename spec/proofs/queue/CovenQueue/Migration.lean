@@ -147,6 +147,32 @@ theorem restated_rows_recorded {W Row Col : Type} [DecidableEq W]
       simp [CovenMerge.step, CovenMerge.genStep, CovenMerge.cellStep, CovenMerge.Change.inc,
         CovenMerge.maxBy, restatedWrites, present, odd, set, older]
 
+/-- The rows the migration write states of a table that the last open didn't
+declare: the ones the app's table `has`, but for those of a circle the applied
+sequence has `deleted`, which coven takes out of the table first (§15.9,
+§18.4). -/
+def kept {Row : Type} (has deleted : Row → Bool) : Row → Bool :=
+  fun row => has row && !deleted row
+
+/-- That write leaves no record of a row of a deleted circle present, and gives
+such a row no value: its change of one is a delete, or it has none. -/
+theorem deleted_circle_rows_end {W Row Col : Type} [DecidableEq W]
+    (M : CovenMerge.Writes W Row Col) (s : CovenMerge.St W Row Col)
+    (migration : W) (has deleted : Row → Bool) (row : Row) (gone : deleted row = true) :
+    let writes := restatedWrites M s migration (kept has deleted)
+    (CovenMerge.step writes s migration).gen row % 2 = 0 ∧
+      ∀ change, writes.chg migration row = some change → change.kind = .del := by
+  have absent : kept has deleted row = false := by simp [kept, gone]
+  by_cases even : s.gen row % 2 = 0
+  · have : ¬ s.gen row % 2 = 1 := by omega
+    simp [CovenMerge.step, CovenMerge.genStep, restatedWrites, absent, this, even]
+  · have odd : s.gen row % 2 = 1 := by omega
+    have next : (s.gen row + 1) % 2 = 0 := by omega
+    refine ⟨by simp [CovenMerge.step, CovenMerge.genStep, restatedWrites, absent, odd, next], ?_⟩
+    intro change stated
+    simp [restatedWrites, absent, odd] at stated
+    rw [← stated]
+
 /-- The differences between the app's table before and after a migration don't
 give that: a row that the write leaves unstated keeps its records as they were,
 so one that the app inserted while the table was undeclared has none, and one

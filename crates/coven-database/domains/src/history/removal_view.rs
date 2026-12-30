@@ -183,6 +183,13 @@ impl<'a> DatabaseRemovalView<'a> {
         }
     }
 
+    /// Whether the removal rules cover `id`'s table. They cover the tables the
+    /// app declares (§15.9): coven takes out no row of another, whatever
+    /// records it keeps of one.
+    pub fn covers(&self, id: &RowId) -> bool {
+        self.rules.contains_key(&id.table)
+    }
+
     /// The table `name`.
     pub fn table(&self, name: &str) -> &'a TableSchema {
         &self.schema.tables[&name.to_ascii_lowercase()]

@@ -151,7 +151,9 @@ pub fn load<P: coven_database_base::PendingValue>(
                     if !selected.insert(audience.clone()) {
                         return Err(invalid("reload repeats an audience"));
                     }
-                    coven_database_domains::history::snapshot_state::begin(database, &audience)?;
+                    coven_database_domains::history::snapshot_state::begin(
+                        database, call, schema, &audience,
+                    )?;
                     coven_database_domains::store::ownership::clear_audience(database, &audience)?;
                     coven_database_domains::history::snapshot_evidence::clear_attestations(
                         database, &audience,
@@ -308,7 +310,7 @@ pub fn read(
     let expected = &header.id;
     let audience = &expected.audience;
     let layout = SnapshotLayout::new(schema);
-    coven_database_domains::history::snapshot_state::begin(database, audience)?;
+    coven_database_domains::history::snapshot_state::begin(database, call, schema, audience)?;
     coven_database_domains::store::ownership::clear_audience(database, audience)?;
     coven_database_domains::history::snapshot_evidence::clear_attestations(database, audience)?;
     let metadata = SnapshotMetadata::new(database);

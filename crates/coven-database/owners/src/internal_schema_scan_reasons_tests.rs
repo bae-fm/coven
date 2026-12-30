@@ -491,7 +491,9 @@ fn an_allowed_enumeration_does_not_hide_a_scanning_join() {
     let statements = source::statements(&db);
     let statement = statements
         .iter()
-        .find(|s| s.file == "queued_writes.rs" && s.sql.contains("JOIN _coven_writes"))
+        .find(|s| {
+            s.file == "upload.rs" && s.sql.starts_with("SELECT EXISTS(SELECT 1 FROM _coven_uploads")
+        })
         .unwrap();
     let answered = &mut Answered::new();
     assert!(plans(&db, statement).iter().all(|plan| !unapproved_scan(statement, plan, answered)));

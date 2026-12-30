@@ -9,6 +9,7 @@
 //! result with the real run's finds every read across audiences.
 
 use crate::migrations::migration_capture::MigrationCapture;
+use crate::migrations::migration_deleted_circles::{self, TakenOut};
 use crate::{Migration, MigrationContext};
 use coven_database_base::app_policy::CovenPolicy;
 use coven_database_base::migration_snapshot::key_sql;
@@ -168,6 +169,34 @@ impl AudienceDatabase {
     }
 }
 
+impl AudienceDatabase {
+    /// The values `columns` held in each row of `table` before the run, by
+    /// the row's key.
+    pub fn before_run(
+        &self,
+        table: &str,
+        columns: &[&String],
+    ) -> Result<BTreeMap<Vec<u8>, Vec<coven_format::value::Value>>, DbError> {
+        let table = &self.before.tables[&table.to_ascii_lowercase()];
+        let selected: String =
+            columns.iter().map(|column| format!(",{}", identifier(column))).collect();
+        let sql = format!(
+            "SELECT {}{selected} FROM main.{}",
+            key_sql(table, ""),
+            identifier(&table.name)
+        );
+        let mut rows = BTreeMap::new();
+        self.live_before.for_each::<_, DbError>(&sql, [], |r| {
+            let values = (0..columns.len())
+                .map(|i| value(r.get_ref(i + 1)?))
+                .collect::<sqlive::rusqlite::Result<Vec<_>>>()?;
+            rows.insert(r.get(0)?, values);
+            Ok(())
+        })?;
+        Ok(rows)
+    }
+}
+
 impl Drop for AudienceDatabase {
     fn drop(&mut self) {
         // An open file cannot be removed on every platform.
@@ -181,7 +210,9 @@ impl Drop for AudienceDatabase {
 /// with the store's, and compare each audience's rows, and the store's, with
 /// `live`'s after the real run. The first table whose rows differ is
 /// `MigrationReadsAcross`. `started` names, before the run and after it, the
-/// tables that sync after it and that the last open didn't declare.
+/// tables that sync after it and that the last open didn't declare. The rows
+/// of `taken_out`, which coven took out because their circle is deleted, are
+/// in no run, and the foreign keys that reference them act in each.
 pub fn verify(
     audiences: &mut AudienceDatabase,
     live: &StoreSql,
@@ -189,6 +220,7 @@ pub fn verify(
     migrations: &[&Migration],
     tables: &[SyncedTable],
     started: &BTreeMap<String, String>,
+    taken_out: &[TakenOut],
 ) -> Result<(), DbError> {
     let schema = WriteSchema::read(live, call, tables.to_vec())?;
     let view = AppView::after(live, &schema);
@@ -214,10 +246,14 @@ pub fn verify(
         database.transaction(|scratch| {
             // Rows go in a table at a time, a child's perhaps before its parent's.
             scratch.batch("PRAGMA defer_foreign_keys=ON")?;
+            let taken_keys = migration_deleted_circles::keys(taken_out);
             let mut starting = Vec::new();
-            for (number, old) in started.keys().enumerate() {
+            for (number, (old, new)) in started.iter().enumerate() {
                 let table = &before.tables[&old.to_ascii_lowercase()];
-                starting.push(keep_rows(live_before, scratch, table, number)?);
+                let new = &schema.table(new).name;
+                let left_out =
+                    taken_keys.iter().filter(|(name, _)| name == new).map(|(_, key)| key).collect();
+                starting.push(keep_rows(live_before, scratch, table, number, &left_out)?);
             }
             follow_parents(scratch, before, staged, &starting)?;
             let store_starting: Vec<&Staged> = starting.iter().collect();
@@ -233,6 +269,13 @@ pub fn verify(
                     insert_rows(scratch, &staged, run, triggers)?;
                 }
                 run_migrations(scratch, scratch_call, migrations)?;
+                // The migrations may have changed which triggers there are.
+                if !taken_out.is_empty() {
+                    let triggers = Schema::listed(scratch)?.triggers();
+                    without_triggers(scratch, &triggers, || {
+                        migration_deleted_circles::take_out_of_check(scratch, &schema, taken_out)
+                    })?;
+                }
                 let mut difference = None;
                 // One table's rows at a time, so a large library holds no more
                 // than its largest table.
@@ -266,20 +309,32 @@ pub fn insert_rows(
     audience: &Audience,
     triggers: &[(String, String)],
 ) -> Result<(), DbError> {
+    without_triggers(scratch, triggers, || {
+        for stage in staged {
+            let columns = stage.columns.iter().map(|c| identifier(c)).collect::<Vec<_>>().join(",");
+            scratch.execute(
+                &format!(
+                    "INSERT INTO main.{t}({columns}) SELECT {columns} FROM temp.{s} WHERE coven_audience=?1",
+                    t = identifier(&stage.table),
+                    s = identifier(&stage.staging),
+                ),
+                [audience.to_string()],
+            )?;
+        }
+        Ok(())
+    })
+}
+
+/// Run `change` with `triggers`, by name and SQL, taken out of `scratch`.
+fn without_triggers(
+    scratch: &StoreSql,
+    triggers: &[(String, String)],
+    change: impl FnOnce() -> Result<(), DbError>,
+) -> Result<(), DbError> {
     for (name, _) in triggers {
         scratch.batch(&format!("DROP TRIGGER main.{}", identifier(name)))?;
     }
-    for stage in staged {
-        let columns = stage.columns.iter().map(|c| identifier(c)).collect::<Vec<_>>().join(",");
-        scratch.execute(
-            &format!(
-                "INSERT INTO main.{t}({columns}) SELECT {columns} FROM temp.{s} WHERE coven_audience=?1",
-                t = identifier(&stage.table),
-                s = identifier(&stage.staging),
-            ),
-            [audience.to_string()],
-        )?;
-    }
+    change()?;
     for (_, sql) in triggers {
         scratch.batch(sql)?;
     }
@@ -434,12 +489,14 @@ pub fn copy_rows(
 /// Keep aside the rows of `table`, which starts to sync and which the last open
 /// didn't declare, as `live_before` has them, each as the store's until
 /// `follow_parents` finds it a circle's. No record is read: the app may have
-/// changed these rows since any record of them.
+/// changed these rows since any record of them. The rows with a key in
+/// `left_out` stay out.
 pub fn keep_rows(
     live_before: &StoreSql,
     scratch: &StoreSql,
     table: &TableSchema,
     number: usize,
+    left_out: &BTreeSet<&Vec<u8>>,
 ) -> Result<Staged, DbError> {
     let stage = Staged {
         table: table.name.clone(),
@@ -448,11 +505,14 @@ pub fn keep_rows(
     };
     let insert = create_staging(scratch, &stage)?;
     let list = stage.columns.iter().map(|c| identifier(c)).collect::<Vec<_>>().join(",");
-    let sql = format!("SELECT {list} FROM main.{}", identifier(&table.name));
+    let sql = format!("SELECT {},{list} FROM main.{}", key_sql(table, ""), identifier(&table.name));
     live_before.for_each::<_, DbError>(&sql, [], |r| {
+        if left_out.contains(&r.get::<_, Vec<u8>>(0)?) {
+            return Ok(());
+        }
         let mut parameters = vec![SqlValue::Text(Audience::Store.to_string())];
         for i in 0..stage.columns.len() {
-            parameters.push(r.get::<_, SqlValue>(i)?);
+            parameters.push(r.get::<_, SqlValue>(i + 1)?);
         }
         scratch.execute(&insert, params_from_iter(parameters))?;
         Ok(())

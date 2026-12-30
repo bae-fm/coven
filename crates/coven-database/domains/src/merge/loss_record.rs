@@ -4,6 +4,7 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{counter, damaged, decoded, encoded};
 use coven_database_base::write_failure::{hosted, Hosted};
+use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_format::value::Value;
 use coven_format::{
@@ -350,14 +351,41 @@ pub fn queued(database: &StoreSql, loss: &Loss) -> Result<bool, DbError> {
     }
 }
 
+/// Whether `loss` keeps a change of a table that the app doesn't declare now.
+/// Folding the queue, or loading a snapshot, records the lost value of a change
+/// again, but no fold reads a change of such a table (§18.3), so coven deletes
+/// none of these.
+pub fn of_undeclared_change(
+    database: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    loss: &Loss,
+) -> Result<bool, DbError> {
+    let Some(write) = loss.cause.change_write() else {
+        return Ok(false);
+    };
+    // A write that landed filed the loss under a name it may no longer need;
+    // a queued one's entry gives the version whose name it is (§16.7).
+    if coven_database_base::write_metadata::landed(database, write)? {
+        return Ok(schema.local(&loss.row.table));
+    }
+    let written = coven_database_base::write_metadata::stored_write(database, write)?
+        .ok_or(DbError::DamagedDatabase)?
+        .schema_version;
+    let current = coven_database_base::transaction_constants::schema_version(database, call)?;
+    Ok(coven_database_base::source_names::table(database, written, &loss.row.table, current)?
+        .is_some_and(|table| schema.local(&table)))
+}
+
 /// Delete the queue's losses of `row`, and those that keep the change of
 /// `landing`, the write about to apply: folding the queue again, or applying
-/// `landing`, records again each that still holds. Returns whether there was
-/// one.
+/// `landing`, records again each that still holds. Those that `stays` names
+/// stay. Returns whether one was deleted.
 pub fn forget_queued_at(
     database: &StoreSql,
     row: &RowId,
     landing: WriteId,
+    stays: impl Fn(&Loss) -> Result<bool, DbError>,
 ) -> Result<bool, DbError> {
     let mut found = false;
     for (id, loss) in database.query(
@@ -365,7 +393,9 @@ pub fn forget_queued_at(
         params![row.table, row.key, &row.audience],
         read_with_id,
     )? {
-        if loss.cause.change_write() == Some(landing) || queued(database, &loss)? {
+        if (loss.cause.change_write() == Some(landing) || queued(database, &loss)?)
+            && !stays(&loss)?
+        {
             delete(database, id)?;
             found = true;
         }
@@ -373,14 +403,18 @@ pub fn forget_queued_at(
     Ok(found)
 }
 
-/// Delete every loss of the queue from `table`. Returns the rows they were
-/// filed under.
-pub fn forget_queued(database: &StoreSql, table: LossTable) -> Result<BTreeSet<RowId>, DbError> {
+/// Delete every loss of the queue from `table`, but those that `stays` names.
+/// Returns the rows they were filed under.
+pub fn forget_queued(
+    database: &StoreSql,
+    table: LossTable,
+    stays: impl Fn(&Loss) -> Result<bool, DbError>,
+) -> Result<BTreeSet<RowId>, DbError> {
     let statements = table.statements();
     let select = SELECT.replace("_coven_lost", statements.name);
     let mut rows = BTreeSet::new();
     for (id, loss) in database.query(&format!("{select} WHERE l.frozen=1"), [], read_with_id)? {
-        if queued(database, &loss)? {
+        if queued(database, &loss)? && !stays(&loss)? {
             database.execute(statements.delete, [id])?;
             rows.insert(loss.row);
         }
@@ -388,18 +422,37 @@ pub fn forget_queued(database: &StoreSql, table: LossTable) -> Result<BTreeSet<R
     Ok(rows)
 }
 
-/// Delete every loss of `row`, frozen ones too.
-pub fn forget_row(database: &StoreSql, row: &RowId) -> Result<(), DbError> {
-    database.execute(
-        "DELETE FROM _coven_lost WHERE table_name=?1 AND key=?2 AND audience=?3",
+/// Delete every loss of `row`, frozen ones too, but those that `stays` names.
+pub fn forget_row(
+    database: &StoreSql,
+    row: &RowId,
+    stays: impl Fn(&Loss) -> Result<bool, DbError>,
+) -> Result<(), DbError> {
+    for (id, loss) in database.query(
+        &format!("{SELECT} WHERE l.table_name=?1 AND l.key=?2 AND l.audience=?3"),
         params![row.table, row.key, &row.audience],
-    )?;
+        read_with_id,
+    )? {
+        if !stays(&loss)? {
+            delete(database, id)?;
+        }
+    }
     Ok(())
 }
 
-/// Delete every loss of `audience`.
-pub fn forget_audience(database: &StoreSql, audience: &Audience) -> Result<(), DbError> {
-    database.execute("DELETE FROM _coven_lost WHERE audience=?1", [audience])?;
+/// Delete every loss of `audience`, but those that `stays` names.
+pub fn forget_audience(
+    database: &StoreSql,
+    audience: &Audience,
+    stays: impl Fn(&Loss) -> Result<bool, DbError>,
+) -> Result<(), DbError> {
+    for (id, loss) in
+        database.query(&format!("{SELECT} WHERE l.audience=?1"), [audience], read_with_id)?
+    {
+        if !stays(&loss)? {
+            delete(database, id)?;
+        }
+    }
     Ok(())
 }
 

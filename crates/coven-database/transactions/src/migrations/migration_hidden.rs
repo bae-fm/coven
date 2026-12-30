@@ -103,8 +103,18 @@ impl<'c> Hidden<'c> {
             cause: LossCause::Excluded { write: migration, version },
         }
         .freeze();
-        let db = self.database;
-        coven_database_base::migration_records::keep_loss(db, migration, &loss)?;
-        coven_database_domains::merge::file_protection::keep_loss(db, self.call, schema, &loss)
+        keep(self.database, self.call, schema, migration, &loss)
     }
+}
+
+/// Keep `loss`, which the migration write `migration` froze.
+pub fn keep(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    migration: coven_merge::WriteId,
+    loss: &Loss,
+) -> Result<(), DbError> {
+    coven_database_base::migration_records::keep_loss(db, migration, loss)?;
+    coven_database_domains::merge::file_protection::keep_loss(db, call, schema, loss)
 }

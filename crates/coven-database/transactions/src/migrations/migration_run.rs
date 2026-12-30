@@ -31,6 +31,9 @@ pub struct MigrationRun {
     /// The tables that sync after the run and that the last open didn't
     /// declare, each by its name before the run and after it.
     pub(crate) started: BTreeMap<String, String>,
+    /// The rows of those tables that coven took out because their circle is
+    /// deleted, by their tables' names after the run.
+    pub(crate) taken_out: Vec<crate::migrations::migration_deleted_circles::TakenOut>,
 }
 
 /// The device and wall clock authoring a migration's local write, and
@@ -86,6 +89,7 @@ pub fn run<'a>(
     current: u32,
     supported: u32,
     origin: MigrationOrigin,
+    before_run: Option<&crate::migrations::audience_database::AudienceDatabase>,
     at: &mut &'a Migration,
     progress: &mut coven_foundation::progress::ProgressReport<coven_database_base::OpenStep>,
 ) -> Result<MigrationRun, DbError> {
@@ -229,6 +233,7 @@ pub fn run<'a>(
     *at = steps.last().expect("pending migrations").migration;
     let mut marker = None;
     let mut waits = false;
+    let mut taken_out = Vec::new();
     if let Some(first) = outcomes.iter().position(|o| o.change == MigrationChange::Breaking) {
         let mut names = renames;
         let mut baseline_names = MigrationNames::through(
@@ -287,7 +292,7 @@ pub fn run<'a>(
                 &dropped,
                 capture.kept(),
             )?;
-            marker = finish(
+            (marker, taken_out) = finish(
                 database,
                 call,
                 tables,
@@ -299,6 +304,7 @@ pub fn run<'a>(
                 capture.into_snapshot().expect("a breaking migration captured its before state"),
                 &removed,
                 &started,
+                before_run,
                 author,
                 published,
             )?;
@@ -331,7 +337,7 @@ pub fn run<'a>(
         database,
         coven_database_domains::merge::file_protection::migrate(database, call, tables)?,
     )?;
-    Ok(MigrationRun { outcomes, marker, waits, schema: final_schema, started })
+    Ok(MigrationRun { outcomes, marker, waits, schema: final_schema, started, taken_out })
 }
 
 /// Refuse, before any statement runs, a rebuild's migration write header that
@@ -494,7 +500,8 @@ pub fn sync_starts(
 }
 
 /// Publish what the run's migrations changed since version `started`, as
-/// `published` says, and give the migration write it made.
+/// `published` says, and give the migration write it made, with the rows of
+/// the tables that start to sync that coven took out.
 fn finish(
     database: &StoreSql,
     call: &StoreCall<'_>,
@@ -507,9 +514,13 @@ fn finish(
     mut snapshot: coven_database_base::migration_snapshot::MigrationSnapshot<'_>,
     removed: &[coven_format::loss::Loss],
     restated: &BTreeMap<String, String>,
+    before_run: Option<&crate::migrations::audience_database::AudienceDatabase>,
     (device, now): (DeviceId, SystemTime),
     published: Published,
-) -> Result<Option<coven_merge::WriteId>, DbError> {
+) -> Result<
+    (Option<coven_merge::WriteId>, Vec<crate::migrations::migration_deleted_circles::TakenOut>),
+    DbError,
+> {
     let schema =
         coven_database_base::write_schema::WriteSchema::read(database, call, tables.to_vec())?;
     coven_database_base::write_schema::with_evaluators(database, &schema, || {
@@ -544,6 +555,25 @@ fn finish(
         for table in restated.values() {
             snapshot.restate(schema.table(table))?;
         }
+        let deleted = coven_database_domains::store::store_state_tables::deleted_circles(database)?;
+        // The rows that the app left in a deleted circle, in a table that
+        // starts to sync, go before the write reads the tables. A run that
+        // makes no write takes every synced row out instead.
+        let taken =
+            if restated.is_empty() || deleted.is_empty() || matches!(published, Published::Waits) {
+                Vec::new()
+            } else {
+                crate::migrations::migration_deleted_circles::take_out(
+                    database,
+                    &schema,
+                    before_run.ok_or(DbError::Invariant {
+                        what: "a table starts to sync in a run that is checked",
+                    })?,
+                    names,
+                    restated,
+                    &deleted,
+                )?
+            };
         let before = AppView::migration_before(database, &schema, &snapshot);
         let visible = AppView::after(database, &schema);
         let reference_columns = baseline_names.reference_columns(baseline_schema, &schema.schema);
@@ -569,7 +599,6 @@ fn finish(
             &store,
             &mut changed,
         )?;
-        let deleted = coven_database_domains::store::store_state_tables::deleted_circles(database)?;
         let mut changes = crate::local::write_record::changes(
             database,
             call,
@@ -597,15 +626,21 @@ fn finish(
                 crate::migrations::migration_state::refresh(database, call, &schema, &refresh)?;
                 database.batch("DROP TABLE temp._coven_migration_frozen")?;
                 snapshot.drop()?;
-                return Ok(None);
+                return Ok((None, Vec::new()));
             }
         };
         // No device can show a row of a deleted circle, and taking it out
         // quietly would hide the app's mistake, so it fails the open (§18.4).
         // Its rows never reach `store_state_tables::check_membership`, since its
-        // parts are cleared before it is queued, so this is their check.
-        if let Some(circle) = changes.keys().find_map(|row| match row.audience {
-            coven_merge::Audience::Circle(circle) if deleted.contains_key(&circle) => Some(circle),
+        // parts are cleared before it is queued, so this is their check. A
+        // table that starts to sync can have a record in such a circle, which
+        // a delete ends.
+        if let Some(circle) = changes.iter().find_map(|(row, change)| match row.audience {
+            coven_merge::Audience::Circle(circle) if deleted.contains_key(&circle) => {
+                let ends = snapshot.undeclared(&row.table)
+                    && matches!(change.change.operation, coven_merge::Operation::Delete);
+                (!ends).then_some(circle)
+            }
             _ => None,
         }) {
             return Err(DbError::DeletedCircle(circle));
@@ -647,6 +682,14 @@ fn finish(
         )
         .apply(Some(&record), judged.collect())?;
         record.header.disposition = WriteDisposition::Migration;
+        crate::migrations::migration_deleted_circles::freeze(
+            database,
+            call,
+            &schema,
+            &store,
+            &taken,
+            record.header.position,
+        )?;
         coven_database_domains::history::shared_reads::note(database, &record.header)?;
         // Migration row changes belong to the published snapshot, and its
         // records apply them here at the marker's slot (§18.4).
@@ -703,7 +746,7 @@ fn finish(
         }
         database.batch("DROP TABLE temp._coven_migration_frozen")?;
         snapshot.drop()?;
-        Ok(Some(record.header.position))
+        Ok((Some(record.header.position), taken))
     })
 }
 

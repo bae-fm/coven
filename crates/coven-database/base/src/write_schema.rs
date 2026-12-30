@@ -94,6 +94,13 @@ impl WriteSchema {
         self.declarations.iter().any(|d| d.name.eq_ignore_ascii_case(table))
     }
 
+    /// Whether `table` is one of the app's tables that doesn't sync. coven
+    /// changes no row of one, also when the table synced under an earlier
+    /// open, so no removal rule covers it and no received change reaches it.
+    pub fn local(&self, table: &str) -> bool {
+        self.schema.tables.contains_key(&table.to_ascii_lowercase()) && !self.syncs(table)
+    }
+
     /// The table's file reference columns, as the schema spells them.
     pub fn file_columns(&self, table: &str) -> Vec<&str> {
         self.declarations

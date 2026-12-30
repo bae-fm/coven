@@ -228,9 +228,8 @@ async fn rename_ana(database: &coven_database::StoreDatabase) {
     let name = [("name", Value::Text("Ana B".into()))];
     coven_database::test_support::remote_update_beside_queue(database, "artists", "ana", &name)
         .await;
-    let waiting = database.inspect_writer(|db, _| {
-        coven_database_transactions::slots::queued_writes::present(db).unwrap()
-    });
+    let waiting = database
+        .inspect_writer(|db, _| coven_database_domains::sending::upload::waiting(db).unwrap());
     assert!(waiting, "the migration's write still waits for its slot");
 }
 

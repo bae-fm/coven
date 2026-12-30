@@ -16,7 +16,12 @@ use std::collections::BTreeSet;
 /// `_coven_install_lost` the keys whose lost values it deletes, whose
 /// protection the install brings up to date once its rows are in. Whatever
 /// state this device had of the audience ends (§18.5).
-pub fn begin(database: &StoreSql, audience: &Audience) -> Result<(), DbError> {
+pub fn begin(
+    database: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    audience: &Audience,
+) -> Result<(), DbError> {
     database.execute(
         &format!(
             "INSERT INTO temp._coven_install_before(table_name,key,audience,shown)
@@ -35,7 +40,10 @@ pub fn begin(database: &StoreSql, audience: &Audience) -> Result<(), DbError> {
         database,
         &crate::merge::write_commit::StoredRows::InAudience(audience),
     )?;
-    crate::merge::loss_record::forget_audience(database, audience)?;
+    crate::merge::loss_record::forget_audience(database, audience, |loss| {
+        crate::merge::loss_record::of_undeclared_change(database, call, schema, loss)
+    })?;
+    crate::history::published::forget_audience(database, audience)?;
     crate::history::own_states::end(database, audience)?;
     crate::history::past_changes::forget_audience(database, audience)?;
     crate::history::authorship::forget_audience(database, audience)?;

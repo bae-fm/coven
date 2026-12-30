@@ -5,6 +5,7 @@ pub mod captured_changes;
 pub mod migration;
 pub mod migration_capture;
 pub mod migration_declarations;
+pub mod migration_deleted_circles;
 pub mod migration_files;
 pub mod migration_hidden;
 pub mod migration_receive;

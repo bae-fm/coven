@@ -530,6 +530,7 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
                 | "derived.rs"
                 | "file_database.rs"
                 | "file_write_copies.rs"
+                | "migration_deleted_circles.rs"
                 | "migration_run.rs"
                 | "migration_snapshot.rs"
                 | "removal.rs"
