@@ -2244,7 +2244,8 @@ pub enum SchemaError {
     /// migration (§18.3).
     StartsFromOmits { table: String },
     /// The app declares a table that existed before, that it didn't declare
-    /// when the device last opened and that has rows or was stopped, and no
+    /// when the device last opened and that has rows or that a breaking
+    /// migration stopped syncing, and no
     /// pending breaking migration starts syncing it (§18.3).
     SyncStartsWithoutMigration { table: String },
     /// The app doesn't declare a table that it declared when the device last
@@ -6966,6 +6967,8 @@ impl PendingRecord {
     /// AfterUpdate: refused immutable objects, which every build of coven
     /// other than the one that refused them rechecks once, and unsupported
     /// formats/schema, retried once coven or the app supports them (§19.1);
+    /// a change of a table the app doesn't declare, which each other build
+    /// checks once (§19.1);
     /// and a rebuild whose migration failed, retried when the store opens.
     /// Never: WritesRefused or this device's removal/replacement.
     /// AppAction: failures a person clears, such as required credentials;
@@ -11444,12 +11447,13 @@ pub struct CircleMemberInfo {
   with no breaking migration returns the same error on a device that recorded
   the old one, when the first migration that device has to run is an addition
   (§18.3). A table that existed before the run, that the last open didn't
-  declare, that has rows or was stopped, and that no breaking migration of the
-  run starts syncing returns `SchemaError::SyncStartsWithoutMigration` instead,
-  and a table that the last open declared, that the database keeps and that the
-  app no longer declares with no breaking migration of the run to stop it
-  returns `SchemaError::SyncStopsWithoutMigration`, whatever the kinds of the
-  pending migrations (§18.3). Reopening checks historical declarations
+  declare, that has rows or that a breaking migration stopped syncing, and that
+  no breaking migration of the run starts syncing returns
+  `SchemaError::SyncStartsWithoutMigration` instead, and a table that the last
+  open declared, that the database keeps and that the app no longer declares
+  with no breaking migration of the run to stop it returns
+  `SchemaError::SyncStopsWithoutMigration`, whatever the kinds of the pending
+  migrations (§18.3). Reopening checks historical declarations
   against committed classifications before running new migrations.
 - As a migration statement runs, coven parses it once, and finds from it both
   whether the statement breaks (§18.1) and what it renames or drops. A run

@@ -4,7 +4,6 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{counter, damaged, decoded, encoded};
 use coven_database_base::write_failure::{hosted, Hosted};
-use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_format::value::Value;
 use coven_format::{
@@ -351,67 +350,60 @@ pub fn queued(database: &StoreSql, loss: &Loss) -> Result<bool, DbError> {
     }
 }
 
-/// Whether `loss` keeps a change that was made before a breaking migration
-/// stopped syncing its table and kept it. Folding the queue, or loading a
-/// snapshot, records the lost value of a change again, but no fold reads such a
-/// change (§18.3), so coven deletes none of these, also once the table syncs
-/// again.
-pub fn of_stopped_change(
-    database: &StoreSql,
-    call: &StoreCall<'_>,
-    schema: &WriteSchema,
-    loss: &Loss,
-) -> Result<bool, DbError> {
-    let Some(write) = loss.cause.change_write() else {
-        return Ok(false);
-    };
-    let landed = coven_database_base::write_metadata::landed(database, write)?;
-    let Some(written) = coven_database_base::write_metadata::stored_write(database, write)?
-        .map(|stored| stored.schema_version)
-    else {
-        // The entry of a write that landed goes once nothing names it, and
-        // with it the version the change was made at (§16.7). The counted
-        // state has its losses then, so only a table that doesn't sync has
-        // one that no load brings back.
-        return match landed {
-            true => Ok(schema.local(&loss.row.table)),
-            false => Err(DbError::DamagedDatabase),
-        };
-    };
-    let current = coven_database_base::transaction_constants::schema_version(database, call)?;
-    // A write that landed filed the loss under the table's name now; a queued
-    // one's is its name at the version of the write (§16.7).
-    if !landed {
-        return coven_database_base::source_names::changed_before_stop(
-            database,
-            written,
-            &loss.row.table,
-            current,
-        );
+/// Mark the lost values that keep a change of `table`, by its name at
+/// `version`, as the breaking migration to `version` stops syncing it. Folding
+/// the queue, or loading a snapshot, records the lost value of a change again,
+/// but no fold reads a change of such a table made before the migration
+/// (§18.3), so coven deletes none of these, also once the table syncs again.
+pub fn stopped(database: &StoreSql, version: u32, table: &str) -> Result<(), DbError> {
+    // A frozen loss is filed under the name its write used, which is one of
+    // the table's names.
+    let losses = database.query(
+        &format!(
+            "{SELECT} WHERE l.frozen=1 AND l.replacement_kind IN ('excluded','dependency','unauthorized')
+             AND l.table_name IN (SELECT named.name FROM _coven_table_origins named
+                 JOIN _coven_table_origins this ON this.origin_version=named.origin_version AND this.origin_name=named.origin_name
+                 WHERE this.version=?1 AND this.name=?2)"
+        ),
+        params![version, table],
+        read_with_id,
+    )?;
+    for (id, loss) in losses {
+        let Some(write) = loss.cause.change_write() else { continue };
+        // Another table can have had the name at the write's version. Once the
+        // write's entry is gone (§16.7), the name alone tells.
+        if let Some(entry) = coven_database_base::write_metadata::stored_write(database, write)? {
+            let filed = coven_database_base::source_names::table(
+                database,
+                entry.schema_version,
+                &loss.row.table,
+                version,
+            )?;
+            if filed.as_deref() != Some(table) {
+                continue;
+            }
+        }
+        database.execute("UPDATE _coven_lost SET stopped=1 WHERE id=?1", [id])?;
     }
-    Ok(coven_database_base::source_names::stopped(database, current, &loss.row.table)?
-        .is_some_and(|version| written < version))
+    Ok(())
 }
 
 /// Delete the queue's losses of `row`, and those that keep the change of
 /// `landing`, the write about to apply: folding the queue again, or applying
-/// `landing`, records again each that still holds. Those that `stays` names
-/// stay. Returns whether one was deleted.
+/// `landing`, records again each that still holds. Those of a change that no
+/// fold reads again stay (`stopped`). Returns whether one was deleted.
 pub fn forget_queued_at(
     database: &StoreSql,
     row: &RowId,
     landing: WriteId,
-    stays: impl Fn(&Loss) -> Result<bool, DbError>,
 ) -> Result<bool, DbError> {
     let mut found = false;
     for (id, loss) in database.query(
-        &format!("{SELECT} WHERE l.table_name=?1 AND l.key=?2 AND l.audience=?3 AND l.frozen=1"),
+        &format!("{SELECT} WHERE l.table_name=?1 AND l.key=?2 AND l.audience=?3 AND l.frozen=1 AND l.stopped=0"),
         params![row.table, row.key, &row.audience],
         read_with_id,
     )? {
-        if (loss.cause.change_write() == Some(landing) || queued(database, &loss)?)
-            && !stays(&loss)?
-        {
+        if loss.cause.change_write() == Some(landing) || queued(database, &loss)? {
             delete(database, id)?;
             found = true;
         }
@@ -419,18 +411,25 @@ pub fn forget_queued_at(
     Ok(found)
 }
 
-/// Delete every loss of the queue from `table`, but those that `stays` names.
+/// Delete every loss of the queue from `table`, but those that `stays` names,
+/// and of the kept losses those that no fold records again (`stopped`).
 /// Returns the rows they were filed under.
 pub fn forget_queued(
     database: &StoreSql,
     table: LossTable,
-    stays: impl Fn(&Loss) -> Result<bool, DbError>,
+    stays: impl Fn(&Loss) -> bool,
 ) -> Result<BTreeSet<RowId>, DbError> {
     let statements = table.statements();
     let select = SELECT.replace("_coven_lost", statements.name);
+    // A snapshot holds no loss of an unsent write, one that no fold records
+    // again too.
+    let frozen = match table {
+        LossTable::Stored => format!("{SELECT} WHERE l.frozen=1 AND l.stopped=0"),
+        LossTable::SnapshotView => format!("{select} WHERE l.frozen=1"),
+    };
     let mut rows = BTreeSet::new();
-    for (id, loss) in database.query(&format!("{select} WHERE l.frozen=1"), [], read_with_id)? {
-        if queued(database, &loss)? && !stays(&loss)? {
+    for (id, loss) in database.query(&frozen, [], read_with_id)? {
+        if queued(database, &loss)? && !stays(&loss) {
             database.execute(statements.delete, [id])?;
             rows.insert(loss.row);
         }
@@ -438,36 +437,28 @@ pub fn forget_queued(
     Ok(rows)
 }
 
-/// Delete every loss of `row`, frozen ones too, but those that `stays` names.
-pub fn forget_row(
-    database: &StoreSql,
-    row: &RowId,
-    stays: impl Fn(&Loss) -> Result<bool, DbError>,
-) -> Result<(), DbError> {
-    for (id, loss) in database.query(
-        &format!("{SELECT} WHERE l.table_name=?1 AND l.key=?2 AND l.audience=?3"),
+/// Delete every loss of `row`, frozen ones too, but those that no fold records
+/// again (`stopped`).
+pub fn forget_row(database: &StoreSql, row: &RowId) -> Result<(), DbError> {
+    for (id, _) in database.query(
+        &format!("{SELECT} WHERE l.table_name=?1 AND l.key=?2 AND l.audience=?3 AND l.stopped=0"),
         params![row.table, row.key, &row.audience],
         read_with_id,
     )? {
-        if !stays(&loss)? {
-            delete(database, id)?;
-        }
+        delete(database, id)?;
     }
     Ok(())
 }
 
-/// Delete every loss of `audience`, but those that `stays` names.
-pub fn forget_audience(
-    database: &StoreSql,
-    audience: &Audience,
-    stays: impl Fn(&Loss) -> Result<bool, DbError>,
-) -> Result<(), DbError> {
-    for (id, loss) in
-        database.query(&format!("{SELECT} WHERE l.audience=?1"), [audience], read_with_id)?
-    {
-        if !stays(&loss)? {
-            delete(database, id)?;
-        }
+/// Delete every loss of `audience`, but those that no fold records again
+/// (`stopped`).
+pub fn forget_audience(database: &StoreSql, audience: &Audience) -> Result<(), DbError> {
+    for (id, _) in database.query(
+        &format!("{SELECT} WHERE l.audience=?1 AND l.stopped=0"),
+        [audience],
+        read_with_id,
+    )? {
+        delete(database, id)?;
     }
     Ok(())
 }

@@ -19,7 +19,7 @@ devices disagree (`recorded_classification_diverges`).
 A table's rows have merge records from the writes of an open that declares it,
 or from the migration write of a breaking migration that starts syncing it. So
 an open refuses a table that would sync with rows that have neither, and one
-that a breaking migration stopped, whose changes the device has passed by
+that a breaking migration stopped, whose changes the device has left out
 (`unstarted`).
 
 An app stops syncing a table that it keeps only with a breaking migration, so
@@ -287,13 +287,13 @@ def pending (migrations : List Migration) (d : Device) : List Migration :=
   (migrations.filter fun m => decide (d.current < m.version)).reverse
 
 /-- What a device recorded of the breaking migrations it ran: for each table
-that one of them stopped and none has started since, by its name now, that
-migration's version. -/
+that one of them stopped, by its name now, the version of the newest one that
+did. The entry stays once a later migration syncs the table again. -/
 abbrev Stopped := List (Nat × Nat)
 
 /-- Whether coven refuses the open because `table`, as the run leaves it, would
-start to sync with rows that have no merge record, or after the device passed
-changes of it by. `rows` says which tables have rows before the run, and
+start to sync with rows that have no merge record, or after the device left
+out changes of it. `rows` says which tables have rows before the run, and
 `stopped` is the device's record, each by the tables' names then. A table that
 the last open left out, that no breaking migration of the run starts syncing, is
 refused when it has rows or when a breaking migration that the device ran
@@ -396,7 +396,7 @@ theorem undeclared_table_refused (migrations : List Migration) (newest : Declara
 
 /-- A table with no rows that no breaking migration of the device stopped is
 declared again with no migration that starts it: no row lacks a merge record,
-and the device has passed no change of the table by. -/
+and the device has left out no change of the table. -/
 theorem empty_table_opens (migrations : List Migration) (newest : Declarations)
     (d : Device) (rows : Nat → Bool) (stopped : Stopped) (table old : Nat)
     (named : origin (pending migrations d) table = some old)
@@ -411,7 +411,7 @@ inductive Received where
   | merged
   /-- A breaking migration stopped the table after the change was made. -/
   | leftOut
-  /-- The device stops at the change and passes nothing by. -/
+  /-- The device stops at the change and leaves nothing out. -/
   | halts
   deriving DecidableEq, Repr
 

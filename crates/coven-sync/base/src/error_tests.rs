@@ -188,34 +188,48 @@ fn one_failure_shared_by_several_receivers_keeps_one_cause_and_its_category() {
     );
 }
 
-#[test]
-fn a_change_of_a_table_the_app_does_not_declare_needs_an_update() {
+/// Where a read from storage meets the table: a write, or a snapshot's body.
+#[derive(Clone, Copy)]
+enum Read {
+    Write,
+    SnapshotBody,
+}
+
+fn a_table_the_app_does_not_declare_needs_an_update(read: Read) {
     let path = coven_storage::ObjectPath::slot(
         coven_storage::test_utils::STORE_ID,
         std::num::NonZeroU64::MIN,
     );
-    let undeclared = || DbError::UndeclaredTable { table: "drafts".into() };
-    let in_a_snapshot = DbError::Snapshot(coven_database::SnapshotError::Body {
-        snapshot: coven_format::admin::SnapshotId {
-            audience: coven_merge::Audience::Store,
-            device: DeviceId(1),
-            number: 1,
-        },
-        error: Box::new(undeclared()),
-        staged: None,
-    });
-    for error in [undeclared(), in_a_snapshot] {
-        // Nothing in storage is damaged.
-        let error = crate::write_object::database_failure(&path, error);
-        assert!(
-            matches!(
-                &error,
-                SyncError::UpdateRequired(crate::RequiredUpdate::SyncedTable { table })
-                    if table == "drafts"
-            ),
-            "{error:?}"
-        );
-    }
+    let undeclared = DbError::UndeclaredTable { table: "drafts".into() };
+    let error = match read {
+        Read::Write => undeclared,
+        Read::SnapshotBody => DbError::Snapshot(coven_database::SnapshotError::Body {
+            snapshot: coven_format::admin::SnapshotId {
+                audience: coven_merge::Audience::Store,
+                device: DeviceId(1),
+                number: 1,
+            },
+            error: Box::new(undeclared),
+            staged: None,
+        }),
+    };
+    // Nothing in storage is damaged.
+    let error = crate::write_object::database_failure(&path, error);
+    assert!(
+        matches!(
+            &error,
+            SyncError::UpdateRequired(crate::RequiredUpdate::SyncedTable { table })
+                if table == "drafts"
+        ),
+        "{error:?}"
+    );
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_table_the_app_does_not_declare_needs_an_update;
+    in_a_write(Read::Write);
+    in_a_snapshot_body(Read::SnapshotBody);
 }
 
 #[test]

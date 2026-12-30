@@ -102,18 +102,22 @@ pub fn see_queue(db: &StoreSql, call: &StoreCall<'_>, device: DeviceId) -> Resul
         [],
     )?;
     for write in crate::sending::upload::unsent(db, device)? {
+        let written = coven_database_base::write_metadata::stored_write(db, write)?
+            .ok_or(DbError::DamagedDatabase)?
+            .schema_version;
         for row in crate::sending::upload::changed(db, write)? {
             let change = ChangeId { write, row };
             let refused = !crate::history::past_changes::standing::accepted(db, call, &change)?;
             db.execute(
-                "INSERT INTO _coven_captured_changes(number,table_name,key,audience,saw,refused)
-                 VALUES(?1,?2,?3,?4,?5,?5) ON CONFLICT DO NOTHING",
+                "INSERT INTO _coven_captured_changes(number,table_name,key,audience,saw,refused,schema_version)
+                 VALUES(?1,?2,?3,?4,?5,?5,?6) ON CONFLICT DO NOTHING",
                 params![
                     write.number.to_be_bytes().as_slice(),
                     change.row.table,
                     change.row.key,
                     &change.row.audience,
-                    refused
+                    refused,
+                    written
                 ],
             )?;
         }
@@ -156,20 +160,15 @@ pub fn judge_landed(
     audience: &Audience,
 ) -> Result<(), DbError> {
     let current = coven_database_base::transaction_constants::schema_version(db, call)?;
-    for change in captured_changes(db, device, audience, false)? {
-        if coven_database_base::write_metadata::landed(db, change.write)? {
-            if let Some(stored) =
-                coven_database_base::write_metadata::stored_write(db, change.write)?
-            {
-                if coven_database_base::source_names::changed_before_stop(
-                    db,
-                    stored.schema_version,
-                    &change.row.table,
-                    current,
-                )? {
-                    continue;
-                }
-            }
+    for (change, written) in captured_changes(db, device, audience, false)? {
+        if coven_database_base::write_metadata::landed(db, change.write)?
+            && !coven_database_base::source_names::changed_before_stop(
+                db,
+                written,
+                &change.row.table,
+                current,
+            )?
+        {
             let accepted = crate::history::past_changes::standing::accepted(db, call, &change)?;
             judged(db, change.write.number, &change.row, accepted)?;
         }
@@ -178,18 +177,18 @@ pub fn judge_landed(
 }
 
 /// The changes of `audience` that a migration captured, or those of them that are
-/// refused now with `refused`.
+/// refused now with `refused`, each with its write's schema version.
 fn captured_changes(
     db: &StoreSql,
     device: DeviceId,
     audience: &Audience,
     refused: bool,
-) -> Result<Vec<ChangeId>, DbError> {
+) -> Result<Vec<(ChangeId, u32)>, DbError> {
     Ok(db.query(
-        "SELECT number,table_name,key,audience FROM _coven_captured_changes WHERE audience=?1 AND refused>=?2 ORDER BY number",
+        "SELECT number,table_name,key,audience,schema_version FROM _coven_captured_changes WHERE audience=?1 AND refused>=?2 ORDER BY number",
         params![audience, refused],
         |r| {
-            Ok(ChangeId {
+            let change = ChangeId {
                 write: WriteId {
                     device,
                     number: coven_database_base::write_encoding::counter(r.get(0)?)?,
@@ -199,7 +198,8 @@ fn captured_changes(
                     key: r.get(2)?,
                     audience: coven_database_base::write_encoding::audience(r, 3)?,
                 },
-            })
+            };
+            Ok((change, r.get(4)?))
         },
     )?)
 }
@@ -207,7 +207,8 @@ fn captured_changes(
 /// The captured changes of the store that are refused now: a circle's rebuild
 /// leaves them out of the store's rows (§18.3).
 pub fn refused_in_store(db: &StoreSql, device: DeviceId) -> Result<Vec<ChangeId>, DbError> {
-    captured_changes(db, device, &Audience::Store, true)
+    let changes = captured_changes(db, device, &Audience::Store, true)?;
+    Ok(changes.into_iter().map(|(change, _)| change).collect())
 }
 
 /// Whether a migration captured a change of the store, whose verdict is final
@@ -311,7 +312,7 @@ pub fn forget_captured(db: &StoreSql) -> Result<(), DbError> {
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
         "INSERT INTO _coven_own_states SELECT 'audience_' || i,n,NULL FROM fixture;
-         INSERT INTO _coven_captured_changes SELECT n,tab,key,audience,0,0 FROM fixture;
+         INSERT INTO _coven_captured_changes SELECT n,tab,key,audience,0,0,1 FROM fixture;
          INSERT INTO _coven_own_reads SELECT 'audience_' || i,n,2 FROM fixture;
          INSERT INTO _coven_migration_writes SELECT device,n,n,2 FROM fixture;",
     )

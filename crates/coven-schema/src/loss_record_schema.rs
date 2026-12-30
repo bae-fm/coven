@@ -16,6 +16,9 @@ macro_rules! coven_losses_tables {
                 frozen INTEGER NOT NULL DEFAULT 0 CHECK(frozen IN (0,1)),
                 replacement_kind TEXT NOT NULL CHECK(replacement_kind IN ('write', 'rules', 'excluded', 'dependency', 'unauthorized')),
                 replaced_by BLOB NOT NULL,
+                -- Of a change made before a migration stopped syncing its
+                -- table: no fold records it again (§18.3).
+                stopped INTEGER NOT NULL DEFAULT 0 CHECK(stopped IN (0,1)),
                 CHECK((replacement_kind='write') = (column_id IS NOT NULL)),
                 CHECK(replacement_kind NOT IN ('excluded','dependency','unauthorized') OR frozen=1)
             ) STRICT;

@@ -147,10 +147,10 @@ theorem restated_rows_recorded {W Row Col : Type} [DecidableEq W]
       simp [CovenMerge.step, CovenMerge.genStep, CovenMerge.cellStep, CovenMerge.Change.inc,
         CovenMerge.maxBy, restatedWrites, present, odd, set, older]
 
-/-- The rows the migration write states of a table that starts to sync at it:
-the ones the app's table `has`, but for those of a circle the applied
-sequence has `deleted`, which coven takes out of the table first (§15.9,
-§18.4). -/
+/-- The rows the migration write states of a table that starts to sync at it,
+or that the run stops syncing and syncs again: the ones the app's table `has`,
+but for those of a circle the applied sequence has `deleted`, which coven takes
+out of the table first (§15.9, §18.4). -/
 def kept {Row : Type} (has deleted : Row → Bool) : Row → Bool :=
   fun row => has row && !deleted row
 

@@ -159,6 +159,9 @@ pub fn run<'a>(
     // Before any statement: which of the tables that the last open didn't
     // declare have rows, none of which has a merge record.
     let filled = filled_undeclared(database, &initial)?;
+    // Each table that a step stops syncing, by the step's version and its name
+    // there.
+    let mut stops = Vec::new();
     let mut outcomes = Vec::new();
     let mut steps = Vec::new();
     // The schema as SQLite lists it after the last step: each step reads it
@@ -204,6 +207,12 @@ pub fn run<'a>(
                         migration.version,
                         new,
                     )?;
+                    coven_database_domains::merge::loss_record::stopped(
+                        database,
+                        migration.version,
+                        new,
+                    )?;
+                    stops.push((migration.version, new.clone()));
                 }
             }
         }
@@ -327,6 +336,21 @@ pub fn run<'a>(
             &final_schema,
             &names,
         )?;
+        // The changes made before a stop are left out, also of a table that
+        // the run syncs again. So the run forgets such a table's records, as
+        // the run that stops it does, and the migration write states each of
+        // its rows, as for a table that starts to sync (§18.4).
+        for (version, name) in &stops {
+            let Some(again) =
+                coven_database_base::source_names::table(database, *version, name, supported)?
+            else {
+                continue;
+            };
+            for names in [&mut names, &mut baseline_names] {
+                names.tables.retain(|_, new| !new.eq_ignore_ascii_case(&again));
+                names.columns.retain(|(table, _), _| names.tables.contains_key(table));
+            }
+        }
         // A write made before the device is registered is one no device, its
         // own included, can accept, so such an installation makes none, and
         // takes its synced rows out once the run is checked

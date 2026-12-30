@@ -113,14 +113,10 @@ pub fn changed_before_stop(
     name: &str,
     current: u32,
 ) -> Result<bool, DbError> {
-    // No migration stopped a table past the version the database has.
-    if written >= current {
-        return Ok(false);
-    }
-    let Some(table) = table(db, written, name, current)? else {
-        return Ok(false);
-    };
-    Ok(stopped(db, current, &table)?.is_some_and(|version| written < version))
+    // No migration stopped a table past the version the database has. A stop
+    // is of the table's identity, so a later migration that renames or drops
+    // the table changes nothing here.
+    Ok(written < current && stopped(db, written, name)?.is_some_and(|version| written < version))
 }
 
 /// Resolve one known schema identity into another version. Absence means the

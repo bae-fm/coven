@@ -849,6 +849,7 @@ homes = [
 ]
 tables = [
     "_coven_column_origins",
+    "_coven_stopped_tables",
     "_coven_table_origins",
 ]
 

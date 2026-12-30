@@ -339,11 +339,19 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
                 "a reload visits every row the rules take out, through the index of rules losses: its snapshots' authors took some out, and a replaced row can bring back any other",
             )
         }
+        ("loss_record.rs", sql, "l" | "named") if sql.contains("_coven_table_origins named") => {
+            Some(
+                "once for each table a migration stops: look at its frozen losses, under each name it has had, which the record of each version's table names gives",
+            )
+        }
         ("loss_record.rs", "{SELECT} ORDER BY l.id", "l") => {
             Some("the public losses reader returns all losses")
         }
-        ("loss_record.rs", "{select} WHERE l.frozen=1", "l") => Some(
-            "putting back every kept row, and a snapshot, look at each frozen loss for one of an unsent write",
+        ("loss_record.rs", "{select} WHERE l.frozen=1", "l") => {
+            Some("a snapshot looks at each frozen loss for one of an unsent write")
+        }
+        ("loss_record.rs", "{SELECT} WHERE l.frozen=1 AND l.stopped=0", "l") => Some(
+            "putting back every kept row looks at each frozen loss for one of an unsent write",
         ),
         (
             "upload.rs",

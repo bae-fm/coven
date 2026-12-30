@@ -505,10 +505,7 @@ pub fn restore(
     let mut touched = crate::merge::loss_record::forget_queued(
         db,
         crate::merge::loss_record::LossTable::Stored,
-        |loss| {
-            Ok(waiting.contains(&loss.row.audience)
-                || crate::merge::loss_record::of_stopped_change(db, call, schema, loss)?)
-        },
+        |loss| waiting.contains(&loss.row.audience),
     )?;
     touched.retain(|row| schema.syncs(&row.table));
     if rows.iter().any(|row| waiting.contains(&row.audience)) {
@@ -545,9 +542,8 @@ pub fn restore_rows<'a>(
 ) -> Result<BTreeSet<RowId>, DbError> {
     let mut touched = BTreeSet::new();
     for row in rows {
-        if crate::merge::loss_record::forget_queued_at(db, row, landing, |loss| {
-            crate::merge::loss_record::of_stopped_change(db, call, schema, loss)
-        })? && schema.syncs(&row.table)
+        if crate::merge::loss_record::forget_queued_at(db, row, landing)?
+            && schema.syncs(&row.table)
         {
             touched.insert(row.clone());
         }
@@ -597,9 +593,7 @@ fn put_back(
     #[cfg(any(test, feature = "test-utils"))]
     call.record_work(|work| work.published_rows += 1);
     crate::merge::write_commit::forget(db, &crate::merge::write_commit::StoredRows::Row(row))?;
-    crate::merge::loss_record::forget_row(db, row, |loss| {
-        crate::merge::loss_record::of_stopped_change(db, call, schema, loss)
-    })?;
+    crate::merge::loss_record::forget_row(db, row)?;
     crate::store::ownership::forget_row(db, row)?;
     let present = schema.syncs(&row.table);
     if present {

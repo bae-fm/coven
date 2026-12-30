@@ -59,10 +59,11 @@ that starts to sync any other way
 (`SchemaError::SyncStartsWithoutMigration`), and changes nothing. An empty
 table that no migration stopped needs none.
 
-A device can receive a change of a table that its app doesn't declare and that
-none of its migrations stopped, as a new install of a release that left the
-table out does. It stops there with `UpdateRequired`, applying nothing of the
-write, until an app that declares the table opens the store.
+A device can meet a table that its app doesn't declare and that none of its
+migrations stopped, as a new install of a release that left the table out does,
+in a change or in a row of a snapshot that it loads. The device applies nothing
+of that write or snapshot, and sync reports `UpdateRequired`. Sync goes on once
+an app that declares the table opens the store.
 
 Coven creates its own tables first, when the database holds none, as a device opens for
 writing ([below](#coven-s-own-schema-and-format)).

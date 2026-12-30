@@ -381,7 +381,9 @@ pub enum DbError {
     /// and no breaking migration of this device stopped syncing it after the
     /// change was made. The device applies nothing of it until an app that
     /// declares the table opens (§18.3).
-    #[error("the app doesn't declare table {table}, which a change from storage is of")]
+    #[error(
+        "storage has a change or a snapshot row of table {table}, which the app doesn't declare"
+    )]
     UndeclaredTable {
         /// The table.
         table: String,

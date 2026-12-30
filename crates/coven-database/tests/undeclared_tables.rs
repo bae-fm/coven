@@ -353,6 +353,36 @@ fn last_queued(db: &StoreDatabase) -> u64 {
     coven_database::test_support::records(db).last().unwrap().header.position.number
 }
 
+/// This device's edit of a row was queued when a migration stopped syncing the
+/// table, and the circle stays in this device's own state. A load of the store
+/// after the edit has landed, and its entry has gone, gives the edit no verdict.
+#[tokio::test]
+async fn a_load_gives_a_landed_edit_of_a_stopped_table_no_verdict() {
+    let store = TestStore::new();
+    let db = synced(&store).await;
+    write(&db, row(1, Audience::Store, "one", None)).await;
+    publish_through(&db, u64::MAX).await.unwrap();
+    write(&db, format!("UPDATE rows SET a=2 WHERE id='{}'", id(1))).await;
+    let edit = last_queued(&db);
+    db.close().await.unwrap();
+    let db = open_stopped(&store).await;
+    publish_through(&db, u64::MAX).await.unwrap();
+    // With no other device that can still write, a later write of this one lets
+    // coven forget the edit's entry.
+    write(&db, "INSERT INTO notes(id,title) VALUES('later','later')".into()).await;
+    let later = coven_database::test_support::records(&db).pop().unwrap();
+    let alone = coven_database::Writers::new([(store.device(), None)].into());
+    db.receive_among(later.into(), alone).await.unwrap();
+    let number = format!("X'{edit:016X}'");
+    let entry = format!("SELECT count(*) FROM _coven_writes WHERE number={number}");
+    assert_eq!(count(&db, &entry), 0);
+    let captured = format!("SELECT count(*) FROM _coven_captured_changes WHERE number={number}");
+    assert_eq!(count(&db, &captured), 1);
+    load_an_empty_store(&db).await;
+    assert_eq!(count(&db, &format!("{captured} AND refused<>saw")), 0);
+    db.close().await.unwrap();
+}
+
 /// A shared trigger copies a row's `a` into a note.
 const COPIED: &str = "; CREATE TRIGGER copied AFTER UPDATE ON rows WHEN NOT coven_applying() BEGIN UPDATE notes SET title=new.a WHERE id='copy'; END";
 
@@ -465,17 +495,26 @@ fn retitled(old_writes: OldWrite, since: Since) -> Vec<Migration> {
     };
     let mut later = migrations();
     later.push(breaking(3, all()));
-    if let Since::SyncedAgain = since {
-        later.push(breaking(4, stopped()));
+    match since {
+        Since::Stopped => {}
+        Since::SyncedAgain => later.push(breaking(4, stopped())),
+        Since::Dropped => later.push(Migration::breaking(
+            4,
+            "drop",
+            "DROP TABLE pins; DROP TABLE rows",
+            handling(old_writes),
+            stopped(),
+        )),
     }
     later
 }
 
-/// Whether the tables sync again when the old write applies.
+/// What has happened to the stopped tables when the old write applies.
 #[derive(Clone, Copy)]
 enum Since {
     Stopped,
     SyncedAgain,
+    Dropped,
 }
 
 /// Each past change coven keeps of a row of `rows` or `pins`: its write, table,
@@ -496,8 +535,8 @@ fn past_changes(db: &StoreDatabase) -> std::collections::BTreeSet<String> {
 /// A write of a row of `rows` made before the migration that stops it, which
 /// another device sends at the old version or this device queued: coven keeps
 /// nothing of it and changes no row of the app's table, also once the table
-/// syncs again, and the rest of the write applies as the migrations say of an
-/// old write.
+/// syncs again or is dropped, and the rest of the write applies as the
+/// migrations say of an old write.
 async fn an_old_write_leaves_a_stopped_table(old_writes: OldWrite, since: Since) {
     let store = TestStore::new();
     let db = synced(&store).await;
@@ -509,18 +548,26 @@ async fn an_old_write_leaves_a_stopped_table(old_writes: OldWrite, since: Since)
     let db = store.builder(stopped(), retitled(old_writes, Since::Stopped)).open().await.unwrap();
     let db = match since {
         Since::Stopped => db,
-        Since::SyncedAgain => {
+        Since::SyncedAgain | Since::Dropped => {
             db.close().await.unwrap();
-            store.builder(all(), retitled(old_writes, since)).open().await.unwrap()
+            let tables = match since {
+                Since::SyncedAgain => all(),
+                Since::Stopped | Since::Dropped => stopped(),
+            };
+            store.builder(tables, retitled(old_writes, since)).open().await.unwrap()
         }
     };
-    let shown = app_rows(&db);
+    let rows = |db: &StoreDatabase| match since {
+        Since::Stopped | Since::SyncedAgain => app_rows(db),
+        Since::Dropped => Vec::new(),
+    };
+    let shown = rows(&db);
     // The run that dropped the records made past changes of its own, which
     // later slots can forget. The old writes add none.
     let past = past_changes(&db);
     publish_through(&db, u64::MAX).await.unwrap();
     db.receive(insert_with_note().into()).await.unwrap();
-    assert_eq!(app_rows(&db), shown);
+    assert_eq!(rows(&db), shown);
     let lost = "SELECT count(*) FROM _coven_lost WHERE table_name IN ('rows','pins')";
     assert_eq!(count(&db, lost), 0);
     assert!(past_changes(&db).is_subset(&past), "{:?}", past_changes(&db));
@@ -535,24 +582,35 @@ coven_foundation::test_cases! {
     across_a_migration_that_drops_old_writes(OldWrite::Dropped, Since::Stopped);
     across_a_migration_that_converts_them(OldWrite::Converted, Since::Stopped);
     once_the_table_syncs_again(OldWrite::Converted, Since::SyncedAgain);
+    once_the_table_is_dropped_by_migrations_that_drop_old_writes(OldWrite::Dropped, Since::Dropped);
+    once_the_table_is_dropped_by_migrations_that_convert_them(OldWrite::Converted, Since::Dropped);
+}
+
+/// Which releases a device runs of the one that stops syncing `rows` and the
+/// one that syncs it again.
+#[derive(Clone, Copy)]
+enum Releases {
+    Both,
+    /// It skips the release with the stop, and runs both migrations at once.
+    TheLaterOne,
 }
 
 /// A queued insert and a queued edit of a row, made before a migration stopped
-/// `rows`, are still queued when a later one syncs it again: the edit lands,
-/// and applies once.
-#[tokio::test]
-async fn a_table_syncs_again_while_writes_from_before_the_stop_are_queued() {
+/// `rows`, are still queued when a later one syncs it again: the row stays as
+/// the app has it.
+async fn a_table_syncs_again_while_writes_from_before_the_stop_are_queued(releases: Releases) {
     let store = TestStore::new();
     let db = synced(&store).await;
     write(&db, row(1, Audience::Store, "one", None)).await;
     let inserted = last_queued(&db);
     write(&db, format!("UPDATE rows SET a=2 WHERE id='{}'", id(1))).await;
     db.close().await.unwrap();
-    let db = open_stopped(&store).await;
-    remove_device(&db, DeviceId(101)).await;
-    publish_through(&db, inserted).await.unwrap();
-
-    db.close().await.unwrap();
+    if let Releases::Both = releases {
+        let db = open_stopped(&store).await;
+        remove_device(&db, DeviceId(101)).await;
+        publish_through(&db, inserted).await.unwrap();
+        db.close().await.unwrap();
+    }
     let db = open_syncing_again(&store).await;
     remove_device(&db, DeviceId(102)).await;
     publish_through(&db, u64::MAX).await.unwrap();
@@ -561,6 +619,13 @@ async fn a_table_syncs_again_while_writes_from_before_the_stop_are_queued() {
     assert_eq!(count(&db, "SELECT count(*) FROM _coven_lost"), 0);
     write(&db, format!("UPDATE rows SET audience='{}' WHERE id='{}'", circle(), id(1))).await;
     db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_table_syncs_again_while_writes_from_before_the_stop_are_queued;
+    on_a_device_with_each_release(Releases::Both);
+    on_a_device_that_skipped_the_release_with_the_stop(Releases::TheLaterOne);
 }
 
 /// A row with a queued insert that a removal rule hides has its values only in
@@ -595,6 +660,12 @@ enum Then {
     AnotherTableMigrates,
     /// A load replaces the store's records.
     TheStoreLoads,
+    /// The migration renames the table as it stops it, and a load replaces the
+    /// store's records once the edit has landed.
+    TheRenamedTableLoads,
+    /// The table syncs again once the edit has landed, and a load replaces the
+    /// store's records.
+    TheTableSyncsAgain,
 }
 
 /// coven refused this device's unsent edit of a row, and a migration then stops
@@ -620,11 +691,18 @@ async fn a_refused_queued_edit_keeps_its_lost_value(then: Then) {
     let lost = "SELECT count(*) FROM _coven_lost WHERE table_name='rows' AND frozen=1";
     assert_eq!(count(&db, lost), 1);
     db.close().await.unwrap();
+    let rename = match then {
+        Then::TheRenamedTableLoads => "ALTER TABLE rows RENAME TO old_rows",
+        _ => "",
+    };
     let mut later = migrations();
-    later.push(Migration::breaking(3, "stop syncing", "", OldWrites::Drop, admins_rows()));
+    later.push(Migration::breaking(3, "stop syncing", rename, OldWrites::Drop, admins_rows()));
     let db = store.builder(stopped(), later.clone()).open().await.unwrap();
     let db = match then {
-        Then::NothingElse | Then::TheStoreLoads => db,
+        Then::NothingElse
+        | Then::TheStoreLoads
+        | Then::TheRenamedTableLoads
+        | Then::TheTableSyncsAgain => db,
         Then::AnotherTableMigrates => {
             db.close().await.unwrap();
             later.push(Migration::breaking(
@@ -634,33 +712,51 @@ async fn a_refused_queued_edit_keeps_its_lost_value(then: Then) {
                 OldWrites::Drop,
                 stopped(),
             ));
-            store.builder(stopped(), later).open().await.unwrap()
+            store.builder(stopped(), later.clone()).open().await.unwrap()
         }
     };
     assert_eq!(count(&db, lost), 1);
     if let Then::TheStoreLoads = then {
-        let mut reload = coven_database::test_support::reload::<std::io::Empty, std::io::Empty>(
-            &db,
-            vec![],
-            vec![],
-            Arc::new(coven_database::test_utils::TestAuthorship),
-        )
-        .await;
-        let covers = db.applied_slot().await.unwrap();
-        reload.snapshots = vec![
-            coven_database_transactions::SnapshotSource::Empty(Audience::Store, covers),
-            coven_database_transactions::SnapshotSource::Current(circle()),
-        ];
-        db.load_snapshots::<coven_database::test_support::pending::Record, _>(reload, None)
-            .await
-            .unwrap();
+        load_an_empty_store(&db).await;
         assert_eq!(count(&db, lost), 1);
     }
     remove_device(&db, DeviceId(101)).await;
     assert_eq!(count(&db, lost), 1);
     publish_through(&db, u64::MAX).await.unwrap();
     assert_eq!(count(&db, lost), 1);
+    let db = match then {
+        Then::TheTableSyncsAgain => {
+            db.close().await.unwrap();
+            later.push(Migration::breaking(4, "sync again", "", OldWrites::Drop, stopped()));
+            store.builder(admins_rows(), later).open().await.unwrap()
+        }
+        _ => db,
+    };
+    if let Then::TheRenamedTableLoads | Then::TheTableSyncsAgain = then {
+        load_an_empty_store(&db).await;
+        assert_eq!(count(&db, lost), 1);
+    }
     db.close().await.unwrap();
+}
+
+/// Replace the store's records by those of a store with nothing, at the slot
+/// the device has applied.
+async fn load_an_empty_store(db: &StoreDatabase) {
+    let mut reload = coven_database::test_support::reload::<std::io::Empty, std::io::Empty>(
+        db,
+        vec![],
+        vec![],
+        Arc::new(coven_database::test_utils::TestAuthorship),
+    )
+    .await;
+    let covers = db.applied_slot().await.unwrap();
+    reload.snapshots = vec![
+        coven_database_transactions::SnapshotSource::Empty(Audience::Store, covers),
+        coven_database_transactions::SnapshotSource::Current(circle()),
+    ];
+    db.load_snapshots::<coven_database::test_support::pending::Record, _>(reload, None)
+        .await
+        .unwrap();
 }
 
 coven_foundation::test_cases! {
@@ -669,6 +765,8 @@ coven_foundation::test_cases! {
     with_no_later_migration(Then::NothingElse);
     through_a_migration_of_another_table(Then::AnotherTableMigrates);
     through_a_load_of_the_store(Then::TheStoreLoads);
+    through_a_load_once_the_edit_lands_and_the_table_is_renamed(Then::TheRenamedTableLoads);
+    through_a_load_once_the_table_syncs_again(Then::TheTableSyncsAgain);
 }
 
 /// Give this device's member `role` in an admin slot.

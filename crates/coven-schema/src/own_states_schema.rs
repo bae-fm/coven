@@ -22,8 +22,9 @@ macro_rules! coven_own_states_tables {
         "
         );
         // Each change of this device's that a migration of an own state read
-        // in the queue: whether the newest such migration saw it refused, and
-        // whether it is refused now.
+        // in the queue: whether the newest such migration saw it refused,
+        // whether it is refused now, and the schema version of its write,
+        // which can be forgotten while the change is kept here (§16.7).
         $visit!(
             _coven_captured_changes,
             "
@@ -34,6 +35,7 @@ macro_rules! coven_own_states_tables {
                 audience TEXT NOT NULL,
                 saw INTEGER NOT NULL CHECK(saw IN (0,1)),
                 refused INTEGER NOT NULL CHECK(refused IN (0,1)),
+                schema_version INTEGER NOT NULL CHECK(schema_version BETWEEN 0 AND 4294967295),
                 PRIMARY KEY(number,table_name,key,audience)
             ) STRICT, WITHOUT ROWID;
             CREATE INDEX _coven_captured_by_audience ON _coven_captured_changes(audience,number);
