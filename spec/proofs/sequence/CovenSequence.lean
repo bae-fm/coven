@@ -63,5 +63,7 @@ import CovenSequence.RetentionConfirm
 import CovenSequence.ClaimJournal
 import CovenSequence.SavedName
 import CovenSequence.SavedEntries
+import CovenSequence.SnapshotFiles
+import CovenSequence.SnapshotNames
 import CovenSequence.WriteQueue
 import CovenSequence.PersonLeaves

@@ -2215,6 +2215,105 @@ The model's journal keeps only ordinary announcements, as a floor capture names
 only ordinary ones. It takes slots in increasing order and does not model the
 state checks, the provider or the order in which a pass runs its steps.
 
+## Snapshots made of files
+
+This section models an approved storage design that coven doesn't implement yet.
+Today an announcement names one body, a whole snapshot
+([§16.1](../coven.md#161-what-a-snapshot-holds) to
+[§16.4](../coven.md#164-the-floor), [§16.6](../coven.md#166-deleting-history),
+[§16.8](../coven.md#168-forgetting-announcements)). In the design an announcement
+names files that together are a complete snapshot, so a device uploads a file of
+what changed and names it beside the files that are already stored.
+
+[`SnapshotFiles`](sequence/CovenSequence/SnapshotFiles.lean) models what a load gives.
+A file covers the slots after `after` through `through` and has the record at
+`through` of each key that changed in them.
+
+- `load_is_state`: when a snapshot's files cover each slot through `n`, and each
+  file is what a device wrote from its own tables, a load that takes each key's
+  record from the file that reaches furthest gives the records at `n`. The files
+  may overlap and have any writers. `absent_is_start`: a key that no file has is
+  as it was at the epoch's start.
+
+[`SnapshotNames`](sequence/CovenSequence/SnapshotNames.lean) models which files an
+announcement may name. The module reuses `Announcement`, `accepts`, `activation` and
+`forgettable` unchanged and adds one rule, `fits`: the files cover each slot
+through the coverage, and in an ordinary announcement each one is in the
+audience's newest usable announcement, or is one that the announcing device
+wrote itself, for no raise or reset, that reaches the audience's last raise or
+reset entry. A preparation names files that its device wrote for it. `usable` is
+`usable_at` of the code. Each device deletes the files that it wrote, so the
+device that names a file outside the newest announcement is the one that knows
+whether the file is still stored.
+
+`Reaches` gives the histories that a device can have: the device reads entries,
+forgets by `forgettable` at a `first` up to a bound, and loads. A loaded history
+can lack an
+announcement that the device which wrote one of the files had forgotten, and
+different files may come from devices that forgot different ones. A loaded
+history has the answer that each raise and reset entry got.
+
+- `answer_same`: each such history accepts the same announcements, applies the
+  same raises and resets, and has the same newest usable announcement as the
+  history that has everything. `reaches_keeps` says what a history can lack: an
+  announcement that another of its audience exceeds in coverage, older than an
+  ordinary one, below the bound, named by no raise or reset, and read by no
+  rebuild. `gone_later`: such an announcement stays so. `newest_not_gone` and
+  `rebuild_not_gone`: the newest usable one is never such, and neither is the one
+  that a circle below the store is rebuilt from.
+- `rebuild_same` and `deleted_stays_unbuilt`: each device rebuilds a circle below
+  the store from the same announcement, and no device deletes a file that this
+  announcement names. Both need the circle's version to be one that the store had
+  reached when the circle came to be below it (`Reached`). A circle that a raise
+  of the store left below has such a version. Not covered: a circle whose creation
+  lands after the store's raise with a base below the store's version
+  ([§18.3](../coven.md#183-breaking-changes-and-the-raise)), since a device may
+  have forgotten the store's announcement at that version by then.
+- `judging_again_differs`: a loader that judged a reset again from the
+  announcements it has could apply one that every other device refused. The
+  files written before and after a device forgot two announcements can have the
+  reset's own and lack the one that refused it. So each file has the answer of
+  each raise and reset entry in its slots.
+- `deleted_stays_unread`: a device lists its own files and deletes those that no
+  announcement it keeps names and none of its open operations names. After any
+  later entries, these announcements don't name such a file: the newest usable
+  one of each audience, those that a raise or reset names, and those at or past
+  the bound. Floors name
+  announcements at or past `first` (`floor_names_kept`). The device may lag, and
+  may have forgotten or loaded. The files of a device that was removed can be
+  deleted by another device that has read the removal, since no announcement of
+  the removed device is allowed after it.
+- `announce_again`: every device accepts an ordinary announcement of a device's
+  uploaded files beside the newest usable announcement's, whatever was accepted
+  since the upload, when the uploaded files reach the audience's last raise or
+  reset entry and the state allows the announcement. The coverage has to reach
+  each accepted announcement's. When an accepted preparation covers more than the
+  uploaded files do, the device adds a file for the slots after them. A file
+  uploaded before a raise's or reset's entry can't be announced after it.
+- `load_gives_epoch`: a load of the newest usable announcement gives the records
+  of the audience's current epoch, whichever devices wrote the files and whether
+  they wrote them before or after a raise. A raise's or reset's files begin the
+  epoch at the preparation's coverage.
+
+Assumed: for each accepted announcement, the device wrote its own files from its
+own tables at the slot it had applied (`Wrote`). A device names no file of its own that it deleted, and keeps each file that an
+open operation of its own names (`Released`). A loader takes a raise's or
+reset's answer from the files, as it takes their rows. Two copies of one device id
+are outside this model, as they are for today's bodies.
+
+[`SnapshotRunner`](sequence/SnapshotRunner.lean) searches short sequences of one
+audience, with raises that stand for resets too, and with no circle beside it:
+three devices write rows, upload, announce, raise, abandon, forget,
+delete, move the floor, load and read, with each step apart from the next. After
+each step a new device has to load the floor's snapshot and reach the state of a
+device that read the whole log, no loadable announcement may name a deleted
+file, each device has to answer as one that forgot nothing, and a device that has
+read the whole log has to be able to announce each file it uploaded that reaches
+the last raise's entry. The targets `snapshot_search_<part>` run it.
+Some search random sequences with the rules as proved, and one searches each
+sequence of two devices through 14 steps. Each other target turns one rule off
+and passes when the search finds a failure.
+
 ## JSON runner
 
 Build with `cd spec/proofs/sequence && lake build`; the executable is

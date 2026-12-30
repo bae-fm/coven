@@ -28,3 +28,7 @@ name = "SequenceTests"
 [[lean_exe]]
 name = "sequenceRunner"
 root = "SequenceRunner"
+
+[[lean_exe]]
+name = "snapshotRunner"
+root = "SnapshotRunner"

@@ -1,4 +1,5 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//bazel:check_srcs.bzl", "check_srcs")
 load("//bazel:lean.bzl", "lake_package", "lean_differential_test")
 
@@ -9,6 +10,7 @@ lake_package(
     name = "sequence",
     exes = {
         "sequenceRunner": "SequenceRunner",
+        "snapshotRunner": "SnapshotRunner",
     },
     lib = "CovenSequence",
     visibility = ["//visibility:public"],
@@ -19,6 +21,39 @@ build_test(
     targets = [":sequence"],
     size = "small",
 )
+
+# The parts of the search over snapshots made of files, which run at the same
+# time. SnapshotRunner.lean says what each part does.
+[
+    sh_test(
+        name = "snapshot_search_" + name,
+        size = "medium",
+        srcs = ["snapshot_search.sh"],
+        args = ["$(rootpath :snapshotRunner)"] + args.split(" "),
+        data = [":snapshotRunner"],
+        target_compatible_with = [
+            "@platforms//os:linux",
+            "@platforms//cpu:x86_64",
+        ],
+    )
+    for name, args in {
+        "raises": "raises 80000 7",
+        "ordinary": "ordinary 80000 17",
+        "one": "one 80000 127",
+        "two": "two 80000 137",
+        "refused": "refused 80000 147",
+        "removed": "removed 80000 27",
+        "each": "each 14",
+        "any_file": "anyFile 80000 37",
+        "unseen": "unseen 80000 47",
+        "numbered": "numbered 80000 57",
+        "old_epoch": "oldEpoch 80000 67",
+        "newest_of_all": "newestOfAll 80000 77",
+        "judge_again": "judgeAgain 80000 87",
+        "list_open": "listOpen 80000 97",
+        "mixed": "mixed 80000 107",
+    }.items()
+]
 
 # coven-merge's tests against sequenceRunner.
 lean_differential_test(
