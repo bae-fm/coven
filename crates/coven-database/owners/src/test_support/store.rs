@@ -155,6 +155,18 @@ impl TestStore {
         });
     }
 
+    /// Take this device's member out of `circle`, without replaying a log.
+    pub fn leave_circle(
+        &self,
+        database: &crate::StoreDatabase,
+        circle: coven_foundation::id_source::CircleId,
+    ) {
+        let device = self.directory.settings().unwrap().device_id;
+        database.inspect_writer(|db, _| {
+            coven_database_domains::test_support::leave_circle(db, device, circle)
+        });
+    }
+
     pub fn assert_writer_locked(&self) {
         assert!(matches!(
             self.directory.lock_exclusive(),

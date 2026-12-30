@@ -12,6 +12,6 @@ pub use app_store::{AppStore, AppStoreSetup};
 pub use classified::Classified;
 pub use coven_tables::{copy_coven_tables, coven_connection, coven_tables, refused_as_internal};
 pub use members::{
-    create_store, join_circle, joined, keys, member, register, store_id, STORE_NAME,
+    create_store, join_circle, joined, keys, leave_circle, member, register, store_id, STORE_NAME,
 };
 pub use sync_facts::sync_functions;

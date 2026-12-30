@@ -8282,6 +8282,13 @@ count it as a reference.
   (`DeletedCircle`, §15.9), and the member must be in it (`NotInCircle`,
   §15.6). A file this device has no record of fails the write with
   `FileAbsent`, and a new file no row names with `FileUnreferenced`.
+- **A stored file of a circle the member left gives no new file.** Ben keeps
+  the record of Gifts' photo A after Ana removes him from Gifts (§15.8). Ana
+  then deletes A in slot 60. Ben's phone can't read that write, so its record
+  still names A's bytes, which Ana's laptop may delete. His write with
+  `existing_file(A)` fails with `NotInCircle`. If Ana adds him back, his record
+  is that old one until Gifts has loaded on his phone, and the write fails with
+  `AudienceReloading` until then (§15.7).
 - **Moving a row to another audience** (§15.4) gives it a new file there for
   each file it references, the same way. A move is a delete in the old
   audience and a full insert in the new one, so coven makes a new record in
@@ -15955,7 +15962,7 @@ maps them are with each provider in Appendix E.
 
 | Name | Raised when | Section |
 |---|---|---|
-| `AudienceReloading` | a write targets an audience being replaced by a reset, breaking-raise or newly-readable-circle reload | §2.1, §15.7, §16.5, §19.4 |
+| `AudienceReloading` | a write targets an audience being replaced by a reset, breaking-raise or newly-readable-circle reload, or makes a new file over a stored file of one | §2.1, §15.7, §16.5, §17.2, §19.4 |
 | `MemberKeysChanging` | a write arrives while the member replaces their own keys | §12.3 |
 | `DbError::TooLarge` | one write's plaintext exceeds SQLite's 1 GB value limit | §6.3 |
 | `DbError::ClockOutOfRange` | no timestamp fits in 48 bits of milliseconds | §7.2 |
@@ -15971,7 +15978,7 @@ maps them are with each provider in Appendix E.
 | `DbError::NotOwner`, `DbError::NotAdmin`, `DbError::InvalidForeignKeyEffect` | the author's own check finds a change receivers would refuse under the owner or admin rules | §9.6 |
 | `DbError::ReferenceAudience` | a write or move would leave a row pointing at a row some of its readers can't read | §15.3 |
 | `DbError::NotRegistered` | a synced write on a store a join published, before the state it has applied registers its device | §7.1, §13.4 |
-| `DbError::NotInCircle` (`NotInCircle`) | a write into a circle the member isn't in, or one absent from the membership this device has applied | §15.6, §15.8 |
+| `DbError::NotInCircle` (`NotInCircle`) | a write into a circle the member isn't in, or one absent from the membership this device has applied; or a new file over a stored file of a circle the member left | §15.6, §15.8, §17.2 |
 | `DeletedCircle` | a new local write or a migration writing into a deleted circle; also the cause named by its rows' lost values | §15.9, §18.4 |
 | `InvalidAudience` | an audience bound in any spelling but the canonical one | §15.1 |
 | `DbError::StoreSettingsMismatch` | the supplied store id differs from the creation entry's id | §10.3 |

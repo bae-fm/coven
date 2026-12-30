@@ -151,8 +151,10 @@ impl<'connection, 'write> SqlContext<'connection, 'write> {
 
     /// Stage a new file over an existing file's bytes, for a row in any
     /// audience, and return its id (§17.2). The write fails with
-    /// `FileAbsent` if this device has no record of `from`, and with
-    /// `NotThisDevice` if `from` is on another device only.
+    /// `FileAbsent` if this device has no record of `from`, with
+    /// `NotThisDevice` if `from` is on another device only. A stored `from`
+    /// of a circle this member left fails it with `NotInCircle`, and one of
+    /// an audience being reloaded with `AudienceReloading`.
     pub fn existing_file(
         &self,
         from: coven_foundation::id_source::FileId,

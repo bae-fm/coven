@@ -9,12 +9,13 @@
 use coven_database::test_support::count;
 use coven_database::test_support::files::{complete_uploads, has_record, owned_paths};
 use coven_database::test_support::{records, MadeStores, TestStore};
-use coven_database::FileCandidate;
+use coven_database::{FileCandidate, StoreDatabase};
 use coven_database_base::{DbError, FileColumn, Place, Provenance, RowIdentity, SyncedTable};
 use coven_database_domains::FilePlace;
 use coven_database_transactions::Migration;
 use coven_foundation::files::{FileLease, LeasePlace};
 use coven_foundation::id_source::{CircleId, FileId, ObjectId, SequentialIds};
+use coven_merge::Audience;
 use std::collections::{BTreeMap, BTreeSet};
 
 const CIRCLE: &str = "00000000-0000-4000-8000-000000000002";
@@ -135,10 +136,7 @@ async fn a_circle_row_names_a_store_files_bytes_through_a_new_file_with_no_uploa
     let copy = share_into(&a, 2, CIRCLE, photo).await;
     assert_ne!(copy, photo);
     let (source, shared) = (record(&a, photo), record(&a, copy));
-    assert_eq!(
-        shared.audience,
-        coven_merge::Audience::Circle(CircleId(uuid::Uuid::parse_str(CIRCLE).unwrap()))
-    );
+    assert_eq!(shared.audience, Audience::Circle(CircleId(uuid::Uuid::parse_str(CIRCLE).unwrap())));
     assert_eq!(shared.place, source.place);
     assert_eq!(shared.hash, source.hash);
     assert_eq!(shared.namespace, source.namespace);
@@ -570,11 +568,8 @@ async fn a_store_row_names_a_circles_files_bytes_through_a_new_file() {
     let copy = share_into(&db, 2, "store", photo).await;
     assert_ne!(copy, photo);
     let (source, shared) = (record(&db, photo), record(&db, copy));
-    assert_eq!(
-        source.audience,
-        coven_merge::Audience::Circle(CircleId(uuid::Uuid::parse_str(CIRCLE).unwrap()))
-    );
-    assert_eq!(shared.audience, coven_merge::Audience::Store);
+    assert_eq!(source.audience, Audience::Circle(CircleId(uuid::Uuid::parse_str(CIRCLE).unwrap())));
+    assert_eq!(shared.audience, Audience::Store);
     assert!(matches!(shared.place, coven_database_base::file_location::Place::Cloud(_)));
     assert_eq!(shared.place, source.place);
     assert_eq!(shared.hash, source.hash);
@@ -622,6 +617,51 @@ async fn a_new_file_over_a_file_the_same_write_stages_shares_its_upload() {
     assert!(matches!(stored, coven_database_base::file_location::Place::Cloud(_)));
     assert_eq!(record(&db, copy).place, stored);
     db.close().await.unwrap();
+}
+
+/// Ana puts a stored photo in Gifts and then leaves the circle, and `then`
+/// happens. Why her write of a store row with a new file over Gifts' photo is
+/// refused: she keeps the photo's record, but Gifts' members may delete the
+/// bytes it names without her seeing it.
+async fn copy_after_leaving(then: impl FnOnce(&TestStore, &StoreDatabase, CircleId)) -> DbError {
+    let store = TestStore::new();
+    let db = open(&store, Provenance::AppProvided).await;
+    let photo = stored(&db, b"photo").await;
+    let gifts = share_into(&db, 2, CIRCLE, photo).await;
+    let circle = CircleId(uuid::Uuid::parse_str(CIRCLE).unwrap());
+    store.leave_circle(&db, circle);
+    then(&store, &db, circle);
+    let refused = db
+        .write_as::<_, _, DbError>(move |sql| {
+            let file = sql.existing_file(gifts);
+            insert(&sql, "photos", 3, "store", file)
+        })
+        .await
+        .unwrap_err();
+    db.close().await.unwrap();
+    refused
+}
+
+#[tokio::test]
+async fn no_new_file_is_made_over_a_stored_file_of_a_circle_the_member_left() {
+    let refused = copy_after_leaving(|_, _, _| {}).await;
+    assert!(matches!(refused, DbError::NotInCircle(_)), "{refused:?}");
+}
+
+/// Ana is added back, and Gifts' rows haven't loaded yet.
+#[tokio::test]
+async fn no_new_file_is_made_over_a_stored_file_of_a_circle_that_still_loads() {
+    let refused = copy_after_leaving(|store, db, circle| {
+        store.join_circle(db, circle);
+        db.inspect_writer(|sql, call| {
+            coven_database_base::reload_gate::require_reload::<
+                coven_database::test_support::pending::Record,
+            >(sql, call, &Audience::Circle(circle))
+        })
+        .unwrap();
+    })
+    .await;
+    assert!(matches!(refused, DbError::AudienceReloading(_)), "{refused:?}");
 }
 
 /// One write stages a photo for the cloud in a store row, puts it in a

@@ -111,3 +111,14 @@ pub fn create_store(db: &mut StoreSql, device: DeviceId) {
     })
     .unwrap();
 }
+
+/// Take `device`'s member out of `circle`, as the entry that removes them does.
+pub fn leave_circle(db: &mut StoreSql, device: DeviceId, circle: CircleId) {
+    db.transaction(|db| {
+        let mut state = store_state_tables::read(db)?;
+        let member = state.devices[&device].member;
+        state.circles.get_mut(&circle).unwrap().members.remove(&member);
+        store_state_tables::replace(db, &state)
+    })
+    .unwrap();
+}

@@ -73,7 +73,9 @@ impl<'write> CovenWrite<'write> {
     /// file on this device only gives a new file on this device only, over
     /// the same original or coven's copy. The write fails with `FileAbsent`
     /// if this device has no record of `from`, and with `NotThisDevice` if
-    /// `from` is on another device only (§17.2).
+    /// `from` is on another device only. A stored `from` of a circle this
+    /// device's member has left fails it with `NotInCircle`, and one of an
+    /// audience being reloaded with `AudienceReloading` (§17.2).
     pub fn existing_file(&self, from: FileId) -> FileId {
         self.sql.existing_file(from)
     }

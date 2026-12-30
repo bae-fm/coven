@@ -16,8 +16,10 @@ impl FileWrite<'_> {
     /// Make the record of each new file over an existing file's bytes a row
     /// names, in the audience of the rows naming it, with the existing
     /// file's namespace, size, place and key (§17.2). An existing file this
-    /// device has no record of fails the write with `FileAbsent`, and a new
-    /// file no row names with `FileUnreferenced`.
+    /// device has no record of fails the write with `FileAbsent`, a stored
+    /// one of a circle this device's member has left with `NotInCircle`, one
+    /// of an audience being reloaded with `AudienceReloading`, and a new file
+    /// no row names with `FileUnreferenced`.
     pub fn make_existing(
         &self,
         captured: &BTreeMap<AppKey, coven_database_base::write_capture::CapturedRow>,
@@ -33,6 +35,19 @@ impl FileWrite<'_> {
         for file in self.files.existing.borrow().iter() {
             let record =
                 Record::read(db, file.from)?.ok_or(DbError::FileAbsent { file: file.from })?;
+            // The record stays as it was when the member left, so the circle's
+            // members may have deleted the stored bytes since (§15.8). A member
+            // added back has that old record until the circle's rows load.
+            if matches!(record.place, Place::Cloud(_)) {
+                if coven_database_base::reload_gate::reloading(db, &record.audience)? {
+                    return Err(DbError::AudienceReloading(record.audience));
+                }
+                coven_database_domains::store::store_state_tables::check_membership(
+                    db,
+                    self.files.device,
+                    &record.audience,
+                )?;
+            }
             let Some(audience) = audiences.remove(&file.id) else {
                 return Err(DbError::FileUnreferenced {
                     namespace: record.namespace,
