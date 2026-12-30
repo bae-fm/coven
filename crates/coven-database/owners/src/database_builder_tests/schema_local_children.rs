@@ -25,24 +25,24 @@ async fn a_local_key_into_a_value_coven_updates_must_follow_it(local: &str, refu
         None => drop(result.expect(local)),
     };
     let store = TestStore::new();
-    let migration = schema.clone();
     check(
         store
             .builder(
                 vec![shared("parents")],
                 vec![Migration::addition_with(1, "schema", move |sql| {
-                    sql.execute_batch(&migration)?;
+                    sql.execute_batch(&schema)?;
                     Ok(())
                 })],
             )
             .open()
             .await,
     );
+    // An open that runs no migration finds the local tables too.
     let store = TestStore::new();
-    let db = store.builder(vec![], vec![]).open().await.unwrap();
-    db.inspect_writer(|writer, _| writer.batch(&schema).unwrap());
+    let db = store.schema(vec![shared("parents")], PARENTS).await.unwrap();
+    db.inspect_writer(|writer, _| writer.batch(local).unwrap());
     db.close().await.unwrap();
-    check(store.builder(vec![shared("parents")], vec![]).open().await);
+    check(store.schema(vec![shared("parents")], PARENTS).await);
 }
 
 coven_foundation::test_cases! {
