@@ -51,47 +51,68 @@ fn one_listing_reads_each_stored_table_once() {
     db.close();
 }
 
-/// Each way of declaring a key, and of declaring none, says what the table's
-/// rowid is.
-#[test]
-fn a_listing_says_what_each_tables_rowid_is() {
-    let cases = [
-        ("no_key", "CREATE TABLE no_key(x)", Rowid::Hidden),
-        ("text_key", "CREATE TABLE text_key(id TEXT PRIMARY KEY)", Rowid::Hidden),
-        ("integer_key", "CREATE TABLE integer_key(id integer PRIMARY KEY)", Rowid::Key),
-        (
-            "descending_column",
-            "CREATE TABLE descending_column(id INTEGER PRIMARY KEY DESC)",
-            Rowid::Hidden,
-        ),
-        (
-            "descending_clause",
-            "CREATE TABLE descending_clause(id INTEGER, PRIMARY KEY(id DESC))",
-            Rowid::Key,
-        ),
-        (
-            "two_columns",
-            "CREATE TABLE two_columns(a INTEGER, b INTEGER, PRIMARY KEY(a, b))",
-            Rowid::Hidden,
-        ),
-        ("int_key", "CREATE TABLE int_key(id INT PRIMARY KEY)", Rowid::Hidden),
-        ("strict_key", "CREATE TABLE strict_key(id INTEGER PRIMARY KEY) STRICT", Rowid::Key),
-        (
-            "without_rowid",
-            "CREATE TABLE without_rowid(id INTEGER PRIMARY KEY) WITHOUT ROWID",
-            Rowid::Absent,
-        ),
-    ];
-    let schema = cases.map(|(_, sql, _)| sql).join("; ");
-    let db = TestDatabase::open(&schema);
-    db.host(|writer| {
-        let listed = writer.main_tables().unwrap();
-        for (name, sql, rowid) in cases {
-            let table = listed.tables().iter().find(|table| table.name == name).unwrap();
-            assert_eq!(table.rowid, rowid, "{sql}");
-        }
-    });
+/// What the listing says the rowid is of the one table `create` makes.
+fn rowid_of(create: &str) -> Rowid {
+    let db = TestDatabase::open(create);
+    let rowid = db.host(|writer| writer.main_tables().unwrap().tables()[0].rowid);
     db.close();
+    rowid
+}
+
+/// A table with no primary key leaves the rowid hidden.
+#[test]
+fn a_table_with_no_key_has_a_hidden_rowid() {
+    assert_eq!(rowid_of("CREATE TABLE t(x)"), Rowid::Hidden);
+}
+
+/// A `TEXT` key leaves the rowid hidden.
+#[test]
+fn a_text_keys_rowid_is_hidden() {
+    assert_eq!(rowid_of("CREATE TABLE t(id TEXT PRIMARY KEY)"), Rowid::Hidden);
+}
+
+/// An `INTEGER PRIMARY KEY`, its type spelled in any case, is the rowid.
+#[test]
+fn an_integer_key_is_the_rowid() {
+    assert_eq!(rowid_of("CREATE TABLE t(id integer PRIMARY KEY)"), Rowid::Key);
+}
+
+/// `INTEGER PRIMARY KEY DESC`, which has an index of its own, leaves the rowid
+/// hidden.
+#[test]
+fn a_column_declared_an_integer_key_descending_has_a_hidden_rowid() {
+    assert_eq!(rowid_of("CREATE TABLE t(id INTEGER PRIMARY KEY DESC)"), Rowid::Hidden);
+}
+
+/// `PRIMARY KEY(id DESC)` over an `INTEGER` column, which has no index, is the
+/// rowid.
+#[test]
+fn a_descending_key_clause_is_the_rowid() {
+    assert_eq!(rowid_of("CREATE TABLE t(id INTEGER, PRIMARY KEY(id DESC))"), Rowid::Key);
+}
+
+/// A key of two `INTEGER` columns leaves the rowid hidden.
+#[test]
+fn a_key_of_two_columns_has_a_hidden_rowid() {
+    assert_eq!(rowid_of("CREATE TABLE t(a INTEGER, b INTEGER, PRIMARY KEY(a, b))"), Rowid::Hidden);
+}
+
+/// An `INT PRIMARY KEY`, whose type is not `INTEGER`, leaves the rowid hidden.
+#[test]
+fn an_int_keys_rowid_is_hidden() {
+    assert_eq!(rowid_of("CREATE TABLE t(id INT PRIMARY KEY)"), Rowid::Hidden);
+}
+
+/// The `INTEGER PRIMARY KEY` of a `STRICT` table is the rowid.
+#[test]
+fn a_strict_tables_integer_key_is_the_rowid() {
+    assert_eq!(rowid_of("CREATE TABLE t(id INTEGER PRIMARY KEY) STRICT"), Rowid::Key);
+}
+
+/// A `WITHOUT ROWID` table, whatever its key, has no rowid.
+#[test]
+fn a_table_without_rowids_has_none() {
+    assert_eq!(rowid_of("CREATE TABLE t(id INTEGER PRIMARY KEY) WITHOUT ROWID"), Rowid::Absent);
 }
 
 /// The shapes a host has made from a listing that a later change to the schema
