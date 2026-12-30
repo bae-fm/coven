@@ -4,7 +4,9 @@ use crate::Retention;
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::operation_kind;
 use coven_database::{DownloadedPartStream, FileEvidence, NewOperation, Slot};
-use coven_format::{sealed_write::WriteObjectPrefix, sequence::SnapshotAnnouncement};
+use coven_format::{
+    admin::SnapshotId, sealed_write::WriteObjectPrefix, sequence::SnapshotAnnouncement,
+};
 use coven_foundation::id_source::{DeviceId, ObjectId};
 use coven_storage::{ObjectPath, StorageFailure};
 use coven_sync_base::{
@@ -224,7 +226,13 @@ impl Retention {
         // A device's reads only advance, so what it has read now it has read
         // when the candidates are read again below.
         let seen = self.seen_by_all(session).await?;
-        if !candidates.iter().any(|file| !file.protected && seen(file.since)) {
+        // The files this pass deletes unless a retained object names them.
+        let deletable: BTreeSet<_> = candidates
+            .iter()
+            .filter(|file| !file.protected && seen(file.since))
+            .map(|file| (file.device, file.object))
+            .collect();
+        if deletable.is_empty() {
             return Ok(());
         }
         let mut referenced = BTreeSet::new();
@@ -243,7 +251,8 @@ impl Retention {
             if self.database.snapshot_absent(announcement.snapshot.clone()).await? {
                 continue;
             }
-            let evidence = self.snapshot_files(announcement, session.history(), ring).await?;
+            let evidence =
+                self.snapshot_files(announcement, session.history(), ring, &deletable).await?;
             referenced.extend(self.complete_files(evidence, id, session.history(), member)?);
         }
         // Local protection is checked after the asynchronous reference reads.
@@ -352,21 +361,26 @@ impl Retention {
         Ok(evidence)
     }
 
+    /// The files an announced snapshot names, for a pass that deletes
+    /// `deletable` unless something retained names them.
     pub(crate) async fn snapshot_files(
         &self,
         announcement: &SnapshotAnnouncement,
         history: &History,
         ring: &StoreKeyring,
+        deletable: &BTreeSet<(DeviceId, ObjectId)>,
     ) -> Result<FileEvidence, SyncError> {
         let path = snapshot_object::path(self.history.store(), &announcement.snapshot)?;
+        if let Some(input) = ObjectInput::retained(&self.database, &path).await? {
+            if let Some(evidence) = Self::reuse_files(input.files().await?, history, ring) {
+                return self.kept_snapshot_files(announcement, input, evidence, deletable).await;
+            }
+        }
         let object =
             match SnapshotObject::read_prefix(&self.database, self.storage.as_ref(), &path).await {
                 Ok(object) => object,
                 Err(error) => return self.absent_snapshot_files(announcement, error).await,
             };
-        if let Some(evidence) = Self::reuse_files(object.files().await?, history, ring) {
-            return Ok(evidence);
-        }
         let prefix = object.prefix();
         let evidence = if !history.accepted(ring, &prefix.audience, prefix.key) {
             FileEvidence::Unproven(BTreeSet::from([(prefix.audience.clone(), prefix.key)]))
@@ -386,10 +400,49 @@ impl Retention {
         Ok(evidence)
     }
 
+    /// What the `evidence` kept of an announced snapshot says of its files
+    /// now. While it holds one of `deletable` back, it counts only while the
+    /// body is in storage, so the device asks, downloading nothing: with a
+    /// part unread, in each attempt, which the files operation's own wait
+    /// paces; read whole, once the wait saved with it is over (§17.10).
+    async fn kept_snapshot_files(
+        &self,
+        announcement: &SnapshotAnnouncement,
+        input: ObjectInput,
+        evidence: FileEvidence,
+        deletable: &BTreeSet<(DeviceId, ObjectId)>,
+    ) -> Result<FileEvidence, SyncError> {
+        let path = input.object().path.clone();
+        let previous_wait = match &evidence {
+            FileEvidence::Complete(files) => {
+                if files.is_disjoint(deletable) {
+                    return Ok(evidence);
+                }
+                let wait = input.presence_wait().await?;
+                if !self.waits.presence_due(&path, wait.as_ref()) {
+                    return Ok(evidence);
+                }
+                Some(wait)
+            }
+            FileEvidence::Unproven(_) => None,
+        };
+        if self.storage.status(&path).await?.is_none() {
+            // Recording an absence forgets the kept observation, which it
+            // can't while `input` holds it.
+            drop(input);
+            return self.gone_snapshot_files(announcement).await;
+        }
+        if let Some(previous) = previous_wait {
+            let wait = self.waits.next(previous.as_ref())?;
+            input.keep_presence_wait(wait).await?;
+            self.waits.arm_presence(&path, &wait);
+        }
+        Ok(evidence)
+    }
+
     /// What a failed read of an announced snapshot says of its files. A read
     /// that found no body, of the prefix or past one this device kept, shows
-    /// the snapshot is gone: it names nothing, and its absence is recorded.
-    /// Any other failure is returned.
+    /// the snapshot is gone. Any other failure is returned.
     async fn absent_snapshot_files(
         &self,
         announcement: &SnapshotAnnouncement,
@@ -397,13 +450,28 @@ impl Retention {
     ) -> Result<FileEvidence, SyncError> {
         match error {
             SyncError::Storage(failed) if failed.failure() == StorageFailure::NotFound => {
-                self.database
-                    .record_absent_snapshot(announcement.snapshot.clone(), BTreeSet::new())
-                    .await?;
-                Ok(FileEvidence::Complete(BTreeSet::new()))
+                self.gone_snapshot_files(announcement).await
             }
             error => Err(error),
         }
+    }
+
+    /// Record that the body of `id` is gone, which forgets what was kept of
+    /// it, the wait before asking about it again included.
+    pub(crate) async fn record_gone_snapshot(&self, id: &SnapshotId) -> Result<(), SyncError> {
+        self.database.record_absent_snapshot(id.clone(), BTreeSet::new()).await?;
+        self.waits.forget_presence(&snapshot_object::path(self.history.store(), id)?);
+        Ok(())
+    }
+
+    /// A snapshot whose body storage doesn't have names nothing: record its
+    /// absence.
+    async fn gone_snapshot_files(
+        &self,
+        announcement: &SnapshotAnnouncement,
+    ) -> Result<FileEvidence, SyncError> {
+        self.record_gone_snapshot(&announcement.snapshot).await?;
+        Ok(FileEvidence::Complete(BTreeSet::new()))
     }
 }
 

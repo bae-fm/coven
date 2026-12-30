@@ -4,7 +4,7 @@ use super::StoreDatabase;
 use coven_database_base::app_policy::CovenPolicy;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::{StoreCall, TestRecords};
-use coven_database_base::DbError;
+use coven_database_base::{DbError, RetryWait};
 use coven_format::path::{ObjectPath, PathError};
 use coven_foundation::id_source::{DeviceId, KeyId, ObjectId};
 use coven_foundation::locks::{lock_unpoisoned, read_unpoisoned, write_unpoisoned};
@@ -356,7 +356,7 @@ fn evict(db: &StoreSql, active: &Mutex<BTreeMap<i64, Weak<InputRead>>>) -> Resul
 impl InputDatabase {
     /// Delete the records of the objects `select` picks, except those a live
     /// handle holds: a reader in flight keeps its rows. The cascades take each
-    /// record's ranges, file evidence and unread parts.
+    /// record's ranges, file evidence, unread parts and wait.
     fn forget(&self, select: &str, params: impl sqlive::rusqlite::Params) -> Result<(), DbError> {
         self.write(|db, _| {
             let active = lock_unpoisoned(&self.active);
@@ -705,6 +705,40 @@ impl RetainedInput {
                     .collect(),
                 )),
             })
+        })
+        .await
+    }
+
+    /// The wait saved when storage last said this object is still there, if
+    /// it has: until it is over, the device doesn't ask again (§17.10).
+    pub async fn presence_wait(&self) -> Result<Option<RetryWait>, DbError> {
+        self.read(|db, _, id| {
+            db.query(
+                "SELECT failures,not_before,wait FROM _coven_input_waits WHERE object=?1",
+                [id],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, i64>(2)?)),
+            )?
+            .into_iter()
+            .next()
+            .map(|(failures, not_before, wait)| RetryWait::stored(failures, &not_before, wait))
+            .transpose()
+        })
+        .await
+    }
+
+    /// Replace the wait saved with this object with `wait`.
+    pub async fn keep_presence_wait(&self, wait: RetryWait) -> Result<(), DbError> {
+        self.write(move |db: &StoreSql, _, id| {
+            db.execute(
+                "INSERT INTO _coven_input_waits(object,failures,not_before,wait) VALUES(?1,?2,?3,?4) ON CONFLICT(object) DO UPDATE SET failures=excluded.failures,not_before=excluded.not_before,wait=excluded.wait",
+                (
+                    id,
+                    i64::from(wait.failures),
+                    coven_database_base::user_file::encode_time(wait.not_before),
+                    coven_database_base::retry::millis(&wait)?,
+                ),
+            )?;
+            Ok(())
         })
         .await
     }

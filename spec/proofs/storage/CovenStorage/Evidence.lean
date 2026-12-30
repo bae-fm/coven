@@ -19,7 +19,19 @@ why the reading takes no version: a device that read only objects of its own
 version would keep every file while one older object remained, though that
 object names none. The model takes each object as authenticated, and takes
 its records and lost values as decoded: that a load's further checks only
-refuse an object, and add no name, is argued in §17.10, not proved. -/
+refuse an object, and add no name, is argued in §17.10, not proved.
+
+A device keeps what it read of an object and reuses it, while a snapshot's
+owner can delete its body. So what was kept counts only while the body is in
+storage. A pass over a file asks storage about each object that holds the
+file back, where it may ask by then (§6.7), and forgets one with no body
+(`afterAsking`). Whatever it may ask, a file that a stored object holds back
+stays (`stored_holds`, `names_hold`). Once it has asked each object that holds
+the file back, it decides as the stored objects alone do
+(`asked_counts_stored`), so it asks about no other. Asking again changes
+nothing (`asking_twice`). `unasked_deleted_keeps_file` shows why it asks: the
+kept names of a deleted body would keep the file for good. The model takes a
+deleted body as gone for good, since no snapshot's number is used again. -/
 
 /-- A lost value an object carries: whether it is frozen, and the stored files
 its values name. -/
@@ -98,5 +110,73 @@ theorem own_version_reading_keeps_every_file (r : Reference) :
     [old].all (fun o => o.version == 3 && unnamed (fun _ => true) [o] r) = false ∧
       unnamed (fun _ => true) [old] r = true := by
   simp [unnamed, Object.states, Object.names]
+
+/-- Whether what `o` states keeps `r` in storage: it names it, or it states
+nothing. -/
+def Object.holds (held : Nat → Bool) (o : Object) (r : Reference) : Bool :=
+  !(o.states held).any fun names => !names.contains r
+
+/-- The objects a device keeps after a pass over `r`: it asked storage about
+each one that holds `r` back, where `asks` lets it, and forgot each with no
+body. -/
+def afterAsking (held : Nat → Bool) (stored asks : Object → Bool) (kept : List Object)
+    (r : Reference) : List Object :=
+  kept.filter fun o => !(o.holds held r && asks o && !stored o)
+
+theorem unnamed_holds_nothing (held : Nat → Bool) (kept : List Object) (r : Reference) :
+    unnamed held kept r = kept.all fun o => !o.holds held r := by
+  unfold unnamed Object.holds
+  simp
+
+theorem names_hold (held : Nat → Bool) (o : Object) (r : Reference) (names : r ∈ o.names) :
+    o.holds held r = true := by
+  unfold Object.holds Object.states
+  split <;> simp [names]
+
+theorem stored_holds (held : Nat → Bool) (stored asks : Object → Bool) (kept : List Object)
+    (r : Reference) (o : Object) (mem : o ∈ kept) (present : stored o = true)
+    (holds : o.holds held r = true) :
+    unnamed held (afterAsking held stored asks kept r) r = false := by
+  rw [unnamed_holds_nothing, List.all_eq_false]
+  refine ⟨o, ?_, by simp [holds]⟩
+  simp [afterAsking, mem, present]
+
+theorem asked_counts_stored (held : Nat → Bool) (stored asks : Object → Bool)
+    (kept : List Object) (r : Reference)
+    (asked : ∀ o ∈ kept, o.holds held r = true → asks o = true) :
+    unnamed held (afterAsking held stored asks kept r) r = unnamed held (kept.filter stored) r := by
+  rw [unnamed_holds_nothing, unnamed_holds_nothing, Bool.eq_iff_iff, List.all_eq_true,
+    List.all_eq_true]
+  constructor
+  · intro all o mem
+    rw [List.mem_filter] at mem
+    exact all o (by simp [afterAsking, mem.1, mem.2])
+  · intro all o mem
+    rw [afterAsking, List.mem_filter] at mem
+    cases holds : o.holds held r
+    · rfl
+    · have present : stored o = true := by
+        have kept := mem.2
+        simp [holds, asked o mem.1 holds] at kept
+        exact kept
+      have := all o (List.mem_filter.mpr ⟨mem.1, present⟩)
+      rw [holds] at this
+      exact this
+
+theorem asking_twice (held : Nat → Bool) (stored asks : Object → Bool) (kept : List Object)
+    (r : Reference) :
+    afterAsking held stored asks (afterAsking held stored asks kept r) r =
+      afterAsking held stored asks kept r := by
+  simp [afterAsking, List.filter_filter]
+
+/-- A snapshot that names `r`, its body deleted: unasked, what the device kept
+of it keeps `r`; asked about, it lets `r` go. -/
+theorem unasked_deleted_keeps_file (r : Reference) :
+    let deleted : Object := ⟨1, [], true, [], [⟨true, [r]⟩]⟩
+    let gone : Object → Bool := fun _ => false
+    unnamed (fun _ => true) (afterAsking (fun _ => true) gone (fun _ => false) [deleted] r) r = false ∧
+      unnamed (fun _ => true) (afterAsking (fun _ => true) gone (fun _ => true) [deleted] r) r =
+        true := by
+  simp [afterAsking, unnamed, Object.holds, Object.states, Object.names]
 
 end CovenStorage.Evidence

@@ -27,6 +27,8 @@ pub struct Faults {
     pub read_panics: BTreeSet<ObjectPath>,
     /// Fail exact reads at these paths, retaining other in-flight responses.
     pub read_failures: BTreeMap<ObjectPath, StorageFailure>,
+    /// Fail exact status lookups at these paths.
+    pub status_failures: BTreeMap<ObjectPath, StorageFailure>,
     /// Fail exact deletions at these paths; the object stays.
     pub delete_failures: BTreeMap<ObjectPath, StorageFailure>,
     /// Refuse creates at these paths with a provider response of this
@@ -118,6 +120,7 @@ impl Faults {
             panic_file_uploads: 0,
             read_panics: BTreeSet::new(),
             read_failures: BTreeMap::new(),
+            status_failures: BTreeMap::new(),
             delete_failures: BTreeMap::new(),
             create_failures: BTreeMap::new(),
             create_bugs: BTreeMap::new(),

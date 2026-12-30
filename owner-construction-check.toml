@@ -736,6 +736,7 @@ tables = [
     "_coven_input_objects",
     "_coven_input_ranges",
     "_coven_input_unread",
+    "_coven_input_waits",
 ]
 
 [[database.domains]]

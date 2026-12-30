@@ -33,6 +33,18 @@ impl ObjectInput {
     pub async fn keep_files(&self, files: coven_database::FileEvidence) -> Result<(), SyncError> {
         Ok(self.retained.keep_files(files).await?)
     }
+    /// The wait saved when storage last said this object is still there, if
+    /// it has (§17.10).
+    pub async fn presence_wait(&self) -> Result<Option<coven_database::RetryWait>, SyncError> {
+        Ok(self.retained.presence_wait().await?)
+    }
+    /// Replace the wait saved with this observation with `wait`.
+    pub async fn keep_presence_wait(
+        &self,
+        wait: coven_database::RetryWait,
+    ) -> Result<(), SyncError> {
+        Ok(self.retained.keep_presence_wait(wait).await?)
+    }
     /// Keep the retained bytes this observation's claim needs.
     pub async fn keep_claim_bytes(&self) -> Result<(), SyncError> {
         Ok(self.retained.keep_claim_bytes().await?)

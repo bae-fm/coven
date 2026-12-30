@@ -365,7 +365,14 @@ impl Retention {
                 })
             })
             .collect::<Result<Vec<_>, SyncError>>()?;
+        let paths = bodies
+            .iter()
+            .map(|id| coven_sync_objects::snapshot_object::path(self.history.store(), id))
+            .collect::<Result<Vec<_>, _>>()?;
         self.database.forget_announcements(forgotten.clone(), bodies, listings).await?;
+        for path in paths {
+            self.waits.forget_presence(&path);
+        }
         session.forgot(&forgotten);
         Ok(())
     }
@@ -522,7 +529,7 @@ impl Retention {
             // Only a kept announcement's body is looked up as absent; one
             // forgotten since its deletion was journaled names no body.
             if session.history().announcements.values().any(|announced| announced.snapshot == id) {
-                self.database.record_absent_snapshot(id, BTreeSet::new()).await?;
+                self.record_gone_snapshot(&id).await?;
             }
             self.database.finish_operation(record.id).await?;
             return Ok(());

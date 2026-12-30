@@ -544,7 +544,7 @@ impl DatabaseBuilder {
                                 &coven_database_base::internal_schema::initial_input_schema(),
                             )?)
                     }),
-                    1 => Ok(()),
+                    2 => Ok(()),
                     _ => Err(DbError::DamagedDatabase),
                 }
             },

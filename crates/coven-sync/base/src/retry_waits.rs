@@ -14,7 +14,7 @@ use crate::{PendingReason, SyncError};
 use coven_database::{DbError, RetrySubject, RetryWait, StoreDatabase};
 use coven_foundation::clock::ClockRef;
 use coven_foundation::locks::lock_unpoisoned;
-use coven_storage::{retry_delay, StorageError, StorageFailure};
+use coven_storage::{retry_delay, ObjectPath, StorageError, StorageFailure};
 use futures_util::FutureExt;
 use std::{
     collections::{btree_map::Entry, BTreeMap},
@@ -95,6 +95,10 @@ impl SyncingWatch {
 #[derive(Default)]
 struct WaitSchedule {
     armed: BTreeMap<RetrySubject, Armed>,
+    /// The waits before storage is asked again whether an object is still
+    /// there, by its path. They delay no work of their own, so nothing wakes
+    /// for one and no retry ends it.
+    presence: BTreeMap<ObjectPath, Armed>,
 }
 
 struct Armed {
@@ -124,7 +128,6 @@ impl RetryWaits {
     /// Arm every persisted wait with the restart rule (§6.7).
     pub async fn open(database: StoreDatabase, clock: ClockRef) -> Result<Self, DbError> {
         let waits = database.retry_waits().await?;
-        let now = clock.now();
         let owner = Self {
             clock,
             database: Some(database),
@@ -139,7 +142,8 @@ impl RetryWaits {
             halted: tokio::sync::watch::channel(None).0,
         };
         for (subject, wait) in waits {
-            owner.arm_for(subject, wait.not_before, restart_wait(wait.not_before, now, wait.wait));
+            let armed = owner.restarted(&wait);
+            owner.lock().armed.insert(subject, armed);
         }
         owner.watch_persisted().await?;
         Ok(owner)
@@ -220,14 +224,15 @@ impl RetryWaits {
     /// time that passed since its `T` was computed counts toward it, so it
     /// ends no later than the `T` it reports.
     pub fn arm(&self, subject: RetrySubject, wait: &RetryWait) {
-        let left = restart_wait(wait.not_before, self.clock.now(), wait.wait);
-        self.arm_for(subject, wait.not_before, left);
+        let armed = self.restarted(wait);
+        self.lock().armed.insert(subject, armed);
         self.rearmed.send_modify(|count| *count = count.wrapping_add(1));
     }
 
-    fn arm_for(&self, subject: RetrySubject, not_before: SystemTime, wait: Duration) {
-        let armed = self.armed(not_before, wait);
-        self.lock().armed.insert(subject, armed);
+    /// The saved wait `saved`, armed from now by the restart rule.
+    fn restarted(&self, saved: &RetryWait) -> Armed {
+        let left = restart_wait(saved.not_before, self.clock.now(), saved.wait);
+        self.armed(saved.not_before, left)
     }
 
     /// A wait enforcing `not_before`, over once `wait` has passed from now.
@@ -360,27 +365,55 @@ impl RetryWaits {
             return !Self::cooling(&state, elapsed);
         };
         // The persisted wait is enforced in this session, and read, under
-        // one lock: a row armed before this session, or replaced since, is
-        // armed by the restart rule. Between two locks another owner could
-        // forget it.
-        let restarted = || {
-            let wait = restart_wait(persisted.not_before, self.clock.now(), persisted.wait);
-            self.armed(persisted.not_before, wait)
-        };
+        // one lock: between two locks another owner could forget it.
         let mut state = self.lock();
-        let armed = match state.armed.entry(subject) {
-            Entry::Occupied(entry) => {
-                let armed = entry.into_mut();
-                if armed.not_before != persisted.not_before && armed.timer.is_some() {
-                    *armed = restarted();
-                }
-                armed
-            }
-            Entry::Vacant(entry) => entry.insert(restarted()),
-        };
+        let armed = self.enforcing(&mut state.armed, subject, persisted);
         let over = armed.over(elapsed);
         armed.seen |= over;
         !Self::cooling(&state, elapsed) && over
+    }
+
+    /// The wait in `waits` that enforces `persisted` for `key`: a row armed
+    /// before this session, or replaced since, is armed by the restart rule.
+    fn enforcing<'waits, K: Ord>(
+        &self,
+        waits: &'waits mut BTreeMap<K, Armed>,
+        key: K,
+        persisted: &RetryWait,
+    ) -> &'waits mut Armed {
+        match waits.entry(key) {
+            Entry::Occupied(entry) => {
+                let armed = entry.into_mut();
+                if armed.not_before != persisted.not_before && armed.timer.is_some() {
+                    *armed = self.restarted(persisted);
+                }
+                armed
+            }
+            Entry::Vacant(entry) => entry.insert(self.restarted(persisted)),
+        }
+    }
+
+    /// Whether storage may be asked again whether the object at `path` is
+    /// still there: `persisted`, the wait saved with it, is over or there is
+    /// none, and no provider cooldown lasts (§17.10).
+    pub fn presence_due(&self, path: &ObjectPath, persisted: Option<&RetryWait>) -> bool {
+        let elapsed = self.clock.elapsed();
+        let mut state = self.lock();
+        let over = persisted.is_none_or(|persisted| {
+            self.enforcing(&mut state.presence, path.clone(), persisted).over(elapsed)
+        });
+        over && !Self::cooling(&state, elapsed)
+    }
+
+    /// Enforce `wait`, just saved with the object at `path`, from now.
+    pub fn arm_presence(&self, path: &ObjectPath, wait: &RetryWait) {
+        let armed = self.restarted(wait);
+        self.lock().presence.insert(path.clone(), armed);
+    }
+
+    /// The object at `path` is gone, or its record is: its wait ends.
+    pub fn forget_presence(&self, path: &ObjectPath) {
+        self.lock().presence.remove(path);
     }
 
     /// The owner evaluated the subject's work without running it, e.g.

@@ -66,10 +66,6 @@ impl SnapshotObject {
     pub fn path(&self) -> &ObjectPath {
         &self.input.object().path
     }
-    /// The file evidence kept with this object, if any.
-    pub async fn files(&self) -> Result<Option<coven_database::FileEvidence>, SyncError> {
-        self.input.files().await
-    }
     /// Keep `files` as this object's file evidence.
     pub async fn keep_files(&self, files: coven_database::FileEvidence) -> Result<(), SyncError> {
         self.input.keep_files(files).await

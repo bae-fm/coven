@@ -54,6 +54,20 @@ macro_rules! coven_input_tables {
     ) STRICT, WITHOUT ROWID;
         "
         );
+        // The wait saved when storage last said an object whose evidence
+        // holds a file back is still there, before which the device doesn't
+        // ask again (§17.10). It goes with the object's record.
+        $visit!(
+            _coven_input_waits,
+            "
+    CREATE TABLE _coven_input_waits (
+        object INTEGER PRIMARY KEY REFERENCES _coven_input_objects(id) ON DELETE CASCADE,
+        failures INTEGER NOT NULL CHECK(failures>=0),
+        not_before BLOB NOT NULL CHECK(length(not_before)=13),
+        wait INTEGER NOT NULL CHECK(wait>=0)
+    ) STRICT;
+        "
+        );
         $visit!(
             _coven_input_budget,
             "
@@ -70,7 +84,7 @@ macro_rules! coven_input_tables {
     CREATE TRIGGER _coven_input_range_removed AFTER DELETE ON _coven_input_ranges BEGIN
         UPDATE _coven_input_budget SET retained=retained-length(OLD.bytes) WHERE singleton=1;
     END;
-    PRAGMA application_id=1;
+    PRAGMA application_id=2;
         "
         );
     };

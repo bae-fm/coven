@@ -193,6 +193,18 @@ each object as authenticated and its records as decoded. That a load's further
 checks refuse an object and add no name is argued in coven.md §17.10, not
 proved.
 
+A device keeps what it read of an object, while a snapshot's owner can delete
+its body. The model's pass over a file asks storage about each object that
+holds the file back, where the device may ask by then, and forgets one with no
+body. `stored_holds` and `names_hold` show that a file a stored object holds
+back stays whatever the device asks, and `asked_counts_stored` that, once it
+has asked about each object holding the file back, it decides as the stored
+objects alone do, so it asks about no other. `asking_twice` shows that asking
+again changes nothing, and `unasked_deleted_keeps_file` that a device that
+never asked would keep a file only a deleted body names. The model takes a
+deleted body as gone for good, and leaves out when the device may ask again:
+the waits of §6.7 only delay a deletion.
+
 [Holds.lean](storage/CovenStorage/Holds.lean) models how bound uploads hold
 one device's writes (§17.4). Writes are numbered as they commit, and a pass
 publishes the largest prefix it may: one that ends before every queued bound

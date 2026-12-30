@@ -1,4 +1,5 @@
 use crate::test_support::*;
+use crate::Retention;
 use coven_database::{DbError, StoreDatabase};
 use coven_format::admin::StoreChange;
 use coven_foundation::clock::HANG_GUARD;
@@ -148,19 +149,40 @@ async fn io_differential_file_scan() {
 }
 
 /// The database of an app that keeps notes and a table of recordings that
-/// reference user files.
-async fn file_database(directory: StoreDir) -> StoreDatabase {
+/// reference user files, at schema `version`: version 2 breaks version 1, and
+/// opening at it journals the store's raise.
+async fn file_database(directory: StoreDir, version: usize) -> StoreDatabase {
     use coven_database::{
-        DatabaseBuilder, FileColumn, Migration, Namespace, Provenance, RowIdentity, SyncedTable,
+        DatabaseBuilder, FileColumn, Migration, Namespace, OldWrites, Provenance, RowIdentity,
+        SyncedTable,
+    };
+    let tables = || {
+        vec![
+            SyncedTable::new("notes", RowIdentity::SharedKey),
+            SyncedTable::new("files", RowIdentity::SharedKey).file_column(FileColumn::new("file")),
+        ]
     };
     DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
-        .synced_tables(vec![
-            SyncedTable::new("notes", RowIdentity::SharedKey),
-            SyncedTable::new("files", RowIdentity::SharedKey)
-                .file_column(FileColumn::new("file")),
-        ])
+        .sync_functions(coven_sync_base::sync_functions())
+        .pending_records::<coven_sync_base::PendingRecord>()
+        .migration_operation(Retention::migration_operation)
+        .synced_tables(tables())
         .namespaces(vec![Namespace::new("files", Provenance::UserProvided, 1 << 20)])
-        .migrations(vec![Migration::addition(1, "files", "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT)")])
+        .migrations(
+            [
+                Migration::addition(1, "files", "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY,file TEXT)"),
+                Migration::breaking(
+                    2,
+                    "recordings",
+                    "CREATE INDEX recordings ON files(file)",
+                    OldWrites::Drop,
+                    tables(),
+                ),
+            ]
+            .into_iter()
+            .take(version)
+            .collect(),
+        )
         .open()
         .await
         .unwrap()
@@ -169,7 +191,7 @@ async fn file_database(directory: StoreDir) -> StoreDatabase {
 /// A new installation of the app of [`file_database`], of a new member.
 async fn file_device(group: &RetentionGroup, seed: u8) -> RetentionDevice {
     let (temp, directory) = group.directory();
-    let database = file_database(directory).await;
+    let database = file_database(directory, 1).await;
     let (ring, storage) = (Some(group.ring.clone()), group.storage.for_device());
     group.attach(temp, group.member(seed), ring, storage, database).await
 }
@@ -180,7 +202,7 @@ async fn open_file_copy(group: &RetentionGroup, copied: CopiedInstallation) -> R
     let CopiedInstallation { temp, identity, ring } = copied;
     let directory =
         StoreDirectories::new(temp.path().into(), group.bugs.clone()).store_dir(&group.store);
-    let database = file_database(directory).await;
+    let database = file_database(directory, 1).await;
     group.attach(temp, identity, Some(ring), group.storage.for_device(), database).await
 }
 
@@ -382,12 +404,13 @@ async fn a_pass_sends_its_writes_while_their_file_upload_is_held() {
     ana.database().close().await.unwrap();
 }
 
-/// Ana stored a recording's file and then deleted its row; returns the
-/// file's object path.
-async fn stored_file_whose_row_was_deleted(
+/// `device` stores a recording's file in the cloud under the row `id`;
+/// returns the file's id and object path.
+async fn stored_recording(
     group: &RetentionGroup,
-    ana: &RetentionDevice,
-) -> ObjectPath {
+    device: &RetentionDevice,
+    id: &'static str,
+) -> (coven_foundation::id_source::FileId, ObjectPath) {
     use coven_database::FilePlace;
     let originals = tempfile::tempdir().unwrap();
     let path = originals.path().join("recording");
@@ -395,29 +418,44 @@ async fn stored_file_whose_row_was_deleted(
     let prepared = coven_database::prepare_user_file(&path, &FileLease::for_test().await, |_| {})
         .await
         .unwrap();
-    let staged = ana
+    let staged = device
         .database()
         .write_as::<_, _, coven_database::DbError>(move |sql| {
             let file = sql.put_user_file("files", prepared, coven_database::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES('recording',?1)", [file])?;
+            sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (id, file))?;
             Ok(file)
         })
         .await
         .unwrap();
-    ana.files().retry_uploads_now().await.unwrap();
-    let file = ana.database().file_ref(staged).await.unwrap();
+    device.files().retry_uploads_now().await.unwrap();
+    let file = device.database().file_ref(staged).await.unwrap();
     let FilePlace::Cloud { location, .. } = file.place() else {
         panic!("the upload stored the file");
     };
-    let object = location.path(group.store);
-    ana.retention.pass().await.unwrap();
-    ana.database()
-        .write(|sql| {
-            sql.execute("DELETE FROM files", [])?;
+    (staged, location.path(group.store))
+}
+
+/// `device` deletes the row `id`.
+async fn delete_recording(device: &RetentionDevice, id: &'static str) {
+    device
+        .database()
+        .write(move |sql| {
+            sql.execute("DELETE FROM files WHERE id=?1", [id])?;
             Ok(())
         })
         .await
         .unwrap();
+}
+
+/// Ana stored a recording's file and then deleted its row; returns the
+/// file's object path.
+async fn stored_file_whose_row_was_deleted(
+    group: &RetentionGroup,
+    ana: &RetentionDevice,
+) -> ObjectPath {
+    let (_, object) = stored_recording(group, ana, "recording").await;
+    ana.retention.pass().await.unwrap();
+    delete_recording(ana, "recording").await;
     ana.retention.pass().await.unwrap();
     object
 }
@@ -864,12 +902,18 @@ async fn a_snapshot_whose_body_is_gone_past_a_kept_prefix_names_nothing() {
     assert!(retained().await.unwrap().is_some());
     group.storage.delete(&path).await.unwrap();
 
-    let evidence = ana.retention.snapshot_files(&announcement, &history, &group.ring).await;
+    let evidence = ana
+        .retention
+        .snapshot_files(&announcement, &history, &group.ring, &Default::default())
+        .await;
     assert_eq!(evidence.unwrap(), FileEvidence::Complete(Default::default()));
     assert!(ana.database().snapshot_absent(announcement.snapshot.clone()).await.unwrap());
     assert!(retained().await.unwrap().is_none());
     ana.database().close().await.unwrap();
 }
+
+#[path = "sequence_files_tests/deleted_snapshot_bodies.rs"]
+mod deleted_snapshot_bodies;
 
 /// The path of the body the announcement at `slot` names.
 async fn announced_body(

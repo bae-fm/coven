@@ -10245,11 +10245,41 @@ longer current by the same test, with its own landed writes counted too
 - **If it can't read everything, it leaves the file.** When retained data belongs
   to an audience this device can't read, lacks a key copy, doesn't authenticate
   or decode, or is in a newer coven format, the device can't prove the file is
-  unreferenced and leaves uploaded files in storage. It tries again only when
-  that prerequisite or its own version changes, or the object is deleted. An
-  unchanged pass doesn't download that data again. When the device reads a
-  snapshot and storage has no body for it, the snapshot names no file, and the
-  device records it absent (Appendix C.1).
+  unreferenced and leaves uploaded files in storage. Where it lacks the
+  audience or the key, the device tries again when that arrives, and on the
+  retry wait of §6.7. On that wait it learns that an owner has deleted a
+  snapshot's body. Where the data is damaged or in a newer format, the device
+  waits for an app update. No attempt downloads data again while what it needs
+  is missing.
+- **A snapshot counts while its body is in storage.** A device keeps what it
+  read of a snapshot, and later passes use it with no request, while the owner
+  can delete the body: once a newer announcement covers it and has passed
+  grace (§16.6), or at once when the owner abandons a raise or reset it had
+  announced (§16.3, §18.8). Ana raises the store, and Ben's phone reads the
+  raise's snapshot, which names a photo he uploaded. Ben deletes the photo.
+  Weeks later a newer snapshot covers the raise's, and Ana's laptop deletes its
+  body, while the applied raise's announcement stays for good. Without asking
+  again, Ben's phone would keep the photo for good
+  ([`unasked_deleted_keeps_file`](proofs/storage/CovenStorage/Evidence.lean)).
+- **A device asks storage when a snapshot holds a file back.** What the device
+  kept of a snapshot holds a file back when a part of it was unread, or it
+  names a candidate that nothing local protects and every other device has
+  seen. The device then asks storage whether the body is there, once for that
+  snapshot in the pass, with one status lookup that downloads nothing. With no
+  object there, the snapshot names no file: the device records it absent
+  (Appendix C.1), forgets what it kept of it, and the same pass goes on without
+  it. When the device reads a snapshot for the first time and storage has no
+  body for it, the device records it absent in the same way. A body replaced or
+  damaged is still there.
+- **When the device asks again.** A snapshot with an unread part fails the
+  files operation, which waits (§6.7), and each of its attempts asks. A
+  snapshot read whole fails nothing, so when storage says its body is there,
+  the device saves a wait with what it kept, and asks again only once that wait
+  is over: after 1, 2, 4, … seconds, then every 300 (§6.7). Otherwise each pass
+  would ask while a live snapshot names a deleted photo. The wait starts no
+  pass of its own, and the sync status shows nothing, since nothing failed.
+  Neither the person's retry nor a network report ends it (§6.7), because it
+  delays no failed work.
 - **Permission.** A device deletes uploaded files only with provider permission;
   missing permission stays visible (§19.1).
 - **No idle listing.** No quiet pass lists files. File work follows changed
@@ -13416,10 +13446,11 @@ and says what else is bounded.
 
 #### 21.1 Counting the requests of a pass
 
-A *quiet pass*, where nothing arrived and nothing is queued, makes **two
-requests**: read the next slot, which is absent, and read the floor. It lists
-nothing and writes nothing. Ana's quiet store costs those same two reads with
-three devices or twenty, and with 20,000 files or none.
+A *quiet pass*, where nothing arrived, nothing is queued and no snapshot holds
+a file back from deletion (§17.10), makes **two requests**: read the next slot,
+which is absent, and read the floor. It lists nothing and writes nothing. Ana's
+quiet store costs those same two reads with three devices or twenty, and with
+20,000 files or none.
 
 Each kind of work adds its own requests:
 
@@ -13434,6 +13465,7 @@ Each kind of work adds its own requests:
 | deleting history | the floor body's upload (its parts, or one request), one conditional pointer replacement, the next slot and the floor read back (the pointer, then its body), the body's cleanup, the deletes, and one listing of the sessions left at applied slots (§17.10); later, the delete of the superseded body |
 | files | their own reads, upload parts and deletes, outside the pass; a bound upload's requests are the same as a trailing one's, sent in its own lane (§17.4) |
 | reading an object | one bounded stream; a snapshot's start takes at most two range requests, on iCloud one stream of its first part, and the rest one more stream, read once (§6.5, §16.2) |
+| a kept snapshot holding a file back (§17.10) | one status lookup for each such snapshot in a pass: with a part unread, in each attempt of the files operation; read whole, once the wait that the device saved with what it kept is over (after 1, 2, 4, … seconds, then every 300) |
 
 If Ana added one note, Ben's next pass makes three reads: the slot, the miss
 after it, and the floor.
@@ -13491,9 +13523,11 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
 - **More history or files never make a quiet pass work harder.** A quiet pass
   decodes no history and commits no database transaction.
 - **`inputs.db` keeps one record per object it reads,** the object's path, its
-  identity and the provider's metadata. A slot's record goes once a checked
-  floor's `first` passes the slot, and a snapshot's once its absence is
-  recorded. A record a read in progress holds waits for the next floor.
+  identity and the provider's metadata, with the files it names and, for a
+  snapshot, the wait before the device next asks whether its body is there
+  (§17.10). A slot's record goes once a checked floor's `first` passes the
+  slot, and a snapshot's once its absence is recorded. A record a read in
+  progress holds waits for the next floor.
 - **Custody is unlocked once per open handle.** Sync passes don't repeat
   passphrase derivation.
 - **The person's files open at once never pass the app's budget.** Staging's
@@ -14077,7 +14111,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_attestations` | the openings of each applied raise's attestation that this device loaded from a snapshot, with their leaf hashes, the key that hashes them and the versions the raise moved between, which its later snapshots prune and carry on (§9.6). The next loaded snapshot of the audience replaces them |
 | `_coven_migration_records` | this device's own migration write's row changes, whole, which its marker's slot applies, since the marker carries none (§18.4), until a loaded snapshot replaces them (§18.5) |
 | `_coven_slot_records` | the original signed admin, admission and key-copy slots, and each announcement slot this device accepted and still keeps, which store snapshots carry and history is rebuilt from when the store opens ([format.md D7.6](format.md#d76-original-slots-sections-7-to-9)). A refused announcement has none (§16.1), and a forgotten one's goes (§16.8) |
-| `_coven_absent_snapshots` | each snapshot whose body this device confirmed absent, by its deletion or by a read that found nothing, while an announcement it keeps names it: retention and file deletion skip it (§16.6, §17.10). The row goes with its last announcement (§16.8) |
+| `_coven_absent_snapshots` | each snapshot whose body this device confirmed absent, by its deletion, by a read that found nothing or by storage's answer that there is no object, while an announcement it keeps names it: retention and file deletion skip it (§16.6, §17.10). The row goes with its last announcement (§16.8) |
 | `_coven_user_files` | a user-provided original's path, as the operating system's bytes, size, modification time and content hash, by file id, while the file's record exists on this device and doesn't put the file on another device only, or a reset may still bring such a record back (§17.11); `coven_user_files` lists all but the hash of those whose record is here (§17.3) |
 | `_coven_user_chunks` | the plaintext chunk hashes of each original in `_coven_user_files`, by file id, from the read that staged it or wrote its copy, until its file is stored and no reset can switch it back (§17.11); a move's upload checks against them (§17.3) |
 | `_coven_device_files` | coven's copy of each app file on this device only, by file id, with its content hash, and of each file a reset may still put back on this device only (§17.11); files over the same bytes share one copy (§17.3) |
@@ -16576,6 +16610,8 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A copy that missed a delete names the stored bytes in a write its device hasn't sent, while nothing published names them | `unseen_copy_unpublished` | `proofs/storage/CovenStorage/Seen.lean` | §17.10 |
 | A file that a kept object names stays, and so does every file while the device can't read a kept object whole. Once the device has read each kept object and none names a file, that file goes. The app versions that wrote the objects change nothing, and a lost value that isn't frozen names nothing | `named_stays`, `unread_leaves`, `unnamed_goes`, `version_holds_nothing`, `unfrozen_lost_names_nothing` | `proofs/storage/CovenStorage/Evidence.lean` | §17.10 |
 | *Body.* A device that read only objects of its own version would keep every file while one older object remained, though that object names none | `own_version_reading_keeps_every_file` | `proofs/storage/CovenStorage/Evidence.lean` | §17.10 |
+| A file that a stored object holds back stays, whatever the device asks storage about. Once it has asked about each object that holds the file back and forgotten those with no body, it decides as the stored objects alone do, and asking again changes nothing. An object that names a file holds it back | `stored_holds`, `names_hold`, `asked_counts_stored`, `asking_twice` | `proofs/storage/CovenStorage/Evidence.lean` | §17.10 |
+| *Body.* A device that never asked again would keep a file for good when only a deleted snapshot names it | `unasked_deleted_keeps_file` | `proofs/storage/CovenStorage/Evidence.lean` | §17.10 |
 | No file of a move, or of one write's files for the cloud, is in the cloud unless every file of it is; a move switches only once every one of its uploads is stored | `move_whole`, `switch_needs_every_upload` | `proofs/storage/CovenStorage/Moves.lean` | §17.3 |
 | A file is in at most one move; only a moving or failed move lists files, and every file waiting for a moving move is listed under it; failing a move keeps every listing and leaves no file waiting for it | `list_while_live`, `fail_keeps_list` | `proofs/storage/CovenStorage/Moves.lean` | §17.3 |
 | While a bound upload is queued, no write from the one staging its file on is published; a pass publishing a held write publishes the write ending its upload in the same slot, unless a raise's marker falls between them | `held_unpublished`, `held_with_completion` | `proofs/storage/CovenStorage/Holds.lean` | §17.4 |
