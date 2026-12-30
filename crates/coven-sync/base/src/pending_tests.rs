@@ -23,7 +23,7 @@ fn cleanup_retains_both_causes_and_obeys_the_unfinished_causes_retry_gate() {
             true,
         ),
         (PendingReason::Paused, Retry::AppAction, false, false),
-        (PendingReason::UpdateRequired(update), Retry::AfterUpdate, false, true),
+        (PendingReason::UpdateRequired(update.clone()), Retry::AfterUpdate, false, true),
         (PendingReason::Removed(coven_database::Removal::Device), Retry::Never, false, false),
     ] {
         let error = crate::SyncError::Cleanup {
@@ -340,9 +340,22 @@ fn immutable_refusals_and_required_versions_wait_for_an_update() {
     for update in [
         RequiredUpdate::AppSchema { version: u32::MAX },
         RequiredUpdate::CovenFormat { version: u16::MAX },
+        RequiredUpdate::SyncedTable { table: "drafts".into() },
     ] {
         assert_eq!(retry_of(PendingReason::UpdateRequired(update)), Retry::AfterUpdate);
     }
+}
+
+/// Only another build of the app declares other tables, at the same schema
+/// version or a later one.
+#[test]
+fn a_table_the_app_does_not_declare_is_checked_again_by_another_build() {
+    let record = PendingRecord::new(
+        PendingSubject::Connection,
+        PendingReason::UpdateRequired(RequiredUpdate::SyncedTable { table: "drafts".into() }),
+    );
+    assert!(!record.can_retry(BUILD, BUILD, u32::MAX));
+    assert!(record.can_retry(BUILD, coven_database::BuildId(2), 1));
 }
 
 #[test]

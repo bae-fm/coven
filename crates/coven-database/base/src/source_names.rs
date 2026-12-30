@@ -1,4 +1,5 @@
-//! Schema identities used to validate original sources across explicit renames.
+//! Schema identities used to validate original sources across explicit renames,
+//! and the tables that the database's breaking migrations stopped syncing.
 
 use crate::sqlite::StoreSql;
 use crate::{migration_names::MigrationMatch, schema::Schema, DbError};
@@ -77,6 +78,49 @@ pub fn column_origin(
     column: &str,
 ) -> Result<(u32, String, String), DbError> {
     Ok(db.query_row("SELECT origin_version,origin_table,origin_name FROM _coven_column_origins WHERE version=?1 AND table_name=?2 AND name=?3",params![version,table,column],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?)
+}
+
+/// Record that the breaking migration to `version` stopped syncing `table`, by
+/// its name there. The app's declarations say it only while the app declares the
+/// table no more, so the database keeps it (§18.3, Lean `later_release_hides_a_stop`).
+pub fn record_stop(db: &StoreSql, version: u32, table: &str) -> Result<(), DbError> {
+    db.execute(
+        "INSERT INTO _coven_stopped_tables(origin_version,origin_name,version)
+         SELECT origin_version,origin_name,?1 FROM _coven_table_origins WHERE version=?1 AND name=?2
+         ON CONFLICT(origin_version,origin_name) DO UPDATE SET version=excluded.version",
+        params![version, table],
+    )?;
+    Ok(())
+}
+
+/// The version of the newest breaking migration of this database that stopped
+/// syncing `table` of version `version`, if one did.
+pub fn stopped(db: &StoreSql, version: u32, table: &str) -> Result<Option<u32>, DbError> {
+    Ok(db.query_row(
+        "SELECT (SELECT s.version FROM _coven_table_origins o JOIN _coven_stopped_tables s ON s.origin_version=o.origin_version AND s.origin_name=o.origin_name WHERE o.version=?1 AND o.name=?2)",
+        params![version, table],
+        |r| r.get(0),
+    )?)
+}
+
+/// Whether a change made at version `written`, of the table that version names
+/// `name`, was made before a breaking migration of this database stopped
+/// syncing the table, as version `current` sees it. coven leaves such a change
+/// out and gives no verdict on it (§18.3).
+pub fn changed_before_stop(
+    db: &StoreSql,
+    written: u32,
+    name: &str,
+    current: u32,
+) -> Result<bool, DbError> {
+    // No migration stopped a table past the version the database has.
+    if written >= current {
+        return Ok(false);
+    }
+    let Some(table) = table(db, written, name, current)? else {
+        return Ok(false);
+    };
+    Ok(stopped(db, current, &table)?.is_some_and(|version| written < version))
 }
 
 /// Resolve one known schema identity into another version. Absence means the
@@ -172,7 +216,8 @@ pub fn value(
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
         "INSERT INTO _coven_table_origins SELECT i,tab,1,tab FROM fixture;
-         INSERT INTO _coven_column_origins SELECT i,tab,'column_' || i,1,tab,'column_' || i FROM fixture;",
+         INSERT INTO _coven_column_origins SELECT i,tab,'column_' || i,1,tab,'column_' || i FROM fixture;
+         INSERT INTO _coven_stopped_tables SELECT i,tab,1 FROM fixture;",
     )
     .unwrap();
 }

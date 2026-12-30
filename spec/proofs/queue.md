@@ -95,12 +95,24 @@ recorded and whichever version it upgrades from, and
 `recorded_classification_diverges` shows that deciding by the record does not.
 `new_file_column_breaking` covers a file reference column that a migration
 adds, and `started_table_breaking` and `left_table_breaking` a table that starts
-or stops syncing. `admits` is the check of a device's record,
-`omitted_table_refused` and `changed_declaration_refused` state what it refuses,
-and `skipped_release_admitted` that a table which has stopped syncing refuses
-nothing. The model takes each
-migration's renames, the tables it touches and whether it drops or renames a
-table as inputs, which Rust finds from the statements.
+or stops syncing. `admits` is the check of a device's record of declarations,
+and `omitted_table_refused` and `changed_declaration_refused` state what it
+refuses. `unstopped` is the check of a table that stops syncing:
+`recorded_table_stays_declared` proves that after an open that passes, a table
+that the last open declared and that no breaking migration of the run stopped is
+declared. `skipped_release_runs_the_stop` shows that a device which skipped the
+release with a stop runs it, and `versions_can_differ` that two devices at one
+version can still differ on a table that one of them never declared.
+
+`unstarted` is the check of a table that starts to sync, with whether the table
+has rows and whether a migration of the device stopped it.
+`declared_table_rows_recorded` proves that after an open that passes, each row
+of a declared table has a merge record. `receives` is what a device does with a
+change from storage, and `left_out_only_after_a_stop` states when it leaves one
+out. `later_release_hides_a_stop` shows why the device records its stops.
+
+The model takes each migration's renames, the tables it touches and whether it
+drops or renames a table as inputs, which Rust finds from the statements.
 
 ## Merge and migration
 

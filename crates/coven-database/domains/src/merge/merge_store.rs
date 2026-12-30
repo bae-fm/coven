@@ -545,40 +545,6 @@ impl<'a> MergeStore<'a> {
         &self,
         record: &WriteRecord,
     ) -> Result<BTreeMap<RowId, RowUpdate<Value>>, DbError> {
-        let write = self.arriving(record)?;
-        let invalid = |error| DbError::InvalidWrite { write: write.id, error };
-        // Skipped and excluded parts can leave no rows; their applied metadata
-        // must obey the same causal rules as writes with visible changes.
-        write.validate_metadata(&self.metadata).map_err(invalid)?;
-        let mut updates = BTreeMap::new();
-        for row in write.changes.keys() {
-            let old = self.row(row)?;
-            let update = coven_merge::apply(&old.state, &write, &self.metadata).map_err(invalid)?;
-            updates.insert(row.clone(), update);
-        }
-        Ok(updates)
-    }
-
-    /// Merge `record`'s change of `state`'s row into `state`, a row's state
-    /// that this store's records don't hold.
-    pub fn apply_to(
-        &self,
-        record: &WriteRecord,
-        state: &RowState<Value>,
-    ) -> Result<RowUpdate<Value>, DbError> {
-        for write in crate::history::forget_entries::names(state) {
-            self.metadata.load(write)?;
-        }
-        let write = self.arriving(record)?;
-        coven_merge::apply(state, &write, &self.metadata)
-            .map_err(|error| DbError::InvalidWrite { write: write.id, error })
-    }
-
-    /// `record` as the merge reads an arriving write.
-    fn arriving<'s>(
-        &'s self,
-        record: &WriteRecord,
-    ) -> Result<coven_merge::Write<Value, impl coven_merge::WritePast + 's>, DbError> {
         let (timestamp, read_through) = match self.place {
             Some(place) => (place.timestamp, place.read_through),
             None => (record.header.timestamp, record.header.read_through),
@@ -607,7 +573,7 @@ impl<'a> MergeStore<'a> {
             |id: &WriteId| self.metadata.writes.borrow().get(id).and_then(|w| w.slot),
             latest,
         );
-        Ok(coven_merge::Write {
+        let write = coven_merge::Write {
             id: record.header.position,
             timestamp,
             had_read: past,
@@ -617,7 +583,18 @@ impl<'a> MergeStore<'a> {
                 .flat_map(|p| &p.rows)
                 .map(|c| (c.row.clone(), c.change.clone()))
                 .collect(),
-        })
+        };
+        let invalid = |error| DbError::InvalidWrite { write: write.id, error };
+        // Skipped and excluded parts can leave no rows; their applied metadata
+        // must obey the same causal rules as writes with visible changes.
+        write.validate_metadata(&self.metadata).map_err(invalid)?;
+        let mut updates = BTreeMap::new();
+        for row in write.changes.keys() {
+            let old = self.row(row)?;
+            let update = coven_merge::apply(&old.state, &write, &self.metadata).map_err(invalid)?;
+            updates.insert(row.clone(), update);
+        }
+        Ok(updates)
     }
 }
 

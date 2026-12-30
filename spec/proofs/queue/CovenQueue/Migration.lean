@@ -147,8 +147,8 @@ theorem restated_rows_recorded {W Row Col : Type} [DecidableEq W]
       simp [CovenMerge.step, CovenMerge.genStep, CovenMerge.cellStep, CovenMerge.Change.inc,
         CovenMerge.maxBy, restatedWrites, present, odd, set, older]
 
-/-- The rows the migration write states of a table that the last open didn't
-declare: the ones the app's table `has`, but for those of a circle the applied
+/-- The rows the migration write states of a table that starts to sync at it:
+the ones the app's table `has`, but for those of a circle the applied
 sequence has `deleted`, which coven takes out of the table first (§15.9,
 §18.4). -/
 def kept {Row : Type} (has deleted : Row → Bool) : Row → Bool :=
@@ -198,8 +198,7 @@ theorem load_shows_snapshot {Row : Type} (snapshot had recorded : Row → Bool)
 
 /-- The differences between the app's table before and after a migration don't
 give that: a row that the write leaves unstated keeps its records as they were,
-so one that the app inserted while the table was undeclared has none, and one
-that it changed keeps the setter of another value. -/
+so one that the app wrote while the table didn't sync has none. -/
 theorem unstated_row_keeps_record {W Row Col : Type} [DecidableEq W]
     (M : CovenMerge.Writes W Row Col) (s : CovenMerge.St W Row Col)
     (migration : W) (row : Row) (column : Col) (unstated : M.chg migration row = none) :

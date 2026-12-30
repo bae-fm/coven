@@ -238,6 +238,11 @@ impl From<DbError> for SyncError {
             DbError::Snapshot(coven_database::SnapshotError::KeyUnavailable { audience, key }) => {
                 Self::KeyUnavailable { audience, key }
             }
+            // Nothing in storage is damaged and the database did not fail: an
+            // app that declares the table applies what this one can't (§18.3).
+            DbError::UndeclaredTable { table } => {
+                Self::UpdateRequired(crate::RequiredUpdate::SyncedTable { table })
+            }
             // The process is ending the call; the database did not fail.
             DbError::Shutdown(shutdown) => Self::Shutdown(shutdown),
             DbError::Bug(bug) => Self::Bug(bug),
@@ -305,7 +310,7 @@ impl SyncError {
                 answered: error.answered(),
             },
             SyncError::Damaged(object) => PendingReason::Refused(object.failure.clone()),
-            SyncError::UpdateRequired(update) => PendingReason::UpdateRequired(*update),
+            SyncError::UpdateRequired(update) => PendingReason::UpdateRequired(update.clone()),
             SyncError::Removed(removal) => PendingReason::Removed(*removal),
             SyncError::MemberKeysReplaced { member, by } => {
                 PendingReason::MemberKeysReplaced { member: *member, by: by.clone() }

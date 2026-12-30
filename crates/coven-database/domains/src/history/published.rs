@@ -5,12 +5,6 @@
 //! queued writes that reach them (§6.2). App rows are materialized only after
 //! both folds, in the enclosing transaction.
 //!
-//! coven puts back nothing of a row it holds (`holds`), of a table that the app
-//! stopped declaring with no migration, and folds no write over it again: its
-//! records stay as the queue left them. The state kept aside for it takes this device's writes as they
-//! land instead (`advance`), so a migration that syncs the table again finds
-//! the row's state without the writes still queued.
-//!
 //! The kept state holds only what no removal rule decides. Whether a row the
 //! kept rows reach shows in the counted projection, and its removal loss, are
 //! worked out under the schema that reads them (`removals`); a breaking
@@ -25,16 +19,8 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{decoded, encoded};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
-use coven_format::{
-    loss::{Loss, LossCause, LossValues},
-    merge_fields,
-    snapshot_rows::MergeRow,
-    value::Value,
-    write::{RowChange, WriteHeader, WritePart, WriteRecord},
-};
-use coven_merge::{
-    Audience, Cell, LostChange, LostKey, LostValue, RemovalResult, RowId, RowState, RowUpdate,
-};
+use coven_format::{loss::Loss, merge_fields, snapshot_rows::MergeRow, value::Value};
+use coven_merge::{Audience, RemovalResult, RowId, RowState, RowUpdate};
 use sqlive::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -254,12 +240,9 @@ pub fn capture_dropped<'a>(
     db.execute("INSERT INTO _coven_published(singleton) VALUES(1) ON CONFLICT DO NOTHING", [])?;
     for row in rows {
         let audience = &row.audience;
-        // A row of a table that the app stopped declaring keeps what it kept
-        // as it synced: the queue folds no write over it again.
         let kept: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM _coven_published_dropped WHERE table_name=?1 AND key=?2 AND audience=?3)
-             OR EXISTS(SELECT 1 FROM _coven_published_losses WHERE table_name=?1 AND key=?2 AND audience=?3)
-             OR EXISTS(SELECT 1 FROM _coven_published_rows WHERE table_name=?1 AND key=?2 AND audience=?3)",
+             OR EXISTS(SELECT 1 FROM _coven_published_losses WHERE table_name=?1 AND key=?2 AND audience=?3)",
             params![row.table, row.key, audience],
             |r| r.get(0),
         )?;
@@ -332,7 +315,7 @@ pub fn removals(
     if !exists(db)? {
         return Ok(RemovalResult::default());
     }
-    let mut kept: BTreeSet<RowId> = db
+    let kept: BTreeSet<RowId> = db
         .query(
             "SELECT table_name,key,audience FROM _coven_published_rows",
             [],
@@ -346,7 +329,6 @@ pub fn removals(
         DatabaseRemovalView::without_app(db, call, &store, schema, rules, &deleted, states)
     };
     let (stored, counted) = (view(States::Stored), view(States::Counted));
-    kept.retain(|row| stored.covers(row));
     stored.prime(kept.iter().cloned())?;
     counted.prime(kept.iter().cloned())?;
     coven_merge::recompute(&stored, &counted, kept, []).map_err(|e| e.into_db_error(None))
@@ -503,45 +485,13 @@ fn release(db: &StoreSql, row: &RowId) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Release what is kept of `audience`'s rows: a load replaces their records.
-pub fn forget_audience(db: &StoreSql, audience: &Audience) -> Result<(), DbError> {
-    crate::history::forget_entries::unnamed_by_published(db, None)?;
-    for table in [
-        "_coven_published_writes",
-        "_coven_published_rows",
-        "_coven_published_losses",
-        "_coven_published_creations",
-        "_coven_published_dropped",
-        "_coven_published_file_refs",
-    ] {
-        db.execute(&format!("DELETE FROM {table} WHERE audience=?1"), [audience])?;
-    }
-    Ok(())
-}
-
-/// Whether coven holds `row` as it is through a slot: a row kept aside whose
-/// table the app stopped declaring with no migration. coven puts nothing of it
-/// back and folds no write over it again, so its records, lost values and
-/// creation stay as the queue left them, and `advance` brings its kept record
-/// up to date. A breaking migration that stops syncing a table forgets its
-/// records and keeps no row's record aside, so it holds none (§18.7).
-fn holds(db: &StoreSql, schema: &WriteSchema, row: &RowId) -> Result<bool, DbError> {
-    Ok(schema.local(&row.table)
-        && db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM _coven_published_rows WHERE table_name=?1 AND key=?2 AND audience=?3)",
-            params![row.table, row.key, &row.audience],
-            |r| r.get(0),
-        )?)
-}
-
 /// Put back every kept row (`put_back`), delete the queue's losses and release
-/// the kept state, but that of the rows coven holds (`holds`), which stays
-/// while a write is queued: a slot that changes membership,
-/// cut-offs or boundaries changes how every queued write applies, a reload
-/// replaces the state beneath them all, and once no queued write is left
-/// nothing waits to be folded over the counted state. The rows of each audience
-/// in `waiting` stay as they are, with their losses: the app reads them until the
-/// audience's reload or rebuild commits (§18.5).
+/// the kept state: a slot that changes membership, cut-offs or boundaries
+/// changes how every queued write applies, a reload replaces the state beneath
+/// them all, and once no queued write is left nothing waits to be folded over
+/// the counted state. The rows of each audience in `waiting` stay as they are,
+/// with their losses: the app reads them until the audience's reload or rebuild
+/// commits (§18.5).
 pub fn restore(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -552,46 +502,29 @@ pub fn restore(
         return Ok(BTreeSet::new());
     }
     let rows=db.query("SELECT table_name,key,audience FROM _coven_published_rows UNION SELECT table_name,key,audience FROM _coven_published_losses UNION SELECT table_name,key,audience FROM _coven_published_dropped",[],coven_database_base::row_queries::read_identity)?;
-    let mut held = BTreeSet::new();
-    for row in &rows {
-        if holds(db, schema, row)? {
-            held.insert(row.clone());
-        }
-    }
     let mut touched = crate::merge::loss_record::forget_queued(
         db,
         crate::merge::loss_record::LossTable::Stored,
         |loss| {
             Ok(waiting.contains(&loss.row.audience)
-                || crate::merge::loss_record::of_undeclared_change(db, call, schema, loss)?)
+                || crate::merge::loss_record::of_stopped_change(db, call, schema, loss)?)
         },
     )?;
     touched.retain(|row| schema.syncs(&row.table));
     if rows.iter().any(|row| waiting.contains(&row.audience)) {
-        let queued = crate::sending::upload::waiting(db)?;
         for row in rows.into_iter().filter(|row| !waiting.contains(&row.audience)) {
-            if held.contains(&row) {
-                if !queued {
-                    release(db, &row)?;
-                }
-            } else if release_row(db, call, schema, &row)? {
+            if release_row(db, call, schema, &row)? {
                 touched.insert(row);
             }
         }
         return Ok(touched);
     }
-    for row in rows.iter().filter(|row| !held.contains(row)) {
-        if put_back(db, call, schema, row)? {
-            touched.insert(row.clone());
+    for row in rows {
+        if put_back(db, call, schema, &row)? {
+            touched.insert(row);
         }
     }
-    if !held.is_empty() && crate::sending::upload::waiting(db)? {
-        for row in rows.iter().filter(|row| !held.contains(row)) {
-            release(db, row)?;
-        }
-    } else {
-        clear(db)?;
-    }
+    clear(db)?;
     crate::history::past_changes::put_back(db, call, None)?;
     Ok(touched)
 }
@@ -612,11 +545,8 @@ pub fn restore_rows<'a>(
 ) -> Result<BTreeSet<RowId>, DbError> {
     let mut touched = BTreeSet::new();
     for row in rows {
-        if holds(db, schema, row)? {
-            continue;
-        }
         if crate::merge::loss_record::forget_queued_at(db, row, landing, |loss| {
-            crate::merge::loss_record::of_undeclared_change(db, call, schema, loss)
+            crate::merge::loss_record::of_stopped_change(db, call, schema, loss)
         })? && schema.syncs(&row.table)
         {
             touched.insert(row.clone());
@@ -668,7 +598,7 @@ fn put_back(
     call.record_work(|work| work.published_rows += 1);
     crate::merge::write_commit::forget(db, &crate::merge::write_commit::StoredRows::Row(row))?;
     crate::merge::loss_record::forget_row(db, row, |loss| {
-        crate::merge::loss_record::of_undeclared_change(db, call, schema, loss)
+        crate::merge::loss_record::of_stopped_change(db, call, schema, loss)
     })?;
     crate::store::ownership::forget_row(db, row)?;
     let present = schema.syncs(&row.table);
@@ -701,107 +631,6 @@ fn put_back(
     )?;
     crate::store::ownership::restore_published(db, row)?;
     Ok(present)
-}
-
-/// Merge `change`, one of this device's own write `header` as it lands, into
-/// the state kept aside for its row, of a table that the app no longer
-/// declares. The change is not judged (§18.3): the row's records hold every
-/// queued write as it is, and the kept state holds the ones that landed, with
-/// the values that they leave lost.
-pub fn advance(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    schema: &WriteSchema,
-    header: &WriteHeader,
-    change: &RowChange,
-) -> Result<(), DbError> {
-    let row = &change.row;
-    let Some(kept) = kept_state(db, row)? else {
-        return Ok(());
-    };
-    let mut displaced = BTreeMap::new();
-    let mut lost = BTreeMap::new();
-    db.for_each(
-        "SELECT id,record FROM _coven_published_losses WHERE table_name=?1 AND key=?2 AND audience=?3 ORDER BY id",
-        params![row.table, row.key, &row.audience],
-        |r| {
-            let id = r.get::<_, i64>(0)?;
-            let loss = decoded(merge_fields::decode_loss(&r.get::<_, Vec<u8>>(1)?))?;
-            if let (false, LossValues::Cell { column, cell }, LossCause::Write(replaced_by)) =
-                (loss.frozen, loss.values, loss.cause)
-            {
-                let key = LostKey { column, write: cell.write };
-                displaced.insert(key.clone(), id);
-                lost.insert(
-                    key,
-                    LostValue { incarnation: loss.generation, value: cell.value, replaced_by },
-                );
-            }
-            Ok::<_, DbError>(())
-        },
-    )?;
-    let oracle = coven_database_base::write_metadata::DatabaseMetadata::new(db);
-    let state = RowState::from_parts(
-        row.clone(),
-        kept.generations().clone(),
-        kept.cells().clone(),
-        lost,
-        &oracle,
-    )
-    .map_err(coven_database_base::write_metadata::MetadataFailure::stored)?;
-    let record = WriteRecord {
-        header: header.clone(),
-        parts: vec![WritePart {
-            audience: row.audience.clone(),
-            rows: vec![change.clone()],
-            executions: Vec::new(),
-            dismissals: Vec::new(),
-        }],
-    };
-    let update = MergeStore::from_schema(db, call, &schema.schema).apply_to(&record, &state)?;
-    for change in &update.lost_changes {
-        let (LostChange::Remove(key) | LostChange::Put(key, _)) = change;
-        if let Some(id) = displaced.get(key) {
-            db.execute("DELETE FROM _coven_published_losses WHERE id=?1", [id])?;
-        }
-        if let LostChange::Put(key, value) = change {
-            let loss = Loss {
-                row: row.clone(),
-                generation: value.incarnation,
-                frozen: false,
-                values: LossValues::Cell {
-                    column: key.column.clone(),
-                    cell: Cell { write: key.write, value: value.value.clone() },
-                },
-                cause: LossCause::Write(value.replaced_by),
-            };
-            put_loss(db, &loss)?;
-        }
-    }
-    let state = RowState::from_parts(
-        row.clone(),
-        update.state.generations().clone(),
-        update.state.cells().clone(),
-        BTreeMap::new(),
-        &oracle,
-    )
-    .map_err(coven_database_base::write_metadata::MetadataFailure::stored)?;
-    db.execute(
-        "DELETE FROM _coven_published_rows WHERE table_name=?1 AND key=?2 AND audience=?3",
-        params![row.table, row.key, &row.audience],
-    )?;
-    put_row(db, state)?;
-    keep_creation(db, row, header.position)
-}
-
-/// Keep `row`'s creation in the counted state too, where the write `write`
-/// made it.
-fn keep_creation(db: &StoreSql, row: &RowId, write: coven_merge::WriteId) -> Result<(), DbError> {
-    db.execute(
-        "INSERT INTO _coven_published_creations SELECT * FROM _coven_creations WHERE table_name=?1 AND key=?2 AND audience=?3 AND write_id=?4 ON CONFLICT DO NOTHING",
-        params![row.table, row.key, &row.audience, encoded(merge_fields::encode_write_id(&write))?],
-    )?;
-    Ok(())
 }
 
 /// Fill the published merge state's tables, thousands of rows each but one marker,
@@ -838,8 +667,6 @@ pub fn scan_reason(file: &str, template: &str, sql: &str, relation: &str) -> Opt
     Some("the counted projection marker has at most one row"),
 ("published.rs", "DELETE FROM {table}", table) if sql == format!("DELETE FROM {table}") =>
     Some("releasing the counted projection clears all of its retained records"),
-("published.rs", "DELETE FROM {table} WHERE audience=?1", "_coven_published_writes" | "_coven_published_dropped" | "_coven_published_file_refs") =>
-    Some("a load releases every record kept of the audience it replaces"),
 ("published.rs", "SELECT table_name,key,audience FROM _coven_published_rows UNION SELECT table_name,key,audience FROM _coven_published_losses UNION SELECT table_name,key,audience FROM _coven_published_dropped", "_coven_published_rows" | "_coven_published_losses" | "_coven_published_dropped") =>
     Some("restoration visits every saved row identity"),
 ("published.rs", "SELECT table_name,key,audience FROM _coven_published_rows", "_coven_published_rows") =>

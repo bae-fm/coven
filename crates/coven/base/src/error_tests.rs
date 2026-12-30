@@ -105,16 +105,18 @@ fn setup_and_unlock_name_a_removal_and_a_required_update() {
         assert!(matches!(unlock_error(error()), StoreKeyUnlockError::Removed));
         assert!(matches!(setup_error(error()), StorageSetupError::Removed));
     }
-    for error in [SyncError::UpdateRequired(update), blocked(PendingReason::UpdateRequired(update))]
-    {
+    for error in [
+        SyncError::UpdateRequired(update.clone()),
+        blocked(PendingReason::UpdateRequired(update.clone())),
+    ] {
         let unlock = unlock_error(error);
         assert!(
-            matches!(unlock, StoreKeyUnlockError::UpdateRequired(required) if required == update),
+            matches!(&unlock, StoreKeyUnlockError::UpdateRequired(required) if *required == update),
             "{unlock:?}"
         );
     }
     assert!(matches!(
-        setup_error(SyncError::UpdateRequired(update)),
+        setup_error(SyncError::UpdateRequired(update.clone())),
         StorageSetupError::UpdateRequired(required) if required == update
     ));
     assert!(matches!(

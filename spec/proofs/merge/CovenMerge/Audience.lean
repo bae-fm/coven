@@ -191,25 +191,6 @@ theorem removal_local {G : Inputs Row K} {visA visB R : Row → Bool}
     (fun D D' x hx hD => rivals_restrict_eq hc hD hx) h0
     (removal_stratified _) (removal_stratified _)
 
-/-- **The rules cover the tables the app declares.** A device keeps records of
-a table that its app stopped declaring (§15.9). No row of a declared table
-references one of its rows or claims a value against one, so running the rules
-over the declared tables' rows alone takes out the same ones among them as
-running the rules over both. -/
-theorem removal_declared {G : Inputs Row K} {declared : Row → Bool}
-    (parents : ∀ x, declared x = true → ∀ r ∈ G.refs x, declared r.parent = true)
-    (rivals : ∀ x, declared x = true → ∀ y ∈ G.rows,
-      rivalBefore G y x = true → declared y = true) :
-    ∀ x, declared x = true → removal (restrict G declared) x = removal G x := by
-  have hc : Closure G declared (fun _ => true) declared :=
-    { visible := fun x hx => ⟨hx, rfl⟩, parents := parents, rivals := rivals }
-  have hall : restrict G (fun _ => true) = G := by
-    cases G
-    simp [restrict]
-  intro x hx
-  have := removal_local hc x hx
-  rwa [hall] at this
-
 /-- Step 1 is local too: a set closed under parents and rivals is enough to
 tell which of its rows a unique claim is judged among. -/
 theorem pass1_local {G : Inputs Row K} {visA visB R : Row → Bool}

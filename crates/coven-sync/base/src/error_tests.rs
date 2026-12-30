@@ -189,6 +189,36 @@ fn one_failure_shared_by_several_receivers_keeps_one_cause_and_its_category() {
 }
 
 #[test]
+fn a_change_of_a_table_the_app_does_not_declare_needs_an_update() {
+    let path = coven_storage::ObjectPath::slot(
+        coven_storage::test_utils::STORE_ID,
+        std::num::NonZeroU64::MIN,
+    );
+    let undeclared = || DbError::UndeclaredTable { table: "drafts".into() };
+    let in_a_snapshot = DbError::Snapshot(coven_database::SnapshotError::Body {
+        snapshot: coven_format::admin::SnapshotId {
+            audience: coven_merge::Audience::Store,
+            device: DeviceId(1),
+            number: 1,
+        },
+        error: Box::new(undeclared()),
+        staged: None,
+    });
+    for error in [undeclared(), in_a_snapshot] {
+        // Nothing in storage is damaged.
+        let error = crate::write_object::database_failure(&path, error);
+        assert!(
+            matches!(
+                &error,
+                SyncError::UpdateRequired(crate::RequiredUpdate::SyncedTable { table })
+                    if table == "drafts"
+            ),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn removal_and_required_updates_stop_the_pass_as_themselves() {
     let update = crate::RequiredUpdate::AppSchema { version: 3 };
     assert!(matches!(
@@ -196,7 +226,7 @@ fn removal_and_required_updates_stop_the_pass_as_themselves() {
         SyncFailure::Removed(coven_database::Removal::Device)
     ));
     assert!(matches!(
-        SyncFailure::from(SyncError::UpdateRequired(update)),
+        SyncFailure::from(SyncError::UpdateRequired(update.clone())),
         SyncFailure::UpdateRequired(found) if found == update
     ));
 }

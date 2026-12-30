@@ -412,6 +412,15 @@ impl Drop for ParentsGuard<'_> {
     }
 }
 
+/// Whether the app's table `table` has a row.
+pub fn has_rows(database: &StoreSql, table: &str) -> Result<bool, DbError> {
+    Ok(database.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM main.{})", identifier(table)),
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 /// The values of the row `key` of `table`, if it is there.
 pub fn read_values(
     database: &StoreSql,

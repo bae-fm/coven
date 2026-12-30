@@ -1,15 +1,20 @@
 //! `rows`, whose circle a row names in its audience column, and `pins`, which
-//! reference a board and take its circle, synced until the app stopped
-//! declaring them.
+//! reference a board and take its circle, synced until a breaking migration
+//! stopped syncing them, and the changes of them that reach a device whose app
+//! doesn't declare them.
 
 use coven_database::test_support::library::publish;
 use coven_database::test_support::migrations::{circle_id, connect, migration_tables};
-use coven_database::test_support::snapshots::{capture, decode, frames, id as snapshot_id};
+use coven_database::test_support::snapshots::{
+    capture, decode, frames, id as snapshot_id, load_raised,
+};
 use coven_database::test_support::{
     delete_circle, member, notes, publish_through, remove_device, text_key, TestStore, NOTES,
 };
 use coven_database::StoreDatabase;
-use coven_database_base::{Lost, OldWrites, RemovalRule, Replacement, RowIdentity, SyncedTable};
+use coven_database_base::{
+    DbError, Lost, OldWrites, RemovalRule, Replacement, RowIdentity, SchemaError, SyncedTable,
+};
 use coven_database_transactions::Migration;
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_format::loss::LossValues;
@@ -22,6 +27,8 @@ use std::sync::Arc;
 
 #[path = "undeclared_tables/deleted_circles.rs"]
 mod deleted_circles;
+#[path = "undeclared_tables/received.rs"]
+mod received;
 
 const SCHEMA: &str = "CREATE TABLE rows(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,a INTEGER CHECK(a>=0),b TEXT,parent TEXT REFERENCES rows(id) ON DELETE CASCADE,UNIQUE(audience,b)); CREATE INDEX rows_parent ON rows(parent);
 CREATE TABLE boards(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL);
@@ -39,12 +46,37 @@ fn all() -> Vec<SyncedTable> {
     tables
 }
 
-/// The tables the app declares once it stops declaring `rows` and `pins`.
+/// The tables the app declares once it stops syncing `rows` and `pins`.
 fn stopped() -> Vec<SyncedTable> {
     let mut tables = notes();
     tables
         .push(SyncedTable::new("boards", RowIdentity::IndependentUuid).audience_column("audience"));
     tables
+}
+
+/// The migrations once a breaking one stops syncing `rows` and `pins`, which
+/// the database keeps.
+fn stopping() -> Vec<Migration> {
+    let mut later = migrations();
+    later.push(Migration::breaking(3, "stop syncing", "", OldWrites::Drop, all()));
+    later
+}
+
+/// The same, and then one that syncs them again.
+fn syncing_again() -> Vec<Migration> {
+    let mut later = stopping();
+    later.push(Migration::breaking(4, "sync again", "", OldWrites::Drop, stopped()));
+    later
+}
+
+/// The store opened by the app that stopped syncing `rows` and `pins`.
+async fn open_stopped(store: &TestStore) -> StoreDatabase {
+    store.builder(stopped(), stopping()).open().await.unwrap()
+}
+
+/// The store opened by the app that syncs them again.
+async fn open_syncing_again(store: &TestStore) -> StoreDatabase {
+    store.builder(all(), syncing_again()).open().await.unwrap()
 }
 
 async fn open(store: &TestStore, tables: Vec<SyncedTable>) -> StoreDatabase {
@@ -160,20 +192,19 @@ fn store_only() -> Vec<String> {
 }
 
 /// Deleting the circle takes out its boards. coven changes no row of a table
-/// that the app no longer declares, so a pin of the circle's board goes by
-/// its foreign key's cascade and a local pin's reference to it becomes NULL,
-/// and the records of both tables stay.
+/// that doesn't sync, so a pin of the circle's board goes by its foreign key's
+/// cascade and a local pin's reference to it becomes NULL.
 #[tokio::test]
-async fn a_circle_deletion_applies_after_the_app_stopped_declaring_a_table() {
+async fn a_circle_deletion_applies_after_a_migration_stopped_a_table() {
     let store = TestStore::new();
     let db = synced(&store).await;
     fill(&db).await;
     publish_through(&db, u64::MAX).await.unwrap();
     db.close().await.unwrap();
-    let db = open(&store, stopped()).await;
+    let db = open_stopped(&store).await;
     write(&db, pin(22, None, Some(10))).await;
     write(&db, pin(23, Some(10), None)).await;
-    let before = records(&db);
+    assert!(records(&db).is_empty(), "{:?}", records(&db));
     delete_circle(&db, circle_id()).await.unwrap();
     assert_eq!(boards(&db), [id(11)]);
     let mut shown = vec![
@@ -185,20 +216,21 @@ async fn a_circle_deletion_applies_after_the_app_stopped_declaring_a_table() {
     ];
     shown.sort();
     assert_eq!(app_rows(&db), shown);
-    assert_eq!(records(&db), before);
+    assert!(records(&db).is_empty());
     db.close().await.unwrap();
 }
 
-/// The same, with the writes of the two tables still queued when the deletion
-/// applies, or a member's removal: the queue folds them again.
-async fn queued_writes_of_the_tables_fold_again(change: Change) {
+/// The same, with the writes of the two tables still queued when the migration
+/// stops them, and the deletion applies, or a member's removal: the queue folds
+/// them again, and then sends them, and nothing of them merges.
+async fn queued_writes_of_the_tables_fold_and_send(change: Change) {
     let store = TestStore::new();
     let db = synced(&store).await;
     fill(&db).await;
+    write(&db, format!("UPDATE rows SET a=2 WHERE id='{}'", id(1))).await;
     db.close().await.unwrap();
-    let db = open(&store, stopped()).await;
+    let db = open_stopped(&store).await;
     let before = app_rows(&db);
-    let recorded = records(&db);
     match change {
         Change::Deletion => {
             delete_circle(&db, circle_id()).await.unwrap();
@@ -213,7 +245,11 @@ async fn queued_writes_of_the_tables_fold_again(change: Change) {
             assert_eq!(boards(&db), [id(11)]);
         }
     }
-    assert_eq!(records(&db), recorded);
+    let shown = app_rows(&db);
+    publish_through(&db, u64::MAX).await.unwrap();
+    assert!(coven_database::test_support::records(&db).is_empty());
+    assert_eq!(app_rows(&db), shown);
+    assert!(records(&db).iter().all(|record| record.starts_with("lost ")), "{:?}", records(&db));
     db.close().await.unwrap();
 }
 
@@ -237,22 +273,75 @@ async fn remove_last_member(db: &StoreDatabase) {
 
 coven_foundation::test_cases! {
     tokio::test;
-    queued_writes_of_the_tables_fold_again;
+    queued_writes_of_the_tables_fold_and_send;
     after_a_circle_deletion(Change::Deletion);
     after_a_removal(Change::Removal);
     after_a_members_removal(Change::MemberRemoval);
 }
 
-/// Every creation recorded of a row of `rows` or `pins`.
-fn creations(db: &StoreDatabase) -> Vec<String> {
-    db.inspect_writer(|db, _| {
-        db.query(
-            "SELECT table_name||' '||hex(key)||' '||audience||' '||hex(write_id) FROM _coven_creations WHERE table_name IN ('rows','pins') ORDER BY 1",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .unwrap()
-    })
+/// The store's snapshot has no row of a table that a migration stopped, not even
+/// one that the device synced before. A second device at that version loads it,
+/// and deleting a row of the table in the app changes nothing about the next
+/// snapshot.
+#[tokio::test]
+async fn a_snapshot_after_the_stop_has_no_row_of_the_table() {
+    let ids = SequentialIds::new();
+    let [a_store, b_store] = [(); 2].map(|()| TestStore::with_ids(&ids));
+    let a = synced(&a_store).await;
+    fill(&a).await;
+    publish_through(&a, u64::MAX).await.unwrap();
+    a.close().await.unwrap();
+    let a = open_stopped(&a_store).await;
+    // The migration's raise is published, so the device writes snapshots
+    // again.
+    publish_through(&a, u64::MAX).await.unwrap();
+    a.discard_raise_capture(Audience::Store, 3).await.unwrap();
+    let merged = |records: Vec<SnapshotRecord>| {
+        let mut rows: Vec<_> = records
+            .into_iter()
+            .filter_map(|record| match record {
+                SnapshotRecord::Merge(merge) => Some(merge.state.row().table.clone()),
+                SnapshotRecord::Creation(creation) => Some(creation.row.table),
+                _ => None,
+            })
+            .filter(|table| table == "rows" || table == "pins")
+            .collect();
+        rows.sort();
+        rows
+    };
+    let (_, first) = decode(&capture(&a, snapshot_id(Audience::Store)).await);
+    assert_eq!(merged(first.clone()), Vec::<String>::new());
+
+    let b = synced(&b_store).await;
+    b.close().await.unwrap();
+    let b = open_stopped(&b_store).await;
+    load_raised(&b, &frames(&a, Audience::Store).await).await;
+
+    write(&a, format!("DELETE FROM rows WHERE id='{}'", id(1))).await;
+    let (_, second) = decode(&capture(&a, snapshot_id(Audience::Store)).await);
+    assert_eq!(second, first);
+    a.close().await.unwrap();
+    b.close().await.unwrap();
+}
+
+/// Load the store's snapshot `snapshot` into `db`, with a circle that has
+/// nothing through the same slot.
+async fn load(
+    db: &StoreDatabase,
+    snapshot: coven_database::test_support::snapshots::SnapshotFrames,
+) -> Result<(), DbError> {
+    let covers = decode(&snapshot).0.covers;
+    let mut reload = coven_database::test_support::reload::<_, std::io::Empty>(
+        db,
+        vec![snapshot.input()],
+        vec![],
+        Arc::new(coven_database::test_utils::TestAuthorship),
+    )
+    .await;
+    reload.snapshots.push(coven_database_transactions::SnapshotSource::Empty(circle(), covers));
+    db.load_snapshots::<coven_database::test_support::pending::Record, _>(reload, None)
+        .await
+        .map(|_| ())
 }
 
 fn count(db: &StoreDatabase, query: &str) -> i64 {
@@ -264,59 +353,16 @@ fn last_queued(db: &StoreDatabase) -> u64 {
     coven_database::test_support::records(db).last().unwrap().header.position.number
 }
 
-/// Each present record of `rows` and `pins`: its table, key, audience and
-/// generation.
-fn generations(db: &StoreDatabase) -> Vec<String> {
-    db.inspect_writer(|db, _| {
-        db.query(
-            "SELECT r.table_name||' '||hex(r.key)||' '||r.audience||' '||hex(max(r.generation)) FROM _coven_rows r WHERE r.table_name IN ('rows','pins') GROUP BY r.table_name,r.key,r.audience ORDER BY 1",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .unwrap()
-    })
-}
-
-/// A queued insert and a queued edit of rows of the tables, made before the app
-/// stopped declaring them, then an admin slot, a circle's deletion and the
-/// landing of the writes: a later breaking migration finds each row at the
-/// generation it was recorded at.
-#[tokio::test]
-async fn queued_writes_of_the_tables_land_and_leave_their_records() {
-    let store = TestStore::new();
-    let db = synced(&store).await;
-    fill(&db).await;
-    write(&db, format!("UPDATE rows SET a=2 WHERE id='{}'", id(1))).await;
-    db.close().await.unwrap();
-    let db = open(&store, stopped()).await;
-    let recorded = generations(&db);
-    remove_device(&db, DeviceId(101)).await;
-    delete_circle(&db, circle_id()).await.unwrap();
-    publish_through(&db, u64::MAX).await.unwrap();
-    assert_eq!(generations(&db), recorded);
-    db.close().await.unwrap();
-    let mut later = migrations();
-    later.push(Migration::breaking(3, "sync again", "", OldWrites::Drop, stopped()));
-    let db = store.builder(all(), later).open().await.unwrap();
-    assert_eq!(app_rows(&db), store_only());
-    // The store's rows stay at the generation they had.
-    let kept = |records: Vec<String>| {
-        records.into_iter().filter(|r| r.contains(" store ")).collect::<Vec<_>>()
-    };
-    assert_eq!(kept(generations(&db)), kept(recorded));
-    db.close().await.unwrap();
-}
-
 /// A shared trigger copies a row's `a` into a note.
 const COPIED: &str = "; CREATE TRIGGER copied AFTER UPDATE ON rows WHEN NOT coven_applying() BEGIN UPDATE notes SET title=new.a WHERE id='copy'; END";
 
 /// The device's queue has an edit of a row whose insert has landed, made
-/// before the app stopped declaring `rows`, with the note's change that a
-/// shared trigger made in it. An admin slot folds the queue again, and then the
-/// edit lands: the note's change is accepted both times, the row's record still
-/// names the edit, and nothing is listed as lost.
+/// before a migration stopped `rows`, with the note's change that a shared
+/// trigger made in it. An admin slot folds the queue again, and then the edit
+/// lands: the note's change is accepted both times, and nothing is listed as
+/// lost.
 #[tokio::test]
-async fn a_queued_edit_of_a_table_the_app_no_longer_declares_is_accepted() {
+async fn a_queued_edit_of_a_stopped_table_keeps_the_rest_of_its_write() {
     let store = TestStore::new();
     let triggered = || {
         let mut tables = all();
@@ -340,20 +386,10 @@ async fn a_queued_edit_of_a_table_the_app_no_longer_declares_is_accepted() {
     write(&db, row(1, Audience::Store, "one", None)).await;
     publish_through(&db, u64::MAX).await.unwrap();
     write(&db, format!("UPDATE rows SET a=2 WHERE id='{}'", id(1))).await;
-    // The write that set the row's `a`, by its record.
-    let setter = |db: &StoreDatabase| {
-        db.inspect_writer(|db, _| {
-            db.query_row(
-                "SELECT c.write_id FROM _coven_cells c JOIN _coven_rows r ON r.id=c.row_id JOIN _coven_columns k ON k.id=c.column_id WHERE r.table_name='rows' AND k.column_name='a'",
-                [],
-                |r| r.get::<_, i64>(0),
-            )
-            .unwrap()
-        })
-    };
-    let edit = setter(&db);
     db.close().await.unwrap();
-    let db = store.builder(stopped(), migrations()).open().await.unwrap();
+    let mut later = migrations();
+    later.push(Migration::breaking(3, "stop syncing", "", OldWrites::Drop, triggered()));
+    let db = store.builder(stopped(), later).open().await.unwrap();
     let title = |db: &StoreDatabase| {
         db.inspect_writer(|db, _| {
             db.query_row("SELECT title FROM notes WHERE id='copy'", [], |r| r.get::<_, String>(0))
@@ -366,50 +402,10 @@ async fn a_queued_edit_of_a_table_the_app_no_longer_declares_is_accepted() {
         })
     };
     remove_device(&db, DeviceId(101)).await;
-    assert_eq!((title(&db), setter(&db), lost(&db)), ("2".into(), edit, 0));
+    assert_eq!((title(&db), lost(&db)), ("2".into(), 0));
     publish_through(&db, u64::MAX).await.unwrap();
-    assert_eq!((title(&db), setter(&db), lost(&db)), ("2".into(), edit, 0));
+    assert_eq!((title(&db), lost(&db)), ("2".into(), 0));
     db.close().await.unwrap();
-}
-
-/// Another device, on the release that declares `rows`, writes a row of it and
-/// a note in one write: the note's change applies, and nothing of the row's is
-/// kept.
-#[tokio::test]
-async fn a_write_of_a_table_the_app_no_longer_declares_applies() {
-    let store = TestStore::new();
-    let db = synced(&store).await;
-    fill(&db).await;
-    publish_through(&db, u64::MAX).await.unwrap();
-    db.close().await.unwrap();
-    let db = open(&store, stopped()).await;
-    let before = untouched(&db);
-    db.receive(insert_with_note().into()).await.unwrap();
-    assert_eq!(untouched(&db), before);
-    assert_eq!(count(&db, "SELECT count(*) FROM notes WHERE title='ben'"), 1);
-    db.close().await.unwrap();
-}
-
-/// Each past change coven keeps of a row of `rows` or `pins`: its write, table,
-/// key and audience.
-fn past_changes(db: &StoreDatabase) -> std::collections::BTreeSet<String> {
-    db.inspect_writer(|db, _| {
-        db.query(
-            "SELECT write_id||' '||table_name||' '||hex(key)||' '||audience FROM _coven_past_changes WHERE table_name IN ('rows','pins')",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .unwrap()
-    })
-    .into_iter()
-    .collect()
-}
-
-/// The app's rows of `rows` and `pins`, their records, and how many past
-/// changes coven keeps of them.
-fn untouched(db: &StoreDatabase) -> (Vec<String>, Vec<String>, i64) {
-    let past = "SELECT count(*) FROM _coven_past_changes WHERE table_name IN ('rows','pins')";
-    (app_rows(db), records(db), count(db, past))
 }
 
 /// Another device's insert of a row of `rows` with the unique value `one`,
@@ -441,39 +437,68 @@ fn insert_with_note() -> WriteRecord {
     write
 }
 
-/// What a later breaking migration does with a write made before it.
+/// What the migration that stops the tables does with a write made before it.
 #[derive(Clone, Copy)]
 enum OldWrite {
     Dropped,
     Converted,
 }
 
-/// The migrations once a breaking one follows the app stopping declaring the
-/// tables.
-fn retitled(old_writes: OldWrite) -> Vec<Migration> {
-    let old_writes = match old_writes {
+/// What a breaking migration does with a write made before it.
+fn handling(old_writes: OldWrite) -> OldWrites {
+    match old_writes {
         OldWrite::Dropped => OldWrites::Drop,
         // No converter runs over a change that coven leaves out.
         OldWrite::Converted => OldWrites::Convert(Arc::new(|change| {
             assert_eq!(change.table, "notes");
             Ok(())
         })),
+    }
+}
+
+/// The migrations once a breaking one stops the tables, with `old_writes`, and
+/// once a later one syncs them again if `since` says so.
+fn retitled(old_writes: OldWrite, since: Since) -> Vec<Migration> {
+    let breaking = |version, tables| {
+        let sql = "UPDATE notes SET title=title";
+        Migration::breaking(version, "retitle", sql, handling(old_writes), tables)
     };
     let mut later = migrations();
-    later.push(Migration::breaking(
-        3,
-        "retitle",
-        "UPDATE notes SET title=title",
-        old_writes,
-        stopped(),
-    ));
+    later.push(breaking(3, all()));
+    if let Since::SyncedAgain = since {
+        later.push(breaking(4, stopped()));
+    }
     later
 }
 
-/// A write of a row of `rows` made before a breaking migration of another
-/// table, which another device sends or this device queued: coven keeps
-/// nothing of it.
-async fn an_old_write_leaves_a_table_the_app_no_longer_declares(old_writes: OldWrite) {
+/// Whether the tables sync again when the old write applies.
+#[derive(Clone, Copy)]
+enum Since {
+    Stopped,
+    SyncedAgain,
+}
+
+/// Each past change coven keeps of a row of `rows` or `pins`: its write, table,
+/// key and audience.
+fn past_changes(db: &StoreDatabase) -> std::collections::BTreeSet<String> {
+    db.inspect_writer(|db, _| {
+        db.query(
+            "SELECT write_id||' '||table_name||' '||hex(key)||' '||audience FROM _coven_past_changes WHERE table_name IN ('rows','pins')",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    })
+    .into_iter()
+    .collect()
+}
+
+/// A write of a row of `rows` made before the migration that stops it, which
+/// another device sends at the old version or this device queued: coven keeps
+/// nothing of it and changes no row of the app's table, also once the table
+/// syncs again, and the rest of the write applies as the migrations say of an
+/// old write.
+async fn an_old_write_leaves_a_stopped_table(old_writes: OldWrite, since: Since) {
     let store = TestStore::new();
     let db = synced(&store).await;
     fill(&db).await;
@@ -481,7 +506,14 @@ async fn an_old_write_leaves_a_table_the_app_no_longer_declares(old_writes: OldW
     write(&db, format!("UPDATE rows SET a=2 WHERE id='{}'", id(1))).await;
     write(&db, row(4, Audience::Store, "four", None)).await;
     db.close().await.unwrap();
-    let db = store.builder(stopped(), retitled(old_writes)).open().await.unwrap();
+    let db = store.builder(stopped(), retitled(old_writes, Since::Stopped)).open().await.unwrap();
+    let db = match since {
+        Since::Stopped => db,
+        Since::SyncedAgain => {
+            db.close().await.unwrap();
+            store.builder(all(), retitled(old_writes, since)).open().await.unwrap()
+        }
+    };
     let shown = app_rows(&db);
     // The run that dropped the records made past changes of its own, which
     // later slots can forget. The old writes add none.
@@ -492,53 +524,48 @@ async fn an_old_write_leaves_a_table_the_app_no_longer_declares(old_writes: OldW
     let lost = "SELECT count(*) FROM _coven_lost WHERE table_name IN ('rows','pins')";
     assert_eq!(count(&db, lost), 0);
     assert!(past_changes(&db).is_subset(&past), "{:?}", past_changes(&db));
+    let noted = i64::from(matches!(old_writes, OldWrite::Converted));
+    assert_eq!(count(&db, "SELECT count(*) FROM notes WHERE title='ben'"), noted);
     db.close().await.unwrap();
 }
 
 coven_foundation::test_cases! {
     tokio::test;
-    an_old_write_leaves_a_table_the_app_no_longer_declares;
-    across_a_migration_that_drops_old_writes(OldWrite::Dropped);
-    across_a_migration_that_converts_them(OldWrite::Converted);
+    an_old_write_leaves_a_stopped_table;
+    across_a_migration_that_drops_old_writes(OldWrite::Dropped, Since::Stopped);
+    across_a_migration_that_converts_them(OldWrite::Converted, Since::Stopped);
+    once_the_table_syncs_again(OldWrite::Converted, Since::SyncedAgain);
 }
 
-/// This device queued an insert and an edit of a row, and its app stopped
-/// declaring the table: an admin slot and the landing of the insert leave the
-/// row's records and creation as they are. The app syncs the table again while
-/// the edit is still queued, and the edit lands: it applies once, and the row
-/// keeps its creation, so it can move to the circle.
+/// A queued insert and a queued edit of a row, made before a migration stopped
+/// `rows`, are still queued when a later one syncs it again: the edit lands,
+/// and applies once.
 #[tokio::test]
-async fn a_table_syncs_again_between_the_landings_of_an_insert_and_its_edit() {
+async fn a_table_syncs_again_while_writes_from_before_the_stop_are_queued() {
     let store = TestStore::new();
     let db = synced(&store).await;
     write(&db, row(1, Audience::Store, "one", None)).await;
     let inserted = last_queued(&db);
     write(&db, format!("UPDATE rows SET a=2 WHERE id='{}'", id(1))).await;
     db.close().await.unwrap();
-    let db = open(&store, stopped()).await;
-    let recorded = (records(&db), creations(&db));
-    assert_eq!(recorded.1.len(), 1);
+    let db = open_stopped(&store).await;
     remove_device(&db, DeviceId(101)).await;
-    assert_eq!((records(&db), creations(&db)), recorded);
     publish_through(&db, inserted).await.unwrap();
-    assert_eq!((records(&db), creations(&db)), recorded);
+
     db.close().await.unwrap();
-    let mut later = migrations();
-    later.push(Migration::breaking(3, "sync again", "", OldWrites::Drop, stopped()));
-    let db = store.builder(all(), later).open().await.unwrap();
+    let db = open_syncing_again(&store).await;
     remove_device(&db, DeviceId(102)).await;
     publish_through(&db, u64::MAX).await.unwrap();
     assert_eq!(app_rows(&db), [format!("rows {} store one -", id(1))]);
     assert_eq!(count(&db, "SELECT a FROM rows"), 2);
     assert_eq!(count(&db, "SELECT count(*) FROM _coven_lost"), 0);
-    assert_eq!(creations(&db), recorded.1);
     write(&db, format!("UPDATE rows SET audience='{}' WHERE id='{}'", circle(), id(1))).await;
     db.close().await.unwrap();
 }
 
 /// A row with a queued insert that a removal rule hides has its values only in
-/// its lost value, which stays through an admin slot and the landing of the
-/// insert, and the table syncs again.
+/// its lost value, which the migration that stops the table freezes. It stays
+/// through an admin slot and the landing of the insert.
 #[tokio::test]
 async fn a_hidden_row_with_a_queued_write_keeps_its_lost_value() {
     let store = TestStore::new();
@@ -546,42 +573,33 @@ async fn a_hidden_row_with_a_queued_write_keeps_its_lost_value() {
     write(&db, row(1, Audience::Store, "one", None)).await;
     db.receive(insert(Audience::Store).into()).await.unwrap();
     db.close().await.unwrap();
-    let db = open(&store, stopped()).await;
-    let recorded = records(&db);
-    let hidden = format!(
-        "SELECT count(*) FROM _coven_lost WHERE table_name='rows' AND replacement_kind='rules' AND key=x'{}'",
-        text_key(&id(1)).iter().map(|byte| format!("{byte:02X}")).collect::<String>()
-    );
-    assert_eq!(count(&db, &hidden), 1);
+    let db = open_stopped(&store).await;
+    let lost = "SELECT count(*) FROM _coven_lost WHERE table_name='rows'";
+    assert_eq!(count(&db, lost), 1);
     remove_device(&db, DeviceId(102)).await;
-    assert_eq!(records(&db), recorded);
+    assert_eq!(count(&db, lost), 1);
     publish_through(&db, u64::MAX).await.unwrap();
-    assert_eq!(records(&db), recorded);
+    assert_eq!(count(&db, lost), 1);
     db.close().await.unwrap();
-    let mut later = migrations();
-    later.push(Migration::breaking(3, "sync again", "", OldWrites::Drop, stopped()));
-    let db = store.builder(all(), later).open().await.unwrap();
+    let db = open_syncing_again(&store).await;
     assert_eq!(app_rows(&db).len(), 1);
+    assert_eq!(count(&db, lost), 1);
     db.close().await.unwrap();
 }
 
-/// What happens to the table that has a refused edit, beyond the app no longer
-/// declaring it.
+/// What happens after the migration stops a table that has a refused edit.
 #[derive(Clone, Copy)]
 enum Then {
     NothingElse,
-    /// A breaking migration of another table, which forgets the table's
-    /// records.
+    /// A breaking migration of another table.
     AnotherTableMigrates,
-    /// The breaking migration that stops syncing it.
-    ABreakingMigrationStopsIt,
     /// A load replaces the store's records.
     TheStoreLoads,
 }
 
-/// coven refused this device's unsent edit of a row, and its app then stops
-/// declaring the table: the lost value that has the edit's value stays, since
-/// no fold would record it again, through an admin slot and the edit's landing.
+/// coven refused this device's unsent edit of a row, and a migration then stops
+/// syncing the table: the lost value that has the edit's value stays, since no
+/// fold would record it again, through an admin slot and the edit's landing.
 async fn a_refused_queued_edit_keeps_its_lost_value(then: Then) {
     let store = TestStore::new();
     let admins_rows = || {
@@ -602,18 +620,22 @@ async fn a_refused_queued_edit_keeps_its_lost_value(then: Then) {
     let lost = "SELECT count(*) FROM _coven_lost WHERE table_name='rows' AND frozen=1";
     assert_eq!(count(&db, lost), 1);
     db.close().await.unwrap();
-    let breaking = |statements: &'static str, starts_from: Vec<SyncedTable>| {
-        let mut later = migrations();
-        later.push(Migration::breaking(3, "later", statements, OldWrites::Drop, starts_from));
-        store.builder(stopped(), later)
-    };
+    let mut later = migrations();
+    later.push(Migration::breaking(3, "stop syncing", "", OldWrites::Drop, admins_rows()));
+    let db = store.builder(stopped(), later.clone()).open().await.unwrap();
     let db = match then {
-        Then::NothingElse | Then::TheStoreLoads => open(&store, stopped()).await,
+        Then::NothingElse | Then::TheStoreLoads => db,
         Then::AnotherTableMigrates => {
-            open(&store, stopped()).await.close().await.unwrap();
-            breaking("UPDATE notes SET title=title", stopped()).open().await.unwrap()
+            db.close().await.unwrap();
+            later.push(Migration::breaking(
+                4,
+                "another",
+                "UPDATE notes SET title=title",
+                OldWrites::Drop,
+                stopped(),
+            ));
+            store.builder(stopped(), later).open().await.unwrap()
         }
-        Then::ABreakingMigrationStopsIt => breaking("", admins_rows()).open().await.unwrap(),
     };
     assert_eq!(count(&db, lost), 1);
     if let Then::TheStoreLoads = then {
@@ -644,9 +666,8 @@ async fn a_refused_queued_edit_keeps_its_lost_value(then: Then) {
 coven_foundation::test_cases! {
     tokio::test;
     a_refused_queued_edit_keeps_its_lost_value;
-    with_no_migration(Then::NothingElse);
+    with_no_later_migration(Then::NothingElse);
     through_a_migration_of_another_table(Then::AnotherTableMigrates);
-    through_the_migration_that_stops_it(Then::ABreakingMigrationStopsIt);
     through_a_load_of_the_store(Then::TheStoreLoads);
 }
 
@@ -657,42 +678,6 @@ async fn set_role(db: &StoreDatabase, role: MemberRole) {
     db.admin_fixture(StoreChange::ChangeRole { member: member(1), role }, state, None)
         .await
         .unwrap();
-}
-
-/// Ben's edit of a row landed, and this device's concurrent edit of it, still
-/// unsent, is newer. The app stops declaring the table and the edit lands while
-/// a later write is queued: the state kept aside takes the edit and lists Ben's
-/// value as lost, and the table syncs again.
-#[tokio::test]
-async fn a_concurrent_value_is_lost_in_the_kept_state_too() {
-    let ids = SequentialIds::new();
-    let [a_store, b_store] = [(); 2].map(|()| TestStore::with_ids(&ids));
-    let a = synced(&a_store).await;
-    let b = synced(&b_store).await;
-    TestStore::register(&a, b_store.device(), 1);
-    write(&a, row(1, Audience::Store, "one", None)).await;
-    publish(&a, &[&a, &b]).await;
-    write(&b, format!("UPDATE rows SET a=3 WHERE id='{}'", id(1))).await;
-    write(&a, format!("UPDATE rows SET a=2 WHERE id='{}'", id(1))).await;
-    let edit = last_queued(&a);
-    write(&a, "INSERT INTO notes(id,title) VALUES('later','later')".into()).await;
-    publish(&b, &[&a]).await;
-    let lost = "SELECT count(*) FROM _coven_lost WHERE table_name='rows'";
-    assert_eq!((count(&a, lost), count(&a, "SELECT a FROM rows")), (1, 2));
-    a.close().await.unwrap();
-    let a = open(&a_store, stopped()).await;
-    let kept = "SELECT count(*) FROM _coven_published_losses WHERE table_name='rows'";
-    assert_eq!(count(&a, kept), 0);
-    publish_through(&a, edit).await.unwrap();
-    assert_eq!((count(&a, lost), count(&a, kept)), (1, 1));
-    a.close().await.unwrap();
-    let mut later = migrations();
-    later.push(Migration::breaking(3, "sync again", "", OldWrites::Drop, stopped()));
-    let a = a_store.builder(all(), later).open().await.unwrap();
-    remove_device(&a, DeviceId(102)).await;
-    assert_eq!(count(&a, "SELECT a FROM rows"), 2);
-    a.close().await.unwrap();
-    b.close().await.unwrap();
 }
 
 /// A breaking migration stops syncing a table, and its write lands while a
@@ -773,122 +758,19 @@ async fn rows_that_reference_a_taken_out_row_pass_the_check() {
     let db = synced(&store).await;
     fill(&db).await;
     db.close().await.unwrap();
-    let db = open(&store, notes()).await;
+    let mut stops_all = migrations();
+    stops_all.push(Migration::breaking(3, "stop syncing", "", OldWrites::Drop, all()));
+    let db = store.builder(notes(), stops_all.clone()).open().await.unwrap();
     write(&db, pin(22, Some(11), Some(10))).await;
     write(&db, row(5, Audience::Store, "five", Some(2))).await;
     delete_circle(&db, circle_id()).await.unwrap();
     db.close().await.unwrap();
-    let mut later = migrations();
-    later.push(Migration::breaking(3, "sync again", "", OldWrites::Drop, notes()));
+    let mut later = stops_all;
+    later.push(Migration::breaking(4, "sync again", "", OldWrites::Drop, notes()));
     let db = store.builder(all(), later).open().await.unwrap();
     let mut shown = store_only();
     shown.push(format!("pins {} {} -", id(22), id(11)));
     shown.sort();
     assert_eq!(app_rows(&db), shown);
     db.close().await.unwrap();
-}
-
-/// The store's snapshot is written after a circle's deletion while writes of
-/// the tables are still queued, one of a row in the circle: it has the store's
-/// landed rows of the tables and names no unsent write.
-#[tokio::test]
-async fn a_snapshot_is_written_over_queued_writes_of_the_tables() {
-    let store = TestStore::new();
-    let db = synced(&store).await;
-    fill(&db).await;
-    publish_through(&db, u64::MAX).await.unwrap();
-    write(&db, format!("UPDATE rows SET a=2 WHERE id='{}'", id(1))).await;
-    write(&db, row(4, Audience::Store, "four", None)).await;
-    write(&db, row(5, circle(), "five", None)).await;
-    db.close().await.unwrap();
-    let db = open(&store, stopped()).await;
-    delete_circle(&db, circle_id()).await.unwrap();
-    // Decoding refuses a record that names a write the snapshot doesn't list.
-    let (_, records) = decode(&capture(&db, snapshot_id(Audience::Store)).await);
-    let mut rows: Vec<_> = records
-        .iter()
-        .filter_map(|record| match record {
-            SnapshotRecord::Merge(merge) => Some(merge.state.row()),
-            _ => None,
-        })
-        .filter(|row| row.table == "rows" || row.table == "pins")
-        .map(|row| (row.table.clone(), row.key.clone()))
-        .collect();
-    rows.sort();
-    assert_eq!(rows, [("pins".into(), text_key(&id(21))), ("rows".into(), text_key(&id(1)))]);
-    db.close().await.unwrap();
-}
-
-/// A load of the store, keeping the circle as it is, while a row of the
-/// circle in a table that the app no longer declares is hidden by a rule, or
-/// references a row of the store that the load replaces.
-async fn a_load_leaves_a_row_of_a_table_the_app_no_longer_declares(row_of_the_circle: Kept) {
-    let ids = SequentialIds::new();
-    let [a_store, b_store] = [(); 2].map(|()| TestStore::with_ids(&ids));
-    let a = synced(&a_store).await;
-    match row_of_the_circle {
-        Kept::Hidden => write(&a, row(2, circle(), "c", None)).await,
-        Kept::ReferencesTheStore => {
-            write(&a, row(1, Audience::Store, "one", None)).await;
-            write(&a, row(3, circle(), "three", Some(1))).await;
-        }
-    }
-    // The other device's app stopped declaring the tables before it received a
-    // row of them, so its snapshot of the store has none.
-    let b = synced(&b_store).await;
-    b.close().await.unwrap();
-    let b = open(&b_store, stopped()).await;
-    publish(&a, &[&a, &b]).await;
-    if let Kept::Hidden = row_of_the_circle {
-        for db in [&a, &b] {
-            db.receive(claim_in(circle(), "c").into()).await.unwrap();
-        }
-        let lost = records(&a).into_iter().filter(|record| record.ends_with("rules")).count();
-        assert_eq!(lost, 1);
-    }
-    let snapshot = frames(&b, Audience::Store).await;
-    a.close().await.unwrap();
-    let a = open(&a_store, stopped()).await;
-    let before = app_rows(&a);
-    let mut reload = coven_database::test_support::reload::<_, std::io::Empty>(
-        &a,
-        vec![snapshot.input()],
-        vec![],
-        std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
-    )
-    .await;
-    reload.snapshots.push(coven_database_transactions::SnapshotSource::Current(circle()));
-    a.load_snapshots::<coven_database::test_support::pending::Record, _>(reload, None)
-        .await
-        .unwrap();
-    assert_eq!(app_rows(&a), before);
-    // The load replaced the store's records, those of the table among them,
-    // and left the app's rows of it.
-    assert!(records(&a).iter().all(|record| !record.contains(" store ")));
-    a.close().await.unwrap();
-    b.close().await.unwrap();
-}
-
-#[derive(Clone, Copy)]
-enum Kept {
-    Hidden,
-    ReferencesTheStore,
-}
-
-coven_foundation::test_cases! {
-    tokio::test;
-    a_load_leaves_a_row_of_a_table_the_app_no_longer_declares;
-    hidden_by_a_rule(Kept::Hidden);
-    referencing_a_replaced_row(Kept::ReferencesTheStore);
-}
-
-/// Another device's insert into `audience` of a row of `rows` with the unique
-/// value `name`.
-fn claim_in(audience: Audience, name: &str) -> WriteRecord {
-    let mut write = insert(audience);
-    let Operation::Insert(columns) = &mut write.parts[0].rows[0].change.operation else {
-        unreachable!()
-    };
-    columns.get_mut("b").unwrap().value = Value::Text(name.into());
-    write
 }

@@ -184,41 +184,4 @@ theorem filed_row_left_out_keeps_its_value :
     simp [isFalse]
   · simp [fold, refuseUnderOldName]
 
-/-! A row of a table that the app no longer declares keeps what the unsent
-writes made of it: coven puts nothing back there and folds no write over it
-again. Beside it the device keeps the row's counted state, and folds into that
-state each of its own writes as it lands. -/
-
-/-- When the table syncs again, folding the writes still unsent over the kept
-state, which took each landed write, gives what the whole queue gives over the
-state the row had before the first. -/
-theorem kept_row_takes_each_landed_write (landed unsent : List (Write Row Val))
-    (counted : Row → Val) :
-    fold unsent (fold landed counted) = fold (landed ++ unsent) counted := by
-  simp [fold, List.foldl_append]
-
-/-- A queued insert: the row holds 1. -/
-def insertOne : Write Bool Nat where
-  rows := [true]
-  apply s r := if r = true then 1 else s r
-  outside s r notMember := by cases r <;> simp at notMember ⊢
-  own _ _ _ r member := by cases r <;> simp at member ⊢
-
-/-- A queued edit of the row the insert made: it adds 1. -/
-def editOne : Write Bool Nat where
-  rows := [true]
-  apply s r := if r = true then s true + 1 else s r
-  outside s r notMember := by cases r <;> simp at notMember ⊢
-  own s t agree r member := by
-    cases r
-    · simp at member
-    · simp [agree true (by simp)]
-
-/-- Were the kept state left as it was when the insert landed, folding the edit
-still unsent over it would not give what the two writes give. -/
-theorem kept_row_left_behind_loses_a_write :
-    let counted : Bool → Nat := fun _ => 0
-    fold [editOne] counted true ≠ fold [insertOne, editOne] counted true := by
-  simp [fold, insertOne, editOne]
-
 end CovenSequence.QueueFold

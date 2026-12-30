@@ -45,15 +45,24 @@ otherwise than the device's last open did, or that leaves out a table which that
 open declared and the app still declares after the migration
 (`SchemaError::StartsFromOmits`).
 
-To start syncing a table that the database already has, one that was device-local
-or one the app stopped declaring, add a breaking migration whose list leaves it
-out. The migration records the rows the table has. Opening refuses a table that
-starts to sync any other way (`SchemaError::SyncStartsWithoutMigration`), and
-changes nothing.
+To stop syncing a table that the database keeps, add a breaking migration whose
+list names it, and leave it out of the declarations after. Opening refuses a
+table that stops syncing any other way
+(`SchemaError::SyncStopsWithoutMigration`), and changes nothing. The rows stay,
+as your app's own, and coven leaves out each change of them that another device
+made before the migration.
 
-To stop syncing a table that started syncing at a breaking migration, add another
-breaking migration whose list names it. Without one, a new install finds no
-change in the earlier migration and refuses the app.
+To start syncing a table that the database already has, one that was device-local
+or one that a migration stopped, add a breaking migration whose list leaves it
+out. The migration records the rows the table has. Opening refuses such a table
+that starts to sync any other way
+(`SchemaError::SyncStartsWithoutMigration`), and changes nothing. An empty
+table that no migration stopped needs none.
+
+A device can receive a change of a table that its app doesn't declare and that
+none of its migrations stopped, as a new install of a release that left the
+table out does. It stops there with `UpdateRequired`, applying nothing of the
+write, until an app that declares the table opens the store.
 
 Coven creates its own tables first, when the database holds none, as a device opens for
 writing ([below](#coven-s-own-schema-and-format)).

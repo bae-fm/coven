@@ -13,7 +13,6 @@ use coven_database_base::{DbError, MigrationChange, SyncedTable};
 use coven_database_domains::history::own_states::QueueRead;
 use coven_format::write::WriteDisposition;
 use coven_foundation::id_source::DeviceId;
-use coven_merge::RowId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
@@ -157,6 +156,9 @@ pub fn run<'a>(
     let declared = |version| migration_declarations::at(migrations, tables, version);
     let mut before =
         Schema::read(database, &coven_database_base::file_table::declared(declared(current)))?;
+    // Before any statement: which of the tables that the last open didn't
+    // declare have rows, none of which has a merge record.
+    let filled = filled_undeclared(database, &initial)?;
     let mut outcomes = Vec::new();
     let mut steps = Vec::new();
     // The schema as SQLite lists it after the last step: each step reads it
@@ -194,6 +196,17 @@ pub fn run<'a>(
             &after,
             &effects.names,
         )?;
+        if matches!(migration.kind, MigrationKind::Breaking(_)) {
+            for (old, new) in &effects.names.tables {
+                if declares(declared_before, old) && !declares(declared_after, new) {
+                    coven_database_base::source_names::record_stop(
+                        database,
+                        migration.version,
+                        new,
+                    )?;
+                }
+            }
+        }
         let synced =
             migration_declarations::synced(declared_before, declared_after, &effects.names);
         let change = if effects.dropped.iter().any(|t| synced.contains(t))
@@ -232,22 +245,39 @@ pub fn run<'a>(
         &final_schema,
         steps.iter().flat_map(|s| s.effects.statements.iter().map(String::as_str)),
     )?;
+    let switches = |table: &str, syncs| {
+        migration_declarations::switches(
+            migrations,
+            tables,
+            steps.iter().map(|step| (step.migration, &step.effects.names)),
+            table,
+            syncs,
+        )
+    };
+    sync_stops(
+        database,
+        tables,
+        |table| {
+            steps.iter().try_fold(table.to_owned(), |name, step| {
+                let kept = step.effects.names.tables.iter();
+                kept.into_iter()
+                    .find(|(old, _)| old.eq_ignore_ascii_case(&name))
+                    .map(|(_, new)| new.clone())
+            })
+        },
+        |table| switches(table, false),
+    )?;
     let started = sync_starts(
         database,
         tables,
+        current,
         |table| migration_declarations::origin(steps.iter().map(|step| &step.effects.names), table),
         |table| {
             let renamed = renames.tables.iter().find(|(_, new)| new.eq_ignore_ascii_case(table));
             renamed.map(|(old, _)| old.clone())
         },
-        |table| {
-            migration_declarations::starts(
-                migrations,
-                tables,
-                steps.iter().map(|step| (step.migration, &step.effects.names)),
-                table,
-            )
-        },
+        |table| switches(table, true),
+        |table| Ok(filled.contains(&table.to_ascii_lowercase())),
     )?;
     // Refuse the first mismatch before retaining conversions or publishing a marker.
     for (step, outcome) in steps.iter().zip(&outcomes) {
@@ -462,17 +492,14 @@ pub fn check_starts_from(
 /// Refuse a first pending breaking migration whose `starts_from` leaves out a
 /// table that this device's last open declared and that the app declares after
 /// it, under the name the migration's `names` give it: the list is then wrong
-/// about what synced before (§18.3, Lean `admits`). A table that is not
-/// declared after it has stopped syncing.
+/// about what synced before (§18.3, Lean `admits`). [`sync_stops`] decides
+/// about a table that is not declared after it.
 pub fn check_omitted(
     database: &StoreSql,
     starts_from: &[SyncedTable],
     after: &[SyncedTable],
     names: &MigrationMatch,
 ) -> Result<(), DbError> {
-    let declares = |tables: &[SyncedTable], name: &str| {
-        tables.iter().any(|t| t.name.eq_ignore_ascii_case(name))
-    };
     for table in coven_database_base::row_queries::declared_tables(database)? {
         let renamed = names.tables.iter().find(|(old, _)| old.eq_ignore_ascii_case(&table));
         let new = renamed.map_or(&table, |(_, new)| new);
@@ -503,38 +530,87 @@ pub fn check_recorded(
     Ok(())
 }
 
-/// Whether the app's table has `row`, in its audience.
-fn shows(visible: &AppView<'_>, row: &RowId) -> Result<bool, DbError> {
-    Ok(visible
-        .row(&(row.table.clone(), row.key.clone()))?
-        .is_some_and(|app| app.audience == row.audience))
+/// Whether `tables` declare a table of this name.
+fn declares(tables: &[SyncedTable], name: &str) -> bool {
+    tables.iter().any(|t| t.name.eq_ignore_ascii_case(name))
+}
+
+/// The tables of `schema`, before the run, that this device's last open didn't
+/// declare and that have rows, lowercase.
+fn filled_undeclared(database: &StoreSql, schema: &Schema) -> Result<BTreeSet<String>, DbError> {
+    let declared = coven_database_base::row_queries::declared_tables(database)?;
+    let mut filled = BTreeSet::new();
+    for (name, table) in &schema.tables {
+        if !declared.iter().any(|declared| declared.eq_ignore_ascii_case(name))
+            && table.indices.iter().any(|index| index.primary)
+            && coven_database_base::write_rows::has_rows(database, &table.name)?
+        {
+            filled.insert(name.clone());
+        }
+    }
+    Ok(filled)
+}
+
+/// Refuse the run after which a table that this device's last open declared
+/// still exists, under the name `follow` gives it, the app's `tables` don't
+/// declare it, and no breaking migration of the run `stops` syncing it: devices
+/// at one version would then disagree on whether it syncs (§18.3, Lean
+/// `unstopped`).
+pub fn sync_stops(
+    database: &StoreSql,
+    tables: &[SyncedTable],
+    follow: impl Fn(&str) -> Option<String>,
+    stops: impl Fn(&str) -> bool,
+) -> Result<(), DbError> {
+    for table in coven_database_base::row_queries::declared_tables(database)? {
+        let Some(table) = follow(&table) else {
+            continue;
+        };
+        if !declares(tables, &table) && !stops(&table) {
+            return Err(DbError::Schema(
+                coven_database_base::SchemaError::SyncStopsWithoutMigration { table },
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The tables `tables` declare that sync after the run and that this device's
 /// last open didn't declare, each by its name before the run and after it, as
 /// `matched` follows it: the run carries that table's records and rows to it.
 ///
-/// Refuse one that existed before the run, under the name `existed_as` gives,
-/// that the last open didn't declare and that no breaking migration of the run
-/// `starts` syncing: its rows would sync with no merge record (§18.3, Lean
-/// `unstarted`).
+/// Refuse one that existed before the run, at version `current` and under the
+/// name `existed_as` gives, that the last open didn't declare and that no
+/// breaking migration of the run `starts` syncing, when the table `has_rows`,
+/// which would sync with no merge record, or when a breaking migration that
+/// this database ran stopped syncing it, whose later changes the device has
+/// passed by (§18.3, Lean `unstarted`). One with neither is as a table that the
+/// app declared from its creation.
 pub fn sync_starts(
     database: &StoreSql,
     tables: &[SyncedTable],
+    current: u32,
     existed_as: impl Fn(&str) -> Option<String>,
     matched: impl Fn(&str) -> Option<String>,
     starts: impl Fn(&str) -> bool,
+    has_rows: impl Fn(&str) -> Result<bool, DbError>,
 ) -> Result<BTreeMap<String, String>, DbError> {
     let declared = coven_database_base::row_queries::declared_tables(database)?;
     let undeclared = |old: &String| !declared.iter().any(|name| name.eq_ignore_ascii_case(old));
     let mut synced = BTreeMap::new();
     for table in tables {
-        if existed_as(&table.name).as_ref().is_some_and(undeclared) && !starts(&table.name) {
-            return Err(DbError::Schema(
-                coven_database_base::SchemaError::SyncStartsWithoutMigration {
-                    table: table.name.clone(),
-                },
-            ));
+        if let Some(old) = existed_as(&table.name).filter(undeclared) {
+            if !starts(&table.name)
+                && (has_rows(&old)?
+                    || coven_database_base::source_names::stopped(database, current, &old)?
+                        .is_some())
+            {
+                return Err(DbError::Schema(
+                    coven_database_base::SchemaError::SyncStartsWithoutMigration {
+                        table: table.name.clone(),
+                    },
+                ));
+            }
         }
         if let Some(old) = matched(&table.name).filter(undeclared) {
             synced.insert(old, table.name.clone());
@@ -557,7 +633,7 @@ fn finish(
     baseline_names: &MigrationMatch,
     mut snapshot: coven_database_base::migration_snapshot::MigrationSnapshot<'_>,
     removed: &[coven_format::loss::Loss],
-    restated: &BTreeMap<String, String>,
+    started: &BTreeMap<String, String>,
     before_run: Option<&crate::migrations::audience_database::AudienceDatabase>,
     (device, now): (DeviceId, SystemTime),
     published: Published,
@@ -594,17 +670,15 @@ fn finish(
         crate::migrations::migration_files::carry(database, names)?;
         coven_database_base::row_queries::register_schema(database, &schema.schema, tables)?;
         snapshot.rename(baseline_names)?;
-        // After `carry`, which gives each record the name the run gives its
-        // table.
-        for table in restated.values() {
-            snapshot.restate(schema.table(table))?;
+        for table in started.values() {
+            snapshot.forget(&schema.table(table).name)?;
         }
         let deleted = coven_database_domains::store::store_state_tables::deleted_circles(database)?;
         // The rows that the app left in a deleted circle, in a table that
         // starts to sync, go before the write reads the tables. A run that
         // makes no write takes every synced row out instead.
         let taken =
-            if restated.is_empty() || deleted.is_empty() || matches!(published, Published::Waits) {
+            if started.is_empty() || deleted.is_empty() || matches!(published, Published::Waits) {
                 Vec::new()
             } else {
                 crate::migrations::migration_deleted_circles::take_out(
@@ -614,7 +688,7 @@ fn finish(
                         what: "a table starts to sync in a run that is checked",
                     })?,
                     names,
-                    restated,
+                    started,
                     &deleted,
                 )?
             };
@@ -689,29 +763,18 @@ fn finish(
         // No device can show a row of a deleted circle, and taking it out
         // quietly would hide the app's mistake, so it fails the open (§18.4).
         // Its rows never reach `store_state_tables::check_membership`, since its
-        // parts are cleared before it is queued, so this is their check. A
-        // table that starts to sync can have a record in such a circle, which
-        // a delete ends.
-        if let Some(circle) = changes.iter().find_map(|(row, change)| match row.audience {
-            coven_merge::Audience::Circle(circle) if deleted.contains_key(&circle) => {
-                let ends = snapshot.undeclared(&row.table)
-                    && matches!(change.change.operation, coven_merge::Operation::Delete);
-                (!ends).then_some(circle)
-            }
+        // parts are cleared before it is queued, so this is their check.
+        if let Some(circle) = changes.keys().find_map(|row| match row.audience {
+            coven_merge::Audience::Circle(circle) if deleted.contains_key(&circle) => Some(circle),
             _ => None,
         }) {
             return Err(DbError::DeletedCircle(circle));
         }
         // Rows removal rules hide independently become ordinary deletes at
-        // their generations (§18.7). The app may have inserted a row of a
-        // table that the last open didn't declare again, which `changes`
-        // then states (§18.4).
+        // their generations (§18.7).
         let selected = hidden.select();
         let mut deletes = Vec::new();
         for row in &selected {
-            if snapshot.undeclared(&row.table) && shows(&visible, row)? {
-                continue;
-            }
             if let Some(change) = hidden.delete(&store, row)? {
                 deletes.push(row.clone());
                 changes.insert(row.clone(), change);
@@ -746,7 +809,6 @@ fn finish(
             database,
             call,
             &schema,
-            &store,
             &taken,
             record.header.position,
         )?;

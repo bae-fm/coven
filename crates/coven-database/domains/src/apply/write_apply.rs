@@ -210,8 +210,8 @@ impl<'a> WriteApply<'a> {
         &self,
         old: &DatabaseRemovalView<'_>,
         new: &DatabaseRemovalView<'_>,
-        mut touched: BTreeSet<RowId>,
-        mut updated: BTreeSet<RowId>,
+        touched: BTreeSet<RowId>,
+        updated: BTreeSet<RowId>,
         unjudged: &BTreeSet<RowId>,
         write: Option<coven_merge::WriteId>,
         persist: impl FnOnce() -> Result<
@@ -219,8 +219,6 @@ impl<'a> WriteApply<'a> {
             DbError,
         >,
     ) -> Result<BTreeSet<RowId>, DbError> {
-        touched.retain(|row| new.covers(row));
-        updated.retain(|row| new.covers(row));
         let judged = || touched.iter().chain(&updated);
         old.prime(judged().cloned())?;
         new.prime(judged().cloned())?;

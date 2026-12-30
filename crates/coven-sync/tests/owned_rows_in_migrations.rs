@@ -28,11 +28,12 @@ const NEW_ROW: &str = "00000000-0000-4000-8000-000000000002";
 
 fn tables() -> Vec<SyncedTable> {
     let table = |name| SyncedTable::new(name, RowIdentity::IndependentUuid);
-    vec![
-        SyncedTable::new("notes", RowIdentity::SharedKey),
+    let mut tables = app_updates::group_tables();
+    tables.extend([
         table("cards").audience_column("audience").owner_only(),
         table("rules").audience_column("audience").admin_only(),
-    ]
+    ]);
+    tables
 }
 
 /// A breaking migration that changes a cell of each row.
@@ -41,11 +42,7 @@ const UPPER: &str = "UPDATE cards SET title=upper(title); UPDATE rules SET title
 /// The app's migrations, with the breaking one `breaking` once it runs it.
 fn migrations(breaking: Option<&'static str>) -> Vec<Migration> {
     let mut migrations = vec![
-        Migration::addition(
-            1,
-            "notes",
-            "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL)",
-        ),
+        app_updates::group_migration(),
         Migration::addition(
             2,
             "cards",

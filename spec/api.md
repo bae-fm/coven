@@ -1937,6 +1937,11 @@ pub enum DbError {
     /// came from another circle, a local table or this device's own state
     /// (§18.1, §18.3, E13).
     MigrationReadsAcross { table: String, audience: Audience },
+    /// A change or a snapshot row from storage is of `table`, which the app
+    /// doesn't declare and no breaking migration of this device stopped after
+    /// the change was made. Nothing is applied, and sync reports that the app
+    /// needs an update (§18.3).
+    UndeclaredTable { table: String },
     /// A row of a table that the last open declared synced has no merge record
     /// at a breaking run, so the check of what the run reads can't tell its
     /// audience: the database is damaged (§18.3).
@@ -2238,10 +2243,14 @@ pub enum SchemaError {
     /// the app declared when the device last opened and declares after the
     /// migration (§18.3).
     StartsFromOmits { table: String },
-    /// The app declares a table that existed before and that it didn't
-    /// declare when the device last opened, and no pending breaking migration
-    /// starts syncing it (§18.3).
+    /// The app declares a table that existed before, that it didn't declare
+    /// when the device last opened and that has rows or was stopped, and no
+    /// pending breaking migration starts syncing it (§18.3).
     SyncStartsWithoutMigration { table: String },
+    /// The app doesn't declare a table that it declared when the device last
+    /// opened and that the database keeps, and no pending breaking migration
+    /// stops syncing it (§18.3).
+    SyncStopsWithoutMigration { table: String },
     /// A trigger declared shared isn't on the table (§9.4).
     MissingTrigger { table: String, trigger: String },
     /// A table, synced or device-local, has no primary key (§9.2).
@@ -6848,6 +6857,8 @@ pub enum Refusal {
 pub enum RequiredUpdate {
     AppSchema { version: u32 },
     CovenFormat { version: u16 },
+    /// An app that declares `table` can apply what this one can't (§18.3).
+    SyncedTable { table: String },
 }
 
 /// A source this device cannot deliver; only its local app receives this failure.
@@ -11433,8 +11444,11 @@ pub struct CircleMemberInfo {
   with no breaking migration returns the same error on a device that recorded
   the old one, when the first migration that device has to run is an addition
   (§18.3). A table that existed before the run, that the last open didn't
-  declare and that no breaking migration of the run starts syncing returns
-  `SchemaError::SyncStartsWithoutMigration` instead, whatever the kinds of the
+  declare, that has rows or was stopped, and that no breaking migration of the
+  run starts syncing returns `SchemaError::SyncStartsWithoutMigration` instead,
+  and a table that the last open declared, that the database keeps and that the
+  app no longer declares with no breaking migration of the run to stop it
+  returns `SchemaError::SyncStopsWithoutMigration`, whatever the kinds of the
   pending migrations (§18.3). Reopening checks historical declarations
   against committed classifications before running new migrations.
 - As a migration statement runs, coven parses it once, and finds from it both

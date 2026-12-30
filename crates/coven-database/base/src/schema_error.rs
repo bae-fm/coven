@@ -88,10 +88,20 @@ pub enum SchemaError {
     },
     /// The app declares a table that existed before and that it didn't declare
     /// when the device last opened, and no pending breaking migration starts
-    /// syncing it, so its rows would sync with no merge record (§18.3).
+    /// syncing it. The table has rows, which would sync with no merge record,
+    /// or a breaking migration stopped syncing it, so the device has passed
+    /// changes of it by (§18.3).
     #[error("table {table} starts to sync without a breaking migration that starts syncing it")]
     SyncStartsWithoutMigration {
         /// The table that would start to sync.
+        table: String,
+    },
+    /// The app no longer declares a table that it declared when the device last
+    /// opened and that the database still has, and no pending breaking migration
+    /// stops syncing it, so devices would disagree on whether it syncs (§18.3).
+    #[error("table {table} stops syncing without a breaking migration that stops syncing it")]
+    SyncStopsWithoutMigration {
+        /// The table that would stop syncing, by its name after the migrations.
         table: String,
     },
     /// A synced table's file reference columns changed without a breaking

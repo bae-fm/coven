@@ -182,6 +182,7 @@ fn only_the_spec_tables_are_created() {
                 "_coven_snapshot_reservation",
                 "_coven_snapshot_schema",
                 "_coven_sql_versions",
+                "_coven_stopped_tables",
                 "_coven_store",
                 "_coven_stored_files",
                 "_coven_sync_record",

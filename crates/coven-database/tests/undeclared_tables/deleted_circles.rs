@@ -32,7 +32,7 @@ async fn the_tables_sync_again_after_the_deletion(app: AfterDeletion) {
     let db = synced(&store).await;
     fill(&db).await;
     db.close().await.unwrap();
-    let db = open(&store, stopped()).await;
+    let db = open_stopped(&store).await;
     delete_circle(&db, circle_id()).await.unwrap();
     // The rows of the circle that `rows` has when it syncs again.
     let left: &[i64] = match app {
@@ -51,9 +51,7 @@ async fn the_tables_sync_again_after_the_deletion(app: AfterDeletion) {
         }
     };
     db.close().await.unwrap();
-    let mut later = migrations();
-    later.push(Migration::breaking(3, "sync again", "", OldWrites::Drop, stopped()));
-    let db = store.builder(all(), later).open().await.unwrap();
+    let db = open_syncing_again(&store).await;
     assert_eq!(app_rows(&db), store_only());
     let present = db.inspect_writer(|db, _| {
         db.query(
@@ -93,11 +91,11 @@ async fn sync_again_with(statements: &'static str) -> Result<Vec<String>, String
     let db = synced(&store).await;
     fill(&db).await;
     db.close().await.unwrap();
-    let db = open(&store, stopped()).await;
+    let db = open_stopped(&store).await;
     delete_circle(&db, circle_id()).await.unwrap();
     db.close().await.unwrap();
-    let mut later = migrations();
-    later.push(Migration::breaking(3, "sync again", statements, OldWrites::Drop, stopped()));
+    let mut later = stopping();
+    later.push(Migration::breaking(4, "sync again", statements, OldWrites::Drop, stopped()));
     let db = store.builder(all(), later).open().await.map_err(|error| format!("{error:?}"))?;
     let rows = app_rows(&db);
     db.close().await.unwrap();
@@ -136,4 +134,21 @@ coven_foundation::test_cases! {
     a_migration_that_writes_into_a_deleted_circle_fails;
     by_inserting_a_row("INSERT INTO rows(id,audience,a,b) VALUES('00000000-0000-4000-8000-000000000050','00000000-0000-0000-0000-000000000001',1,'new')");
     by_moving_a_row("UPDATE rows SET audience='00000000-0000-0000-0000-000000000001' WHERE b='one'");
+}
+
+/// The tables are still device-local when the circle is deleted: the migration
+/// that starts syncing them takes the circle's rows out of them all the same.
+#[tokio::test]
+async fn the_tables_start_to_sync_after_a_deletion_while_local() {
+    let store = TestStore::new();
+    let db = synced_with(&store, stopped()).await;
+    fill(&db).await;
+    delete_circle(&db, circle_id()).await.unwrap();
+    db.close().await.unwrap();
+    let mut later = migrations();
+    later.push(Migration::breaking(3, "start syncing", "", OldWrites::Drop, stopped()));
+    let db = store.builder(all(), later).open().await.unwrap();
+    assert_eq!(app_rows(&db), store_only());
+    assert_eq!(lost_to_the_deletion(&db).await.len(), 2);
+    db.close().await.unwrap();
 }

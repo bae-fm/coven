@@ -1812,31 +1812,17 @@ announcement and a refused admin entry change no row, and put back nothing. Once
 no unsent write is left, the device puts back every row still kept: no slot
 reached it, so what it kept is the state the slots give.
 
-**A row of a table the app stopped declaring with no migration** (§18.3) gets
-nothing put back, and no unsent write applies over it again: its merge records,
-lost values and creation stay as the unsent writes left them. coven still keeps
-aside the row's state without them while a write is unsent, and merges into that
-state, without judging it, each of this device's writes as it lands, with the
-values that the write leaves lost. So a migration that syncs
-the table again finds that state, and the writes still unsent apply over it once
-([`kept_row_takes_each_landed_write`](proofs/sequence/CovenSequence/QueueFold.lean)).
-Ana's phone queues a new draft and then an edit of it, an update stops declaring
-`drafts`, and the insert lands. Were the kept state left without the insert, the
-edit would later apply to a draft that the state doesn't hold
-([`kept_row_left_behind_loses_a_write`](proofs/sequence/CovenSequence/QueueFold.lean)).
-coven releases what it kept of the row once no write is unsent, or when a
-snapshot load replaces the records of the row's audience. A breaking migration
-forgets the records of a table that doesn't sync after it, so coven puts such a
-row back as it puts back the row of a dropped table (§18.7).
+**A table that a migration stops syncing** (§18.3) keeps no records once the
+migration commits, so coven puts a kept row of it back as it puts back the row
+of a dropped table (§18.7).
 
 **A refused change of such a table stays lost.** coven refuses Ana's unsent edit
-of a draft, so the edit's value is only in its lost value, and her app then
-stops declaring `drafts`. Folding her queue again records the lost value of a
-change that still doesn't count, but no fold reads a change of `drafts` any more
-(§18.3). So coven deletes no lost value that a change of such a table left: not
-when a slot puts rows back, when the edit lands, or when a snapshot load
-replaces the audience's records, and whether or not a breaking migration ran
-since.
+of a draft, so the edit's value is only in its lost value, and a breaking
+migration then stops syncing `drafts`. Folding her queue again records the lost
+value of a change that still doesn't count, but no fold reads a change of
+`drafts` made before that migration (§18.3). So coven deletes no lost value that
+such a change left: not when a slot puts rows back, when the edit lands, or when
+a snapshot load replaces the audience's records while `drafts` doesn't sync.
 
 The device counts again only the rows the slot and the rows put back reach.
 Counting can reach, through a removal rule, a row no write of the slot reached,
@@ -1914,8 +1900,9 @@ migration reads no other merge records, so one that adds a column to `notes`
 reads no track, however many tracks Ana's library contains.
 
 A slot that can't apply stops the device (§5.4): a missing key reports
-`KeyUnavailable`, a newer schema or format reports `UpdateRequired`, and a damaged
-complete object reports its `Refused` cause. The app still reads its data and
+`KeyUnavailable`; a newer schema or format, or a change of a table that the app
+doesn't declare (§18.3), reports `UpdateRequired`; and a damaged complete object
+reports its `Refused` cause. The app still reads its data and
 commits the writes it is allowed to. The pending records name the cause (§19.1),
 and §6.7 says when the work retries.
 
@@ -7369,18 +7356,13 @@ gives it a fresh id.
   dismissing a deleted circle's lost value is a write into that circle and
   fails with `DeletedCircle`, whether or not the device is still in the circle
   (`NotInCircle` never replaces it). Its lost values stay listed.
-- **A table the app no longer declares.** Ana's app stops declaring `drafts`
-  with no migration, and Ben then deletes Gifts, where Ana has a draft. Her
-  phone keeps the merge records of `drafts`, and the removal rules cover only
-  the tables the app declares
-  ([`removal_declared`](proofs/merge/CovenMerge/Audience.lean)). So applying
-  the deletion takes out Gifts' rows of those tables, and coven itself changes
-  no row of `drafts`: the draft stays in Ana's table, and its records stay as
-  they were. A row of `drafts` that references a row taken out is a local
-  child, and follows its key's action (§9.1): it goes with its parent, or its
-  column becomes NULL. No device takes a snapshot of a deleted circle, so no
-  device compares those records. The migration write that syncs `drafts` again
-  reads them, and takes the draft out (§18.4).
+- **A table that doesn't sync.** Ana's app stops syncing `drafts` with a
+  breaking migration (§18.3), and Ben then deletes Gifts, where Ana has a draft.
+  coven keeps no record of `drafts`, and a deletion changes no row of a table
+  that doesn't sync: the draft stays in Ana's table. A row of `drafts` that
+  references a row taken out is a local child, and follows its key's action
+  (§9.1): it goes with its parent, or its column becomes NULL. A later migration
+  that syncs `drafts` again takes the draft out (§18.4).
 - **Files.** Applying the deletion releases local records of where values came
   from that no visible row can name again. The circle's file records are taken
   out with its rows (§17.2) and never come back, so a device forgets each of
@@ -10729,9 +10711,8 @@ through that migration's own renames. Every device finds the same kinds
   several versions.
 - Whether a table syncs is part of what the app declares of it. A table that
   the migration keeps, declared on one side of it and not on the other, is a
-  changed declaration. Without this, an app that stops declaring a table with
-  no migration would make a new install find no change in an earlier breaking
-  migration, and refuse an app that devices on it open.
+  changed declaration. The migration often has no statement then, and without
+  this coven would find it an addition and refuse the app's `breaking`.
 - A table that the migration creates has no declarations before it, and a
   column with no counterpart before it changes none unless the app declares it
   a file reference.
@@ -10838,9 +10819,29 @@ must be among them, or the open fails with `SchemaError::StartsFromOmits`
 ([`omitted_table_refused`, `changed_declaration_refused`](proofs/queue/CovenQueue/MigrationKinds.lean)).
 Without the second check an empty list would pass, and coven would take each
 table as one that starts syncing. A new install recorded nothing and can't see
-a table left out. A table left out and not declared after the migration has
-stopped syncing, and the device opens, also when it skipped the release that
-stopped declaring it.
+a table left out.
+
+**A table stops syncing at a breaking migration.** Ana's app syncs `drafts`,
+and an update keeps the table and stops declaring it. The update stops it with a
+breaking migration whose tables name it. Without one, the app's migrations would
+name the table nowhere, and two devices at one version would disagree on which
+tables sync. So the open fails with `SchemaError::SyncStopsWithoutMigration`,
+which names the table, and commits nothing, for each table for which all of
+these hold:
+
+- the last open declared it;
+- it exists after the run, under the name the run's renames gave it, and the
+  app doesn't declare it
+  ([`recorded_table_stays_declared`](proofs/queue/CovenQueue/MigrationKinds.lean));
+- no breaking migration of the run stops syncing it: none names it in the tables
+  it starts from and leaves the app not declaring it after
+  ([`stop_needs_a_breaking_migration`](proofs/queue/CovenQueue/MigrationKinds.lean)).
+
+A device that skips the release that stopped the table still runs that
+migration, so the rule holds there too
+([`skipped_release_runs_the_stop`](proofs/queue/CovenQueue/MigrationKinds.lean)).
+A table that the migration drops stops nothing: the run leaves no table for the
+app to declare.
 
 **A table starts to sync at a breaking migration.** Ana's app keeps `drafts`
 device-local, and her phone has three. An update that declares `drafts` synced
@@ -10860,49 +10861,68 @@ nothing. It does so for each table for which all of these hold:
   A table that one of the migrations creates has no rows from before, also when
   an earlier one dropped that name
   ([`recreated_table_opens`](proofs/queue/CovenQueue/MigrationKinds.lean));
+- the table has rows on this device, or a breaking migration that the device ran
+  stopped syncing it
+  ([`undeclared_table_refused`](proofs/queue/CovenQueue/MigrationKinds.lean));
 - no breaking migration of the run starts syncing it
   ([`local_table_needs_a_breaking_start`, `breaking_start_opens`](proofs/queue/CovenQueue/MigrationKinds.lean)).
 
-Coven makes this check before it compares the kinds the app declared with the
-kinds §18.1 finds. So when the app declares a table that exists already and its
+So after an open that passes, each row of a table that the app declares has a
+merge record
+([`declared_table_rows_recorded`](proofs/queue/CovenQueue/MigrationKinds.lean)).
+coven takes no row out of a table it refuses.
+
+A table with no rows that no migration stopped opens with no migration
+([`empty_table_opens`](proofs/queue/CovenQueue/MigrationKinds.lean)). It has no
+row that lacks a record, and the device has passed no change of it by, so it is
+as a table that the app declared from its creation. That is how a device that
+stopped at a change of the table, below, goes on. coven can't tell it from an
+empty device-local table that the app starts to declare, so that open passes
+too. A table that a migration stopped starts only at a breaking migration, also
+when it is empty: the device has passed changes of it by.
+
+Coven makes these checks before it compares the kinds the app declared with the
+kinds §18.1 finds. So when the app declares a table that has rows and its
 pending migrations are additions, the open fails with this error, not with
-`DbError::MigrationKindMismatch`. An app starts syncing a table, one that was
-device-local or one it stopped declaring, with a breaking migration whose tables
-leave it out. The migration write records the rows the table already has, and
-a device that makes no migration write takes them out (§18.4).
+`DbError::MigrationKindMismatch`. An app starts syncing such a table, one that
+was device-local or one a migration stopped, with a breaking migration whose
+tables leave it out. The migration write records the rows the table already has,
+and a device that makes no migration write takes them out (§18.4).
 
-An app may stop declaring a synced table without a breaking migration, and a
-later breaking migration's tables leave it out. One kind of table is closed to
-that: a table that started syncing at a breaking migration, which may be
-breaking only because the table syncs after it, as when the migration starts
-syncing it, fills it, indexes it or adds a file reference column to it. With
-the table no longer declared, the app's migrations and newest declarations
-name it nowhere, so a new install would find that migration an addition and
-refuse the app. The app stops syncing such a table with another breaking
-migration whose tables name it. An app that stops declaring a table in the
-same release as a breaking migration names it in the tables that migration
-starts from, as each table declared just before.
+**A table that a migration stopped is the app's own.** The migration forgets the
+records of its rows and keeps the rows, and coven treats the table as a local
+table of the app: it changes no row of it, and no removal rule covers one
+(§15.9). A change of one of its rows that was made before the migration still
+reaches the device, from a device on an older release or from this device's own
+queue, at any later time, also once another migration syncs the table again.
+coven merges nothing of that change: it keeps no lost value or past change for
+it, gives no verdict on it (§18.5), and no converter runs over it. The rest of
+the write applies, since a row's merged state depends only on the changes to
+that row ([`fold_atRow`](proofs/merge/CovenMerge/Audience.lean)), and no change
+of a declared table rests on it: a declared table references no local one, and a
+shared trigger's changes are direct (§9.6). Ben's phone runs the older release
+and edits a draft. Ana's phone applies the rest of Ben's write and leaves her
+`drafts` as it was.
 
-**A table the app doesn't declare is the app's own.** coven treats it as a local
-table of the app: coven changes no row of such a table, and no removal rule
-covers one (§15.9). A change of one of its rows still reaches the device, from a
-device on a release that declares the table or from this device's own queue.
-coven merges nothing of that change: the row's records stay as they are, and
-coven keeps no lost value or past change for it, also when the write was made
-before a breaking migration (§18.6), and no converter runs over the change. The
-rest of the write applies,
-since a row's merged state depends only on the changes to that row
-([`fold_atRow`](proofs/merge/CovenMerge/Audience.lean)), and no change of a
-declared table rests on it: a declared table references no local one, and a
-shared trigger's changes are direct (§9.6). Ben's phone still declares `drafts`
-and edits one. Ana's phone, which stopped, applies the rest of Ben's write and
-leaves her `drafts` as it was.
+**A device passes by no other change.** The check at the open compares with the
+tables that this device's last open declared, so it can't see each wrong app. A
+new install has no last open, and a device that skipped the release that created
+`drafts`, or that started syncing it, never declared it: it can open a release
+that leaves `drafts` out while another device at the same version declares it
+([`versions_can_differ`](proofs/queue/CovenQueue/MigrationKinds.lean)). Carol's
+new phone installs such a release. When it receives a change of `drafts`, coven
+applies nothing of the write and stops there: the call fails with
+`DbError::UndeclaredTable`, which names the table, and sync reports
+`UpdateRequired` for it. A load of a snapshot with a row of `drafts` stops the
+same way. Nothing in storage is damaged, and an app that declares the table
+applies what this one can't ([`left_out_only_after_a_stop`,
+`declared_table_merges`](proofs/queue/CovenQueue/MigrationKinds.lean)). A part
+that a cut-off or a reset leaves out passes, as it would for a declared table.
 
-An app that stopped declaring a table with no migration, and syncs it again,
-does so in two breaking migrations: the first, whose tables name the table,
-stops it, and the second, whose tables leave it out, starts it. With one
-migration, a device that skipped the release in between would recall the table
-and find it left out and declared again, which it can't tell from a wrong list.
+To know what its migrations stopped, a device records it as each breaking
+migration runs. A later release that declares the table again changes what its
+migrations say of the earlier one, so the app's migrations can't give it then
+([`later_release_hides_a_stop`](proofs/queue/CovenQueue/MigrationKinds.lean)).
 
 When an app changes a declaration with no breaking migration for it, coven
 refuses the open on a device that recorded the old declaration. When the first
@@ -10956,22 +10976,20 @@ Every synced row has a merge record, so a row of a table that the last open
 declared and that has none fails the open with
 `DbError::UnrecordedRow { table }`; coven never guesses its audience. Coven
 checks a table that the last open didn't declare, and that syncs after the run,
-as a local table: the app may have changed its rows since any record of them,
-so the check reads no record. Coven copies the table's rows into every run's
-database, except a row that coven takes out because its circle is deleted
-(§18.4), which no run has, and except a row that references a circle's row,
-through any chain. Coven
-copies that row into that circle's run only, because only that run has its
-parent. A row that references rows of two circles goes into one of those
-circles' runs only, so a migration that removes that reference and keeps the
-other fails with `DbError::MigrationReadsAcross`. Such a table may reference a
-table that stays local: the open succeeds when the migration removes those
-references, and fails with `DbError::ReferenceAudience` when it keeps them.
-Coven can't take the rule on the app's word, and can't find which rows a
-statement read: tracking the tables it reads would refuse the many migrations
-that read only their own audience's rows of a table every audience shares.
-The check costs one more run of the migrations per audience the device
-reads, each over the store's rows.
+as a local table: its rows have no record, so the check reads none. Coven copies
+the table's rows into every run's database, except a row that coven takes out
+because its circle is deleted (§18.4), which no run has, and except a row that
+references a circle's row, through any chain. Coven copies that row into that
+circle's run only, because only that run has its parent. A row that references
+rows of two circles goes into one of those circles' runs only, so a migration
+that removes that reference and keeps the other fails with
+`DbError::MigrationReadsAcross`. Such a table may reference a table that stays
+local: the open succeeds when the migration removes those references, and fails
+with `DbError::ReferenceAudience` when it keeps them. Coven can't take the rule
+on the app's word, and can't find which rows a statement read: tracking the
+tables it reads would refuse the many migrations that read only their own
+audience's rows of a table every audience shares. The check costs one more run
+of the migrations per audience the device reads, each over the store's rows.
 
 **The raise.** A breaking change raises the store's schema version, which every
 device shares. Whichever device's app updates first makes the raise, whoever's
@@ -11451,47 +11469,34 @@ Ana's migration renames `title` to `name` and fills a new column `slug` from it.
 Each note's `name` keeps the write that last set its title, and each `slug` is set
 by the migration write.
 
-**The migration write records each row of a table that the last open didn't
-declare.** Ana's app stops
-declaring `drafts` with no migration. Her phone then edits one draft, deletes
-another and adds a third, with no record of any of it, and updates to a version
-whose breaking migration starts syncing `drafts` again. The records still show
-the drafts as they were, and a cell's record has no value to compare with. So
-for a table that syncs after the run and that the last open didn't declare,
-matched to its name before the run as above, the migration write doesn't go by
-the differences:
-
-- it inserts each row the table has where no present generation is recorded, and
-  updates it at the recorded generation where one is, each with each of its
-  synced columns;
-- it deletes each recorded present row that the table no longer has. It deletes
-  a row that a removal rule had hidden, and freezes its lost value (§18.7), only
-  when the table doesn't have the row, since the app may have inserted it again;
-- for a row that the app moved to another audience, it deletes the row from the
-  old one and inserts it in the new one, and the row keeps its creation (§9.6).
-
-The raise's snapshot then has exactly the rows the app shows
+**The migration write records each row of a table that starts to sync.** Ana's
+app stops syncing `drafts` with a breaking migration, which forgets the drafts'
+records and keeps the rows. Her phone then edits one draft, deletes another and
+adds a third, and updates to a version whose next breaking migration syncs
+`drafts` again. The rows have no record, so for a table that syncs after the run
+and that the last open didn't declare, matched to its name before the run as
+above, the migration write doesn't go by the differences: it inserts each row
+the table has, with each of its synced columns. The raise's snapshot then has
+exactly the rows the app shows
 ([`restated_rows_recorded`](proofs/queue/CovenQueue/Migration.lean)). The
-differences alone would leave the added draft without a record
-([`unstated_row_keeps_record`](proofs/queue/CovenQueue/Migration.lean)). For a
-table that the last open declared, the differences are enough, also when one run
-stops syncing it and starts again.
+differences alone would leave a draft that the migration didn't change without a
+record ([`unstated_row_keeps_record`](proofs/queue/CovenQueue/Migration.lean)).
+For a table that the last open declared, the differences are enough, also when
+one run stops syncing it and starts again.
 
 **coven takes out the rows that the app left in a deleted circle.** Ben deletes
-Gifts while Ana's app doesn't declare `drafts` (§15.9), so Ana's table still has
-her Gifts draft. A row is left in a deleted circle where the table had it before
-the run, under the same key, in that circle: with the same values in the columns
-that give it its audience. After the migration's statements, coven takes each
-such row out of its table, whatever the statements did to its other columns,
-also when they copy the table into a new one and rename that back. coven also
-takes out a row that the app wrote into the circle while it didn't declare the
-table, and does the same for a table that never synced before. coven keeps each
-as a frozen lost value (§18.7) that names the
-deletion, as the deletion does for the rows of a declared table. The migration
-write neither inserts nor updates such a row, and it deletes the row's present
-record there
-([`deleted_circle_rows_end`](proofs/queue/CovenQueue/Migration.lean)). A draft
-that the app had deleted gets only the delete of its record.
+Gifts after Ana's app stopped syncing `drafts` and before the update that syncs
+it again (§15.9), so Ana's table still has her Gifts draft. A row is left in a
+deleted circle where the table had it before the run, under the same key, in
+that circle: with the same values in the columns that give it its audience.
+After the migration's statements, coven takes each such row out of its table,
+whatever the statements did to its other columns, also when they copy the table
+into a new one and rename that back. coven also takes out a row that the app
+wrote into the circle while the table didn't sync, and does the same for a table
+that was device-local. coven keeps each as a frozen lost value (§18.7) that
+names the deletion, as the deletion does for the rows of a declared table. The
+migration write states no such row
+([`deleted_circle_rows_end`](proofs/queue/CovenQueue/Migration.lean)).
 
 **A migration that writes into a deleted circle fails.** No device can show a row
 of a deleted circle, so where the migration's statements insert a row into one,
@@ -11934,9 +11939,7 @@ receiver.
 #### 18.7 Lost values across a migration
 
 **Rows already taken out.** A breaking migration deletes rows that removal rules
-(§8.4) are already hiding, through the ordinary generation path. Of a table that
-the last open didn't declare, it deletes only those the app's table doesn't
-have (§18.4).
+(§8.4) are already hiding, through the ordinary generation path.
 
 - Its migration write moves each such row to the next even generation, a delete.
   Coven keeps the row's generation records, so late edits at the old generation
@@ -14514,6 +14517,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_device_files` | coven's copy of each app file on this device only, by file id, with its content hash, and of each file a reset may still put back on this device only (§17.11); files over the same bytes share one copy (§17.3) |
 | `_coven_copies` | each copy coven writes into a folder the person picked to make a file device-only: its file id, its path, the temporary name coven writes it under, and whether coven is writing it, placed it, kept it as an original, or lost its switch to another device's, with its size and modification time once placed (§17.3) |
 | `_coven_copy_folders` | the folders a call makes on each copy's path, recorded before it makes them, and whether its own mkdir made each; a folder it made goes when empty with the last copy it holds (§17.3) |
+| `_coven_stopped_tables` | each table that a breaking migration of this database stopped syncing, by the table's identity across renames, with that migration's version; a change of the table made before it is left out (§18.3) |
 | `_coven_declared_tables` | each synced table the app declared at the last writable open, with who may change its rows; opening and migrating compare the declarations with them (§18.3) |
 | `_coven_file_columns` | the declared file reference columns and whether each is write-once, as last registered; opening compares the declarations with them (§18.1) |
 | `_coven_file_references` | each reference this device has to a file: the file, and the row's table, key and column, from any audience's merged cells and the lost values removal rules didn't take out; a record goes with its last one (§17.2) |
@@ -16693,7 +16697,6 @@ Write-ups explain each model and state its assumptions:
 | On storage whose slots after the search's start are present exactly up to some slot, no more than 2^64 past it, the end search returns that slot | `locateEnd_finds_end`, `climb_exact`, `narrow_exact` | `proofs/sequence/CovenSequence/ReadPass.lean` | §6.1 |
 | *Body.* The end search answers the same on storage that ends at its answer, so a missing slot its checks land on reads as the end until a later slot is known to exist; one they pass over is found | `end_search_sees_an_end`, `checked_gap_reads_as_end` | `proofs/sequence/CovenSequence/ReadPass.lean` | §6.1 |
 | *Body.* A slot of writes applied beside the queue changes only the rows its writes change; closed over the queue, those are the only rows to put back, and folding there only the unsent writes that reach them gives what folding the whole queue over the state after the slot gives. The rows the slot's writes change, without the closure, are too few, and so are a write's rows without one under whose name coven keeps a lost value of it | `untouched_rows_keep_their_fold`, `reached_rows_refold_alone`, `refold_reached`, `staged_rows_alone_too_small`, `filed_row_left_out_keeps_its_value` | `proofs/sequence/CovenSequence/QueueFold.lean` | §6.2 |
-| *Body.* A row of a table that the app no longer declares keeps what the unsent writes made of it. The state kept aside for it takes each of the device's writes as it lands, so folding the writes still unsent over that state gives what the whole queue gives. Left without a landed write, it gives something else | `kept_row_takes_each_landed_write`, `kept_row_left_behind_loses_a_write` | `proofs/sequence/CovenSequence/QueueFold.lean` | §6.2 |
 | Bookkeeping requests no pass, and no write is lost even when passes race | `write_never_lost`, `racing_passes`, `bookkeeping_retains_none` | `proofs/io/CovenIO/Wakes.lean` | §6.7 |
 | A wait is due when its delay passes or a commit changes the prerequisite it names; a commit changing another prerequisite leaves it waiting, and being woken doesn't reset the backoff. Every start after the first is paid for by a full delay or by such a commit, so a wait nothing changes starts at most 1 + ⌊t / d⌋ times in t seconds, and n of them at most n times that | `evidence_rate`, `unrelated_commit_ignored`, `evidence_keeps_backoff`, `unchanged_rate`, `unchanged_waits_rate` | `proofs/io/CovenIO/WaitingEvidence.lean` | §6.7, §21.2 |
 | A reopened wait keeps its backoff and is due within its full wait under any wall clock; without a forward wall-clock jump, each reopen adds at most one start, and a forward jump can end a wait early | `reopen_within_wait`, `reopened_due`, `reopen_rate`, `reopen_unchanged_rate`, `forward_jump_ends_wait` | `proofs/io/CovenIO/WaitingReopen.lean` | §6.7, §21.2 |
@@ -16722,7 +16725,6 @@ Write-ups explain each model and state its assumptions:
 | Rows a local write adds, present, passing their CHECKs, outside deleted circles, with no rival and no row outside them pointing at them, and each reference fresh, to one of them or to a row shown without them, all show, and every other row keeps its removal | `fresh_rows_shown` | `proofs/merge/CovenMerge/Audience.lean` | §8.4, §9.3 |
 | *Body.* A change reaches no row outside a set that holds the changed rows, the children of each row in it whose generation or removal differs, and the rivals of each whose claim among the first pass's survivors differs: every other row is out exactly when it was before, naming the same rules | `removal_unreached` | `proofs/merge/CovenMerge/Audience.lean` | §6.2, §8.4 |
 | *Body.* Two devices with different rows of the same merged state take out the same rows of any set both have that contains, for each of its rows, every parent its references point at and every row whose claim rivals its own | `removal_local` | `proofs/merge/CovenMerge/Audience.lean` | §18.7 |
-| *Body.* Running the removal rules over the rows of the declared tables alone takes out the same ones among them as running the rules over the undeclared tables' rows too, when no declared row references or rivals an undeclared one | `removal_declared` | `proofs/merge/CovenMerge/Audience.lean` | §15.9 |
 | *Body.* A row's merged state depends only on the changes to that row | `fold_atRow` | `proofs/merge/CovenMerge/Audience.lean` | §18.3 |
 | The first pass of the removal rules leaves the same rows out of a set closed under parents and rivals, whichever other rows a device has | `pass1_local` | `proofs/merge/CovenMerge/Audience.lean` | §8.4 |
 | Devices that applied the same writes in any causal order show the same rows and lost-value records, including rows hidden by a circle-deletion slot, which name that slot's entry; every order of running the removal rules that §8.4 allows gives the same rows | `entry_device_converges`, `entry_device_rule_order` | `proofs/merge/CovenMerge/Circles.lean` | §8.4, §15.9 |
@@ -17038,8 +17040,10 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A migration's kind follows its statements; deciding by the rows a device holds makes devices disagree | `statement_plans_agree`, `row_classification_diverges` | `proofs/queue/CovenQueue/ConversionChain.lean` | §18.1 |
 | *Body.* Every device finds, for each migration it runs, the kind a new install finds; deciding by what a device recorded of its last open makes devices disagree | `kinds_of_a_new_install`, `recorded_classification_diverges` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.1 |
 | A changed declaration makes its migration breaking on a new install and on an existing device; the change belongs to the migration that made it, also when one run upgrades through several; a new file reference column of a table that syncs after the migration is breaking, and so is a table that starts syncing at it or that the app stops declaring at it; a table counts as synced before the app stops syncing it, and so does a new table that the migration fills | `declaration_change_breaking_on_each_device`, `change_belongs_to_its_migration`, `new_file_column_breaking`, `left_table_breaking`, `started_table_breaking`, `stopped_table_counts_before_it_stops`, `filled_new_table_breaking` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.1 |
-| *Body.* A device refuses a breaking migration whose tables declare otherwise a table its last open declared, or leave out one that the app declares after it; a table that has stopped syncing refuses nothing | `omitted_table_refused`, `changed_declaration_refused`, `skipped_release_admitted` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
-| *Body.* A table that existed, that the last open didn't declare and that the app declares is refused unless a breaking migration of the run starts syncing it, followed back through each migration of the run; a table the run creates and a table the last open declared are not | `local_table_needs_a_breaking_start`, `breaking_start_opens`, `renamed_table_follows_its_old_name`, `recreated_table_opens`, `declared_table_opens`, `created_table_opens`, `undeclared_table_refused` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
+| *Body.* A device refuses a breaking migration whose tables declare otherwise a table its last open declared, or leave out one that the app declares after it | `omitted_table_refused`, `changed_declaration_refused` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
+| *Body.* After an open that passes, a table that the last open declared and that no breaking migration of the run stopped is declared, followed through each migration of the run; a device that skipped the release with a stop runs it, and two devices at one version can still differ on a table that one never declared | `recorded_table_stays_declared`, `stop_needs_a_breaking_migration`, `skipped_release_runs_the_stop`, `versions_can_differ` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
+| *Body.* A table that existed, that the last open didn't declare, that the app declares and that has rows or was stopped is refused unless a breaking migration of the run starts syncing it, followed back through each migration of the run; a table the run creates, a table the last open declared and an empty one that no migration stopped are not. After an open that passes, each row of a declared table has a merge record. A later release can change what its migrations say of an earlier stop | `local_table_needs_a_breaking_start`, `breaking_start_opens`, `renamed_table_follows_its_old_name`, `recreated_table_opens`, `declared_table_opens`, `created_table_opens`, `undeclared_table_refused`, `empty_table_opens`, `declared_table_rows_recorded`, `later_release_hides_a_stop` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
+| *Body.* A device leaves a change out exactly when a breaking migration that it ran stopped its table after the change was made, and merges a change it stopped at once its app declares the table | `left_out_only_after_a_stop`, `declared_table_merges` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
 | *Body.* A migration write that states each row of a table's app rows, and deletes each recorded present row the table lacks, records exactly the app's rows with each cell its own; the differences alone leave a row it doesn't state as it was recorded | `restated_rows_recorded`, `unstated_row_keeps_record` | `proofs/queue/CovenQueue/Migration.lean` | §18.4 |
 | *Body.* A migration write that states no row of a deleted circle leaves no record of one present, and its change of one is a delete or none | `deleted_circle_rows_end` | `proofs/queue/CovenQueue/Migration.lean` | §18.4 |
 | *Body.* A load keeps a row that no merge record names, and shows exactly its snapshot's rows where a record names each row the table had, or it had none | `load_keeps_unnamed_row`, `load_shows_snapshot` | `proofs/queue/CovenQueue/Migration.lean` | §18.4 |
@@ -17214,7 +17218,8 @@ maps them are with each provider in Appendix E.
 | `RelativePathError` | a path below a folder has no names, or an empty one | §17.3 |
 | `SchemaError::FileColumnsChanged` | a synced table's file reference columns changed without a breaking migration | §18.1 |
 | `SchemaError::StartsFromOmits` | the tables a breaking migration starts from leave out a synced table that the app declared at the last open and declares after the migration | §18.3 |
-| `SchemaError::SyncStartsWithoutMigration` | the app declares a table that existed before the run and that the last open didn't declare, and no breaking migration of the run starts syncing it; nothing commits | §18.3 |
+| `SchemaError::SyncStartsWithoutMigration` | the app declares a table that existed before the run, that the last open didn't declare and that has rows or was stopped, and no breaking migration of the run starts syncing it; nothing commits | §18.3 |
+| `SchemaError::SyncStopsWithoutMigration` | the app doesn't declare a table that the last open declared and that exists after the run, and no breaking migration of the run stops syncing it; nothing commits | §18.3 |
 
 Other schema refusals have no variant of their own here; each names the table and
 the constraint or foreign key (§9, §15.1, §15.2, Appendix A).
@@ -17224,7 +17229,7 @@ the constraint or foreign key (§9, §15.1, §15.2, Appendix A).
 | Name | Raised when | Section |
 |---|---|---|
 | `KeyUnavailable` | a slot, a row's file, or an audience's load or rebuild needs a key the device doesn't hold yet; names the key, its audience and the members that hold it | §5.4, §6.2, §12.1, §17.7, §18.3 |
-| `UpdateRequired` | a slot needs a newer schema or format | §5.4, §18.3, C.2 |
+| `UpdateRequired` | a slot needs a newer schema or format, or a change or a snapshot row is of a table that the app doesn't declare and no migration of this device stopped, which `DbError::UndeclaredTable { table }` names | §5.4, §18.3, C.2 |
 | `Refused` (the `Refusal` variant) | a completely downloaded immutable object or independently authenticated file chunk failed a check; file calls use `Integrity` while pending records keep the refusal category | §5.4, §6.2, §19.1 |
 | `WritesRefused` | writes cut off by a removal or key replacement were consumed; names the deciding entry | §14.1, §19.1 |
 | `SyncError::DeviceIdInUse` | another installation uses this device's id (the copy records the stop and reads `ResetReason::DeviceIdInUse`), or a reset registered another installation in its place (`ResetReason::Replaced`) | §5.1, §5.3, §14.1, §19.1, §19.3 |

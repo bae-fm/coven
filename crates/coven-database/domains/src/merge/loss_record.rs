@@ -351,11 +351,12 @@ pub fn queued(database: &StoreSql, loss: &Loss) -> Result<bool, DbError> {
     }
 }
 
-/// Whether `loss` keeps a change of a table that the app doesn't declare now.
-/// Folding the queue, or loading a snapshot, records the lost value of a change
-/// again, but no fold reads a change of such a table (§18.3), so coven deletes
-/// none of these.
-pub fn of_undeclared_change(
+/// Whether `loss` keeps a change that was made before a breaking migration
+/// stopped syncing its table and kept it. Folding the queue, or loading a
+/// snapshot, records the lost value of a change again, but no fold reads such a
+/// change (§18.3), so coven deletes none of these, also once the table syncs
+/// again.
+pub fn of_stopped_change(
     database: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
@@ -364,17 +365,32 @@ pub fn of_undeclared_change(
     let Some(write) = loss.cause.change_write() else {
         return Ok(false);
     };
-    // A write that landed filed the loss under a name it may no longer need;
-    // a queued one's entry gives the version whose name it is (§16.7).
-    if coven_database_base::write_metadata::landed(database, write)? {
-        return Ok(schema.local(&loss.row.table));
-    }
-    let written = coven_database_base::write_metadata::stored_write(database, write)?
-        .ok_or(DbError::DamagedDatabase)?
-        .schema_version;
+    let landed = coven_database_base::write_metadata::landed(database, write)?;
+    let Some(written) = coven_database_base::write_metadata::stored_write(database, write)?
+        .map(|stored| stored.schema_version)
+    else {
+        // The entry of a write that landed goes once nothing names it, and
+        // with it the version the change was made at (§16.7). The counted
+        // state has its losses then, so only a table that doesn't sync has
+        // one that no load brings back.
+        return match landed {
+            true => Ok(schema.local(&loss.row.table)),
+            false => Err(DbError::DamagedDatabase),
+        };
+    };
     let current = coven_database_base::transaction_constants::schema_version(database, call)?;
-    Ok(coven_database_base::source_names::table(database, written, &loss.row.table, current)?
-        .is_some_and(|table| schema.local(&table)))
+    // A write that landed filed the loss under the table's name now; a queued
+    // one's is its name at the version of the write (§16.7).
+    if !landed {
+        return coven_database_base::source_names::changed_before_stop(
+            database,
+            written,
+            &loss.row.table,
+            current,
+        );
+    }
+    Ok(coven_database_base::source_names::stopped(database, current, &loss.row.table)?
+        .is_some_and(|version| written < version))
 }
 
 /// Delete the queue's losses of `row`, and those that keep the change of

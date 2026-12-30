@@ -714,7 +714,11 @@ impl PendingValue for PendingRecord {
     /// differently, and each other build checks it once (§19.1).
     fn can_retry(&self, recorded: BuildId, current: BuildId, schema_version: u32) -> bool {
         match self.reason.retry_cause() {
-            PendingReason::Refused(_) => recorded != current,
+            // Only another build declares other tables.
+            PendingReason::Refused(_)
+            | PendingReason::UpdateRequired(RequiredUpdate::SyncedTable { .. }) => {
+                recorded != current
+            }
             PendingReason::UpdateRequired(RequiredUpdate::AppSchema { version }) => {
                 schema_version >= *version
             }

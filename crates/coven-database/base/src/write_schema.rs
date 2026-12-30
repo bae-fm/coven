@@ -94,9 +94,7 @@ impl WriteSchema {
         self.declarations.iter().any(|d| d.name.eq_ignore_ascii_case(table))
     }
 
-    /// Whether `table` is one of the app's tables that doesn't sync. coven
-    /// changes no row of one, also when the table synced under an earlier
-    /// open, so no removal rule covers it and no received change reaches it.
+    /// Whether `table` is one of the app's tables that doesn't sync.
     pub fn local(&self, table: &str) -> bool {
         self.schema.tables.contains_key(&table.to_ascii_lowercase()) && !self.syncs(table)
     }
@@ -177,6 +175,11 @@ impl WriteSchema {
     pub fn row_table(&self, row: &coven_merge::RowId) -> Result<&TableSchema, DbError> {
         use crate::snapshot_error::invalid;
         if !self.declarations.iter().any(|declaration| declaration.name == row.table) {
+            // An app that declares a table of its schema can apply the row
+            // (§18.3). No migration of this app made a table of another name.
+            if self.local(&row.table) {
+                return Err(DbError::UndeclaredTable { table: row.table.clone() });
+            }
             return Err(invalid("row names a table that does not sync"));
         }
         let table = self.table(&row.table);

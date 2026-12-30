@@ -223,7 +223,7 @@ impl<M: FilesMode> FilesInner<M> {
                 PendingReason::FileUnavailable(FileMissingReason::Lost)
             }
             (Stored, FileReadError::UpdateRequired(update)) => {
-                PendingReason::UpdateRequired(*update)
+                PendingReason::UpdateRequired(update.clone())
             }
             // Only reading the stored copy meets these; on the original
             // they are a local invariant failing.

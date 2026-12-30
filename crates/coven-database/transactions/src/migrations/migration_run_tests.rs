@@ -44,8 +44,12 @@ fn a_migration_leaves_unrelated_merge_rows_unloaded(breaking: bool) {
         );
     }
     let statements = db.store.on_writer(|db, _| db.profiled_statements());
+    // Whether it has a row is all that a run reads of a local table (§18.3).
     assert!(
-        !statements.iter().any(|statement| statement.sql.contains("FROM main.\"local_cache\"")),
+        statements
+            .iter()
+            .filter(|statement| statement.sql.contains("FROM main.\"local_cache\""))
+            .all(|statement| statement.sql.starts_with("SELECT EXISTS(")),
         "local rows must never be snapshotted"
     );
     for sqlive::ProfiledStatement { sql: statement, fullscan_steps: rows, .. } in &statements {

@@ -150,7 +150,15 @@ import CovenQueue
 #print axioms CovenQueue.Kinds.new_file_column_breaking
 #print axioms CovenQueue.Kinds.left_table_breaking
 #print axioms CovenQueue.Kinds.started_table_breaking
-#print axioms CovenQueue.Kinds.skipped_release_admitted
+#print axioms CovenQueue.Kinds.skipped_release_runs_the_stop
+#print axioms CovenQueue.Kinds.stop_needs_a_breaking_migration
+#print axioms CovenQueue.Kinds.recorded_table_stays_declared
+#print axioms CovenQueue.Kinds.versions_can_differ
+#print axioms CovenQueue.Kinds.declared_table_rows_recorded
+#print axioms CovenQueue.Kinds.later_release_hides_a_stop
+#print axioms CovenQueue.Kinds.empty_table_opens
+#print axioms CovenQueue.Kinds.left_out_only_after_a_stop
+#print axioms CovenQueue.Kinds.declared_table_merges
 #print axioms CovenQueue.Kinds.recorded_classification_diverges
 #print axioms CovenQueue.Kinds.declaration_change_breaking_on_each_device
 #print axioms CovenQueue.Kinds.change_belongs_to_its_migration

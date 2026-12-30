@@ -377,6 +377,15 @@ pub enum DbError {
         /// The referencing column.
         column: String,
     },
+    /// A change or a snapshot row is of a table that the app doesn't declare,
+    /// and no breaking migration of this device stopped syncing it after the
+    /// change was made. The device applies nothing of it until an app that
+    /// declares the table opens (§18.3).
+    #[error("the app doesn't declare table {table}, which a change from storage is of")]
+    UndeclaredTable {
+        /// The table.
+        table: String,
+    },
     /// A write targets a circle whose deletion has been applied (§15.9).
     #[error("circle {0} has been deleted")]
     DeletedCircle(coven_foundation::id_source::CircleId),

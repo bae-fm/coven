@@ -319,8 +319,6 @@ import SequenceApply
 #print axioms CovenSequence.QueueFold.refold_reached
 #print axioms CovenSequence.QueueFold.staged_rows_alone_too_small
 #print axioms CovenSequence.QueueFold.filed_row_left_out_keeps_its_value
-#print axioms CovenSequence.QueueFold.kept_row_takes_each_landed_write
-#print axioms CovenSequence.QueueFold.kept_row_left_behind_loses_a_write
 #print axioms CovenSequence.Reload.newest_mem
 #print axioms CovenSequence.Reload.newest_latest
 #print axioms CovenSequence.QueueReloadExamples.reset_counterexample

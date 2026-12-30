@@ -14,7 +14,6 @@ use coven_database_base::write_rows::{
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_database_domains::apply::removal::{applying, change_app_rows};
-use coven_database_domains::merge::merge_store::MergeStore;
 use coven_format::loss::{Loss, LossCause, LossValues};
 use coven_foundation::id_source::CircleId;
 use coven_merge::{Audience, Cell, ColumnValue, RowId, Rule, Slot, WriteId};
@@ -179,17 +178,10 @@ pub fn freeze(
     database: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
-    store: &MergeStore<'_>,
     taken: &[TakenOut],
     migration: WriteId,
 ) -> Result<(), DbError> {
     for taken in taken {
-        let generation = store.generation(&taken.row)?;
-        let generation = if coven_merge::generation_present(generation) {
-            generation
-        } else {
-            generation.checked_add(1).expect("generation exhausted")
-        };
         let cells = taken
             .values
             .iter()
@@ -200,7 +192,9 @@ pub fn freeze(
             .collect();
         let loss = Loss {
             row: taken.row.clone(),
-            generation,
+            // No record names a row of a table that starts to sync, so this
+            // is the row's first generation.
+            generation: 1,
             frozen: false,
             values: LossValues::Row(cells),
             cause: LossCause::Rules([Rule::DeletedCircle(taken.deletion)].into()),

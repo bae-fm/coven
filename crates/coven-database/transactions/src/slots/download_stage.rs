@@ -178,9 +178,9 @@ pub fn stage(
                     if interpreter.accepts(&row.row)? {
                         accepted = Some(row.clone());
                     }
-                    // No verdict is given on a table that the app stopped
-                    // declaring, so what a migration saw of it stands.
-                    if own && !interpreter.kept_beside(&row.row)? {
+                    // No verdict is given on a table that a migration
+                    // stopped, so what a migration saw of it stands.
+                    if own && !interpreter.unjudged(&row.row)? {
                         coven_database_domains::history::own_states::judged(
                             database,
                             header.position.number,
@@ -191,18 +191,6 @@ pub fn stage(
                     part.rows.push(row);
                 }
                 OriginalRow::Execution(execution) => part.executions.push(execution),
-            }
-            // This device's write lands on a table its app stopped declaring:
-            // the state kept aside for the row takes it.
-            if let Some(change) = part.rows.first() {
-                if slot.is_some()
-                    && call.local_device() == Some(header.position.device)
-                    && interpreter.kept_beside(&change.row)?
-                {
-                    coven_database_domains::history::published::advance(
-                        database, call, schema, header, change,
-                    )?;
-                }
             }
             // The leaves that prove who made a cell or a listed creation stay;
             // the others go (format.md D7.5).
@@ -397,7 +385,7 @@ pub fn count(
     before: &StoreSql,
     before_call: &StoreCall<'_>,
     schema: &WriteSchema,
-    mut rows: BTreeSet<RowId>,
+    rows: BTreeSet<RowId>,
     judging: Judging,
 ) -> Result<(), DbError> {
     against_committed(before, before_call, schema, |old, _| {
@@ -408,7 +396,6 @@ pub fn count(
         let view = coven_database_domains::history::removal_view::DatabaseRemovalView::new(
             database, call, &store, schema, &app, &empty, &deleted, None,
         )?;
-        rows.retain(|row| view.covers(row));
         old.prime(rows.iter().cloned())?;
         view.prime(rows.iter().cloned())?;
         let (touched, updated) = judging.split(rows);

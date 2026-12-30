@@ -1,4 +1,5 @@
-//! The schema identities that validate original sources across renames.
+//! The schema identities that validate original sources across renames, and
+//! the tables that the device's migrations stopped syncing.
 
 macro_rules! coven_source_names_tables {
     ($visit:ident) => {
@@ -23,6 +24,14 @@ macro_rules! coven_source_names_tables {
                 PRIMARY KEY(version,table_name,name)
             ) STRICT, WITHOUT ROWID;
             CREATE INDEX _coven_column_origin ON _coven_column_origins(version,table_name,origin_version,origin_table,origin_name);
+        ");
+        $visit!(_coven_stopped_tables, "
+            CREATE TABLE _coven_stopped_tables (
+                origin_version INTEGER NOT NULL,
+                origin_name TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                PRIMARY KEY(origin_version,origin_name)
+            ) STRICT, WITHOUT ROWID;
         ");
     };
 }

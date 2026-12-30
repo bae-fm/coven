@@ -38,14 +38,21 @@ impl FormatVersion {
 }
 
 /// The software version required to decode or apply an input from storage:
-/// the app schema its writes use, or the object format it is encoded in.
-/// Sync, setup and unlock all report it, so it lives with the formats.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// the app schema its writes use, a synced table that the app must declare, or
+/// the object format it is encoded in. Sync, setup and unlock all report it,
+/// so it lives with the formats.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RequiredUpdate {
     /// The application's schema.
     AppSchema {
         /// Required application schema version.
         version: u32,
+    },
+    /// An app that declares a table as synced, which this one doesn't
+    /// (§18.3).
+    SyncedTable {
+        /// The table.
+        table: String,
     },
     /// Coven's stored-object format.
     CovenFormat {

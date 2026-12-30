@@ -534,13 +534,15 @@ fn stopped(error: &SyncError) -> Option<Stopped> {
         // A joined store whose admission was refused never became a member:
         // shown as a removal is (§13.2).
         SyncError::Removed(_) => return Some(Stopped::Removed),
-        SyncError::UpdateRequired(update) => return Some(Stopped::UpdateRequired(*update)),
+        SyncError::UpdateRequired(update) => return Some(Stopped::UpdateRequired(update.clone())),
         SyncError::Pending(record) => &record.reason,
         _ => return None,
     };
     match reason {
         crate::PendingReason::Removed(_) => Some(Stopped::Removed),
-        crate::PendingReason::UpdateRequired(update) => Some(Stopped::UpdateRequired(*update)),
+        crate::PendingReason::UpdateRequired(update) => {
+            Some(Stopped::UpdateRequired(update.clone()))
+        }
         _ => None,
     }
 }

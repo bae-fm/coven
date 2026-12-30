@@ -147,15 +147,29 @@ pub fn judged_refused(db: &StoreSql, number: u64) -> Result<(), DbError> {
 }
 
 /// A load gave `audience` other rows: each captured change there that has
-/// landed counts as those rows say.
+/// landed counts as those rows say. A change of a table that a migration
+/// stopped after it was made has no verdict (§18.3).
 pub fn judge_landed(
     db: &StoreSql,
     call: &StoreCall<'_>,
     device: DeviceId,
     audience: &Audience,
 ) -> Result<(), DbError> {
+    let current = coven_database_base::transaction_constants::schema_version(db, call)?;
     for change in captured_changes(db, device, audience, false)? {
         if coven_database_base::write_metadata::landed(db, change.write)? {
+            if let Some(stored) =
+                coven_database_base::write_metadata::stored_write(db, change.write)?
+            {
+                if coven_database_base::source_names::changed_before_stop(
+                    db,
+                    stored.schema_version,
+                    &change.row.table,
+                    current,
+                )? {
+                    continue;
+                }
+            }
             let accepted = crate::history::past_changes::standing::accepted(db, call, &change)?;
             judged(db, change.write.number, &change.row, accepted)?;
         }

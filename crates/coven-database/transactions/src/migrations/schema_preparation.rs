@@ -9,9 +9,13 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::{CompiledSchema, DbError, MigrationError, OpenError, SyncedTable};
 use coven_database_domains::sql::sql_versions::prepare_internal_schema;
 
-/// The app's schema, read and checked against `tables`, the declarations it
-/// opens with, when no migration is left to run.
-pub fn checked_schema(sql: &StoreSql, tables: &[SyncedTable]) -> Result<Schema, OpenError> {
+/// The app's schema at version `version`, read and checked against `tables`,
+/// the declarations it opens with, when no migration is left to run.
+pub fn checked_schema(
+    sql: &StoreSql,
+    tables: &[SyncedTable],
+    version: u32,
+) -> Result<Schema, OpenError> {
     let schema = Schema::read(sql, &coven_database_base::file_table::declared(tables))?;
     schema.validate(tables)?;
     coven_database_base::schema::validate_local_keys(sql, &schema, tables)?;
@@ -29,13 +33,21 @@ pub fn checked_schema(sql: &StoreSql, tables: &[SyncedTable]) -> Result<Schema, 
         .into());
     }
     // With no migration to run, each table keeps its name and nothing starts
-    // to sync.
-    crate::migrations::migration_run::sync_starts(
+    // or stops syncing.
+    crate::migrations::migration_run::sync_stops(
         sql,
         tables,
         |table| Some(table.to_owned()),
+        |_| false,
+    )?;
+    crate::migrations::migration_run::sync_starts(
+        sql,
+        tables,
+        version,
+        |table| Some(table.to_owned()),
         |table| Some(table.to_owned()),
         |_| false,
+        |table| coven_database_base::write_rows::has_rows(sql, table),
     )?;
     Ok(schema)
 }
@@ -149,14 +161,14 @@ pub fn prepare_schema(
     }
     let (author, operation, audiences, before_commit, unregistered) = match preparation {
         Preparation::ReadOnly { before_commit } => {
-            let schema = checked_schema(sql, tables)?;
+            let schema = checked_schema(sql, tables, current)?;
             coven_database_domains::sql::before_commit::validate(sql, before_commit)?;
             check_app_schema(sql, tables, compiled_schema)?;
             sql.refresh_policy(sqlive::Refresh::Changed)?;
             return Ok((Vec::new(), schema));
         }
         Preparation::Writable { before_commit, .. } if current == supported => {
-            let schema = checked_schema(sql, tables)?;
+            let schema = checked_schema(sql, tables, current)?;
             coven_database_domains::sql::before_commit::validate(sql, before_commit)?;
             check_app_schema(sql, tables, compiled_schema)?;
             sql.transaction(|db| {

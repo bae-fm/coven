@@ -1,5 +1,5 @@
-//! `rows`, whose circle a row names in its audience column, synced until the
-//! app stopped declaring it, and synced again.
+//! `rows`, whose circle a row names in its audience column, synced until a
+//! breaking migration stopped syncing it, and synced again by a later one.
 
 use super::*;
 use coven_database::test_support::delete_circle;
@@ -11,16 +11,6 @@ use coven_format::write::WriteRecord;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::Operation;
 use std::collections::{BTreeMap, BTreeSet};
-
-/// How the update starts syncing `rows`.
-#[derive(Clone, Copy)]
-enum Way {
-    /// Its first pending breaking migration starts it.
-    Starts,
-    /// One run takes the breaking migration that stops it and the one
-    /// that starts it.
-    StopsAndStarts,
-}
 
 fn all() -> Vec<SyncedTable> {
     let mut tables = notes();
@@ -36,17 +26,19 @@ fn breaking(version: u32, sql: &'static str, starts_from: Vec<SyncedTable>) -> M
     Migration::breaking(version, "change", sql, OldWrites::Drop, starts_from)
 }
 
-impl Way {
-    fn migrations(self) -> Vec<Migration> {
-        let mut migrations = old();
-        match self {
-            Way::Starts => migrations.push(breaking(3, "", notes())),
-            Way::StopsAndStarts => {
-                migrations.extend([breaking(3, "", all()), breaking(4, "", notes())])
-            }
-        }
-        migrations
-    }
+/// The migrations once a breaking one stops syncing `rows`, which the
+/// database keeps.
+fn stopping() -> Vec<Migration> {
+    let mut migrations = old();
+    migrations.push(breaking(3, "", all()));
+    migrations
+}
+
+/// The same, and then one that syncs it again.
+fn syncing_again() -> Vec<Migration> {
+    let mut migrations = stopping();
+    migrations.push(breaking(4, "", notes()));
+    migrations
 }
 
 async fn write(db: &StoreDatabase, statement: String) {
@@ -127,6 +119,15 @@ fn recorded(db: &StoreDatabase) -> BTreeSet<(Vec<u8>, String)> {
     .collect()
 }
 
+/// The snapshots of `db`'s raises to `version`, of the store and then of the
+/// circle. The circle's raise waits for the store's to land (§18.3).
+async fn raises(db: &StoreDatabase, version: u32) -> (SnapshotFrames, SnapshotFrames) {
+    let store = raise_frames(db, 1, version).await.0;
+    coven_database::test_support::snapshots::load_raised(db, &store).await;
+    let circle = audience_raise_frames(db, circle(), 2, version).await.0;
+    (store, circle)
+}
+
 /// A store's device, a member of the circle, after its app synced `rows`.
 async fn synced(store: &TestStore, other: DeviceId) -> StoreDatabase {
     let db = open(store, all(), old()).await;
@@ -143,7 +144,7 @@ async fn synced(store: &TestStore, other: DeviceId) -> StoreDatabase {
 /// Each row the app shows, by key: its audience, `a` and `b`.
 type Shown = BTreeMap<String, (String, i64, String)>;
 
-/// Two devices whose app synced `rows` and then stopped declaring it, and
+/// Two devices whose app synced `rows` and then stopped syncing it, and
 /// has since written it: the first changed, deleted, inserted and moved
 /// rows, and the second has other rows. With what the first one's app
 /// shows.
@@ -169,7 +170,7 @@ async fn diverged() -> ([TestStore; 2], Shown) {
             [10, 11, 12, 13].into_iter().filter(|key| !before.contains_key(&id(*key))).collect();
         assert_eq!(hidden.len(), 2, "{before:?}");
         a.close().await.unwrap();
-        let a = open(a_store, notes(), old()).await;
+        let a = open(a_store, notes(), stopping()).await;
         for statement in [
             format!("UPDATE rows SET a=10 WHERE id='{}'", id(1)),
             format!("DELETE FROM rows WHERE id='{}'", id(2)),
@@ -184,7 +185,7 @@ async fn diverged() -> ([TestStore; 2], Shown) {
         let written = shown(&a).await;
 
         synced(b_store, a_store.device()).await.close().await.unwrap();
-        let b = open(b_store, notes(), old()).await;
+        let b = open(b_store, notes(), stopping()).await;
         for (number, audience, value, name) in
             [(1, Audience::Store, 100, "mine"), (9, Audience::Store, 9, "nine")]
         {
@@ -195,30 +196,29 @@ async fn diverged() -> ([TestStore; 2], Shown) {
     .await
 }
 
-async fn rows_are_recorded_as_the_app_shows_them(way: Way) {
+#[tokio::test]
+async fn rows_are_recorded_as_the_app_shows_them() {
     let ([a_store, b_store], written) = diverged().await;
-    let a = open(&a_store, all(), way.migrations()).await;
+    let a = open(&a_store, all(), syncing_again()).await;
     assert_eq!(shown(&a).await, written);
     let present: BTreeSet<_> =
         written.iter().map(|(id, (audience, _, _))| (text_key(id), audience.clone())).collect();
     assert_eq!(recorded(&a), present);
-    // The hidden row that stayed gone is kept as a lost value.
+    // The two rows that a rule hid when the table stopped syncing stay lost.
     let lost = a.lost_values().await.unwrap();
     assert!(
         matches!(
             lost.as_slice(),
-            [loss] if matches!(loss.replaced_by, coven_database_base::Replacement::SchemaChange { .. })
+            [first, second] if [first, second].iter().all(|loss| {
+                matches!(loss.replaced_by, coven_database_base::Replacement::Rules(_))
+            })
         ),
         "{lost:?}"
     );
-    let version = way.migrations().len() as u32;
-    let store_raise = raise_frames(&a, 1, version).await.0;
-    // A circle's raise waits until the device has the store's.
-    coven_database::test_support::snapshots::load_raised(&a, &store_raise).await;
-    let circle_raise = audience_raise_frames(&a, circle(), 2, version).await.0;
+    let (store_raise, circle_raise) = raises(&a, 4).await;
 
     // A second device, with other rows in its table.
-    let b = open(&b_store, all(), way.migrations()).await;
+    let b = open(&b_store, all(), syncing_again()).await;
     coven_database::test_support::snapshots::load_raised(&b, &store_raise).await;
     coven_database::test_support::snapshots::load_raised(&b, &circle_raise).await;
     assert_eq!(shown(&b).await, written);
@@ -227,41 +227,32 @@ async fn rows_are_recorded_as_the_app_shows_them(way: Way) {
     // A later breaking migration runs on both.
     for (store, db) in [(&a_store, a), (&b_store, b)] {
         db.close().await.unwrap();
-        let mut later = way.migrations();
-        later.push(breaking(version + 1, "CREATE INDEX rows_a ON rows(a)", all()));
+        let mut later = syncing_again();
+        later.push(breaking(5, "CREATE INDEX rows_a ON rows(a)", all()));
         let db = open(store, all(), later).await;
         assert_eq!(shown(&db).await, written);
         db.close().await.unwrap();
     }
 }
 
-coven_foundation::test_cases! {
-    tokio::test;
-    rows_are_recorded_as_the_app_shows_them;
-    when_the_first_breaking_migration_starts_it(Way::Starts);
-    when_one_run_stops_and_starts_it(Way::StopsAndStarts);
-}
-
 /// A run that drops the table and creates it again leaves no record of an
-/// old row present, not even of one that the app deleted while it didn't
-/// declare the table.
+/// old row present, not even of one that the app deleted while the table
+/// didn't sync.
 #[tokio::test]
 async fn a_table_dropped_and_created_again_shows_no_old_row() {
     let ([a_store, b_store], _) = diverged().await;
     let migrations = || {
-        let mut migrations = old();
+        let mut migrations = stopping();
         migrations.extend([
-            breaking(3, "DROP TABLE rows", notes()),
-            Migration::addition(4, "rows again", MIGRATION_SCHEMA),
+            breaking(4, "DROP TABLE rows", notes()),
+            Migration::addition(5, "rows again", MIGRATION_SCHEMA),
         ]);
         migrations
     };
     let a = open(&a_store, all(), migrations()).await;
     assert!(shown(&a).await.is_empty());
     assert!(recorded(&a).is_empty());
-    let store_raise = raise_frames(&a, 1, 4).await.0;
-    coven_database::test_support::snapshots::load_raised(&a, &store_raise).await;
-    let circle_raise = audience_raise_frames(&a, circle(), 2, 4).await.0;
+    let (store_raise, circle_raise) = raises(&a, 5).await;
 
     let b = open(&b_store, all(), migrations()).await;
     coven_database::test_support::snapshots::load_raised(&b, &store_raise).await;
@@ -272,8 +263,8 @@ async fn a_table_dropped_and_created_again_shows_no_old_row() {
     b.close().await.unwrap();
 }
 
-/// A deleted circle's row, which its deletion took out while the table was
-/// declared, starts to sync with no record left present.
+/// A deleted circle's row, which its deletion took out while the table
+/// synced, has no record left present once the table syncs again.
 #[tokio::test]
 async fn a_row_of_a_deleted_circle_leaves_no_record() {
     let store = TestStore::new();
@@ -281,8 +272,8 @@ async fn a_row_of_a_deleted_circle_leaves_no_record() {
     write(&db, insert(5, circle(), 5, "five")).await;
     delete_circle(&db, circle_id()).await.unwrap();
     db.close().await.unwrap();
-    open(&store, notes(), old()).await.close().await.unwrap();
-    let db = open(&store, all(), Way::Starts.migrations()).await;
+    open(&store, notes(), stopping()).await.close().await.unwrap();
+    let db = open(&store, all(), syncing_again()).await;
     assert!(shown(&db).await.is_empty());
     assert!(recorded(&db).is_empty());
     db.close().await.unwrap();

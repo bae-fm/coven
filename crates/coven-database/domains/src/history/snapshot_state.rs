@@ -41,9 +41,8 @@ pub fn begin(
         &crate::merge::write_commit::StoredRows::InAudience(audience),
     )?;
     crate::merge::loss_record::forget_audience(database, audience, |loss| {
-        crate::merge::loss_record::of_undeclared_change(database, call, schema, loss)
+        crate::merge::loss_record::of_stopped_change(database, call, schema, loss)
     })?;
-    crate::history::published::forget_audience(database, audience)?;
     crate::history::own_states::end(database, audience)?;
     crate::history::past_changes::forget_audience(database, audience)?;
     crate::history::authorship::forget_audience(database, audience)?;

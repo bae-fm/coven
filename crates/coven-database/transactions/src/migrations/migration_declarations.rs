@@ -57,14 +57,15 @@ pub fn origin<'a>(
 }
 
 /// Whether a breaking migration of a run starts syncing the table that the run
-/// leaves as `table` (Lean `starts`). `steps` are the run's migrations in
-/// order, each with the names it matched, through which the table is followed
-/// back.
-pub fn starts<'a>(
+/// leaves as `table`, when `syncs`, and whether one stops syncing it otherwise
+/// (Lean `starts`, `stoppedAt`). `steps` are the run's migrations in order,
+/// each with the names it matched, through which the table is followed back.
+pub fn switches<'a>(
     migrations: &'a [Migration],
     newest: &'a [SyncedTable],
     steps: impl DoubleEndedIterator<Item = (&'a Migration, &'a MigrationMatch)>,
     table: &str,
+    syncs: bool,
 ) -> bool {
     let declares = |version, name: &str| {
         at(migrations, newest, version).iter().any(|t| t.name.eq_ignore_ascii_case(name))
@@ -76,8 +77,8 @@ pub fn starts<'a>(
             return false;
         };
         if matches!(migration.kind, MigrationKind::Breaking(_))
-            && !declares(migration.version - 1, old)
-            && declares(migration.version, &name)
+            && declares(migration.version - 1, old) != syncs
+            && declares(migration.version, &name) == syncs
         {
             return true;
         }

@@ -196,8 +196,7 @@ impl<'a> Interpreter<'a> {
                 ));
             }
             match interpreter.parts.get(&row.audience) {
-                // coven judges no change of a table that the app stopped
-                // declaring.
+                // coven judges no change of a table that a migration stopped.
                 Some(PartAdmission::Judged(_)) if interpreter.stopped(&row)? => (),
                 Some(PartAdmission::Judged(_))
                     if interpreter.left_out.contains(&row)
@@ -287,7 +286,7 @@ impl<'a> Interpreter<'a> {
             PartAdmission::Refused | PartAdmission::Ignored(_) => Ok(None),
             PartAdmission::Excluded(version) => {
                 // Operations alone have no values to keep, and a table that
-                // the app stopped declaring keeps none of a change (§18.3).
+                // a migration stopped keeps none of a change (§18.3).
                 for change in &part.rows {
                     if self.stopped(&change.row)? {
                         continue;
@@ -313,8 +312,8 @@ impl<'a> Interpreter<'a> {
                 // reaches a converter (E13).
                 let mut applied = Vec::new();
                 for change in std::mem::take(&mut part.rows) {
-                    // A table the app doesn't declare is the app's own here,
-                    // so no change of it merges or reaches a converter (§18.3).
+                    // A table that a migration stopped is the app's own, so no
+                    // change made before merges or reaches a converter (§18.3).
                     if self.stopped(&change.row)? || self.left_out.contains(&change.row) {
                         continue;
                     }
@@ -376,28 +375,42 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// Whether the table that `row`'s table is now is one the app doesn't
-    /// declare, so coven keeps nothing of a change there (§18.3). A device on
-    /// a release that syncs the table sends such changes, and this device
-    /// queued some before its app stopped declaring it.
+    /// Whether coven leaves `row`'s change out: a breaking migration of this
+    /// device stopped syncing the table that `row`'s table is now, after the
+    /// change was made. That holds once a later migration syncs the table
+    /// again, since the records the change was made against are forgotten. A
+    /// device on a release that syncs the table sends such changes, and this
+    /// device queued some before it migrated. A change of any other table that
+    /// the app doesn't declare is refused with `UndeclaredTable`, so the device
+    /// passes none by (§18.3, Lean `receives`). A table that the schema lacks
+    /// now, such as a dropped one, is not the app's to declare.
     fn stopped(&self, row: &RowId) -> Result<bool, DbError> {
         let current =
             coven_database_base::transaction_constants::schema_version(self.database, self.call)?;
-        Ok(coven_database_base::source_names::table(
+        let written = self.header.schema_version;
+        if coven_database_base::source_names::changed_before_stop(
             self.database,
-            self.header.schema_version,
+            written,
             &row.table,
             current,
-        )?
-        .is_some_and(|table| self.schema.local(&table)))
+        )? {
+            return Ok(true);
+        }
+        match coven_database_base::source_names::table(self.database, written, &row.table, current)?
+        {
+            Some(table) if self.schema.local(&table) => Err(DbError::UndeclaredTable { table }),
+            _ => Ok(false),
+        }
     }
 
-    /// Whether `row`'s change is one that the state kept aside for the row
-    /// takes as this device's write lands: of a part that is judged, and of a
-    /// table the app doesn't declare (§6.2).
-    pub fn kept_beside(&self, row: &RowId) -> Result<bool, DbError> {
-        Ok(matches!(self.parts.get(&row.audience), Some(PartAdmission::Judged(_)))
-            && self.stopped(row)?)
+    /// Whether no verdict is given on `row`'s change: coven would judge or keep
+    /// its part's changes, and the change is of a table that a migration stopped
+    /// after it was made.
+    pub fn unjudged(&self, row: &RowId) -> Result<bool, DbError> {
+        Ok(matches!(
+            self.parts.get(&row.audience),
+            Some(PartAdmission::Judged(_) | PartAdmission::Excluded(_))
+        ) && self.stopped(row)?)
     }
 
     /// Whether `row`'s change is accepted: its part is judged, and nothing
