@@ -25,9 +25,7 @@ pub fn registered(
     let Some((id, member)) = member else {
         return Err(SyncError::Rejected(OperationRejection::NotAllowed));
     };
-    if member.keys != held.keys().public_keys()
-        && held.candidate().map(|keys| keys.public_keys()) != Some(member.keys)
-    {
+    if !held.signs_or_installs(&member.keys) {
         return Err(SyncError::keys_replaced(applied, id));
     }
     Ok(id)

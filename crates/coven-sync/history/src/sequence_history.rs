@@ -349,9 +349,7 @@ impl SequenceHistory {
             // This member's own replacement binds its kept candidate before
             // custody installs it (§11.5).
             let current = session.history().state.members[&device.member].keys;
-            if current != member.keys().public_keys()
-                && member.candidate().map(|keys| keys.public_keys()) != Some(current)
-            {
+            if !member.signs_or_installs(&current) {
                 return Err(SyncError::keys_replaced(&session.history().state, device.member));
             }
         }

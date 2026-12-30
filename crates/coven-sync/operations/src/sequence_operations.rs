@@ -372,8 +372,8 @@ impl Operations {
     }
 
     /// Whether a landed replacement of this member's keys retired `member`'s
-    /// pair, and the replacement has yet to install the new one. No device
-    /// accepts what the retired pair signs after the replacement (§12.3).
+    /// pair: the applied history binds another. No device accepts what the
+    /// retired pair signs after the replacement (§12.3).
     pub fn pair_retired(session: &Session, member: &MemberIdentity) -> bool {
         session
             .history()
@@ -383,12 +383,19 @@ impl Operations {
             .is_some_and(|bound| bound.keys != member.keys().public_keys())
     }
 
-    /// Refuse to claim with a retired pair.
+    /// Refuse to claim with a retired pair. A device replacing its member's
+    /// keys keeps the pair the history now binds, and waits to install it. A
+    /// device that keeps no such pair, such as one restoring from an old code,
+    /// gets `MemberKeysReplaced` (§12.3, §13.1).
     fn check_pair(session: &Session, member: &MemberIdentity) -> Result<(), SyncError> {
-        if Self::pair_retired(session, member) {
-            return Err(coven_database::DbError::MemberKeysChanging.into());
+        if !Self::pair_retired(session, member) {
+            return Ok(());
         }
-        Ok(())
+        let state = &session.history().state;
+        if !member.signs_or_installs(&state.members[&member.member()].keys) {
+            return Err(SyncError::keys_replaced(state, member.member()));
+        }
+        Err(coven_database::DbError::MemberKeysChanging.into())
     }
 
     /// Whether `error` is a step stopped by the retired pair, which is no

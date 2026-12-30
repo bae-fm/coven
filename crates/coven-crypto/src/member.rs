@@ -380,6 +380,13 @@ impl MemberIdentity {
         self.candidate.as_ref()
     }
 
+    /// Whether this identity signs with `keys` or is to install them: its
+    /// active pair, or its candidate. History binding any other pair has
+    /// replaced this identity's for good (§12.3).
+    pub fn signs_or_installs(&self, keys: &MemberPublicKeys) -> bool {
+        std::iter::once(&self.keys).chain(&self.candidate).any(|held| held.public_keys() == *keys)
+    }
+
     /// Every held pair: the active one, retired ones, then the candidate.
     fn held(&self) -> impl Iterator<Item = &MemberKeys> {
         std::iter::once(&self.keys).chain(&self.retained).chain(&self.candidate)

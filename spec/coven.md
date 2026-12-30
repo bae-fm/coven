@@ -4885,7 +4885,9 @@ Meanwhile:
   the new pair is installed.
 - A call that runs journaled operations, such as rotating a key, returns
   `MemberKeysChanging` before it claims anything. The app calls again once the
-  replacement has installed its pair.
+  replacement has installed its pair. A device that doesn't keep the new pair,
+  such as a laptop restoring from Ana's old code, has nothing to install: the
+  same call there fails with `MemberKeysReplaced`.
 - A pass captures and writes no floor. A floor signed before the replacement
   keeps its bytes, and is written once the new pair is installed. A floor
   captured before the replacement and not yet signed is proposed again later,
