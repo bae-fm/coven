@@ -1,6 +1,6 @@
 //! Fold every retained slot needed by the selected audience prefixes.
 use crate::slots::download_stream::PreparedWrite;
-use crate::{IncomingSlot, SlotContent};
+use crate::{IncomingSlot, RoleChange, SlotContent};
 use coven_database_base::snapshot_coverage::SnapshotCoverage;
 use coven_database_base::snapshot_error::invalid;
 use coven_database_base::sqlite::StoreSql;
@@ -8,17 +8,33 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, LoadStep};
 use coven_foundation::progress::ProgressReport;
-/// Apply a snapshot reload's `slots`.
+/// Apply a snapshot reload's `slots`, each with the members' roles just before
+/// it, which `roles` gives in slot order. The target's state is installed
+/// already, and the last slot brings the roles to it.
 pub fn apply<P: coven_database_base::PendingValue>(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
     slots: Vec<IncomingSlot<PreparedWrite<'_>>>,
+    roles: &[RoleChange],
     coverage: &SnapshotCoverage,
     progress: &mut ProgressReport<LoadStep>,
 ) -> Result<(), DbError> {
     let mut applied = coverage.first()?;
     coven_database_base::sequence::set_applied(db, applied)?;
+    let mut roles = roles.iter().peekable();
+    let mut roles_through = |slot: u64| -> Result<(), DbError> {
+        while let Some(change) = roles.next_if(|change| change.slot.get() <= slot) {
+            coven_database_domains::store::store_state_tables::set_role(
+                db,
+                change.member,
+                change.role,
+                change.removed,
+            )?;
+        }
+        Ok(())
+    };
+    roles_through(applied)?;
     if !slots.is_empty() {
         progress.begin(LoadStep::InstallingSlots, slots.len() as u64);
     }
@@ -68,6 +84,7 @@ pub fn apply<P: coven_database_base::PendingValue>(
         )?;
         applied = incoming.slot.get();
         coven_database_base::sequence::set_applied(db, applied)?;
+        roles_through(applied)?;
         progress.advance();
     }
     if applied != coverage.target {

@@ -419,6 +419,7 @@ pub async fn reload<R: std::io::Read, W>(
         slots,
         target,
         state,
+        roles: Vec::new(),
         cutoffs: vec![],
         provider_access: Vec::new(),
         boundaries,

@@ -63,6 +63,7 @@ pub fn load<P: coven_database_base::PendingValue>(
             state,
             provider_access,
             cutoffs,
+            roles,
             boundaries,
             operation,
             rebuilds,
@@ -181,7 +182,7 @@ pub fn load<P: coven_database_base::PendingValue>(
         }
         coven_database_domains::history::snapshot_state::drop_tables(database)?;
         crate::snapshots::snapshot_writes::apply::<P>(
-            database, call, schema, slots, &coverage, progress,
+            database, call, schema, slots, &roles, &coverage, progress,
         )?;
         for audience in &selected {
             coven_database_base::reload_gate::clear_reload(database, audience)?;

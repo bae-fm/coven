@@ -442,6 +442,7 @@ impl StoreDatabase {
                     target: reload.target,
                     state: reload.state,
                     provider_access: reload.provider_access,
+                    roles: reload.roles,
                     cutoffs: reload.cutoffs,
                     boundaries: reload.boundaries,
                     operation: reload.operation,

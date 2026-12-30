@@ -111,6 +111,21 @@ pub(crate) fn is_admin(db: &StoreSql, member: MemberId) -> Result<bool, DbError>
     Ok(role == Some(coven_format::admin::MemberRole::Admin))
 }
 
+/// Set the role of `member` and whether they are removed, as of a slot that a
+/// load replays.
+pub fn set_role(
+    db: &StoreSql,
+    member: MemberId,
+    role: coven_format::admin::MemberRole,
+    removed: bool,
+) -> Result<(), DbError> {
+    db.execute(
+        "UPDATE _coven_members SET role=?2,removed=?3 WHERE member=?1",
+        params![member, role, removed],
+    )?;
+    Ok(())
+}
+
 /// A public key pair as the membership tables hold it: the signing key at
 /// `signing`, the sealing key in the column after it.
 fn member_keys(row: &Row<'_>, signing: usize) -> sqlive::rusqlite::Result<MemberPublicKeys> {

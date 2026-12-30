@@ -2,8 +2,22 @@
 use crate::{BoundaryCoverage, IncomingSlot};
 use coven_database_base::StoreState;
 use coven_database_domains::OperationUpdate;
-use coven_format::admin::{SnapshotId, StoreChange};
+use coven_format::admin::{MemberRole, SnapshotId, StoreChange};
+use coven_foundation::id_source::MemberId;
 use coven_merge::{Audience, Slot};
+
+/// A member's role, and whether they are removed, from slot `slot` on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoleChange {
+    /// The slot of the entry that made it.
+    pub slot: Slot,
+    /// The member.
+    pub member: MemberId,
+    /// Their role after it.
+    pub role: MemberRole,
+    /// Whether they are removed after it.
+    pub removed: bool,
+}
 
 /// One readable audience's starting prefix.
 pub enum SnapshotSource<R> {
@@ -58,6 +72,9 @@ impl Unloaded {
 /// projection from the original signed history carried by the store snapshot
 /// and retained slots. Each readable audience reaches `target` before commit.
 pub struct SnapshotReload<R, W> {
+    /// The role changes through the target, in slot order: each replayed write
+    /// is judged by its author's role just before its slot (§9.6).
+    pub roles: Vec<RoleChange>,
     /// Starting snapshot or empty prefix for every readable audience.
     pub snapshots: Vec<SnapshotSource<R>>,
     /// Consecutive slots after the earliest snapshot through the fixed target.

@@ -157,6 +157,7 @@ async fn snapshots_of_version_one_load_into_it() {
                 target,
                 state,
                 provider_access: Vec::new(),
+                roles: Vec::new(),
                 cutoffs: vec![],
                 boundaries: vec![],
                 operation: None,

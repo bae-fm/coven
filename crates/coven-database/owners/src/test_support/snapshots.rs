@@ -236,6 +236,7 @@ pub async fn load_one_by<R: std::io::Read + Send + 'static>(
                 }],
                 slots: vec![],
                 state: database.store_state().await.unwrap(),
+                roles: Vec::new(),
                 cutoffs: vec![],
                 provider_access: Vec::new(),
                 boundaries: vec![],

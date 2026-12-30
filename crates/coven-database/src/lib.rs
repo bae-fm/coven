@@ -61,8 +61,9 @@ pub use coven_database_owners::{
 pub use coven_database_transactions::{
     newest_breaking_version, AdminEffect, BoundaryCoverage, DeviceOnlyCopy, DownloadedPartStream,
     DownloadedWriteStream, IncomingSlot, Joining, JoiningWrite, Journal, Migration,
-    MigrationContext, MigrationOutcome, MoveFile, RaiseCapture, SlotContent, SnapshotReload,
-    SnapshotSource, SnapshotWriteError, StagedFiles, Unloaded, WriteAuthorship, Written,
+    MigrationContext, MigrationOutcome, MoveFile, RaiseCapture, RoleChange, SlotContent,
+    SnapshotReload, SnapshotSource, SnapshotWriteError, StagedFiles, Unloaded, WriteAuthorship,
+    Written,
 };
 // SQL values, parameters and callback results are public. Connections remain private.
 pub use coven_database_base::{

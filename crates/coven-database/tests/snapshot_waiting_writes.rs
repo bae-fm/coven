@@ -548,6 +548,7 @@ async fn a_reload_keeps_no_refused_announcements_original() {
             target: 2,
             state,
             provider_access: Vec::new(),
+            roles: Vec::new(),
             cutoffs: vec![],
             boundaries: vec![],
             operation: None,

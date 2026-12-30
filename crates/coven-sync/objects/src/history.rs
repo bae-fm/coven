@@ -158,6 +158,27 @@ fn changed<K: Ord + Clone, V: PartialEq + Clone>(
 }
 
 impl History {
+    /// Each change of a member's role or removal, in slot order.
+    pub fn roles(&self) -> Vec<coven_database::RoleChange> {
+        let mut roles = Vec::new();
+        for (member, changes) in &self.members {
+            let mut last = None;
+            for (slot, value) in changes {
+                let standing = (value.role, value.removed);
+                if last.replace(standing) != Some(standing) {
+                    roles.push(coven_database::RoleChange {
+                        slot: Slot::new(*slot).expect("an entry has a slot"),
+                        member: *member,
+                        role: value.role,
+                        removed: value.removed,
+                    });
+                }
+            }
+        }
+        roles.sort_by_key(|change| change.slot);
+        roles
+    }
+
     /// Every access a member's state held, with the slot that recorded it.
     pub(crate) fn recorded_access(&self) -> impl Iterator<Item = (MemberId, u64, &MemberAccess)> {
         self.members.iter().flat_map(|(id, changes)| {

@@ -742,6 +742,7 @@ impl SequenceHistory {
                     slots,
                     target,
                     state: at_target.state.clone(),
+                    roles: at_target.roles(),
                     cutoffs: at_target
                         .cutoffs
                         .iter()
