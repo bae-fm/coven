@@ -23,7 +23,7 @@ async fn a_circle_addition_whose_load_reads_a_replaced_slot_stops_until_another_
     let (ana, ben) = group.admitted().await;
     let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
     pin(ana.database(), EARLY, garden, "early").await;
-    insert_large_note(ana.database(), "a").await;
+    insert(ana.database(), "a", "a note").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Circle(garden)).await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -66,7 +66,7 @@ async fn a_circle_addition_whose_load_reads_a_replaced_slot_stops_until_another_
 async fn a_reload_whose_second_read_meets_the_stores_slot_again_fails_as_a_read() {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "a").await;
+    insert(ana.database(), "a", "a note").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -111,7 +111,7 @@ async fn a_reload_whose_second_read_meets_the_stores_slot_again_fails_as_a_read(
 async fn a_reload_over_a_slot_under_another_key_changes_nothing() {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "a").await;
+    insert(ana.database(), "a", "a note").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -147,7 +147,7 @@ async fn a_rebuild_that_reads_below_its_first_load_forgets_the_replaced_slot() {
     use std::sync::atomic::Ordering::SeqCst;
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "a").await;
+    insert(ana.database(), "a", "a note").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     // The other history's slot at the number of Ana's next entry.
@@ -201,7 +201,7 @@ async fn a_rebuild_that_reads_below_its_first_load_forgets_the_replaced_slot() {
 async fn a_reload_that_meets_a_slot_written_at_a_deleted_number_refuses_nothing() {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "a").await;
+    insert(ana.database(), "a", "a note").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
@@ -246,7 +246,7 @@ async fn a_reload_that_meets_a_slot_written_at_a_deleted_number_refuses_nothing(
 async fn resumed_reload_over_a_deleted_slot(late: bool) {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "a").await;
+    insert(ana.database(), "a", "a note").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();

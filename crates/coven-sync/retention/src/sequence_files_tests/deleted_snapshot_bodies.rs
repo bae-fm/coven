@@ -361,8 +361,7 @@ async fn named_by_an_abandoned_reset(refused: bool) -> NamedByAnAbandonedReset {
         device.retention.pass().await.unwrap();
     }
     // A snapshot and the floor take away the slots that name the recording.
-    // The large note keeps passes from taking snapshots of their own.
-    insert_large_note(ana.database(), "large").await;
+    insert(ana.database(), "note", "a note").await;
     ana.operations.snapshot(Audience::Store).await.unwrap();
     group.clock.set(UNIX_EPOCH + coven_sync_base::GRACE + Duration::from_secs(1));
     for _ in 0..3 {

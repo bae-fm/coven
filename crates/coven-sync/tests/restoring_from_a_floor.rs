@@ -7,7 +7,7 @@ use coven_format::admin::StoreChange;
 use coven_foundation::id_source::CircleId;
 use coven_merge::Audience;
 use coven_storage::{test_utils::Faults, ObjectPath, ObjectPrefix, Storage, StorageFailure};
-use coven_sync::test_support::group::{insert, insert_large_note, pin, pins, rows, Device, Group};
+use coven_sync::test_support::group::{insert, pin, pins, rows, Device, Group};
 use coven_sync::{DamagedObject, Refusal, SyncError};
 use coven_sync_objects::snapshot_object;
 use coven_sync_sequence::test_support::MadeStores;
@@ -16,7 +16,6 @@ use coven_sync_sequence::test_support::MadeStores;
 async fn a_restored_device_opens_the_floor_copies_when_old_slots_are_deleted() {
     let group = Group::new();
     let ana = group.created().await;
-    insert_large_note(ana.database(), "large").await;
     insert(ana.database(), "a", "covered by the snapshot").await;
     ana.sync.pass().await.unwrap();
     let covered = ana.database().applied_slot().await.unwrap();
@@ -277,9 +276,8 @@ async fn a_tampered_snapshot_body_is_refused_for_its_digest() {
     }
 }
 
-/// Ana's store with a large note and a pin in a circle, and the snapshots of
-/// both that its floor names. The large note keeps the store's small later
-/// changes from asking for a snapshot.
+/// Ana's store with a note and a pin in a circle, and the snapshots of both that
+/// its floor names.
 async fn store_and_circle_snapshots(group: &Group) -> (Device, CircleId) {
     static SNAPSHOTS: MadeStores<CircleId> = MadeStores::new();
     let ([ana], gifts) = SNAPSHOTS
@@ -287,7 +285,7 @@ async fn store_and_circle_snapshots(group: &Group) -> (Device, CircleId) {
             let group = Group::on(storage);
             let ana = group.created().await;
             let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
-            insert_large_note(ana.database(), "large").await;
+            insert(ana.database(), "note", "a note").await;
             pin(ana.database(), "00000000-0000-4000-8000-000000000001", gifts, "scarf").await;
             ana.sync.pass().await.unwrap();
             ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
@@ -354,7 +352,7 @@ async fn a_circle_s_announcement_may_have_an_older_store_key_than_the_floor() {
 async fn a_store_snapshot_uploaded_before_the_store_s_key_changes_is_taken_again() {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "large").await;
+    insert(ana.database(), "note", "a note").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     let announcement = ObjectPath::slot(group.store, (ana.through().await + 1).try_into().unwrap());
@@ -388,7 +386,7 @@ async fn a_store_snapshot_waits_while_a_removed_member_has_the_newest_key() {
     let (ana, ben) = group.admitted().await;
     let carol = group.device(3).await;
     group.admit(&ana, &carol).await;
-    insert_large_note(ana.database(), "large").await;
+    insert(ana.database(), "note", "a note").await;
     ana.sync.pass().await.unwrap();
     carol.sync.pass().await.unwrap();
     // Her copies to the three members land, and her entry doesn't yet.

@@ -118,10 +118,8 @@ async fn store_capture(device: &RetentionDevice) -> Option<u32> {
 async fn no_snapshot_is_asked_for_while_the_devices_raise_waits(due: Due) {
     let (group, ana, ben) = ana_waits_to_raise_a_store_ben_raised().await;
     match due {
-        // A large note's slot is past the threshold of a snapshot of up to
-        // 1.4 MiB.
         Due::Growth => {
-            insert_large_note(ben.database(), "after").await;
+            write_note(&ben, "after", FIRST_SNAPSHOT_BYTES as usize).await;
             ben.operations.pass().await.unwrap();
         }
         Due::Grace => pass_grace(&group),
@@ -166,7 +164,7 @@ async fn ordinary_store_snapshots(device: &RetentionDevice) -> usize {
 /// raise is covered, and new slots ask for one ordinary snapshot (§16.2).
 async fn the_devices_landed_raise_is_counted_from(due: Due) {
     let (group, ana, ben) = ana_waits_to_raise_a_store_ben_raised().await;
-    insert_large_note(ben.database(), "before").await;
+    write_note(&ben, "before", FIRST_SNAPSHOT_BYTES as usize).await;
     ben.operations.pass().await.unwrap();
     ana.retention.pass().await.unwrap();
     raise_captured(&ana).await;

@@ -4,7 +4,7 @@
 
 #![cfg(feature = "test-utils")]
 use coven_storage::{ObjectPath, Storage};
-use coven_sync::test_support::group::{insert, insert_large_note, Device, Group};
+use coven_sync::test_support::group::{insert, Device, Group};
 use coven_sync::SyncError;
 
 /// A claim of Ana's lost under a floor of Ben's, and her pass that settles it.
@@ -39,7 +39,7 @@ impl SettledUnderFloor {
 async fn settle_under_floor(later: usize, compacted: bool, lost: Option<u64>) -> SettledUnderFloor {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "large").await;
+    insert(ana.database(), "note", "a note").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     let applied = ana.database().applied_slot().await.unwrap();

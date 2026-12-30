@@ -169,7 +169,6 @@ async fn leave_unannounced(
     ana: &RetentionDevice,
     ben: &RetentionDevice,
 ) -> (u64, coven_database::OperationId) {
-    insert_large_note(&ana.database, "large").await;
     insert(&ana.database, "a", "before the snapshot").await;
     // Without retention, which takes snapshots of its own.
     ana.operations.pass().await.unwrap();

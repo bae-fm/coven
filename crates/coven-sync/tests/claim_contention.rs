@@ -4,7 +4,7 @@
 #![cfg(feature = "test-utils")]
 use coven_format::admin::StoreChange;
 use coven_storage::{ObjectPath, Storage};
-use coven_sync::test_support::group::{access, insert, insert_large_note, rows, Group};
+use coven_sync::test_support::group::{access, insert, rows, Group};
 use coven_sync_objects::floor_object::FloorObject;
 
 #[tokio::test]
@@ -96,7 +96,7 @@ async fn a_stale_create_below_the_floor_is_removed_and_reclaimed_above_it() {
 async fn a_lost_claim_accepts_a_floor_past_the_slots_it_has_read() {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "large").await;
+    insert(ana.database(), "note", "a note").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     let contested = ana.database().applied_slot().await.unwrap() + 1;
@@ -144,7 +144,7 @@ async fn a_lost_claim_accepts_a_floor_past_the_slots_it_has_read() {
     ben.sync.pass().await.unwrap();
     assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
     let ids: Vec<_> = rows(ben.database()).await.into_iter().map(|(id, _)| id).collect();
-    assert_eq!(ids, ["ana", "large"]);
+    assert_eq!(ids, ["ana", "note"]);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }

@@ -71,7 +71,6 @@ async fn a_rebuild_starts_the_store_from_a_reset_body() {
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let (ana, ben) = group.admitted().await;
     let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
-    insert_large_note(ana.database(), "large").await;
     insert(ana.database(), "00000000-0000-4000-8000-0000000000a1", "store row").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().reset(Audience::Store).await.unwrap();
@@ -103,7 +102,7 @@ async fn a_rebuild_starts_the_store_from_a_reset_body() {
     }
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
     assert_eq!(pins(ben.database()).await, [(EARLY.to_string(), "early".to_string())]);
-    assert_eq!(rows(ben.database()).await.len(), 2);
+    assert_eq!(rows(ben.database()).await.len(), 1);
     let state = ben.database().store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Circle(garden)), 2);
     for device in [&ana, &ben] {
@@ -189,7 +188,7 @@ async fn a_rebuild_starts_the_store_from_a_raise_body() {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "large").await;
+    insert(ana.database(), "note", "a note").await;
     let cy = group.device(3).await;
     group.admit(&ana, &cy).await;
     cy.sync.pass().await.unwrap();

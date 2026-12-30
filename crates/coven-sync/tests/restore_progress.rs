@@ -4,7 +4,7 @@
 #![cfg(feature = "test-utils")]
 use coven_database::LoadStep;
 use coven_foundation::progress::{Progress, RecordingClock};
-use coven_sync::test_support::group::{insert, insert_large_note, pin, rows, Device, Group};
+use coven_sync::test_support::group::{insert, pin, rows, Device, Group};
 use coven_sync::test_support::sequence::assert_load_order;
 use std::sync::Arc;
 
@@ -37,7 +37,6 @@ async fn a_restore_reports_each_snapshot_then_the_slots_after_them() {
     let group = Group::new();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert_large_note(ana.database(), "large").await;
     let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
     pin(ana.database(), "00000000-0000-4000-8000-000000000001", gifts, "a scarf").await;
     insert(ana.database(), "a", "covered by the snapshot").await;

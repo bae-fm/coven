@@ -404,7 +404,6 @@ async fn a_refused_floor_replacement_with_the_floor_unchanged_advances_on_a_late
     let grace = |extra| {
         std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(extra)
     };
-    insert_large_note(&ana.database, "large").await;
     insert(&ana.database, "first", "under the first floor").await;
     ana.retention.pass().await.unwrap();
     ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
@@ -445,15 +444,15 @@ async fn a_refused_floor_replacement_with_the_floor_unchanged_advances_on_a_late
     assert!(group.storage.status(&covered).await.unwrap().is_some());
     assert!(ana.database.operations().await.unwrap().iter().all(super::is_live_body));
 
-    // The refused pass also published a growth snapshot; the next floor
-    // names it once it passes grace.
+    // The refused pass also took a snapshot, since a slot had passed grace. The
+    // next floor names it once it passes grace.
     group.clock.set(grace(3) + coven_sync_base::GRACE + coven_sync_base::GRACE);
     ana.retention.pass().await.unwrap();
     let second_floor = group.storage.status(&floor_path).await.unwrap().unwrap();
     assert_ne!(second_floor, first_floor);
     assert!(group.storage.status(&covered).await.unwrap().is_none());
     assert!(ana.database.operations().await.unwrap().iter().all(super::is_live_body));
-    assert_eq!(rows(&ana.database).await.len(), 3);
+    assert_eq!(rows(&ana.database).await.len(), 2);
     ana.database.close().await.unwrap();
 }
 

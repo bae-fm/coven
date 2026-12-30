@@ -140,17 +140,14 @@ coven_foundation::test_cases! {
 async fn a_reload_keeps_its_selected_audiences_when_a_later_floor_records_departure() {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "large").await;
-    // A large pin too, so the pass that sends the second one takes no snapshot
-    // of the circle after the first (§16.2).
-    let large: &'static str = "x".repeat(256 * 1024).leak();
+    insert(ana.database(), "note", "a note").await;
     let circle = ana.invites().create_circle("Gifts".into()).await.unwrap();
     ana.sync
         .operations()
         .administer(StoreChange::AddCircleMember { circle, member: ben.identity.member() })
         .await
         .unwrap();
-    pin(ana.database(), PIN_1, circle, large).await;
+    pin(ana.database(), PIN_1, circle, "covered").await;
     ana.sync.pass().await.unwrap();
     let first = ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
     pin(ana.database(), PIN_2, circle, "retained slot").await;
@@ -186,7 +183,7 @@ async fn a_reload_keeps_its_selected_audiences_when_a_later_floor_records_depart
     assert_eq!(ben.database().applied_slot().await.unwrap(), target);
     assert_eq!(
         pins(ben.database()).await,
-        [(PIN_1.into(), large.into()), (PIN_2.into(), "retained slot".into()),]
+        [(PIN_1.into(), "covered".into()), (PIN_2.into(), "retained slot".into()),]
     );
     ana.database().close().await.unwrap();
     ben.database().close().await.unwrap();

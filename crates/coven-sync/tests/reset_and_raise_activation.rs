@@ -190,7 +190,6 @@ async fn of_two_resets_the_first_claim_applies_and_the_other_recaptures() {
 async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "large").await;
     insert(ana.database(), "a", "before the preparation").await;
     ana.sync.pass().await.unwrap();
     let (ana, ben) = if raise {
@@ -263,7 +262,7 @@ async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
         ben.database().applied_slot().await.unwrap()
     );
     let ids: Vec<_> = rows(ana.database()).await.into_iter().map(|(id, _)| id).collect();
-    assert_eq!(ids, ["a", "large"]);
+    assert_eq!(ids, ["a"]);
     assert_eq!(rows(ana.database()).await, rows(ben.database()).await);
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
@@ -290,7 +289,6 @@ async fn a_reset_whose_suffix_is_below_the_floor_reads_no_deleted_slot() {
 async fn an_abandoned_preparation_stays_history_and_supplies_no_snapshot() {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database(), "large").await;
     insert(ana.database(), "a", "kept").await;
     ana.sync.pass().await.unwrap();
     let ordinary = ana.sync.operations().snapshot(Audience::Store).await.unwrap();

@@ -38,7 +38,6 @@ async fn gifts_before_ben() -> (Group, Device, Device, CircleId) {
 #[tokio::test]
 async fn a_newly_readable_circle_starts_from_the_floor_snapshot_announced_after_it() {
     let (group, ana, ben, gifts) = gifts_before_ben().await;
-    insert_large_note(ana.database(), "large").await;
     insert(ana.database(), "a", "store").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
@@ -71,7 +70,7 @@ async fn a_newly_readable_circle_starts_from_the_floor_snapshot_announced_after_
         pins(ben.database()).await,
         [(PIN_1.into(), "before Ben".into()), (PIN_2.into(), "after Ben".into())]
     );
-    assert_eq!(rows(ben.database()).await.len(), 2);
+    assert_eq!(rows(ben.database()).await.len(), 1);
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();

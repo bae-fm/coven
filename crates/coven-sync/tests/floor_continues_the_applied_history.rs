@@ -45,9 +45,7 @@ async fn carol_removed() -> Removed {
     let (ana, ben) = group.admitted().await;
     let carol = group.device(3).await;
     group.admit(&ana, &carol).await;
-    // The large note makes the snapshot large, so the slots after it ask for
-    // no other one (§16.2).
-    insert_large_note(ana.database(), "a").await;
+    insert(ana.database(), "a", "a note").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     for device in [&ben, &carol, &ana] {
@@ -318,8 +316,7 @@ async fn a_reload_from_a_snapshot_that_leaves_out_a_removal_changes_nothing() {
     group.admit(&ana, &carol).await;
     let dan = group.device(4).await;
     group.admit(&ana, &dan).await;
-    // A snapshot large enough that the slots after it ask for no other one.
-    insert_large_note(ana.database(), "a").await;
+    insert(ana.database(), "a", "a note").await;
     for device in [&ana, &ben, &carol, &ana] {
         device.sync.pass().await.unwrap();
     }
@@ -537,7 +534,7 @@ async fn reload_under_a_later_floor(forget: bool) {
     let (ana, ben) = group.admitted().await;
     let carol = group.device(3).await;
     group.admit(&ana, &carol).await;
-    insert_large_note(ana.database(), "a").await;
+    insert(ana.database(), "a", "a note").await;
     ana.sync.pass().await.unwrap();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
