@@ -154,58 +154,16 @@ rust_library(
 rust_test(
     name = "unit_tests",
     crate = ":coven-foundation",
-    crate_features = select({
-        "//bazel/config:dev": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:android_arm64": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//conditions:default": [],
-    }),
-    deps = select({
-        "//bazel/config:dev": [
-            "//crates/sqlive:sqlive",
-            "@crates//:tokio-1.54.1",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "//crates/sqlive:sqlive",
-            "@crates//:tokio-1.54.1",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "//crates/sqlive:sqlive",
-            "@crates//:tokio-1.54.1",
-        ],
-        "//bazel/config:android_arm64": [
-            "//crates/sqlive:sqlive",
-            "@crates//:tokio-1.54.1",
-        ],
-        "//conditions:default": [],
-    }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [],
-        "//bazel/config:linux_x86_64": [],
-        "//bazel/config:windows_x86_64": [],
-        "//bazel/config:android_arm64": [],
-        "//conditions:default": [],
-    }),
-    aliases = select({
-        "//bazel/config:dev": {},
-        "//bazel/config:linux_x86_64": {},
-        "//bazel/config:windows_x86_64": {},
-        "//bazel/config:android_arm64": {},
-        "//conditions:default": {},
-    }),
+    crate_features = [
+        "in-memory-keychain",
+        "test-utils",
+    ],
+    deps = [
+        "//crates/sqlive:sqlive",
+        "@crates//:tokio-1.54.1",
+    ],
+    proc_macro_deps = [],
+    aliases = {},
     data = [
         "//crates/panic-as-error:files",
         "//crates/sqlive:files",
@@ -226,51 +184,15 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-foundation",
-    crate_features = select({
-        "//bazel/config:dev": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:android_arm64": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//conditions:default": [],
-    }),
-    deps = select({
-        "//bazel/config:dev": [
-            "//crates/sqlive:sqlive",
-            "@crates//:tokio-1.54.1",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "//crates/sqlive:sqlive",
-            "@crates//:tokio-1.54.1",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "//crates/sqlive:sqlive",
-            "@crates//:tokio-1.54.1",
-        ],
-        "//bazel/config:android_arm64": [
-            "//crates/sqlive:sqlive",
-            "@crates//:tokio-1.54.1",
-        ],
-        "//conditions:default": [],
-    }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [],
-        "//bazel/config:linux_x86_64": [],
-        "//bazel/config:windows_x86_64": [],
-        "//bazel/config:android_arm64": [],
-        "//conditions:default": [],
-    }),
+    crate_features = [
+        "in-memory-keychain",
+        "test-utils",
+    ],
+    deps = [
+        "//crates/sqlive:sqlive",
+        "@crates//:tokio-1.54.1",
+    ],
+    proc_macro_deps = [],
     size = "medium",
     target_compatible_with = select({
         "//bazel/config:dev": [],
@@ -289,25 +211,10 @@ rust_test(
     edition = "2021",
     version = "0.1.0",
     rustc_env = {"CARGO_PKG_NAME": "coven-foundation"},
-    crate_features = select({
-        "//bazel/config:dev": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:android_arm64": [
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//conditions:default": [],
-    }),
+    crate_features = [
+        "in-memory-keychain",
+        "test-utils",
+    ],
     deps = select({
         "//bazel/config:dev": [
             "//crates/panic-as-error:panic-as-error",
@@ -393,20 +300,8 @@ rust_test(
         ],
         "//conditions:default": [],
     }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [],
-        "//bazel/config:linux_x86_64": [],
-        "//bazel/config:windows_x86_64": [],
-        "//bazel/config:android_arm64": [],
-        "//conditions:default": [],
-    }),
-    aliases = select({
-        "//bazel/config:dev": {},
-        "//bazel/config:linux_x86_64": {},
-        "//bazel/config:windows_x86_64": {},
-        "//bazel/config:android_arm64": {},
-        "//conditions:default": {},
-    }),
+    proc_macro_deps = [],
+    aliases = {},
     data = [
         "//crates/panic-as-error:files",
         "//crates/sqlive:files",

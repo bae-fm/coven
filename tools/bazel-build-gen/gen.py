@@ -20,8 +20,9 @@ resolution, so the Bazel build compiles what cargo compiles:
 
 A configuration (`Config`) is one cargo command whose resolution a Bazel
 configuration builds: the first is the workspace's tests, and bae's bridge
-scripts are others. A member crate's attributes select on the configuration
-(<config package>:<name>); a crate the configuration does not build is
+scripts are others. A member crate's attribute selects on the configuration
+(<config package>:<name>) only where the configurations that build the target
+want different values; a crate the configuration does not build is
 incompatible with it. A configuration's third-party crates come from its
 universe, a crate_universe repository whose manifest this script writes with
 the features cargo turned on.
@@ -139,7 +140,7 @@ class Config:
     # "." uses the workspace manifest and lock.
     universe_folder: str = ""
     # Whether the configuration builds the workspace's tests too, as the first
-    # one does: each test target then selects its attributes on the
+    # one does: each test target's attributes then come from the builds of the
     # configurations that test.
     tests: bool = False
 
@@ -851,31 +852,23 @@ def starlark_list(items, indent):
     return "[\n" + "".join(f"{pad}{item},\n" for item in items) + " " * indent + "]"
 
 
-def by_config(values, indent, default=None):
-    """A select over the configurations, or the value itself when every
-    configuration that builds the crate has the same one. values maps a
-    configuration's name to a rendered value."""
+def by_config(values, indent, default):
+    """The value itself when the configurations that have one agree, else a
+    select over them with `default` for the others. values maps the name of
+    each configuration that builds the target to its rendered value: the
+    target is incompatible with each other configuration (compatibility), so
+    none of those reads a value."""
     distinct = set(values.values())
-    if len(distinct) == 1 and (len(values) == len(CONFIGS) or default is None):
+    if len(distinct) == 1:
         return next(iter(distinct)).replace("\n    ", "\n")
     pad = " " * (indent + 4)
     lines = ["select({"]
     for config in CONFIGS:
         if config.name in values:
             lines.append(f'{pad}"{S.CONFIG_PACKAGE}:{config.name}": {values[config.name]},')
-    if default is not None:
-        lines.append(f'{pad}"//conditions:default": {default},')
+    lines.append(f'{pad}"//conditions:default": {default},')
     lines.append(" " * indent + "})")
     return "\n".join(lines)
-
-
-def by_test_config(values, default):
-    """A select over the configurations that test, or the value itself when
-    only the first does. values maps a configuration's name to a rendered
-    value."""
-    if len(TEST_CONFIGS) == 1:
-        return values[DEV.name].replace("\n    ", "\n")
-    return by_config(values, 4, default)
 
 
 def compatibility(configs_building):
@@ -1579,10 +1572,9 @@ class Package:
 
     def test_attrs(self, kinds, features, extra_deps=(), off=None):
         """The crate_features, deps, proc_macro_deps and aliases of a test
-        target whose dependencies are the member's of `kinds`, selected on the
-        configurations that test when there are several. `features` is None
-        for the features each configuration's build turns on. A target of
-        `off` takes them from that one build, with no select."""
+        target whose dependencies are the member's of `kinds`, from the builds
+        of the configurations that test the crate, or from the one build of
+        `off`. `features` is None for the features each build turns on."""
         builds = {off[0].name: off[1]} if off else self.tested
         values = {"crate_features": {}, "deps": {}, "proc_macro_deps": {}, "aliases": {}}
         for config in TEST_CONFIGS:
@@ -1595,10 +1587,8 @@ class Package:
             values["deps"][config.name] = starlark_list(sorted(set(d + list(extra_deps))), 8)
             values["proc_macro_deps"][config.name] = starlark_list(m, 8)
             values["aliases"][config.name] = render_aliases(a)
-        if off:
-            return {key: values[key][off[0].name].replace("\n    ", "\n") for key in values}
         defaults = {"crate_features": "[]", "deps": "[]", "proc_macro_deps": "[]", "aliases": "{}"}
-        return {key: by_test_config(values[key], defaults[key]) for key in values}
+        return {key: by_config(values[key], 4, defaults[key]) for key in values}
 
     def unit_tests(self, target, crate, features, tags=None, off=None):
         attrs = self.test_attrs(["dev"], features, off=off)

@@ -747,6 +747,84 @@ macro_rules! every_case {
                 self.assertIn("`test = false` for the target `member`", run.stderr)
 
 
+class ConfigurationSelectTest(unittest.TestCase):
+    """Where an attribute selects on the configuration: `member` is built by
+    `dev` and `linux`, which test it, and by `untested`, which does not, and
+    `worker` builds `worker` alone."""
+
+    def generate(self, *configurations):
+        """The targets of the BUILD file that the generator writes for
+        `member`, by name, with `configurations` beside the ones above."""
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = Path(temporary) / "workspace"
+            write_crate(workspace / "helper", "helper", "")
+            write_crate(workspace / "worker", "worker", "")
+            write_crate(
+                workspace / "member",
+                "member",
+                '\n[features]\nextra = []\n\n[dependencies]\nhelper = { path = "../helper" }\n',
+            )
+            (workspace / "member/build.rs").write_text("fn main() {}\n")
+            (workspace / "member/tests").mkdir()
+            (workspace / "member/tests/it.rs").write_text("")
+            (workspace / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["helper", "member", "worker"]\nresolver = "2"\n'
+            )
+            (workspace / "bazel").mkdir()
+            (workspace / "bazel/build_gen_config.py").write_text(
+                "CONFIGS = [\n"
+                '    Config("dev", [HOST], ["--workspace"], universe_folder="bazel/dev-crates"),\n'
+                f'    Config("linux", ["{LINUX}"], ["--workspace"], tests=True),\n'
+                f'    Config("untested", ["{LINUX}"], ["--workspace"]),\n'
+                f'    Config("worker", ["{LINUX}"], ["-p", "worker"]),\n'
+                + "".join(f"    {configuration},\n" for configuration in configurations)
+                + "]\n"
+                "PACKAGE_LIST = False\n"
+            )
+            env = dict(os.environ, CARGO=CARGO, RUSTC=RUSTC, CARGO_HOME=str(Path(temporary) / "cargo"))
+            subprocess.run([CARGO, "generate-lockfile", "--offline"], cwd=workspace, env=env, check=True)
+            subprocess.run([sys.executable, str(GENERATOR), "--root", str(workspace)], env=env, check=True)
+            build = (workspace / "member/BUILD.bazel").read_text()
+        targets = {}
+        for text in build.split("\n)\n"):
+            name = text.partition('\n    name = "')[2].partition('"')[0]
+            targets[name] = text + "\n"
+        return targets
+
+    def test_configurations_that_agree_give_no_select(self):
+        targets = self.generate()
+        for name in ("build_script", "member", "unit_tests", "doc_tests", "test_it"):
+            attributes = targets[name].partition("    target_compatible_with = ")[0]
+            self.assertIn("    deps = [", attributes, name)
+            self.assertNotIn("select(", attributes, name)
+        # The target is incompatible with `worker`, which builds no `member`.
+        self.assertIn('"//conditions:default": ["@platforms//:incompatible"],', targets["member"])
+
+    def test_configurations_that_differ_give_a_select_with_its_default(self):
+        targets = self.generate(
+            f'Config("extra", ["{LINUX}"], ["--workspace", "--features", "member/extra"], tests=True)'
+        )
+
+        def selected(*configurations):
+            """crate_features where `extra` alone turns on the feature."""
+            return (
+                "    crate_features = select({\n"
+                + "".join(f'        "//bazel/config:{name}": [],\n' for name in configurations)
+                + '        "//bazel/config:extra": [\n'
+                '            "extra",\n'
+                "        ],\n"
+                '        "//conditions:default": [],\n'
+                "    }),\n"
+            )
+
+        for name in ("build_script", "member"):
+            self.assertIn(selected("dev", "linux", "untested"), targets[name], name)
+        for name in ("unit_tests", "doc_tests", "test_it"):
+            self.assertIn(selected("dev", "linux"), targets[name], name)
+        # The dependencies agree.
+        self.assertIn('    deps = [\n        "//helper:helper",\n    ] + [\n', targets["member"])
+
+
 class CargoCallsTest(unittest.TestCase):
     """What one run starts, for a workspace whose configurations `dev` and
     `again` are the same cargo command."""

@@ -196,66 +196,18 @@ rust_test(
     compile_data = [
         "//crates/coven-format:fixtures/confirmation-numbers.txt",
     ],
-    crate_features = select({
-        "//bazel/config:dev": [
-            "block-store",
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "block-store",
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "block-store",
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:android_arm64": [
-            "block-store",
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//conditions:default": [],
-    }),
-    deps = select({
-        "//bazel/config:dev": [
-            "//crates/coven-foundation:coven-foundation",
-            "@crates//:serde_json-1.0.157",
-            "@crates//:tempfile-3.27.0",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "//crates/coven-foundation:coven-foundation",
-            "@crates//:serde_json-1.0.157",
-            "@crates//:tempfile-3.27.0",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "//crates/coven-foundation:coven-foundation",
-            "@crates//:serde_json-1.0.157",
-            "@crates//:tempfile-3.27.0",
-        ],
-        "//bazel/config:android_arm64": [
-            "//crates/coven-foundation:coven-foundation",
-            "@crates//:serde_json-1.0.157",
-            "@crates//:tempfile-3.27.0",
-        ],
-        "//conditions:default": [],
-    }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [],
-        "//bazel/config:linux_x86_64": [],
-        "//bazel/config:windows_x86_64": [],
-        "//bazel/config:android_arm64": [],
-        "//conditions:default": [],
-    }),
-    aliases = select({
-        "//bazel/config:dev": {},
-        "//bazel/config:linux_x86_64": {},
-        "//bazel/config:windows_x86_64": {},
-        "//bazel/config:android_arm64": {},
-        "//conditions:default": {},
-    }),
+    crate_features = [
+        "block-store",
+        "in-memory-keychain",
+        "test-utils",
+    ],
+    deps = [
+        "//crates/coven-foundation:coven-foundation",
+        "@crates//:serde_json-1.0.157",
+        "@crates//:tempfile-3.27.0",
+    ],
+    proc_macro_deps = [],
+    aliases = {},
     data = [
         "//crates/coven-foundation:files",
         ":files",
@@ -274,59 +226,17 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":coven-crypto",
-    crate_features = select({
-        "//bazel/config:dev": [
-            "block-store",
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "block-store",
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "block-store",
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//bazel/config:android_arm64": [
-            "block-store",
-            "in-memory-keychain",
-            "test-utils",
-        ],
-        "//conditions:default": [],
-    }),
-    deps = select({
-        "//bazel/config:dev": [
-            "//crates/coven-foundation:coven-foundation",
-            "@crates//:serde_json-1.0.157",
-            "@crates//:tempfile-3.27.0",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "//crates/coven-foundation:coven-foundation",
-            "@crates//:serde_json-1.0.157",
-            "@crates//:tempfile-3.27.0",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "//crates/coven-foundation:coven-foundation",
-            "@crates//:serde_json-1.0.157",
-            "@crates//:tempfile-3.27.0",
-        ],
-        "//bazel/config:android_arm64": [
-            "//crates/coven-foundation:coven-foundation",
-            "@crates//:serde_json-1.0.157",
-            "@crates//:tempfile-3.27.0",
-        ],
-        "//conditions:default": [],
-    }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [],
-        "//bazel/config:linux_x86_64": [],
-        "//bazel/config:windows_x86_64": [],
-        "//bazel/config:android_arm64": [],
-        "//conditions:default": [],
-    }),
+    crate_features = [
+        "block-store",
+        "in-memory-keychain",
+        "test-utils",
+    ],
+    deps = [
+        "//crates/coven-foundation:coven-foundation",
+        "@crates//:serde_json-1.0.157",
+        "@crates//:tempfile-3.27.0",
+    ],
+    proc_macro_deps = [],
     size = "medium",
     target_compatible_with = select({
         "//bazel/config:dev": [],

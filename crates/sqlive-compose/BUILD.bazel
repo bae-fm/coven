@@ -56,46 +56,13 @@ rust_library(
 rust_test(
     name = "unit_tests",
     crate = ":sqlive-compose",
-    crate_features = select({
-        "//bazel/config:dev": [
-            "compiler",
-            "growth",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "compiler",
-            "growth",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "compiler",
-            "growth",
-        ],
-        "//bazel/config:android_arm64": [
-            "compiler",
-            "growth",
-        ],
-        "//conditions:default": [],
-    }),
-    deps = select({
-        "//bazel/config:dev": [],
-        "//bazel/config:linux_x86_64": [],
-        "//bazel/config:windows_x86_64": [],
-        "//bazel/config:android_arm64": [],
-        "//conditions:default": [],
-    }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [],
-        "//bazel/config:linux_x86_64": [],
-        "//bazel/config:windows_x86_64": [],
-        "//bazel/config:android_arm64": [],
-        "//conditions:default": [],
-    }),
-    aliases = select({
-        "//bazel/config:dev": {},
-        "//bazel/config:linux_x86_64": {},
-        "//bazel/config:windows_x86_64": {},
-        "//bazel/config:android_arm64": {},
-        "//conditions:default": {},
-    }),
+    crate_features = [
+        "compiler",
+        "growth",
+    ],
+    deps = [],
+    proc_macro_deps = [],
+    aliases = {},
     data = [
         "//crates/sqlive-compose-macros:files",
         "//crates/sqlive-reads:files",
@@ -115,39 +82,12 @@ rust_test(
 rust_doc_test(
     name = "doc_tests",
     crate = ":sqlive-compose",
-    crate_features = select({
-        "//bazel/config:dev": [
-            "compiler",
-            "growth",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "compiler",
-            "growth",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "compiler",
-            "growth",
-        ],
-        "//bazel/config:android_arm64": [
-            "compiler",
-            "growth",
-        ],
-        "//conditions:default": [],
-    }),
-    deps = select({
-        "//bazel/config:dev": [],
-        "//bazel/config:linux_x86_64": [],
-        "//bazel/config:windows_x86_64": [],
-        "//bazel/config:android_arm64": [],
-        "//conditions:default": [],
-    }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [],
-        "//bazel/config:linux_x86_64": [],
-        "//bazel/config:windows_x86_64": [],
-        "//bazel/config:android_arm64": [],
-        "//conditions:default": [],
-    }),
+    crate_features = [
+        "compiler",
+        "growth",
+    ],
+    deps = [],
+    proc_macro_deps = [],
     size = "medium",
     target_compatible_with = select({
         "//bazel/config:dev": [],
