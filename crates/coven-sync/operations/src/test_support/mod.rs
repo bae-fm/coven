@@ -305,7 +305,6 @@ pub fn operations(
         dependencies.member.clone(),
         dependencies.directory.clone(),
         dependencies.device,
-        dependencies.state.clone(),
         dependencies.waits.clone(),
     )
 }
@@ -331,7 +330,7 @@ impl Operations {
     /// Journal an admin change in a write of the device's own, as the app's
     /// write step does, and ask for a pass.
     pub async fn journal(&self, change: StoreChange) -> OperationId {
-        let (device, state) = (self.device, self.state.clone());
+        let (device, state) = (self.device, self.history.shown_state());
         let held = self.member.read().unwrap().unwrap();
         self.database
             .write_as(move |sql| {
@@ -363,7 +362,7 @@ impl Operations {
         ids: &coven_foundation::id_source::IdSourceRef,
         name: &str,
     ) -> Result<(CircleId, OperationId), SyncError> {
-        let (device, state) = (self.device, self.state.clone());
+        let (device, state) = (self.device, self.history.shown_state());
         let held = self.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
         let circle = CircleId(ids.new_id());
         let key = KeyId(ids.new_id());
@@ -414,7 +413,7 @@ impl Operations {
         member: coven_foundation::id_source::MemberId,
         keys: coven_crypto::MemberPublicKeys,
     ) -> Result<Option<OperationId>, SyncError> {
-        let (device, state) = (self.device, self.state.clone());
+        let (device, state) = (self.device, self.history.shown_state());
         let held = self.member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
         self.database
             .write_as(move |sql| {

@@ -284,6 +284,12 @@ async fn sealed_slot_bytes_request_the_first_snapshot_while_the_parts_are_below_
     ana.database.close().await.unwrap();
 }
 
+/// How many sequence operations `device`'s journal holds.
+async fn sequence_operations(device: &RetentionDevice) -> usize {
+    let records = device.database.operations().await.unwrap();
+    records.iter().filter(|record| record.kind == coven_database::operation_kind::SEQUENCE).count()
+}
+
 /// A reset preparation that a later announcement covers is abandoned: the
 /// journal deletes its uploaded body, and a deletion that fails stays in the
 /// journal with a pending record until the retry deletes it (§16.3, §11.3).
@@ -328,9 +334,10 @@ async fn an_abandoned_preparation_deletes_its_body_and_keeps_a_failed_deletion()
             ..Faults::none()
         })
         .await;
-    assert!(ana.retention.retry_pending_operation(operation).await.is_err());
+    ana.retention.retry_pending_operation(operation).await.unwrap();
     assert!(group.storage.status(&body).await.unwrap().is_some());
-    assert_eq!(ana.database.operations().await.unwrap().len(), 1);
+    // The pass goes on to retention, which journals work of its own.
+    assert_eq!(sequence_operations(&ana).await, 1);
     let pending = ana.database.pending::<coven_sync_base::PendingRecord>().await.unwrap();
     assert!(
         pending.iter().any(|record| matches!(
@@ -342,7 +349,7 @@ async fn an_abandoned_preparation_deletes_its_body_and_keeps_a_failed_deletion()
     group.storage.set_faults(Faults::none()).await;
     ana.retention.retry_pending_operation(operation).await.unwrap();
     assert!(group.storage.status(&body).await.unwrap().is_none());
-    assert!(ana.database.operations().await.unwrap().is_empty());
+    assert_eq!(sequence_operations(&ana).await, 0);
     for device in [&ana, &ben] {
         device.database.close().await.unwrap();
     }
@@ -790,4 +797,134 @@ coven_foundation::test_cases! {
     a_byte_changed_on_the_way_is_read_again;
     a_snapshot_prefix_changed_on_the_way_is_read_again_not_refused(true);
     a_snapshot_body_changed_on_the_way_is_read_again_not_refused(false);
+}
+
+/// A snapshot's claim stays open when its slot create fails. The pass goes on
+/// and writes the floor, which claims no slot, while the app's rename waits
+/// with no record of its own, and lands in the pass that ends the claim
+/// (§11.4).
+#[tokio::test]
+async fn an_open_claim_holds_back_other_sequence_work_and_no_more() {
+    use coven_merge::Audience;
+    use coven_sync_operations::{Request, SnapshotRequest};
+    let group = RetentionGroup::new();
+    let ana = group.created().await;
+    insert(&ana.database, "published", "kept by snapshot").await;
+    ana.retention.pass().await.unwrap();
+    ana.operations.snapshot(Audience::Store).await.unwrap();
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+    let snapshot = ana
+        .operations
+        .start_request_row(
+            Request::Snapshot(SnapshotRequest {
+                audience: Audience::Store,
+                purpose: coven_format::sequence::Purpose::Ordinary,
+            }),
+            coven_database::operation_kind::COVEN,
+        )
+        .await
+        .unwrap();
+    let rename = ana
+        .operations
+        .journal(coven_format::admin::StoreChange::RenameStore { name: "Ours".into() })
+        .await;
+    let next = ana.database.applied_slot().await.unwrap() + 1;
+    let slot = ObjectPath::slot(group.store, next.try_into().unwrap());
+    group
+        .storage
+        .set_faults(Faults {
+            create_failures: [(slot, (StorageFailure::Network, 500))].into(),
+            ..Faults::none()
+        })
+        .await;
+    let floor = ObjectPath::floor(group.store);
+    assert!(group.storage.status(&floor).await.unwrap().is_none());
+    // The second pass runs while the snapshot's backoff holds.
+    for _ in 0..2 {
+        ana.retention.pass().await.unwrap();
+        let claim = ana.database.current_claim().await.unwrap().unwrap();
+        assert_eq!(claim.work, coven_database::ClaimWork::Operation(snapshot));
+        assert_eq!(
+            ana.database.operation_pending::<coven_sync_base::PendingRecord>(rename).await.unwrap(),
+            None
+        );
+    }
+    assert!(group.storage.status(&floor).await.unwrap().is_some());
+
+    group.storage.set_faults(Faults::none()).await;
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(120));
+    ana.retention.pass().await.unwrap();
+    assert!(matches!(
+        ana.operations.outcome(rename).await,
+        Some(coven_sync_base::ChangeOutcome::Landed(_))
+    ));
+    assert!(ana.database.current_claim().await.unwrap().is_none());
+    ana.database.close().await.unwrap();
+}
+
+/// Ben's pass asks for a snapshot of Garden, and Ana deletes the circle while
+/// its body uploads. The snapshot ends refused, and the pass goes on (§11.4).
+#[tokio::test]
+async fn work_a_pass_starts_that_ends_refused_leaves_the_pass_going() {
+    use coven_format::admin::StoreChange;
+    let group = RetentionGroup::new();
+    let (ana, ben) = group.admitted().await;
+    let garden = ana.operations.create_circle(&ana.ids, "Garden").await.unwrap();
+    ana.operations
+        .administer(StoreChange::AddCircleMember { circle: garden, member: ben.identity.member() })
+        .await
+        .unwrap();
+    ben.retention.pass().await.unwrap();
+    // Enough to ask for Garden's first snapshot, sent without retention so
+    // that the next pass asks for it.
+    ben.database
+        .write(move |sql| {
+            sql.execute(
+                "INSERT INTO pins VALUES('00000000-0000-4000-8000-000000000001',?1,?2)",
+                (garden.to_string(), "x".repeat(2 * 1024 * 1024)),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    ben.operations.pass().await.unwrap();
+
+    let (uploading, observed) = tokio::sync::oneshot::channel();
+    let (resume, held) = tokio::sync::oneshot::channel();
+    group
+        .storage
+        .hold_next_creation(coven_storage::ObjectPrefix::all(group.store), uploading, held)
+        .await;
+    let delete = async {
+        observed.await.unwrap();
+        ana.operations.administer(StoreChange::DeleteCircle { circle: garden }).await.unwrap();
+        resume.send(()).unwrap();
+    };
+    let (passed, ()) = tokio::time::timeout(coven_foundation::clock::HANG_GUARD, async {
+        tokio::join!(ben.retention.pass(), delete)
+    })
+    .await
+    .unwrap();
+    passed.unwrap();
+    assert!(ben.database.operations().await.unwrap().is_empty());
+    let created: Vec<_> = ben
+        .storage
+        .request_trace()
+        .into_iter()
+        .filter(|request| {
+            matches!(request, coven_storage::test_utils::MemoryRequest::Create(path)
+                if path.snapshot_id().is_some())
+        })
+        .collect();
+    let [coven_storage::test_utils::MemoryRequest::Create(body)] = &created[..] else {
+        panic!("the pass asked for Garden's snapshot: {created:?}");
+    };
+    assert!(group.storage.status(body).await.unwrap().is_none(), "the refusal was undone");
+    for device in [&ana, &ben] {
+        device.database.close().await.unwrap();
+    }
 }

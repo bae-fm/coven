@@ -210,6 +210,181 @@ async fn close(devices: &[&OperationsDevice]) {
     }
 }
 
+/// The store snapshot Ben's device journals as its own work, and the path
+/// of the body it uploads before it claims a slot.
+async fn journal_store_snapshot(
+    group: &OperationsGroup,
+    ben: &OperationsDevice,
+) -> (coven_database::OperationId, ObjectPath) {
+    let number = ben.database().reserve_snapshot_number().await.unwrap().get() + 1;
+    let id =
+        coven_format::admin::SnapshotId { audience: Audience::Store, device: ben.device, number };
+    let body = snapshot_object::path(group.store, &id).unwrap();
+    let request = crate::Request::Snapshot(crate::SnapshotRequest {
+        audience: Audience::Store,
+        purpose: coven_format::sequence::Purpose::Ordinary,
+    });
+    let operation = ben
+        .operations
+        .start_request_row(request, coven_database::operation_kind::COVEN)
+        .await
+        .unwrap();
+    (operation, body)
+}
+
+async fn pending_of(
+    device: &OperationsDevice,
+    operation: coven_database::OperationId,
+) -> Option<PendingRecord> {
+    device.database().operation_pending::<PendingRecord>(operation).await.unwrap()
+}
+
+/// Storage refuses the first operation's upload. The pass keeps the refusal
+/// with its cause in that operation's record and finishes the second, and a
+/// call of the app that runs the first again receives the refusal (§11.4).
+#[tokio::test]
+async fn a_pass_goes_on_after_an_operation_fails() {
+    let (group, ana, ben) = household().await;
+    let (snapshot, body) = journal_store_snapshot(&group, &ben).await;
+    let rename = ben.operations.journal(StoreChange::RenameStore { name: "Ben's".into() }).await;
+    ben.storage
+        .set_faults(Faults {
+            create_failures: [(body, (StorageFailure::Network, 500))].into(),
+            ..Faults::none()
+        })
+        .await;
+    ben.operations.pass().await.unwrap();
+    let refused = pending_of(&ben, snapshot).await.unwrap();
+    assert!(
+        matches!(refused.reason, PendingReason::Storage { failure: StorageFailure::Network, .. }),
+        "{refused:?}"
+    );
+    assert!(refused.cause.is_some(), "{refused:?}");
+    assert!(matches!(ben.operations.outcome(rename).await, Some(ChangeOutcome::Landed(_))));
+
+    group.clock.set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(10));
+    let called = ben.operations.settle_operations().await;
+    assert!(
+        matches!(&called, Err(SyncError::Storage(error))
+            if error.failure() == StorageFailure::Network),
+        "{called:?}"
+    );
+    close(&[&ana, &ben]).await;
+}
+
+/// A bug an operation hits as a pass resumes it reaches the sink once,
+/// whether it left a claim open or not (E15).
+async fn a_bug_in_a_resumed_operation(claimed: bool) {
+    let (group, ana, ben) = household().await;
+    let (snapshot, body) = journal_store_snapshot(&group, &ben).await;
+    let next = ben.database().applied_slot().await.unwrap() + 1;
+    let path = if claimed { ObjectPath::slot(group.store, next.try_into().unwrap()) } else { body };
+    let bug = coven_foundation::task::Bug::new("create an object", "the provider broke");
+    ben.storage
+        .set_faults(Faults { create_bugs: [(path, bug.clone())].into(), ..Faults::none() })
+        .await;
+    ben.operations.pass().await.unwrap();
+    assert!(pending_of(&ben, snapshot).await.is_some());
+    assert_eq!(ben.database().current_claim().await.unwrap().is_some(), claimed);
+    assert_eq!(group.bugs.take(), [bug]);
+    close(&[&ana, &ben]).await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_bug_in_a_resumed_operation;
+    a_bug_in_a_resumed_operations_upload_reaches_the_sink_once(false);
+    a_bug_in_a_resumed_operations_claim_reaches_the_sink_once(true);
+}
+
+/// Ben's snapshot keeps its claim open and waits out its retry. A call of the
+/// app made then runs nothing else: the rename it passes over gets no record
+/// (§11.4).
+#[tokio::test]
+async fn a_call_passes_over_operations_behind_an_open_claim() {
+    let (group, ana, ben) = household().await;
+    let (snapshot, _) = journal_store_snapshot(&group, &ben).await;
+    let rename = ben.operations.journal(StoreChange::RenameStore { name: "Ben's".into() }).await;
+    let next = ben.database().applied_slot().await.unwrap() + 1;
+    let slot = ObjectPath::slot(group.store, next.try_into().unwrap());
+    ben.storage
+        .set_faults(Faults {
+            create_failures: [(slot, (StorageFailure::Network, 500))].into(),
+            ..Faults::none()
+        })
+        .await;
+    ben.operations.pass().await.unwrap();
+    ben.operations.settle_operations().await.unwrap();
+    let claim = ben.database().current_claim().await.unwrap().unwrap();
+    assert_eq!(claim.work, coven_database::ClaimWork::Operation(snapshot));
+    assert_eq!(pending_of(&ben, rename).await, None);
+    close(&[&ana, &ben]).await;
+}
+
+/// Ben's rename has its claim open when Ana binds the pair he keeps as his
+/// candidate, taking the rename's slot. The rename stops before it claims with
+/// the retired pair, keeps no record, and lands once the new pair is installed
+/// (§12.3).
+#[tokio::test]
+async fn an_operation_stopped_by_a_retired_pair_keeps_no_record() {
+    let (group, ana, ben) = household().await;
+    let candidate = coven_format::test_utils::keys_from_seed(12);
+    let public = candidate.public_keys();
+    // Kept as a replacement keeps it, recorded before custody (§12.3).
+    ben.database().hold_member_keys(vec![public]).await.unwrap();
+    let identity = ben.member.read().unwrap().unwrap().with_candidate(candidate);
+    ben.member.persist(&identity).unwrap();
+    let rename = ben.operations.journal(StoreChange::RenameStore { name: "Ben's".into() }).await;
+    let next = ben.database().applied_slot().await.unwrap() + 1;
+    let slot = ObjectPath::slot(group.store, next.try_into().unwrap());
+    ben.storage
+        .set_faults(Faults {
+            create_failures: [(slot, (StorageFailure::Network, 500))].into(),
+            ..Faults::none()
+        })
+        .await;
+    ben.operations.pass().await.unwrap();
+    ben.storage.set_faults(Faults::none()).await;
+    ana.operations.replace_member_keys_for(ben.identity.member(), public).await.unwrap();
+
+    ben.operations.retry_pending_operation(rename).await.unwrap();
+    assert_eq!(pending_of(&ben, rename).await, None);
+    assert_eq!(ben.operations.outcome(rename).await, None, "the rename still runs");
+
+    ben.member.persist(&identity.activate(&public).unwrap()).unwrap();
+    ben.operations.pass().await.unwrap();
+    assert!(matches!(ben.operations.outcome(rename).await, Some(ChangeOutcome::Landed(_))));
+    close(&[&ana, &ben]).await;
+}
+
+/// A claim of the send queue's writes is open: a pass's work journals nothing
+/// (§11.4).
+#[tokio::test]
+async fn work_a_pass_starts_waits_for_a_claim_of_the_writes() {
+    let (group, ana, ben) = household().await;
+    insert(ben.database(), "a", "held by its claim").await;
+    let next = ben.database().applied_slot().await.unwrap() + 1;
+    let slot = ObjectPath::slot(group.store, next.try_into().unwrap());
+    ben.storage
+        .set_faults(Faults {
+            create_failures: [(slot, (StorageFailure::Network, 500))].into(),
+            ..Faults::none()
+        })
+        .await;
+    assert!(matches!(ben.operations.pass().await, Err(SyncError::Storage(_))));
+    let mut session = ben.history.lock().await;
+    let member = ben.member.read().unwrap().unwrap();
+    let mut ring = ben.sequence.ring(&mut session, &member).await.unwrap();
+    let request = crate::Request::Snapshot(crate::SnapshotRequest {
+        audience: Audience::Store,
+        purpose: coven_format::sequence::Purpose::Ordinary,
+    });
+    ben.operations.start_in_pass(&mut session, &mut ring, &member, request, "coven").await.unwrap();
+    drop(session);
+    assert!(ben.database().operations().await.unwrap().is_empty());
+    close(&[&ana, &ben]).await;
+}
+
 /// Ben removes his own device, and the provider stores the removal but loses
 /// the reply, as a crash mid-claim would. His next pass reads the removal
 /// before settling the claim; applying it ends the removal landed at its
@@ -221,7 +396,10 @@ async fn applying_this_devices_removal_ends_its_operations_whatever_its_claim_sa
     let removal = ben.operations.journal(StoreChange::RemoveDevice { device: ben.device }).await;
     let rename = ben.operations.journal(StoreChange::RenameStore { name: "Ben's".into() }).await;
     ben.storage.set_faults(Faults { refuse_after_storing: 1, ..Faults::none() }).await;
-    assert!(matches!(ben.operations.pass().await, Err(SyncError::Storage(_))));
+    ben.operations.pass().await.unwrap();
+    let refused = pending_of(&ben, removal).await.unwrap();
+    assert!(matches!(refused.reason, PendingReason::Storage { .. }), "{refused:?}");
+    assert_eq!(pending_of(&ben, rename).await, None);
     let claim = ben.database().current_claim().await.unwrap().unwrap();
     assert_eq!(claim.work, coven_database::ClaimWork::Operation(removal));
     assert_eq!(claim.settlement, coven_database::ClaimSettlement::Unknown);

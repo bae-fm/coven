@@ -154,7 +154,7 @@ A commit can be refused for these local reasons:
 | A SQL constraint, a trigger, or coven's own SQL access rules | the write breaks the schema or touches what the app may not | §4, §9 |
 | Not a member of the row's circle, a bad audience, a bad row key | judged against locally applied state | §9.2, §15 |
 | `AudienceReloading` | that audience is being replaced by a reset, breaking-raise or newly-readable-circle reload | §16.5 |
-| `MemberKeysChanging` | the member is replacing their own keys | §12.3 |
+| `MemberKeysChanging` | the member is replacing their own keys; a call that runs journaled operations returns it while the retired pair is still installed | §12.3 |
 | `DbError::ClockOutOfRange` | no valid timestamp can be made | §7.2 |
 | Representation checks, such as `DbError::TooLarge` | the write can't be stored as a write record; one write's plaintext must fit SQLite's 1 GB value limit | §6.3 |
 | `FileUnknown`, `FileUnreferenced`, `FileWriteOnce` | a reference names no file of the row's audience, a staged file has no reference, or a write-once reference would change | §17.2, §17.3 |
@@ -323,7 +323,9 @@ then.
 #### 2.8 Visible failures
 
 A blocked slot, operation, file or cleanup names its first unmet condition to the
-local app (§19.1). Work that is still allowed continues meanwhile.
+local app (§19.1). An operation that waits for another operation's claim or for
+a new member pair shows the condition through that other operation's record
+(§11.4). Work that is still allowed continues meanwhile.
 
 #### 2.9 What the proofs cover
 
@@ -4308,13 +4310,31 @@ snapshot body is deleted (§16.3).
   there. It stays listed until a write acknowledges it, a step too: Ana's app
   marks its row about removing Dan as done in the write that acknowledges the
   removal's outcome.
-- **Waits are visible.** Each wait records its first unmet condition (§19.1). The
-  app may ask for a retry, but it can't discard a reload or provider work that is
-  required. A retry is a step of a write (§4): the operation's pending record and
-  retry wait end in that write, with or without storage, and its commit asks for
-  a pass, which runs the operation once storage is connected. A record that never
-  retries, or only after an update not installed yet, refuses the retry and fails
-  the write.
+- **A pass goes on after an operation fails.** The operation's record keeps the
+  failure with its cause (§19.1), a bug it hit goes to the app's bug sink, and
+  the pass takes its later steps unless this device has stopped. The pass's end
+  reports a failed operation of coven's own, such as a snapshot or a raise;
+  the record reports one the app's write journaled. A call of the app that runs
+  journaled operations before its own work returns the failure of one.
+- **Other sequence work waits for an open claim.** A device keeps one claim
+  open at a time (§5.1), for an operation or for its queued writes. While one
+  is open, a pass and a call of the app run one journaled operation alone, the
+  one that has the claim, and the pass starts no key copy, raise, snapshot or
+  rotation and runs no invite's entry. Once the claim ends, the journaled ones
+  run in the same pass, unless it bound a new pair for this member (§12.3) or
+  an invite's entry ended it, which asks for another pass. Steps that claim no
+  slot run meanwhile.
+- **Waits are visible.** Each wait records its first unmet condition (§19.1).
+  An operation that waits behind another's open claim, or behind a pair a
+  replacement retired (§12.3), has no record of its own, and `coven_operations`
+  shows it as running. The record of the operation that has the claim says what
+  is awaited behind a claim, and the record of the member's key replacement says
+  it behind a retired pair. The app may ask for a retry, but it can't discard a
+  reload or provider work that is required. A retry is a step of a write (§4):
+  the operation's pending record and retry wait end in that write, with or
+  without storage, and its commit asks for a pass, which runs the operation once
+  storage is connected. A record that never retries, or only after an update not
+  installed yet, refuses the retry and fails the write.
 - **Asking again runs the journaled work.** Ana restores Household on her
   laptop, and Dropbox refuses the laptop's sign-in as it sends its
   registration. Nothing is stored, and the registration waits, its claim
@@ -4330,8 +4350,9 @@ snapshot body is deleted (§16.3).
   S3 key (§14.3) runs the journaled one the same way. A record that refuses
   a retry refuses the call too.
   A member's replacement of their own keys (§12.3) keeps one entry for its
-  new pair. Once it is journaled, asking again runs that one, and a pass runs
-  it with the other journaled operations while the replacement waits on it.
+  new pair. Once the device has journaled that entry, asking again runs it, and
+  a pass runs it with the other journaled operations while the replacement
+  waits on it.
 - **Occupied paths.** Preparation that creates objects outside the sequence (a
   snapshot, a join request) uses fixed paths. An occupied one
   counts as this attempt's only under §19.3's complete byte comparison with what
@@ -4796,6 +4817,32 @@ Ana replaces her own keys:
 
 The pause lifts only after step 5, once custody and the restore code are in
 place.
+
+The device claims no slot and signs no floor with a pair that is no longer
+Ana's. Once the replacement lands, her device still has the old pair installed
+until the replacement installs the new one, and other devices don't count what
+the old pair signs after the replacement (§14.1;
+[`operations_straddle_replacement`](proofs/sequence/CovenSequence/MemberKeyReplacement.lean)).
+Meanwhile:
+
+- A pass runs the one operation that has the open claim, and starts no work. A
+  forward step of an operation stops without a record of its own, and runs once
+  the new pair is installed.
+- A call that runs journaled operations, such as rotating a key, returns
+  `MemberKeysChanging` before it claims anything. The app calls again once the
+  replacement has installed its pair.
+- A pass captures and writes no floor. A floor signed before the replacement
+  keeps its bytes, and is written once the new pair is installed. A floor
+  captured before the replacement and not yet signed is proposed again later,
+  since the new pair can't sign for its slot (§16.4).
+- The replacement installs the pair in the first pass after the slot lands,
+  whatever its retry wait and pending record say, since installing claims
+  nothing. It first ends the entry's claim if that is still open, which sends
+  nothing, and then asks for another pass.
+
+Step 2 waits while another operation's claim is open, since nothing sends then,
+and so does the replacement's own entry (§11.4). The app's call returns the
+wait that the drain of the queue records, and a later pass goes on by itself.
 
 Step 2 is why the pause exists. A write Ana made before the replacement is signed
 with her old signing key. Once the replacement applies, writes under that key are
@@ -11519,6 +11566,10 @@ The app reads the list with `pending()`, or as a live query over the
   changes, not on every retry.
 - **A stuck slot has one record** naming its cause (§5.4). Coven doesn't add a
   wait for every later slot it can't reach.
+- **An operation that waits for another has no record.** Behind an open claim,
+  the record of the operation that has the claim names the condition; behind a
+  pair a replacement retired, the record of the member's key replacement does
+  (§11.4).
 - **The other subjects** are writes, key copies, snapshots, uploads, downloads,
   pins coven keeps, moves, operations, history deletion, audiences, joins and the connection. A
   key copy's record names the exact recipient key. An upload's record and a
@@ -16189,6 +16240,7 @@ Write-ups explain each model and state its assumptions:
 | Key preparation, of an audience key or of a member's own new pair, records only identities and public commitments; a restart reuses saved material before publishing | `saved_before_prepared`, `restart_reuses_saved`, `journal_depends_only_on_commitment` | `proofs/sequence/CovenSequence/KeyCustody.lean` | §12.3, §12.4 |
 | A replacement applies only while the pair it expects is current; once one applies, its member never has the replaced pair again, so a competing replacement, and every retry of it, is refused at every later slot | `replaced_never_current`, `competing_replacement_refused` | `proofs/sequence/CovenSequence/MemberKeyReplacement.lean` | §10.4, §11.2, §12.3 |
 | Replacing one's own keys, every write under the old pair lands before the replacement's slot and every write under the new pair after it; once the replacement lands, writes resume only with the new pair kept, installed and its restore code refreshed, and a write meanwhile is refused | `writes_straddle_replacement`, `pause_lifts_after_install` | `proofs/sequence/CovenSequence/MemberKeyReplacement.lean` | §12.3 |
+| *Body.* Replacing one's own keys, every slot the device's other operations claim under the old pair is before the replacement's, and every one under the new pair after it | `operations_straddle_replacement` | `proofs/sequence/CovenSequence/MemberKeyReplacement.lean` | §12.3 |
 | After a rejected self-replacement's child claim is undone, an unheld binding keeps the pause; a current candidate is installed, and undo may release the pause only under the held active pair | `unheld_keeps_pause`, `candidate_installs`, `undo_requires_active` | `proofs/sequence/CovenSequence/MemberKeyReplacement.lean` | §12.3 |
 | A device's custody holds a member's new S3 key only where history records it or an entry for it is journaled, whatever kill cuts the call; an entry that finds the old key in custody ends without claiming; from every reachable state coven's own steps end with no entry journaled and custody on the key history records, and a call with the key finishes | `custody_has_record_or_entry`, `record_follows_custody`, `coven_settles`, `retry_finishes` | `proofs/sequence/CovenSequence/AccessKeyReplacement.lean` | §14.3 |
 | *Body.* Keeping the new key apart until history records it, claiming with the old one, strands a device whose old key is deleted first | `kept_apart_strands` | `proofs/sequence/CovenSequence/AccessKeyReplacement.lean` | §14.3 |
@@ -16515,7 +16567,7 @@ maps them are with each provider in Appendix E.
 | Name | Raised when | Section |
 |---|---|---|
 | `AudienceReloading` | a write targets an audience being replaced by a reset, breaking-raise or newly-readable-circle reload, or makes a new file over a stored file of one | §2.1, §15.7, §16.5, §17.2, §19.4 |
-| `MemberKeysChanging` | a write arrives while the member replaces their own keys | §12.3 |
+| `MemberKeysChanging` | a write arrives while the member replaces their own keys, or a call that runs journaled operations arrives after the replacement landed and before the device installed the new pair | §12.3 |
 | `DbError::TooLarge` | one write's plaintext exceeds SQLite's 1 GB value limit | §6.3 |
 | `DbError::ClockOutOfRange` | no timestamp fits in 48 bits of milliseconds | §7.2 |
 | `RollbackFailed` | a rollback failed; every later call on that handle fails until the store is reopened | §4 |

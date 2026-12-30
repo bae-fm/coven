@@ -95,8 +95,9 @@ impl Keys {
                 }
                 let key = KeyId(self.ids.new_id());
                 let target = KeyPreparation::Rotation { audience: audience.clone(), key };
-                let result = self.install_key(session, ring, member, target).await;
-                self.operations.own_work(result, rotates).await?;
+                self.operations
+                    .start_in_pass(session, ring, member, Request::Key(target), "key")
+                    .await?;
             }
         }
         Ok(())

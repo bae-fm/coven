@@ -1285,6 +1285,11 @@ The same file models the race and the procedure:
   again only with the new pair kept, installed and its code refreshed. The
   replacement's copies and the undo after a refusal (`resolve`) are outside
   this part.
+- `operations_straddle_replacement`: the device's other operations claim slots
+  too, each signed with the pair installed, and none while a landed
+  replacement's pair waits to be installed. So every one signed with the old
+  pair lands before the replacement's slot, and every one signed with the new
+  pair after it.
 
 ## Leaving the queue
 

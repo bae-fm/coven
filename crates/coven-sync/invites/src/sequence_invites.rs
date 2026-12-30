@@ -273,6 +273,7 @@ impl Invites {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
+        let claiming = self.operations.claiming_operation().await?;
         for record in self.database.operations().await? {
             if record.kind != operation_kind::INVITE {
                 continue;
@@ -288,6 +289,11 @@ impl Invites {
                 }
             }
             self.state.check()?;
+        }
+        // An invite's entry ended its claim after the journal's turn: another
+        // pass runs the operations that waited for it (§11.4).
+        if claiming.is_some() && self.operations.claiming_operation().await? != claiming {
+            self.state.request_pass();
         }
         // Ended invites' markers, once no joining device can send a first
         // request to their paths (`end_request`).
@@ -351,6 +357,9 @@ impl Invites {
                 }
                 InviteState::Sharing { share } => {
                     let share = *share;
+                    if !self.operations.may_claim(session, member, Some(share)).await? {
+                        return Ok(InviteProgress::AwaitsClaim);
+                    }
                     match self.operations.run_administration(session, ring, member, share).await? {
                         EntryOutcome::Landed(_) | EntryOutcome::Satisfied => {
                             let shared = Some(share);
@@ -469,6 +478,9 @@ impl Invites {
                         }
                         .into());
                     }
+                    if !self.operations.may_claim(session, member, Some(binding)).await? {
+                        return Ok(InviteProgress::AwaitsClaim);
+                    }
                     let outcome =
                         self.operations.run_administration(session, ring, member, binding).await?;
                     // Landed or refused, the invite ends. A refusal is the
@@ -498,6 +510,9 @@ impl Invites {
                         }
                     };
                     if let Some(end) = end {
+                        if !self.operations.may_claim(session, member, Some(end)).await? {
+                            return Ok(InviteProgress::AwaitsClaim);
+                        }
                         let outcome =
                             self.operations.run_administration(session, ring, member, end).await?;
                         if let EntryOutcome::Rejected(reason) = &outcome {
@@ -747,6 +762,9 @@ pub(crate) enum InviteProgress {
     Shown,
     /// The invite waits on this condition.
     Waiting(PendingReason),
+    /// The invite's entry can't claim a slot yet, for another claim that is
+    /// open or a retired pair: it waits, and the invite records nothing.
+    AwaitsClaim,
     /// The invite's work is done.
     Finished,
 }

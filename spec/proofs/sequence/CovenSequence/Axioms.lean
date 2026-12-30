@@ -126,6 +126,7 @@ import SequenceApply
 #print axioms CovenSequence.MemberKeyReplacement.competing_replacement_refused
 #print axioms CovenSequence.MemberKeyReplacement.writes_straddle_replacement
 #print axioms CovenSequence.MemberKeyReplacement.pause_lifts_after_install
+#print axioms CovenSequence.MemberKeyReplacement.operations_straddle_replacement
 
 #print axioms CovenSequence.ClaimRecord.remember_number
 #print axioms CovenSequence.Claims.witness

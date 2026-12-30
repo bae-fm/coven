@@ -46,8 +46,6 @@ pub struct Operations {
     directory: coven_foundation::files::StoreDir,
     /// This installation's device.
     device: coven_foundation::id_source::DeviceId,
-    /// What this installation shows of its sequence.
-    state: Arc<coven_sync_base::SequenceState>,
     /// The retry schedule of this installation.
     waits: Arc<coven_sync_base::RetryWaits>,
 }
@@ -63,14 +61,14 @@ impl Operations {
         member: Arc<coven_crypto::custody::KeySession<coven_crypto::MemberIdentity>>,
         directory: coven_foundation::files::StoreDir,
         device: coven_foundation::id_source::DeviceId,
-        state: Arc<coven_sync_base::SequenceState>,
         waits: Arc<coven_sync_base::RetryWaits>,
     ) -> Self {
-        Self { history, sequence, database, storage, keys, member, directory, device, state, waits }
+        Self { history, sequence, database, storage, keys, member, directory, device, waits }
     }
 
     /// The front of every pass: the sequence's reads and send, then the
-    /// advance of each journaled operation. Returns the keyring and member
+    /// advance of each journaled operation, whose failures their records
+    /// keep. Returns the keyring and member
     /// the steps after it run with. A caller whose later steps send for this
     /// installation checks `registered` first: one still loading before its
     /// registration sends none of them.
@@ -79,7 +77,7 @@ impl Operations {
         session: &mut Session,
     ) -> Result<(StoreKeyring, MemberIdentity), SyncError> {
         let (mut ring, member) = self.sequence.read_and_send(session).await?;
-        self.resume_administration(session, &mut ring, &member).await?;
+        self.resume_in_pass(session, &mut ring, &member).await?;
         Ok((ring, member))
     }
 }

@@ -86,6 +86,71 @@ async fn a_stuck_reader_finds_a_late_circle_copy_and_reads_on() {
     }
 }
 
+/// Carol owes Ben a copy of a circle's key while one of her own operations
+/// has its claim open: her pass journals no copy, and the pass that ends the
+/// claim sends it. A bug the copy's send hits reaches the sink once, with the
+/// claim it left open (§11.4, E15).
+#[tokio::test]
+async fn an_owed_copy_waits_for_an_open_claim() {
+    let group = OperationsGroup::new();
+    let (ana, ben) = group.admitted().await;
+    let carol = group.device(3).await;
+    group.admit(&ana, &carol).await;
+    let gifts = carol.operations.create_circle(&carol.ids, "Gifts").await.unwrap();
+    carol
+        .operations
+        .administer(StoreChange::AddCircleMember { circle: gifts, member: ben.identity.member() })
+        .await
+        .unwrap();
+    ana.operations.pass().await.unwrap();
+    let keys = coven_format::test_utils::keys_from_seed(12).public_keys();
+    ana.operations.replace_member_keys_for(ben.identity.member(), keys).await.unwrap();
+
+    // Carol's pass reads the replacement after a rename of hers has claimed.
+    let rename = carol.operations.journal(StoreChange::RenameStore { name: "Ours".into() }).await;
+    let next = ana.database().applied_slot().await.unwrap() + 1;
+    let failed = coven_storage::ObjectPath::slot(group.store, next.try_into().unwrap());
+    carol
+        .storage
+        .set_faults(coven_storage::test_utils::Faults {
+            create_failures: [(
+                failed.clone(),
+                (coven_storage::StorageFailure::ProviderUnavailable, 503),
+            )]
+            .into(),
+            ..coven_storage::test_utils::Faults::none()
+        })
+        .await;
+    carol.operations.pass().await.unwrap();
+    let claim = carol.database().current_claim().await.unwrap().unwrap();
+    assert_eq!(claim.work, coven_database::ClaimWork::Operation(rename));
+    let copies = |records: Vec<coven_database::OperationRecord>| {
+        records.iter().filter(|record| record.id != rename).count()
+    };
+    assert_eq!(copies(carol.database().operations().await.unwrap()), 0);
+
+    let bug = coven_foundation::task::Bug::new("create an object", "the provider broke");
+    let after = coven_storage::ObjectPath::slot(group.store, (next + 1).try_into().unwrap());
+    carol
+        .storage
+        .set_faults(coven_storage::test_utils::Faults {
+            create_bugs: [(after, bug.clone())].into(),
+            ..coven_storage::test_utils::Faults::none()
+        })
+        .await;
+    group.clock.set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(120));
+    carol.operations.retry_pending_operation(rename).await.unwrap();
+    assert!(matches!(
+        carol.operations.outcome(rename).await,
+        Some(coven_sync_base::ChangeOutcome::Landed(_))
+    ));
+    assert_eq!(copies(carol.database().operations().await.unwrap()), 1);
+    assert_eq!(group.bugs.take(), [bug]);
+    for device in [&ana, &ben, &carol] {
+        device.database.close().await.unwrap();
+    }
+}
+
 /// §12.1: a member who holds no copy of a circle's key has nothing to send,
 /// and an admin outside the circle owes none of its keys.
 #[tokio::test]

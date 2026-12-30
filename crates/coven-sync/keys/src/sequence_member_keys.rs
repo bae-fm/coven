@@ -9,6 +9,7 @@ use coven_database::{NewOperation, OperationId};
 use coven_format::admin::StoreChange;
 use coven_sync_history::OperationState;
 use coven_sync_history::Session;
+use coven_sync_operations::Operations;
 use coven_sync_operations::Request;
 
 use coven_storage::StorageFailure;
@@ -167,7 +168,13 @@ impl Keys {
         ring: &mut StoreKeyring,
     ) -> Result<(), SyncError> {
         for record in self.database.operations().await? {
-            if record.kind != MEMBER_KEYS || !self.history.operation_ready(&record, ring).await? {
+            if record.kind != MEMBER_KEYS {
+                continue;
+            }
+            // A landed binding is installed whatever the replacement waits
+            // for: installing claims nothing, and until then nothing else does.
+            let retired = Operations::pair_retired(session, &self.history.pass_member()?);
+            if !retired && !self.history.operation_ready(&record, ring).await? {
                 continue;
             }
             let scope = self.waits.begin_attempt(record.id);
@@ -183,9 +190,19 @@ impl Keys {
         Ok(())
     }
 
+    /// The wait of the replacement `id` for what must land before it goes on,
+    /// which passes retry by themselves.
+    fn drain_wait(id: OperationId) -> SyncError {
+        SyncError::Pending(Box::new(PendingRecord::new(
+            PendingSubject::Operation { id, kind: OperationKind::ReplaceMemberKeys },
+            PendingReason::Waits(Prerequisite::SequenceCatchUp),
+        )))
+    }
+
     /// Run the self-replacement `id` as far as it goes, and return the
-    /// identity it installed. A pass that leaves the journaled entry to run
-    /// again returns `None`.
+    /// identity it installed. A pass returns `None` while the replacement
+    /// waits: for its journaled entry to run again, or for another
+    /// operation's claim to end.
     async fn advance_member_keys(
         &self,
         session: &mut Session,
@@ -203,18 +220,18 @@ impl Keys {
                 MemberKeysWork::Draining => None,
             };
             let Some(candidate) = candidate else {
+                // Nothing sends while an operation's claim is open, so the
+                // queue can't drain: a replacement journaled now could bind
+                // before the queued writes land (§12.3).
+                if self.operations.claiming_operation().await?.is_some() {
+                    return Err(Self::drain_wait(id));
+                }
                 // Writes fixed under the pair about to be retired must reach
                 // storage first: after the binding they count for nothing (§12.3).
                 if let Some(through) = self.database.sendable_through().await? {
                     self.sequence.send_writes(session, ring, &identity, through).await?;
                     if self.database.waiting_snapshot_headers().await?.last().is_some() {
-                        return Err(SyncError::Pending(Box::new(PendingRecord::new(
-                            PendingSubject::Operation {
-                                id,
-                                kind: OperationKind::ReplaceMemberKeys,
-                            },
-                            PendingReason::Waits(Prerequisite::SequenceCatchUp),
-                        ))));
+                        return Err(Self::drain_wait(id));
                     }
                 }
                 held_current(session, &identity)?;
@@ -235,20 +252,6 @@ impl Keys {
                 self.database.advance_operation(work.update(&record)?).await?;
                 continue;
             };
-            let current =
-                session.history().state.members.get(&identity.member()).map(|value| value.keys);
-            if current == Some(candidate) {
-                // The binding applied: install its pair, keeping the previous
-                // one for copies that name it (§12.3). Code custody still owns the pause.
-                let installed = identity.activate(&candidate).ok_or_else(|| {
-                    SyncError::keys_replaced(&session.history().state, identity.member())
-                })?;
-                self.member.persist(&installed)?;
-                self.database
-                    .advance_operation(MemberKeysWork::RefreshingCode.update(&record)?)
-                    .await?;
-                return Ok(Some(installed));
-            }
             let change = StoreChange::ReplaceMemberKeys {
                 member: identity.member(),
                 expected: identity.keys().public_keys(),
@@ -259,8 +262,38 @@ impl Keys {
             let request = Request::Change(change);
             let journaled =
                 self.operations.journaled(|journaled| journaled.carries(&request)).await?;
+            let current =
+                session.history().state.members.get(&identity.member()).map(|value| value.keys);
+            if current == Some(candidate) {
+                // The slot landed: end the entry's claim before the install,
+                // so that it holds nothing back. This sends nothing.
+                let claiming = self.operations.claiming_operation().await?;
+                if let Some(entry) = journaled.filter(|entry| claiming == Some(*entry)) {
+                    self.operations.run_administration(session, ring, &identity, entry).await?;
+                }
+                // The binding applied: install its pair, keeping the previous
+                // one for copies that name it (§12.3). Code custody still owns the pause.
+                let installed = identity.activate(&candidate).ok_or_else(|| {
+                    SyncError::keys_replaced(&session.history().state, identity.member())
+                })?;
+                self.member.persist(&installed)?;
+                self.database
+                    .advance_operation(MemberKeysWork::RefreshingCode.update(&record)?)
+                    .await?;
+                // The operations the retired pair held back run in it.
+                self.state.request_pass();
+                return Ok(Some(installed));
+            }
             let ran = match (journaled, advancer) {
                 (Some(_), Advancer::Pass) => return Ok(None),
+                // The entry claims nothing while another claim is open, and
+                // none is journaled then.
+                _ if !self.operations.may_claim(session, &identity, journaled).await? => {
+                    return match advancer {
+                        Advancer::Pass => Ok(None),
+                        Advancer::Call => Err(Self::drain_wait(id)),
+                    }
+                }
                 (Some(entry), Advancer::Call) => {
                     self.history.retry_operation(entry).await?;
                     self.operations.run_administration(session, ring, &identity, entry).await

@@ -3,6 +3,7 @@
 //! records only which key id each member uses.
 
 use crate::Keys;
+use coven_sync_operations::Operations;
 use coven_sync_operations::Request;
 
 use coven_database::ClaimWork;
@@ -101,6 +102,11 @@ impl Keys {
                     }
                     _ => {}
                 }
+            }
+            // The earlier claim was this member's key replacement, which
+            // retired the pair: a pass claims the entry with the new one.
+            if Operations::pair_retired(&session, &member) {
+                return Ok(None);
             }
             self.operations
                 .run_administration(&mut session, &mut ring, &member, id)

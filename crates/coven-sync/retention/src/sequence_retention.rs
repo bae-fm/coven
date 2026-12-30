@@ -10,6 +10,7 @@ use coven_storage::{ObjectPath, StorageFailure, StoredObject};
 use coven_sync_base::{OperationKind, SyncError};
 use coven_sync_history::OperationState;
 use coven_sync_history::{next_slot, Session};
+use coven_sync_operations::Operations;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -62,7 +63,10 @@ impl Retention {
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
+        // The member's pair signs a floor, so a retired one proposes none
+        // (§12.3).
         if !session.history().state.devices.get(&self.device).is_some_and(|device| device.active())
+            || Operations::pair_retired(session, member)
         {
             return Ok(());
         }
@@ -106,6 +110,16 @@ impl Retention {
         for record in records {
             if record.kind != operation_kind::SEQUENCE_RETENTION
                 || !self.history.operation_ready(&record, ring).await?
+            {
+                continue;
+            }
+            // A retired pair captures and writes no floor: a floor's records
+            // stay until the new pair is installed (§12.3).
+            if Operations::pair_retired(session, member)
+                && matches!(
+                    serde_json::from_slice(&record.data)?,
+                    RetentionWork::Capture(_) | RetentionWork::Floor(_)
+                )
             {
                 continue;
             }
@@ -539,6 +553,21 @@ impl Retention {
             return Ok(());
         }
         if let RetentionWork::Capture(capture) = &work {
+            // A replacement of the member's keys bound since the capture: the
+            // installed pair can't sign for its `at`, so a later pass
+            // proposes the floor again.
+            let (_, signer) =
+                session.history().owner(self.device, capture.at).map_err(|refusal| {
+                    coven_foundation::task::Bug::new(
+                        "capture a floor",
+                        format!("its device signs no slot at {:?}: {refusal:?}", capture.at),
+                    )
+                })?;
+            if signer != member.keys().public_keys().signing {
+                self.operations.remove_artifact(&capture.name).await?;
+                self.database.finish_operation(record.id).await?;
+                return Ok(());
+            }
             let artifact = self.capture_floor(capture, ring, member).await?;
             let (name, size) = (artifact.capture.name.clone(), artifact.size);
             work = RetentionWork::Floor(artifact);

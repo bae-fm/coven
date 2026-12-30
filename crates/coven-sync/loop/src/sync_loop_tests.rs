@@ -5,7 +5,7 @@ use coven_database::test_utils::Followed;
 use coven_foundation::clock::HANG_GUARD;
 use coven_storage::{
     test_utils::{BodyFailure, Faults},
-    StorageFailure,
+    Storage, StorageFailure,
 };
 use coven_sync_base::*;
 use coven_sync_invites::Invite;
@@ -923,4 +923,249 @@ async fn a_slot_waiting_on_a_circle_key_reads_as_a_key_wait() {
     for device in [&ana, &ben, &carol, &phone] {
         device.database().close().await.unwrap();
     }
+}
+
+/// A raise a pass resumes fails, before it claims a slot or with its claim
+/// open. The pass finishes and ends on coven's own failed operation, with the
+/// cause its record keeps, and a raise that met full storage retries by
+/// itself (E5, §6.7).
+async fn a_resumed_raise_that_fails_is_the_last_passes_operation(claimed: bool) {
+    use coven_sync_operations::{Request, SnapshotRequest};
+    let group = Group::new();
+    group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
+    let ana = group.created().await;
+    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
+    let ana = group.reopen(ana).await;
+    let number = ana.database().reserve_snapshot_number().await.unwrap().get() + 1;
+    let raise = ana
+        .sync
+        .operations()
+        .start_request_row(
+            Request::Snapshot(SnapshotRequest {
+                audience: coven_merge::Audience::Store,
+                purpose: coven_format::sequence::Purpose::Raise(2),
+            }),
+            coven_database::operation_kind::COVEN,
+        )
+        .await
+        .unwrap();
+    let path = if claimed {
+        // The migration's marker takes the next slot, and the raise's
+        // announcement the one after it.
+        ana.history.path(coven_merge::slot(ana.database().applied_slot().await.unwrap() + 2))
+    } else {
+        let body = coven_format::admin::SnapshotId {
+            audience: coven_merge::Audience::Store,
+            device: ana.device_id(),
+            number,
+        };
+        coven_sync_objects::snapshot_object::path(group.store, &body).unwrap()
+    };
+    ana.storage
+        .set_faults(Faults {
+            create_failures: [(path, (StorageFailure::QuotaExceeded, 507))].into(),
+            ..Faults::none()
+        })
+        .await;
+    let (ana_codes, _) = codes(&ana, Keychain::in_memory("sync-loop-ana").unwrap());
+    let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
+    ana_loop.start().await.unwrap();
+    let answer = tokio::time::timeout(HANG_GUARD, async {
+        ana.waits.retry_requested().await.unwrap().await
+    })
+    .await
+    .unwrap();
+    let RetryOutcome::Failed(PassFailure::Failed { error: SyncFailure::Operation(record) }) =
+        &answer
+    else {
+        panic!("the pass ended on no operation: {answer:?}");
+    };
+    assert_eq!(
+        record.subject,
+        PendingSubject::Operation { id: raise, kind: OperationKind::SchemaChange }
+    );
+    assert!(record.cause.is_some(), "{record:?}");
+    assert_eq!(record.retry(), Retry::Automatic);
+    assert_eq!(ana.database().current_claim().await.unwrap().is_some(), claimed);
+    ana_loop.close().await.unwrap();
+    ana.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_resumed_raise_that_fails_is_the_last_passes_operation;
+    a_resumed_raise_refused_its_upload_is_the_last_passes_operation(false);
+    a_resumed_raise_with_its_claim_open_is_the_last_passes_operation(true);
+}
+
+/// How many sequence operations `device`'s journal holds.
+async fn sequence_operations(device: &Device) -> usize {
+    let records = device.database().operations().await.unwrap();
+    records.iter().filter(|record| record.kind == coven_database::operation_kind::SEQUENCE).count()
+}
+
+/// Ana's phone holding her keys in its keychain, with a store snapshot old
+/// enough for a floor to name it.
+async fn with_a_floor_due() -> (Group, Device) {
+    let mut group = Group::new();
+    group.custody = Custody::Keychain;
+    let ana = group.device(1).await;
+    group.create(&ana).await;
+    insert(ana.database(), "a", "kept by the snapshot").await;
+    ana.sync.pass().await.unwrap();
+    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    group.clock.set(std::time::UNIX_EPOCH + GRACE + std::time::Duration::from_secs(1));
+    (group, ana)
+}
+
+/// Run a pass that captures a floor and leaves it unsigned, and return the
+/// journaled capture. Another copy's bytes take the paths of the next floor
+/// bodies, so the pass burns the number of the floor it captures and journals
+/// the capture again. The floor's snapshots take some of these numbers first.
+async fn leave_a_floor_captured(group: &Group, ana: &Device) -> Vec<u8> {
+    let next = ana.database().reserve_snapshot_number().await.unwrap().get() + 1;
+    for number in next..next + 3 {
+        let taken = coven_storage::ObjectPath::floor_body(
+            group.store,
+            ana.device_id(),
+            number.try_into().unwrap(),
+        );
+        group.storage.plant(&taken, b"another copy's floor body").await.unwrap();
+    }
+    ana.sync.pass().await.unwrap();
+    let floor = coven_storage::ObjectPath::floor(group.store);
+    assert!(ana.storage.status(&floor).await.unwrap().is_none());
+    captured_floor(ana).await.expect("a capture waits for the next pass")
+}
+
+/// The floor capture that `device`'s journal holds, if it holds one.
+async fn captured_floor(device: &Device) -> Option<Vec<u8>> {
+    let records = device.database().operations().await.unwrap();
+    records.into_iter().map(|record| record.data).find(|data| data.starts_with(br#"{"Capture""#))
+}
+
+/// The replacement's entry lands and installing its pair fails: the pass
+/// starts no work, and captures and writes no floor with the pair the entry
+/// retired. A later pass installs the new one, and devices accept the floor
+/// written after that (§12.3, §16.4).
+async fn a_pass_whose_install_fails_signs_nothing_with_the_retired_pair(captured_before: bool) {
+    let (group, ana) = with_a_floor_due().await;
+    let captured = match captured_before {
+        true => Some(leave_a_floor_captured(&group, &ana).await),
+        false => None,
+    };
+    let next = ana.database().applied_slot().await.unwrap() + 1;
+    let slot = ana.history.path(coven_merge::slot(next));
+    ana.storage
+        .set_faults(Faults {
+            create_failures: [(slot, (StorageFailure::Network, 500))].into(),
+            ..Faults::none()
+        })
+        .await;
+    assert!(ana.sync.keys().replace_member_keys().await.is_err());
+    ana.storage.set_faults(Faults::none()).await;
+    let old = ana.member.read().unwrap().unwrap().keys().public_keys();
+    group.clock.set(std::time::UNIX_EPOCH + GRACE + std::time::Duration::from_secs(60));
+    // The fourth keychain call of this pass saves the new pair.
+    ana.keychain.fail_operations_after(&[3]);
+    ana.sync.pass().await.unwrap();
+    let state = ana.database().store_state().await.unwrap();
+    assert_ne!(state.members[&ana.identity.member()].keys, old, "the entry landed");
+    assert_eq!(ana.member.read().unwrap().unwrap().keys().public_keys(), old);
+    assert_eq!(sequence_operations(&ana).await, 0);
+    assert_eq!(captured_floor(&ana).await, captured);
+    let floor = coven_storage::ObjectPath::floor(group.store);
+    assert!(ana.storage.status(&floor).await.unwrap().is_none());
+
+    let bound = ana.database().applied_slot().await.unwrap();
+    group.clock.set(std::time::UNIX_EPOCH + GRACE * 2);
+    for _ in 0..4 {
+        ana.sync.pass().await.unwrap();
+    }
+    assert_ne!(ana.member.read().unwrap().unwrap().keys().public_keys(), old);
+    let written = ana.stored_floor().await;
+    assert!(written.header.at >= bound, "{:?}", written.header);
+    written.authenticate(&ana.history().await).unwrap();
+    ana.database().close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_pass_whose_install_fails_signs_nothing_with_the_retired_pair;
+    a_pass_whose_install_fails_proposes_no_floor(false);
+    a_pass_whose_install_fails_captures_no_journaled_floor(true);
+}
+
+/// A floor captured before a replacement binds, and not yet signed, is not
+/// signed with the new pair for its old slot: a later pass proposes the floor
+/// again, and devices accept it (§12.3, §16.4).
+#[tokio::test]
+async fn a_floor_captured_before_a_replacement_is_proposed_again() {
+    let (group, ana) = with_a_floor_due().await;
+    leave_a_floor_captured(&group, &ana).await;
+
+    ana.sync.keys().replace_member_keys().await.unwrap();
+    let bound = ana.database().applied_slot().await.unwrap();
+    for _ in 0..3 {
+        ana.sync.pass().await.unwrap();
+    }
+    let written = ana.stored_floor().await;
+    assert!(written.header.at >= bound, "{:?}", written.header);
+    written.authenticate(&ana.history().await).unwrap();
+    ana.database().close().await.unwrap();
+}
+
+/// An operation whose wait ended while another's claim is open doesn't wake
+/// the loop again and again (§6.7).
+#[tokio::test]
+async fn an_ended_wait_behind_an_open_claim_wakes_no_further_pass() {
+    use coven_sync_operations::{Request, SnapshotRequest};
+    let group = Group::new();
+    let ana = group.created().await;
+    let number = ana.database().reserve_snapshot_number().await.unwrap().get() + 1;
+    ana.sync
+        .operations()
+        .start_request_row(
+            Request::Snapshot(SnapshotRequest {
+                audience: coven_merge::Audience::Store,
+                purpose: coven_format::sequence::Purpose::Ordinary,
+            }),
+            coven_database::operation_kind::COVEN,
+        )
+        .await
+        .unwrap();
+    ana.sync
+        .operations()
+        .journal(coven_format::admin::StoreChange::RenameStore { name: "Ours".into() })
+        .await;
+    let body = coven_format::admin::SnapshotId {
+        audience: coven_merge::Audience::Store,
+        device: ana.device_id(),
+        number,
+    };
+    let body = coven_sync_objects::snapshot_object::path(group.store, &body).unwrap();
+    let slot =
+        ana.history.path(coven_merge::slot(ana.database().applied_slot().await.unwrap() + 1));
+    // The snapshot's upload retries by itself; the app's rename, refused for
+    // want of space too, keeps its claim open until the app acts.
+    let refused = (StorageFailure::QuotaExceeded, 507);
+    ana.storage
+        .set_faults(Faults {
+            create_failures: [(body, refused), (slot, refused)].into(),
+            ..Faults::none()
+        })
+        .await;
+    ana.sync.pass().await.unwrap();
+    group.clock.set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(10));
+    let (ana_codes, _) = codes(&ana, Keychain::in_memory("sync-loop-ana").unwrap());
+    let ana_loop = SyncLoop::new(ana.sync.clone(), ana_codes);
+    let mut last = LastPass::follow(&ana.database);
+    ana_loop.start().await.unwrap();
+    last.wait_for(|last| matches!(last, Some(LastPass::Failed { .. }))).await;
+    // Starting asks for the passes the journaled writes owe: they have run
+    // once the loop parks, which a loop woken again and again never does.
+    ana_loop.parked_from_now().await;
+    no_pass(&ana, &ana_loop).await;
+    ana_loop.close().await.unwrap();
+    ana.database().close().await.unwrap();
 }

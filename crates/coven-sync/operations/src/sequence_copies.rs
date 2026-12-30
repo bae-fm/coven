@@ -111,11 +111,7 @@ impl Operations {
             if self.journaled(&sends).await?.is_some() {
                 continue;
             }
-            let result = self
-                .start_request(session, ring, member, Request::Copy(route.clone()), "key copy")
-                .await
-                .map(drop);
-            self.own_work(result, &sends).await?;
+            self.start_in_pass(session, ring, member, Request::Copy(route), "key copy").await?;
         }
         Ok(())
     }

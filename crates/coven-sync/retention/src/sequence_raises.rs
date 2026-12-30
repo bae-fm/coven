@@ -91,25 +91,13 @@ impl Retention {
             if self.database.unconfirmed_own_prefix(capture.through).await?.is_some() {
                 continue;
             }
-            let result = self
-                .operations
-                .start_request(
-                    session,
-                    ring,
-                    member,
-                    Request::Snapshot(SnapshotRequest {
-                        audience: capture.audience.clone(),
-                        purpose: Purpose::Raise(capture.version),
-                    }),
-                    operation_kind::COVEN,
-                )
-                .await
-                .and_then(coven_sync_base::operation_outcome::EntryOutcome::into_slot)
-                .map(drop);
-            self.operations.own_work(result, |request| {
-                matches!(request, Request::Snapshot(raise) if raise.audience == capture.audience)
-            })
-            .await?;
+            let raise = Request::Snapshot(SnapshotRequest {
+                audience: capture.audience,
+                purpose: Purpose::Raise(capture.version),
+            });
+            self.operations
+                .start_in_pass(session, ring, member, raise, operation_kind::COVEN)
+                .await?;
         }
         if self.database.raise_captures().await?.is_empty() {
             for record in records {

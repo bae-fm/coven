@@ -161,7 +161,6 @@ impl SequenceSync {
             member.clone(),
             directory.clone(),
             device,
-            state.clone(),
             waits.clone(),
         );
         let keys = Keys::new(

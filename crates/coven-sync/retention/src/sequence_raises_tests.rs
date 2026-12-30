@@ -796,3 +796,55 @@ async fn a_captured_write_a_racing_raise_covers_is_a_lost_value_everywhere() {
         device.database.close().await.unwrap();
     }
 }
+
+/// Ana's rename keeps its claim open over her breaking update's first pass,
+/// so the pass starts no raise. The pass that ends the claim runs the rename,
+/// and her captures are raised after it (§11.4, §18.5).
+#[tokio::test]
+async fn a_raise_waits_for_an_open_claim() {
+    use coven_storage::test_utils::Faults;
+    use coven_storage::{ObjectPath, StorageFailure};
+    let group = RetentionGroup::new();
+    group.journal_raises();
+    let ana = group.created().await;
+    group.version.store(2, std::sync::atomic::Ordering::SeqCst);
+    let ana = group.reopen(ana).await;
+    let rename = ana
+        .operations
+        .journal(coven_format::admin::StoreChange::RenameStore { name: "Ours".into() })
+        .await;
+    // The migration's marker takes the next slot, and the rename the one
+    // after it.
+    let next = ana.database.applied_slot().await.unwrap() + 2;
+    let slot = ObjectPath::slot(group.store, next.try_into().unwrap());
+    group
+        .storage
+        .set_faults(Faults {
+            create_failures: [(slot, (StorageFailure::Network, 500))].into(),
+            ..Faults::none()
+        })
+        .await;
+    ana.retention.pass().await.unwrap();
+    let claim = ana.database.current_claim().await.unwrap().unwrap();
+    assert_eq!(claim.work, coven_database::ClaimWork::Operation(rename));
+    let journaled = ana.database.operations().await.unwrap();
+    let sequence: Vec<_> = journaled
+        .iter()
+        .filter(|record| record.kind == coven_database::operation_kind::SEQUENCE)
+        .map(|record| record.id)
+        .collect();
+    assert_eq!(sequence, [rename]);
+    assert_eq!(ana.database.raise_captures().await.unwrap().len(), 2);
+
+    group.storage.set_faults(Faults::none()).await;
+    group.clock.set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(120));
+    ana.retention.pass().await.unwrap();
+    assert!(matches!(
+        ana.operations.outcome(rename).await,
+        Some(coven_sync_base::ChangeOutcome::Landed(_))
+    ));
+    assert!(ana.database.raise_captures().await.unwrap().is_empty());
+    let state = ana.database.store_state().await.unwrap();
+    assert_eq!(state.reached(&Audience::Store), 2);
+    ana.database.close().await.unwrap();
+}

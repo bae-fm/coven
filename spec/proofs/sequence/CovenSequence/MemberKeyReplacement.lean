@@ -149,9 +149,12 @@ structure Device where
   installed : Bool
   code : Bool
   head : Nat
+  /-- Slots the device's other operations claimed, each with whether the new
+  pair signed it. -/
+  operations : List (Bool × Nat)
 
 def Device.start (head : Nat) : Device :=
-  ⟨false, [], [], false, none, false, false, head⟩
+  ⟨false, [], [], false, none, false, false, head, []⟩
 
 inductive Step : Device → Device → Prop
   /-- The app writes; refused with `MemberKeysChanging` while paused. -/
@@ -172,6 +175,11 @@ inductive Step : Device → Device → Prop
       Step d { d with paused := false }
   /-- Give up before claiming: the old pair is still current. -/
   | abandon (d : Device) (unclaimed : d.replacement = none) : Step d { d with paused := false }
+  /-- Another of the device's operations claims a slot, signed with the pair
+  installed, which the applied history still binds: a landed replacement not
+  yet installed holds it back. -/
+  | operation (d : Device) (current : d.installed = true ∨ d.replacement = none) :
+      Step d { d with operations := (d.installed, d.head) :: d.operations, head := d.head + 1 }
 
 inductive Steps : Device → Device → Prop
   | refl (d : Device) : Steps d d
@@ -272,6 +280,11 @@ theorem device_step_inv {d d' : Device} (st : Step d d') (hi : Inv d) : Inv d' :
   | abandon unclaimed =>
     exact ⟨hi.queued_new, hi.sent_new, hi.sent_below, hi.installed_claimed,
       fun r hr => by simp [unclaimed] at hr⟩
+  | operation current =>
+    refine ⟨hi.queued_new, hi.sent_new, fun e he => Nat.lt_succ_of_lt (hi.sent_below e he),
+      hi.installed_claimed, fun r hr => ?_⟩
+    obtain ⟨below, rest⟩ := hi.claimed r hr
+    exact ⟨Nat.lt_succ_of_lt below, rest⟩
 
 theorem device_steps_inv {d d' : Device} (run : Steps d d') (hi : Inv d) : Inv d' := by
   induction run with
@@ -299,5 +312,66 @@ theorem pause_lifts_after_install {d : Device} (head : Nat) (run : Steps (Device
     d.candidate = true ∧ d.installed = true ∧ d.code = true := by
   obtain ⟨_, kept, _, _, _, lifted⟩ := (device_steps_inv run (inv_start head)).claimed r landed
   exact ⟨kept, lifted writing⟩
+
+/-- What every reachable device satisfies of its operations' claims. -/
+structure Signed (d : Device) : Prop where
+  new_installed : ∀ e ∈ d.operations, e.1 = true → d.installed = true
+  below : ∀ e ∈ d.operations, e.2 < d.head
+  straddle : ∀ r, d.replacement = some r →
+    ∀ e ∈ d.operations, (e.1 = false → e.2 < r) ∧ (e.1 = true → r < e.2)
+
+theorem signed_step {d d' : Device} (st : Step d d') (hi : Inv d) (hs : Signed d) : Signed d' := by
+  cases st with
+  | write w open_ => exact ⟨hs.new_installed, hs.below, hs.straddle⟩
+  | send x rest first =>
+    exact ⟨hs.new_installed, fun e he => Nat.lt_succ_of_lt (hs.below e he), hs.straddle⟩
+  | other =>
+    exact ⟨hs.new_installed, fun e he => Nat.lt_succ_of_lt (hs.below e he), hs.straddle⟩
+  | pause unclaimed => exact ⟨hs.new_installed, hs.below, hs.straddle⟩
+  | keep paused => exact ⟨hs.new_installed, hs.below, hs.straddle⟩
+  | claim paused drained kept unclaimed =>
+    refine ⟨hs.new_installed, fun e he => Nat.lt_succ_of_lt (hs.below e he), fun r hr e he => ?_⟩
+    simp only [Option.some.injEq] at hr
+    subst hr
+    refine ⟨fun _ => hs.below e he, fun new => ?_⟩
+    have := hi.installed_claimed (hs.new_installed e he new)
+    simp [unclaimed] at this
+  | install landed => exact ⟨fun _ _ _ => rfl, hs.below, hs.straddle⟩
+  | refresh installed => exact ⟨hs.new_installed, hs.below, hs.straddle⟩
+  | lift installed code => exact ⟨hs.new_installed, hs.below, hs.straddle⟩
+  | abandon unclaimed => exact ⟨hs.new_installed, hs.below, hs.straddle⟩
+  | operation current =>
+    refine ⟨fun e he new => ?_, fun e he => ?_, fun r hr e he => ?_⟩
+    · simp only [List.mem_cons] at he
+      rcases he with rfl | old
+      · exact new
+      · exact hs.new_installed e old new
+    · simp only [List.mem_cons] at he
+      rcases he with rfl | old
+      · exact Nat.lt_succ_self _
+      · exact Nat.lt_succ_of_lt (hs.below e old)
+    · simp only [List.mem_cons] at he
+      rcases he with rfl | old
+      · have below := (hi.claimed r hr).1
+        rcases current with installed | unclaimed
+        · exact ⟨fun h => by simp [installed] at h, fun _ => below⟩
+        · have landed : d.replacement = some r := hr
+          simp [unclaimed] at landed
+      · exact hs.straddle r hr e old
+
+theorem signed_steps {d d' : Device} (run : Steps d d') (hi : Inv d) (hs : Signed d) :
+    Signed d' := by
+  induction run with
+  | refl => exact hs
+  | step st _ ih => exact ih (device_step_inv st hi) (signed_step st hi hs)
+
+/-- **No operation signs with a retired pair.** Every slot another of the
+device's operations claimed under the old pair is before the replacement's,
+and every one under the new pair after it, so none is lost to the cut-off. -/
+theorem operations_straddle_replacement {d : Device} (head : Nat)
+    (run : Steps (Device.start head) d) {r : Nat} (landed : d.replacement = some r) :
+    ∀ e ∈ d.operations, (e.1 = false → e.2 < r) ∧ (e.1 = true → r < e.2) :=
+  (signed_steps run (inv_start head)
+    ⟨by simp [Device.start], by simp [Device.start], by simp [Device.start]⟩).straddle r landed
 
 end CovenSequence.MemberKeyReplacement

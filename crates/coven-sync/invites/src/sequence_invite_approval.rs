@@ -3,7 +3,9 @@
 //! settles a claim it no longer needs (§11, §13.2).
 use super::*;
 use coven_database::{ClaimSettlement, ClaimWork};
-use coven_sync_operations::{OperationProgress, OperationStep, Request, SequenceOperation};
+use coven_sync_operations::{
+    OperationProgress, OperationStep, Operations, Request, SequenceOperation,
+};
 
 impl Invites {
     pub(super) async fn run_invite(
@@ -20,6 +22,12 @@ impl Invites {
             self.advance_invite(session, ring, member, id, &mut step),
         )
         .await;
+        let result = match result {
+            Err(error) if Operations::stopped_for_new_pair(&error) => {
+                Ok(InviteProgress::AwaitsClaim)
+            }
+            other => other,
+        };
         let pending = match &result {
             Ok(InviteProgress::Waiting(reason)) => {
                 Some(SyncError::Pending(Box::new(PendingRecord::new(
@@ -43,7 +51,7 @@ impl Invites {
                     )
                     .await?;
             }
-        } else {
+        } else if !matches!(result, Ok(InviteProgress::AwaitsClaim)) {
             self.waits.operation_advanced(id);
         }
         result

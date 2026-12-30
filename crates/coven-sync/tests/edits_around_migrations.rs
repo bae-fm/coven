@@ -7,13 +7,13 @@ use coven_database::test_support::snapshots;
 use coven_format::admin::StoreChange;
 use coven_format::snapshot::SnapshotRecord;
 use coven_merge::Audience;
-use coven_storage::{test_utils::Faults, ObjectPath, StorageError, StorageFailure};
+use coven_storage::{test_utils::Faults, ObjectPath, StorageFailure};
 use coven_sync::test_support::app_updates::{
     each_reads, edit, open, raise, read, send, settle, update_app, Installs,
 };
 use coven_sync::test_support::around_migrations::*;
 use coven_sync::test_support::group::{refuse_snapshots, Device, Group};
-use coven_sync_base::SyncError;
+use coven_sync_base::{OperationKind, PendingReason, PendingRecord, PendingSubject};
 
 /// When Carol, on the old app, sends the edit that she makes over Ana's.
 #[derive(Clone, Copy, PartialEq)]
@@ -224,17 +224,19 @@ async fn a_queued_old_edit_counts_after_an_addition_and_its_own_devices_raise() 
     let later = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3600);
     group.clock.set(later);
     refuse_a_raises_entry(&group, &ben).await;
-    // This pass resumes the store's raise, and returns the refusal of its entry.
-    let refused = ben.sync.pass().await;
+    // This pass resumes the store's raise, and keeps the refusal of its entry
+    // in the raise's record.
+    ben.sync.pass().await.unwrap();
+    let pending = ben.database().pending::<PendingRecord>().await.unwrap();
     assert!(
-        matches!(
-            refused,
-            Err(SyncError::Storage(StorageError::Provider {
-                failure: StorageFailure::ProviderUnavailable,
-                ..
-            }))
-        ),
-        "{refused:?}"
+        pending.iter().any(|record| matches!(
+            (&record.subject, &record.reason),
+            (
+                PendingSubject::Operation { kind: OperationKind::SchemaChange, .. },
+                PendingReason::Storage { failure: StorageFailure::ProviderUnavailable, .. }
+            )
+        )),
+        "{pending:?}"
     );
     ben.storage.set_faults(Faults::none()).await;
     let history = ben.history().await;

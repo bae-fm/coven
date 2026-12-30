@@ -111,6 +111,12 @@ impl SequenceHistory {
         .unwrap()
     }
 
+    /// What this installation shows of its sequence, which a test's write
+    /// journals an operation against.
+    pub fn shown_state(&self) -> std::sync::Arc<coven_sync_base::SequenceState> {
+        self.state.clone()
+    }
+
     /// `SequenceSync::pass` through this part.
     pub async fn pass(&self) -> Result<SequenceStatus, SyncError> {
         let mut session = self.lock().await;

@@ -1916,7 +1916,10 @@ pub enum DbError {
     NotRegistered,
 
     /// Self-replacement has paused app writes while queued objects settle
-    /// and the new binding and custody are installed (§12.3, E9).
+    /// and the new binding and custody are installed (§12.3, E9). A call
+    /// that runs journaled operations, such as a key rotation, returns it too
+    /// once the replacement has landed and until the device installs the new
+    /// pair; the app calls again after that.
     MemberKeysChanging,
     /// An inserted row's independent key holds no UUID (§9.2).
     KeyNotUuid { table: String, key: RowKey },

@@ -30,7 +30,6 @@ impl Retention {
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
         if !session.history().state.devices.get(&self.device).is_some_and(|device| device.active())
-            || self.database.current_claim().await?.is_some()
         {
             return Ok(());
         }
@@ -109,25 +108,11 @@ impl Retention {
                 false
             };
             if growth >= threshold || aged {
-                let result = self
-                    .operations
-                    .start_request(
-                        session,
-                        ring,
-                        member,
-                        Request::Snapshot(SnapshotRequest {
-                            audience: audience.clone(),
-                            purpose: Purpose::Ordinary,
-                        }),
-                        operation_kind::COVEN,
-                    )
-                    .await
-                    .and_then(coven_sync_base::operation_outcome::EntryOutcome::into_slot)
-                    .map(drop);
-                self.operations.own_work(result, |request| {
-                    matches!(request, Request::Snapshot(snapshot) if snapshot.audience == audience)
-                })
-                .await?;
+                let snapshot =
+                    Request::Snapshot(SnapshotRequest { audience, purpose: Purpose::Ordinary });
+                self.operations
+                    .start_in_pass(session, ring, member, snapshot, operation_kind::COVEN)
+                    .await?;
             }
         }
         Ok(())

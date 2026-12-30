@@ -57,6 +57,20 @@ impl Request {
             _ => false,
         }
     }
+
+    pub(crate) fn kind(&self) -> coven_sync_base::OperationKind {
+        match self {
+            Self::Key(target) => target.kind(),
+            Self::Copy(_) => coven_sync_base::OperationKind::SendKeyCopy,
+            Self::Change(change) => coven_sync_base::OperationKind::of(change),
+            Self::Admission(admission) => coven_sync_base::OperationKind::of(&admission.change),
+            Self::Snapshot(request) => match request.purpose {
+                Purpose::Ordinary => coven_sync_base::OperationKind::WriteSnapshot,
+                Purpose::Raise(_) => coven_sync_base::OperationKind::SchemaChange,
+                Purpose::Reset => coven_sync_base::OperationKind::Reset,
+            },
+        }
+    }
 }
 
 /// The step an operation has reached.
@@ -131,7 +145,7 @@ impl SequenceOperation {
 
     /// Journal the operation as one the app's write asked for.
     pub fn start(self, journal: &Journal<'_>, started_by: &str) -> Result<OperationId, SyncError> {
-        let kind = self.kind().listed();
+        let kind = self.request.kind().listed();
         Ok(journal.start_app_operation(&self.journaled(started_by)?, &kind)?)
     }
 
@@ -148,20 +162,6 @@ impl SequenceOperation {
         Self {
             request: Request::Admission(admission),
             progress: OperationProgress::Running(OperationStep::Preparing),
-        }
-    }
-
-    pub(crate) fn kind(&self) -> coven_sync_base::OperationKind {
-        match &self.request {
-            Request::Key(target) => target.kind(),
-            Request::Copy(_) => coven_sync_base::OperationKind::SendKeyCopy,
-            Request::Change(change) => coven_sync_base::OperationKind::of(change),
-            Request::Admission(admission) => coven_sync_base::OperationKind::of(&admission.change),
-            Request::Snapshot(request) => match request.purpose {
-                Purpose::Ordinary => coven_sync_base::OperationKind::WriteSnapshot,
-                Purpose::Raise(_) => coven_sync_base::OperationKind::SchemaChange,
-                Purpose::Reset => coven_sync_base::OperationKind::Reset,
-            },
         }
     }
 }
@@ -358,7 +358,8 @@ impl Operations {
         Ok(self.database.start_operation(work.journaled(started_by)?).await?)
     }
 
-    /// Journal `request` as coven's own work and run it.
+    /// Journal `request` as coven's own work and run it, for a caller that
+    /// receives its error.
     pub async fn start_request(
         &self,
         session: &mut Session,
@@ -475,52 +476,183 @@ impl Operations {
         Ok(None)
     }
 
-    /// Coven's own work started in a pass: once journaled, its failure is the
-    /// operation's to report and retry under its backoff, and the pass goes
-    /// on (E5). A failure before journaling, or one stopping this
-    /// installation, ends the pass.
-    pub async fn own_work(
-        &self,
-        result: Result<(), SyncError>,
-        carries: impl Fn(&Request) -> bool,
-    ) -> Result<(), SyncError> {
-        match result {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                self.state.check()?;
-                if self.journaled(carries).await?.is_some() {
-                    Ok(())
-                } else {
-                    Err(error)
-                }
-            }
-        }
+    /// The operation the open claim belongs to, when one does.
+    pub async fn claiming_operation(&self) -> Result<Option<OperationId>, SyncError> {
+        Ok(self.database.current_claim().await?.and_then(|claim| match claim.work {
+            ClaimWork::Operation(id) => Some(id),
+            ClaimWork::Writes(_) => None,
+        }))
     }
 
-    /// Advance each journaled operation that is ready.
+    /// Whether a landed replacement of this member's keys retired `member`'s
+    /// pair, and the replacement has yet to install the new one. No device
+    /// accepts what the retired pair signs after the replacement (§12.3).
+    pub fn pair_retired(session: &Session, member: &MemberIdentity) -> bool {
+        session
+            .history()
+            .state
+            .members
+            .get(&member.member())
+            .is_some_and(|bound| bound.keys != member.keys().public_keys())
+    }
+
+    /// Refuse to claim with a retired pair.
+    fn check_pair(session: &Session, member: &MemberIdentity) -> Result<(), SyncError> {
+        if Self::pair_retired(session, member) {
+            return Err(coven_database::DbError::MemberKeysChanging.into());
+        }
+        Ok(())
+    }
+
+    /// Whether `error` is a step stopped by the retired pair, which is no
+    /// failure of its operation: it runs on once the new pair is installed.
+    pub fn stopped_for_new_pair(error: &SyncError) -> bool {
+        matches!(error, SyncError::Database(coven_database::DbError::MemberKeysChanging))
+    }
+
+    /// Whether a pass may claim a slot for the journaled operation `entry`, or
+    /// with `None` for work it has yet to journal. The sequence keeps one claim
+    /// open at a time: while one is, an operation claims under its own alone
+    /// (§11.4). With none open, `member` must not be retired (§12.3).
+    pub async fn may_claim(
+        &self,
+        session: &Session,
+        member: &MemberIdentity,
+        entry: Option<OperationId>,
+    ) -> Result<bool, SyncError> {
+        Ok(match self.database.current_claim().await?.map(|claim| claim.work) {
+            Some(ClaimWork::Operation(claiming)) => entry == Some(claiming),
+            Some(ClaimWork::Writes(_)) => false,
+            None => !Self::pair_retired(session, member),
+        })
+    }
+
+    /// Journal `request` as coven's own work in a pass and run it, unless it
+    /// can't claim a slot now: the work then starts in a later pass (§11.4). A
+    /// failure before the work is journaled ends the pass. Once journaled, a
+    /// failure is settled as a resumed operation's is, and the pass goes on.
+    pub async fn start_in_pass(
+        &self,
+        session: &mut Session,
+        ring: &mut StoreKeyring,
+        member: &MemberIdentity,
+        request: Request,
+        started_by: &str,
+    ) -> Result<(), SyncError> {
+        if !self.may_claim(session, member, None).await? {
+            return Ok(());
+        }
+        // A key's preparation is checked once it has its public commitment.
+        if !matches!(request, Request::Key(_))
+            && !self.validate_request(session, member, &request)??
+        {
+            return Ok(());
+        }
+        let kind = request.kind();
+        let id = self.start_request_row(request, started_by).await?;
+        self.run_in_pass(session, ring, member, id, kind).await
+    }
+
+    /// Run the journaled operations that are ready, for a call that runs them
+    /// before its own work: the failure of one is the call's. While a claim is
+    /// open, its operation alone runs. A retired pair refuses the call before
+    /// it claims anything with it, its own request included (§12.3).
     pub async fn resume_administration(
         &self,
         session: &mut Session,
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
-        let records = self.database.operations().await?;
-        self.waits.retain_operations(&records.iter().map(|r| r.id).collect());
-        for record in records {
-            if record.kind == operation_kind::SEQUENCE
-                && !parent_owned(&record)
-                && self.history.operation_ready(&record, ring).await?
-            {
+        let mut waiting = self.resumable().await?;
+        loop {
+            Self::check_pair(session, member)?;
+            let Some(record) = self.next_to_run(&mut waiting, session, member).await? else {
+                return Ok(());
+            };
+            if self.history.operation_ready(&record, ring).await? {
                 // Its outcome is the journal's to keep: one the app's write
                 // journaled is listed until the app acknowledges it (§11.4).
                 let outcome = self.run_administration(session, ring, member, record.id).await?;
                 tracing::debug!(id = ?record.id, ?outcome, "resumed operation ended");
             }
         }
+    }
+
+    /// Run each journaled operation that is ready, as a pass does: a failure
+    /// is settled in the operation's record, and the pass goes on. While a
+    /// claim is open, its operation alone runs, and the others follow once it
+    /// ends (§11.4). None follows a replacement that retired the pass's pair:
+    /// a later pass runs them with the new one.
+    pub(crate) async fn resume_in_pass(
+        &self,
+        session: &mut Session,
+        ring: &mut StoreKeyring,
+        member: &MemberIdentity,
+    ) -> Result<(), SyncError> {
+        let mut waiting = self.resumable().await?;
+        while let Some(record) = self.next_to_run(&mut waiting, session, member).await? {
+            if self.history.operation_ready(&record, ring).await? {
+                let work: SequenceOperation = serde_json::from_slice(&record.data)?;
+                let kind = work.request.kind();
+                self.run_in_pass(session, ring, member, record.id, kind).await?;
+            }
+        }
+        // Evaluate those passed over, so that the sync loop doesn't wake again
+        // and again for a wait that has ended.
+        for record in waiting {
+            self.history.operation_ready(&record, ring).await?;
+        }
         Ok(())
     }
 
-    /// Run the journaled operation `id` one step at a time.
+    /// Take from `waiting` the operation that may run next. Each run may open
+    /// a claim or end it, so each is chosen after the one before.
+    async fn next_to_run(
+        &self,
+        waiting: &mut Vec<OperationRecord>,
+        session: &Session,
+        member: &MemberIdentity,
+    ) -> Result<Option<OperationRecord>, SyncError> {
+        let next = match self.database.current_claim().await?.map(|claim| claim.work) {
+            Some(ClaimWork::Operation(claiming)) => {
+                waiting.iter().position(|record| record.id == claiming)
+            }
+            Some(ClaimWork::Writes(_)) => None,
+            None => (!waiting.is_empty() && !Self::pair_retired(session, member)).then_some(0),
+        };
+        Ok(next.map(|next| waiting.remove(next)))
+    }
+
+    /// The journaled operations that a run of the journal takes, in its
+    /// order: an invite runs its own.
+    async fn resumable(&self) -> Result<Vec<OperationRecord>, SyncError> {
+        let mut records = self.database.operations().await?;
+        self.waits.retain_operations(&records.iter().map(|r| r.id).collect());
+        records.retain(|r| r.kind == operation_kind::SEQUENCE && !parent_owned(r));
+        Ok(records)
+    }
+
+    /// Run the journaled operation `id` in a pass. Nothing waits for it, so
+    /// its record keeps a failure with its cause.
+    async fn run_in_pass(
+        &self,
+        session: &mut Session,
+        ring: &mut StoreKeyring,
+        member: &MemberIdentity,
+        id: OperationId,
+        kind: coven_sync_base::OperationKind,
+    ) -> Result<(), SyncError> {
+        let result = self.attempt(session, ring, member, id).await.map(|outcome| {
+            tracing::debug!(?id, ?outcome, "an operation a pass ran ended");
+        });
+        if result.as_ref().is_err_and(Self::stopped_for_new_pair) {
+            return Ok(());
+        }
+        self.history.settle_resumed(id, kind, result, ring).await
+    }
+
+    /// Run the journaled operation `id` one step at a time, for a caller that
+    /// receives its error.
     pub async fn run_administration(
         &self,
         session: &mut Session,
@@ -533,19 +665,17 @@ impl Operations {
             // The parent records the failure and owns its retry scope (§11.4).
             return self.advance_administration(session, ring, member, id).await;
         }
-        let scope = self.waits.begin_attempt(id);
-        let result = coven_database::in_commit_scope(
-            scope,
-            self.advance_administration(session, ring, member, id),
-        )
-        .await;
+        let result = self.attempt(session, ring, member, id).await;
         if let Err(error) = &result {
+            if Self::stopped_for_new_pair(error) {
+                return result;
+            }
             if let Some(record) = self.database.operation(id).await? {
                 let work: SequenceOperation = serde_json::from_slice(&record.data)?;
                 self.history
                     .record_operation_error(
                         id,
-                        work.kind(),
+                        work.request.kind(),
                         coven_sync_history::OperationFailure::Returned(error),
                         ring,
                     )
@@ -555,6 +685,22 @@ impl Operations {
             self.waits.operation_advanced(id);
         }
         result
+    }
+
+    /// One attempt at the operation `id`, in the scope of its retry.
+    async fn attempt(
+        &self,
+        session: &mut Session,
+        ring: &mut StoreKeyring,
+        member: &MemberIdentity,
+        id: OperationId,
+    ) -> Result<EntryOutcome, SyncError> {
+        let scope = self.waits.begin_attempt(id);
+        coven_database::in_commit_scope(
+            scope,
+            self.advance_administration(session, ring, member, id),
+        )
+        .await
     }
 
     async fn advance_administration(
@@ -571,8 +717,8 @@ impl Operations {
                 .await?
                 .ok_or(coven_database::DbError::OperationChanged(id))?;
             let work: SequenceOperation = serde_json::from_slice(&record.data)?;
-            let kind = work.kind();
             let SequenceOperation { request, progress } = work;
+            let kind = request.kind();
             let mut step = match progress {
                 OperationProgress::Undo { step, reason } => {
                     self.abandon_settled_claim(id).await?;
@@ -597,6 +743,7 @@ impl Operations {
                 _ => (),
             }
             if let Request::Key(target) = request {
+                Self::check_pair(session, member)?;
                 self.prepare_audience_key(session, ring, member, &record, target).await?;
                 continue;
             }
@@ -720,7 +867,8 @@ impl Operations {
                         .await?;
                     continue;
                 }
-                Ok(true) => (),
+                // A step forward signs with the pair, or claims a slot with it.
+                Ok(true) => Self::check_pair(session, member)?,
             }
             if matches!(step, OperationStep::Preparing) {
                 step = match &request {
@@ -849,7 +997,7 @@ impl Operations {
 #[cfg(any(test, feature = "test-utils"))]
 pub fn change_operation(change: StoreChange) -> Result<(NewOperation, String), SyncError> {
     let operation = SequenceOperation::change(change);
-    Ok((operation.journaled("record_change")?, operation.kind().listed()))
+    Ok((operation.journaled("record_change")?, operation.request.kind().listed()))
 }
 
 fn parent_owned(record: &OperationRecord) -> bool {

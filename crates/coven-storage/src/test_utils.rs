@@ -619,6 +619,9 @@ impl ProviderOps for MemoryProvider {
                 None,
             ));
         }
+        if let Some(bug) = state.faults.create_bugs.get(path) {
+            return Err(StorageError::Bug(bug.clone()));
+        }
         let held = if state.held_creation.as_ref().is_some_and(|held| held.prefix.contains(path)) {
             state.held_creation.take()
         } else {

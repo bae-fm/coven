@@ -32,6 +32,9 @@ pub struct Faults {
     /// Refuse creates at these paths with a provider response of this
     /// HTTP status; nothing is stored.
     pub create_failures: BTreeMap<ObjectPath, (StorageFailure, u16)>,
+    /// Answer creates at these paths with this bug, as a provider whose own
+    /// code broke would; nothing is stored.
+    pub create_bugs: BTreeMap<ObjectPath, coven_foundation::task::Bug>,
     /// Fail listings of exactly these prefixes.
     pub list_failures: BTreeMap<ObjectPrefix, StorageFailure>,
     /// Maximum bytes returned by each body read; nonzero.
@@ -117,6 +120,7 @@ impl Faults {
             read_failures: BTreeMap::new(),
             delete_failures: BTreeMap::new(),
             create_failures: BTreeMap::new(),
+            create_bugs: BTreeMap::new(),
             list_failures: BTreeMap::new(),
             read_chunk_size: 64 * 1024,
             body_failures: BTreeMap::new(),
