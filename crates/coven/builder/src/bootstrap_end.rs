@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// Whether the call learned that this installation is gone for good: its
+/// device or its member removed, or its member's keys replaced with a pair it
+/// doesn't keep (§14.1). No registration of it can count, so a recorded
+/// restore or replacement ends, whatever its journal holds (§13.1, §19.3).
+pub(super) fn gone_for_good(error: &BootstrapError) -> bool {
+    matches!(
+        error,
+        BootstrapError::Sync(SyncError::Removed(_) | SyncError::MemberKeysReplaced { .. })
+    )
+}
+
 /// Record, before anything is deleted, that a join ends without a store.
 pub(super) fn record_ending(
     request: &BootstrapRequest,

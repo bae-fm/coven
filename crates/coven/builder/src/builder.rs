@@ -414,7 +414,10 @@ impl CovenBuilder {
     /// then on the store refuses opens and the restore only goes forward,
     /// and once registered it swaps in and the old copy is removed. Cancelling
     /// past the record waits for the registration, then fails with
-    /// `RestoreRegistered`. An interrupted call is finished by retrying it, or
+    /// `RestoreRegistered`. A call that learns, before the swap, that the
+    /// member was removed or its keys replaced with a pair it doesn't keep
+    /// ends the replacement and returns that error, cancelled or not. An
+    /// interrupted call is finished by retrying it, or
     /// by `resume_replacement`; a replacement `reset_device` began is refused
     /// with `StoreLockError::ReplacementUnfinished`, changing nothing. A
     /// device whose custody and applied history already hold the code's pair

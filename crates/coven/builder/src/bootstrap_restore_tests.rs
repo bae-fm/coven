@@ -69,6 +69,23 @@ async fn resume(install: &Installation, owner: &Owner) -> Result<CovenHandle, Bo
         .await
 }
 
+/// The restore failed with `MemberKeysReplaced`, and left neither an
+/// installation nor anything to resume.
+async fn ended_by_new_keys(
+    install: &Installation,
+    owner: &Owner,
+    result: Result<CovenHandle, BootstrapError>,
+) {
+    assert!(
+        matches!(result, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { member, .. }))
+            if member == owner.member.member()),
+        "{result:?}"
+    );
+    assert!(listed(install, owner).await.is_empty());
+    install.absent(owner.directory.id()).await;
+    assert!(!install.root.path().join("stores").join(owner.directory.id().to_string()).exists());
+}
+
 /// Ana's laptop is registered once, as the device of the store it published.
 async fn finished(install: &Installation, owner: &Owner, handle: CovenHandle) {
     assert_eq!(handle.restore_code().await.unwrap(), owner.code.to_text().unwrap().as_str());
@@ -307,15 +324,7 @@ async fn a_restore_whose_member_keys_were_replaced_ends_and_removes_its_installa
     assert!(ana_devices(&owner).await.iter().any(|known| known.id == device));
     owner.handle.replace_member_keys().await.unwrap();
     owner.sync().await;
-    let resumed = resume(&install, &owner).await;
-    assert!(
-        matches!(resumed, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { member, .. }))
-            if member == owner.member.member()),
-        "{resumed:?}"
-    );
-    assert!(listed(&install, &owner).await.is_empty());
-    install.absent(owner.directory.id()).await;
-    assert!(!install.root.path().join("stores").join(owner.directory.id().to_string()).exists());
+    ended_by_new_keys(&install, &owner, resume(&install, &owner).await).await;
     owner.close().await;
 }
 
@@ -894,3 +903,6 @@ async fn a_device_restored_after_the_profile_landed_runs_the_write_and_changes_n
     phone.close().await.unwrap();
     owner.close().await;
 }
+
+#[path = "bootstrap_restore_gone_tests.rs"]
+mod gone;

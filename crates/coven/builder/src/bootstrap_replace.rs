@@ -320,13 +320,12 @@ pub(super) async fn record_replacement(
 /// Before the record, a refusal no retry can change, or a cancel, removes the
 /// new installation: the store stays exactly as it was; any other failure
 /// keeps the loaded work for the next call. From the record on, it stays for
-/// the next call unless the facts end it: a cancel, its registration
-/// refused, or its member removed or its keys replaced, while no
-/// registration of the fresh device is journaled and the history it applied
-/// doesn't name the device as active, or names it as gone for good. Then
-/// the record, what it kept and the new installation go, and the old
-/// installation is the store again. A cancel the facts don't end is refused
-/// with `RestoreRegistered` (§19.3, §11.6).
+/// the next call unless the facts end it before the swap, as they end a
+/// restore: the fresh installation gone for good (`gone_for_good`), or a
+/// cancel or its registration refused while nothing in storage stands for the
+/// fresh device. Then the record, what it kept and the new installation go,
+/// and the old installation is the store again. A cancel the facts don't end
+/// is refused with `RestoreRegistered` (§19.3, §11.6).
 async fn ended(
     builder: &CovenBuilder,
     replacement: ReplacementStore,
@@ -342,20 +341,17 @@ async fn ended(
         }
         return Err(error);
     }
+    let gone = gone_for_good(&error);
     let cancelled = matches!(error, BootstrapError::Cancelled);
-    let ends = cancelled
-        || matches!(
-            error,
-            BootstrapError::Sync(
-                SyncError::Removed(_)
-                    | SyncError::MemberKeysReplaced { .. }
-                    | SyncError::Rejected(_)
-            )
-        );
-    if !ends || replacement.is_swapped() {
+    let refused = matches!(error, BootstrapError::Sync(SyncError::Rejected(_)));
+    if !(gone || cancelled || refused) || replacement.is_swapped() {
         return Err(error);
     }
-    match restore::registered(builder, replacement.directory()).await {
+    let registered = match gone {
+        true => Ok(false),
+        false => restore::registered(builder, replacement.directory()).await,
+    };
+    match registered {
         Ok(false) => {
             let directory = replacement.directory();
             let abandoned = replacement.abandon().map_err(BootstrapError::from);
@@ -399,17 +395,14 @@ pub(super) async fn publish(
 /// A refusal no retry can change, or cancellation, removes a replacement
 /// not yet recorded: the store stays exactly as it was.
 fn abandons(error: &BootstrapError) -> bool {
-    matches!(
-        error,
-        BootstrapError::Cancelled
-            | BootstrapError::Sync(
-                SyncError::MemberKeysReplaced { .. }
-                    | SyncError::Removed(_)
-                    | SyncError::Rejected(coven_sync::OperationRejection::TargetGone(
-                        coven_sync::EntryTarget::Member(_)
-                    ))
-            )
-    )
+    gone_for_good(error)
+        || matches!(
+            error,
+            BootstrapError::Cancelled
+                | BootstrapError::Sync(SyncError::Rejected(
+                    coven_sync::OperationRejection::TargetGone(coven_sync::EntryTarget::Member(_))
+                ))
+        )
 }
 
 /// Open the swapped installation's database in the store's directory.

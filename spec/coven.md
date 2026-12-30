@@ -1558,7 +1558,9 @@ says what it applies and reports.
 
 Bytes recreated below the floor never change what the sequence means. Deleting
 them is recorded cleanup work; if the delete fails, the device keeps that
-obligation and tries again.
+obligation and tries again. A restore or a replacement that removes its
+installation because its device is gone for good (§13.1, §19.3) drops that work,
+and the bytes stay as unused space.
 
 #### 5.3 Settling a claim after its slot is gone
 
@@ -5371,6 +5373,27 @@ its sign-in (§13.2). From the record on, the restore only goes forward
   restore the same way. Judged by the phone's entry alone, it would stay
   listed, and every resume would fail
   ([`replaced_restore_stuck`](proofs/sequence/CovenSequence/RestoreRegistration.lean)).
+- A call that learns that the restoring device is gone for good ends the
+  restore whatever the installation's journal holds, and whether or not the
+  app cancelled the call, which then fails with `Removed` or
+  `MemberKeysReplaced`. Say Carol's phone sends its registration, and her
+  laptop replaces her keys with a pair the phone's code doesn't hold, taking
+  the slot the phone sent it for. The phone has no pair to run the
+  registration with again, whether the call learns that as it registers or a
+  resume learns it as it loads Household, so the registration stays
+  journaled. Judged by its journal, the restore would stay listed, and every
+  resume would fail
+  ([`unrun_registration_stuck`](proofs/sequence/CovenSequence/RestoreRegistration.lean)).
+  Removing the installation is safe: the entry that replaced her keys took
+  the registration's slot or a later one, so nothing the phone sent counts. A
+  floor written past the replacement deletes the slots below it, where an
+  attempt that arrives late can still put its bytes (§5.2); those bytes stay
+  as unused space.
+- A floor can hide a removal. Once a floor is written past Carol's removal,
+  no copy names her, so a resume fails with `KeyUnavailable` (step 2), which
+  names no removal. The restore stays listed until the app calls
+  `CovenBuilder::discard_unfinished_installation`, or `discard_store` for a
+  restore in place.
 - Publishing the store deletes the record. A crash before that leaves the
   record beside the published store, and it goes with the store's other
   device-only entries when the store is deleted.
@@ -5409,7 +5432,9 @@ failed. Instead the app passes Carol's current code to
   recorded doesn't run its step: the new device holds the rows already.
 - A failure before the record leaves the old copy as it was. Past it, a
   failure or a cancel leaves the restore for the next call, and nothing
-  moves back (§19.3); a cancel fails with `RestoreRegistered`.
+  moves back (§19.3); a cancel fails with `RestoreRegistered`. Before the
+  swap, a call that learns that the new device is gone for good ends the
+  restore instead, and the old copy is the store again (§19.3).
   `resume_replacement` finishes it from what it kept, and so does calling
   `restore_device` again. Once the pair is installed, the call just opens the
   store.
@@ -12515,9 +12540,14 @@ laptop in place from her current restore code instead (§13.1).
   was on its way would leave history naming a replacement that isn't there
   ([`cancelled_replacement_missing`](proofs/sequence/CovenSequence/DeviceReplacement.lean)).
   Only the facts end it before the swap, as they end a restore (§13.1): the
-  registration refused, or the fresh device gone for good since. Then coven
-  removes the record, so the old installation is the store again, then the
-  kept entry and the new installation.
+  registration refused, or the fresh device gone for good. A call that
+  learns the device is gone, cancelled or not, ends the replacement even
+  while its registration is still journaled: once the member's keys are
+  replaced, no pair is left to run it with, and the store would stay
+  unfinished, its opens refused
+  ([`unrun_replacement_stuck`](proofs/sequence/CovenSequence/DeviceReplacement.lean)).
+  Then coven removes the record, so the old installation is the store again,
+  then the kept entry and the new installation.
 - **Resuming.** `CovenBuilder::resume_replacement` finishes a replacement past
   its record from what it kept, with neither the code nor a new sign-in unless
   the provider refuses the kept one (above);
@@ -16654,11 +16684,12 @@ Write-ups explain each model and state its assumptions:
 | An approval whose binding history refuses ends the invite as a decline does, in the pass that ran the binding, and the next pass puts the marker in the request's place | `refused_approval_ends` | `proofs/sequence/CovenSequence/InviteLifecycle.lean` | §13.2 |
 | An invite ends together with every operation it started for its own entries, its share and the share's end, and leaves no claim open; from every reachable state, crashes between a claim landing and its end included, its own slots read before their claims settle, slots lost to other devices and a cancel while the share's record is claimed, coven's own steps end the invite with no claim open, so the device's writes go out | `children_end_with_invite`, `settles` | `proofs/sequence/CovenSequence/InviteClaims.lean` | §5.1, §13.2 |
 | *Body.* An ended invite that looks only at history leaves a claim open for good: its share's end, when its own slot showed the share ended before the claim settled, or its share's record, when the app cancelled it while that claim landed | `ended_share_strands_claim`, `cancelled_share_strands_claim` | `proofs/sequence/CovenSequence/InviteClaims.lean` | §13.2 |
-| While history names a restoring device as active, or a claim of its registration is open, the restore is published or listed for the app to finish; from every reachable state, crashes, dropped calls, failures, cancels, lost slots, the member's removal and the replacement of its keys included, coven's own steps and the app resuming what is listed end the restore published, with its device registered, or with no installation left, its device not active and no claim open | `registered_listed`, `settles`, `settled_outcome` | `proofs/sequence/CovenSequence/RestoreRegistration.lean` | §11.6, §13.1 |
+| While history names a restoring device as active, or a claim of its registration is open, the restore is published or listed for the app to finish; from every reachable state, crashes, dropped calls, failures, cancels, lost slots, the member's removal and the replacement of its keys included, coven's own steps and the app resuming what is listed end the restore published, with its device registered, or with no installation left, its device not active and no claim open; a call that learns the device is gone for good ends the restore whatever its journal holds | `registered_listed`, `settles`, `settled_outcome` | `proofs/sequence/CovenSequence/RestoreRegistration.lean` | §11.6, §13.1 |
 | *Body.* A saved restore code's name, rewritten by each device only for a later slot than the entry's, ends at the latest slot any device saw and that slot's name, whatever order the devices write in, and a forgotten entry stays absent; the rewrite keeps the code the entry holds, in any order of rewrites; overwriting without the slot puts back a name a behind device still holds, and a rewrite that saves the device's own code puts back a code the person's other device has replaced | `saved_latest`, `never_back`, `absent_stays`, `rewrite_keeps_code`, `rewrites_keep_code`, `slotless_puts_back`, `overwrite_puts_back_code` | `proofs/sequence/CovenSequence/SavedName.lean` | §13.1 |
 | *Body.* A failure part way through forgetting a store's saved entries leaves the store listed, never an unlisted key, and calling again finishes; deleting the code first would strand the key. Replacing a saved entry, writing the first group's copy and then deleting the others, leaves it present and, with copies in several groups, unreadable at every cut, and repeating the change leaves one copy of the new bytes; deleting before the write would leave it absent | `forget_cut_listed`, `forget_finishes`, `code_first_strands`, `replace_cut_present`, `replace_cut_ambiguous`, `replace_finishes`, `delete_then_write_loses` | `proofs/sequence/CovenSequence/SavedEntries.lean` | §13.1 |
 | *Body.* A restore that doesn't record itself before registering leaves its device registered with nothing listed after a crash; a cancel that doesn't wait for the registration leaves it registered with nothing on the device | `crashed_registration_ghost`, `cancelled_registration_ghost` | `proofs/sequence/CovenSequence/RestoreRegistration.lean` | §13.1 |
 | *Body.* A restore whose facts count only a removal stays listed for good once its member's keys are replaced after it registers: every resume fails | `replaced_restore_stuck` | `proofs/sequence/CovenSequence/RestoreRegistration.lean` | §13.1, §14.1 |
+| *Body.* A restore that judges by its journal alone stays listed for good once its member's keys are replaced before its registration lands: no pair is left to run the registration | `unrun_registration_stuck` | `proofs/sequence/CovenSequence/RestoreRegistration.lean` | §13.1 |
 | *Body.* A restore whose resume journals a second registration, rather than run the one its journal holds, stays listed for good once the first one's claim is open and its task has failed: every resume fails | `forgotten_registration_stuck` | `proofs/sequence/CovenSequence/RestoreRegistration.lean` | §11.4, §13.1 |
 | *Body.* A restore's call that ends other than by a crash publishes the store, removes its installation or leaves the restore listed; only a crash leaves an installation nothing refers to, which listing reclaims. A failure before the record that keeps its installation leaves it unlisted | `ended_call_leaves_nothing_unlisted`, `failure_keeps_installation` | `proofs/sequence/CovenSequence/RestoreRegistration.lean` | §11.6, §13.4 |
 | No write from a stale read: a pairing's pending record holds what a pass found at its row's current step, and a pass's write changes the row only when the row is the one it read | `finding_current`, `commit_acts_on_read` | `proofs/sequence/CovenSequence/PairingLifecycle.lean` | §13.2 |
@@ -16901,8 +16932,9 @@ Write-ups explain each model and state its assumptions:
 | A snapshot, read once and kept nowhere whole, is judged at once when its digest is the announced one, and otherwise refused as not the announced snapshot only when a second read's digest is the first's: a refusal is then a verdict on what storage holds, and an honestly stored snapshot that passes is never refused; refused as soon as its digest differs, one fault makes it not the announced one | `announced_refusal_judges_stored`, `honest_announced_never_refused`, `digest_once_refuses_honest`, `announced_fault_recovers` | `proofs/io/CovenIO/Reread.lean` | §19.1 |
 | *Body.* A load reads only the records staging produced, and reads them whenever the disk kept them; records that changed on this device to valid ones install as the snapshot without the comparison with the digest staging ended with, and fail the load with it | `checked_load_reads_staged`, `intact_load_reads_staged`, `unchecked_load_installs_damage`, `checked_load_fails_damage` | `proofs/io/CovenIO/Reread.lean` | §16.2 |
 | A refusal is rechecked by every build of coven other than the one that recorded it, so by every build that would judge it differently, and never by its own; waiting loses nothing, and a recheck that refuses again records its build, so each build rechecks once and never loops. Keyed to a number several builds share, a refusal is never rechecked by a build that would accept it | `other_build_rechecks`, `differing_build_rechecks`, `own_refusal_waits`, `waiting_loses_nothing`, `recheck_once`, `shared_key_strands` | `proofs/io/CovenIO/Recheck.lean` | §19.1 |
-| A replacement of this device's installation that records itself before its fresh device registers, refuses opens while recorded and from the record on only goes forward never opens the old installation once a registration replacing it may have landed, keeps the new installation while history names it, and settles, on every path, published or with the old installation the store and no claim open | `old_never_stale`, `never_missing`, `settles`, `settled_outcome` | `proofs/sequence/CovenSequence/DeviceReplacement.lean` | §11.6, §19.3 |
+| A replacement of this device's installation that records itself before its fresh device registers, refuses opens while recorded and from the record on only goes forward never opens the old installation once a registration replacing it may have landed, keeps the new installation while history names it, and settles, on every path, the member's removal and the replacement of its keys included, published or with the old installation the store and no claim open | `old_never_stale`, `never_missing`, `settles`, `settled_outcome` | `proofs/sequence/CovenSequence/DeviceReplacement.lean` | §11.6, §19.3 |
 | *Body.* A replacement that records itself only at the swap opens the old installation after a crash once its registration landed; one that moves the old installation back after a failure past the swap does the same; a cancel that doesn't wait removes the new installation while its registration is on its way | `crashed_replacement_opens_old`, `unswapped_replacement_opens_old`, `cancelled_replacement_missing` | `proofs/sequence/CovenSequence/DeviceReplacement.lean` | §19.3 |
+| *Body.* A replacement that judges by its journal alone stays unfinished for good, its opens refused, once its member's keys are replaced before its registration lands | `unrun_replacement_stuck` | `proofs/sequence/CovenSequence/DeviceReplacement.lean` | §19.3 |
 | A new installation whose commit only goes forward, and whose ending deletes every device-only entry of its store, leaves no custody for a store the device doesn't have, publishes only whole custody, and settles, published or removed | `never_orphaned`, `published_whole`, `settles` | `proofs/sequence/CovenSequence/BootstrapCommit.lean` | §13.4, §11.6 |
 | *Body.* Ending a restore whose commit a crash cut, deleting only its kept sign-in and record, leaves the device id and keys the commit wrote | `cut_commit_orphans_custody` | `proofs/sequence/CovenSequence/BootstrapCommit.lean` | §13.4 |
 | A deletion from the device that first renames the store's directory, and is finished by the next listing or restore, never leaves the store listed without its entries, and settles with the store whole or gone with its entries and lock files | `never_broken`, `settles` | `proofs/sequence/CovenSequence/StoreDiscard.lean` | §11.6 |

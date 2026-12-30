@@ -12,9 +12,9 @@ cancel removes the installation and nothing in storage changed. From it on,
 the restore only goes forward: a crash, a dropped call or a cancel leaves it
 listed, and the app resumes it to the end, as it resumes a join that may
 have sent its request (§13.2). The one way back is the facts': a
-registration refused, or a device gone for good since, removed or its
-member's keys replaced, leaves nothing in storage naming the device as
-active, so the restore ends without its store.
+registration refused, or a device gone for good, removed or its member's
+keys replaced, leaves nothing in storage naming the device as active, so
+the restore ends without its store.
 
 The model follows one restore's call and its registration. The call records
 the restore (`record`), journals the registration (`register`), and once
@@ -23,9 +23,12 @@ task claims a slot and settles the claim (`pass`); storage stores an
 attempt (`land`) or another device takes its slot (`lose`). The app may
 cancel the call, drop it or crash at any point; the call may fail; another
 device may remove the member, or replace the member's keys with a pair the
-restore doesn't hold, after which a registration is refused and a
-registered device is gone for good (§14.1). Every step is one transaction, so a
-crash between any two is a path of steps.
+restore doesn't hold, after which a registered device is gone for good
+(§14.1). The registration of a removed member is refused. The registration of
+a replaced pair runs no further: the call that learns of the replacement, as
+it registers or as it loads the store, stops with no pair to run it with, and
+it stays journaled. Every step is one transaction, so a crash between any two
+is a path of steps.
 
 Before the record, nothing in storage names the device, and the restore's
 whole work is the installation it loaded into: a cancel or a failure removes
@@ -34,7 +37,7 @@ recorded beside it: no call lists it or runs on it, and nothing in storage
 refers to it. That is space, not state; coven reclaims it where it lists
 unfinished work (`reclaim`), never while a call holds it.
 
-`Rules` names the five rules the restore needs. `record`: before it
+`Rules` names the six rules the restore needs. `record`: before it
 registers, the restore records itself on the device with what finishing
 needs (its code and its sign-in), and the app's list of unfinished restores
 shows each recorded one. `wait`: a cancel waits for the registration's task
@@ -56,7 +59,12 @@ journals another. A registration whose task failed with its claim open
 waits for the app's next call; a second registration would claim beside
 that open claim and fail. Without the rule every resume fails that way and
 the restore stays listed for good. The model keeps one registration, so a
-second one with no claim open to meet stands in for the first.
+second one with no claim open to meet stands in for the first. `learns`: a
+call that learns the device is gone for good ends the restore whatever its
+journal holds. A claim the registration sent counts for nothing then: the
+entry that removed the member or replaced its keys took its slot or a later
+one. Without the rule a restore whose pair was replaced before its
+registration landed stays listed for good.
 -/
 namespace CovenSequence.RestoreRegistration
 
@@ -129,9 +137,12 @@ structure Rules where
   stops : Bool
   /-- A call that registers runs the registration its journal holds. -/
   reuse : Bool
+  /-- A call that learns the device is gone for good ends the restore,
+  whatever its journal holds. -/
+  learns : Bool
   deriving DecidableEq, Repr
 
-def Rules.correct : Rules := ⟨true, true, true, true, true⟩
+def Rules.correct : Rules := ⟨true, true, true, true, true, true⟩
 
 /-- The app lists the restore, to resume it. -/
 def listed (w : World) : Bool := w.inst == .hidden && w.recorded
@@ -147,12 +158,15 @@ def unreferenced (w : World) : Bool := w.inst == .hidden && !w.recorded && !w.ca
 for good. -/
 def active (w : World) : Bool := w.landed && !gone w
 
-/-- Nothing in storage names the device as active, and nothing can land:
-the registration never started or was refused, or it landed and the device
-is gone for good since. Without `stops`, only a removal counts. -/
+/-- The device is gone for good, as the rules count it: without `stops`,
+only a removal counts. -/
+def stopped (R : Rules) (w : World) : Bool := w.removed || (R.stops && w.replaced)
+
+/-- What the installation's journal and history say: nothing in storage names
+the device as active, and nothing can land. The registration never started
+or was refused, or it landed and the device is gone for good since. -/
 def undoable (R : Rules) (w : World) : Bool :=
-  !w.recorded || w.op == .none || w.op == .rejected ||
-    (w.landed && (w.removed || (R.stops && w.replaced)))
+  !w.recorded || w.op == .none || w.op == .rejected || (w.landed && stopped R w)
 
 /-- Remove the installation, its record and its journal with it. An attempt
 already sent is on its way whatever the device deletes. -/
@@ -177,9 +191,9 @@ inductive Act where
   | land
   /-- Another device's entry takes the attempt's slot first. -/
   | lose
-  /-- The registration has ended, or landed for a device removed since: the
-  call publishes the store, or, when it was refused or the device removed,
-  ends without it. -/
+  /-- The registration has ended, or the call learned that the device is
+  gone for good: the call publishes the store, or, when the registration was
+  refused or the device is gone, ends without it. -/
   | conclude
   /-- The app cancels the running call. -/
   | cancel
@@ -213,7 +227,7 @@ def enabled (R : Rules) (w : World) : Act → Bool
       (w.op == .none || w.op == .running)
   | .pass => w.op == .running && w.task && w.claim != some .sent
   | .land | .lose => w.claim == some .sent
-  | .conclude => running w && (w.op == .applied || w.op == .rejected || (w.landed && gone w))
+  | .conclude => w.call && (gone w || (!w.cancelled && (w.op == .applied || w.op == .rejected)))
   | .cancel => running w
   | .stop => w.call && w.cancelled && (!R.wait || !w.task)
   | .fail => running w
@@ -223,13 +237,15 @@ def enabled (R : Rules) (w : World) : Act → Bool
   | .remove | .replaceKeys => true
   | .reclaim => unreferenced w
 
-/-- The registration's task: claim when no claim is open, refused once the
-device is gone for good; a landed claim applies and ends the operation; a lost
-one checks again and claims the next slot. -/
+/-- The registration's task: claim when no claim is open, ending with the
+operation still journaled once the pair is replaced, and refused once the
+member is removed; a landed claim applies and ends the operation; a lost one
+checks again and claims the next slot. -/
 def pass (w : World) : World :=
   match w.claim with
   | none | some .lost =>
-    if gone w then { w with op := .rejected, task := false, claim := none }
+    if w.replaced then { w with task := false }
+    else if w.removed then { w with op := .rejected, task := false, claim := none }
     else { w with claim := some .sent }
   | some .landed => { w with op := .applied, task := false, claim := none }
   | some .sent => w
@@ -245,10 +261,10 @@ def act (R : Rules) (w : World) : Act → World
   | .conclude =>
     if w.op == .applied && !gone w then
       { w with inst := .published, recorded := false, call := false, op := .none }
-    else if R.wait && undoable R w then undo w
+    else if R.wait && (R.learns && stopped R w || undoable R w) then undo w
     -- Otherwise the call fails and keeps the installation, as without
     -- `wait` a refused registration does.
-    else { w with call := false }
+    else { w with call := false, cancelled := false }
   | .cancel => { w with cancelled := true }
   | .stop =>
     if !R.wait || undoable R w then undo w else { w with call := false, cancelled := false }
@@ -256,8 +272,12 @@ def act (R : Rules) (w : World) : Act → World
   | .taskFails => { w with task := false }
   | .resume => { w with call := true }
   | .crash => { w with call := false, cancelled := false, task := false }
-  | .remove => { w with removed := true }
-  | .replaceKeys => { w with replaced := true }
+  -- The entry that removes the member or replaces its keys follows the slots
+  -- already decided, so an attempt not stored by then has lost its slot.
+  | .remove =>
+    { w with removed := true, claim := if w.claim == some .sent then some .lost else w.claim }
+  | .replaceKeys =>
+    { w with replaced := true, claim := if w.claim == some .sent then some .lost else w.claim }
   | .reclaim => { w with inst := .none }
 
 inductive Step (R : Rules) : World → World → Prop
@@ -313,8 +333,8 @@ cancel waits, Household's history names the laptop as Ana's device and no
 installation is published or listed for it. Only another device removing
 it makes it inactive. -/
 theorem crashed_registration_ghost (wait : Bool) :
-    ∃ w, trace ⟨false, wait, true, true, true⟩ start [.register, .pass, .land, .crash] = some w ∧
-      ∀ w', Steps ⟨false, wait, true, true, true⟩ w w' → Ghost w' := by
+    ∃ w, trace ⟨false, wait, true, true, true, true⟩ start [.register, .pass, .land, .crash] = some w ∧
+      ∀ w', Steps ⟨false, wait, true, true, true, true⟩ w w' → Ghost w' := by
   refine ⟨_, rfl, fun w' h => stays _ (ghost_stays _) h ?_⟩
   simp [Ghost, act, pass, start]
 
@@ -324,10 +344,10 @@ after: on every path after, whether or not the restore was recorded,
 Household's history names the laptop as Ana's device and the laptop has
 nothing of Household. -/
 theorem cancelled_registration_ghost (record : Bool) :
-    ∃ w, trace ⟨record, false, true, true, true⟩ start
+    ∃ w, trace ⟨record, false, true, true, true, true⟩ start
         ((if record then [.record] else []) ++ [.register, .pass, .cancel, .stop, .land]) =
           some w ∧
-      ∀ w', Steps ⟨record, false, true, true, true⟩ w w' → Ghost w' := by
+      ∀ w', Steps ⟨record, false, true, true, true, true⟩ w w' → Ghost w' := by
   cases record
   all_goals
     refine ⟨_, rfl, fun w' h => stays _ (ghost_stays _) h ?_⟩
@@ -355,6 +375,8 @@ structure Inv (w : World) : Prop where
   /-- A refused registration has no entry. -/
   rejected : w.op = .rejected → w.landed = false
   published : w.inst = .published → w.landed = true
+  /-- No attempt is on its way for a device gone for good. -/
+  unsent : (w.removed || w.replaced) = true → w.claim ≠ some .sent
 
 theorem inv_start : Inv start := by
   constructor <;> simp [start]
@@ -363,7 +385,7 @@ set_option maxHeartbeats 4000000 in
 theorem inv_step (w : World) (a : Act) (inv : Inv w) (e : enabled Rules.correct w a = true) :
     Inv (act Rules.correct w a) := by
   obtain ⟨call, cancelled, op, recorded, task, claim, landed, hgone, claimLanded, applied, rejected,
-    published⟩ := inv
+    published, unsent⟩ := inv
   cases a
   case record | cancel | taskFails | resume | crash | remove | replaceKeys | land | lose =>
     rcases hop : w.op <;> rcases hc : w.claim with _ | (_ | _ | _) <;> constructor <;>
@@ -384,12 +406,12 @@ theorem inv_step (w : World) (a : Act) (inv : Inv w) (e : enabled Rules.correct 
   case conclude =>
     rcases hop : w.op <;> rcases hrem : w.removed <;> rcases hrep : w.replaced <;>
       rcases hl : w.landed <;> rcases hc : w.claim with _ | (_ | _ | _) <;> constructor <;>
-      simp_all [act, enabled, Rules.correct, running, undo, undoable]
+      simp_all [act, enabled, Rules.correct, running, undo, undoable, stopped]
   case stop =>
     rcases hop : w.op <;> rcases hrec : w.recorded <;> rcases hrem : w.removed <;>
       rcases hrep : w.replaced <;> rcases hl : w.landed <;>
       rcases hc : w.claim with _ | (_ | _ | _) <;>
-      constructor <;> simp_all [act, enabled, Rules.correct, undo, undoable]
+      constructor <;> simp_all [act, enabled, Rules.correct, undo, undoable, stopped]
 
 theorem reachable_inv {w : World} (h : Reachable Rules.correct w) : Inv w :=
   stays Inv (fun w a inv e => inv_step w a inv e) h inv_start
@@ -409,14 +431,14 @@ theorem ended_call_leaves_nothing_unlisted {w : World} (h : Reachable Rules.corr
     simp only [act]
     split
     · simp [undo, unreferenced]
-    · rcases hr : w.recorded <;> simp_all [unreferenced, undoable, Rules.correct]
+    · rcases hr : w.recorded <;> simp_all [unreferenced, undoable, stopped, Rules.correct]
   case conclude =>
     simp only [act]
     split
     · simp_all [unreferenced]
     · split
       · simp [undo, unreferenced]
-      · rcases hr : w.recorded <;> simp_all [unreferenced, undoable, Rules.correct]
+      · rcases hr : w.recorded <;> simp_all [unreferenced, undoable, stopped, Rules.correct]
   case crash => contradiction
   case register => simp_all [act, Rules.correct]
   case pass =>
@@ -428,7 +450,7 @@ theorem ended_call_leaves_nothing_unlisted {w : World} (h : Reachable Rules.corr
 nothing is recorded beside it and no call runs on it, so only a later
 listing would reclaim it. -/
 theorem failure_keeps_installation :
-    ∃ w, trace ⟨true, true, false, true, true⟩ start [.fail] = some w ∧ unreferenced w = true := by
+    ∃ w, trace ⟨true, true, false, true, true, true⟩ start [.fail] = some w ∧ unreferenced w = true := by
   exact ⟨_, rfl, by simp [unreferenced, act, start]⟩
 
 /-- No ghost: while the store's history names the device as active, or a
@@ -503,13 +525,13 @@ def Stuck (w : World) : Prop :=
     w.cancelled = false
 
 /-- The facts that count only a removal, not a replacement of the member's keys. -/
-def Rules.removalOnly : Rules := ⟨true, true, true, false, true⟩
+def Rules.removalOnly : Rules := ⟨true, true, true, false, true, true⟩
 
 theorem stuck_stays (w : World) (a : Act) (own : coven a = true) (h : Stuck w)
     (e : enabled Rules.removalOnly w a = true) : Stuck (act Rules.removalOnly w a) := by
   obtain ⟨r, i, o, l, rm, rp, t, c, cn⟩ := h
-  cases a <;> simp_all [coven, enabled, act, running, listed, unreferenced, undoable, Stuck,
-    Rules.removalOnly]
+  cases a <;> simp_all [coven, enabled, act, running, listed, unreferenced, undoable, stopped,
+    gone, Stuck, Rules.removalOnly]
 
 /-- Ana's laptop registers while restoring Household, and its call fails
 before it publishes, so the restore stays listed. Her phone then replaces
@@ -539,7 +561,7 @@ def Waiting (w : World) : Prop :=
 
 /-- Calls that journal a second registration rather than run the one the
 journal holds. -/
-def Rules.forgetful : Rules := ⟨true, true, true, true, false⟩
+def Rules.forgetful : Rules := ⟨true, true, true, true, false, true⟩
 
 theorem waiting_stays (w : World) (a : Act) (own : coven a = true) (h : Waiting w)
     (e : enabled Rules.forgetful w a = true) : Waiting (act Rules.forgetful w a) := by
@@ -565,6 +587,43 @@ theorem forgotten_registration_stuck :
     | refl => exact id
     | step x own e _ ih => exact fun s => ih (waiting_stays _ x own s e)
   have s := waiting h (by simp [Waiting, act, pass, start, Rules.forgetful])
+  obtain ⟨r, i, -⟩ := s
+  simp [quiet, r, i]
+
+/-- A recorded restore whose member's keys were replaced before its
+registration landed: the registration stays journaled, with no pair to run
+it. -/
+def Unrun (w : World) : Prop :=
+  w.recorded = true ∧ w.inst = .hidden ∧ w.op = .running ∧ w.landed = false ∧
+    w.removed = false ∧ w.replaced = true ∧ w.claim = some .lost ∧ w.cancelled = false
+
+/-- Calls that end a restore from its journal and history alone, whatever
+they learned. -/
+def Rules.unlearned : Rules := ⟨true, true, true, true, true, false⟩
+
+theorem unrun_stays (w : World) (a : Act) (own : coven a = true) (h : Unrun w)
+    (e : enabled Rules.unlearned w a = true) : Unrun (act Rules.unlearned w a) := by
+  obtain ⟨r, i, o, l, rm, rp, c, cn⟩ := h
+  cases a <;> simp_all [coven, enabled, act, pass, running, listed, unreferenced, undoable,
+    stopped, gone, Unrun, Rules.unlearned]
+
+/-- Ana's laptop sends its registration while restoring Household, and her
+phone replaces her member keys, taking its slot, with a pair the laptop
+doesn't hold. The registration has no pair to run it, so it stays journaled.
+When ending a restore asks only the journal and the history, every resume
+fails and keeps the restore listed: on every path of coven's own steps and
+the app's resumes, nothing settles. -/
+theorem unrun_registration_stuck :
+    ∃ w, trace Rules.unlearned start [.record, .register, .pass, .replaceKeys, .pass, .fail] =
+        some w ∧
+      ∀ w', OwnSteps Rules.unlearned w w' → quiet w' = false := by
+  refine ⟨_, rfl, fun w' h => ?_⟩
+  have unrun : ∀ {a b}, OwnSteps Rules.unlearned a b → Unrun a → Unrun b := by
+    intro a b h
+    induction h with
+    | refl => exact id
+    | step x own e _ ih => exact fun s => ih (unrun_stays _ x own s e)
+  have s := unrun h (by simp [Unrun, act, pass, start, Rules.unlearned])
   obtain ⟨r, i, -⟩ := s
   simp [quiet, r, i]
 
@@ -606,17 +665,17 @@ theorem measure_lt {w w' : World} (busy : quiet w = false) (inst : w'.inst = w.i
   rw [busy, busy', recorded, call, cancelled]
   cases w.recorded <;> cases w.cancelled <;> cases w.call <;> simp <;> omega
 
-/-- The registration's task, while it runs, takes a step of coven's own that
-lowers what is left of it. -/
-theorem task_step (w : World) (inv : Inv w) (ht : w.task = true) :
+/-- The registration's task, while it runs for a device not gone, takes a
+step of coven's own that lowers what is left of it. -/
+theorem task_step (w : World) (inv : Inv w) (ht : w.task = true) (alive : gone w = false) :
     ∃ a, coven a = true ∧ enabled Rules.correct w a = true ∧
       (act Rules.correct w a).inst = w.inst ∧ (act Rules.correct w a).recorded = w.recorded ∧
       (act Rules.correct w a).call = w.call ∧
       (act Rules.correct w a).cancelled = w.cancelled ∧
       opWork (act Rules.correct w a) < opWork w := by
   have hop := inv.task ht
-  rcases hc : w.claim with _ | (_ | _ | _) <;> rcases hrem : w.removed <;>
-    rcases hrep : w.replaced
+  have ⟨hrem, hrep⟩ : w.removed = false ∧ w.replaced = false := by simpa using alive
+  rcases hc : w.claim with _ | (_ | _ | _)
   all_goals first
     | (refine ⟨.land, rfl, ?_⟩; simp [enabled, act, opWork, hc, hop, ht]; done)
     | (refine ⟨.pass, rfl, ?_⟩; simp [enabled, act, pass, opWork, hc, hop, ht, hrem, hrep]; done)
@@ -633,8 +692,21 @@ theorem progress (w : World) (inv : Inv w) (busy : quiet w = false) :
   by_cases hrec : w.recorded = true
   · have hidden := inv.recorded hrec
     by_cases hcall : w.call = true
-    · by_cases ht : w.task = true
-      · obtain ⟨a, own, e, i, r, c, k, less⟩ := task_step w inv ht
+    · by_cases hg : gone w = true
+      -- A device gone for good: the call ends the restore.
+      · refine go .conclude rfl
+          (by simp only [enabled, hcall, hg, Bool.true_and, Bool.true_or]) ?_
+        have stop : stopped Rules.correct w = true := by
+          simpa [stopped, Rules.correct] using hg
+        have after : measure (act Rules.correct w .conclude) = 0 := by
+          simp only [act, hg, stop, Bool.not_true, Bool.and_false]
+          simp [Rules.correct, measure, quiet, undo]
+        have before : 0 < measure w := by simp [measure, busy, hrec, hcall]; split <;> omega
+        omega
+      have alive : gone w = false := by simpa using hg
+      have ⟨hrem, hrep⟩ : w.removed = false ∧ w.replaced = false := by simpa using alive
+      by_cases ht : w.task = true
+      · obtain ⟨a, own, e, i, r, c, k, less⟩ := task_step w inv ht alive
         exact go a own e (measure_lt busy i r c k less)
       · have ht : w.task = false := by simpa using ht
         rcases hcan : w.cancelled
@@ -647,11 +719,11 @@ theorem progress (w : World) (inv : Inv w) (busy : quiet w = false) :
           · exact go .register rfl (by simp [enabled, Rules.correct, running, hcall, hcan, hrec, ht, hop])
               (measure_lt busy rfl rfl rfl rfl (by simp [act, opWork, hop, ht, Rules.correct]))
           all_goals
-            refine go .conclude rfl (by simp [enabled, running, hcall, hcan, hop]) ?_
+            refine go .conclude rfl (by simp [enabled, hcall, hcan, hop]) ?_
             have applied := inv.applied
-            rcases hrem : w.removed <;> rcases hrep : w.replaced <;> rcases hl : w.landed <;>
-              simp [act, Rules.correct, measure, quiet, undo, undoable, hop, hrem, hrep, hl, hrec,
-                hcall, hcan, pub] at applied ⊢ <;>
+            rcases hl : w.landed <;>
+              simp [act, Rules.correct, measure, quiet, undo, undoable, stopped, hop, hrem, hrep,
+                hl, hrec, hcall, hcan, pub] at applied ⊢ <;>
               omega
         · refine go .stop rfl (by simp [enabled, Rules.correct, hcall, hcan, ht]) ?_
           simp only [act]
@@ -696,8 +768,9 @@ theorem progress (w : World) (inv : Inv w) (busy : quiet w = false) :
 
 /-- Every restore settles, on every path: from any reachable state, coven's
 own steps and the app resuming what coven lists reach a state where nothing
-is left to do. Crashes, dropped calls, failures, cancels, lost slots and
-the member's removal are all among the paths that reach those states. -/
+is left to do. Crashes, dropped calls, failures, cancels, lost slots, the
+member's removal and the replacement of its keys are all among the paths that
+reach those states. -/
 theorem settles {w : World} (h : Reachable Rules.correct w) :
     ∃ w', Moves w w' ∧ quiet w' = true := by
   generalize hm : measure w = m

@@ -285,13 +285,13 @@ pub(crate) async fn resume_restore(
 /// store. Before the record the restore has only read storage, and a cancel
 /// or any failure removes its installation (§11.6). Once the restore is
 /// recorded it only goes forward, and stays for the next call, unless the
-/// facts end it: a cancel, a registration refused, a member removed or its
-/// keys replaced, while no registration is journaled and the history the
+/// facts end it, and the restore removes everything it kept. A call that
+/// learned the installation is gone for good ends it (`gone_for_good`). A
+/// cancel or a refused registration ends it only when nothing in storage
+/// stands for the device: no registration is journaled and the history the
 /// installation applied doesn't name the device as active, or names it as
-/// gone for good. Then nothing in storage
-/// stands for the device, and the restore removes everything it kept. A
-/// cancel the facts don't end is refused with `RestoreRegistered` (§13.1,
-/// §11.6).
+/// gone for good. A cancel they don't end is refused with
+/// `RestoreRegistered` (§13.1, §11.6).
 pub(super) async fn ended(
     builder: &CovenBuilder,
     pending: &BootstrapStore,
@@ -302,20 +302,11 @@ pub(super) async fn ended(
         Ok(record) => record.is_some(),
         Err(read) => return combine(Err(error), Err(read.into())),
     };
-    if !recorded {
+    if !recorded || gone_for_good(&error) {
         return remove_unfinished(entries, pending, Err(error));
     }
     let cancelled = matches!(error, BootstrapError::Cancelled);
-    let ends = cancelled
-        || matches!(
-            error,
-            BootstrapError::Sync(
-                SyncError::Removed(_)
-                    | SyncError::MemberKeysReplaced { .. }
-                    | SyncError::Rejected(_)
-            )
-        );
-    if !ends {
+    if !cancelled && !matches!(error, BootstrapError::Sync(SyncError::Rejected(_))) {
         return Err(error);
     }
     match registered(builder, pending.directory()).await {

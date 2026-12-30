@@ -65,7 +65,7 @@ use unfinished::{begin_installation, kept, Kept};
 
 #[path = "bootstrap_end.rs"]
 mod end;
-use end::{record_ending, remove_unfinished};
+use end::{gone_for_good, record_ending, remove_unfinished};
 
 #[path = "bootstrap_error.rs"]
 mod error;
@@ -864,7 +864,14 @@ async fn prepare_and_load(
             match ended {
                 Some(result) => result,
                 None => match registering.await {
-                    Err(error) if crate::task::CarriesBug::bug(&error).is_some() => Err(error),
+                    // A bug is reported, and a member gone for good ends the
+                    // restore whatever the app asked (§13.1).
+                    Err(error)
+                        if crate::task::CarriesBug::bug(&error).is_some()
+                            || gone_for_good(&error) =>
+                    {
+                        Err(error)
+                    }
                     _ => Err(BootstrapError::Cancelled),
                 },
             }

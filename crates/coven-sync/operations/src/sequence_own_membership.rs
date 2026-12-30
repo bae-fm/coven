@@ -8,8 +8,8 @@ use coven_sync_base::SyncError;
 
 /// Whether this installation's registration is journaled and has not ended:
 /// its claim may still land, or has landed and not yet been applied. A
-/// restore that ends without its store, its device absent from the history
-/// it applied, reads this before it removes its installation (§13.1, §11.6).
+/// cancel or a refused registration ends a restore whose device is absent
+/// from the history it applied only when this is false (§13.1, §11.6).
 pub async fn registration_journaled(
     database: &coven_database::StoreDatabase,
 ) -> Result<bool, SyncError> {

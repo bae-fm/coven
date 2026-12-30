@@ -1,6 +1,7 @@
 use super::*;
 use crate::tests::{held, Held, KeysReplaced, Network};
 use coven_crypto::custody::KeyringCustody;
+use coven_storage::test_utils::Faults;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The S3 key the network's invite made for Carol, held apart from her code.
@@ -426,6 +427,53 @@ async fn a_restore_in_place_whose_registration_is_refused_leaves_the_old_copy() 
     // The laptop's custody is as it was, but for Carol's restore code: her
     // removal deletes it as the new device applied it (§14.1).
     assert_eq!(held(&replaced.carol.app, store), Held { code: None, ..before });
+    let handle = network.reopen(&replaced.carol).open(store, |_| ()).await.unwrap();
+    assert_eq!(handle.device_id(), before.device.unwrap());
+    handle.close().await.unwrap();
+    network.close().await;
+}
+
+/// The provider fails as Carol's laptop sends its fresh device's
+/// registration, which stays journaled, and Ana replaces Carol's keys again
+/// before the laptop resumes. The code the restore recorded holds the pair
+/// replaced, so resuming fails with `MemberKeysReplaced`, removing the record
+/// and the new installation, and the old copy is the store again (§19.3).
+#[tokio::test]
+async fn a_restore_in_place_whose_keys_are_replaced_before_it_resumes_leaves_the_old_copy() {
+    let (network, replaced) = Network::with_keys_replaced().await;
+    let store = replaced.carol.store;
+    let before = held(&replaced.carol.app, store);
+    network.sync(0).await;
+    let ana = &network.devices[0].handle;
+    let slot = std::num::NonZeroU64::new(ana.applied_slot().await + 1).unwrap();
+    replaced
+        .carol
+        .storage
+        .set_faults(Faults {
+            create_failures: [(
+                coven_storage::ObjectPath::slot(store, slot),
+                (coven_storage::StorageFailure::Network, 503),
+            )]
+            .into(),
+            ..Faults::none()
+        })
+        .await;
+    let failed = restore(network.reopen(&replaced.carol), store, &replaced.keys.code).await;
+    assert!(matches!(failed, Err(BootstrapError::Sync(SyncError::Storage(_)))), "{failed:?}");
+    replaced.carol.storage.set_faults(Faults::none()).await;
+    let pair = coven_crypto::MemberKeys::generate().unwrap();
+    let again =
+        ana.replace_member_keys_for(&replaced.keys.member, pair.public_keys()).await.unwrap();
+    crate::tests::landed(ana, again).await;
+    let resumed = resume(&network, &replaced).await;
+    assert!(
+        matches!(&resumed, Err(BootstrapError::Sync(SyncError::MemberKeysReplaced { member, .. })) if *member == replaced.keys.member),
+        "{resumed:?}"
+    );
+    assert_eq!(replaced.carol.app.store_dir(&store).unfinished_replacement().unwrap(), None);
+    assert!(leftovers(&replaced).is_empty(), "{:?}", leftovers(&replaced));
+    assert!(replaced.carol.app.store_keychain(store).replacement_record().unwrap().is_none());
+    assert_eq!(held(&replaced.carol.app, store), before);
     let handle = network.reopen(&replaced.carol).open(store, |_| ()).await.unwrap();
     assert_eq!(handle.device_id(), before.device.unwrap());
     handle.close().await.unwrap();

@@ -565,6 +565,7 @@ import SequenceApply
 #print axioms CovenSequence.RestoreRegistration.failure_keeps_installation
 #print axioms CovenSequence.RestoreRegistration.replaced_restore_stuck
 #print axioms CovenSequence.RestoreRegistration.forgotten_registration_stuck
+#print axioms CovenSequence.RestoreRegistration.unrun_registration_stuck
 #print axioms CovenSequence.FirstInstallation.restore_strands_join
 #print axioms CovenSequence.FirstInstallation.join_strands_restore
 #print axioms CovenSequence.FirstInstallation.cancel_strands_acceptance
@@ -600,6 +601,7 @@ import SequenceApply
 #print axioms CovenSequence.DeviceReplacement.crashed_replacement_opens_old
 #print axioms CovenSequence.DeviceReplacement.unswapped_replacement_opens_old
 #print axioms CovenSequence.DeviceReplacement.cancelled_replacement_missing
+#print axioms CovenSequence.DeviceReplacement.unrun_replacement_stuck
 #print axioms CovenSequence.StoreDiscard.reachable_inv
 #print axioms CovenSequence.StoreDiscard.never_broken
 #print axioms CovenSequence.StoreDiscard.progress

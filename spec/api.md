@@ -9290,12 +9290,12 @@ pub enum ProviderSignOut {
   `resume_restore` finishes one with neither the code nor a new sign-in.
   Cancelling once the record is kept waits for the registration to end,
   then fails with `BootstrapError::RestoreRegistered`, the restore still
-  listed. A cancel, a registration refused, the member or device removed,
-  or the member's keys replaced, while the history the installation applied
-  names the device as gone for good, or doesn't name it and no registration
-  of it is journaled, ends
-  the restore instead: it deletes the kept sign-in, the record and the
-  installation, in that order.
+  listed. A call that learns that an admin removed the member or the device,
+  or that another device replaced the member's keys, ends the restore
+  instead, cancelled or not. So does a cancel or a refused registration,
+  while the history the installation applied names the device as gone for
+  good, or doesn't name it and no registration of it is journaled. Ending
+  deletes the kept sign-in, the record and the installation, in that order.
 - A device that still holds the store under member keys another device
   replaced restores in place with `CovenBuilder::restore_device`
   ([§13.1](coven.md#131-a-persons-new-device-pairing-and-the-restore-code)). The code must
@@ -9317,7 +9317,9 @@ pub enum ProviderSignOut {
   `StoreLockError::DeletionUnfinished`, changing nothing.
   Only the facts end it before the swap: its registration refused, or the
   new device gone for good, removes the record, the kept entry and the new
-  installation, and the old copy is the store again.
+  installation, and the old copy is the store again. A call that learns the
+  member was removed or its keys replaced ends it that way and returns
+  `Removed` or `MemberKeysReplaced`, cancelled or not.
   `Coven::discard_store` can delete the store from the device instead, both
   copies with it. The person's restore code and S3 key stay.
 - An admin adds a person with an invite
@@ -10324,10 +10326,12 @@ impl S3Credentials {
 /// still have landed: resuming settles its claim (§5.1), and sends the same
 /// registration again only if the slot is empty (§11.6). Cancelling
 /// waits for the registration, then ends the call with
-/// `BootstrapError::RestoreRegistered`. A cancel, a registration refused, a
-/// member removed or its keys replaced, while nothing in storage names the
-/// device as active
-/// ends the restore, removing everything it kept (§13.1). Before the record,
+/// `BootstrapError::RestoreRegistered`. A call that learns that an admin
+/// removed the member, or that another device replaced its keys, ends the
+/// restore and returns `Removed` or `MemberKeysReplaced`, cancelled or not.
+/// A cancel or a registration refused ends it while nothing in storage names
+/// the device as active. An ended restore removes everything it kept (§13.1).
+/// Before the record,
 /// a cancel or a failure removes the installation it loaded into. A store whose
 /// unfinished installation holds a join's saved code is refused with
 /// `StoreLockError::BootstrapPending` before anything changes (§13.4).
@@ -10356,7 +10360,10 @@ impl CovenBuilder {
     /// record leaves the old copy unchanged; past it, a failure, or a failed
     /// key commit after the swap, leaves the restore for the next call, and
     /// cancelling waits for the registration, then fails with
-    /// RestoreRegistered. Retrying the call, or `resume_replacement`,
+    /// RestoreRegistered. A call that learns, before the swap, that an admin
+    /// removed the member or that another device replaced its keys ends the
+    /// restore instead and returns that error, cancelled or not. Retrying the
+    /// call, or `resume_replacement`,
     /// finishes it. A replacement reset_device began is refused with
     /// ReplacementUnfinished, changing nothing. When custody holds the code's
     /// pair and applied history binds it, the store just opens, reporting the
@@ -10573,7 +10580,9 @@ impl JoinControl {
 /// as an old restore code does, with `SyncError::MemberKeysReplaced`. From
 /// the restore's record on, the call is a restore: dropping or failing it
 /// leaves it for `CovenBuilder::resume_restore`, and cancelling waits for the
-/// registration, then fails with `BootstrapError::RestoreRegistered`. Before
+/// registration, then fails with `BootstrapError::RestoreRegistered`, unless
+/// it learns that the member was removed or its keys replaced, which ends the
+/// restore with that error. Before
 /// the record, cancelling through `control`, dropping or failing the call
 /// removes the installation, whether or not the request was sent, and
 /// cancelling fails with `BootstrapError::Cancelled`. Returns `None` when
