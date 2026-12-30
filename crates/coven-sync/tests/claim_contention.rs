@@ -96,7 +96,7 @@ async fn a_stale_create_below_the_floor_is_removed_and_reclaimed_above_it() {
 async fn a_lost_claim_accepts_a_floor_past_the_slots_it_has_read() {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database()).await;
+    insert_large_note(ana.database(), "large").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     let contested = ana.database().applied_slot().await.unwrap() + 1;

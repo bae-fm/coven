@@ -45,14 +45,14 @@ impl Retention {
     }
 }
 
-/// Insert a 256 KiB note with the id `large`. A store snapshot holding it is
+/// Insert a 256 KiB note with the id `id`. A store snapshot holding it is
 /// followed only after tens of KiB of slots (§16.2), so the passes of a test
 /// that takes its snapshots by hand take none of their own. The note stays
 /// below the first snapshot's 1 MiB of slots.
-pub async fn insert_large_note(database: &coven_database::StoreDatabase) {
+pub async fn insert_large_note(database: &coven_database::StoreDatabase, id: &'static str) {
     database
-        .write(|sql| {
-            sql.execute("INSERT INTO notes VALUES('large',?1)", ["x".repeat(256 * 1024)])?;
+        .write(move |sql| {
+            sql.execute("INSERT INTO notes(id,title) VALUES(?1,?2)", (id, "x".repeat(256 * 1024)))?;
             Ok(())
         })
         .await

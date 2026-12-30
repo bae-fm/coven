@@ -7573,14 +7573,24 @@ snapshot comes next. An ordinary one taken first would carry the device's newer
 schema version before the history holds it: Cara, joining on the old app while
 Ana's raise waits for her held cover write, would find a snapshot she can't
 read instead of loading the store and stopping at Ana's raise with
-`UpdateRequired` once it lands. Every device would refuse its announcement
-anyway (§16.3). So a device asks for no ordinary snapshot of an audience that
-hasn't reached its newest breaking migration, and while its own raise
-waits, the capture itself checks for that raise in the read that fixes its
-schema version. A request journaled before the app's update and resuming after
-it, or one made meanwhile, ends `Rejected(NotAllowed)` without uploading or
-announcing anything. A reset's snapshot (§19.4) is refused the same way, for
-the same reason.
+`UpdateRequired` once it lands. So a device asks for no ordinary snapshot of an
+audience while its own raise of it waits. The device still asks for none after
+another device's raise brings the audience to this device's newest breaking
+migration, if an addition ran on this device before that raise landed: the
+addition moved the device's own raise to its version, and that raise still
+waits (§18.5).
+
+The device also asks for no ordinary snapshot of an audience that is below its
+newest breaking migration while it has captured no raise of that audience:
+every device would refuse the snapshot's announcement (§16.3). A circle that
+waits for its rebuild is one such audience (§18.3).
+
+The device also checks for its own waiting raise as it takes a snapshot, in the
+read that fixes the snapshot's schema version. A request that the device
+journaled before the app's update and resumes after it, or one that a caller
+makes while the raise waits, ends `Rejected(NotAllowed)` without uploading or
+announcing anything. The device refuses a reset's snapshot (§19.4) the same
+way, for the same reason.
 
 **Coverage only moves forward.** An announcement's coverage must not be lower
 than the coverage already announced for that audience. Of two announcements with

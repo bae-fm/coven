@@ -13,7 +13,7 @@ use coven_sync_sequence::test_support::MadeStores;
 async fn a_restored_device_opens_the_floor_copies_when_old_slots_are_deleted() {
     let group = Group::new();
     let ana = group.created().await;
-    insert_large_note(ana.database()).await;
+    insert_large_note(ana.database(), "large").await;
     insert(ana.database(), "a", "covered by the snapshot").await;
     ana.sync.pass().await.unwrap();
     let covered = ana.database().applied_slot().await.unwrap();

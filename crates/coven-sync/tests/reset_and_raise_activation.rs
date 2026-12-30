@@ -190,7 +190,7 @@ async fn of_two_resets_the_first_claim_applies_and_the_other_recaptures() {
 async fn activation_whose_suffix_is_below_the_floor(raise: bool) {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database()).await;
+    insert_large_note(ana.database(), "large").await;
     insert(ana.database(), "a", "before the preparation").await;
     ana.sync.pass().await.unwrap();
     let (ana, ben) = if raise {
@@ -290,7 +290,7 @@ async fn a_reset_whose_suffix_is_below_the_floor_reads_no_deleted_slot() {
 async fn an_abandoned_preparation_stays_history_and_supplies_no_snapshot() {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database()).await;
+    insert_large_note(ana.database(), "large").await;
     insert(ana.database(), "a", "kept").await;
     ana.sync.pass().await.unwrap();
     let ordinary = ana.sync.operations().snapshot(Audience::Store).await.unwrap();

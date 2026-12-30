@@ -139,7 +139,7 @@ coven_foundation::test_cases! {
 async fn a_reload_keeps_its_selected_audiences_when_a_later_floor_records_departure() {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database()).await;
+    insert_large_note(ana.database(), "large").await;
     // A large pin too, so the pass that sends the second one takes no snapshot
     // of the circle after the first (§16.2).
     let large: &'static str = "x".repeat(256 * 1024).leak();

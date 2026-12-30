@@ -17,7 +17,7 @@ async fn an_admitted_joiner_starts_from_a_fresh_snapshot_without_waiting_for_gra
     let group = Group::shared();
     let ana = group.device(1).await;
     group.create(&ana).await;
-    insert_large_note(ana.database()).await;
+    insert_large_note(ana.database(), "large").await;
     let invite = invite(&ana).await;
     let Joining { device: carol, mut request } = join(&group, &invite).await;
     assert_eq!(

@@ -39,7 +39,7 @@ impl SettledUnderFloor {
 async fn settle_under_floor(later: usize, compacted: bool, lost: Option<u64>) -> SettledUnderFloor {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database()).await;
+    insert_large_note(ana.database(), "large").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     let applied = ana.database().applied_slot().await.unwrap();

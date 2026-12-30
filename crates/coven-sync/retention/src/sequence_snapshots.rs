@@ -47,14 +47,26 @@ impl Retention {
                 _ => None,
             })
             .collect();
-        // An audience that hasn't reached this device's newest breaking
-        // migration, as while its own raise waits for its captured writes,
-        // gets no ordinary snapshot: it would carry this device's newer schema
-        // version before the history holds it, and its announcement would not
-        // count (§16.2, §16.3).
+        // An audience this device has yet to raise gets no ordinary snapshot: it
+        // would carry this device's newer schema version before the history
+        // holds it (§16.2, §16.3). A raise capture marks an audience while
+        // this device's own raise of it waits. The capture stays when another
+        // device's raise brings the audience to this device's newest breaking
+        // migration, if an addition moved the capture past that version
+        // (§18.5). The breaking version finds an audience below it that has no
+        // capture, such as a circle that waits for its rebuild.
+        let waiting: BTreeSet<_> = self
+            .database
+            .raise_captures()
+            .await?
+            .into_iter()
+            .map(|capture| capture.audience)
+            .collect();
         let breaking = self.database.breaking_version().await?;
         for audience in session.history().state.readable_audiences(&member.member()) {
-            if pending.contains(&audience) || session.history().state.reached(&audience) < breaking
+            if pending.contains(&audience)
+                || waiting.contains(&audience)
+                || session.history().state.reached(&audience) < breaking
             {
                 continue;
             }

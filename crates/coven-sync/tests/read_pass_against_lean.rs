@@ -28,7 +28,7 @@ async fn compare_read_pass(
 ) -> Option<coven_sync_base::test_support::LeanCase> {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database()).await;
+    insert_large_note(ana.database(), "large").await;
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     let applied = ben.database().applied_slot().await.unwrap();

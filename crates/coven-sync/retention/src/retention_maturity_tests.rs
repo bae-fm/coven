@@ -172,7 +172,7 @@ async fn the_bodies_a_rebuild_reads_survive_the_deletion_walk() {
     cy.retention.pass().await.unwrap();
     let garden = ben.operations.create_circle(&ben.ids, "Garden").await.unwrap();
     pin(ben.database(), EARLY, garden, "early").await;
-    insert_large_note(ana.database()).await;
+    insert_large_note(ana.database(), "large").await;
     ana.retention.pass().await.unwrap();
     let old = ana.operations.snapshot(Audience::Store).await.unwrap();
     ana.operations.reset(Audience::Store).await.unwrap();

@@ -289,7 +289,7 @@ async fn a_listing_leaves_a_body_its_operation_has_yet_to_announce() {
     use coven_storage::StorageFailure;
     let group = RetentionGroup::new();
     let (ana, ben) = group.admitted().await;
-    insert_large_note(ana.database()).await;
+    insert_large_note(ana.database(), "large").await;
     let mut bodies = Vec::new();
     for (id, title) in [("one", "first"), ("two", "second")] {
         insert(ana.database(), id, title).await;
