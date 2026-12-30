@@ -404,6 +404,7 @@ impl ReadOnlyStore {
     }
 
     /// The statements the open's checks ran, on its first reader.
+    #[cfg(test)]
     pub fn checked_statements(&self) -> Vec<sqlive::ProfiledStatement> {
         self.database.reader().unwrap().host(|reader| reader.profiled_statements())
     }
