@@ -118,7 +118,7 @@ async fn stage(rebuild: &RebuildDatabase, snapshot: &SnapshotFrames) -> crate::S
 async fn a_circle_at_version_one_opens_a_rebuild_at_that_version() {
     let store = TestStore::new();
     let app = open_app(&store).await;
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     assert!(schema_of(&rebuild, "pins").contains("title"), "the scratch is at version 1");
     assert!(rebuild.database.as_ref().unwrap().schema_version().await.unwrap() <= 1);
     assert!(rebuild_folder(&store).exists());
@@ -138,7 +138,7 @@ async fn snapshots_of_version_one_load_into_it() {
     let store = TestStore::new();
     let app = open_app(&store).await;
     let (_source_store, source, circle, store_frames) = version_one().await;
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let state = source.store_state().await.unwrap();
     let target = circle.prefix.covers.max(store_frames.prefix.covers);
     let mut snapshots = Vec::new();
@@ -180,7 +180,7 @@ async fn a_circle_not_below_a_breaking_migration_has_nothing_to_rebuild() {
     let store = TestStore::new();
     let app = open_app(&store).await;
     for version in [2, 3] {
-        match app.open_rebuild(Audience::Circle(garden()), version).await {
+        match app.open_rebuild(Audience::Circle(garden()), version, Vec::new()).await {
             Err(RebuildError::NotBelow { version: found, .. }) => assert_eq!(found, version),
             other => panic!("expected NotBelow, found {:?}", other.err()),
         }
@@ -196,7 +196,7 @@ async fn a_folder_a_crash_left_is_replaced() {
     let left = store.directory().rebuild_directory().await.unwrap();
     let file = left.area_path(FileArea::Cache).join("left");
     std::fs::write(&file, b"left").unwrap();
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     assert!(!file.exists());
     rebuild.discard().await.unwrap();
     app.close().await.unwrap();
@@ -209,7 +209,7 @@ async fn a_starts_from_naming_a_missing_table_fails_the_open_and_leaves_no_folde
     // Opened again with every migration applied, so no check runs.
     let ghost = vec![SyncedTable::new("ghost", RowIdentity::SharedKey)];
     let app = store.builder(tables(), migrations(ghost)).open().await.unwrap();
-    match app.open_rebuild(Audience::Circle(garden()), 1).await {
+    match app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await {
         Err(RebuildError::Open(_)) => (),
         other => panic!("expected Open, found {:?}", other.err()),
     }
@@ -254,7 +254,7 @@ async fn a_rebuild_finds_a_declaration_change(
         ),
     ];
     let app = store.builder(vec![after], migrations).open().await.unwrap();
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 2).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 2, Vec::new()).await.unwrap();
     rebuild.discard().await.unwrap();
     app.close().await.unwrap();
 }
@@ -350,7 +350,7 @@ async fn a_rebuilds_first_open_takes_out_the_rows_its_migrations_insert() {
         ),
     ];
     let app = store.builder(tables(), migrations).open().await.unwrap();
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 2).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 2, Vec::new()).await.unwrap();
     assert_eq!(pin_ids(&rebuild), Vec::<String>::new());
     rebuild.discard().await.unwrap();
     app.close().await.unwrap();
@@ -376,7 +376,7 @@ async fn a_rebuild_reads_the_store_only_through_its_input_slot() {
             .unwrap();
         writes.push(crate::test_support::records(&source).pop().unwrap());
     }
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &writes).await;
     // The store's input slot is the first of the three slots.
     rebuild.load::<crate::test_support::pending::Record, _>(reload, first + 1).await.unwrap();
@@ -420,7 +420,7 @@ async fn writes_above_the_rebuilds_version_are_kept_as_lost_values_not_waited_fo
     // Its migration marker comes first, as in the slots the rebuild reads.
     let writes = crate::test_support::records(&newest);
     assert!(writes.iter().all(|write| write.header.schema_version == 3));
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &writes).await;
     let through = reload.target;
     rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await.unwrap();
@@ -447,7 +447,7 @@ async fn the_rebuilds_files_count_in_the_storage_figures_while_it_lives() {
     let app = open_app(&store).await;
     let mut bytes = app.subscribe_local_bytes::<DbError>();
     let before = crate::test_support::next(&mut bytes).await.library;
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let during = crate::test_support::next(&mut bytes).await.library;
     assert!(during > before, "the rebuild's database is on disk: {during} against {before}");
     rebuild.discard().await.unwrap();
@@ -495,7 +495,7 @@ async fn a_migration_marker_is_consumed_without_waiting() {
         .collect();
     assert_eq!(marker.len(), 1, "the newest app's breaking migration queued a marker");
     assert_eq!(marker[0].header.schema_version, 3);
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &marker).await;
     let through = reload.target;
     rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await.unwrap();
@@ -532,7 +532,7 @@ async fn a_write_ahead_of_its_audience_is_kept_as_a_lost_value(audience: Audienc
         .await
         .unwrap();
     let after = crate::test_support::records(&source).pop().unwrap();
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &[ahead, after]).await;
     let through = reload.target;
     rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await.unwrap();
@@ -606,7 +606,7 @@ async fn a_write_into_a_table_the_rebuilds_version_lacks_is_kept_as_a_lost_value
         .find(|w| w.header.disposition != coven_format::write::WriteDisposition::Migration)
         .unwrap();
     assert_eq!(write.header.schema_version, 3);
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &[write]).await;
     let through = reload.target;
     rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await.unwrap();
@@ -642,7 +642,7 @@ async fn a_write_of_the_rebuilds_version_naming_a_table_no_version_had_is_refuse
     let mut forged = crate::test_support::records(&source).pop().unwrap();
     assert_eq!(forged.header.schema_version, 1);
     forged.parts[0].rows[0].row.table = "absent".into();
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &[forged]).await;
     let through = reload.target;
     let refused = rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await;
@@ -678,7 +678,7 @@ async fn the_rebuilds_store_has_a_row_while_its_folder_is_there() {
     let store = TestStore::new();
     let app = open_app(&store).await;
     assert_eq!(rebuild_row(&app), None);
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let own: i64 = rebuild.database.as_ref().unwrap().inspect_writer(|db, _| {
         db.query_row("SELECT sum(bytes) FROM coven_library_bytes", [], |r| r.get(0)).unwrap()
     });

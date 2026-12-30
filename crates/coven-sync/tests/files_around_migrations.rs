@@ -10,6 +10,7 @@ use coven_foundation::files::{FileLease, StoreDirectories};
 use coven_foundation::{clock::Clock, task::HeardBugs};
 use coven_merge::Audience;
 use coven_storage::{test_utils::Faults, ObjectPath, Storage, StorageFailure};
+use coven_sync::test_support::app_updates;
 use coven_sync::test_support::group::{private_circle, Device, Group};
 use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
 use std::sync::Arc;
@@ -271,13 +272,10 @@ async fn write_after(ben: &Device) {
     ben.sync.pass().await.unwrap();
 }
 
-/// Raise each audience that `device`'s migration changed and nobody raised.
+/// `device` sends its migration's write and raises what the migration changed.
 async fn raise(device: &Device) {
     device.sync.pass().await.unwrap();
-    for capture in device.database().raise_captures().await.unwrap() {
-        let operations = device.sync.operations();
-        operations.raise_schema(capture.audience, capture.version).await.unwrap();
-    }
+    app_updates::raise(device).await;
 }
 
 /// Ben's app migrates, and then Ana's old app deletes a photo. His migration

@@ -16,15 +16,16 @@ pub fn require_reload<P: PendingValue>(
     let subject = crate::pending::SubjectKey::of(record.subject())?;
     db.execute(
         "INSERT INTO _coven_data_reloads(audience,subject,rebuild) VALUES(?1,?2,0)
-         ON CONFLICT(audience) DO UPDATE SET subject=excluded.subject,rebuild=0,marker=NULL",
+         ON CONFLICT(audience) DO UPDATE SET subject=excluded.subject,rebuild=0,marker=NULL,failed=NULL,waiting=NULL",
         params![audience, subject],
     )?;
     crate::pending::save(db, call, &record)
 }
 
-/// `audience` waits for its rebuild, which runs under the migration write
-/// `marker`, or under none yet while this device isn't registered (§18.3): the
-/// write gate and the waiting record are one row, so they are cleared together.
+/// `audience` waits for its rebuild, whose first step runs under the migration
+/// write `marker`, or under none yet while this device isn't registered (§18.3):
+/// the write gate and the waiting record are one row, so they are cleared
+/// together.
 pub fn require_rebuild<P: PendingValue>(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -44,36 +45,67 @@ pub fn require_rebuild<P: PendingValue>(
     Ok(())
 }
 
-/// A breaking migration made `marker`: every rebuild waiting runs under it
-/// instead, since its run now reaches that migration's version, and the
-/// marker has read through every slot applied before it (§18.4).
-pub fn follow(db: &StoreSql, marker: coven_merge::WriteId) -> Result<(), DbError> {
-    for audience in rebuilding(db)?.into_keys() {
-        db.execute(
-            "UPDATE _coven_data_reloads SET marker=?2 WHERE audience=?1",
-            params![audience, coven_format::merge_fields::encode_write_id(&marker)?],
-        )?;
+/// The rebuild of `audience` whose last step runs under the migration write
+/// `last` can't run over the rows that landed: `record` says so in place of the
+/// waiting record, until `retry_rebuilds` or another wait (§18.3).
+pub fn fail_rebuild<P: PendingValue>(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    audience: &Audience,
+    last: coven_merge::WriteId,
+    record: &P,
+) -> Result<(), DbError> {
+    let failed = db.execute(
+        "UPDATE _coven_data_reloads SET failed=?2,waiting=(SELECT value FROM _coven_pending p WHERE p.subject=_coven_data_reloads.subject)
+         WHERE audience=?1 AND marker IS NOT NULL AND failed IS NULL",
+        params![audience, coven_format::merge_fields::encode_write_id(&last)?],
+    )?;
+    if failed != 1 {
+        return Err(DbError::Invariant { what: "a rebuild that failed was waiting" });
     }
+    crate::pending::save(db, call, record)
+}
+
+/// The store opens: each rebuild that couldn't run can be tried again, since the
+/// app may have other migrations now (§18.3).
+pub fn retry_rebuilds(db: &StoreSql) -> Result<(), DbError> {
+    db.execute(
+        "UPDATE _coven_pending SET value=(SELECT r.waiting FROM _coven_data_reloads r WHERE r.subject=_coven_pending.subject)
+         WHERE subject IN (SELECT subject FROM _coven_data_reloads WHERE failed IS NOT NULL)",
+        [],
+    )?;
+    db.execute(
+        "UPDATE _coven_data_reloads SET failed=NULL,waiting=NULL WHERE failed IS NOT NULL",
+        [],
+    )?;
     Ok(())
 }
 
-/// Every audience waiting for its rebuild, with the migration write its
-/// rebuild runs under: none while this device isn't registered.
+/// An audience's wait for its rebuild.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RebuildWait {
+    /// The migration write its first step runs under: none while this device
+    /// isn't registered.
+    pub marker: Option<coven_merge::WriteId>,
+    /// The migration write its last step ran under when it couldn't run.
+    pub failed: Option<coven_merge::WriteId>,
+}
+
+/// Every audience waiting for its rebuild.
 pub fn rebuilding(
     db: &StoreSql,
-) -> Result<std::collections::BTreeMap<Audience, Option<coven_merge::WriteId>>, DbError> {
+) -> Result<std::collections::BTreeMap<Audience, RebuildWait>, DbError> {
+    let write = |bytes: Option<Vec<u8>>| {
+        bytes
+            .map(|bytes| {
+                crate::write_encoding::decoded(coven_format::merge_fields::decode_write_id(&bytes))
+            })
+            .transpose()
+    };
     Ok(db
-        .query("SELECT audience,marker FROM _coven_data_reloads WHERE rebuild=1", [], |r| {
-            Ok((
-                crate::write_encoding::audience(r, 0)?,
-                r.get::<_, Option<Vec<u8>>>(1)?
-                    .map(|marker| {
-                        crate::write_encoding::decoded(coven_format::merge_fields::decode_write_id(
-                            &marker,
-                        ))
-                    })
-                    .transpose()?,
-            ))
+        .query("SELECT audience,marker,failed FROM _coven_data_reloads WHERE rebuild=1", [], |r| {
+            let wait = RebuildWait { marker: write(r.get(1)?)?, failed: write(r.get(2)?)? };
+            Ok((crate::write_encoding::audience(r, 0)?, wait))
         })
         .map(|rows| rows.into_iter().collect())?)
 }

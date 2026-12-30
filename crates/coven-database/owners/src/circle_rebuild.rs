@@ -6,7 +6,7 @@
 
 use super::builder::OpenInputs;
 use super::{DatabaseBuilder, StoreDatabase};
-use coven_database_base::{DbError, OpenError};
+use coven_database_base::{DbError, MigrationError, OpenError};
 use coven_database_transactions::migrations::migration::MigrationKind;
 use coven_database_transactions::SnapshotWriteError;
 use coven_foundation::clock::ClockRef;
@@ -51,6 +51,48 @@ pub enum RebuildError {
     },
 }
 
+impl RebuildError {
+    /// Whether the app's migration can't run over the rows the rebuild made, or its
+    /// converter over a landed change. Neither the rows as of a marker's place nor
+    /// the change can differ later, so the same migration fails on them each time. A full disk, a busy file or a bug is none of these (§18.3).
+    pub fn cannot_migrate(&self) -> bool {
+        if matches!(self, Self::Database(DbError::ConversionFailed { .. })) {
+            return true;
+        }
+        let Self::Open(OpenError::Migration(MigrationError::Failed { source, .. })) = self else {
+            return false;
+        };
+        match source.as_ref() {
+            DbError::Sqlite(error) => {
+                use sqlive::rusqlite::ErrorCode;
+                !coven_database_base::sqlite_error_is_disk(error)
+                    && !matches!(
+                        error.sqlite_error_code(),
+                        Some(
+                            ErrorCode::OutOfMemory
+                                | ErrorCode::DatabaseBusy
+                                | ErrorCode::DatabaseLocked
+                                | ErrorCode::FileLockingProtocolFailed
+                                | ErrorCode::OperationInterrupted
+                        )
+                    )
+            }
+            DbError::Schema(_)
+            | DbError::StatementFailed
+            | DbError::ReferenceAudience { .. }
+            | DbError::KeyNotUuid { .. }
+            | DbError::InvalidAudience { .. }
+            | DbError::InvalidWrite { .. }
+            | DbError::WriteFormat(_)
+            | DbError::TooLarge { .. }
+            | DbError::TotalTooLarge { .. }
+            | DbError::MigrationKindMismatch { .. }
+            | DbError::MigrationReadsAcross { .. } => true,
+            _ => false,
+        }
+    }
+}
+
 /// A rebuild's store, open at the version its circle is at. Its owner is the
 /// only one that writes to it or closes it; `discard` closes it and removes
 /// its folder.
@@ -61,6 +103,10 @@ pub struct RebuildDatabase {
     scratch: StoreDir,
     /// What the real store opened with.
     inputs: OpenInputs,
+    /// This device's changes of the store that a circle's rebuild leaves out.
+    left_out: Vec<coven_format::write_sources::ChangeId>,
+    /// The write of no device that migrated the store's rows alone, if one did.
+    of_no_device: Option<coven_merge::WriteId>,
     clock: ClockRef,
     ids: IdSourceRef,
     /// The real store's handle, whose `coven_library_bytes` counts the
@@ -75,11 +121,14 @@ impl StoreDatabase {
     /// before the first breaking one past `version`, declared as that
     /// migration's `starts_from` (§18.3). A circle with no breaking
     /// migration past its version is `NotBelow`. A leftover rebuild from a
-    /// crash is replaced; on a failure nothing is left behind.
+    /// crash is replaced; on a failure nothing is left behind. The rebuild
+    /// reads the store without the changes `left_out`, which are this device's
+    /// and which the store refused.
     pub async fn open_rebuild(
         &self,
         circle: Audience,
         version: u32,
+        left_out: Vec<coven_format::write_sources::ChangeId>,
     ) -> Result<RebuildDatabase, RebuildError> {
         let (real, inputs, clock, ids) = self
             .call(|inner| {
@@ -111,6 +160,8 @@ impl StoreDatabase {
             database: Some(database),
             scratch,
             inputs,
+            left_out,
+            of_no_device: None,
             clock,
             ids,
             parent: self.clone(),
@@ -165,13 +216,8 @@ impl RebuildDatabase {
         };
         let rebuilding = coven_database_base::snapshot_coverage::Rebuilding {
             store_through,
-            breaking: self
-                .inputs
-                .migrations
-                .iter()
-                .filter(|m| matches!(m.kind, MigrationKind::Breaking(_)))
-                .map(|m| m.version)
-                .collect(),
+            breaking: self.inputs.breaking(),
+            left_out: self.left_out.clone(),
         };
         database.load_through::<P, W>(reload, None, Some(rebuilding), None).await
     }
@@ -212,11 +258,17 @@ impl RebuildDatabase {
 /// The position of the first breaking migration past `version`, which is
 /// where a store at `version` stops.
 fn first_past(inputs: &OpenInputs, circle: &Audience, version: u32) -> Result<usize, RebuildError> {
+    next_past(inputs, version)
+        .ok_or_else(|| RebuildError::NotBelow { circle: circle.clone(), version })
+}
+
+/// The position of the first breaking migration past `version`, if the app has
+/// one.
+fn next_past(inputs: &OpenInputs, version: u32) -> Option<usize> {
     inputs
         .migrations
         .iter()
         .position(|m| m.version > version && matches!(m.kind, MigrationKind::Breaking(_)))
-        .ok_or_else(|| RebuildError::NotBelow { circle: circle.clone(), version })
 }
 
 /// The builder of a store of the rebuild's folder that runs the app's

@@ -266,7 +266,9 @@ pub fn encode_records(
 /// each of `row`: its key and audience, and, for one that counts, its table and
 /// the setter's column under the schema names. No more is read of a source that
 /// doesn't count, since devices forget what they kept of it at different slots.
-/// A change that several cells name is looked up once.
+/// A rebuild's database can be at an older version than the write, and then has
+/// none of its schema's names to check them by: it keeps the write's changes as
+/// lost values (§18.3). A change that several cells name is looked up once.
 fn check_sources(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -284,13 +286,15 @@ fn check_sources(
             new.insert(stored);
         }
     }
+    let named_here = header.schema_version
+        <= coven_database_base::transaction_constants::schema_version(db, call)?;
     // The schema version of each source that counts.
     let mut versions = BTreeMap::new();
     for (source, stored) in named {
         if source.row.key != row.key || source.row.audience != row.audience {
             return Err(invalid("source row identity"));
         }
-        if !past_changes::counts_stored(db, call, header, source, stored.as_ref())? {
+        if !named_here || !past_changes::counts_stored(db, call, header, source, stored.as_ref())? {
             continue;
         }
         let version = stored.ok_or(DbError::DamagedDatabase)?.schema_version;

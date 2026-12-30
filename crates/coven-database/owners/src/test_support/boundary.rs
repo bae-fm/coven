@@ -93,7 +93,10 @@ impl StoreDatabase {
                     call,
                     schema,
                     now,
-                    &[audience],
+                    &[coven_database_transactions::migrations::rebuild_wait::Below {
+                        audience,
+                        newly_readable: true,
+                    }],
                 )
             })
         })

@@ -155,8 +155,8 @@ async fn a_circle_below_the_store_keeps_the_stores_snapshot_at_its_version() {
 /// The same scenario, run through the deletion walk. Ana's own old store
 /// snapshot and her store reset are superseded by a newer mature snapshot, and
 /// the floor passes both, so the walk would delete their bodies; Garden is
-/// rebuilt from that snapshot with that reset replayed over it, so both
-/// bodies survive (§16.6). Cy, added to Garden before the walk and applying
+/// rebuilt from that snapshot with that reset and her raise replayed over it, so
+/// the bodies survive (§16.6). Cy, added to Garden before the walk and applying
 /// the admission only after it, rebuilds Garden from those bodies, and holds
 /// what Ben, who held it and migrated in place, holds.
 #[tokio::test]
@@ -212,7 +212,7 @@ async fn the_bodies_a_rebuild_reads_survive_the_deletion_walk() {
             .all(|read| read.snapshot == reads[0].snapshot && read.replay == reads[0].replay));
         let (slot, _) = reads[0].snapshot.expect("the old store snapshot is the start");
         assert_eq!(slot, old);
-        assert_eq!(reads[0].replay.len(), 1, "the reset is replayed over it");
+        assert_eq!(reads[0].replay.len(), 2, "the reset and her raise are replayed over it");
         let path = |id: &coven_format::admin::SnapshotId| {
             coven_sync_objects::snapshot_object::path(group.store, id).unwrap()
         };

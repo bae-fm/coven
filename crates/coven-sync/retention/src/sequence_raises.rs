@@ -41,7 +41,7 @@ impl Retention {
     }
 
     /// Raise every captured audience to its migration's version through the
-    /// operation path, then finish the migration's journal. An audience
+    /// operation path, the store first, then finish the migration's journal. An audience
     /// another device already raised to that version, or a circle deleted
     /// since the capture, keeps no capture (§15.9, §18.5).
     pub async fn publish_raises(
@@ -82,6 +82,11 @@ impl Retention {
                 continue;
             }
             if pending.contains(&capture.audience) {
+                continue;
+            }
+            // Its rebuild makes the rows that the raise has, and a circle's raise
+            // follows the store's (§18.3).
+            if self.database.raise_waits(capture.audience.clone()).await? {
                 continue;
             }
             // The raise's snapshot covers the captured writes and the

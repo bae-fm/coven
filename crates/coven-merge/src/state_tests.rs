@@ -254,26 +254,35 @@ fn compact_state_loading_rejects_damaged_records() {
         ),
         Err(MergeError::InvalidLostValue(_))
     ));
-    assert!(matches!(
-        RowState::<String>::from_parts(
-            row(1),
-            [(1, id(4)), (2, id(1))].into(),
-            Default::default(),
-            Default::default(),
-            &oracle
-        ),
-        Err(MergeError::GenerationTimestamp(2))
-    ));
-    assert!(matches!(
-        RowState::from_parts(
-            row(1),
-            [(1, id(4))].into(),
-            state.cells().clone(),
-            Default::default(),
-            &oracle
-        ),
-        Err(MergeError::CellBeforeIncarnation(column)) if column == "0"
-    ));
+}
+
+/// A rebuild's migration write had read each write before its place, and has
+/// the timestamp of when it was queued. So it can set a cell of a row created
+/// after that, or delete the row (coven.md §18.3).
+#[test]
+fn a_migration_write_older_than_the_rows_creation_loads() {
+    let set = write(1, 1, &[], vec![(row(2), change(0, 0, &[("0", "migrated")]))]);
+    let created = write(2, 2, &[], vec![(row(1), change(0, 0, &[("0", "first")]))]);
+    let state = fold(&[created.clone()], &[0]).remove(&row(1)).unwrap();
+    let oracle = History::new([set, created]).unwrap();
+    let mut cells = state.cells().clone();
+    cells.get_mut("0").unwrap().write = id(1);
+    assert!(RowState::from_parts(
+        row(1),
+        state.generations().clone(),
+        cells,
+        Default::default(),
+        &oracle
+    )
+    .is_ok());
+    assert!(RowState::<String>::from_parts(
+        row(1),
+        [(1, id(2)), (2, id(1))].into(),
+        Default::default(),
+        Default::default(),
+        &oracle
+    )
+    .is_ok());
 }
 
 /// A cell's lost value is recorded only against a replacing write that had not

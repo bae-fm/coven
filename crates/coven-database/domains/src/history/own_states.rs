@@ -10,7 +10,9 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::DbError;
 use coven_format::write::{WriteDisposition, WriteHeader};
-use coven_merge::{Audience, WriteId};
+use coven_format::write_sources::ChangeId;
+use coven_foundation::id_source::DeviceId;
+use coven_merge::{Audience, RowId, WriteId};
 use sqlive::rusqlite::params;
 
 /// What a migration had read of this device's queue.
@@ -52,6 +54,172 @@ pub fn migrated(
         )?;
     }
     Ok(())
+}
+
+/// Put `circle`, which this device made, in this device's own state. The circle
+/// had no rows at breaking version `made`, which its app had when the circle's
+/// entry applied. The device's writes from `next` on can be migration writes of
+/// it.
+pub fn made(db: &StoreSql, circle: &Audience, next: u64, made: u32) -> Result<(), DbError> {
+    db.execute(
+        "INSERT INTO _coven_own_states(audience,marker,made) VALUES(?1,?2,?3)",
+        params![circle, next.to_be_bytes().as_slice(), made],
+    )?;
+    Ok(())
+}
+
+/// An own state's first possible migration write, and, for a circle that this
+/// device made, the breaking version its app had then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnState {
+    /// The number of the first of this device's writes that can be a migration
+    /// write of the state.
+    pub marker: u64,
+    /// The breaking version at which the circle had no rows.
+    pub made: Option<u32>,
+}
+
+/// `audience`'s own state, if it is in one.
+pub fn state(db: &StoreSql, audience: &Audience) -> Result<Option<OwnState>, DbError> {
+    Ok(db
+        .query("SELECT marker,made FROM _coven_own_states WHERE audience=?1", [audience], |r| {
+            Ok(OwnState {
+                marker: coven_database_base::write_encoding::counter(r.get(0)?)?,
+                made: r.get(1)?,
+            })
+        })?
+        .pop())
+}
+
+/// Before a breaking migration of this device runs: keep the verdict of each
+/// change in its queue as the migration sees it. A change captured before has
+/// the verdict it has now, except in an audience that waits for its rebuild,
+/// where the app still reads the rows from before the verdict turned.
+pub fn see_queue(db: &StoreSql, call: &StoreCall<'_>, device: DeviceId) -> Result<(), DbError> {
+    db.execute(
+        "UPDATE _coven_captured_changes SET saw=refused
+         WHERE NOT EXISTS(SELECT 1 FROM _coven_data_reloads r WHERE r.audience=_coven_captured_changes.audience)",
+        [],
+    )?;
+    for write in crate::sending::upload::unsent(db, device)? {
+        for row in crate::sending::upload::changed(db, write)? {
+            let change = ChangeId { write, row };
+            let refused = !crate::history::past_changes::accepted(db, call, &change)?;
+            db.execute(
+                "INSERT INTO _coven_captured_changes(number,table_name,key,audience,saw,refused)
+                 VALUES(?1,?2,?3,?4,?5,?5) ON CONFLICT DO NOTHING",
+                params![
+                    write.number.to_be_bytes().as_slice(),
+                    change.row.table,
+                    change.row.key,
+                    &change.row.audience,
+                    refused
+                ],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// This device's write `number` had its change of `row` judged.
+pub fn judged(db: &StoreSql, number: u64, row: &RowId, accepted: bool) -> Result<(), DbError> {
+    db.execute(
+        "UPDATE _coven_captured_changes SET refused=?5 WHERE number=?1 AND table_name=?2 AND key=?3 AND audience=?4",
+        params![
+            number.to_be_bytes().as_slice(),
+            row.table,
+            row.key,
+            &row.audience,
+            !accepted
+        ],
+    )?;
+    Ok(())
+}
+
+/// This device's write `number` landed after its cut-off: each of its changes is
+/// refused.
+pub fn judged_refused(db: &StoreSql, number: u64) -> Result<(), DbError> {
+    db.execute(
+        "UPDATE _coven_captured_changes SET refused=1 WHERE number=?1",
+        [number.to_be_bytes().as_slice()],
+    )?;
+    Ok(())
+}
+
+/// A load gave `audience` other rows: each captured change there that has
+/// landed counts as those rows say.
+pub fn judge_landed(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    device: DeviceId,
+    audience: &Audience,
+) -> Result<(), DbError> {
+    for change in captured_changes(db, device, audience, false)? {
+        if coven_database_base::write_metadata::landed(db, change.write)? {
+            let accepted = crate::history::past_changes::accepted(db, call, &change)?;
+            judged(db, change.write.number, &change.row, accepted)?;
+        }
+    }
+    Ok(())
+}
+
+/// The changes of `audience` that a migration captured, or those of them that are
+/// refused now with `refused`.
+fn captured_changes(
+    db: &StoreSql,
+    device: DeviceId,
+    audience: &Audience,
+    refused: bool,
+) -> Result<Vec<ChangeId>, DbError> {
+    Ok(db.query(
+        "SELECT number,table_name,key,audience FROM _coven_captured_changes WHERE audience=?1 AND refused>=?2 ORDER BY number",
+        params![audience, refused],
+        |r| {
+            Ok(ChangeId {
+                write: WriteId {
+                    device,
+                    number: coven_database_base::write_encoding::counter(r.get(0)?)?,
+                },
+                row: RowId {
+                    table: r.get(1)?,
+                    key: r.get(2)?,
+                    audience: coven_database_base::write_encoding::audience(r, 3)?,
+                },
+            })
+        },
+    )?)
+}
+
+/// The captured changes of the store that are refused now: a circle's rebuild
+/// leaves them out of the store's rows (§18.3).
+pub fn refused_in_store(db: &StoreSql, device: DeviceId) -> Result<Vec<ChangeId>, DbError> {
+    captured_changes(db, device, &Audience::Store, true)
+}
+
+/// Whether a migration captured a change of the store, whose verdict is final
+/// once the store is in its shared state (§18.3).
+pub fn captured_in_store(db: &StoreSql) -> Result<bool, DbError> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM _coven_captured_changes WHERE audience=?1)",
+        [&Audience::Store],
+        |r| r.get(0),
+    )?)
+}
+
+/// The audiences in this device's own state, and not waiting for a reload,
+/// whose migrations saw a change otherwise than it counts now: one of their
+/// own, or one of the store, whose rows a migration may have read (§18.5).
+pub fn turned(db: &StoreSql) -> Result<Vec<Audience>, DbError> {
+    Ok(db.query(
+        "SELECT o.audience FROM _coven_own_states o
+         WHERE NOT EXISTS(SELECT 1 FROM _coven_data_reloads r WHERE r.audience=o.audience)
+           AND EXISTS(SELECT 1 FROM _coven_captured_changes c
+             WHERE c.audience IN (o.audience,?1) AND c.saw<>c.refused
+               AND EXISTS(SELECT 1 FROM _coven_own_reads m WHERE m.audience=o.audience AND m.through>=c.number))
+         ORDER BY o.audience",
+        [&Audience::Store],
+        |r| coven_database_base::write_encoding::audience(r, 0),
+    )?)
 }
 
 /// Whether `audience` is in this device's own state.
@@ -101,14 +269,45 @@ pub fn end(db: &StoreSql, audience: &Audience) -> Result<(), DbError> {
     Ok(())
 }
 
+/// Delete the captured changes at the end of a transaction that leaves no audience
+/// in this device's own state (§18.5). A load that installs a rebuilt audience ends
+/// its own state and puts it back, so the end of the transaction decides.
+pub fn forget_captured(db: &StoreSql) -> Result<(), DbError> {
+    let left: bool =
+        db.query_row("SELECT EXISTS(SELECT 1 FROM _coven_own_states)", [], |r| r.get(0))?;
+    if !left {
+        db.execute("DELETE FROM _coven_captured_changes", [])?;
+    }
+    Ok(())
+}
+
 /// Fill the own states' tables, and those of the migration writes, for the
 /// plan audit, inside its transaction (the store's plan audit).
 #[cfg(any(test, feature = "test-utils"))]
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
-        "INSERT INTO _coven_own_states SELECT 'audience_' || i,n FROM fixture;
+        "INSERT INTO _coven_own_states SELECT 'audience_' || i,n,NULL FROM fixture;
+         INSERT INTO _coven_captured_changes SELECT n,tab,key,audience,0,0 FROM fixture;
          INSERT INTO _coven_own_reads SELECT 'audience_' || i,n,2 FROM fixture;
          INSERT INTO _coven_migration_writes SELECT device,n,n,2 FROM fixture;",
     )
     .unwrap();
+}
+
+/// The full scans these statements' plans may contain, each with its reason,
+/// as the plan audit asks (`internal_schema_scan_reasons.rs`).
+#[cfg(any(test, feature = "test-utils"))]
+pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
+    match (file, relation) {
+        ("own_states.rs" | "forget_entries.rs", "_coven_own_states" | "o") => {
+            Some("the table has one row for each audience in this device's own state")
+        }
+        ("forget_entries.rs", "_coven_data_reloads") => {
+            Some("the table has one row for each audience that waits for its rows")
+        }
+        ("own_states.rs", "_coven_captured_changes") if template.contains("SET saw=refused") => {
+            Some("a migration sees each change that the ones before it captured")
+        }
+        _ => None,
+    }
 }

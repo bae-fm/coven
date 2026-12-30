@@ -6,8 +6,7 @@ use coven_database::{Migration, RowIdentity, SyncedTable};
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::id_source::MemberId;
 use coven_sync::test_support::app_updates::{
-    edit, group_migration, group_tables, read, send, three_updated, update_app, App, Installs,
-    Raises,
+    edit, group_migration, group_tables, read, send, update_app, updated, App, Installs, Raises,
 };
 use coven_sync::test_support::group::{Device, Group};
 use coven_sync_sequence::test_support::MadeStores;
@@ -38,7 +37,7 @@ async fn an_edit_that_landed_before(after: fn(MemberId) -> StoreChange) {
             device.sync.pass().await.unwrap();
         }
     };
-    let [ana, ben, carol] = three_updated(&MADE, &group, app, begin).await;
+    let [ana, ben, carol] = updated(&MADE, &group, app, begin).await;
     edit(&ben, "UPDATE rules SET title='ben'").await;
     send(&ben).await;
     ana.sync.operations().administer(after(ben.identity.member())).await.unwrap();

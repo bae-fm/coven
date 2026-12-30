@@ -11,7 +11,7 @@ use coven_format::snapshot::SnapshotRecord;
 use coven_merge::Audience;
 use coven_sync::test_support::app_updates::{
     self, convert, each_reads, edit, group_migration, group_tables, raise, read, send, settle,
-    three_updated, update_app, Installs, Raises,
+    update_app, updated, Installs, Raises,
 };
 use coven_sync::test_support::group::{Device, Group};
 use coven_sync_sequence::test_support::MadeStores;
@@ -119,7 +119,7 @@ async fn reviewed(third: Third) -> (Group, [Device; 3]) {
     static REVIEWED: MadeStores = MadeStores::new();
     let group = Group::new();
     // Version 2 is the same whatever version 3 does.
-    let devices = three_updated(
+    let devices = updated(
         &REVIEWED,
         &group,
         || third.app(2),

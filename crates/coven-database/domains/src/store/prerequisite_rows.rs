@@ -67,7 +67,7 @@ pub const UPLOAD_KEYS: &[&str] = &["sealing_keys"];
 /// The columns a claim's prerequisite reads.
 pub const UPLOAD_CLAIMS: &[&str] = &["claim"];
 /// The columns a reload's prerequisite reads.
-pub const DATA_RELOADS: &[&str] = &["subject", "rebuild", "marker"];
+pub const DATA_RELOADS: &[&str] = &["subject", "rebuild", "marker", "failed", "waiting"];
 /// The columns a provider access request's prerequisite reads.
 pub const PROVIDER_ACCESS: &[&str] = &["intended", "granted", "invitation", "operation", "target"];
 /// The columns an operation's prerequisite reads.

@@ -207,11 +207,21 @@ pub fn last(db: &StoreSql, write: WriteId) -> Result<bool, DbError> {
 }
 
 /// Whether something reads `write`'s entry, `ordinal`: a merge row's
-/// generation or cell, the counted state kept aside for a row, or an active
-/// lost value's setter or replacer.
+/// generation or cell, the counted state kept aside for a row, an active
+/// lost value's setter or replacer, or a rebuild that this device may still run
+/// under a migration write (§18.3).
 pub fn named(db: &StoreSql, ordinal: i64, write: WriteId) -> Result<bool, DbError> {
     let id = encoded(merge_fields::encode_write_id(&write))?;
     if crate::history::past_changes::names(db, ordinal)? {
+        return Ok(true);
+    }
+    let rebuilds: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM _coven_migration_writes WHERE device=?1 AND number=?2)
+           AND (EXISTS(SELECT 1 FROM _coven_own_states) OR EXISTS(SELECT 1 FROM _coven_data_reloads WHERE marker IS NOT NULL))",
+        params![write.device, write.number.to_be_bytes().as_slice()],
+        |r| r.get(0),
+    )?;
+    if rebuilds {
         return Ok(true);
     }
     Ok(db.query_row(

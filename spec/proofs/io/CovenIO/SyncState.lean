@@ -202,6 +202,8 @@ inductive Reason
   | fileSource
   | originalMissing
   | originalChanged
+  /-- The app's migration can't run over an audience's landed rows (§18.3). -/
+  | rebuildFailed
   | failed (failure : Local)
   | rejected
   | cleanup (operation cleanup : Reason)
@@ -217,7 +219,8 @@ names none either: it retries on its own, and the pass says whether storage
 is reachable. A key no member holds is failed: no copy of it is ever sent. A file that can't be uploaded or read names failed: its
 original missing or changed, coven's copy failing its check, its stored
 bytes lost or refused. It holds back what waits for it and is never skipped,
-so it shows until the file uploads or the person acts. Any other failure
+so it shows until the file uploads or the person acts. A rebuild whose
+migration can't run names failed too. Any other failure
 names the state its cause does, or failed. A cleanup names what its cleanup
 waits on, as it retries that. -/
 def Reason.state : Reason → Option State
@@ -229,7 +232,8 @@ def Reason.state : Reason → Option State
   | .keyUnavailable holders => if holders then none else some .failed
   | .removed _ => some .removed
   | .memberKeysReplaced => some .needsReset
-  | .refused | .fileLost | .fileSource | .originalMissing | .originalChanged => some .failed
+  | .refused | .fileLost | .fileSource | .originalMissing | .originalChanged | .rebuildFailed =>
+      some .failed
   | .failed l => if l = .shutdown then none else some .failed
   | .cleanup _ c => c.state
   | .missing | .waits | .waitsReload | .waitsFloor | .noStorage

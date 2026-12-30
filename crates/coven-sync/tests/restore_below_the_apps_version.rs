@@ -149,25 +149,30 @@ async fn from_a_floor_with_a_circle_below(breaking: Breaking) {
     go_on_together([ana, laptop], breaking).await;
 }
 
-/// Ana raises her circle and not the store, and publishes a floor: the laptop
-/// loads the circle at its version while the store waits.
+/// Ana's new app makes a circle, which starts at its version, before she raises
+/// the store, and she publishes a floor: the laptop loads the circle at its version
+/// while the store waits.
 async fn from_a_floor_with_a_circle_ahead(breaking: Breaking) {
     let (group, [ana, _ben, _carol], garden) = with_a_garden(breaking).await;
     let new = App::new(breaking);
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
-    let own = private_circle(&ana).await;
-    ana.sync.operations().snapshot(Audience::Circle(own)).await.unwrap();
+    for circle in [garden, private_circle(&ana).await] {
+        ana.sync.operations().snapshot(Audience::Circle(circle)).await.unwrap();
+    }
     let ana = update_app(&group, ana, new).await;
     ana.sync.pass().await.unwrap();
-    ana.sync.operations().raise_schema(Audience::Circle(garden), 3).await.unwrap();
-    ana.sync.operations().snapshot(Audience::Circle(garden)).await.unwrap();
+    let shed = ana.invites().create_circle("Shed".into()).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Circle(shed)).await.unwrap();
+    let id = "00000000-0000-4000-8000-000000000002";
+    edit(&ana, format!("INSERT INTO pins(id,audience,title) VALUES('{id}','{shed}','shed')")).await;
     publish_a_floor(&group, &ana).await;
     let state = ana.database().store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Store), 0);
+    assert_eq!(state.reached(&Audience::Circle(shed)), 3);
     let laptop = newcomer(&group, &ana, new).await;
     settle(&[&laptop, &ana]).await;
     for device in [&ana, &laptop] {
-        assert_eq!(read(device.database(), PINS).await, [pin(breaking)]);
+        assert_eq!(read(device.database(), PINS).await, [pin(breaking), "shed"]);
     }
     go_on_together([ana, laptop], breaking).await;
 }
@@ -240,7 +245,11 @@ async fn by_a_member_who_did_not_create_it(breaking: Breaking) {
 /// The audiences that wait with no migration write on `device`.
 async fn waiting_for_registration(device: &Device) -> Vec<Audience> {
     let waits = device.database().rebuilds_waiting().await.unwrap();
-    waits.into_iter().filter(|(_, marker)| marker.is_none()).map(|(audience, _)| audience).collect()
+    waits
+        .into_iter()
+        .filter(|(_, wait)| wait.marker.is_none())
+        .map(|(audience, _)| audience)
+        .collect()
 }
 
 /// Ana adds Ben to her circle after the laptop has started to wait and before

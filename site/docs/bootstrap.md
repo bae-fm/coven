@@ -107,10 +107,12 @@ keeps writing. When the loaded state commits, coven applies the device's queued
 writes over it, with their original numbers, timestamps and `read_through`,
 including writes made while loading.
 
-Three kinds of reload replace an audience with state the device's own writes
+Four kinds of reload replace an audience with state the device's own writes
 didn't see: a [reset](#resetting-an-audience), a breaking
-[schema raise](/docs/schema-evolution#breaking-changes-and-the-raise), and a
-circle the device can newly read ([Circles](/docs/circles#joining-a-circle)).
+[schema raise](/docs/schema-evolution#breaking-changes-and-the-raise), a circle
+the device can newly read ([Circles](/docs/circles#joining-a-circle)), and a
+migration that runs again
+([Schema evolution](/docs/schema-evolution#when-an-edit-the-migration-read-is-refused)).
 While one of these runs, writes into that audience fail with
 `DbError::AudienceReloading`, because they'd be made against state about to be
 replaced. Other audiences stay writable.

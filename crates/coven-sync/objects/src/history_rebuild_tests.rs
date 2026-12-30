@@ -60,13 +60,13 @@ fn a_circle_below_the_store_starts_from_the_stores_newest_snapshot_at_its_versio
     assert_eq!(reads.len(), 1);
     assert_eq!(reads[0].snapshot, Some((slot(241), 240)));
     assert_eq!(reads[0].cap(), slot(241));
-    assert!(reads[0].replay.is_empty());
     assert_eq!(history.rebuild_announcements(), [slot(241)].into());
 }
 
 #[test]
-fn the_raises_and_resets_after_the_snapshot_are_replayed_but_not_the_raise_past_the_circle() {
+fn the_raises_and_resets_after_the_snapshot_are_replayed() {
     let (mut history, _) = garden();
+    let raise = history.boundaries[0].boundary.snapshot().clone();
     let reset = announced(Audience::Store, 4, 244, 1);
     history.boundaries.push(BoundaryCoverage {
         boundary: Boundary::Reset { entry: slot(250), snapshot: reset.snapshot.clone() },
@@ -78,7 +78,37 @@ fn the_raises_and_resets_after_the_snapshot_are_replayed_but_not_the_raise_past_
         included: 100,
     });
     let reads = history.rebuild_reads();
-    assert_eq!(reads[0].replay, [reset.snapshot]);
+    assert_eq!(reads[0].replay, [raise, reset.snapshot]);
+}
+
+/// Announce the raise of `garden`'s store to 2 as a raise's body.
+fn announce_raise(history: &mut History) -> SnapshotAnnouncement {
+    let raise = history.announcements.get_mut(&slot(301)).unwrap();
+    raise.purpose = Purpose::Raise(2);
+    raise.clone()
+}
+
+#[test]
+fn a_step_that_reached_the_version_of_the_stores_raise_goes_on_from_its_body() {
+    let (mut history, _) = garden();
+    let raise = announce_raise(&mut history);
+    assert_eq!(history.store_through(1, &[1, 2, 3]), 299);
+    assert_eq!(history.store_through(2, &[1, 2, 3]), u64::MAX);
+    assert_eq!(history.store_body(2, &[1, 2, 3], slot(340)), Some(raise));
+}
+
+#[test]
+fn a_raise_of_the_store_after_the_next_marker_gives_a_step_no_body() {
+    let (mut history, _) = garden();
+    announce_raise(&mut history);
+    assert_eq!(history.store_body(2, &[1, 2, 3], slot(300)), None);
+}
+
+#[test]
+fn a_step_past_the_version_of_the_stores_raise_has_no_body() {
+    let (mut history, _) = garden();
+    announce_raise(&mut history);
+    assert_eq!(history.store_body(3, &[1, 2, 3], slot(340)), None);
 }
 
 #[test]

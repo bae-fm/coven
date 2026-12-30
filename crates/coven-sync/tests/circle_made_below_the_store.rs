@@ -119,7 +119,15 @@ async fn markers_over_passes(device: &Device) -> usize {
     let mut markers = BTreeSet::new();
     for _ in 0..6 {
         device.sync.pass().await.unwrap();
-        markers.extend(device.database().rebuilds_waiting().await.unwrap().into_values().flatten());
+        markers.extend(
+            device
+                .database()
+                .rebuilds_waiting()
+                .await
+                .unwrap()
+                .into_values()
+                .filter_map(|wait| wait.marker),
+        );
     }
     markers.len()
 }
@@ -225,7 +233,7 @@ async fn a_wait_recorded_for_such_a_circle_ends() {
         .rebuild_wait_fixture::<PendingRecord>(Audience::Circle(garden), group.clock.now())
         .unwrap();
     let recorded = laptop.database().rebuilds_waiting().await.unwrap()[&Audience::Circle(garden)];
-    assert!(recorded.is_some());
+    assert!(recorded.marker.is_some());
     pin(ben.database(), PIN, garden, "Ben's").await;
     ben.sync.pass().await.unwrap();
     let laptop = group.reopen(laptop).await;

@@ -336,6 +336,10 @@ pub enum PendingReason {
         /// Missing or changed.
         failure: FileSourceFailure,
     },
+    /// The app's migration can't run over the landed rows of the audience that
+    /// the record is about, whose rebuild waits for an updated app or another
+    /// device's raise (§18.3). The record's cause is the database's error.
+    RebuildFailed,
     /// A local failure prevented progress.
     Failed(LocalFailure),
     /// The action was refused; an enclosing cleanup may still be owed (§11.3).
@@ -537,6 +541,7 @@ impl PendingReason {
             | Self::AccessRemains { .. }
             | Self::FileUnavailable(_)
             | Self::Original { .. }
+            | Self::RebuildFailed
             | Self::Rejected(_)
             | Self::Cleanup { .. }
             | Self::Paused
@@ -564,6 +569,7 @@ impl PendingReason {
             | Self::WritesRefused { .. }
             | Self::AccessRemains { .. }
             | Self::FileUnavailable(_)
+            | Self::RebuildFailed
             | Self::Failed(_)
             | Self::Rejected(_)
             | Self::Removed(_)
@@ -595,7 +601,7 @@ impl PendingReason {
                 ..
             } => Retry::AppAction,
             Self::Storage { failure, .. } if automatic_storage(*failure) => Retry::Automatic,
-            Self::Refused(_) | Self::UpdateRequired(_) => Retry::AfterUpdate,
+            Self::Refused(_) | Self::UpdateRequired(_) | Self::RebuildFailed => Retry::AfterUpdate,
             Self::Rejected(_)
             | Self::WritesRefused { .. }
             | Self::Removed(_)

@@ -136,6 +136,36 @@ pub struct MergeStore<'a> {
     generations: RowCache<RowId, Generations>,
     /// The merge rows each app key has, by table and key.
     keys: RowCache<(String, Vec<u8>), KeyRows>,
+    place: Option<Place>,
+}
+
+/// Where a rebuild's migration write merges: after each write the database
+/// holds, all of which it had read, though its header is from when it was
+/// queued (coven.md §18.3).
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    /// The slot before the marker's: the writes of the marker's own slot are its
+    /// device's earlier ones, which each of its writes had read.
+    pub read_through: u64,
+    /// A timestamp after each write's.
+    pub timestamp: coven_merge::Timestamp,
+}
+
+impl Place {
+    /// The place of the migration write `header`, whose marker is in slot
+    /// `slot`, after the writes that `database` holds.
+    pub fn after_each_write(
+        database: &StoreSql,
+        header: &coven_format::write::WriteHeader,
+        slot: u64,
+    ) -> Result<Self, DbError> {
+        use coven_database_base::write_encoding::{latest_timestamp, timestamp};
+        let latest = latest_timestamp(database)?.max(Some(header.timestamp));
+        Ok(Self {
+            read_through: slot - 1,
+            timestamp: timestamp(latest, std::time::UNIX_EPOCH, header.position.device)?,
+        })
+    }
 }
 
 /// A row's stored generations, oldest first: each one's `_coven_rows` id,
@@ -194,6 +224,7 @@ impl<'a> MergeStore<'a> {
             rows: RowCache::all(),
             generations: RowCache::all(),
             keys: RowCache::all(),
+            place: None,
         }
     }
 
@@ -211,6 +242,7 @@ impl<'a> MergeStore<'a> {
             rows: RowCache::all(),
             generations: RowCache::all(),
             keys: RowCache::all(),
+            place: None,
         }
     }
 
@@ -237,6 +269,7 @@ impl<'a> MergeStore<'a> {
             rows: RowCache::all(),
             generations: RowCache::all(),
             keys: RowCache::all(),
+            place: None,
         }
     }
 
@@ -254,6 +287,7 @@ impl<'a> MergeStore<'a> {
             rows: RowCache::all(),
             generations: RowCache::all(),
             keys: RowCache::all(),
+            place: None,
         }
     }
 
@@ -501,6 +535,11 @@ impl<'a> MergeStore<'a> {
         Ok(StoredRow { state, ordinal: current.map(|(id, _)| id), loss, lost_ids })
     }
 
+    /// Merge every record as a write at `place`.
+    pub fn at(self, place: Option<Place>) -> Self {
+        Self { place, ..self }
+    }
+
     /// Merge `record`'s changes, and return each row's new state.
     pub fn apply(
         &self,
@@ -540,12 +579,16 @@ impl<'a> MergeStore<'a> {
         &'s self,
         record: &WriteRecord,
     ) -> Result<coven_merge::Write<Value, impl coven_merge::WritePast + 's>, DbError> {
+        let (timestamp, read_through) = match self.place {
+            Some(place) => (place.timestamp, place.read_through),
+            None => (record.header.timestamp, record.header.read_through),
+        };
         let latest = self
             .database
             .query(
                 &newest_read(),
                 params![
-                    record.header.read_through.to_be_bytes().as_slice(),
+                    read_through.to_be_bytes().as_slice(),
                     record.header.position.device,
                     record.header.position.number.to_be_bytes().as_slice()
                 ],
@@ -560,13 +603,13 @@ impl<'a> MergeStore<'a> {
         }
         let past = coven_merge::SlotPast::new(
             record.header.position,
-            record.header.read_through,
+            read_through,
             |id: &WriteId| self.metadata.writes.borrow().get(id).and_then(|w| w.slot),
             latest,
         );
         Ok(coven_merge::Write {
             id: record.header.position,
-            timestamp: record.header.timestamp,
+            timestamp,
             had_read: past,
             changes: record
                 .parts

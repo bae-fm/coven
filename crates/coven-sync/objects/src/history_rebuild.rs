@@ -16,8 +16,8 @@ pub struct RebuildRead {
     /// the rebuild starts empty and `first` stays at the first slot.
     pub snapshot: Option<(Slot, u64)>,
     /// The bodies of the store's raises and resets after the snapshot's
-    /// coverage, through the slot before the store's raise past the
-    /// circle's version.
+    /// coverage. A rebuild of several steps goes on from the body of the raise
+    /// to the version that a step reached.
     pub replay: Vec<SnapshotId>,
 }
 
@@ -38,45 +38,70 @@ pub struct RebuildStarts {
     /// when the circle starts empty, and always for the store's own rebuild.
     pub circle: Option<SnapshotAnnouncement>,
     /// The store's newest snapshot, ordinary or the replayed body of a reset,
-    /// at a version of at most the circle's, covering at most `store_through`;
-    /// None when the store starts empty.
+    /// at a version of at most the circle's, covering at most `store_through`
+    /// and the input slot; None when the store starts empty.
     pub store: Option<SnapshotAnnouncement>,
-    /// The last slot whose store parts the rebuild reads, if it reads to
-    /// `input`: the input slot, or the slot before the store's raise past the
-    /// circle's version when that is earlier (§16.6, §18.3).
+    /// The last slot whose store parts the rebuild's first step reads: the slot
+    /// before the store's raise past the circle's version (§16.6, §18.3).
     pub store_through: u64,
-    /// The slot before the store's raise past the circle's version, if
-    /// history holds one: the last slot whose store parts any rebuild of the
-    /// circle reads.
-    pub(crate) store_limit: u64,
-}
-
-impl RebuildStarts {
-    /// The last slot whose store parts the rebuild reads when it has read
-    /// the slots through `target`.
-    pub fn store_through_at(&self, target: u64) -> u64 {
-        self.store_limit.min(target)
-    }
 }
 
 impl History {
-    /// What the rebuild of `audience`, at `version`, loads to reach `input`,
-    /// the slot its migration marker read through.
-    pub fn rebuild_starts(&self, audience: &Audience, version: u32, input: u64) -> RebuildStarts {
-        let store_limit = self
-            .boundaries
+    /// The last slot at which the store's rows can be at breaking `version`: the
+    /// one before the store's first raise past it. A raise's number counts additions
+    /// too, so it is past `version` when one of the app's `breaking` versions is
+    /// between them.
+    pub fn store_through(&self, version: u32, breaking: &[u32]) -> u64 {
+        let past = |number: u32| breaking.iter().any(|next| version < *next && *next <= number);
+        self.boundaries
             .iter()
             .filter_map(|coverage| match &coverage.boundary {
                 coven_database::Boundary::SchemaChange(raise)
-                    if raise.snapshot.audience == Audience::Store && raise.number > version =>
+                    if raise.snapshot.audience == Audience::Store && past(raise.number) =>
                 {
                     Some(raise.entry.get() - 1)
                 }
                 _ => None,
             })
             .min()
-            .unwrap_or(u64::MAX);
-        let store_through = store_limit.min(input);
+            .unwrap_or(u64::MAX)
+    }
+
+    /// The newest raise or reset of the store to breaking `version` before slot
+    /// `before`, whose body has the store's rows at that version. A rebuild
+    /// whose step reached `version` goes on from it (§18.3).
+    pub fn store_body(
+        &self,
+        version: u32,
+        breaking: &[u32],
+        before: Slot,
+    ) -> Option<SnapshotAnnouncement> {
+        let through = before.get() - 1;
+        self.announcements
+            .iter()
+            .filter(|(_, announcement)| {
+                announcement.snapshot.audience == Audience::Store
+                    && announcement.purpose != Purpose::Ordinary
+                    && announcement.breaking_version == version
+                    && announcement.covers <= through
+                    && self
+                        .usable_at(announcement, through.min(self.store_through(version, breaking)))
+            })
+            .max_by_key(|(slot, announcement)| (announcement.covers, **slot))
+            .map(|(_, announcement)| announcement.clone())
+    }
+
+    /// What the rebuild of `audience`, at breaking `version`, loads to reach the
+    /// end of slot `input`, the one before its first marker's. `breaking` has the
+    /// versions of the app's breaking migrations.
+    pub fn rebuild_starts(
+        &self,
+        audience: &Audience,
+        version: u32,
+        breaking: &[u32],
+        input: u64,
+    ) -> RebuildStarts {
+        let store_through = self.store_through(version, breaking);
         let newest = |audience: &Audience, through: u64| {
             self.announcements
                 .iter()
@@ -92,9 +117,8 @@ impl History {
         RebuildStarts {
             // The store's own rebuild has only the store's start.
             circle: (*audience != Audience::Store).then(|| newest(audience, input)).flatten(),
-            store: newest(&Audience::Store, store_through),
+            store: newest(&Audience::Store, store_through.min(input)),
             store_through,
-            store_limit,
         }
     }
 
@@ -109,21 +133,6 @@ impl History {
             if self.state.circle_deletions.contains_key(&circle) || version >= store {
                 continue;
             }
-            // The slot of the store's raise past the circle's version ends
-            // the replay before it.
-            let limit = self
-                .boundaries
-                .iter()
-                .filter_map(|coverage| match &coverage.boundary {
-                    coven_database::Boundary::SchemaChange(raise)
-                        if raise.snapshot.audience == Audience::Store && raise.number > version =>
-                    {
-                        Some(raise.entry.get())
-                    }
-                    _ => None,
-                })
-                .min()
-                .map_or(u64::MAX, |entry| entry - 1);
             let snapshot = self
                 .announcements
                 .iter()
@@ -140,10 +149,8 @@ impl History {
                 .boundaries
                 .iter()
                 .filter(|coverage| {
-                    let entry = coverage.boundary.entry().get();
                     coverage.boundary.snapshot().audience == Audience::Store
-                        && entry > after
-                        && entry <= limit
+                        && coverage.boundary.entry().get() > after
                 })
                 .map(|coverage| coverage.boundary.snapshot().clone())
                 .collect();

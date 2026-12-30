@@ -6,7 +6,7 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_format::write::WriteHeader;
-use coven_merge::{RowId, WriteId};
+use coven_merge::{Audience, RowId, WriteId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Which queued writes fold again after a slot (§6.2).
@@ -74,7 +74,7 @@ pub fn stage(
             &header.header,
             &opened,
             None,
-            None,
+            &crate::slots::interpretation::Replayed::default(),
             |audience| Ok(!coven_database_base::reload_gate::reloading(db, audience)?),
         )?;
         coven_database_domains::staging::staged_rows::release(db, &header.header)
@@ -165,6 +165,9 @@ pub fn rows(
 /// fold it holds.
 pub struct Reach {
     rows: BTreeSet<RowId>,
+    /// The audiences waiting for a reload or a rebuild, whose rows stay as they
+    /// are.
+    waiting: BTreeSet<Audience>,
     /// The rows put back so far, whose table syncs.
     restored: BTreeSet<RowId>,
     /// The queue, read once a write of the slot changes a row.
@@ -213,9 +216,10 @@ impl Queue {
 }
 
 impl Reach {
-    /// A slot that has reached no row yet.
-    pub fn new() -> Self {
-        Self { rows: BTreeSet::new(), restored: BTreeSet::new(), queue: None }
+    /// A slot that has reached no row yet, beside the audiences `waiting` for a
+    /// reload or a rebuild.
+    pub fn new(waiting: BTreeSet<Audience>) -> Self {
+        Self { rows: BTreeSet::new(), waiting, restored: BTreeSet::new(), queue: None }
     }
 
     /// Whether the slot reached a row the queued write `write` changes.
@@ -247,7 +251,7 @@ pub fn put_back(
         .present
         .into_iter()
         .chain(rows.dropped)
-        .filter(|row| reach.rows.insert(row.clone()))
+        .filter(|row| !reach.waiting.contains(&row.audience) && reach.rows.insert(row.clone()))
         .collect();
     if pending.is_empty() {
         return Ok(());
@@ -262,7 +266,7 @@ pub fn put_back(
             let (write, rows) = &queue.writes[index];
             if queue.reached.insert(*write) {
                 for row in rows {
-                    if reach.rows.insert(row.clone()) {
+                    if !reach.waiting.contains(&row.audience) && reach.rows.insert(row.clone()) {
                         reached.push(row.clone());
                         pending.push(row.clone());
                     }
@@ -314,7 +318,10 @@ pub fn overlay(
         )?;
         stage(db, call, schema, refold)
     } else {
-        touched.extend(coven_database_domains::history::published::restore(db, call, schema)?);
+        let waiting = coven_database_base::reload_gate::reloading_audiences(db)?;
+        touched.extend(coven_database_domains::history::published::restore(
+            db, call, schema, &waiting,
+        )?);
         Ok(())
     }
 }

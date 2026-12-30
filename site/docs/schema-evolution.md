@@ -113,6 +113,26 @@ If Ana and Ben update on the same afternoon and both prepare the raise, the
 first claim establishes it. The other device adopts that snapshot and undoes
 its own unused work.
 
+### When an edit the migration read is refused
+
+A migration runs over the rows the app shows, with the edits this device hasn't
+sent yet. Ben, an admin, renames a rule, and his app updates before he sends the
+edit. If Ana makes him a plain member first, every device refuses the edit, so
+what his migration made of it is wrong. Coven then runs the migration again, over
+the rows that every device has. Until that finishes, the app goes on reading the
+rows it had, and writes into the audience fail with
+`DbError::AudienceReloading`.
+
+The migration can fail over those rows, for example when it adds a unique index
+and Ben's refused edit had removed a duplicate. The sync status then shows
+`RebuildFailed` for the audience, and the device goes on reading other devices'
+changes. It keeps the edits made after the migration unsent, in each audience,
+until the wait ends. An app update whose migration runs over the rows ends it, and
+so does another device's raise of the audience.
+
+Joining a circle that is still at the older version can fail in the same way. Then
+writes into that circle fail, and the device sends its other edits.
+
 ### The migration write
 
 Everything a breaking migration changes in the synced tables is one write by the

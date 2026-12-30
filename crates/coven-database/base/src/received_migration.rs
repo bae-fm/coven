@@ -56,14 +56,20 @@ pub fn convert(
     to: u32,
     part: &mut WritePart,
 ) -> Result<(), DbError> {
-    for (_, step) in steps.range((std::ops::Bound::Excluded(from), std::ops::Bound::Included(to))) {
+    for (version, step) in
+        steps.range((std::ops::Bound::Excluded(from), std::ops::Bound::Included(to)))
+    {
         let OldWrites::Convert(conversion) = &step.old_writes else {
             unreachable!("admission checked old-write policies");
         };
         for row in &mut part.rows {
             let mut change = RowChange::read(row, &step.before)?;
-            conversion(&mut change)?;
-            *row = change.write(&step.after, &step.names)?;
+            *row = conversion(&mut change)
+                .and_then(|()| change.write(&step.after, &step.names))
+                .map_err(|error| DbError::ConversionFailed {
+                    version: *version,
+                    source: Box::new(error),
+                })?;
         }
     }
     part.rows.sort_by(|a, b| a.row.cmp(&b.row));

@@ -115,7 +115,7 @@ impl StoreDatabase {
     where
         P: coven_database_base::PendingValue,
         R: std::io::Read + Send + 'static,
-        F: FnOnce() -> Result<(), DbError> + Send + 'static,
+        F: Fn() -> Result<(), DbError> + Send + 'static,
     {
         self.call(move |inner| {
             if let coven_database_transactions::SlotContent::Admin {
@@ -241,15 +241,14 @@ impl StoreDatabase {
         .await
     }
 
-    /// The audiences waiting for their rebuild (§18.3), each with the
-    /// migration write the rebuild runs under, which this device queued when
-    /// it started reading the audience: none while it isn't registered. Their
-    /// parts pass unread and writes into them fail with `AudienceReloading`
-    /// until the rebuild commits.
+    /// Every audience waiting for its rebuild (§18.3).
     pub async fn rebuilds_waiting(
         &self,
     ) -> Result<
-        std::collections::BTreeMap<coven_merge::Audience, Option<coven_merge::WriteId>>,
+        std::collections::BTreeMap<
+            coven_merge::Audience,
+            coven_database_base::reload_gate::RebuildWait,
+        >,
         DbError,
     > {
         self.call(move |inner| {
@@ -258,39 +257,34 @@ impl StoreDatabase {
         .await
     }
 
-    /// The header of one of this device's writes the store holds, with the
-    /// slot it landed in if it has landed: a rebuild runs under the header of
-    /// its migration marker, once the marker has a slot (§18.3).
-    pub async fn write_header(
+    /// The rebuilds of waiting audiences that can run now (§18.3).
+    pub async fn rebuild_plans(
         &self,
-        write: coven_merge::WriteId,
-    ) -> Result<Option<(coven_format::write::WriteHeader, Option<coven_merge::Slot>)>, DbError>
-    {
-        self.call(move |inner| {
+    ) -> Result<Vec<coven_database_transactions::RebuildPlan>, DbError> {
+        self.call(|inner| {
+            let device = inner.access.device;
+            let breaking = inner.open_inputs.breaking();
             inner.access.with_reader(|db, _| {
-                let Some(frame) = coven_database_base::write_headers::read(db, write)? else {
-                    return Ok(None);
-                };
-                let slot = coven_database_base::write_metadata::stored_write(db, write)?
-                    .and_then(|stored| stored.slot);
-                Ok(Some((frame.header, slot)))
+                coven_database_transactions::migrations::rebuild_wait::plans(db, device, &breaking)
             })
         })
         .await
     }
 
-    /// Queue a new migration marker, read through the slot applied now, and
-    /// point every waiting rebuild at it: their history at the old marker's
-    /// slot is gone (§18.3).
-    pub async fn restart_rebuilds(&self) -> Result<(), DbError> {
+    /// The rebuild whose last step ran under this device's write `last` can't
+    /// run over the rows of `audience` that landed: keep `record` of it, and
+    /// don't run it again (§18.3).
+    pub async fn fail_rebuild<P: coven_database_base::PendingValue>(
+        &self,
+        audience: coven_merge::Audience,
+        last: coven_merge::WriteId,
+        record: P,
+    ) -> Result<(), DbError> {
         self.call(move |inner| {
             inner.access.with_writer(|writer, call| {
-                writer.transaction(|writer| {
-                    coven_database_transactions::migrations::rebuild_wait::restart(
-                        writer,
-                        call,
-                        &inner.access.write_schema,
-                        inner.clock.now(),
+                coven_database_base::pending::state_transaction(writer, |db| {
+                    coven_database_base::reload_gate::fail_rebuild(
+                        db, call, &audience, last, &record,
                     )
                 })
             })

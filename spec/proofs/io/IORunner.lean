@@ -379,6 +379,7 @@ private def reasons : List (String × Reason) := [
     ("fileSource", .fileSource),
     ("originalMissing", .originalMissing),
     ("originalChanged", .originalChanged),
+    ("rebuildFailed", .rebuildFailed),
     ("rejected", .rejected),
     ("paused", .paused),
     ("removedDevice", .removed .device),

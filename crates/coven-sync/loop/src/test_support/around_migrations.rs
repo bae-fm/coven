@@ -2,7 +2,7 @@
 //! around them share, and the devices that restore or join with it (§13.1,
 //! §18.3).
 use super::app_updates::{
-    self, convert, edit, group_migration, open, send, three_updated, Installs, Raises,
+    self, convert, edit, group_migration, open, send, updated, Installs, Raises,
 };
 use super::group::{Device, Group};
 use coven_database::{types, DbError, Migration, OldWrites, RowIdentity, SyncedTable};
@@ -208,7 +208,7 @@ pub async fn three_in(group: &Group, breaking: Breaking) -> [Device; 3] {
     static NOTED: MadeStores = MadeStores::new();
     // What the update does to the rows is the same for every breaking
     // migration.
-    three_updated(
+    updated(
         &NOTED,
         group,
         || App::old(breaking),

@@ -5,6 +5,7 @@ use super::{removed_after, RebuildDatabase, RebuildError};
 use crate::database::{DatabaseBuilder, StoreDatabase};
 use crate::SnapshotStaging;
 use coven_database_base::DbError;
+use coven_database_transactions::migrations::migration_run::RebuildWrite;
 use coven_foundation::id_source::KeyId;
 
 /// The staging a rebuild's circle is exported into stopped taking frames.
@@ -20,73 +21,89 @@ impl coven_foundation::task::CarriesBug for ExportStopped {
 
 impl RebuildDatabase {
     /// Migrate the rebuild's store, which holds only the store, up to
-    /// `version`, the version of the circle about to load, with no migration
-    /// write: the store's changes come only from the store, so the rows are
-    /// the ones every device that raised the store to `version` made, and
-    /// the device's own marker belongs to the migration past it (§18.3). The
-    /// store is closed and opened again with the app's migrations before the
-    /// first breaking one past `version`.
+    /// `version`, the version of the circle about to load, where no marker of
+    /// this device made those rows (§18.3). The migration write is of a new
+    /// device id, which no device has, in the slot before the marker's. The export
+    /// leaves it out.
     ///
     /// A failure removes the rebuild's folder, as `open_rebuild` does.
-    pub async fn migrate_store_to(
-        &mut self,
-        circle: coven_merge::Audience,
-        version: u32,
-    ) -> Result<(), RebuildError> {
-        let Some(database) = self.database.take() else {
+    pub async fn migrate_store_to(&mut self, version: u32) -> Result<(), RebuildError> {
+        let Some(database) = &self.database else {
             return Err(DbError::StoreClosed.into());
         };
-        let result = match database.close().await {
-            Err(error) => Err(RebuildError::from(error)),
-            Ok(()) => match super::first_past(&self.inputs, &circle, version) {
-                Err(error) => Err(error),
-                Ok(first) => {
-                    super::at_version(&self.inputs, first, &self.scratch, &self.clock, &self.ids)
-                        .rebuilding_store()
-                        .open()
-                        .await
-                        .map_err(RebuildError::from)
-                }
-            },
-        };
-        match result {
-            Ok(database) => self.reopened(database).await,
-            Err(operation) => Err(removed_after(&self.parent, operation).await),
+        let schema_version = match super::next_past(&self.inputs, version) {
+            Some(next) => self.inputs.migrations[..next].last(),
+            None => self.inputs.migrations.last(),
         }
+        .map_or(0, |migration| migration.version);
+        let device = self.ids.new_device_id();
+        let header = database
+            .call(move |inner| {
+                inner.access.with_reader(|sql, _| {
+                    let applied = coven_database_base::sequence::applied(sql)?;
+                    let latest = coven_database_base::write_encoding::latest_timestamp(sql)?;
+                    Ok::<_, DbError>(coven_format::write::WriteHeader {
+                        position: coven_merge::WriteId { device, number: 1 },
+                        timestamp: coven_database_base::write_encoding::timestamp(
+                            latest,
+                            std::time::UNIX_EPOCH,
+                            device,
+                        )?,
+                        read_through: applied - 2,
+                        schema_version,
+                        disposition: coven_format::write::WriteDisposition::Migration,
+                    })
+                })
+            })
+            .await?;
+        self.of_no_device = Some(header.position);
+        self.run(RebuildWrite::OfNoDevice(header), version).await
     }
 
-    /// Run the app's migrations the rebuild's store hasn't, in one run, the
-    /// breaking ones making the migration write `header` and not a new one:
-    /// the device's migration write for this rebuild, which read the circle
-    /// through the slot the store has applied (§18.3). The store is closed
-    /// and opened again at the app's newest version; the per-audience check
-    /// of the run's reads (§18.3) runs here as on any breaking open.
+    /// Run one step's migrations in one run: those the rebuild's store hasn't,
+    /// before the app's first breaking one past `breaking`, or through its
+    /// newest. The breaking ones make the migration write `header` and not a
+    /// new one: the device's marker at the place the store has read to
+    /// (§18.3). The store is closed and opened again at that version; the
+    /// per-audience check of the run's reads (§18.3) runs here as on any
+    /// breaking open.
     ///
     /// A failure removes the rebuild's folder, as `open_rebuild` does; the
     /// caller's `discard` after it finds nothing left.
     pub async fn migrate(
         &mut self,
         header: coven_format::write::WriteHeader,
+        breaking: u32,
     ) -> Result<(), RebuildError> {
+        self.run(RebuildWrite::Marker(header), breaking).await
+    }
+
+    /// [`Self::migrate`], making the migration write `write`.
+    async fn run(&mut self, write: RebuildWrite, breaking: u32) -> Result<(), RebuildError> {
         let Some(database) = self.database.take() else {
             return Err(DbError::StoreClosed.into());
         };
         let closed = database.close().await;
         let result = match closed {
             Err(error) => Err(RebuildError::from(error)),
-            Ok(()) => DatabaseBuilder::new(self.scratch.clone(), self.inputs.build)
-                .synced_tables(self.inputs.tables.clone())
-                .migrations(self.inputs.migrations.clone())
-                .namespaces(self.inputs.namespaces.clone())
-                .sqlite_settings(self.inputs.sqlite.clone())
-                .sql_functions(self.inputs.functions.clone())
-                .sync_functions_as_opened(self.inputs.sync_functions.clone())
-                .clock(self.clock.clone())
-                .id_source(self.ids.clone())
-                .rebuilding(header)
-                .open()
-                .await
-                .map_err(RebuildError::from),
+            Ok(()) => match super::next_past(&self.inputs, breaking) {
+                Some(next) => {
+                    super::at_version(&self.inputs, next, &self.scratch, &self.clock, &self.ids)
+                }
+                None => DatabaseBuilder::new(self.scratch.clone(), self.inputs.build)
+                    .synced_tables(self.inputs.tables.clone())
+                    .migrations(self.inputs.migrations.clone())
+                    .namespaces(self.inputs.namespaces.clone())
+                    .sqlite_settings(self.inputs.sqlite.clone())
+                    .sql_functions(self.inputs.functions.clone())
+                    .sync_functions_as_opened(self.inputs.sync_functions.clone())
+                    .clock(self.clock.clone())
+                    .id_source(self.ids.clone()),
+            }
+            .rebuilding(write)
+            .open()
+            .await
+            .map_err(RebuildError::from),
         };
         match result {
             Ok(database) => self.reopened(database).await,
@@ -135,6 +152,19 @@ impl RebuildDatabase {
         let Some(database) = &self.database else {
             return Err(DbError::StoreClosed.into());
         };
+        if let Some(write) = self.of_no_device {
+            database
+                .call(move |inner| {
+                    inner.access.with_writer(|writer, _| {
+                        writer.transaction(|sql| {
+                            coven_database_domains::merge::write_commit::take_from_its_slot(
+                                sql, write,
+                            )
+                        })
+                    })
+                })
+                .await?;
+        }
         let audience = id.audience.clone();
         let (prefixes, prefix) = tokio::sync::oneshot::channel();
         let (frames, mut received) = tokio::sync::mpsc::channel::<Vec<u8>>(8);

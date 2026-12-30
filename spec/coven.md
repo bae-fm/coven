@@ -153,7 +153,7 @@ A commit can be refused for these local reasons:
 |---|---|---|
 | A SQL constraint, a trigger, or coven's own SQL access rules | the write breaks the schema or touches what the app may not | §4, §9 |
 | Not a member of the row's circle, a bad audience, a bad row key | judged against locally applied state | §9.2, §15 |
-| `AudienceReloading` | that audience is being replaced by a reset, breaking-raise or newly-readable-circle reload | §16.5 |
+| `AudienceReloading` | that audience is being replaced by a reset, breaking-raise or newly-readable-circle reload, or rebuilt after a migration | §16.5 |
 | `MemberKeysChanging` | the member is replacing their own keys; a call that runs journaled operations returns it while the retired pair is still installed | §12.3 |
 | `DbError::ClockOutOfRange` | no valid timestamp can be made | §7.2 |
 | Representation checks, such as `DbError::TooLarge` | the write can't be stored as a write record; one write's plaintext must fit SQLite's 1 GB value limit | §6.3 |
@@ -3677,6 +3677,19 @@ as written, and a later replacement of the cell doesn't clear it.
     It doesn't check which role the source had. A forged write can name an
     accepted change for a role it didn't have, and each device accepts that
     alike.
+
+- **A migration write named for a generation.** Ben's migration deletes the notes
+  titled `old`, and he adds note 42 again. His insert names the migration write for
+  the row's generation. Then the log refuses an edit that the migration had read,
+  and the rebuild (§18.5) runs the migration over other rows, where note 42 stays.
+  The migration write still counts as a source if it holds something of the row,
+  but the row has no such generation, and an insert there has nothing to follow.
+  So a migration write that a change names for its generation counts only when the
+  row has that generation, from a write whose timestamp is no later than the
+  migration write's: a generation that Ana made later is none that Ben's insert had
+  read. Each device reads the row's generations from the raise, so they decide
+  alike. Any other write named for a generation that the row
+  doesn't have shows damage, and the slot is refused.
 
   A genuine write names only changes current in its author's state, so each of
   its sources counts exactly when it was accepted
@@ -7893,9 +7906,10 @@ applied again. A write that isn't eligible stays in the queue anyway, to be
 published as it was. If the device repeats this step, it rebuilds from the loaded
 state again rather than stacking twice.
 
-**When writes into an audience are refused.** Three kinds of reload replace an
+**When writes into an audience are refused.** Four kinds of reload replace an
 audience with state the device's own writes didn't see: a reset (§19.4), a
-breaking schema raise (§18.3), and a circle the device can newly read (§15.7).
+breaking schema raise (§18.3), a circle the device can newly read (§15.7), and a
+rebuild after the log judged a write otherwise than a migration had (§18.5).
 While one of these runs, writes into that audience are refused with
 `AudienceReloading` until it finishes, because they'd be made against state
 about to be replaced. A write touching other audiences only commits normally.
@@ -7903,7 +7917,7 @@ During an ordinary reload, including one because the floor has passed this
 device's next slot, no audience refuses writes.
 
 Keeping a write's bytes isn't keeping its outcome. The queued writes are kept
-exactly and the eligible ones applied exactly once, yet across one of these three
+exactly and the eligible ones applied exactly once, yet across one of these four
 reloads a write can still come out differently from the same write made after the
 reload installs:
 
@@ -7911,7 +7925,9 @@ reload installs:
 - **a breaking migration** can bring in a row whose key the write now conflicts
   with;
 - **a newly readable circle** brings membership and rows that change whether the
-  write is allowed and which keys it clashes with.
+  write is allowed and which keys it clashes with;
+- **a rebuild after a changed verdict** runs the migration over other rows than
+  the app shows, so the row or value that the write changes can be gone after it.
 
 That is why these reloads refuse writes instead of queueing them
 ([`reset_counterexample`, `breaking_raise_counterexample`, `newly_readable_counterexample`](proofs/sequence/CovenSequence/QueueReloadExamples.lean)).
@@ -8083,11 +8099,10 @@ The rules:
   ordinary snapshot at or below the circle's version, and `first` moves no
   further than its coverage plus one; with no such snapshot, `first` stays
   at 1. It keeps too the bodies of the store's raises and resets after that
-  snapshot, through the slot before the store's raise past the circle's
-  version: the rebuild replays them, and a body deleted once the floor covers
-  its entry would stop it. No circle is made below the store's version
-  (§15.5), so only a raise of the store leaves one there, while this history is
-  still in storage
+  snapshot: the rebuild replays them, one raise after each of its steps
+  (§18.3), and a body deleted once the floor covers its entry would stop it.
+  No circle is made below the store's version (§15.5), so only a raise of the
+  store leaves one there, while this history is still in storage
   ([`claim_made`](proofs/sequence/CovenSequence/Retention.lean)).
   Garden is at version 1, and Ben raised the store to version 2 at slot 300.
   The store's version 1 snapshot announced at slot 241, covering 240, stays,
@@ -8097,7 +8112,7 @@ The rules:
   ([`first_spares_rebuild_store`, `floor_within_caps_spares_rebuild`](proofs/sequence/CovenSequence/Retention.lean)),
   and a rebuild finds the snapshot's state and every slot after its coverage
   ([`rebuild_store_start`](proofs/sequence/CovenSequence/Retention.lean)). With
-  those bodies, the rebuild reaches the circle's rebuild slot and the store's
+  those bodies, the rebuild reaches the marker's slot and the store's
   input slot even though the floor names a later store snapshot, and gets the
   circle's raise body
   ([`reaches_target_kept`](proofs/sequence/CovenSequence/Reader.lean),
@@ -10908,16 +10923,18 @@ circle's own version from storage, as a member on the old app holds them, and
 migrates them itself. It starts once its migration write's marker has a slot
 (§18.4); until the rebuild commits, it passes the circle's parts unopened, as
 it did before it could read the circle, and goes on applying the rest of the
-store. The migration write is one the rebuild has of its own: the device
-queues it when it starts reading the circle (§18.4). The slot that makes the
+store. That marker is one the rebuild has of its own: the device queues it when
+it starts reading the circle (§18.4). The slot that makes the
 circle readable applies like any other, and in the same commit the device
 gates writes into the circle, records that the circle waits for its rebuild,
 and queues that write's marker, so no pass stops on the circle. A device that
-isn't registered yet queues none (below). A later
-breaking migration of the device captures only the audiences it held: a circle
-awaiting its rebuild was never held at any version, so the migration leaves it
-out, its rebuild runs under the new migration's write and the app's newest
-migrations, and installing it makes the circle's capture (§18.4).
+isn't registered yet queues none (below).
+
+The rebuild runs the migration over the rows as of the *marker's place* in the
+sequence: after each write in the slots before the marker's, and after the writes
+before the marker in its own slot. A device sends its writes in number order
+(§6.3), so by then each write that it made before the marker has landed and has
+its verdict, and the rows leave out what was refused.
 
 1. In a database of its own, it runs the app's migrations up to the version
    before the first breaking migration past the circle's version, and declares
@@ -10929,47 +10946,51 @@ migrations, and installing it makes the circle's capture (§18.4).
    since an unnamed circle holds no part below it (§16.4), so the rebuild reads
    no slot the floor deleted. The body of a store reset or raise at or
    below the circle's version, if newer, is the store's start instead, as
-   replaying it over the ordinary snapshot would give. It applies the slots after them up to the
-   *rebuild slot*: the slot the device had applied when it started reading the
-   circle, which its migration write for the rebuild read through (§18.4). It reads the store only
-   through its *input slot*: the rebuild slot, or, if the store was raised
-   past the circle's version before that, the slot before the store's raise.
-   Past it, the store has no rows at the circle's version, and an old-app
-   writer stops at the raise, so no circle part after it reads store rows from
-   later. A write above the version the rebuild runs at, such as this device's
-   own migration marker or another device's captured write, counts there as
-   everywhere, and the rebuild does not wait for the app to support the
-   version. The rebuild can't hold such a write's changes at its version, and
-   its migration write, which read past them, would replace them without a lost
-   value if they were applied after the migration. So it keeps each of the
-   write's changes as a frozen lost value naming the breaking version the write
-   needs (§18.6). Ana's pin in Garden, made at version 2 and sent before her
-   raise, lands before Ben starts reading Garden. His rebuild keeps the pin as
-   a lost value, and if his raise lands first, so does every device.
-3. It runs the breaking migrations over that database, checked as any run is,
-   and makes the migration write with the header the device queued for the
-   rebuild: its number, its timestamp and the rebuild slot as the slot it read
-   through (§18.4). A header that isn't a migration write at a version the run
-   reaches (its newest breaking migration's, or a later one the app has since
-   reached by additions), this device's next write in the database, newer than
-   every write it holds and read through the slot the database has applied, is
-   refused before any statement runs. Cells the migration changed are set by that
-   write.
-4. It reads on, as a device that held the circle through the rebuild slot,
-   migrated and went on reading would: it applies the slots after the rebuild
-   slot, up to the slot the device has applied. The migration write's own
-   marker counts there, at its slot, as it does on any device, and the
-   circle's other parts are late writes (§18.6). It takes the circle's rows
-   then as its own, and the rebuild commits.
+   replaying it over the ordinary snapshot would give. It applies the slots
+   after them up to the marker's place. It reads the store only through its
+   *input slot*: the marker's slot, or, if the store was raised past the
+   circle's version before that, the slot before the store's raise. Past it,
+   the store has no rows at the circle's version, and an old-app writer stops
+   at the raise, so no circle part after it reads store rows from later. A
+   write above the version the rebuild runs at, such as another device's
+   captured write, counts there as everywhere, and the rebuild does not wait
+   for the app to support the version. The rebuild can't hold such a write's
+   changes at its version, and its migration write, which read past them, would
+   replace them without a lost value if they were applied after the migration.
+   So it keeps each of the write's changes as a frozen lost value naming the
+   breaking version the write needs (§18.6), and doesn't check the names of
+   tables and columns, which only that version knows. Ana's pin in Garden, made at
+   version 2 and sent before her raise, lands before Ben starts reading Garden.
+   His rebuild keeps the pin as a lost value, and if his raise lands first, so
+   does every device.
+3. It runs the first breaking migration past the circle's version, and each
+   later one through the marker's version, checked as any run is, with the
+   header the device queued for the marker: its number, its timestamp and its
+   `read_through` (§18.4). The marker had read each write that the database
+   holds, although its `read_through` can be below some of their slots and its
+   timestamp older than theirs: so each cell that the migration changed is set
+   by the marker, and no value it replaces there is a lost value. A header that
+   isn't a migration write at a version the run reaches (its newest breaking
+   migration's, or a later one the app has since reached by additions), or
+   isn't this device's next write in the database, is refused before any
+   statement runs.
+4. It applies the writes after the marker, in its slot and the later ones, up
+   to the slot the device has applied, as a device that held the circle and
+   migrated at the marker's place would. The circle's other parts there are late
+   writes (§18.6). When the device has a later marker, of a breaking migration
+   past the version that the last step reached, the rebuild stops before that
+   marker's place and does step 3 again under it. Each run of step 3 under one
+   marker is a *migration step* of the rebuild. It takes the circle's rows at
+   the end as its own, and the rebuild commits.
 5. It captures the circle, as a migration captures what it read (§18.5), and
    raises it with its other captures. The circle's rebuilt state is installed
    in one commit: the circle's rows are replaced by the rebuild's snapshot, at
-   the slot the device has applied, the capture is made through the migration
+   the slot the device has applied, the capture is made through the newest
    marker, and the circle's gate and wait end. The circle is then in the device's
    own state (§18.5), and stops that are pending in the rebuild's snapshot stay
    pending. Every other audience stays as it is. A pass that reaches this runs
-   only after the marker has a slot, and a rebuild that fails changes nothing, so
-   the circle still waits and the next pass runs it again.
+   only after the newest marker has a slot. A rebuild that fails changes nothing,
+   and the circle still waits.
 
 Ben's app migrates to version 2 while he reads only Household's store, and his
 raise of the store waits for his queued writes to land. Ana, on the old app,
@@ -10978,21 +10999,41 @@ migration write for Garden, an empty marker that has read through slot 70. It
 passes Garden's parts unopened until that marker lands at slot 72. With slot 74
 applied, it loads Garden's version 1 snapshot covering 60 and the store's
 version 1 snapshot covering 55 into a database of its own at version 1,
-applies slots 56 to 70 there, runs version 2 under the migration write it
-queued, applies slots 71 to 74, and holds Garden at version 2. It raises Garden
-alongside the store. Ana's update later finds Garden raised and loads Ben's
-raise; had hers come first, Ben's laptop would load hers (§18.8). No member
-waits for another to update, and a circle whose members who held it have all
-left is raised by any member who reads it.
+applies slots 56 to 71 there and the writes before the marker in slot 72, runs
+version 2 under the marker's header, applies the rest of slot 72 and slots 73
+and 74, and holds Garden at version 2. It raises the store, and then Garden.
+Ana's update later finds Garden raised and loads Ben's raise; had hers come
+first, Ben's laptop would load hers (§18.8). No member waits for another to
+update, and a circle whose members who held it have all left is raised by any
+member who reads it.
 
 The rebuilt rows are the ones every member who held the circle through the
-rebuild slot makes: the migration's changes to the circle come only from the
+marker's place makes: the migration's changes to the circle come only from the
 circle's rows and the store's (§18.1), the check holds every device to that,
 and the rebuild starts from exactly those rows, so they are the circle's raise
 body
 ([`rebuilt_body_honest`](proofs/sequence/CovenSequence/CircleRaise.lean)). A
-raise built on them, covering the rebuild slot, counts like any other
+raise built on them, covering the marker's slot, counts like any other
 ([`rebuilt_raise_counted`](proofs/sequence/CovenSequence/CircleRaise.lean)).
+
+No later slot changes the rows at the marker's place for a device on an older
+app: it stops at the marker's slot, which has a newer schema version (§18.2).
+A device that prepared a raise on the older app and then updated ends that raise
+(§18.5). So the device's newest marker for an audience lands after each snapshot
+and raise of it at a lower version, and no floor deletes the marker's slot before
+the audience is raised past it.
+
+**A device raises the store first.** It takes the snapshot for its raise of a
+circle only when it has the store's shared state (§18.5). A migration may fill a
+circle's rows from the store's (§18.1), and until the store is raised, another
+device's raise can still refuse an edit of the store that this device counted.
+Ben's migration copies the title of note 42 into a pin in Garden, and the title
+is his own edit, which hasn't landed. Ana's raise of the store lands first and
+refuses that edit. Had Ben raised Garden before, the pin would have a title that
+no note ever had. A raise of a circle that has started, and finds the store in the
+device's own state before its snapshot is taken, ends satisfied, and the capture
+starts another later. A circle that another device raised is loaded whatever
+state the store is in.
 
 **The store's own rebuild.** The store can sit below a device's app too: a
 device on an app that has gone past a raise of the store can't hold that
@@ -11001,24 +11042,36 @@ store nobody raised that far. The device doesn't wait for an older app to update
 and raise the store. It rebuilds the store as it rebuilds a circle: the slot
 that raises or resets the store below the device's version applies with the
 store's rows gated, writes into the store refused with `AudienceReloading`, the
-store's rebuild recorded as waiting, and the device's marker queued, in the one
-commit. A load of the floor does the same when the floor's store snapshot is
-below the device's version: it reads that snapshot for its history and stages
+store's rebuild recorded as waiting, and the marker it runs under recorded, in
+the one commit. A load of the floor does the same when the floor's store snapshot
+is below the device's version: it reads that snapshot for its history and stages
 none of its rows, and counts the slots from its coverage. The load keeps the
 history that the snapshot records, which is its original admin, key-copy and
 announcement slots and its claims, so the device reads its history again after
-the app closes and opens. A capture of the store the device made when its app
-migrated is dropped there, since the rebuild makes the store's capture when it
-installs. Until it does, the device forgets no announcement, since the snapshot
-that the rebuild installs would bring a forgotten one's original slot back.
+the app closes and opens. Until the rebuild installs, the device forgets no
+announcement, since the snapshot that the rebuild installs would bring a
+forgotten one's original slot back.
+
+The device runs that rebuild under the markers that it has. When it held the store in
+its own state, the marker of the first migration step is the device's first one whose
+breaking migration is past the raise's version, and its capture stays. A marker at the
+raise's own version is no migration step: the raise's body has its migration, and the
+marker's slot can be deleted. Ben edits a color at version 5, after he migrated, and
+Ana's raise of the store to 3 lands. A new marker would run his migration behind his
+edit, and the edit, made at a version that the rows don't have yet, would become a
+lost value though nothing refused it. Under his first marker the edit comes after the
+migration, and stays. A reset below the device's version does end the own state, since
+it ignores each write that had not read it (§19.4), and there the device queues a new
+marker, as it does for an audience that it starts to read.
+
 The rebuild reads only the store: it starts from the newest store snapshot at a
 version of at most the store's, which is what a load of the store reads, so
 retention keeps nothing more for it than for a load
 ([`store_rebuild_reads_kept`](proofs/sequence/CovenSequence/Retention.lean)),
 and it migrates the store's rows alone, which gives the store's raise body
-prepared at the rebuild slot
+prepared at the marker's place
 ([`rebuilt_store_body`](proofs/sequence/CovenSequence/CircleRaise.lean)). Steps
-2 to 4 below hold with the store as the audience and no circle. A raise of the
+2 to 4 above hold with the store as the audience and no circle. A raise of the
 store to the device's version that lands first is loaded as any raise is, and
 ends the wait.
 
@@ -11068,44 +11121,91 @@ own there.
   circle's raise, as writes made after a migration do (§18.5).
 - **A floor load.** Loading the floor's snapshots takes none of a circle
   below the device's version: the floor holds it at that version, and the
-  database is at a newer one. The circle waits for its rebuild as one a slot
-  made readable does, and a registered device's load queues the marker its
-  rebuild runs under.
-- **A marker whose history is gone.** If retention has removed the slots after
-  the snapshots the rebuild would start from while the marker was in flight,
-  the device queues a new marker, read through the slot it has applied then,
-  points the waiting rebuilds at it, and rebuilds from it once it lands. The
-  old marker counts as an empty write. A new marker changes one thing, the slot
-  the rebuild's snapshots are chosen through. So the device queues one only
-  when the snapshots chosen through the slot it has applied now have their
-  slots. When even those start below the floor's first kept slot, no marker
-  helps: storage in good order keeps that history (§16.6), so the device
-  reports the first slot it can't read as damaged and queues none.
+  database is at a newer one. The circle waits for its rebuild, under the
+  markers of the own state it was in, or, when a registered device starts to
+  read it, under one that the load queues.
+- **An update while an audience waits.** A breaking migration queues its marker as
+  always, and that marker is one more migration step of the rebuild. The rows that the
+  app still reads there are migrated too, and the marker records none of those
+  changes.
+- **An addition is no migration step.** The database opens just below the first
+  migration step's breaking migration, so the additions before it have run, and those
+  after a breaking migration run with it. A write that uses an added column finds it.
+- **How far a rebuild with several migration steps reads the store.** The migration
+  steps bring its database past the store's raises, one by one. After one whose
+  breaking version is V, with another to come, the store's parts go on from the slot
+  after its last input slot. A raise or reset of the store to V gives the store's rows
+  from its body, and the slots after it apply, up to the store's next raise past V. A
+  raise below V, which one update of this device skipped, has a body the database
+  can't take: the rebuild reads no store part then until a raise or reset to V.
+- **A circle's rebuild that waits for the store.** The device runs a circle's rebuild
+  of several migration steps only once it has the store's shared state, since what it
+  wrote into the store between the markers has its final verdict then. After a
+  migration that captured an edit of the store, a rebuild of one migration step waits
+  too. A rebuilt circle has no record of what its migration read in the store, so a
+  later verdict there could not make it wait again.
+- **Its own edits that don't count in the store.** A circle's rebuild leaves them
+  out of the store's rows. Ben's old-version edit of a note lands in slot 25, after
+  the coverage of Ana's raise in slot 30, and version 2 declares `Drop`: each
+  device leaves it out. The rebuild reads slot 25 at version 1, where the edit
+  would count.
+- **An edit that names a reference which the rebuilt migration doesn't set.** Ben's
+  migration puts a book into his folder because of his own edit of a rule, and he
+  then moves the book. The rule's edit is refused, and the rebuilt migration leaves
+  the book where it was. No write gives the folder that his move names, so each
+  device drops the move and keeps it as a lost value (§9.6). An edit of a cell that
+  isn't a reference counts there.
+- **A migration that can't run over the landed rows.** Ben's edit removed a duplicate
+  title, his migration adds a UNIQUE index, and the edit is refused. The rebuild fails
+  each time, since the rows at the marker's place can't change. So the device keeps
+  the failure, names the audience and the error in the app's status (`RebuildFailed`,
+  §19.1), and doesn't run that rebuild again. The device goes on reading its other
+  audiences. When the audience is in the device's own state, the writes after the
+  newest marker stay in the queue, whichever audience they change, since they wait for
+  the raise (§18.5) and a device sends its writes in number order (§6.3). A circle
+  that the device starts to read below its version has nothing of the device's to
+  raise yet, so only writes into that circle are refused, and writes into the other
+  audiences go out. A converter that fails on a landed change of the audience fails
+  its rebuild in the same way. Another device's raise of the audience, a later marker,
+  or opening the store again, as an updated app does, ends that. A reset can't: a
+  device on an older app stops at the marker, and one at the marker's version raises
+  the audience before it can reset it. A failure that can pass, such as a full disk or
+  storage that can't be reached, is reported and tried again on the next pass.
 - **A wait for a circle at the device's version.** A recorded wait can name a
   circle that history has at the version the device's app runs. No rebuild runs
   for it: the circle loads as one a slot made readable does, and the wait ends.
-- **A store below the circle's version.** A circle's base can be ahead of the
-  store's version, when its maker's app had migrated and the store's raise
-  hadn't gone out yet. The rebuild then opens at the store's version, loads
-  the store alone, and migrates it up to the circle's version, with no
-  migration write of its own, before it loads the circle over it: the store's
-  changes come only from the store (§18.1).
+- **A store below the circle's version.** A circle's base can be ahead of the store's
+  version, when its maker's app had migrated and the store's raise hadn't gone out
+  yet. The rebuild then opens at the store's version, loads the store alone, and
+  migrates it up to the circle's version before it loads the circle over it: the
+  store's changes come only from the store (§18.1). The rebuild runs those migrations
+  under this device's own markers for them, each at its place, as the migration steps
+  of the circle's rebuild do, so an edit of the store that the device made between two
+  of its markers is in the rows that the circle's migration reads. Ben updates to
+  version 2, renames note 42, and updates to 3. Ana then adds him to Garden, which
+  Carol made at version 2, while the store is at 1. His rebuild of Garden runs version
+  2 over the store under his first marker, applies his rename, and runs version 3 over
+  both. When no markers of the device reach the circle's version, as when it went from
+  1 to 3 in one update, the migrations run at the first migration step's place, under
+  a write whose device id is new and is no device's. That write stays in the rebuild's
+  database: the circle's snapshot doesn't list it. The rebuild then leaves out the
+  edits of the store at the versions in between.
 - **History it needs.** Retention keeps the store's snapshot at the circle's
   version, and the slots after it, while the circle is below the store's
   version (§16.6). No circle is made there (§15.5), so the history is in
   storage when a raise of the store leaves a circle below it. A missing body,
   slot or key makes the device wait and say why, as any load does (§16.2,
   §19.1).
-- **Nothing stays behind.** The rebuild's database goes when the rebuild
-  commits or fails. A failed rebuild changes nothing, and the next pass starts
-  it again. The database is a coven store of its own, in the folder `rebuild`
-  of the store's folder, with the store's id and this device's, opened at the
-  circle's version like any store. The store's own reads and writes go on
-  meanwhile. A folder a crash left is removed before the next rebuild opens
-  its own. The rebuild's output is the circle's state in that database at the
-  slot it has applied, written as a snapshot body and staged in the store like
-  a stored one, so that the store installs it as it installs any snapshot; a
-  failure while writing it removes the folder and what was staged.
+- **Nothing stays behind.** The rebuild's database goes when the rebuild commits
+  or fails. A failed rebuild changes nothing. The database is a coven store of
+  its own, in the folder `rebuild` of the store's folder, with the store's id
+  and this device's, opened at the circle's version like any store. The store's
+  own reads and writes go on meanwhile. A folder a crash left is removed before
+  the next rebuild opens its own. The rebuild's output is the circle's state in
+  that database at the slot it has applied, written as a snapshot body and
+  staged in the store like a stored one, so that the store installs it as it
+  installs any snapshot; a failure while writing it removes the folder and what
+  was staged.
 
 **Devices on an older app.** An older app can't apply an audience's newer schema.
 It records `UpdateRequired` and stops at that slot under §5's rule for stuck
@@ -11255,34 +11355,28 @@ own transaction and after the check of what it reads:
   migration and inserts them in its joining write (§13.2), which can use their
   old keys.
 
-**A rebuild makes a migration write of its own.** A device that rebuilds a
-circle (§18.3) puts what the migration changed in the circle into a migration
-write made for the rebuild. The device queues it when it starts reading the
-circle, or, if it isn't registered then, when it registers: an empty marker at
-its newest breaking version, read through the slot it has then applied, with a
-timestamp newer than every write it holds, whether or not it ran the breaking
-step on this open (Carol's phone, which joined with its app already at version
-2, queues one too). The rebuild starts only once
-that marker has a slot, runs the migration under the write's header, and reads
-on as a holder does (§18.3). A circle that waits when the device's app runs
-another breaking migration is rebuilt to that migration's version, under that
-migration's write, which has read through every slot applied before it. A
-circle the device stops reading while it waits, by removal or deletion, stops
+**A rebuild runs under a marker that has landed.** A device that rebuilds an
+audience (§18.3) puts what the migration changed there into the migration write
+that the marker heads. For an audience it held when it migrated, that is the
+migration's own marker. For one it starts to read below its version, it queues a
+marker for the rebuild then: an empty one at its newest breaking version, read
+through the slot it has then applied, whether or not it ran the breaking step on
+this open (Carol's phone, which joined with its app already at version 2, queues
+one too). A device that isn't registered then queues that marker as it registers
+(§18.3). The older markers a device may have are no migration steps of that rebuild: the
+circle's rows can change between their slots and the slot that let the device in.
+An audience the device stops reading while it waits, by removal or deletion, stops
 waiting.
 
-The changes can't ride on a write that read less than the rows they are
-computed from. A write's change wins only over what the write read and is
-newer than (§8.1): were the changes computed from the circle's rows at a later
-slot and carried by an earlier write, an edit landing between would be newer
-than the write and would replace the migrated value, and an update to a row
-first written after the write read would be refused as an update of a
-generation it never saw. So the rebuild migrates the rows the write read, and
-the parts after that slot apply to the result as they would on any device that
-held the circle. Ben's laptop starts reading Garden at slot 70: its migration
-write read through 70, the rebuild sets Garden's changed cells by that write,
-and Ana's edit of a pin title at slot 71 is a late write, converted or kept as
-a lost value as the migration declares (§18.6, §18.7). Garden's raise waits
-for that write's marker and no other.
+The rebuild migrates the rows at the marker's place, and not those at the
+marker's `read_through`. Ben's laptop starts reading Garden at slot 70, and its
+marker lands at slot 72. Ana's old app changes a pin's title in slot 71. The
+marker's place is after slot 71, so the migration runs over Ana's title, and
+version 2 declaring `Drop` loses nothing of it. Migrating at slot 70 would make
+her edit a late write. The later writes of Ben's laptop still count as having read
+the shared slots only through the marker's `read_through` (§18.5), which is lower
+than what they read, and so keeps more entries, never fewer. Garden's raise
+waits for the newest marker.
 
 #### 18.5 The migrating device's own queue
 
@@ -11364,6 +11458,17 @@ that raise; writes after the latest marker wait. Ana queues write 1, migrates
 claim one slot, the raise follows, and 5 waits for it. Reopening keeps the same
 queued writes, captured version and wait.
 
+A raise that the device had started for its earlier migration ends, whether its
+snapshot is taken or not, and the device deletes that snapshot. The new capture raises
+the audience. Another device's marker of the newer version may have landed since, and
+only devices on the newer app read past it (§18.2), so the older raise would serve
+none of them. The older raise would do harm: a device that rebuilds under that marker
+starts from the rows before it (§18.3), without what the raise's snapshot had. Ben
+takes the snapshot of his raise to version 2, both his app and Ana's update to 3, and
+Ana's marker lands. Were his raise to 2 to land after it, Ana's rebuild would lack the
+changes of Ben's first migration, and an edit of his that names one of them would
+count on one phone and not on the other.
+
 **The device's own state.** From her migration until the raise, Ana's phone
 holds the store in a state that no slot has given: the rows that her migration
 made, with the slots she reads since applied to them. Those rows are the store's *own
@@ -11372,10 +11477,13 @@ device that hasn't migrated holds, is the *shared state*. For each audience a
 device holds one or the other. A circle that its member made before the update
 (§18.3) and an audience the device rebuilt (§18.3) are in an own state too.
 
-A load of the audience's shared state ends the own state, whatever version it is
-at: from the raise's snapshot, on Ana's phone as on every other device, or from
-the floor's. The load replaces the whole audience (§16.5). The deletion of a circle
-doesn't end it, since no later shared state of that circle comes.
+A load of the audience's shared state at the device's version ends the own state:
+from the raise's snapshot, on Ana's phone as on every other device, or from the
+floor's. The load replaces the whole audience (§16.5). A shared state at a lower
+version can't be loaded, and the device rebuilds the audience from it (§18.3): the
+own state and its capture stay for that. A reset ends the own state at each
+version. The deletion of a circle doesn't end it, since no later shared state of
+that circle comes.
 
 The two states can differ in more than their columns, so coven never takes what
 happened in an own state for something every device has seen:
@@ -11416,6 +11524,51 @@ stop, two devices that both migrated lose edits with no old app taking part:
 Ana's migration write replaces her own old edit, Ben's phone still shows that
 edit, and he edits over it before her raise lands.
 
+**When the log judges a captured write otherwise.** A migration runs over the rows
+that the app shows, with the device's unsent writes in them. Ben, an admin,
+changes a rule's title from `first` to `ben`, and his app migrates before he
+sends it. The migration writes each title in upper case, so his store has `BEN`.
+Ana makes him a member before his edit lands, and each device refuses the edit.
+No correction of single rows gives what the migration would have made of
+`first`: it may have deleted rows by their title, or filled others from it. So the
+audience waits for its rebuild, under the markers that the device has (§18.3),
+and the raise has `FIRST`
+([`migrateRow_follows`](proofs/queue/CovenQueue/OwnState.lean)).
+
+- **What starts the wait** is a verdict other than the one the migration saw, on
+  a change that the migration captured: a role, an owner, a cut-off, a reset, or a
+  source that doesn't count refuses it (§9.5), or accepts it after all. Ana makes
+  Ben a member, his app migrates while his edit counts as refused, and she makes
+  him an admin again before the edit lands. The marker counts as having read the
+  edit, so without a rebuild the edit would be in no row and in no lost value. A
+  change that is accepted and then loses to a later one keeps its verdict.
+  A change of a table that the migration kept and stopped syncing gets no verdict
+  (§18.3), so it starts no wait.
+- **The wait starts with the slot that changes the verdict,** whether the write has
+  landed or is still queued. The app goes on reading the rows as they were before
+  that slot, writes into the audience fail with `AudienceReloading`, and the
+  audience's parts pass unopened. A later slot that restores the first verdict
+  doesn't end the wait: the rebuild reads what landed.
+- **A change in another audience can still take a row out.** The removal rules
+  (§8) go on running over the rows that the app reads, since a reference has to
+  name a row that is there. Garden waits, with a pin on note 42, and Ana deletes
+  the note: the pin goes with it, as it would without the wait, and its lost value
+  shows. The rebuild then replaces Garden's rows and their lost values with those
+  that the landed changes give.
+- **A verdict in the store counts for circles too,** for each circle in the own
+  state whose migration had read the write, since a migration may fill a
+  circle's rows from the store's. A verdict in the store counts after the store has
+  left its own state as well. A verdict in a circle counts there alone.
+- **The capture stays,** so the writes after the marker still wait for the raise.
+  No raise of the audience starts until the rebuild commits. One whose snapshot
+  is taken goes out: its body has landed rows alone.
+- **A device that is stopped,** and a circle that is deleted, raise nothing, and
+  nothing waits there.
+
+To know this, the device keeps for each change that a migration captured the
+verdict that its newest migration saw and the newest one, until no audience is in an
+own state.
+
 **How a captured write is read.** While an audience is in the own state that
 captured it, a queued write's part there is read as the migration that captured
 it had read it: the converters bring it to the breaking version that the rows had
@@ -11425,8 +11578,8 @@ other device's, and the converters bring it to the raise's version (§18.6). Ben
 queues a retitle at version 1. Ana's raise to 2, which capitalizes titles, lands,
 and his app updates to 2 and then to 3 before the retitle is sent. His migration
 to 3 read the retitle converted to 2, so his raise has it capitalized. A rebuild
-read none of the device's queued writes, so its state captures the marker alone:
-the device's other old-schema parts in that audience are late writes.
+reads no queued write: each write before the newest marker has landed by then, and
+the state it makes captures none.
 
 **An addition before the raise.** An update that only adds, run while a raise
 this device captured still waits to publish, moves that raise to the new
@@ -11761,6 +11914,10 @@ The app reads the list with `pending()`, or as a live query over the
   changed (§17.3). A bound upload's failure is its upload's record, as any
   upload's is; the writes it holds stay in the queue meanwhile, so the app
   shows that failure as the reason they wait (§17.4).
+- **A migration that can't run over the landed rows** has a record about its
+  audience, `RebuildFailed`, whose cause is the database's error (§18.3). Only
+  another app can clear it here, so the app tells the person to update, and a
+  retry leaves it. The rest of the store syncs on.
 - **Refused writes stay reported.** Writes refused by a cut-off keep their
   `WritesRefused` record (§14.1). No later slot reverses that verdict.
 - **These stay visible:** missing keys, required updates, failed reloads,
@@ -14111,7 +14268,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | Table | Holds |
 |---|---|
 | `_coven_store` | the store id, current name and the slot that set it, which a saved restore code's name is compared by (§13.1); before a joined store has loaded, the name its invite carried, as set by the slot the invite names (§13.2); the member an installation is for until its device is registered (§18.3); and whether the joining write is owed from the registration (§13.2) |
-| `_coven_data_reloads` | each audience that waits for replacement data, which refuses writes: for a reload, until its load installs; for a rebuild, until its install, with the migration marker it is rebuilt under, or with none before the device is registered (§16.5, §18.3) |
+| `_coven_data_reloads` | each audience that waits for replacement data, which refuses writes: for a reload, until its load installs; for a rebuild, until its install, with the migration marker that its first migration step runs under, or with none before the device is registered. A rebuild that can't run over the landed rows also has the marker of its last migration step, and the audience's pending record from before the failure, which comes back when the store opens (§16.5, §18.3) |
 | `_coven_members` | each member of the applied history, removed ones too: their pair and the device that wrote the entry that bound it, role and storage access, and the facts of their latest admission, or of slot 1 for the store's creator, the person's name (none after a recovery) and the circle it made, which the joining write reads as a device of theirs registers (§10.3, §13.2); `coven_members` shows none of those facts |
 | `_coven_uploads` | each write record waiting to be sent (§4) |
 | `_coven_upload_keys` | the format and key ids a waiting write's first attempt fixed, which every retry seals with again (§6.3) |
@@ -14120,8 +14277,9 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_upload_claims` | the claim each waiting write was last sent in, whose landing removes it from `_coven_uploads` (§5.1) |
 | `_coven_past_changes` | the entry of each accepted change that holds nothing of its row any more: its write, its row as the write named it, and its end, which is the stop slot, a pending stop, or none for one that this device's queue gave (§9.5, §16.7, [format.md D7.3](format.md#d73-past-changes-section-4)) |
 | `_coven_past_references` | the entry of each reference that an accepted change wrote and its row no longer shows, by column and foreign key, with the value, the parent and the row's incarnation (§9.6, §16.7) |
-| `_coven_own_states` | each audience that is in this device's own state (§18.5), with the number of the write from which this device's migration writes belong to that state; a load of the audience's shared state removes it |
+| `_coven_own_states` | each audience that is in this device's own state (§18.5), with the number of the write from which this device's migration writes belong to that state, and, for a circle this device made before its update (§18.3), the breaking version its app had when the circle's entry applied, at which the circle had no rows; a load of the audience's shared state removes it |
 | `_coven_own_reads` | for each migration of an own state, the last of this device's writes that the migration read, and the breaking version that the audience's rows had then (§18.5) |
+| `_coven_captured_changes` | each change that a migration of an own state read in this device's queue, with whether that migration saw it refused and whether it is refused now (§18.5); the rows go when no audience is in an own state |
 | `_coven_migration_writes` | each migration write that landed or waits in this device's queue, with its `read_through` and its app's schema version: they tell what a write had read of an audience (§18.5) |
 | `_coven_forgotten_entries` | the slot through which this device has looked at every applied-write entry, and the latest stamped entry at or below it, which stays; a reload or a dropped table or column clears it, since entries it passed can come back or lose what kept them (§16.7) |
 | `_coven_unnamed_writes` | the applied writes something stopped naming since the last applied slot: a merge row's cell or generation that moved to another write, a lost value that went, the counted state let go, a device's last landed write a later one replaced. The next applied slot looks at each again (§16.7) |
@@ -16529,12 +16687,12 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A device reading a circle below its breaking version gets none of its snapshots counted until a raise reaches that version | `below_refused_until_raised` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
 | *Body.* A circle no slot has touched holds its initial rows, which are its raise body when migrating leaves an empty audience empty | `untouched_rows`, `fresh_raise_body` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
 | *Body.* A device that started reading a circle after migrating holds only converted parts, not the migrated rows a raise covering them must carry | `joiner_cannot_raise` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
-| *Body.* A device that rebuilds a circle, reading the circle's rows and the store's from storage and migrating a view of just those two, gets the raise body prepared at the rebuild slot, because a migration's result for a circle depends only on its rows and the store's | `rebuilt_body_honest` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
+| *Body.* A device that rebuilds a circle, reading the circle's rows and the store's from storage and migrating a view of just those two, gets the raise body prepared at the marker's place, because a migration's result for a circle depends only on its rows and the store's | `rebuilt_body_honest` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
 | *Body.* A reader of the store that starts at a kept snapshot's coverage, below the floor's name, reaches any target when every slot after it is kept and the bodies of the store's raises and resets up to the target are in storage | `reaches_target_kept` | `proofs/sequence/CovenSequence/Reader.lean` | §16.6, §18.3 |
 | *Body.* The store's own rebuild, a load of the floor's store snapshot followed to the head, migrates a view of just the store's rows to the store's raise body prepared at the head, because a migration of the store reads only the store's rows | `rebuilt_store_body` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
 | *Body.* Good storage keeps what the store's own rebuild reads: the floor's store snapshot with its state, the slots after it through the head, and the bodies of the store's raises and resets after it; no rule of retention names the rebuilding device's version | `store_rebuild_reads_kept` | `proofs/sequence/CovenSequence/Retention.lean` | §16.6, §18.3 |
 | *Body.* A rebuild from the kept store snapshot and the kept bodies, with a sound circle reader, migrates a view of just the circle's rows and the store's to the circle's raise body | `rebuilt_body_from_kept` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §16.6, §18.3 |
-| *Body.* A raise prepared at the rebuild slot with the rebuilt body, with no other raise, reset or larger announcement of the circle since, applies, and its rows are that body with the later parts converted | `rebuilt_raise_counted` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
+| *Body.* A raise prepared at the marker's place with the rebuilt body, with no other raise, reset or larger announcement of the circle since, applies, and its rows are that body with the later parts converted | `rebuilt_raise_counted` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
 | *Body.* A rebuild under a marker queued as its device's registration applied has read the registration, and the circle and the store read through that slot give the raise body prepared there | `registered_rebuild` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
 | *Body.* A migration that reads a second circle gives a member of both circles and a rebuilder of one other bodies at the same coverage, which is why a breaking migration may read only its audience's rows and the store's | `cross_read_rebuild_differs` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.1 |
 | *Body.* In the model, a part ahead of its audience's version doesn't count at its slot, and the same part at the audience's version counts | `ahead_part_refused` | `proofs/sequence/CovenSequence/WriteVersion.lean` | §18.5 |
@@ -16561,13 +16719,13 @@ Write-ups explain each model and state its assumptions:
 | A device that forgets the announcements no rule reads accepts or refuses every later announcement, and applies or refuses every later raise or reset, as a device holding all of them does, however entries and forgetting interleave; rebuilding history from the original slots it keeps, with no refused announcement among them, gives the history it holds | `answer_same`, `agree_forget`, `rebuilt_same`, `filtered_replay`, `forgettable_of_passed` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.1, §16.8 |
 | An older raise announcement matched in coverage by a newer ordinary one can still be activated, so forgetting it would change a raise's answer; it is never forgettable | `equal_coverage_kept` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.8 |
 | What a reader loads is never forgettable: a floor written from a `first` at least the device's names announcements at or after it, and an audience's newest and newest usable announcements stay. A listing deletes no body a kept announcement or an open operation names, and every other body it lists | `floor_names_kept`, `newest_kept`, `listing_spares`, `listing_finds_superseded` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.6, §16.8, §17.10 |
-| *Body.* The announcement a rebuild starts from, the store's newest ordinary one at or below the version of a circle that is below the store and not deleted, is never forgettable, whatever the first kept slot and the journaled captures say; the theorems about forgetting hold for any rebuild slots, so keeping it changes no answer | `rebuild_announcement_kept` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.8 |
+| *Body.* The announcement a rebuild starts from, the store's newest ordinary one at or below the version of a circle that is below the store and not deleted, is never forgettable, whatever the first kept slot and the journaled captures say; the theorems about forgetting hold for any slots that rebuilds start at, so keeping it changes no answer | `rebuild_announcement_kept` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.8 |
 | Settling a lost floor reply: a landed write is always confirmed, at the `first` of the floor read, which can be past its own; a write not confirmed did not land; the deletions a confirmed verdict makes are storage steps then and after any later storage steps | `landed_confirms`, `unconfirmed_not_landed`, `confirmed_deletes`, `moved_floor_confirms` | `proofs/sequence/CovenSequence/RetentionConfirm.lean` | §16.6 |
 | A running device with fixed audiences and all their keys brings every reader to the end of the sequence | `device_reaches_head` | `proofs/sequence/CovenSequence/Device.lean` | §16.5 |
 | A reload installs the queue as it stands at commit, including writes made while loading, and keeps originals that aren't eligible | `queued_originals_preserved`, `write_during_reload` | `proofs/sequence/CovenSequence/QueueReload.lean` | §16.5 |
 | Each eligible original is applied over the loaded state exactly once; consumed ones are left out; repeating the step rebuilds from the loaded state | `queued_exactly_once`, `covered_not_reapplied`, `install_twice` | `proofs/sequence/CovenSequence/QueueReload.lean` | §16.5 |
 | Reset, breaking-raise and newly-readable-circle reloads refuse a commit containing the affected audience's part; an ordinary reload admits commits to followed audiences | `affected_commit_refused`, `ordinary_commit_allowed` | `proofs/sequence/CovenSequence/QueueReload.lean` | §2.1, §16.5 |
-| The queue model refuses commits during reset, breaking-raise and newly-readable-circle reloads; ordinary reloads accept them | `reloading_blocks_commit`, `ordinary_reload_accepts` | `proofs/queue/CovenQueue/Verdicts.lean` | §16.5 |
+| The queue model refuses commits during reset, breaking-raise and newly-readable-circle reloads, and doesn't model the refusal during a rebuild after a changed verdict; ordinary reloads accept them | `reloading_blocks_commit`, `ordinary_reload_accepts` | `proofs/queue/CovenQueue/Verdicts.lean` | §16.5 |
 | *Body.* Keeping queued writes and applying the eligible ones once doesn't make their outcome equal to writes made after the reload installs: an unread reset ignores them, a breaking migration can bring a conflicting key, a newly readable circle changes authorization and key checks | `reset_counterexample`, `breaking_raise_counterexample`, `newly_readable_counterexample` | `proofs/sequence/CovenSequence/QueueReloadExamples.lean` | §2.1, §16.5 |
 | *Body.* A device that loaded an accepted snapshot writes one that loads, whoever signed the one it loaded, after it received writes, forgot records and raised, and whenever a table got its owners, assuming each present cell shows what a raise attested or what a loader reads from what its write signed | `loaded_device_writes_next`, `device_proves`, `attestation_proves` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §9.6, §16.2, §16.7 |
 | *Body.* A claim a loader accepts in a table with owners is read from leaves of one tree that the write it names signed, or that the signer of a raise that gave the table its owners attested, with unforgeable roots assumed | `owner_true` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §9.6, §16.2 |
@@ -16666,6 +16824,7 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A breaking change declared as an addition, and an addition declared as breaking, are refused, and no part of the run commits; a migration that changes only local tables must be declared `addition` | `undeclared_breaking_refused`, `declared_breaking_addition_refused`, `accepted_prefix_does_not_commit_on_mismatch`, `local_only_requires_addition` | `proofs/queue/CovenQueue/ConversionChain.lean` | §18.3 |
 | Migrating keeps every queued original, tried or untried | `conversions_preserve_uploads`, `conversions_preserve_attempt`, `conversions_preserve_untried` | `proofs/queue/CovenQueue/Conversion.lean` | §18.5 |
 | *Body.* A source that a genuine write names counts exactly when the state that judges it accepted the source, for the shared state and for a device's own, given that each raise's state follows from the shared state its raiser's migration had read, with each stop since at the raise | `genuine_counts` | `proofs/queue/CovenQueue/OwnState.lean` | §9.5, §18.5 |
+| *Body.* After each kind of migration, one that rewrites values, deletes a row by its value, creates a row or fills one from the store's, the migrated state still follows from the shared state that the migration ran over | `migrateRow_follows` | `proofs/queue/CovenQueue/OwnState.lean` | §18.5 |
 | *Body.* What a write had read of an audience, worked out from the raises and the migration writes that landed, is never more than its author's own state had read before it left the shared one, and a device's later write had read no less | `sharedRead_le_branch`, `sharedRead_mono` | `proofs/queue/CovenQueue/OwnState.lean` | §16.7, §18.5 |
 | *Body.* A device that forgot what stopped at or below a slot applies each write that had read past that slot as a device that kept it does | `forget_applyPart` | `proofs/queue/CovenQueue/OwnState.lean` | §16.7 |
 | *Body.* Applying a slot below a raise in the raised state, with its stops at the raise, gives what the raiser's own state gave with those stops pending | `dated_applyPart` | `proofs/queue/CovenQueue/OwnState.lean` | §18.5 |
@@ -16765,7 +16924,7 @@ maps them are with each provider in Appendix E.
 
 | Name | Raised when | Section |
 |---|---|---|
-| `AudienceReloading` | a write targets an audience being replaced by a reset, breaking-raise or newly-readable-circle reload, or makes a new file over a stored file of one | §2.1, §15.7, §16.5, §17.2, §19.4 |
+| `AudienceReloading` | a write targets an audience being replaced by a reset, breaking-raise or newly-readable-circle reload, or rebuilt after a migration, or makes a new file over a stored file of one | §2.1, §15.7, §16.5, §17.2, §19.4 |
 | `MemberKeysChanging` | a write arrives while the member replaces their own keys, or a call that runs journaled operations arrives after the replacement landed and before the device installed the new pair | §12.3 |
 | `DbError::TooLarge` | one write's plaintext exceeds SQLite's 1 GB value limit | §6.3 |
 | `DbError::ClockOutOfRange` | no timestamp fits in 48 bits of milliseconds | §7.2 |
@@ -16866,6 +17025,7 @@ the constraint or foreign key (§9, §15.1, §15.2, Appendix A).
 | `Failed(LocalFailure::Database)` | a database failure, with its cause on the call: `DbError::DamagedDatabase` for a damaged database | §19.1 |
 | `Failed(LocalFailure::Shutdown)` | the runtime shut down and dropped the work, which the next process runs again | api.md E15 |
 | `Failed(LocalFailure::Bug)` | coven's own code broke its rule or panicked; the work retries under backoff and fails again until the bug is fixed | api.md E15 |
+| `RebuildFailed` | an app's migration can't run over an audience's landed rows, so its rebuild waits for an updated app or another device's raise | §18.3 |
 | `Waiting` | an upload sent in one request, until confirmed completion removes it | §17.9 |
 | `Automatic`, `AppAction`, `Never` | how a storage failure retries: under backoff, when credentials or the connection change or the app starts sync, or not at all | §17.9 |
 
@@ -16913,7 +17073,7 @@ recorded, comes before them all.
 | the last pass blocked at a slot whose reason names a state | what the slot's reason names |
 | the last pass failed on coven's own operation | what its record's reason names, else none when the reason clears by itself, else failed |
 | any other failed pass | failed |
-| a record's `Refused`, `FileUnavailable`, `Original` or `Failed` other than `Shutdown`, about the sequence or a bound file | failed |
+| a record's `Refused`, `RebuildFailed`, `FileUnavailable`, `Original` or `Failed` other than `Shutdown`, about the sequence or a bound file | failed |
 | a record's `Cleanup` | what its cleanup's reason names |
 | a record's `Missing`, `Waits`, `KeyUnavailable` with a holder or made without the history, `NoStorage`, `ProviderPending`, `AccountInUse`, `AccessRemains`, `Rejected`, `WritesRefused`, `Paused` or `Failed(Shutdown)` | none |
 

@@ -13,13 +13,11 @@ fn floor_clock() -> std::time::SystemTime {
 }
 
 /// Ben's marker is queued and unsent, while retention (his own, over the
-/// snapshots Ana made after the admission) publishes a floor past the slots
-/// his rebuild would read from: it has no snapshot to start at before the
-/// admission. The rebuild can't read those slots, so the device
-/// queues a new marker, read through the slot it applied by then, and
-/// rebuilds from Ana's snapshots under it.
+/// snapshots Ana made after the admission) publishes a floor past the slot
+/// that the marker read through. The marker lands after that floor, so his
+/// rebuild starts from the snapshots that the floor names and runs under it.
 #[tokio::test]
-async fn a_rebuild_whose_history_retention_removed_restarts_under_a_new_marker() {
+async fn a_rebuild_runs_past_a_floor_published_before_its_marker_lands() {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
     let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
@@ -43,26 +41,22 @@ async fn a_rebuild_whose_history_retention_removed_restarts_under_a_new_marker()
     // Ben applies the admission and queues his marker.
     ben.sync.pass().await.unwrap();
     assert_eq!(ben.database().waiting_snapshot_headers().await.unwrap().len(), 1);
-    let first = ben.database().rebuilds_waiting().await.unwrap()[&Audience::Circle(garden)];
+    let marker = ben.database().rebuilds_waiting().await.unwrap()[&Audience::Circle(garden)].marker;
 
     group.clock.set(floor_clock());
     ben.retain_sequence().await.unwrap();
     let floor = ben.stored_floor().await;
     assert!(floor.header.first.get() > 1, "retention removed the slots from the start");
 
-    // He sends the marker, then reads it and meets the floor.
-    ben.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
-    let waiting = ben.database().rebuilds_waiting().await.unwrap();
-    assert_ne!(waiting[&Audience::Circle(garden)], first, "the rebuild waits on a new marker");
-    for _ in 0..6 {
+    for _ in 0..8 {
         ben.sync.pass().await.unwrap();
     }
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
     assert_eq!(pins(ben.database()).await[0], (EARLY.to_string(), "early".to_string()));
     // Garden is held at his version, captured for its raise.
     let captured = ben.database().raise_captures().await.unwrap();
-    assert!(captured.iter().any(|capture| capture.audience == Audience::Circle(garden)));
+    let capture = captured.iter().find(|c| c.audience == Audience::Circle(garden)).unwrap();
+    assert_eq!(Some(capture.through), marker);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
@@ -99,7 +93,7 @@ async fn a_rebuild_starts_the_store_from_a_reset_body() {
     let input = ben.database().waiting_snapshot_headers().await.unwrap()[0].header.read_through;
     {
         let history = ben.history().await;
-        let starts = history.rebuild_starts(&Audience::Circle(garden), 0, input);
+        let starts = history.rebuild_starts(&Audience::Circle(garden), 0, &[2], input);
         let store = starts.store.expect("the store has a start");
         assert_eq!(store.purpose, coven_format::sequence::Purpose::Reset);
         assert!(starts.circle.is_some());
@@ -237,7 +231,7 @@ async fn a_rebuild_starts_the_store_from_a_raise_body() {
         let state = &history.state;
         assert_eq!(state.reached(&Audience::Circle(garden)), 2);
         assert_eq!(state.reached(&Audience::Store), 4);
-        let starts = history.rebuild_starts(&Audience::Circle(garden), 2, input);
+        let starts = history.rebuild_starts(&Audience::Circle(garden), 2, &[2, 3], input);
         let store = starts.store.expect("the store has a start");
         assert_eq!(store.purpose, coven_format::sequence::Purpose::Raise(2));
     }
@@ -288,10 +282,9 @@ async fn a_device_ahead_of_the_stores_raise_rebuilds_and_raises_the_store() {
     let state = cy.database().store_state().await.unwrap();
     assert_eq!(state.reached(&Audience::Store), 4);
     assert_eq!(state.schema[&Audience::Store].snapshot.device, cy.device_id());
-    // Ana's second row landed after the slot his marker read through: a late
-    // write, kept as a lost value where the migration drops old writes.
-    assert_eq!(rows(cy.database()).await.len(), 1);
-    assert_eq!(cy.database().lost_values().await.unwrap().len(), 1);
+    // Ana's second row landed before his marker, so his migration ran over it.
+    assert_eq!(rows(cy.database()).await.len(), 2);
+    assert!(cy.database().lost_values().await.unwrap().is_empty());
     let ana = group.reopen(ana).await;
     for _ in 0..4 {
         ana.sync.pass().await.unwrap();

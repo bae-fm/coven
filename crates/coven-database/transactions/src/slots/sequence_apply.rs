@@ -110,38 +110,45 @@ pub fn apply<P: coven_database_base::PendingValue>(
     raises: Option<&crate::migrations::migration::MigrationOperation>,
     joining: Option<&crate::local::joining_write::JoiningHook>,
     now: std::time::SystemTime,
-    authenticate: impl FnOnce() -> Result<(), DbError>,
+    authenticate: impl Fn() -> Result<(), DbError>,
 ) -> Result<coven_database_base::ApplyOutcome, DbError> {
-    // A slot's transaction may register this device or end the last wait, and
-    // the app's joining write runs in it when it is due (§13.2).
-    let registering = match &incoming.content {
-        SlotContent::Admin { effect: Some(effect), .. } => {
-            crate::local::joining_write::owed(db, call, joining, &effect.state, schema, now, files)?
-        }
-        _ => None,
-    };
-    coven_database_base::download::source_wait(crate::local::local_write::stream_registering(
-        db,
-        call,
-        files,
-        registering,
-        |db| {
-            let outcome = apply_in::<P>(
-                db,
-                call,
-                before,
-                before_call,
-                schema,
-                incoming,
-                member,
-                writers,
-                files,
-                raises,
-                now,
-                authenticate,
-            )?;
-            let applied = matches!(outcome, coven_database_base::ApplyOutcome::Applied);
-            Ok((outcome, applied))
+    coven_database_base::download::source_wait(crate::migrations::rebuild_wait::until_settled(
+        |turned| {
+            // A slot's transaction may register this device or end the last wait,
+            // and the app's joining write runs in it when it is due (§13.2).
+            let registering = match &incoming.content {
+                SlotContent::Admin { effect: Some(effect), .. } => {
+                    crate::local::joining_write::owed(
+                        db,
+                        call,
+                        joining,
+                        &effect.state,
+                        schema,
+                        now,
+                        files,
+                    )?
+                }
+                _ => None,
+            };
+            crate::local::local_write::stream_registering(db, call, files, registering, |db| {
+                let outcome = apply_in::<P>(
+                    db,
+                    call,
+                    before,
+                    before_call,
+                    schema,
+                    &incoming,
+                    member,
+                    writers,
+                    files,
+                    raises,
+                    now,
+                    turned,
+                    &authenticate,
+                )?;
+                let applied = matches!(outcome, coven_database_base::ApplyOutcome::Applied);
+                Ok((outcome, applied))
+            })
         },
     ))
 }
@@ -153,13 +160,14 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
     before: &StoreSql,
     before_call: &StoreCall<'_>,
     schema: &WriteSchema,
-    incoming: IncomingSlot<PreparedWrite<'_>>,
+    incoming: &IncomingSlot<PreparedWrite<'_>>,
     member: MemberId,
     writers: &coven_database_domains::Writers,
     files: &crate::local::file_write::WriteFiles<'_>,
     raises: Option<&crate::migrations::migration::MigrationOperation>,
     now: std::time::SystemTime,
-    authenticate: impl FnOnce() -> Result<(), DbError>,
+    turned: &crate::migrations::rebuild_wait::Turned,
+    authenticate: impl Fn() -> Result<(), DbError>,
 ) -> Result<coven_database_base::ApplyOutcome, DbError> {
     {
         let files = &crate::local::file_write::FileWrite::new(db, call, files);
@@ -186,7 +194,10 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
                 {
                     // The circle doesn't hold the slot back: it applies with
                     // the circle gated (§18.3).
-                    rebuilding.push(audience.clone());
+                    rebuilding.push(crate::migrations::rebuild_wait::Below {
+                        audience: audience.clone(),
+                        newly_readable: effect.boundary.is_none(),
+                    });
                 } else {
                     authenticate()?;
                     coven_database_base::reload_gate::require_reload::<P>(db, call, audience)?;
@@ -196,6 +207,17 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
                 }
             }
         }
+        // A circle that this slot deletes, or takes from this device, waits no
+        // more: its kept rows are put back with the others.
+        if let SlotContent::Admin { effect: Some(effect), .. } = &incoming.content {
+            let rebuilding =
+                coven_database_base::reload_gate::rebuilding(db)?.into_keys().collect();
+            crate::migrations::rebuild_wait::release(db, call, &effect.state, rebuilding)?;
+        }
+        turned.begin::<P>(db, call)?;
+        // The rows of an audience that waits stay as the app reads them.
+        let mut waiting = coven_database_base::reload_gate::reloading_audiences(db)?;
+        waiting.extend(rebuilding.iter().map(|below| below.audience.clone()));
         coven_database_domains::staging::staged_rows::begin(db)?;
         // An admin slot with an effect changes membership, cut-offs or
         // boundaries, and with them how every queued write applies: every
@@ -203,27 +225,25 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
         // slot puts back only the kept rows its writes reach (§6.2).
         let whole = matches!(&incoming.content, SlotContent::Admin { effect: Some(_), .. });
         let mut touched = if whole {
-            coven_database_domains::history::published::restore(db, call, schema)?
+            coven_database_domains::history::published::restore(db, call, schema, &waiting)?
         } else {
             BTreeSet::new()
         };
-        let mut reach = crate::slots::queued_writes::Reach::new();
-        // Whether the slot changed the state, which decides the rebuild waits.
-        let mut state_changed = false;
+        let mut reach = crate::slots::queued_writes::Reach::new(waiting);
         coven_database_base::pending::clear_slot(db, incoming.slot)?;
-        match incoming.content {
+        match &incoming.content {
             SlotContent::Writes { size, writes } => stage_writes::<P>(
                 db,
                 call,
                 schema,
                 incoming.slot,
                 &incoming.header,
-                size,
+                *size,
                 writes,
                 Staging::Next(&mut reach),
             )?,
             SlotContent::Admin { original, effect } => {
-                retain(db, "admin", &original)?;
+                retain(db, "admin", original)?;
                 if let Some(effect) = effect {
                     let old =
                         coven_database_domains::store::store_state_tables::deleted_circles(db)?;
@@ -238,9 +258,6 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
                         })?,
                         member,
                     )?;
-                    let rebuilding =
-                        coven_database_base::reload_gate::rebuilding(db)?.into_keys().collect();
-                    crate::migrations::rebuild_wait::release(db, call, &effect.state, rebuilding)?;
                     if created {
                         crate::migrations::raise_capture::capture_created(db, call, schema)?;
                     }
@@ -259,17 +276,16 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
                         &effect.provider_access,
                     )?;
                     touched.extend(newly_deleted_rows(db, &old, &effect.state)?);
-                    if let Some(boundary) = effect.boundary {
-                        crate::slots::write_boundary::record(db, &boundary)?;
+                    if let Some(boundary) = &effect.boundary {
+                        crate::slots::write_boundary::record(db, boundary)?;
                     }
-                    state_changed = true;
                 }
             }
-            SlotContent::KeyCopy(original) => retain(db, "key", &original)?,
+            SlotContent::KeyCopy(original) => retain(db, "key", original)?,
             SlotContent::Announcement { original, accepted } => {
                 if let Some(announcement) = accepted {
-                    retain(db, "announcement", &original)?;
-                    snapshot_announced(db, &announcement)?;
+                    retain(db, "announcement", original)?;
+                    snapshot_announced(db, announcement)?;
                 }
             }
         }
@@ -281,9 +297,10 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
             incoming.digest,
         )?;
         coven_database_base::sequence::set_applied(db, incoming.slot.get())?;
-        if state_changed {
+        if whole {
             crate::migrations::rebuild_wait::begin::<P>(db, call, schema, now, &rebuilding)?;
         }
+        coven_database_domains::history::own_states::forget_captured(db)?;
         coven_database_domains::history::forget_records::forget(db, call, writers)?;
         let refold = if whole {
             crate::slots::queued_writes::Refold::Whole
@@ -301,6 +318,7 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
             refold,
             crate::slots::download_stage::Judging::Changed,
         )?;
+        turned.check(db, call)?;
         let deleted = coven_database_domains::store::store_state_tables::deleted_circles(db)?;
         crate::slots::download_stage::materialize(
             db,
@@ -387,7 +405,7 @@ pub fn stage_writes<P: coven_database_base::PendingValue>(
     slot: Slot,
     header: &SlotHeader,
     size: u64,
-    writes: Vec<PreparedWrite<'_>>,
+    writes: &[PreparedWrite<'_>],
     mut staging: Staging<'_>,
 ) -> Result<(), DbError> {
     // A slot's object never changes, so a reload that stages it again
@@ -429,18 +447,31 @@ pub fn stage_writes<P: coven_database_base::PendingValue>(
         // it keeps them as frozen lost values naming the breaking version the
         // write needs (§18.3).
         let schema_version = write.header().header.schema_version;
-        let ahead = match &staging {
-            Staging::Reload(coverage)
-                if coverage.is_rebuild()
-                    && schema_version
-                        > coven_database_base::transaction_constants::schema_version(db, call)? =>
+        let mut replayed = crate::slots::interpretation::Replayed::default();
+        if let Staging::Reload(coverage) = &staging {
+            let header = &write.header().header;
+            replayed.left_out = coverage.left_out(header.position);
+            if coverage.is_rebuild()
+                && call.local_device() == Some(header.position.device)
+                && header.disposition == coven_format::write::WriteDisposition::Migration
             {
-                Some(coverage.needed(schema_version).ok_or(DbError::Invariant {
-                    what: "a rebuild knows the breaking migration a write above it needs",
-                })?)
+                replayed.place =
+                    Some(coven_database_domains::merge::merge_store::Place::after_each_write(
+                        db,
+                        header,
+                        slot.get(),
+                    )?);
             }
-            _ => None,
-        };
+            if coverage.is_rebuild()
+                && schema_version
+                    > coven_database_base::transaction_constants::schema_version(db, call)?
+            {
+                replayed.ahead =
+                    Some(coverage.needed(schema_version).ok_or(DbError::Invariant {
+                        what: "a rebuild knows the breaking migration a write above it needs",
+                    })?);
+            }
+        }
         if let Some((cutoff, cause)) = cutoff {
             db.execute("INSERT INTO _coven_write_refusals(slot,cutoff) VALUES(?1,?2) ON CONFLICT(slot) DO NOTHING",
                 sqlive::rusqlite::params![slot.get().to_be_bytes(), cutoff.get().to_be_bytes()])?;
@@ -463,7 +494,7 @@ pub fn stage_writes<P: coven_database_base::PendingValue>(
                 write,
                 slot,
                 cutoff.is_some(),
-                None,
+                &replayed,
                 |audience| !gated.contains(audience),
                 Some(reach),
             )?,
@@ -474,7 +505,7 @@ pub fn stage_writes<P: coven_database_base::PendingValue>(
                 write,
                 slot,
                 cutoff.is_some(),
-                ahead,
+                &replayed,
                 |audience| coverage.needs(audience, slot),
                 None,
             )?,

@@ -1,35 +1,86 @@
-//! The rebuild of a circle, or of the store itself, this device reads below
-//! its version: in a store of its own, the audience and the store as they were
-//! at the slot the device's migration marker read through, migrated, read
-//! forward to the applied slot, then installed as the audience's snapshot
-//! (§18.3).
+//! The rebuild of a circle, or of the store itself, whose shared state is below
+//! this device's version, or whose own state read a change that counts otherwise
+//! now: in a store of its own, the audience and the store as they were at the
+//! place of the device's migration marker, migrated there, read forward to the
+//! applied slot, then installed as the audience's snapshot (§18.3).
 
-use super::{release, retained_slot, ReloadStart};
+use super::{release, retained_slot, ReloadStart, SelectedSnapshot};
 use crate::{next_slot, SequenceHistory, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
-use coven_database::{RebuildDatabase, SnapshotReload, SnapshotSource};
-use coven_format::write::WriteHeader;
+use coven_database::{
+    DbError, RebuildDatabase, RebuildError, RebuildPlan, RebuildStep, SlotContent, SnapshotReload,
+    SnapshotSource,
+};
+use coven_format::sequence::SnapshotAnnouncement;
 use coven_merge::{Audience, Slot, SlotRange};
-use coven_sync_base::{PendingRecord, Refusal, SyncError};
-use coven_sync_objects::{history::History, slot_object, snapshot_authorship::SnapshotAuthorship};
+use coven_sync_base::{PendingReason, PendingRecord, PendingSubject, Refusal, SyncError};
+use coven_sync_objects::{
+    history::History, history_rebuild::RebuildStarts, slot_object,
+    snapshot_authorship::SnapshotAuthorship,
+};
 use std::sync::Arc;
 
 type RebuildSlot = coven_database::IncomingSlot<
     coven_database::DownloadedWriteStream<coven_sync_objects::chunk_reader::PartPlaintext>,
 >;
 
-/// The slot a circle's rebuild starts reading after: its start's coverage,
-/// or, with no start, the slot before the floor's first kept slot when the
-/// floor leaves the circle unnamed, since a circle the floor doesn't name
-/// holds no part below it (§16.4); otherwise slot zero.
-fn circle_covers(
-    session: &Session,
-    audience: &Audience,
-    starts: &coven_sync_objects::history_rebuild::RebuildStarts,
-) -> u64 {
-    if let Some(start) = &starts.circle {
-        return start.covers;
+/// A place in the sequence between two writes: after each write in the slots
+/// before `slot`, and in `slot` after those with numbers below `before`, or after
+/// all of them.
+#[derive(Clone, Copy)]
+struct Place {
+    slot: u64,
+    before: Option<u64>,
+}
+
+impl Place {
+    /// The place after slot `slot`.
+    fn after(slot: u64) -> Self {
+        Self { slot, before: None }
     }
+
+    /// The place of `step`'s marker.
+    fn of(step: &RebuildStep) -> Self {
+        Self { slot: step.slot.get(), before: Some(step.header.position.number) }
+    }
+}
+
+/// Why a rebuild ended without a result.
+enum Stopped {
+    /// The app's migration can't run over the rows, so no later run can.
+    CannotMigrate(RebuildError),
+    /// A failure that the next pass may not meet.
+    Failed(SyncError),
+}
+
+impl Stopped {
+    fn rebuild(error: RebuildError) -> Self {
+        if error.cannot_migrate() {
+            Self::CannotMigrate(error)
+        } else {
+            Self::Failed(failed(error))
+        }
+    }
+
+    fn into_error(self) -> SyncError {
+        match self {
+            Self::CannotMigrate(error) => failed(error),
+            Self::Failed(error) => error,
+        }
+    }
+}
+
+impl From<SyncError> for Stopped {
+    fn from(error: SyncError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// The slot after which a circle that has no snapshot starts with no rows: the
+/// one before the floor's first kept slot when the floor leaves the circle
+/// unnamed, since a circle the floor doesn't name holds no part below it (§16.4);
+/// otherwise slot zero.
+fn circle_starts_empty_after(session: &Session, audience: &Audience) -> u64 {
     let Some(floor) = session.floor().filter(|floor| session.through() >= floor.header.at) else {
         return 0;
     };
@@ -45,31 +96,21 @@ fn circle_covers(
     }
 }
 
-/// The first slot a rebuild of `audience` from `starts` reads.
-fn first_read(
-    session: &Session,
-    audience: &Audience,
-    starts: &coven_sync_objects::history_rebuild::RebuildStarts,
-) -> u64 {
-    // The store's own rebuild reads only the store's start.
-    let own = (*audience != Audience::Store).then(|| circle_covers(session, audience, starts));
-    own.into_iter()
-        .chain([starts.store.as_ref().map_or(0, |announcement| announcement.covers)])
-        .min()
-        .unwrap_or(0)
-        + 1
-}
-
 /// A rebuild's failure, kept with its cause as a database failure.
-fn failed(error: coven_database::RebuildError) -> SyncError {
+fn failed(error: RebuildError) -> SyncError {
     SyncError::Failed { failure: coven_sync_base::LocalFailure::Database, source: Arc::new(error) }
 }
 
+fn cutoffs(history: &History) -> Vec<(coven_merge::Slot, coven_format::admin::StoreChange)> {
+    history.cutoffs.iter().map(|cutoff| (cutoff.slot, cutoff.change.clone())).collect()
+}
+
 impl SequenceHistory {
-    /// Rebuild every circle waiting for it whose migration marker has landed
-    /// (§18.3). A rebuild that fails leaves the circle waiting, the real store
-    /// as it was and nothing of the rebuild behind; the pass reports the
-    /// failure and the next one runs it again.
+    /// Run each rebuild whose markers have landed (§18.3), the store's first. One
+    /// whose migration can't run over the rows keeps its failure and the audience
+    /// waits, while the others go on. Any other failure leaves the audience
+    /// waiting, the real store as it was and nothing of the rebuild behind; the
+    /// pass reports it and the next one runs the rebuild again.
     ///
     /// A recorded wait can name a circle that history has at this app's
     /// version. No rebuild runs for it: the circle loads as one a slot made
@@ -81,108 +122,103 @@ impl SequenceHistory {
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
         let breaking = self.database.breaking_version().await?;
-        for (audience, marker) in self.database.rebuilds_waiting().await? {
+        for audience in self.database.rebuilds_waiting().await?.into_keys() {
             if !session.history().state.rebuilt_by(&audience, breaking) {
                 let applied = Slot::new(session.through()).expect("a wait follows an applied slot");
                 let history = session.history().clone();
                 self.reload_activation(session, applied, &[audience], history, ring, member)
                     .await?;
-                continue;
             }
-            // One with no marker waits for this device's registration.
-            let Some(marker) = marker else {
-                continue;
-            };
-            let Some((header, Some(_))) = self.database.write_header(marker).await? else {
-                continue;
-            };
-            self.rebuild(session, ring, member, audience, header).await?;
+        }
+        // A rebuild that ran, or can't, is in the plans no more.
+        while let Some(plan) = self.database.rebuild_plans().await?.into_iter().next() {
+            match self.rebuild(session, ring, member, &plan).await {
+                Ok(()) => {}
+                Err(Stopped::CannotMigrate(error)) => {
+                    tracing::warn!(audience = ?plan.audience, %error, "a rebuild's migration can't run");
+                    let record = PendingRecord {
+                        subject: PendingSubject::Audience(plan.audience.clone()),
+                        reason: PendingReason::RebuildFailed,
+                        cause: Some(error.to_string()),
+                    };
+                    self.database.fail_rebuild(plan.audience.clone(), plan.last(), record).await?;
+                }
+                Err(Stopped::Failed(error)) => return Err(error),
+            }
         }
         Ok(())
     }
 
     async fn rebuild(
         &self,
-        session: &mut Session,
+        session: &Session,
         ring: &StoreKeyring,
         member: &MemberIdentity,
-        audience: Audience,
-        header: WriteHeader,
-    ) -> Result<(), SyncError> {
-        let version = session.history().state.reached(&audience);
-        let starts = session.history().rebuild_starts(&audience, version, header.read_through);
-        // Retention may have removed the slots after the starts while the
-        // marker was in flight. A new marker changes one thing, the slot the
-        // starts are chosen through: it helps when the starts chosen through
-        // the slot applied now have their slots, and the next pass rebuilds
-        // from it. When even those start below the floor, the history is gone
-        // for good, which storage in good order never allows (§16.6).
-        let needed = first_read(session, &audience, &starts);
-        if let Some(floor) = session.floor().filter(|floor| floor.header.first.get() > needed) {
-            // Only history read through the floor says what it names.
-            if session.through() < floor.header.at {
-                tracing::warn!(
-                    ?audience,
-                    applied = session.through(),
-                    floor_at = floor.header.at,
-                    first = floor.header.first.get(),
-                    "a rebuild waits for the slots through its floor to be read"
-                );
-                return Ok(());
-            }
-            let now = session.history().rebuild_starts(&audience, version, session.through());
-            let needed = first_read(session, &audience, &now);
-            if floor.header.first.get() > needed {
-                let missing = Slot::new(needed).expect("the slot after a coverage");
-                return Err(coven_sync_base::write_object::damaged(
-                    &self.path(missing),
-                    Refusal::Parse { cause: None },
-                ));
-            }
-            self.database.restart_rebuilds().await?;
-            return Ok(());
+        plan: &RebuildPlan,
+    ) -> Result<(), Stopped> {
+        let audience = &plan.audience;
+        let first = &plan.steps[0];
+        let mut starts = session.history().rebuild_starts(
+            audience,
+            plan.version,
+            &plan.breaking,
+            first.slot.get() - 1,
+        );
+        if plan.made {
+            starts.circle = None;
         }
-        let mut ring = ring.clone();
         // A circle can be ahead of the store, whose newest snapshot is then
-        // below the circle's version: the rebuild starts at the store's.
-        let store_version = starts
-            .store
-            .as_ref()
-            .map(|announcement| announcement.breaking_version)
-            .filter(|store| *store < version && audience != Audience::Store);
-        let mut rebuild = self
+        // below the circle's version: the rebuild starts at the store's. A store
+        // with no snapshot has the rows from before any breaking migration.
+        let store = starts.store.as_ref().map_or(0, |announcement| announcement.breaking_version);
+        let behind = (*audience != Audience::Store && store < plan.version).then_some(store);
+        let database = self
             .database
-            .open_rebuild(audience.clone(), store_version.unwrap_or(version))
+            .open_rebuild(audience.clone(), behind.unwrap_or(plan.version), plan.left_out.clone())
             .await
-            .map_err(failed)?;
-        let migrated = self
-            .migrated_circle(
-                session,
-                &mut ring,
-                member,
-                &audience,
-                &header,
-                &starts,
-                (store_version.is_some()).then_some(version),
-                &mut rebuild,
-            )
-            .await;
-        if let Err(error) = migrated {
-            return match rebuild.discard().await {
-                Ok(()) => Err(error),
-                Err(cleanup) => Err(SyncError::cleanup(error, failed(cleanup))),
-            };
+            .map_err(Stopped::rebuild)?;
+        let mut run = RebuildRun {
+            sync: self,
+            session,
+            member,
+            audience,
+            ring: ring.clone(),
+            database,
+            history: History::default(),
+            through: 0,
+        };
+        let ran = run.run(plan, starts, behind.is_some()).await;
+        let RebuildRun { ring, database, .. } = run;
+        if let Err(stopped) = ran {
+            return Err(match database.discard().await {
+                Ok(()) => stopped,
+                Err(cleanup) => SyncError::cleanup(stopped.into_error(), failed(cleanup)).into(),
+            });
         }
+        self.install(session, &ring, member, audience, first, database).await?;
+        Ok(())
+    }
+
+    /// Write the rebuilt audience as a snapshot and install it, with the rows of
+    /// the rebuild's markers as the device's own state.
+    async fn install(
+        &self,
+        session: &Session,
+        ring: &StoreKeyring,
+        member: &MemberIdentity,
+        audience: &Audience,
+        first: &RebuildStep,
+        database: RebuildDatabase,
+    ) -> Result<(), SyncError> {
         let id = coven_format::admin::SnapshotId {
             audience: audience.clone(),
             device: self.device,
             number: self.database.reserve_snapshot_number().await?.get(),
         };
-        let key = session.history().sending_key(&ring, member.member(), &audience)?;
-        let hasher =
-            coven_sync_base::write_seal::derive(&ring, &audience, key)?.authorship_hasher();
+        let key = session.history().sending_key(ring, member.member(), audience)?;
+        let hasher = coven_sync_base::write_seal::derive(ring, audience, key)?.authorship_hasher();
         let (staging, raise) =
-            rebuild.export(id.clone(), key, hasher, &self.database).await.map_err(failed)?;
+            database.export(id.clone(), key, hasher, &self.database).await.map_err(failed)?;
         let authorship = Arc::new(SnapshotAuthorship {
             store: self.store(),
             history: session.history().clone(),
@@ -197,7 +233,7 @@ impl SequenceHistory {
                     target: session.through(),
                     state: session.history().state.clone(),
                     roles: Vec::new(),
-                    cutoffs: Self::cutoffs(session.history()),
+                    cutoffs: cutoffs(session.history()),
                     provider_access: session.history().provider_access(member.member())?,
                     boundaries: session.history().boundaries.clone(),
                     operation: None,
@@ -205,319 +241,295 @@ impl SequenceHistory {
                     member: member.member(),
                     authorship,
                 },
-                audience,
-                header.position,
+                audience.clone(),
+                first.header.position,
             )
             .await?;
         Ok(())
     }
+}
 
-    fn cutoffs(history: &History) -> Vec<(coven_merge::Slot, coven_format::admin::StoreChange)> {
-        history.cutoffs.iter().map(|cutoff| (cutoff.slot, cutoff.change.clone())).collect()
-    }
+/// A rebuild under way: its database, and how far it has read the sequence.
+struct RebuildRun<'a> {
+    sync: &'a SequenceHistory,
+    session: &'a Session,
+    member: &'a MemberIdentity,
+    /// The audience it rebuilds.
+    audience: &'a Audience,
+    ring: StoreKeyring,
+    database: RebuildDatabase,
+    /// The store's history through slot `through`.
+    history: History,
+    through: u64,
+}
 
-    /// Load the circle and the store at the slot the marker read through into
-    /// `rebuild`, migrate there under the marker's header, and read on to the
-    /// applied slot.
-    async fn migrated_circle(
-        &self,
-        session: &Session,
-        ring: &mut StoreKeyring,
-        member: &MemberIdentity,
-        audience: &Audience,
-        header: &WriteHeader,
-        starts: &coven_sync_objects::history_rebuild::RebuildStarts,
-        circle_version: Option<u32>,
-        rebuild: &mut RebuildDatabase,
-    ) -> Result<(), SyncError> {
-        let input = header.read_through;
-        let mut selected: Vec<ReloadStart> = Vec::new();
-        let first_starts = [&starts.store, &starts.circle];
-        let first_starts = match circle_version {
-            // The store alone, at its own version.
-            Some(_) => &first_starts[..1],
-            None => &first_starts[..],
-        };
-        for announcement in first_starts {
-            let Some(announcement) = announcement else {
-                continue;
-            };
-            match self.select_into(announcement.clone(), ring, None, Some(rebuild)).await {
-                Ok(snapshot) => selected.push(ReloadStart::Stored(snapshot)),
-                Err(error) => return release(selected, Err(error)).await,
+impl RebuildRun<'_> {
+    /// Load the rows as of the first marker's place, then for each step migrate
+    /// there and read on to the next marker's place, or to the applied slot.
+    async fn run(
+        &mut self,
+        plan: &RebuildPlan,
+        starts: RebuildStarts,
+        store_behind: bool,
+    ) -> Result<(), Stopped> {
+        let mut store_through = starts.store_through;
+        self.start(plan, starts, store_behind).await?;
+        for (i, step) in plan.steps.iter().enumerate() {
+            self.database
+                .migrate(step.header.clone(), step.breaking)
+                .await
+                .map_err(Stopped::rebuild)?;
+            let from = Place::of(step);
+            match plan.steps.get(i + 1) {
+                Some(next) => {
+                    self.go_on(plan, step, next, &mut store_through).await?;
+                }
+                // No migration reads the store's rows after the last step.
+                None => {
+                    let to = Place::after(self.session.through());
+                    self.load(Vec::new(), self.continued(), from, to, store_through).await?;
+                }
             }
         }
-        let stored: Vec<_> = selected
-            .iter()
-            .filter_map(|start| match start {
-                ReloadStart::Stored(snapshot) => {
-                    Some((snapshot.announcement().clone(), snapshot.path().clone()))
-                }
-                ReloadStart::Current(_) | ReloadStart::Empty(..) => None,
-            })
-            .collect();
-        let first_audience = circle_version.map_or(audience, |_| &Audience::Store);
-        let reloaded = self
-            .first_reload(session, ring, member, first_audience, starts, input, &mut selected)
-            .await;
-        let (reload, mut at) = match reloaded {
-            Ok(reloaded) => reloaded,
-            Err(error) => return release(selected, Err(error)).await,
-        };
-        if let Err(error) = rebuild.load::<PendingRecord, _>(reload, starts.store_through).await {
-            return Err(self.judge_staged_body(error, &stored, ring).await);
-        }
-        if let Some(version) = circle_version {
-            rebuild.migrate_store_to(audience.clone(), version).await.map_err(failed)?;
-            self.load_circle_over_store(
-                session, ring, member, audience, starts, &at, input, rebuild,
-            )
-            .await?;
-        }
-        rebuild.migrate(header.clone()).await.map_err(failed)?;
-        let target = session.through();
-        let mut slots = Vec::new();
-        self.read_rebuild_slots(
-            session, ring, member, audience, &mut at, 0, input, target, true, &mut slots,
-        )
-        .await?;
-        let forward = SnapshotReload {
-            snapshots: std::iter::once(Audience::Store)
-                .chain((*audience != Audience::Store).then(|| audience.clone()))
-                .map(SnapshotSource::Current)
-                .collect(),
-            slots,
-            target,
-            state: at.state.clone(),
-            roles: at.roles(),
-            cutoffs: Self::cutoffs(&at),
-            provider_access: Vec::new(),
-            boundaries: at.boundaries.clone(),
-            operation: None,
-            rebuilds: Vec::new(),
-            member: member.member(),
-            authorship: Arc::new(SnapshotAuthorship {
-                store: self.store(),
-                history: session.history().clone(),
-                ring: ring.clone(),
-                rebuilt: None,
-            }),
-        };
-        rebuild
-            .load::<PendingRecord, _>(forward, starts.store_through_at(target))
-            .await
-            .map_err(SyncError::from)?;
         Ok(())
     }
 
-    /// Load the circle into a rebuild whose store already holds the store at
-    /// the circle's version: the circle's newest snapshot and the circle's
-    /// parts in the slots after it, through the slot the store was read to.
-    async fn load_circle_over_store(
-        &self,
-        session: &Session,
-        ring: &mut StoreKeyring,
-        member: &MemberIdentity,
-        audience: &Audience,
-        starts: &coven_sync_objects::history_rebuild::RebuildStarts,
-        at: &History,
-        input: u64,
-        rebuild: &mut RebuildDatabase,
-    ) -> Result<(), SyncError> {
-        let mut snapshots = vec![SnapshotSource::Current(Audience::Store)];
+    /// The first load, to the place of the first marker. The store's rows start
+    /// at a lower version than the circle's when the store is `store_behind`: they
+    /// are loaded alone and migrated to the circle's, under this device's markers
+    /// that made them, or else at the first marker's place.
+    async fn start(
+        &mut self,
+        plan: &RebuildPlan,
+        starts: RebuildStarts,
+        store_behind: bool,
+    ) -> Result<(), Stopped> {
+        let to = Place::of(&plan.steps[0]);
+        let RebuildStarts { circle, store, store_through } = starts;
+        let circle_from = match (self.audience, &circle) {
+            (Audience::Store, _) => None,
+            (_, Some(announcement)) => Some(announcement.covers),
+            (_, None) => Some(circle_starts_empty_after(self.session, self.audience)),
+        };
+        let store_from = store.as_ref().map_or(0, |announcement| announcement.covers);
+        let store_version = store.as_ref().map_or(0, |announcement| announcement.breaking_version);
         let mut stored = Vec::new();
-        let covers = circle_covers(session, audience, starts);
-        match &starts.circle {
-            Some(announcement) => {
-                let snapshot =
-                    self.select_into(announcement.clone(), ring, None, Some(rebuild)).await?;
-                if let Err(error) = snapshot.authenticate(session.history()) {
-                    return release(vec![ReloadStart::Stored(snapshot)], Err(error)).await;
-                }
-                stored.push((snapshot.announcement().clone(), snapshot.path().clone()));
-                snapshots.push(snapshot.into_source());
+        let mut others = Vec::new();
+        match store {
+            Some(announcement) => stored.push(announcement),
+            None => others.push(SnapshotSource::Empty(Audience::Store, 0)),
+        }
+        if store_behind {
+            let mut from = Place::after(store_from);
+            for step in plan.store_steps.iter().filter(|step| step.breaking > store_version) {
+                let to = Place::of(step);
+                let sources = std::mem::take(&mut others);
+                self.load(std::mem::take(&mut stored), sources, from, to, store_through).await?;
+                self.database
+                    .migrate(step.header.clone(), step.breaking)
+                    .await
+                    .map_err(Stopped::rebuild)?;
+                others.push(SnapshotSource::Continued(Audience::Store));
+                from = to;
             }
-            None => snapshots.push(SnapshotSource::Empty(audience.clone(), covers)),
+            let sources = std::mem::take(&mut others);
+            self.load(std::mem::take(&mut stored), sources, from, to, store_through).await?;
+            if plan.store_steps.is_empty() {
+                self.database.migrate_store_to(plan.version).await.map_err(Stopped::rebuild)?;
+            }
+            others.push(SnapshotSource::Current(Audience::Store));
         }
-        let mut slots = Vec::new();
-        let mut at = at.clone();
-        self.read_rebuild_slots(
-            session,
-            ring,
-            member,
-            audience,
-            &mut at,
-            u64::MAX,
-            covers,
-            input,
-            false,
-            &mut slots,
-        )
-        .await?;
-        let reload = SnapshotReload {
-            snapshots,
-            slots,
-            target: input,
-            state: at.state.clone(),
-            roles: at.roles(),
-            cutoffs: Self::cutoffs(&at),
-            provider_access: Vec::new(),
-            boundaries: at.boundaries.clone(),
-            operation: None,
-            rebuilds: Vec::new(),
-            member: member.member(),
-            authorship: Arc::new(SnapshotAuthorship {
-                store: self.store(),
-                history: session.history().clone(),
-                ring: ring.clone(),
-                rebuilt: None,
-            }),
+        if let Some(covers) = circle_from {
+            match circle {
+                Some(announcement) => stored.push(announcement),
+                None => others.push(SnapshotSource::Empty(self.audience.clone(), covers)),
+            }
+        }
+        let from = match circle_from {
+            Some(covers) if store_behind => covers,
+            Some(covers) => covers.min(store_from),
+            None => store_from,
         };
-        if let Err(error) = rebuild.load::<PendingRecord, _>(reload, starts.store_through).await {
-            return Err(self.judge_staged_body(error, &stored, ring).await);
-        }
+        self.load(stored, others, Place::after(from), to, store_through).await?;
         Ok(())
     }
 
-    /// The input to the first load: the starts' stagings, the slots after
-    /// them through `input`, and the history at `input`, which the forward
-    /// load continues from.
-    async fn first_reload(
-        &self,
-        session: &Session,
-        ring: &mut StoreKeyring,
-        member: &MemberIdentity,
-        audience: &Audience,
-        starts: &coven_sync_objects::history_rebuild::RebuildStarts,
-        input: u64,
-        selected: &mut Vec<ReloadStart>,
-    ) -> Result<
-        (
-            SnapshotReload<
-                coven_database::SnapshotStaging,
-                coven_database::DownloadedWriteStream<
-                    coven_sync_objects::chunk_reader::PartPlaintext,
-                >,
-            >,
-            History,
-        ),
-        SyncError,
-    > {
-        let store_start = selected.iter().find_map(|start| match start {
-            ReloadStart::Stored(snapshot)
-                if snapshot.announcement().snapshot.audience == Audience::Store =>
+    /// Read on from the place of `step`'s marker to that of `next`'s. A raise or
+    /// reset of the store to the version that `step` reached gives the store's
+    /// rows. Without one, the rows that `step` made go on through slot
+    /// `store_through`.
+    async fn go_on(
+        &mut self,
+        plan: &RebuildPlan,
+        step: &RebuildStep,
+        next: &RebuildStep,
+        store_through: &mut u64,
+    ) -> Result<(), Stopped> {
+        let (from, to) = (Place::of(step), Place::of(next));
+        let history = self.session.history();
+        let body = (*self.audience != Audience::Store)
+            .then(|| history.store_body(step.breaking, &plan.breaking, next.slot))
+            .flatten();
+        let Some(body) = body else {
+            return self.load(Vec::new(), self.continued(), from, to, *store_through).await;
+        };
+        *store_through = history.store_through(step.breaking, &plan.breaking);
+        let circle = self.audience.clone();
+        if body.covers >= from.slot {
+            let circle = vec![SnapshotSource::Continued(circle)];
+            return self.load(vec![body], circle, from, to, *store_through).await;
+        }
+        // The body ends before the marker's slot, so the store's parts are read
+        // from there, and the rest of that slot counts for the circle alone. The
+        // next marker can be in the same slot.
+        let through = if to.slot == from.slot { to } else { Place::after(from.slot) };
+        let covers = body.covers;
+        let sources = vec![SnapshotSource::Current(circle.clone())];
+        self.load(vec![body], sources, Place::after(covers), through, *store_through).await?;
+        let sources =
+            vec![SnapshotSource::Current(Audience::Store), SnapshotSource::Continued(circle)];
+        self.load(Vec::new(), sources, from, to, *store_through).await
+    }
+
+    /// The rebuild's audiences as its last step left them, in the middle of the
+    /// marker's slot.
+    fn continued(&self) -> Vec<SnapshotSource<coven_database::SnapshotStaging>> {
+        std::iter::once(Audience::Store)
+            .chain((*self.audience != Audience::Store).then(|| self.audience.clone()))
+            .map(SnapshotSource::Continued)
+            .collect()
+    }
+
+    /// Load the snapshots `stored` and the audiences `others`, and apply the
+    /// writes between `from` and `to`, the store's through slot `store_through`.
+    async fn load(
+        &mut self,
+        stored: Vec<SnapshotAnnouncement>,
+        mut others: Vec<SnapshotSource<coven_database::SnapshotStaging>>,
+        from: Place,
+        to: Place,
+        store_through: u64,
+    ) -> Result<(), Stopped> {
+        let release_all = |selected: Vec<SelectedSnapshot>, error| async {
+            release(selected.into_iter().map(ReloadStart::Stored).collect(), Err(error)).await
+        };
+        let mut selected = Vec::new();
+        for announcement in stored {
+            match self.sync.select_into(announcement, &self.ring, None, Some(&self.database)).await
             {
-                Some(snapshot)
+                Ok(snapshot) => selected.push(snapshot),
+                Err(error) => return Ok(release_all(selected, error).await?),
             }
-            _ => None,
-        });
-        let (mut at, store_covers) = match store_start {
-            Some(snapshot) => (
-                History::restore(&snapshot.body().originals, self.store(), ring, member)?,
-                snapshot.announcement().covers,
-            ),
-            None => (History::default(), 0),
+        }
+        let slots = match self.read(&selected, &others, from, to).await {
+            Ok(slots) => slots,
+            Err(error) => return Ok(release_all(selected, error).await?),
         };
-        // The store's own rebuild has no circle: its slots start where the
-        // store's snapshot ends.
-        let circle_covers = if *audience == Audience::Store {
-            store_covers
-        } else {
-            circle_covers(session, audience, starts)
-        };
-        let mut slots = Vec::new();
-        self.read_rebuild_slots(
-            session,
-            ring,
-            member,
-            audience,
-            &mut at,
-            store_covers,
-            circle_covers.min(starts.store.as_ref().map_or(0, |a| a.covers)),
-            input,
-            true,
-            &mut slots,
-        )
-        .await?;
-        for start in selected.iter() {
-            if let ReloadStart::Stored(snapshot) = start {
-                snapshot.authenticate(session.history())?;
-            }
-        }
-        let mut snapshots = Vec::new();
-        if starts.store.is_none() {
-            snapshots.push(SnapshotSource::Empty(Audience::Store, 0));
-        }
-        if starts.circle.is_none() && *audience != Audience::Store {
-            snapshots.push(SnapshotSource::Empty(audience.clone(), circle_covers));
-        }
-        for start in std::mem::take(selected) {
-            match start {
-                ReloadStart::Stored(snapshot) => snapshots.push(snapshot.into_source()),
-                _ => unreachable!("every selected start is stored"),
-            }
-        }
-        // The starts were taken; a failure from here on has nothing to release.
+        let bodies: Vec<_> = selected
+            .iter()
+            .map(|snapshot| (snapshot.announcement().clone(), snapshot.path().clone()))
+            .collect();
+        others.extend(selected.into_iter().map(SelectedSnapshot::into_source));
         let reload = SnapshotReload {
-            snapshots,
+            snapshots: others,
             slots,
-            target: input,
-            state: at.state.clone(),
-            roles: at.roles(),
-            cutoffs: Self::cutoffs(&at),
+            target: to.slot,
+            state: self.history.state.clone(),
+            roles: self.history.roles(),
+            cutoffs: cutoffs(&self.history),
             provider_access: Vec::new(),
-            boundaries: at.boundaries.clone(),
+            boundaries: self.history.boundaries.clone(),
             operation: None,
             rebuilds: Vec::new(),
-            member: member.member(),
+            member: self.member.member(),
             authorship: Arc::new(SnapshotAuthorship {
-                store: self.store(),
-                history: session.history().clone(),
-                ring: ring.clone(),
+                store: self.sync.store(),
+                history: self.session.history().clone(),
+                ring: self.ring.clone(),
                 rebuilt: None,
             }),
         };
-        Ok((reload, at))
+        match self.database.load::<PendingRecord, _>(reload, store_through).await {
+            Ok(()) => Ok(()),
+            // The load ran a converter over a landed change.
+            Err(error @ DbError::ConversionFailed { .. }) => Err(Stopped::rebuild(error.into())),
+            Err(error) => Err(self.sync.judge_staged_body(error, &bodies, &self.ring).await.into()),
+        }
     }
 
-    /// The slots after `first` through `last`, opened for the circle and the
-    /// store, and consumed into `at` where the store's snapshot, which holds
-    /// the kept originals through `store_covers`, doesn't.
-    async fn read_rebuild_slots(
-        &self,
-        session: &Session,
-        ring: &mut StoreKeyring,
-        member: &MemberIdentity,
-        audience: &Audience,
-        at: &mut History,
-        store_covers: u64,
-        first: u64,
-        last: u64,
-        store_parts: bool,
-        slots: &mut Vec<RebuildSlot>,
-    ) -> Result<(), SyncError> {
-        let range = SlotRange::new(next_slot(first)?, last);
-        let mut reads = crate::SlotReads::new(self, range);
+    /// The writes between `from` and `to`, opened for the audiences that the load
+    /// of `selected` and `others` applies them to. The history follows them, from
+    /// the store's snapshot when that one covers more than it.
+    async fn read(
+        &mut self,
+        selected: &[SelectedSnapshot],
+        others: &[SnapshotSource<coven_database::SnapshotStaging>],
+        from: Place,
+        to: Place,
+    ) -> Result<Vec<RebuildSlot>, SyncError> {
+        for snapshot in selected {
+            let SnapshotAnnouncement { snapshot: id, covers, .. } = snapshot.announcement();
+            if id.audience == Audience::Store && *covers > self.through {
+                self.history = History::restore(
+                    &snapshot.body().originals,
+                    self.sync.store(),
+                    &mut self.ring,
+                    self.member,
+                )?;
+                self.through = *covers;
+            }
+        }
+        let applies = |audience: &Audience| {
+            selected.iter().any(|snapshot| snapshot.announcement().snapshot.audience == *audience)
+                || others.iter().any(|source| match source {
+                    SnapshotSource::Empty(other, _)
+                    | SnapshotSource::Current(other)
+                    | SnapshotSource::Continued(other) => other == audience,
+                    SnapshotSource::Stored { .. } => false,
+                })
+        };
+        let first = match from.before {
+            Some(_) => next_slot(from.slot - 1)?,
+            None => next_slot(from.slot)?,
+        };
+        let range = SlotRange::new(first, to.slot);
+        let mut reads = crate::SlotReads::new(self.sync, range);
+        let mut slots = Vec::new();
         for number in range {
-            let path = self.path(number);
+            let path = self.sync.path(number);
             let input = reads.next().await?.ok_or_else(|| {
                 coven_sync_base::write_object::damaged(&path, Refusal::Parse { cause: None })
             })?;
             let received = slot_object::open(
                 input.local_bytes().await?,
                 &path,
-                ring,
-                session.history(),
-                |opened| (store_parts && *opened == Audience::Store) || opened == audience,
+                &self.ring,
+                self.session.history(),
+                applies,
             )?;
-            slots.push(if number.get() > store_covers {
-                let incoming = at.consume(received, member.member());
-                at.acquire(ring, member)?;
+            let mut slot = if number.get() > self.through {
+                let incoming = self.history.consume(received, self.member.member());
+                self.history.acquire(&mut self.ring, self.member)?;
+                self.through = number.get();
                 incoming
             } else {
                 retained_slot(received)
-            });
+            };
+            if let SlotContent::Writes { writes, .. } = &mut slot.content {
+                writes.retain(|write| {
+                    let write = write.header.header.position.number;
+                    let started = number.get() > from.slot
+                        || from.before.is_some_and(|before| write >= before);
+                    let ended =
+                        number.get() == to.slot && to.before.is_some_and(|before| write >= before);
+                    started && !ended
+                });
+            }
+            slots.push(slot);
         }
-        Ok(())
+        for snapshot in selected {
+            snapshot.authenticate(self.session.history())?;
+        }
+        Ok(slots)
     }
 }

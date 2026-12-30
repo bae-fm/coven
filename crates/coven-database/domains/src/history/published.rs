@@ -539,11 +539,14 @@ fn holds(db: &StoreSql, schema: &WriteSchema, row: &RowId) -> Result<bool, DbErr
 /// while a write is queued: a slot that changes membership,
 /// cut-offs or boundaries changes how every queued write applies, a reload
 /// replaces the state beneath them all, and once no queued write is left
-/// nothing waits to be folded over the counted state.
+/// nothing waits to be folded over the counted state. The rows of each audience
+/// in `waiting` stay as they are, with their losses: the app reads them until the
+/// audience's reload or rebuild commits (§18.5).
 pub fn restore(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
+    waiting: &BTreeSet<Audience>,
 ) -> Result<BTreeSet<RowId>, DbError> {
     if !exists(db)? {
         return Ok(BTreeSet::new());
@@ -558,9 +561,25 @@ pub fn restore(
     let mut touched = crate::merge::loss_record::forget_queued(
         db,
         crate::merge::loss_record::LossTable::Stored,
-        |loss| crate::merge::loss_record::of_undeclared_change(db, call, schema, loss),
+        |loss| {
+            Ok(waiting.contains(&loss.row.audience)
+                || crate::merge::loss_record::of_undeclared_change(db, call, schema, loss)?)
+        },
     )?;
     touched.retain(|row| schema.syncs(&row.table));
+    if rows.iter().any(|row| waiting.contains(&row.audience)) {
+        let queued = crate::sending::upload::waiting(db)?;
+        for row in rows.into_iter().filter(|row| !waiting.contains(&row.audience)) {
+            if held.contains(&row) {
+                if !queued {
+                    release(db, &row)?;
+                }
+            } else if release_row(db, call, schema, &row)? {
+                touched.insert(row);
+            }
+        }
+        return Ok(touched);
+    }
     for row in rows.iter().filter(|row| !held.contains(row)) {
         if put_back(db, call, schema, row)? {
             touched.insert(row.clone());
@@ -602,24 +621,36 @@ pub fn restore_rows<'a>(
         {
             touched.insert(row.clone());
         }
-        let audience = &row.audience;
-        let kept: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM _coven_published_rows WHERE table_name=?1 AND key=?2 AND audience=?3)
-             OR EXISTS(SELECT 1 FROM _coven_published_losses WHERE table_name=?1 AND key=?2 AND audience=?3)
-             OR EXISTS(SELECT 1 FROM _coven_published_dropped WHERE table_name=?1 AND key=?2 AND audience=?3)",
-            params![row.table, row.key, audience],
-            |r| r.get(0),
-        )?;
-        if !kept {
-            continue;
-        }
-        if put_back(db, call, schema, row)? {
+        if release_row(db, call, schema, row)? {
             touched.insert(row.clone());
         }
-        crate::history::past_changes::put_back(db, call, Some(row))?;
-        release(db, row)?;
     }
     Ok(touched)
+}
+
+/// Put back what the counted projection keeps of `row`, if it keeps any, and
+/// release it. Returns whether it put back a row whose table syncs.
+fn release_row(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    row: &RowId,
+) -> Result<bool, DbError> {
+    let audience = &row.audience;
+    let kept: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM _coven_published_rows WHERE table_name=?1 AND key=?2 AND audience=?3)
+         OR EXISTS(SELECT 1 FROM _coven_published_losses WHERE table_name=?1 AND key=?2 AND audience=?3)
+         OR EXISTS(SELECT 1 FROM _coven_published_dropped WHERE table_name=?1 AND key=?2 AND audience=?3)",
+        params![row.table, row.key, audience],
+        |r| r.get(0),
+    )?;
+    if !kept {
+        return Ok(false);
+    }
+    let syncs = put_back(db, call, schema, row)?;
+    crate::history::past_changes::put_back(db, call, Some(row))?;
+    release(db, row)?;
+    Ok(syncs)
 }
 
 /// Put back `row`'s kept merge metadata, staged values, losses and creation

@@ -100,8 +100,7 @@ fn validate(
 /// each audience whose own state they made that `selected` admits, since a
 /// reload replays its slots only into the audiences it loads (§18.4).
 ///
-/// `ahead` is the breaking version a rebuild's write above its database's
-/// version needs: every part of it is frozen as lost values.
+/// `replayed` is how a rebuild reads the write.
 ///
 /// Each accepted change that then holds nothing of its row gets an entry
 /// (§9.5), ending where a write landing in `slot` ends one, or, for a queued
@@ -113,7 +112,7 @@ pub fn stage(
     header: &WriteHeader,
     opened: &[Audience],
     slot: Option<coven_merge::Slot>,
-    ahead: Option<u32>,
+    replayed: &crate::slots::interpretation::Replayed,
     selected: impl Fn(&Audience) -> Result<bool, DbError>,
 ) -> Result<(), DbError> {
     validate(database, call, header, opened)?;
@@ -132,9 +131,11 @@ pub fn stage(
         .collect();
     let opened = &audiences;
     let interpreter = crate::slots::interpretation::Interpreter::new(
-        database, call, schema, header, opened, ahead,
+        database, call, schema, header, opened, replayed,
     )?;
     let write = merge_fields::encode_write_id(&header.position)?;
+    let own = call.local_device() == Some(header.position.device)
+        && header.disposition != coven_format::write::WriteDisposition::Migration;
     for audience in opened {
         let end = match slot {
             Some(slot) => End::Landed(coven_database_domains::history::forget_records::landing(
@@ -177,6 +178,16 @@ pub fn stage(
                     if interpreter.accepts(&row.row)? {
                         accepted = Some(row.clone());
                     }
+                    // No verdict is given on a table that the app stopped
+                    // declaring, so what a migration saw of it stands.
+                    if own && !interpreter.kept_beside(&row.row)? {
+                        coven_database_domains::history::own_states::judged(
+                            database,
+                            header.position.number,
+                            &row.row,
+                            accepted.is_some(),
+                        )?;
+                    }
                     part.rows.push(row);
                 }
                 OriginalRow::Execution(execution) => part.executions.push(execution),
@@ -215,7 +226,7 @@ pub fn stage(
                 continue;
             };
             let record = WriteRecord { header: header.clone(), parts: vec![part] };
-            let store = MergeStore::from_staged(database, call, &schema.schema);
+            let store = MergeStore::from_staged(database, call, &schema.schema).at(replayed.place);
             let updates = store.apply(&record)?;
             if slot.is_some() {
                 for (row, update) in &updates {

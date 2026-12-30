@@ -413,10 +413,9 @@ async fn a_floor_whose_signer_or_copies_fail_verification_commits_no_reload() {
 
 /// A floor that deleted the store's history of a circle below the store, which
 /// no device writes (§16.6): a new device's rebuild of the circle reports the
-/// first slot it can't read, and queues no marker after its first, since a
-/// marker read through a later slot starts at the same snapshots (§18.3).
+/// first slot it can't read, and queues no marker after its first (§18.3).
 #[tokio::test]
-async fn a_rebuild_whose_history_no_marker_can_reach_is_reported() {
+async fn a_rebuild_whose_history_was_deleted_is_reported() {
     let group = Group::new();
     group.raises.store(true, std::sync::atomic::Ordering::SeqCst);
     let (ana, ben) = group.admitted().await;
@@ -453,6 +452,10 @@ async fn a_rebuild_whose_history_no_marker_can_reach_is_reported() {
     let mut header = floor.header.clone();
     header.first = slot(kept + 3);
     plant_floor(&group, &ana, header, &floor.copies, &floor.announcements, &ana.identity).await;
+    for deleted in [kept + 1, kept + 2] {
+        let path = ObjectPath::slot(group.store, slot(deleted).into());
+        group.storage.delete(&path).await.unwrap();
+    }
     group.joining.store(true, std::sync::atomic::Ordering::SeqCst);
     let laptop = group.laptop(&ben).await;
 
@@ -460,7 +463,15 @@ async fn a_rebuild_whose_history_no_marker_can_reach_is_reported() {
     let mut outcomes = Vec::new();
     for _ in 0..6 {
         outcomes.push(laptop.sync.pass().await);
-        markers.extend(laptop.database().rebuilds_waiting().await.unwrap().into_values().flatten());
+        markers.extend(
+            laptop
+                .database()
+                .rebuilds_waiting()
+                .await
+                .unwrap()
+                .into_values()
+                .filter_map(|wait| wait.marker),
+        );
     }
     let missing = ObjectPath::slot(group.store, slot(kept + 1).into());
     for outcome in &outcomes[3..] {

@@ -550,7 +550,8 @@ impl SnapshotStaging {
 }
 
 /// Authenticate the staged write evidence of `staging` for the load reading
-/// it, in that operation's input transaction `db` (D7.5).
+/// it, in that operation's input transaction `db` (D7.5). A load that runs
+/// again reads it once more: the first run met no refusal then.
 pub(crate) fn prepare_staged<'a>(
     staging: &mut SnapshotStaging,
     db: &'a StoreSql,

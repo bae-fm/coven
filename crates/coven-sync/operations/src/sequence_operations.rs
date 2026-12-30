@@ -738,6 +738,8 @@ impl Operations {
                 // A key this connection doesn't hold: the call that journaled
                 // the entry never took it (§14.3).
                 Ok(false)
+            } else if self.migrated_past(&request).await? {
+                Ok(false)
             } else {
                 self.validate_request(session, member, &request)?
             };
@@ -825,6 +827,7 @@ impl Operations {
                         }
                         // A raise whose capture moved to a later version has
                         // nothing left to raise; that capture raises it (§18.5).
+                        // So does the capture of one that waits, after its wait.
                         Ok(None) => OperationProgress::Running(OperationStep::Satisfied),
                         Ok(Some(artifact)) => {
                             OperationProgress::Running(OperationStep::Uploading(artifact))

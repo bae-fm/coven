@@ -2,13 +2,13 @@
 //! (§18.3).
 use super::group::{Device, Group};
 use coven_database::{
-    DatabaseBuilder, DbError, Joining, JoiningWrite, Migration, OldWrites, RowIdentity,
-    StoreDatabase, SyncedTable,
+    operation_kind, DatabaseBuilder, DbError, Joining, JoiningWrite, Migration, OldWrites,
+    RowIdentity, StoreDatabase, SyncedTable,
 };
 use coven_format::write::WriteHeader;
 use coven_foundation::{files::StoreDirectories, task::HeardBugs};
 use coven_sync_retention::Retention;
-use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
+use coven_sync_sequence::test_support::MadeStores;
 use std::{collections::BTreeSet, sync::Arc};
 
 /// What raises an audience that the app's migration changed.
@@ -143,14 +143,18 @@ pub async fn send(device: &Device) {
 }
 
 /// Raise each audience that `device` still has to raise and has sent the
-/// migration's write for, unless its passes do. Another device's raise, which a
-/// raise reads first, leaves less to raise.
+/// migration's write for, unless its passes do or the raise waits. Another
+/// device's raise, which a raise reads first, leaves less to raise.
 pub async fn raise(device: &Device) {
-    if !device.database().operations().await.unwrap().is_empty() {
+    let operations = device.database().operations().await.unwrap();
+    if operations.iter().any(|operation| operation.kind == operation_kind::SCHEMA_RAISE) {
         return;
     }
     for capture in device.database().raise_captures().await.unwrap() {
         let left = device.database().raise_captures().await.unwrap();
+        if device.database().raise_waits(capture.audience.clone()).await.unwrap() {
+            continue;
+        }
         let unsent = waiting(device).await;
         if left.iter().any(|left| left.audience == capture.audience)
             && unsent.iter().all(|header| header.position > capture.through)
@@ -173,19 +177,21 @@ pub async fn settle(devices: &[&Device]) {
             return;
         }
     }
-    panic!("eight rounds of passes left something to send, raise or read");
+    panic!("eight rounds of passes left something to send, rebuild, raise or read");
 }
 
-/// Whether no device has a write to send, an audience to raise or one to
-/// rebuild, and each has applied the same slots.
+/// Whether no device has a write to send, a rebuild to run or an audience to raise,
+/// and each has applied the same slots. A rebuild whose migration can't run is not
+/// one to run.
 async fn settled(devices: &[&Device]) -> bool {
     let mut slots = BTreeSet::new();
     for device in devices {
         let database = device.database();
-        if !waiting(device).await.is_empty()
-            || !database.raise_captures().await.unwrap().is_empty()
-            || !database.rebuilds_waiting().await.unwrap().is_empty()
+        if !waiting(device).await.is_empty() || !database.raise_captures().await.unwrap().is_empty()
         {
+            return false;
+        }
+        if database.rebuilds_waiting().await.unwrap().values().any(|wait| wait.failed.is_none()) {
             return false;
         }
         slots.insert(database.applied_slot().await.unwrap());
@@ -193,35 +199,42 @@ async fn settled(devices: &[&Device]) -> bool {
     slots.len() == 1
 }
 
-/// The devices of Ana, who creates the store, and of Ben and Carol in `group`,
-/// a new one, each on `app`. They start as `made` keeps them: the first call
-/// makes that state, and `begin` runs on its devices before they close.
-pub async fn three_updated<A: Into<App>>(
+/// `N` devices in `group`, a new one, each on `app`: Ana's, who creates the store,
+/// then those of the admins she admits. They start as `made` keeps them: the first
+/// call makes that state, and `begin` runs on its devices before they close.
+pub async fn updated<const N: usize, A: Into<App>>(
     made: &MadeStores,
     group: &Group,
     app: impl Fn() -> A,
-    begin: impl AsyncFnOnce([&Device; 3]),
-) -> [Device; 3] {
+    begin: impl AsyncFnOnce([&Device; N]),
+) -> [Device; N] {
     let app = &app;
     let (copied, ()) = made
-        .copy_into(group, |storage| async move {
+        .copy_into::<N, _>(group, |storage| async move {
             let group = Group::on(storage);
-            let (ana, ben) = (group.device(1).await, group.device(2).await);
-            let carol = group.device(3).await;
-            group.create(&ana).await;
-            group.admit(&ana, &ben).await;
-            group.admit(&ana, &carol).await;
-            let ana = update_app(&group, ana, app()).await;
-            let ben = update_app(&group, ben, app()).await;
-            let carol = update_app(&group, carol, app()).await;
-            begin([&ana, &ben, &carol]).await;
-            group.made([&ana, &ben, &carol], ()).await
+            let mut devices = Vec::with_capacity(N);
+            for number in 1..=N {
+                let device = group.device(number.try_into().unwrap()).await;
+                match devices.first() {
+                    None => group.create(&device).await,
+                    Some(ana) => group.admit(ana, &device).await,
+                }
+                devices.push(device);
+            }
+            let mut opened = Vec::with_capacity(N);
+            for device in devices {
+                opened.push(update_app(&group, device, app()).await);
+            }
+            let devices: [Device; N] = opened.try_into().ok().unwrap();
+            begin(devices.each_ref()).await;
+            group.made(devices.each_ref().map(|device| &**device), ()).await
         })
         .await;
-    let [ana, ben, carol] = copied;
-    let open_copy =
-        async |copied: CopiedInstallation| open(group, copied.temp, copied.identity, app()).await;
-    [open_copy(ana).await, open_copy(ben).await, open_copy(carol).await]
+    let mut devices = Vec::with_capacity(N);
+    for copied in copied {
+        devices.push(open(group, copied.temp, copied.identity, app()).await);
+    }
+    devices.try_into().ok().unwrap()
 }
 
 /// The one column that `sql` reads, with NULL as "none".

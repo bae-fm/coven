@@ -11,7 +11,7 @@ use coven_foundation::id_source::CircleId;
 use coven_merge::{Audience, WriteId};
 use coven_sync::test_support::app_updates::{
     self, convert, each_reads, edit, group_migration, group_tables, open, raise, send, settle,
-    three_updated, update_app, Installs, Raises,
+    update_app, updated, Installs, Raises,
 };
 use coven_sync::test_support::group::{private_circle, Device, Group};
 use coven_sync_sequence::test_support::MadeStores;
@@ -68,7 +68,7 @@ fn app(version: usize) -> app_updates::App {
 async fn three() -> (Group, [Device; 3]) {
     static UPDATED: MadeStores = MadeStores::new();
     let group = Group::new();
-    let devices = three_updated(&UPDATED, &group, || app(2), async |_| ()).await;
+    let devices = updated(&UPDATED, &group, || app(2), async |_| ()).await;
     (group, devices)
 }
 

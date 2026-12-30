@@ -198,11 +198,22 @@ impl StoreDatabase {
         .await
     }
 
+    /// Whether a raise of `audience` waits for the audience's rebuild or, for a
+    /// circle, for the store's shared state (§18.3).
+    pub async fn raise_waits(&self, audience: coven_merge::Audience) -> Result<bool, DbError> {
+        self.call(move |inner| {
+            inner.access.with_reader(|reader, _| {
+                coven_database_transactions::migrations::raise_capture::waits(reader, &audience)
+            })
+        })
+        .await
+    }
+
     /// The capture to seal for an audience's raise, right after a completed
     /// catch-up: kept if that catch-up applied nothing past it, otherwise
     /// captured again from the current state through this device's newest
     /// write, which then joins the prefix to confirm (§16.3, §18.5). None when
-    /// a later migration replaced the capture.
+    /// a later migration replaced the capture, and while the raise waits.
     pub async fn prepare_raise_capture(
         &self,
         audience: coven_merge::Audience,
@@ -334,9 +345,10 @@ impl StoreDatabase {
         self.load_through::<P, W>(reload, progress, None, None).await
     }
 
-    /// Install `circle`, which this device rebuilt under its migration write
-    /// `marker`: its start is the rebuilt snapshot, its raise is captured
-    /// through the marker, and its wait for the rebuild ends, all in the one
+    /// Install `circle`, which this device rebuilt. `marker` is the marker of the
+    /// rebuild's first step, where the circle's own state begins. The circle's start
+    /// is the rebuilt snapshot, its raise is captured through the device's newest
+    /// migration write, and its wait for the rebuild ends, all in the one
     /// commit that loads it (§18.3). `reload` is a [`Self::load_snapshots`]
     /// input whose `circle` start is the stored snapshot the rebuild exported.
     pub async fn install_rebuilt<P: coven_database_base::PendingValue, W>(
@@ -373,7 +385,7 @@ impl StoreDatabase {
     {
         // Each stored source names its staging by its place among them.
         let mut stagings = Vec::new();
-        let sources: Vec<coven_database_transactions::SnapshotSource<usize>> = reload
+        let snapshots: Vec<coven_database_transactions::SnapshotSource<usize>> = reload
             .snapshots
             .into_iter()
             .map(|source| match source {
@@ -390,6 +402,9 @@ impl StoreDatabase {
                 coven_database_transactions::SnapshotSource::Current(audience) => {
                     coven_database_transactions::SnapshotSource::Current(audience)
                 }
+                coven_database_transactions::SnapshotSource::Continued(audience) => {
+                    coven_database_transactions::SnapshotSource::Continued(audience)
+                }
             })
             .collect();
         if !stagings.iter().all(|staging| staging.staged_by(self)) {
@@ -401,37 +416,6 @@ impl StoreDatabase {
             let mut progress =
                 progress.unwrap_or_else(|| ProgressReport::unwatched(inner.clock.clone()));
             inner.inputs.read_staged(&mut stagings, |input_db, inputs, stagings| {
-                let snapshots = sources
-                    .into_iter()
-                    .map(|source| {
-                        Ok(match source {
-                            coven_database_transactions::SnapshotSource::Stored {
-                                id,
-                                input,
-                            } => {
-                                let input = super::input_database::staging::prepare_staged(
-                                    &mut stagings[input],
-                                    input_db,
-                                    authorship.as_ref(),
-                                )
-                                .map_err(|error| {
-                                    coven_database_base::SnapshotError::Body {
-                                        snapshot: id.clone(),
-                                        error: Box::new(error),
-                                        staged: None,
-                                    }
-                                })?;
-                                coven_database_transactions::SnapshotSource::Stored { id, input }
-                            }
-                            coven_database_transactions::SnapshotSource::Empty(audience, covers) => {
-                                coven_database_transactions::SnapshotSource::Empty(audience, covers)
-                            }
-                            coven_database_transactions::SnapshotSource::Current(audience) => {
-                                coven_database_transactions::SnapshotSource::Current(audience)
-                            }
-                        })
-                    })
-                    .collect::<Result<_, DbError>>()?;
                 let reload = coven_database_transactions::SnapshotReload {
                     slots: reload
                         .slots
@@ -450,10 +434,45 @@ impl StoreDatabase {
                     member: reload.member,
                     authorship,
                 };
+                let mut prepare = || {
+                    reload
+                        .snapshots
+                        .iter()
+                        .filter_map(|source| match source {
+                            coven_database_transactions::SnapshotSource::Stored { id, input } => {
+                                Some((id, *input))
+                            }
+                            _ => None,
+                        })
+                        .map(|(id, input)| {
+                            super::input_database::staging::prepare_staged(
+                                &mut stagings[input],
+                                input_db,
+                                reload.authorship.as_ref(),
+                            )
+                            .map_err(|error| {
+                                coven_database_base::SnapshotError::Body {
+                                    snapshot: id.clone(),
+                                    error: Box::new(error),
+                                    staged: None,
+                                }
+                                .into()
+                            })
+                        })
+                        .collect::<Result<Vec<_>, DbError>>()
+                };
+                let staged = prepare()?;
                 let prepared = inner.clock.elapsed();
                 // Reserve a reader before locking the writer: snapshot consumers
                 // may be waiting for a commit before releasing their readers.
                 let reader = inner.access.database.reader()?;
+                let rebuilt = rebuilt.map(|(circle, marker)| {
+                    coven_database_transactions::snapshots::snapshot_load::Rebuilt {
+                        circle,
+                        marker,
+                        operation: inner.raise_operation.as_deref(),
+                    }
+                });
                 let loaded = inner.with_files("load a snapshot", |writer, call, files| {
                     inner.access.with_leased(&reader, |reader, reader_call| {
                         coven_database_base::transaction_constants::read_with_constants(
@@ -466,19 +485,15 @@ impl StoreDatabase {
                                     reader,
                                     reader_call,
                                     &inner.access.write_schema,
-                                    reload,
+                                    &reload,
+                                    staged,
+                                    prepare,
                                     files,
                                     &mut progress,
-                                    rebuilding,
+                                    rebuilding.as_ref(),
                                     inner.joining_write.as_deref(),
                                     inner.clock.now(),
-                                    rebuilt.map(|(circle, marker)| {
-                                        coven_database_transactions::snapshots::snapshot_load::Rebuilt {
-                                            circle,
-                                            marker,
-                                            operation: inner.raise_operation.as_deref(),
-                                        }
-                                    }),
+                                    rebuilt.as_ref(),
                                 )
                             },
                         )

@@ -27,7 +27,9 @@ pub fn stop(
         coven_database_domains::staging::staged_rows::begin(db)?;
         // The state changes how every queued write applies: every kept row
         // is put back and the whole queue folds again, as at an admin slot.
-        let mut touched = coven_database_domains::history::published::restore(db, call, schema)?;
+        let waiting = coven_database_base::reload_gate::reloading_audiences(db)?;
+        let mut touched =
+            coven_database_domains::history::published::restore(db, call, schema, &waiting)?;
         let old = coven_database_domains::store::store_state_tables::deleted_circles(db)?;
         coven_database_domains::store::store_state_tables::replace(db, state)?;
         touched.extend(crate::slots::sequence_apply::newly_deleted_rows(db, &old, state)?);

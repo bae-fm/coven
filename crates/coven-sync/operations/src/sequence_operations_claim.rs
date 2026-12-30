@@ -3,7 +3,7 @@
 
 use crate::{
     journaled_operation::{OperationProgress, OperationStep, Request, SequenceOperation},
-    Operations,
+    Operations, SnapshotRequest,
 };
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{ClaimAttempt, ClaimSettlement, ClaimWork, OperationId, OperationRecord};
@@ -178,6 +178,18 @@ impl Operations {
         }
         self.remove_artifact(&artifact.capture.name).await?;
         Ok(())
+    }
+
+    /// Whether `request` is a raise to a version below this device's newest
+    /// breaking migration. That migration's capture raises the audience instead:
+    /// another device's marker of the newer version may have landed, and no raise
+    /// to an older one may follow it (§18.5).
+    pub(super) async fn migrated_past(&self, request: &Request) -> Result<bool, SyncError> {
+        let Request::Snapshot(SnapshotRequest { purpose: Purpose::Raise(version), .. }) = request
+        else {
+            return Ok(false);
+        };
+        Ok(*version < self.database.breaking_version().await?)
     }
 
     pub(super) async fn abandon_settled_claim(&self, id: OperationId) -> Result<(), SyncError> {

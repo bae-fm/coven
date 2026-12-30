@@ -393,6 +393,21 @@ pub fn changed(database: &StoreSql, write: WriteId) -> Result<Vec<coven_merge::R
     )?)
 }
 
+/// The writes of `device` that wait for their slot, oldest first, its migration
+/// writes left out.
+pub fn unsent(database: &StoreSql, device: DeviceId) -> Result<Vec<WriteId>, DbError> {
+    Ok(database.query(
+        &format!(
+            "SELECT u.number FROM _coven_uploads u JOIN _coven_writes w ON {WRITE_DEVICE_SQL}=u.device AND w.number=u.number
+             WHERE u.device=?1 AND w.slot IS NULL
+               AND NOT EXISTS(SELECT 1 FROM _coven_migration_writes m WHERE m.device=u.device AND m.number=u.number)
+             ORDER BY u.number"
+        ),
+        [device],
+        |r| Ok(WriteId { device, number: counter(r.get(0)?)? }),
+    )?)
+}
+
 /// The rows the dismissals of this device's queued write `write` name.
 pub fn dismissed(database: &StoreSql, write: WriteId) -> Result<Vec<coven_merge::RowId>, DbError> {
     Ok(database.query(

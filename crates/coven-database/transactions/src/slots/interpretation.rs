@@ -50,6 +50,20 @@ fn converts(schema: &WriteSchema, from: u32, to: u32) -> bool {
     from >= to || coven_database_base::received_migration::available(&schema.conversions, from, to)
 }
 
+/// How a rebuild reads a write that every other device judged in the slot order
+/// (§18.3). Empty outside a rebuild.
+#[derive(Clone, Debug, Default)]
+pub struct Replayed {
+    /// The breaking version that a write above the rebuild's version needs: each
+    /// of its changes is kept as a frozen lost value.
+    pub ahead: Option<u32>,
+    /// The rows whose change by this device's write the store refused.
+    pub left_out: BTreeSet<RowId>,
+    /// Where the rebuild's migration ran, when the write is its marker: what the
+    /// migration changed merges in the marker's slot as it merged there.
+    pub place: Option<coven_database_domains::merge::merge_store::Place>,
+}
+
 /// One write's received interpretation: every opened change's verdict,
 /// decided for the whole write before any part merges, since a foreign-key
 /// action and its causes can be in different parts (§9.5, §9.6). It admits
@@ -62,6 +76,7 @@ pub struct Interpreter<'a> {
     header: WriteHeader,
     parts: BTreeMap<Audience, PartAdmission>,
     verdicts: BTreeMap<RowId, ChangeVerdict>,
+    left_out: BTreeSet<RowId>,
 }
 
 impl<'a> Interpreter<'a> {
@@ -74,8 +89,9 @@ impl<'a> Interpreter<'a> {
         schema: &'a WriteSchema,
         header: &WriteHeader,
         audiences: &[Audience],
-        ahead: Option<u32>,
+        replayed: &Replayed,
     ) -> Result<Self, DbError> {
+        let ahead = replayed.ahead;
         let mut interpreter = Self {
             database,
             call,
@@ -83,6 +99,7 @@ impl<'a> Interpreter<'a> {
             header: header.clone(),
             parts: BTreeMap::new(),
             verdicts: BTreeMap::new(),
+            left_out: replayed.left_out.clone(),
         };
         // A write after its cut-off is consumed without effects or losses (§14.1).
         if coven_database_base::sequence::refused(database, header.position)? {
@@ -156,6 +173,7 @@ impl<'a> Interpreter<'a> {
         // about its changes (§9.6).
         let mut sources = BTreeMap::new();
         let mut fixed = BTreeMap::new();
+        let mut unfounded = BTreeSet::new();
         let authoring = coven_database_domains::judging::judge_view::Authoring::new(
             database,
             call,
@@ -181,8 +199,24 @@ impl<'a> Interpreter<'a> {
                 // coven judges no change of a table that the app stopped
                 // declaring.
                 Some(PartAdmission::Judged(_)) if interpreter.stopped(&row)? => (),
+                Some(PartAdmission::Judged(_))
+                    if interpreter.left_out.contains(&row)
+                        && matches!(record, OriginalRow::Change(_)) =>
+                {
+                    fixed.insert(row, ChangeVerdict::Refused);
+                }
                 Some(PartAdmission::Judged(_)) => {
                     if let OriginalRow::Change(change) = &record {
+                        if let Some(source) = &change.sources.generation {
+                            if !coven_database_domains::history::past_changes::founds(
+                                database,
+                                call,
+                                source,
+                                change.change.generation,
+                            )? {
+                                unfounded.insert(source.clone());
+                            }
+                        }
                         coven_database_domains::store::ownership::offer_change(
                             database, call, header, change,
                         )?;
@@ -225,7 +259,8 @@ impl<'a> Interpreter<'a> {
                 migrated: &migrated,
             },
         )?;
-        interpreter.verdicts = verdicts(database, call, header, &judgement, sources, &fixed)?;
+        interpreter.verdicts =
+            verdicts(database, call, header, &judgement, sources, &fixed, unfounded)?;
         #[cfg(any(test, feature = "test-utils"))]
         for (row, verdict) in &interpreter.verdicts {
             let write = header.position;
@@ -280,7 +315,7 @@ impl<'a> Interpreter<'a> {
                 for change in std::mem::take(&mut part.rows) {
                     // A table the app doesn't declare is the app's own here,
                     // so no change of it merges or reaches a converter (§18.3).
-                    if self.stopped(&change.row)? {
+                    if self.stopped(&change.row)? || self.left_out.contains(&change.row) {
                         continue;
                     }
                     let verdict = self.verdict(&change.row)?;
@@ -369,6 +404,7 @@ impl<'a> Interpreter<'a> {
     /// refuses the change.
     pub fn accepts(&self, row: &RowId) -> Result<bool, DbError> {
         Ok(match self.parts.get(&row.audience) {
+            Some(PartAdmission::Judged(_)) if self.left_out.contains(row) => false,
             Some(PartAdmission::Judged(converts)) => {
                 (self.header.disposition != WriteDisposition::Migration
                     || matches!(converts, Interpretation::Captured(_)))
@@ -408,7 +444,8 @@ pub fn provenance(record: &OriginalRow) -> Provenance<ChangeId> {
 /// Every judged change's verdict (Lean `Admission.guard`): dependence on
 /// another write's change that doesn't count first, since a check may have read
 /// nothing of such a source, then a failed permission check, then dependence on
-/// a change of this write that does not survive.
+/// a change of this write that does not survive. `unfounded` are the sources named
+/// for a generation that their rows don't have from them, which don't count.
 pub fn verdicts(
     database: &StoreSql,
     call: &StoreCall<'_>,
@@ -416,6 +453,7 @@ pub fn verdicts(
     judgement: &coven_database_base::judgement::Judgement,
     sources: BTreeMap<RowId, Provenance<ChangeId>>,
     fixed: &BTreeMap<RowId, ChangeVerdict>,
+    unfounded: BTreeSet<ChangeId>,
 ) -> Result<BTreeMap<RowId, ChangeVerdict>, DbError> {
     let checked = |row: &RowId| {
         judgement
@@ -428,6 +466,7 @@ pub fn verdicts(
         .iter()
         .filter(|(_, verdict)| !verdict.accepted())
         .map(|(row, _)| change(row))
+        .chain(unfounded)
         .collect();
     let mut asked = BTreeSet::new();
     let mut judged = BTreeMap::new();

@@ -33,6 +33,10 @@ pub enum SnapshotSource<R> {
     Empty(Audience, u64),
     /// Preserve this audience's committed prefix and apply only subsequent slots.
     Current(Audience),
+    /// As `Current`, for an audience that has only the first writes of the
+    /// applied slot: the reload's slots start with the rest of that slot. A
+    /// rebuild migrates between two writes of one slot (§18.3).
+    Continued(Audience),
 }
 /// An audience that a load leaves for its rebuild. `covers` is the slot its
 /// rows are counted through: the coverage of the snapshot the load leaves
@@ -93,8 +97,10 @@ pub struct SnapshotReload<R, W> {
     pub operation: Option<OperationUpdate>,
     /// Audiences the slots made readable, or the floor holds, below this
     /// device's breaking version, which have no start here: each is gated and
-    /// waits for its rebuild, under the device's migration marker once it is
-    /// registered (§18.3).
+    /// waits for its rebuild. One in the device's own state waits under the
+    /// markers that it has, and one that the device starts to read, or that a
+    /// reset replaced, under a marker queued for it once the device is registered
+    /// (§18.3).
     pub rebuilds: Vec<Unloaded>,
     /// The member the installation that loads is for.
     pub member: coven_foundation::id_source::MemberId,

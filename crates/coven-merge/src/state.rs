@@ -61,7 +61,10 @@ impl<V> RowState<V> {
     }
     /// Load the compact records kept by the database or a snapshot. Validate
     /// their generation sequence, cell presence, reference metadata and lost
-    /// replacers without replaying write bodies. As with `apply`, the oracle
+    /// replacers without replaying write bodies. A cell can be older than its
+    /// row's creation, and a generation older than the one before it: a
+    /// rebuild's migration write had read each write before its place, and its
+    /// timestamp is from when it was queued (coven.md §18.3). As with `apply`, the oracle
     /// is the causally closed applied set; it supplies timestamps and past.
     pub fn from_parts<O: WriteOracle>(
         row: RowId,
@@ -71,27 +74,19 @@ impl<V> RowState<V> {
         oracle: &O,
     ) -> Result<Self, O::Error> {
         let mut generation: u64 = 0;
-        let mut previous_stamp = None;
         for (g, write) in &generations {
             let expected = generation.checked_add(1).ok_or(MergeError::GenerationExhausted)?;
             if *g != expected {
                 return Err(MergeError::GenerationGap(expected).into());
             }
-            let stamp = timestamp(oracle, *write)?;
-            if previous_stamp.is_some_and(|previous| previous >= stamp) {
-                return Err(MergeError::GenerationTimestamp(*g).into());
-            }
-            previous_stamp = Some(stamp);
+            timestamp(oracle, *write)?;
             generation = *g;
         }
         if !generation_present(generation) && !cells.is_empty() {
             return Err(MergeError::DeletedRowHasCells.into());
         }
-        for (column, cell) in &cells {
-            let stamp = timestamp(oracle, cell.write)?;
-            if previous_stamp.is_some_and(|start| stamp < start) {
-                return Err(MergeError::CellBeforeIncarnation(column.clone()).into());
-            }
+        for cell in cells.values() {
+            timestamp(oracle, cell.write)?;
             for parent in cell.value.parents.values() {
                 parent.validate_written(&row)?;
             }
@@ -117,11 +112,10 @@ impl<V> RowState<V> {
         if !generation_present(inc) || inc > self.generation {
             return Err(invalid().into());
         }
-        let start = self.generations.get(&inc).ok_or_else(invalid)?;
-        let setter_stamp = timestamp(oracle, key.write)?;
-        if setter_stamp < timestamp(oracle, *start)? {
+        if !self.generations.contains_key(&inc) {
             return Err(invalid().into());
         }
+        let setter_stamp = timestamp(oracle, key.write)?;
         let canonical = if inc < self.generation {
             let delete = inc.checked_add(1).ok_or(MergeError::GenerationExhausted)?;
             *self.generations.get(&delete).ok_or_else(invalid)?

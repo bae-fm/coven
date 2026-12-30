@@ -144,6 +144,14 @@ pub fn retain(
         |r| r.get(0))?)
 }
 
+/// Take the write `id` out of its slot, so that no snapshot lists it.
+pub fn take_from_its_slot(database: &StoreSql, id: WriteId) -> Result<(), DbError> {
+    if let Some(stored) = coven_database_base::write_metadata::stored_write(database, id)? {
+        database.execute("UPDATE _coven_writes SET slot=NULL WHERE id=?1", [stored.ordinal])?;
+    }
+    Ok(())
+}
+
 /// Delete the applied-write entry `ordinal`, which no check reads any more
 /// (§16.7). A merge row naming it would refuse the delete.
 pub fn forget_entry(database: &StoreSql, ordinal: i64) -> Result<(), DbError> {

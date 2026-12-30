@@ -492,6 +492,21 @@ pub enum DbError {
         /// The table holding the row.
         table: String,
     },
+    /// A slot or a load changed a verdict that a migration of these audiences
+    /// read: it rolls back and runs again with them waiting (§18.5).
+    #[error("a verdict that a migration read has changed in {audiences:?}")]
+    VerdictsChanged {
+        /// The audiences.
+        audiences: Vec<coven_merge::Audience>,
+    },
+    /// A breaking migration's converter can't convert a landed or waiting change.
+    #[error("the converter of migration {version} can't convert a change: {source}")]
+    ConversionFailed {
+        /// The migration's version.
+        version: u32,
+        /// What the converter or the check of its result said.
+        source: Box<DbError>,
+    },
     /// A conversion changed or introduced a reference whose generation it cannot know (E13).
     #[error("conversion cannot change reference {table}.{column}")]
     MigrationReference {

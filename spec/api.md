@@ -1750,12 +1750,8 @@ pub enum MergeError {
     DuplicateRow(coven_merge::RowId),
     /// Stored generations must be contiguous from one through the current one.
     GenerationGap(u64),
-    /// Each generation must be stamped after the preceding generation.
-    GenerationTimestamp(u64),
     /// A deleted row cannot retain winning cells.
     DeletedRowHasCells,
-    /// A cell's setter cannot precede the start of its incarnation.
-    CellBeforeIncarnation(String),
     /// A lost record has an invalid incarnation or canonical replacer.
     InvalidLostValue(coven_merge::LostKey),
 }
@@ -1945,6 +1941,9 @@ pub enum DbError {
     /// at a breaking run, so the check of what the run reads can't tell its
     /// audience: the database is damaged (§18.3).
     UnrecordedRow { table: String },
+    /// The converter of a breaking migration failed, or what it made of a change
+    /// can't be applied; `source` says why (E13).
+    ConversionFailed { version: u32, source: Box<DbError> },
     /// A conversion changed or introduced a reference whose generation it cannot know (E13).
     MigrationReference { table: String, column: String },
     /// A converted row names the same column twice.
@@ -6901,6 +6900,10 @@ pub enum PendingReason {
     /// with an error. A `Network` failure nobody answered is `Offline` (E5).
     Storage { provider: CloudProvider, failure: StorageFailure, answered: bool },
     Refused(Refusal),
+    /// The app's migration can't run over the landed rows of the audience that
+    /// the record is about, whose rebuild waits for an updated app or another
+    /// device's raise (§18.3). The record's cause is the database's error.
+    RebuildFailed,
     /// Consumed without effects; a permanent lower-slot cut-off (§14.1).
     WritesRefused { cutoff: Slot, cause: WriteCutoff },
     ProviderPending { action: ProviderAccessAction, account: String },
@@ -6950,7 +6953,8 @@ impl PendingRecord {
     /// SessionExpired, which retry automatically there too.
     /// AfterUpdate: refused immutable objects, which every build of coven
     /// other than the one that refused them rechecks once, and unsupported
-    /// formats/schema, retried once coven or the app supports them (§19.1).
+    /// formats/schema, retried once coven or the app supports them (§19.1);
+    /// and a rebuild whose migration failed, retried when the store opens.
     /// Never: WritesRefused or this device's removal/replacement.
     /// AppAction: failures a person clears, such as required credentials;
     /// retried on new credentials or a new connection, as the one coven makes

@@ -99,6 +99,14 @@ impl Case {
     }
 }
 
+/// What stopped the converter of migration 2 in a receipt that failed.
+fn conversion_failure<T: std::fmt::Debug>(received: Result<T, DbError>) -> DbError {
+    match received.unwrap_err() {
+        DbError::ConversionFailed { version: 2, source } => *source,
+        other => panic!("{other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn reference_renames_and_column_reordering_keep_original_parent_generations() {
     let case = Case::new(
@@ -164,7 +172,7 @@ async fn a_converted_reference_fails_the_receipt(convert: fn(&mut RowChange)) {
     )
     .await;
     let original = records(&case.source);
-    assert!(matches!(case.receive().await, Err(DbError::MigrationReference { .. })));
+    assert!(matches!(conversion_failure(case.receive().await), DbError::MigrationReference { .. }));
     case.assert_unchanged(&original).await;
     case.close().await;
 }
@@ -217,7 +225,7 @@ async fn a_null_reference_is_still_a_reference_when_converting() {
     )
     .await;
     let original = records(&case.source);
-    assert!(matches!(case.receive().await, Err(DbError::MigrationReference { .. })));
+    assert!(matches!(conversion_failure(case.receive().await), DbError::MigrationReference { .. }));
     case.assert_unchanged(&original).await;
     case.close().await;
 }
@@ -339,7 +347,7 @@ async fn replacing_a_reference_target_cannot_reuse_the_old_parents_generation() 
     )
     .await;
     let original = records(&case.source);
-    assert!(matches!(case.receive().await, Err(DbError::MigrationReference { .. })));
+    assert!(matches!(conversion_failure(case.receive().await), DbError::MigrationReference { .. }));
     case.assert_unchanged(&original).await;
     case.close().await;
 }
@@ -360,7 +368,7 @@ async fn an_invalid_conversion_commits_nothing(
         Case::new(declarations, SCHEMA, &["INSERT INTO notes VALUES('7','before')"], migration)
             .await;
     let original = records(&case.source);
-    let error = case.receive().await.unwrap_err();
+    let error = conversion_failure(case.receive().await);
     assert!(expected(&error), "{error:?}");
     case.assert_unchanged(&original).await;
     case.close().await;
@@ -456,7 +464,7 @@ async fn two_references_converted_onto_one_fail_the_receipt() {
     )
     .await;
     let original = records(&case.source);
-    let error = case.receive().await.unwrap_err();
+    let error = conversion_failure(case.receive().await);
     assert!(
         matches!(error, DbError::MigrationReferenceCollision { ref table, .. } if table == "children"),
         "{error:?}"

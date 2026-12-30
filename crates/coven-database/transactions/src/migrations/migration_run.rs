@@ -60,22 +60,37 @@ pub enum Installation {
     Own,
     /// The store it loads from storage, for a join, restore or reset.
     Loading,
-    /// A rebuild's store (§18.3): it makes the migration write the header
-    /// gives, which the device's real database queued for the rebuild, and
-    /// queues only its marker in the rebuild's store.
-    Rebuilding(coven_format::write::WriteHeader),
-    /// A rebuild's store on its way to a circle's version (§18.3): no
-    /// migration write, capture or wait.
-    RebuildingStore,
+    /// A rebuild's store (§18.3), which makes the given migration write.
+    Rebuilding(RebuildWrite),
+}
+
+/// The migration write that a run in a rebuild's store makes (§18.3).
+#[derive(Clone, PartialEq, Eq)]
+pub enum RebuildWrite {
+    /// The write with the header of this device's marker, which its real
+    /// database queued. The rebuild's store queues only the marker.
+    Marker(coven_format::write::WriteHeader),
+    /// The write that takes the store's rows alone to the version of a circle
+    /// ahead of them, where no marker of this device did. Its device id is new and
+    /// no device has it. The rebuild's store keeps it as landed in the last slot
+    /// before the marker's, until it exports the circle.
+    OfNoDevice(coven_format::write::WriteHeader),
+}
+
+impl RebuildWrite {
+    fn header(&self) -> &coven_format::write::WriteHeader {
+        match self {
+            Self::Marker(header) | Self::OfNoDevice(header) => header,
+        }
+    }
 }
 
 /// What a breaking run does with what it changed.
 enum Published {
     /// Puts it in a new migration write.
     Written,
-    /// Puts it in the migration write whose header this is, as a rebuild
-    /// does.
-    Under(coven_format::write::WriteHeader),
+    /// Puts it in this migration write, as a rebuild does.
+    Under(RebuildWrite),
     /// Makes no write: each audience that the installation has a row of waits
     /// for its rebuild (§18.3). The stored records follow the run all the
     /// same, so that they name the tables and columns the app has now while
@@ -103,13 +118,31 @@ pub fn run<'a>(
     at: &mut &'a Migration,
     progress: &mut coven_foundation::progress::ProgressReport<coven_database_base::OpenStep>,
 ) -> Result<MigrationRun, DbError> {
-    if let Installation::Rebuilding(header) = &origin.2 {
-        let breaking = migrations
-            .iter()
-            .filter(|m| m.version > current && matches!(m.kind, MigrationKind::Breaking(_)))
-            .map(|m| m.version)
-            .max();
-        check_rebuild_header(database, origin.0, breaking, supported, header)?;
+    let MigrationOrigin(device, now, installation) = origin;
+    // A joined store opened again before its first load has applied this
+    // device's registration is as unregistered as the installation that
+    // published it.
+    let installation = if matches!(installation, Installation::Own)
+        && coven_database_domains::store::store_state_tables::awaiting_registration(
+            database, device,
+        )? {
+        Installation::Loading
+    } else {
+        installation
+    };
+    let breaking = migrations
+        .iter()
+        .filter(|m| m.version > current && matches!(m.kind, MigrationKind::Breaking(_)))
+        .map(|m| m.version)
+        .max();
+    match &installation {
+        Installation::Rebuilding(write) => {
+            check_rebuild_header(database, device, breaking, supported, write)?
+        }
+        Installation::Own if breaking.is_some() => {
+            coven_database_domains::history::own_states::see_queue(database, call, device)?
+        }
+        Installation::Own | Installation::Loading => (),
     }
     // What this database keeps of the synced state is under the schema with
     // the file references it registered.
@@ -238,7 +271,6 @@ pub fn run<'a>(
             )?;
         }
     }
-    let MigrationOrigin(device, now, installation) = origin;
     let author = (device, now);
     *at = steps.last().expect("pending migrations").migration;
     let mut marker = None;
@@ -272,10 +304,8 @@ pub fn run<'a>(
         // installation that has a store, the rebuild then brings the store's.
         let state = coven_database_domains::store::store_state_tables::read(database)?;
         let registered = state.devices.contains_key(&device);
-        let rebuilding_store = installation == Installation::RebuildingStore;
         let published = match installation {
-            Installation::Rebuilding(header) => Some(Published::Under(header)),
-            Installation::RebuildingStore => None,
+            Installation::Rebuilding(write) => Some(Published::Under(write)),
             Installation::Own | Installation::Loading if registered => Some(Published::Written),
             Installation::Own | Installation::Loading if state.store.is_some() => {
                 Some(Published::Waits)
@@ -292,8 +322,8 @@ pub fn run<'a>(
         };
         unwritten = match published {
             Some(Published::Waits) => Some(Unwritten::Waits),
-            None if !rebuilding_store => Some(Unwritten::NothingApplied),
-            _ => None,
+            None => Some(Unwritten::NothingApplied),
+            Some(Published::Written | Published::Under(_)) => None,
         };
         if let Some(published) = published {
             // The synced tables of the run's start that none of `names` comes
@@ -358,17 +388,18 @@ pub fn run<'a>(
 
 /// Refuse, before any statement runs, a rebuild's migration write header that
 /// is not this device's next write in the rebuild's store, a migration at a
-/// version the run reaches (its newest breaking migration's, or a later one
-/// the device's app has since reached by additions), read through the slot the
-/// store has applied: the merge counts a write's changes only over what it read
-/// (§18.3).
+/// version the run reaches: its newest breaking migration's, or a later one
+/// the device's app has since reached by additions (§18.3). The store holds the
+/// writes before the marker's place, so the header may have read less, and be
+/// older than some of them.
 pub fn check_rebuild_header(
     database: &StoreSql,
     device: DeviceId,
     breaking: Option<u32>,
     supported: u32,
-    header: &coven_format::write::WriteHeader,
+    write: &RebuildWrite,
 ) -> Result<(), DbError> {
+    let header = write.header();
     let refuse = |reason| Err(DbError::RebuildHeader { reason });
     if header.disposition != WriteDisposition::Migration {
         return refuse("it is not a migration write");
@@ -381,21 +412,18 @@ pub fn check_rebuild_header(
             "it is not at a version the run reaches after its newest breaking migration",
         );
     }
-    if header.position.device != device {
-        return refuse("it is another device's write");
+    if matches!(write, RebuildWrite::Marker(_)) {
+        if header.position.device != device {
+            return refuse("it is another device's write");
+        }
+        if coven_database_base::write_metadata::newest_number(database, device)?
+            .is_some_and(|newest| header.position.number <= newest)
+        {
+            return refuse("it is not newer than this device's writes in the store");
+        }
     }
-    if coven_database_base::write_metadata::newest_number(database, device)?
-        .is_some_and(|newest| header.position.number <= newest)
-    {
-        return refuse("it is not newer than this device's writes in the store");
-    }
-    if header.read_through != coven_database_base::sequence::applied(database)? {
-        return refuse("it did not read through the slot the store has applied");
-    }
-    if coven_database_base::write_encoding::latest_timestamp(database)?
-        .is_some_and(|latest| header.timestamp <= latest)
-    {
-        return refuse("it is not newer than every write the store holds");
+    if header.read_through > coven_database_base::sequence::applied(database)? {
+        return refuse("it had read slots that the store has not applied");
     }
     Ok(())
 }
@@ -605,8 +633,21 @@ fn finish(
                 }
             }
         }
+        // A rebuild's migration runs at its marker's place, over writes that
+        // can be in later slots than the header read, and newer than it.
+        let place = match &published {
+            Published::Under(write) => {
+                Some(coven_database_domains::merge::merge_store::Place::after_each_write(
+                    database,
+                    write.header(),
+                    coven_database_base::sequence::applied(database)?,
+                )?)
+            }
+            Published::Written | Published::Waits => None,
+        };
         let store =
-            coven_database_domains::merge::merge_store::MergeStore::new(database, call, &before);
+            coven_database_domains::merge::merge_store::MergeStore::new(database, call, &before)
+                .at(place);
         crate::migrations::migration_references::changes(
             database,
             &schema,
@@ -627,7 +668,7 @@ fn finish(
         )?;
         let given = match published {
             Published::Written => None,
-            Published::Under(header) => Some(header),
+            Published::Under(write) => Some(write),
             Published::Waits => {
                 // A deleted row has no app row to read its record's values
                 // from, which the refresh below and the run's check do.
@@ -677,8 +718,11 @@ fn finish(
             }
         }
         let rebuilding = given.is_some();
+        let sent = !matches!(given, Some(RebuildWrite::OfNoDevice(_)));
         let mut record = match given {
-            Some(header) => crate::local::write_record::changed_under(header, changes),
+            Some(RebuildWrite::Marker(header) | RebuildWrite::OfNoDevice(header)) => {
+                crate::local::write_record::changed_under(header, changes)
+            }
             None => crate::local::write_record::changed(database, call, device, now, changes)?,
         };
         for row in &deletes {
@@ -708,7 +752,15 @@ fn finish(
         )?;
         coven_database_domains::history::shared_reads::note(database, &record.header)?;
         // Migration row changes belong to the published snapshot, and its
-        // records apply them here at the marker's slot (§18.4).
+        // records apply them here at the marker's slot (§18.4). The rebuild of
+        // an audience that waits for one makes its changes, over other rows.
+        let waiting = coven_database_base::reload_gate::rebuilding(database)?;
+        record.parts.retain(|part| !waiting.contains_key(&part.audience));
+        // A rebuild's migration had read each write before its marker's place.
+        let read = coven_format::write::WriteHeader {
+            read_through: place.map_or(record.header.read_through, |place| place.read_through),
+            ..record.header.clone()
+        };
         for part in &record.parts {
             coven_database_domains::store::ownership::offer_part(
                 database,
@@ -722,10 +774,7 @@ fn finish(
             )?;
             for (row, bytes) in part.records().zip(&frames) {
                 coven_database_domains::history::write_sources::validate(
-                    database,
-                    call,
-                    &record.header,
-                    row,
+                    database, call, &read, row,
                 )?;
                 coven_database_base::migration_records::retain_record(
                     database,
@@ -736,29 +785,43 @@ fn finish(
             }
         }
         record.parts.clear();
-        crate::local::queue_write::queue(database, call, &schema, &record, Default::default())?;
-        crate::migrations::migration_state::refresh(database, call, &schema, &refresh)?;
-        // `raise_capture::require` moves the breaking version after this.
-        let marker = record.header.position;
-        let read = (!rebuilding)
-            .then(|| {
-                Ok::<_, DbError>(QueueRead {
-                    through: marker.number - 1,
-                    version: coven_database_base::write_schema::breaking_version(database)?,
-                })
-            })
-            .transpose()?;
-        crate::migrations::captured_changes::capture(database, marker, read)?;
-        coven_database_base::migration_records::keep_frozen(database, record.header.position)?;
-        // What this run froze of the kept state, over the counted prefix:
-        // the migration write's own freezes, over the whole prefix, replace
-        // them wherever its losses are put (§18.5).
-        for loss in &counted_frozen {
-            coven_database_base::migration_records::keep_counted_loss(
+        if sent {
+            crate::local::queue_write::queue(database, call, &schema, &record, Default::default())?;
+        } else {
+            coven_database_domains::merge::write_commit::retain_original(
                 database,
-                record.header.position,
-                loss,
+                &record.header,
+                coven_merge::Slot::new(record.header.read_through + 1),
             )?;
+        }
+        crate::migrations::migration_state::refresh(database, call, &schema, &refresh)?;
+        if sent {
+            // `raise_capture::require` moves the breaking version after this.
+            let marker = record.header.position;
+            let read = (!rebuilding)
+                .then(|| {
+                    Ok::<_, DbError>(QueueRead {
+                        through: marker.number - 1,
+                        version: coven_database_base::write_schema::breaking_version(database)?,
+                    })
+                })
+                .transpose()?;
+            crate::migrations::captured_changes::capture(database, marker, read)?;
+            coven_database_base::migration_records::keep_frozen(database, record.header.position)?;
+            // What this run froze of the kept state, over the counted prefix:
+            // the migration write's own freezes, over the whole prefix, replace
+            // them wherever its losses are put (§18.5).
+            for loss in &counted_frozen {
+                coven_database_base::migration_records::keep_counted_loss(
+                    database,
+                    record.header.position,
+                    loss,
+                )?;
+            }
+        } else {
+            // The write is in no queue that a load folds again: the rows as it
+            // left them are the counted ones.
+            coven_database_domains::history::published::clear(database)?;
         }
         database.batch("DROP TABLE temp._coven_migration_frozen")?;
         snapshot.drop()?;

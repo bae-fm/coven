@@ -43,6 +43,9 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
         .or_else(|| coven_database_base::file_moves::scan_reason(file, template, sql, relation))
         .or_else(|| coven_database_base::row_queries::scan_reason(file, template, sql, relation))
         .or_else(|| {
+            coven_database_domains::history::own_states::scan_reason(file, template, sql, relation)
+        })
+        .or_else(|| {
             coven_database_domains::history::past_changes::scan_reason(
                 file, template, sql, relation,
             )
@@ -384,9 +387,12 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         }
         (
             "reload_gate.rs",
-            "SELECT audience,marker FROM _coven_data_reloads WHERE rebuild=1",
+            "SELECT audience,marker,failed FROM _coven_data_reloads WHERE rebuild=1",
             "_coven_data_reloads",
         ) => Some("applying a slot leaves unread the parts of every audience awaiting its rebuild"),
+        ("reload_gate.rs", _, "_coven_data_reloads" | "r") if sql.contains("failed") => {
+            Some("opening the store tries each audience's failed rebuild again")
+        }
         (
             "reload_gate.rs",
             "SELECT EXISTS(SELECT 1 FROM _coven_data_reloads)",

@@ -312,7 +312,7 @@ async fn read_forward(
 
 /// A rebuild loaded with what `holder` held through its applied slot.
 async fn rebuild_through_applied(app: &StoreDatabase, holder: &Holder) -> RebuildDatabase {
-    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let reload = reload_into(
         &rebuild,
         &holder.db,
@@ -398,7 +398,7 @@ async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_migrated(
     let app =
         store.builder(filled_tables(), filled_migrations(FILL, old_writes)).open().await.unwrap();
     let mut rebuild = rebuild_through_applied(&app, &holder).await;
-    rebuild.migrate(marker.header.clone()).await.unwrap();
+    rebuild.migrate(marker.header.clone(), 2).await.unwrap();
     let forward = read_forward(&holder, holder.saw.applied, &next).await;
     let target = forward.target;
     rebuild.load::<crate::test_support::pending::Record, _>(forward, target).await.unwrap();
@@ -502,20 +502,13 @@ async fn a_header_the_rebuilds_store_cannot_make_is_refused_before_any_statement
             "it is not newer than this device's writes in the store",
         ),
         (
-            WriteHeader {
-                timestamp: coven_merge::Timestamp::new(1, 0, device).unwrap(),
-                ..good.clone()
-            },
-            "it is not newer than every write the store holds",
-        ),
-        (
-            WriteHeader { read_through: good.read_through - 1, ..good.clone() },
-            "it did not read through the slot the store has applied",
+            WriteHeader { read_through: good.read_through + 1, ..good.clone() },
+            "it had read slots that the store has not applied",
         ),
     ];
     for (header, reason) in cases {
         let mut rebuild = rebuild_through_applied(&app, &holder).await;
-        let error = rebuild.migrate(header).await.unwrap_err();
+        let error = rebuild.migrate(header, 2).await.unwrap_err();
         match open_error(error) {
             coven_database_base::DbError::RebuildHeader { reason: found } => {
                 assert_eq!(found, reason)
@@ -523,18 +516,6 @@ async fn a_header_the_rebuilds_store_cannot_make_is_refused_before_any_statement
             other => panic!("{reason}: found {other:?}"),
         }
         assert!(!rebuild_folder(&store).exists(), "{reason}: the failed rebuild left its folder");
-    }
-    // A store that read on before migrating has applied more than the
-    // header's write read.
-    let mut rebuild = rebuild_through_applied(&app, &holder).await;
-    let early = read_forward(&holder, holder.saw.applied, &holder.saw.late[..2]).await;
-    let target = early.target;
-    rebuild.load::<crate::test_support::pending::Record, _>(early, target).await.unwrap();
-    match open_error(rebuild.migrate(good).await.unwrap_err()) {
-        coven_database_base::DbError::RebuildHeader { reason } => {
-            assert_eq!(reason, "it did not read through the slot the store has applied");
-        }
-        other => panic!("found {other:?}"),
     }
     holder.db.close().await.unwrap();
     app.close().await.unwrap();
@@ -547,7 +528,7 @@ async fn a_migration_that_answers_differently_per_audience_fails_the_rebuild_and
     let random = "ALTER TABLE pins RENAME COLUMN title TO name; ALTER TABLE pins ADD COLUMN note_title TEXT; UPDATE pins SET note_title=CAST(random() AS TEXT)";
     let (store, app) = rebuilding_app(&holder, random, OldWrites::Drop).await;
     let mut rebuild = rebuild_through_applied(&app, &holder).await;
-    match open_error(rebuild.migrate(marker.header).await.unwrap_err()) {
+    match open_error(rebuild.migrate(marker.header, 2).await.unwrap_err()) {
         coven_database_base::DbError::MigrationReadsAcross { table, .. } => {
             assert_eq!(table, "pins")
         }
@@ -568,7 +549,7 @@ async fn rebuilt_to_the_end(
     next: &[WriteRecord],
 ) -> RebuildDatabase {
     let mut rebuild = rebuild_through_applied(app, holder).await;
-    rebuild.migrate(marker.header.clone()).await.unwrap();
+    rebuild.migrate(marker.header.clone(), 2).await.unwrap();
     let forward = read_forward(holder, holder.saw.applied, next).await;
     let target = forward.target;
     rebuild.load::<crate::test_support::pending::Record, _>(forward, target).await.unwrap();
@@ -690,7 +671,7 @@ async fn a_marker_queued_before_a_later_addition_serves_the_rebuild() {
     ));
     let (_store, app) = rebuilding_app_with(&holder, migrations).await;
     let mut rebuild = rebuild_through_applied(&app, &holder).await;
-    rebuild.migrate(marker.header).await.unwrap();
+    rebuild.migrate(marker.header, 2).await.unwrap();
     let scratch = rebuild.database.as_ref().unwrap();
     assert_eq!(scratch.schema_version().await.unwrap(), 3, "the run reaches the app's version");
     rebuild.discard().await.unwrap();

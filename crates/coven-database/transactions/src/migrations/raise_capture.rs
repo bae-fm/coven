@@ -47,14 +47,19 @@ pub fn capture(
     else {
         return Ok(false);
     };
-    // A circle awaiting its rebuild was never held at any version: its raise
-    // body is the rebuild's, captured when the rebuild installs.
+    // An audience awaiting its rebuild that this device never held at any
+    // version is captured when the rebuild installs. One in this device's own
+    // state keeps its capture through the wait, so that no write behind the
+    // marker goes out before the raise (§18.5).
     let rebuilding = coven_database_base::reload_gate::rebuilding(db)?;
     for selected in state.readable_audiences(&member) {
         if rebuilding.contains_key(&selected) {
-            continue;
+            if !own_states::holds(db, &selected)? {
+                continue;
+            }
+        } else {
+            own_states::migrated(db, &selected, marker, None)?;
         }
-        own_states::migrated(db, &selected, marker, None)?;
         db.execute("INSERT INTO _coven_raise_captures(audience,version,through,covers) VALUES(?1,?2,?3,?4)",params![&selected,version,marker.number.to_be_bytes(),coven_database_base::sequence::applied(db)?.to_be_bytes()])?;
     }
     Ok(true)
@@ -132,20 +137,20 @@ pub fn capture_made(
         Some(through) => through,
         None => coven_database_base::write_metadata::newest_number(db, device)?.unwrap_or(0),
     };
+    own_states::made(db, &audience, through + 1, breaking_version(db)?)?;
     capture_circle(db, call, &audience, WriteId { device, number: through }, operation)
 }
 
 /// Capture `audience`, in this device's own state, through the device's write
 /// `through` at the device's version, and open the journal through which
 /// passes publish the capture if the migration's has finished.
-pub fn capture_circle(
+fn capture_circle(
     db: &StoreSql,
     call: &StoreCall<'_>,
     audience: &Audience,
     through: WriteId,
     operation: Option<&crate::migrations::migration::MigrationOperation>,
 ) -> Result<(), DbError> {
-    own_states::migrated(db, audience, through, None)?;
     db.execute(
         "INSERT INTO _coven_raise_captures(audience,version,through,covers) VALUES(?1,?2,?3,?4)",
         params![
@@ -174,18 +179,30 @@ pub fn capture_circle(
     Ok(())
 }
 
-/// The capture of a circle this device rebuilt, installed in the commit that
-/// loads it: the circle is held as any held audience is, so the device's
-/// writes after its migration marker `marker` wait for its raise (§18.3,
-/// §18.4).
+/// The capture of an audience this device rebuilt, installed in the commit that
+/// loads it: the audience is in the device's own state, made by its markers from
+/// `marker` on, and the device's writes after its newest marker wait for the
+/// raise (§18.3, §18.4). `made` is what the own state before the rebuild said of a
+/// circle that this device made.
 pub fn capture_rebuilt(
     db: &StoreSql,
     call: &StoreCall<'_>,
     audience: &Audience,
     marker: WriteId,
+    made: Option<u32>,
     operation: Option<&crate::migrations::migration::MigrationOperation>,
 ) -> Result<(), DbError> {
-    capture_circle(db, call, audience, marker, operation)
+    match made {
+        Some(made) => own_states::made(db, audience, marker.number, made)?,
+        None => own_states::migrated(db, audience, marker, None)?,
+    }
+    let newest =
+        coven_database_domains::history::shared_reads::markers(db, marker.device, marker.number)?
+            .last()
+            .map(|(number, _, _)| *number)
+            .ok_or(DbError::Invariant { what: "a rebuild's marker is a migration write" })?;
+    supersede(db, audience)?;
+    capture_circle(db, call, audience, WriteId { device: marker.device, number: newest }, operation)
 }
 
 /// Journal the operation through which passes publish this installation's
@@ -239,7 +256,20 @@ pub fn follow(db: &StoreSql, marker: WriteId) -> Result<(), DbError> {
     Ok(())
 }
 
-/// The snapshot to take of `selected` for a raise to `version`.
+/// Whether a raise of `audience` waits: the audience for its rebuild, or a circle
+/// for the store's shared state, since a migration may have filled the circle's rows
+/// from what the store still judges (§18.3).
+pub fn waits(db: &StoreSql, audience: &Audience) -> Result<bool, DbError> {
+    use coven_database_base::reload_gate::reloading;
+    let store = Audience::Store;
+    Ok(reloading(db, audience)?
+        || (*audience != store
+            && (reloading(db, &store)?
+                || coven_database_domains::history::own_states::holds(db, &store)?)))
+}
+
+/// The snapshot to take of `selected` for a raise to `version`. None while the
+/// raise waits, and when a later migration replaced the capture.
 pub fn prepare(
     db: &StoreSql,
     _schema: &WriteSchema,
@@ -247,6 +277,9 @@ pub fn prepare(
     selected: &Audience,
     version: u32,
 ) -> Result<Option<RaiseCapture>, DbError> {
+    if waits(db, selected)? {
+        return Ok(None);
+    }
     db.execute(
         "UPDATE _coven_raise_captures SET covers=?1 WHERE audience=?2 AND version=?3",
         params![coven_database_base::sequence::applied(db)?.to_be_bytes(), selected, version],
@@ -272,9 +305,10 @@ pub fn provisional(db: &StoreSql) -> Result<Vec<(Audience, u32, u64)>, DbError> 
     )?)
 }
 
-/// The raise captures of `device`.
+/// The raise captures of `device`, the store's first: its raise goes before the
+/// circles' (§18.3).
 pub fn captures(db: &StoreSql, device: DeviceId) -> Result<Vec<RaiseCapture>, DbError> {
-    Ok(db.query(
+    let mut captures = db.query(
         "SELECT audience,version,through,covers FROM _coven_raise_captures ORDER BY audience",
         [],
         |r| {
@@ -285,7 +319,9 @@ pub fn captures(db: &StoreSql, device: DeviceId) -> Result<Vec<RaiseCapture>, Db
                 covers: counter(r.get(3)?)?,
             })
         },
-    )?)
+    )?;
+    captures.sort_by(|a, b| a.audience.cmp(&b.audience));
+    Ok(captures)
 }
 
 /// Refuse the raise snapshot of `id`'s audience at `version` unless its

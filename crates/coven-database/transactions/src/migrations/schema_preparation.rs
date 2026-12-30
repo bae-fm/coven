@@ -238,11 +238,6 @@ pub fn prepare_schema(
                     tables.to_vec(),
                     schema.clone(),
                 )?;
-                // Coven rebuilds a circle that still waits for its rebuild to
-                // this migration's version, in this migration's transaction.
-                if let Some(marker) = marker {
-                    coven_database_base::reload_gate::follow(db, marker)?;
-                }
                 if let Some(marker) = marker {
                     crate::migrations::raise_capture::capture(db, &schema, marker, supported)?;
                 }

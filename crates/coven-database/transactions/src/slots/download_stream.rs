@@ -142,17 +142,16 @@ impl PreparedWrite<'_> {
 /// only after all parts authenticate. Before the write merges, or is consumed
 /// refused, `reach` puts back the kept rows it reaches beside the queue
 /// (§6.2); a reload passes none, having put back every kept row first.
-/// `ahead` is the breaking version a rebuild's write above its database's
-/// version needs: the write doesn't wait, and each of its changes is kept as a
-/// frozen lost value (§18.3).
+/// `replayed` is how a rebuild reads the write, which doesn't wait there for a
+/// newer app (§18.3).
 pub fn stage_selected(
     database: &StoreSql,
     call: &StoreCall<'_>,
     schema: &coven_database_base::write_schema::WriteSchema,
-    write: PreparedWrite<'_>,
+    write: &PreparedWrite<'_>,
     slot: coven_merge::Slot,
     refused: bool,
-    ahead: Option<u32>,
+    replayed: &crate::slots::interpretation::Replayed,
     selected: impl Fn(&coven_merge::Audience) -> bool,
     reach: Option<&mut crate::slots::queued_writes::Reach>,
 ) -> Result<(), coven_database_base::DbError> {
@@ -168,7 +167,7 @@ pub fn stage_selected(
     // have read decides nothing (§14.1).
     if !refused {
         coven_database_domains::merge::write_commit::check_reads(database, &write.header.header)?;
-        if ahead.is_none() {
+        if replayed.ahead.is_none() {
             if let Some(wait) =
                 coven_database_base::download::prerequisite(database, call, &write.header.header)?
             {
@@ -225,7 +224,14 @@ pub fn stage_selected(
             dismissed,
         )?;
     }
-    if !refused {
+    if refused {
+        if call.local_device() == Some(original_header.header.position.device) {
+            coven_database_domains::history::own_states::judged_refused(
+                database,
+                original_header.header.position.number,
+            )?;
+        }
+    } else {
         crate::slots::download_stage::stage(
             database,
             call,
@@ -233,7 +239,7 @@ pub fn stage_selected(
             &original_header.header,
             &opened,
             Some(slot),
-            ahead,
+            replayed,
             |audience| Ok(selected(audience)),
         )?;
     }
@@ -249,7 +255,7 @@ pub fn stage_selected(
 pub fn read_authenticated(
     database: &StoreSql,
     schema: &coven_database_base::write_schema::WriteSchema,
-    write: PreparedWrite<'_>,
+    write: &PreparedWrite<'_>,
     refused: bool,
     selected: impl Fn(&coven_merge::Audience) -> bool,
     mut consume: impl FnMut(
@@ -264,8 +270,8 @@ pub fn read_authenticated(
         coven_database_base::received_migration::converts(&schema.conversions, own.schema_version);
     let mut evidence =
         own.disposition == coven_format::write::WriteDisposition::Migration && schema.has_owners();
-    for (header, part) in write.header.parts.iter().zip(write.parts) {
-        let Some(part) = part.filter(|_| selected(&header.audience)) else {
+    for (header, part) in write.header.parts.iter().zip(&write.parts) {
+        let Some(part) = part.as_ref().filter(|_| selected(&header.audience)) else {
             continue;
         };
         let mut kept = authorship::PartLeaves::default();

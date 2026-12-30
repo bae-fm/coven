@@ -612,6 +612,59 @@ pub(crate) fn holds(
         .unwrap_or(false))
 }
 
+/// Whether this device has `change` as accepted: it holds something of its row,
+/// or has an entry. This holds for a change whose entry no device can have
+/// forgotten yet.
+pub fn accepted(db: &StoreSql, call: &StoreCall<'_>, change: &ChangeId) -> Result<bool, DbError> {
+    let Some(stored) = coven_database_base::write_metadata::stored_write(db, change.write)? else {
+        return Ok(false);
+    };
+    let row = &change.row;
+    let entry: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM _coven_past_changes WHERE write_id=?1 AND table_name=?2 AND key=?3 AND audience=?4)",
+        params![stored.ordinal, row.table, row.key, &row.audience],
+        |r| r.get(0),
+    )?;
+    Ok(entry || holds(db, call, &stored, row)?)
+}
+
+/// Whether the row of `source`, which a change names for the row's generation
+/// `generation`, can have it from there. A rebuild runs a migration over other
+/// rows than its device had, so a migration write may have made no such generation
+/// (§9.5): the row then lacks it, or has it from a later write. Any other write
+/// makes on each device what it made on its own.
+pub fn founds(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    source: &ChangeId,
+    generation: u64,
+) -> Result<bool, DbError> {
+    if !crate::history::shared_reads::migration_write(db, source.write)? {
+        return Ok(true);
+    }
+    let Some(stored) = coven_database_base::write_metadata::stored_write(db, source.write)? else {
+        // Nothing here tells of it, and `counts` finds that.
+        return Ok(true);
+    };
+    let version = coven_database_base::transaction_constants::schema_version(db, call)?;
+    let row = &source.row;
+    let Some(table) = source_names::table(db, stored.schema_version, &row.table, version)? else {
+        return Ok(false);
+    };
+    let made = db
+        .query(
+            "SELECT w.timestamp FROM _coven_rows r JOIN _coven_writes w ON w.id=r.write_id
+             WHERE r.table_name=?1 AND r.key=?2 AND r.audience=?3 AND r.generation=?4",
+            params![table, row.key, &row.audience, generation.to_be_bytes().as_slice()],
+            |r| r.get::<_, Vec<u8>>(0),
+        )?
+        .pop();
+    Ok(match made {
+        Some(made) => decoded(merge_fields::decode_timestamp(&made))? <= stored.timestamp,
+        None => false,
+    })
+}
+
 /// Whether `source` counts for the write of `header`. One whose write hasn't
 /// landed waits.
 pub fn counts(

@@ -29,6 +29,18 @@ pub(crate) struct OpenInputs {
     pub(crate) build: coven_database_base::BuildId,
 }
 
+impl OpenInputs {
+    /// The versions of the app's breaking migrations, in order.
+    pub(crate) fn breaking(&self) -> Vec<u32> {
+        use coven_database_transactions::migrations::migration::MigrationKind;
+        self.migrations
+            .iter()
+            .filter(|migration| matches!(migration.kind, MigrationKind::Breaking(_)))
+            .map(|migration| migration.version)
+            .collect()
+    }
+}
+
 /// Choices needed to open the database part of a store.
 pub struct DatabaseBuilder {
     directory: StoreDir,
@@ -149,21 +161,13 @@ impl DatabaseBuilder {
     }
 
     /// Open a rebuild's store for the migrations it hasn't run: their
-    /// breaking migration writes are made under `header`, the migration write
-    /// the device's real database queued for the rebuild (§18.3).
-    pub(crate) fn rebuilding(mut self, header: coven_format::write::WriteHeader) -> Self {
+    /// breaking migrations make the migration write `write` (§18.3).
+    pub(crate) fn rebuilding(
+        mut self,
+        write: coven_database_transactions::migrations::migration_run::RebuildWrite,
+    ) -> Self {
         self.installation =
-            coven_database_transactions::migrations::migration_run::Installation::Rebuilding(
-                header,
-            );
-        self
-    }
-
-    /// Open a rebuild's store for the migrations that bring it to a circle's
-    /// version, which make no migration write, capture or wait (§18.3).
-    pub(crate) fn rebuilding_store(mut self) -> Self {
-        self.installation =
-            coven_database_transactions::migrations::migration_run::Installation::RebuildingStore;
+            coven_database_transactions::migrations::migration_run::Installation::Rebuilding(write);
         self
     }
 
@@ -475,6 +479,7 @@ impl DatabaseBuilder {
                 )?;
                 let db = &*writer;
                 coven_database_base::pending::forget_causes(db)?;
+                coven_database_base::reload_gate::retry_rebuilds(db)?;
                 let mut write_schema = coven_database_base::write_schema::WriteSchema::of(
                     db,
                     call,

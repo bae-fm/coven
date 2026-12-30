@@ -13,6 +13,7 @@ use coven_foundation::{
     task::HeardBugs,
 };
 use coven_merge::Audience;
+use coven_sync::test_support::app_updates;
 use coven_sync::test_support::group::{Device, Group};
 use coven_sync_sequence::test_support::MadeStores;
 
@@ -133,10 +134,7 @@ async fn make_rows(ana: &Device, audience: &str) {
 /// has to raise.
 async fn raise(device: &Device) {
     device.sync.pass().await.unwrap();
-    for capture in device.database().raise_captures().await.unwrap() {
-        let operations = device.sync.operations();
-        operations.raise_schema(capture.audience, capture.version).await.unwrap();
-    }
+    app_updates::raise(device).await;
     device.sync.pass().await.unwrap();
 }
 

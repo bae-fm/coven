@@ -19,29 +19,72 @@ use std::collections::BTreeSet;
 pub struct Rebuilt<'a> {
     /// The circle.
     pub circle: coven_merge::Audience,
-    /// The device's migration marker its rebuild ran under.
+    /// The marker that the rebuild's first step ran under.
     pub marker: coven_merge::WriteId,
     /// How the device journals the raises of its captures.
     pub operation: Option<&'a crate::migrations::migration::MigrationOperation>,
 }
 
-/// Load an audience's snapshot and apply what follows it.
-pub fn load<P: coven_database_base::PendingValue>(
+/// Load an audience's snapshot and apply what follows it. `inputs` are the
+/// prepared snapshots, which `reload` names by their places, and `again` prepares
+/// them once more if the load turns a verdict and runs again (§18.5).
+pub fn load<'a, P: coven_database_base::PendingValue>(
     database: &mut StoreSql,
     call: &StoreCall<'_>,
     before: &StoreSql,
     before_call: &StoreCall<'_>,
     schema: &WriteSchema,
-    reload: crate::SnapshotReload<
-        PreparedSnapshot<'_>,
-        crate::slots::download_stream::PreparedWrite<'_>,
-    >,
+    reload: &crate::SnapshotReload<usize, crate::slots::download_stream::PreparedWrite<'_>>,
+    inputs: Vec<PreparedSnapshot<'a>>,
+    mut again: impl FnMut() -> Result<Vec<PreparedSnapshot<'a>>, DbError>,
     files: &crate::local::file_write::WriteFiles<'_>,
     progress: &mut ProgressReport<LoadStep>,
-    rebuilding: Option<coven_database_base::snapshot_coverage::Rebuilding>,
+    rebuilding: Option<&coven_database_base::snapshot_coverage::Rebuilding>,
     joining: Option<&crate::local::joining_write::JoiningHook>,
     now: std::time::SystemTime,
-    rebuilt: Option<Rebuilt<'_>>,
+    rebuilt: Option<&Rebuilt<'_>>,
+) -> Result<(), DbError> {
+    let mut first = Some(inputs);
+    crate::migrations::rebuild_wait::until_settled(|turned| {
+        let inputs = match first.take() {
+            Some(inputs) => inputs,
+            None => again()?,
+        };
+        load_once::<P>(
+            database,
+            call,
+            before,
+            before_call,
+            schema,
+            reload,
+            inputs,
+            files,
+            progress,
+            rebuilding,
+            joining,
+            now,
+            rebuilt,
+            turned,
+        )
+    })
+}
+
+/// One run of `load`, with the audiences of `turned` waiting from its start.
+fn load_once<P: coven_database_base::PendingValue>(
+    database: &mut StoreSql,
+    call: &StoreCall<'_>,
+    before: &StoreSql,
+    before_call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    reload: &crate::SnapshotReload<usize, crate::slots::download_stream::PreparedWrite<'_>>,
+    inputs: Vec<PreparedSnapshot<'_>>,
+    files: &crate::local::file_write::WriteFiles<'_>,
+    progress: &mut ProgressReport<LoadStep>,
+    rebuilding: Option<&coven_database_base::snapshot_coverage::Rebuilding>,
+    joining: Option<&crate::local::joining_write::JoiningHook>,
+    now: std::time::SystemTime,
+    rebuilt: Option<&Rebuilt<'_>>,
+    turned: &crate::migrations::rebuild_wait::Turned,
 ) -> Result<(), DbError> {
     // A load's transaction may register this device or end the last wait, and
     // the app's joining write runs in it when it is due (§13.2).
@@ -70,47 +113,79 @@ pub fn load<P: coven_database_base::PendingValue>(
             member,
             authorship: _,
         } = reload;
+        let target = *target;
+        let mut inputs: Vec<_> = inputs.into_iter().map(Some).collect();
         let current = coven_database_base::sequence::applied(database)?;
         if target < current {
             return Err(invalid("reload target precedes committed applied slot"));
         }
         call.set_reset_change(Some(coven_database_base::store_call::ResetChange::Slot(target)));
-        // The audiences that waited before this load: their parts stay unread
-        // unless it loads them.
-        let waiting = coven_database_base::reload_gate::rebuilding(database)?;
-        coven_database_domains::store::store_state_tables::replace(database, &state)?;
+        let readable = |state: &coven_database_base::StoreState| -> BTreeSet<_> {
+            call.local_device()
+                .and_then(|device| state.devices.get(&device))
+                .map(|device| state.readable_audiences(&device.member).into_iter().collect())
+                .unwrap_or_default()
+        };
+        let read_before =
+            readable(&coven_database_domains::store::store_state_tables::read(database)?);
+        coven_database_domains::store::store_state_tables::replace(database, state)?;
         coven_database_domains::store::store_state_tables::record_installation(
             database,
             call.local_device()
                 .ok_or(DbError::Invariant { what: "a writer connection observes this device" })?,
-            member,
+            *member,
         )?;
         let waited = coven_database_base::reload_gate::reloading_audiences(database)?;
-        crate::migrations::rebuild_wait::release(database, call, &state, waited)?;
+        crate::migrations::rebuild_wait::release(database, call, state, waited)?;
+        turned.begin::<P>(database, call)?;
         coven_database_domains::sending::provider_access::adopt::<P>(
             database,
             call,
-            &provider_access,
+            provider_access,
         )?;
         if cutoffs.iter().any(|(slot, _)| slot.get() > target) {
             return Err(invalid("cut-off exceeds reload target"));
         }
-        coven_database_base::sequence::replace_cutoffs(database, cutoffs)?;
-        let resets = crate::slots::write_boundary::replace(database, boundaries)?;
+        coven_database_base::sequence::replace_cutoffs(database, cutoffs.clone())?;
+        let resets = crate::slots::write_boundary::replace(database, boundaries.clone())?;
         if !resets.is_empty() {
             coven_database_base::pending::reset(database)?;
         }
+        // The install ends the own state of the circle that this device rebuilt.
+        let made = match rebuilt {
+            Some(rebuilt) => {
+                coven_database_domains::history::own_states::state(database, &rebuilt.circle)?
+                    .and_then(|own| own.made)
+            }
+            None => None,
+        };
         let mut coverage = match rebuilding {
             Some(rebuilding) => {
                 coven_database_base::snapshot_coverage::SnapshotCoverage::rebuilding(
-                    target, rebuilding,
+                    target,
+                    rebuilding.clone(),
                 )
             }
             None => coven_database_base::snapshot_coverage::SnapshotCoverage::new(target),
         };
         coven_database_domains::staging::staged_rows::begin(database)?;
+        // The rows of an audience that goes on waiting stay as the app reads
+        // them.
+        let installed: BTreeSet<_> = snapshots
+            .iter()
+            .filter_map(|source| match source {
+                crate::SnapshotSource::Stored { id, .. } => Some(&id.audience),
+                crate::SnapshotSource::Empty(audience, _) => Some(audience),
+                crate::SnapshotSource::Current(_) | crate::SnapshotSource::Continued(_) => None,
+            })
+            .collect();
+        let waiting: BTreeSet<_> = coven_database_base::reload_gate::reloading_audiences(database)?
+            .into_iter()
+            .chain(rebuilds.iter().map(crate::Unloaded::audience))
+            .filter(|audience| !installed.contains(audience))
+            .collect();
         let mut touched =
-            coven_database_domains::history::published::restore(database, call, schema)?;
+            coven_database_domains::history::published::restore(database, call, schema, &waiting)?;
         coven_database_domains::history::snapshot_state::create_tables(database)?;
         crate::snapshots::snapshot_install::create_tables(database, schema)?;
         let mut selected = BTreeSet::new();
@@ -121,19 +196,30 @@ pub fn load<P: coven_database_base::PendingValue>(
         begin_installing(schema, stored, progress);
         for source in snapshots {
             match source {
+                // The parts of an audience that waits pass unread, as when a
+                // slot applies (§18.5).
+                crate::SnapshotSource::Current(audience) if waiting.contains(audience) => {
+                    coverage.gated(current)?;
+                }
                 crate::SnapshotSource::Current(audience) => {
-                    if waiting.contains_key(&audience) {
-                        coverage.gated(current)?;
-                    } else {
-                        coverage.loaded(audience, current)?;
-                    }
+                    coverage.loaded(audience.clone(), current)?;
+                }
+                crate::SnapshotSource::Continued(audience) => {
+                    let covers = current
+                        .checked_sub(1)
+                        .ok_or_else(|| invalid("a load continues a slot that was applied"))?;
+                    coverage.loaded(audience.clone(), covers)?;
                 }
                 crate::SnapshotSource::Stored { id, input } => {
                     if !selected.insert(id.audience.clone()) {
                         return Err(invalid("reload repeats an audience"));
                     }
-                    let own = rebuilt.as_ref().is_some_and(|rebuilt| rebuilt.circle == id.audience);
-                    let pending = pending_stops(database, &id, own)?;
+                    let own = rebuilt.is_some_and(|rebuilt| rebuilt.circle == id.audience);
+                    let pending = pending_stops(database, id, own)?;
+                    let input = inputs
+                        .get_mut(*input)
+                        .and_then(Option::take)
+                        .ok_or(DbError::Invariant { what: "a load reads each staging once" })?;
                     let header = read(database, call, schema, input, pending, progress).map_err(
                         |error| SnapshotError::Body {
                             snapshot: id.clone(),
@@ -154,18 +240,18 @@ pub fn load<P: coven_database_base::PendingValue>(
                         return Err(invalid("reload repeats an audience"));
                     }
                     coven_database_domains::history::snapshot_state::begin(
-                        database, call, schema, &audience,
+                        database, call, schema, audience,
                     )?;
-                    coven_database_domains::store::ownership::clear_audience(database, &audience)?;
+                    coven_database_domains::store::ownership::clear_audience(database, audience)?;
                     coven_database_domains::history::snapshot_evidence::clear_attestations(
-                        database, &audience,
+                        database, audience,
                     )?;
-                    coven_database_domains::staging::staged_rows::replace(database, &audience)?;
-                    coverage.loaded(audience, covers)?;
+                    coven_database_domains::staging::staged_rows::replace(database, audience)?;
+                    coverage.loaded(audience.clone(), *covers)?;
                 }
             }
         }
-        for unloaded in &rebuilds {
+        for unloaded in rebuilds {
             match unloaded {
                 crate::Unloaded::Store { covers, history } => {
                     coverage.gated(*covers)?;
@@ -183,14 +269,26 @@ pub fn load<P: coven_database_base::PendingValue>(
         }
         coven_database_domains::history::snapshot_state::drop_tables(database)?;
         crate::snapshots::snapshot_writes::apply::<P>(
-            database, call, schema, slots, &roles, &coverage, progress,
+            database, call, schema, slots, roles, &coverage, progress,
         )?;
         for audience in &selected {
             coven_database_base::reload_gate::clear_reload(database, audience)?;
+            if let Some(device) = call.local_device() {
+                coven_database_domains::history::own_states::judge_landed(
+                    database, call, device, audience,
+                )?;
+            }
         }
         // A rebuild's database holds no wait of its own (§18.3).
         if !coverage.is_rebuild() {
-            let gated: Vec<_> = rebuilds.iter().map(crate::Unloaded::audience).collect();
+            let gated: Vec<_> = rebuilds
+                .iter()
+                .map(crate::Unloaded::audience)
+                .map(|audience| crate::migrations::rebuild_wait::Below {
+                    newly_readable: !read_before.contains(&audience),
+                    audience,
+                })
+                .collect();
             crate::migrations::rebuild_wait::begin::<P>(database, call, schema, now, &gated)?;
         }
         if let Some(rebuilt) = rebuilt {
@@ -202,9 +300,11 @@ pub fn load<P: coven_database_base::PendingValue>(
                 call,
                 &rebuilt.circle,
                 rebuilt.marker,
+                made,
                 rebuilt.operation,
             )?;
         }
+        coven_database_domains::history::own_states::forget_captured(database)?;
         // The removal rules run only where they can reach; every other
         // installed row shows its merged values (§8.4).
         let deleted = coven_database_domains::store::store_state_tables::deleted_circles(database)?;
@@ -219,6 +319,7 @@ pub fn load<P: coven_database_base::PendingValue>(
             crate::slots::queued_writes::Refold::Whole,
             crate::slots::download_stage::Judging::All,
         )?;
+        turned.check(database, call)?;
         let region = crate::slots::download_stage::rules(
             database,
             call,
@@ -243,7 +344,7 @@ pub fn load<P: coven_database_base::PendingValue>(
         crate::snapshots::file_candidates::count_candidates_from(database, target)?;
         files.before_commit()?;
         if let Some(operation) = operation {
-            coven_database_domains::sending::operation::advance(database, &operation)?;
+            coven_database_domains::sending::operation::advance(database, operation)?;
         }
         coven_database_domains::sending::operation::end_on_stop(database)?;
         Ok(((), true))

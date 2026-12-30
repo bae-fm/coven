@@ -150,6 +150,7 @@ fn reason_json(reason: &PendingReason) -> Value {
             failure: FileSourceFailure::Changed | FileSourceFailure::Integrity,
             ..
         } => json!("originalChanged"),
+        PendingReason::RebuildFailed => json!("rebuildFailed"),
         PendingReason::Failed(failure) => json!({"failed": local_name(*failure)}),
         PendingReason::Rejected(_) => json!("rejected"),
         PendingReason::Cleanup { operation, cleanup } => {
@@ -229,6 +230,7 @@ fn reasons() -> Vec<PendingReason> {
         PendingReason::FileUnavailable(FileMissingReason::Source(FileSourceFailure::Integrity)),
         original(FileSourceFailure::Missing),
         original(FileSourceFailure::Changed),
+        PendingReason::RebuildFailed,
         PendingReason::Rejected(OperationRejection::TargetGone(EntryTarget::Member(member()))),
         PendingReason::Paused,
         PendingReason::Removed(Removal::Device),

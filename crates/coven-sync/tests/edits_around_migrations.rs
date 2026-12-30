@@ -174,6 +174,26 @@ async fn a_note_made_again_before_a_migration_takes_a_later_edit() {
     each_reads(vec![ana, ben], TITLES, &["ben"]).await;
 }
 
+/// Ben edits on the old app and doesn't send. Ana's raise to version 3 lands,
+/// and Ben's app updates to version 3 and then to version 5 before he sends. His
+/// title goes through both migrations.
+#[tokio::test]
+async fn a_queued_old_edit_goes_through_each_later_migration() {
+    let breaking = Breaking::Upper;
+    let (group, [ana, ben, _]) = three(breaking).await;
+    let new = App::new(breaking);
+    edit(&ben, "UPDATE notes SET title='ben'").await;
+    let ana = update_app(&group, ana, new).await;
+    ana.sync.pass().await.unwrap();
+    raise(&ana).await;
+    let ben = update_app(&group, ben, new).await;
+    let ben = update_app(&group, ben, new.at(5)).await;
+    settle(&[&ben]).await;
+    let ana = update_app(&group, ana, new.at(5)).await;
+    settle(&[&ana, &ben]).await;
+    each_reads(vec![ana, ben], TITLES, &["BEN."]).await;
+}
+
 /// Ben edits on the old app and doesn't send. His app updates to version 3 and
 /// then to version 5 with the edit still in its queue, so both migrations read
 /// it, and his title goes through both. Ana loads his raise.
@@ -218,7 +238,7 @@ async fn a_queued_old_edit_counts_after_an_addition_and_its_own_devices_raise() 
     let new = App::new(breaking).raising_in_passes();
     edit(&ben, "UPDATE notes SET title='ben'").await;
     let ben = update_app(&group, ben, new).await;
-    // Ben sends, and raises his private circle, before he can raise the store.
+    // Ben sends before he can raise the store.
     ben.storage.set_faults(refuse_snapshots(&group, &ben, &[Audience::Store])).await;
     send(&ben).await;
     let later = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3600);
@@ -246,6 +266,9 @@ async fn a_queued_old_edit_counts_after_an_addition_and_its_own_devices_raise() 
     assert!(history.state.reached(&Audience::Store) < 3);
     group.clock.set(later + std::time::Duration::from_secs(3600));
     let ben = update_app(&group, ben, new.at(4)).await;
+    let raise = ben.database().operations().await.unwrap();
+    let raise = raise.iter().find(|operation| operation.kind == "sequence").unwrap().id;
+    ben.retry_pending_operation(raise).await.unwrap();
     let ana = update_app(&group, ana, new.at(4)).await;
     settle(&[&ben, &ana]).await;
     each_reads(vec![ana, ben], TITLES, &["BEN"]).await;
@@ -560,11 +583,6 @@ async fn an_edit_of_a_device_that_joins_at_the_raise_counts() {
     edit(&carol, "UPDATE notes SET color='green'").await;
     let ana = update_app(&group, ana, new).await;
     ana.sync.pass().await.unwrap();
-    for capture in ana.database().raise_captures().await.unwrap() {
-        if capture.audience != Audience::Store {
-            ana.sync.operations().raise_schema(capture.audience, capture.version).await.unwrap();
-        }
-    }
     refuse_a_raises_entry(&group, &ana).await;
     let refused = ana.sync.operations().raise_schema(Audience::Store, 3).await;
     assert!(refused.is_err(), "{refused:?}");
@@ -573,7 +591,7 @@ async fn an_edit_of_a_device_that_joins_at_the_raise_counts() {
     carol.sync.pass().await.unwrap();
     let operation = ana.database().operations().await.unwrap()[0].id;
     ana.retry_pending_operation(operation).await.unwrap();
-    raise(&ana).await;
+    settle(&[&ana]).await;
     ben.database().close().await.unwrap();
     let laptop = newcomer(&group, &ana, new).await;
     assert_eq!(read(laptop.database(), COLORS).await, ["red"]);

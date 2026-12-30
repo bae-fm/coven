@@ -158,6 +158,32 @@ pub fn keep(db: &StoreSql, migration: &MigrationWrite) -> Result<(), DbError> {
     Ok(())
 }
 
+/// Whether `write` is a migration write.
+pub fn migration_write(db: &StoreSql, write: WriteId) -> Result<bool, DbError> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM _coven_migration_writes WHERE device=?1 AND number=?2)",
+        params![write.device, write.number.to_be_bytes().as_slice()],
+        |r| r.get(0),
+    )?)
+}
+
+/// The migration writes of `device` numbered from `from` on, oldest first: each
+/// one's number, the slot its header had read through, and the newest breaking
+/// version its app had.
+pub fn markers(
+    db: &StoreSql,
+    device: DeviceId,
+    from: u64,
+) -> Result<Vec<(u64, u64, u32)>, DbError> {
+    Ok(db.query(
+        "SELECT m.number,m.read_through,
+           coalesce((SELECT max(version) FROM _coven_conversion_schemas c WHERE c.version<=m.schema_version),0)
+         FROM _coven_migration_writes m WHERE m.device=?1 AND m.number>=?2 ORDER BY m.number",
+        params![device, from.to_be_bytes().as_slice()],
+        |r| Ok((counter(r.get(0)?)?, counter(r.get(1)?)?, r.get(2)?)),
+    )?)
+}
+
 /// The migration writes that landed, in snapshot order (format.md D7.8).
 pub fn landed(db: &StoreSql) -> Result<Vec<MigrationWrite>, DbError> {
     let mut landed = Vec::new();

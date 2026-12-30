@@ -1,14 +1,18 @@
 //! Per-audience starting slots during one atomic reload.
 use crate::{snapshot_error::invalid, DbError};
 use coven_merge::{Audience, Slot};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 /// What a rebuild's load is told about the app besides its slots.
+#[derive(Clone)]
 pub struct Rebuilding {
     /// The last slot whose store parts the rebuild reads.
     pub store_through: u64,
     /// The versions of the app's breaking migrations, which the rebuild's
     /// database, at an older version, doesn't know.
     pub breaking: Vec<u32>,
+    /// This device's changes of the store that the store refused, which the
+    /// rebuild leaves out.
+    pub left_out: Vec<coven_format::write_sources::ChangeId>,
 }
 /// Which slot each audience's loaded snapshot covers, while a load or rebuild
 /// runs.
@@ -50,6 +54,15 @@ impl SnapshotCoverage {
     pub fn needed(&self, version: u32) -> Option<u32> {
         let rebuilding = self.rebuilding.as_ref()?;
         rebuilding.breaking.iter().copied().filter(|breaking| *breaking <= version).max()
+    }
+    /// The rows whose change by `write` a rebuild leaves out.
+    pub fn left_out(&self, write: coven_merge::WriteId) -> BTreeSet<coven_merge::RowId> {
+        self.rebuilding
+            .iter()
+            .flat_map(|rebuilding| &rebuilding.left_out)
+            .filter(|change| change.write == write)
+            .map(|change| change.row.clone())
+            .collect()
     }
     /// Whether an audience's snapshot covers slots before the target.
     pub fn is_rebuild(&self) -> bool {

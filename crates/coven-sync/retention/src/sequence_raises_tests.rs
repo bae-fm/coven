@@ -367,7 +367,7 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
     assert!(queued[0].parts.is_empty());
     let waiting = ben.database().rebuilds_waiting().await.unwrap();
     assert_eq!(waiting.len(), 1);
-    assert_eq!(waiting[&Audience::Circle(garden)], Some(marker.position));
+    assert_eq!(waiting[&Audience::Circle(garden)].marker, Some(marker.position));
     assert!(ben.database().pending::<coven_sync_base::PendingRecord>().await.unwrap().iter().any(
         |record| record.reason
             == coven_sync_base::PendingReason::Waits(coven_sync_base::Prerequisite::Reload(
@@ -408,13 +408,12 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
 /// Ben's app migrated before Ana, still on the old app, added him to Garden,
 /// where she had pinned. No device that migrated holds Garden's rows at
 /// version 2, so Ben rebuilds it: once his marker has a slot he migrates
-/// Garden and the store as they were when he started reading it, reads on to
-/// the end of the sequence, holds Ana's first pin at version 2 and raises
-/// Garden and the store. Her second pin landed after the slot he started
-/// reading at, so it is a late write, which this migration drops into lost
-/// values, as it would on a device that held Garden then (§18.6). Ana's
-/// update finds both raised and loads them. A pin Ben makes after the rebuild
-/// waits for Garden's raise and then sends (§18.3).
+/// Garden and the store as they were at that place, reads on to the end of the
+/// sequence, holds Ana's pins at version 2 and raises the store and Garden. Her
+/// second pin landed after the slot he started reading at and before his marker,
+/// so his migration ran over it and nothing of it is lost. Ana's update finds both
+/// raised and loads them. A pin Ben makes after the rebuild waits for Garden's
+/// raise and then sends (§18.3).
 #[tokio::test]
 async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who_joined() {
     use coven_merge::Audience;
@@ -439,7 +438,10 @@ async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who
     }
     assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
     assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
-    assert_eq!(pins(ben.database()).await, [(before.to_string(), "before".to_string())]);
+    assert_eq!(
+        pins(ben.database()).await,
+        [(before.to_string(), "before".to_string()), (after.to_string(), "after".to_string())]
+    );
     for _ in 0..3 {
         ben.retention.pass().await.unwrap();
     }
@@ -462,7 +464,7 @@ async fn a_circle_joined_after_migrating_is_rebuilt_and_raised_by_the_member_who
     assert!(ana.database.raise_captures().await.unwrap().is_empty());
     ana.retention.pass().await.unwrap();
     assert_eq!(pins(ana.database()).await, pins(ben.database()).await);
-    assert_eq!(pins(ana.database()).await.len(), 2);
+    assert_eq!(pins(ana.database()).await.len(), 3);
     for device in [&ana, &ben] {
         device.database.close().await.unwrap();
     }
@@ -625,10 +627,10 @@ async fn a_circle_deleted_while_it_awaits_its_rebuild_waits_no_more() {
 }
 
 /// Garden waits for Ben's rebuild when his app runs a second breaking
-/// migration. The rebuild now reaches that migration's version, so it runs
-/// under that migration's write (§18.4).
+/// migration. That migration is one more step of the rebuild, which starts under
+/// the marker it had (§18.3).
 #[tokio::test]
-async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
+async fn a_second_breaking_migration_is_one_more_step_of_a_waiting_rebuild() {
     use coven_merge::Audience;
     let (group, ana, ben, garden) = garden_before_ben().await;
     ana.operations
@@ -640,7 +642,7 @@ async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
         .unwrap();
     ben.retention.pass().await.unwrap();
     ben.retention.pass().await.unwrap();
-    let first = ben.database().rebuilds_waiting().await.unwrap()[&Audience::Circle(garden)];
+    let first = ben.database().rebuilds_waiting().await.unwrap()[&Audience::Circle(garden)].marker;
 
     group.version.store(4, std::sync::atomic::Ordering::SeqCst);
     let ben = group.reopen(ben).await;
@@ -648,8 +650,11 @@ async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
     let marker = &queued.last().unwrap().header;
     assert_eq!(marker.schema_version, 4);
     let waiting = ben.database().rebuilds_waiting().await.unwrap();
-    assert_eq!(waiting[&Audience::Circle(garden)], Some(marker.position));
-    assert_ne!(waiting[&Audience::Circle(garden)], first);
+    assert_eq!(waiting[&Audience::Circle(garden)].marker, first);
+    for _ in 0..8 {
+        ben.retention.pass().await.unwrap();
+    }
+    assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
     for device in [&ana, &ben] {
         device.database.close().await.unwrap();
     }

@@ -629,8 +629,15 @@ async fn a_write_beside_a_kept_row_keeps_the_first_capture_and_the_new_rows_empt
     assert!(new_row.cells().is_empty());
     assert_eq!(published(&db, "notes"), 2);
     let put_back = db.inspect_writer_schema(|db, call, schema| {
-        db.transaction(|db| coven_database_domains::history::published::restore(db, call, schema))
-            .unwrap()
+        db.transaction(|db| {
+            coven_database_domains::history::published::restore(
+                db,
+                call,
+                schema,
+                &Default::default(),
+            )
+        })
+        .unwrap()
     });
     assert_eq!(
         put_back,

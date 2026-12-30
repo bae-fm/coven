@@ -432,9 +432,10 @@ impl PendingReason {
                     by: by.clone(),
                 }))
             }
-            Self::Refused(_) | Self::FileUnavailable(_) | Self::Original { .. } => {
-                Some(Named::Failed)
-            }
+            Self::Refused(_)
+            | Self::FileUnavailable(_)
+            | Self::Original { .. }
+            | Self::RebuildFailed => Some(Named::Failed),
             Self::Failed(LocalFailure::Shutdown) => None,
             Self::Failed(
                 LocalFailure::Database
@@ -490,6 +491,7 @@ impl PendingReason {
             | Self::AccessRemains { .. }
             | Self::FileUnavailable(_)
             | Self::Original { .. }
+            | Self::RebuildFailed
             | Self::Failed(_)
             | Self::Rejected(_)
             | Self::Cleanup { .. }
@@ -522,6 +524,7 @@ impl PendingReason {
             | Self::AccessRemains { .. }
             | Self::FileUnavailable(_)
             | Self::Original { .. }
+            | Self::RebuildFailed
             | Self::Failed(_)
             | Self::Rejected(_)
             | Self::Cleanup { .. }

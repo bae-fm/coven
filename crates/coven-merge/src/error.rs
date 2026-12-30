@@ -64,15 +64,9 @@ pub enum MergeError {
     /// Stored generations must be contiguous from one through the current one.
     #[error("stored generation {0} is missing or out of order")]
     GenerationGap(u64),
-    /// Each generation must be stamped after the preceding generation.
-    #[error("stored generation {0} is not stamped after its predecessor")]
-    GenerationTimestamp(u64),
     /// A deleted row cannot retain winning cells.
     #[error("deleted row has winning cells")]
     DeletedRowHasCells,
-    /// A cell's setter cannot precede the start of its incarnation.
-    #[error("cell {0} precedes its incarnation")]
-    CellBeforeIncarnation(String),
     /// A lost record has an invalid incarnation or canonical replacer.
     #[error("invalid lost value {0:?}")]
     InvalidLostValue(LostKey),

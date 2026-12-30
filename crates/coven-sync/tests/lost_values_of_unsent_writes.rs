@@ -15,6 +15,7 @@ use coven_foundation::{
     task::HeardBugs,
 };
 use coven_merge::Audience;
+use coven_sync::test_support::app_updates::{raise, settle};
 use coven_sync::test_support::group::{Device, Group};
 use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
 use std::sync::Arc;
@@ -231,39 +232,6 @@ async fn edit(device: &Device, sql: impl Into<String>) {
         .unwrap();
 }
 
-/// Run passes on `devices`, and raise each audience that a device's migration
-/// write has landed for, until each has sent its writes and read the others'.
-async fn settle(devices: &[&Device]) {
-    for _ in 0..4 {
-        for device in devices {
-            device.sync.pass().await.unwrap();
-            raise(device).await;
-        }
-    }
-    for device in devices {
-        assert!(device.database().waiting_snapshot_headers().await.unwrap().is_empty());
-        assert!(device.database().raise_captures().await.unwrap().is_empty());
-    }
-}
-
-/// Raise each audience that `device` still has to raise and has sent the
-/// migration's write for.
-async fn raise(device: &Device) {
-    if !device.database().operations().await.unwrap().is_empty() {
-        return;
-    }
-    for capture in device.database().raise_captures().await.unwrap() {
-        let left = device.database().raise_captures().await.unwrap();
-        let unsent = device.database().waiting_snapshot_headers().await.unwrap();
-        if left.iter().any(|left| left.audience == capture.audience)
-            && unsent.iter().all(|frame| frame.header.position > capture.through)
-        {
-            let operations = device.sync.operations();
-            operations.raise_schema(capture.audience, capture.version).await.unwrap();
-        }
-    }
-}
-
 /// Ana's app updates to `breaking` and raises the store.
 async fn raised_by(group: &Group, ana: Device, breaking: Breaking) -> Device {
     let ana = update_app(group, ana, Some(breaking)).await;
@@ -348,6 +316,39 @@ coven_foundation::test_cases! {
     an_excluded_unsent_edit_stays_when_a_local_table_takes_the_name(Breaking::LocalTakesNotes);
 }
 
+/// Ana's and Ben's edits of one draft land, so one is a lost value. The migration
+/// drops the drafts, over Ben's unsent edit of a board, which lands with `role`.
+/// Both devices list the draft's lost value, and the board's when it is refused.
+async fn a_lost_value_of_a_table_that_the_migration_drops(role: MemberRole, losses: usize) {
+    let breaking = Breaking::DropDrafts;
+    let (group, [ana, ben]) = two().await;
+    edit(&ana, "UPDATE drafts SET title='ana'").await;
+    edit(&ben, "UPDATE drafts SET title='ben'").await;
+    for device in [&ana, &ben, &ana] {
+        device.sync.pass().await.unwrap();
+    }
+    assert_eq!(lost(&ben).await.len(), 1);
+    edit(&ben, "UPDATE boards SET title='ben'").await;
+    let ben = update_app(&group, ben, Some(breaking)).await;
+    if role == MemberRole::Member {
+        ben_is(&ana, &ben, role).await;
+    }
+    settle(&[&ben]).await;
+    let ana = update_app(&group, ana, Some(breaking)).await;
+    settle(&[&ben, &ana]).await;
+    assert_eq!(lost(&ben).await.len(), losses);
+    assert_eq!(lost(&ana).await, lost(&ben).await);
+    assert_eq!(snapshot_losses(&ana).await, snapshot_losses(&ben).await);
+    close([ana, ben]).await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_lost_value_of_a_table_that_the_migration_drops;
+    a_dropped_tables_lost_value_stays_beside_an_edit_that_counts(MemberRole::Admin, 1);
+    a_dropped_tables_lost_value_stays_after_a_rebuild(MemberRole::Member, 2);
+}
+
 /// The same edit, dismissed before it lands: the dismissal goes after it.
 #[tokio::test]
 async fn an_unsent_dismissal_of_an_unsent_lost_value_lands_after_it() {
@@ -386,8 +387,10 @@ enum First {
 }
 
 /// Ben edits the admins' table and doesn't send. His edit is refused while he
-/// is no admin, and his app renames the table. Once he is an admin again, the
-/// edit counts and leaves no lost value.
+/// is no admin, and his app renames the table. Whether the edit counts turns
+/// after the migration read it, so his app shows what it showed until the store
+/// is rebuilt. Once he is an admin again, the edit counts and leaves no lost
+/// value.
 async fn a_refused_unsent_edit_of_a_renamed_table_counts_again(first: First) {
     let breaking = Breaking::RenameBoards;
     let (group, [ana, ben]) = two().await;
@@ -407,16 +410,20 @@ async fn a_refused_unsent_edit_of_a_renamed_table_counts_again(first: First) {
             update_app(&group, ben, Some(breaking)).await
         }
     };
-    assert_eq!(lost(&ben).await.len(), 1);
-    assert_eq!(titles(ben.database(), "plans").await, ["first"]);
+    let (shown, losses) = match first {
+        First::Rename => ("ben", 0),
+        First::Refusal => ("first", 1),
+    };
+    assert_eq!(titles(ben.database(), "plans").await, [shown]);
+    assert_eq!(lost(&ben).await.len(), losses);
 
     ben_is(&ana, &ben, MemberRole::Admin).await;
     ben.read_forward().await;
-    assert_eq!(titles(ben.database(), "plans").await, ["ben"]);
-    assert_eq!(lost(&ben).await, []);
+    assert_eq!(titles(ben.database(), "plans").await, [shown]);
     let ana = update_app(&group, ana, Some(breaking)).await;
     settle(&[&ben, &ana]).await;
     for device in [&ana, &ben] {
+        assert_eq!(titles(device.database(), "plans").await, ["ben"]);
         assert_eq!(lost(device).await, []);
         assert_eq!(snapshot_losses(device).await, []);
     }
@@ -456,7 +463,7 @@ async fn a_counted_edit_leaves_no_file_reference_under_its_old_name() {
     ben.read_forward().await;
     let ben = update_app(&group, ben, Some(breaking)).await;
     ben_is(&ana, &ben, MemberRole::Admin).await;
-    ben.read_forward().await;
+    settle(&[&ben]).await;
     assert_eq!(titles(ben.database(), "scraps").await, ["ben"]);
     assert_eq!(lost(&ben).await, []);
 

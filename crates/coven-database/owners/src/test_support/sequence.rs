@@ -161,7 +161,7 @@ impl StoreDatabase {
     ) -> Result<ApplyOutcome, DbError>
     where
         R: std::io::Read + Send + 'static,
-        F: FnOnce() -> Result<(), DbError> + Send + 'static,
+        F: Fn() -> Result<(), DbError> + Send + 'static,
     {
         self.apply_next(write, crate::test_utils::idle_writers(), authenticate).await
     }
@@ -174,7 +174,7 @@ impl StoreDatabase {
     ) -> Result<ApplyOutcome, DbError>
     where
         R: std::io::Read + Send + 'static,
-        F: FnOnce() -> Result<(), DbError> + Send + 'static,
+        F: Fn() -> Result<(), DbError> + Send + 'static,
     {
         let device = write.header.header.position.device;
         let number = write.header.header.position.number;

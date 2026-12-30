@@ -14,6 +14,7 @@ pub use migrations::migration::{
     newest_breaking_version, Migration, MigrationContext, MigrationOutcome,
 };
 pub use migrations::raise_capture::RaiseCapture;
+pub use migrations::rebuild_wait::{RebuildPlan, RebuildStep};
 pub use slots::download_stream::{DownloadedPartStream, DownloadedWriteStream, WriteAuthorship};
 pub use slots::sequence_apply::{AdminEffect, IncomingSlot, SlotContent};
 pub use slots::write_boundary::BoundaryCoverage;
