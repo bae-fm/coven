@@ -7604,6 +7604,26 @@ than the coverage already announced for that audience. Of two announcements with
 equal coverage, the later one is the one devices use. There is no deadline for
 an upload; a slow upload simply announces later.
 
+**A store snapshot and its announcement have one key.** Ana's laptop uploads a
+store snapshot, and Ben replaces the store's key before the laptop announces it.
+The announcement's slot would get the new key, and so would the floor that names
+it (§16.4), while the snapshot has the old one. So the laptop deletes what it
+uploaded and takes the snapshot again under the new key
+([`old_body_strands`](proofs/sequence/CovenSequence/FloorKey.lean)).
+
+**A device takes no store snapshot while a removed member has the newest store
+key.** Carol replaces the store's key while Ana removes Ben. Carol's copy to Ben
+lands before his removal, and the entry that introduces her key lands after Ana
+has replaced the key too. Ben can open what is under Carol's key, so a new body
+can't have it (§12.2). A new device looks for Carol's key alone, so a body under
+Ana's would strand it. The request fails with `KeyUnavailable`, and the
+operation waits. The same pass or a later one replaces the key, and then the
+snapshot is taken
+([`capture_waits`](proofs/sequence/CovenSequence/FloorKey.lean)). A device that
+took it under Ana's key would delete it before announcing it and take it again,
+without end
+([`older_key_never_announces`](proofs/sequence/CovenSequence/FloorKey.lean)).
+
 **Announcing and loading are separate.** Applying an announcement reads no
 snapshot: the announcement is signed and carries the coverage, the breaking
 version, the purpose and a hash of the snapshot. A device reads the body when it
@@ -7769,7 +7789,8 @@ moves `first` to 161 and slots 1 to 160 are deleted (§16.6).
 
 - **Every named snapshot covers at least `first - 1`,** so nothing deleted is
   lost. A named snapshot usually covers more: the names follow each new
-  announcement at once, while `first` waits for grace.
+  announcement at once, while `first` waits for grace. After the store's key is
+  replaced, both wait for the store's next snapshot (below).
 - **It names every introduced audience that holds a part or has a snapshot:**
   the store, and every circle that some writes slot carries a part for or some
   snapshot is announced for, including deleted circles and those the writer
@@ -7795,6 +7816,20 @@ moves `first` to 161 and slots 1 to 160 are deleted (§16.6).
   `at`. The writer has applied every selected snapshot's announcement, so
   `at` covers at least `first - 1`. A copy below `first` is therefore captured
   before retention can delete its slot.
+- **Its store snapshot has the floor's own key.** Ana replaces her pair, which
+  replaces the store's key (§12.3), and then Gifts gets a newer snapshot. A floor
+  that named it now would have copies of the new store key alone, while the
+  store's snapshot, from before the replacement, has the old one. Ana's new phone
+  looks for one store key, finds the new one in the floor, and couldn't open the
+  store's snapshot
+  ([`floor_under_new_key_strands`](proofs/sequence/CovenSequence/FloorKey.lean)).
+  So a device writes no floor until the store has a snapshot under the new key.
+  The current floor stays. It has the copies of the old key, and the slots that it
+  keeps have the copies of the new key. That wait ends at the latest once
+  the replacement's own slot passes grace, which asks for a store snapshot
+  (§16.2). A circle's snapshot can be older than the replacement: the store
+  snapshot's history has the copies of each older store key and of each circle
+  key.
 - **It takes effect when written,** even while old slots still sit in storage.
 
 **The pointer and the body.** The pointer's clear prefix carries the store
@@ -8056,7 +8091,8 @@ A floor write makes two choices for each introduced audience:
 The name always covers at least as much as the snapshot past grace, because
 coverage never decreases from one announcement to the next. So the floor still
 covers `first - 1`. A device writes a new floor whenever either choice moves
-forward; one that moves only the names deletes nothing. A device with deletion
+forward and the newest store snapshot has the store's current key (§16.4); one
+that moves only the names deletes nothing. A device with deletion
 permission:
 
 1. journals the new floor and the deletions it plans;
@@ -8098,7 +8134,8 @@ for the announcement, including that time's resolution (§20.5). An old provider
 time or a fast deleting clock can shorten the wait to zero. Grace spares short
 absences a full reload; correctness, including a joiner's key scan, does not need
 it. Grace bounds only `first`. No new device waits for it: the floor names each
-new snapshot as soon as it is announced.
+new snapshot as soon as it is announced, except while it waits for a store
+snapshot under a new key (§16.4).
 
 That publication time is read from the announcement's slot, so retention
 considers only announcements at or above `first`, whose slots are kept. The slot
@@ -17057,6 +17094,8 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A region without a file row whose track is taken out, a row with no reason of its own, shows it | `Releases.without_children` | `proofs/merge/CovenMerge/Install.lean` | §16.5 |
 | *Body.* A region without a row that a part of its schema fails on with an SQL error shows it | `Unanswered.without_unanswered` | `proofs/merge/CovenMerge/Install.lean` | §16.5 |
 | When the set of audiences changes, each loads its own prefix at the common target and is rebuilt from its eligible originals; a new circle keeps the queue | `reload_sound`, `new_circle_keeps_queue` | `proofs/sequence/CovenSequence/QueueReload.lean` | §16.5 |
+| Whenever the store's key is replaced or a removed member gets it, the key that seals a floor, whose copies it carries, opens the store snapshot it names and the slot of its announcement; a store snapshot under the next key lets the next floor name it | `scanned_key_opens_start`, `floor_moves_on` | `proofs/sequence/CovenSequence/FloorKey.lean` | §16.2, §16.4 |
+| *Body.* A new device can't open the store snapshot when a floor doesn't wait for one under its own key, or when a snapshot uploaded before the replacement is announced after it. While a removed member has the newest key, a device takes no store snapshot; one that took it under an older key would never announce it | `floor_under_new_key_strands`, `old_body_strands`, `capture_waits`, `older_key_never_announces` | `proofs/sequence/CovenSequence/FloorKey.lean` | §16.2, §16.4 |
 | Applying the selected announcements places the floor capture after every deleted slot; a needed copy below `first` is captured, while one at or above it remains readable | `capture_covers_floor`, `floor_captures_deleted_copy`, `kept_copy_readable` | `proofs/sequence/CovenSequence/JoinScan.lean` | §16.4, §16.6 |
 | A miss before a claimed copy requires a fresh floor read; even with intervening retention, that read supplies the copy or advances the scan | `miss_requires_refresh`, `raced_miss_recovers` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2, §16.6 |
 | A floor needs coverage for every introduced audience that holds a part or has a snapshot, and for no other: one with neither never holds it back, an uncovered one with a part does, complete coverage places the floor past the covered cut, and no slot below `first` holds a part its audience's named snapshot doesn't cover | `floor_requires_every_audience`, `complete_coverage_advances`, `floor_covered`, `part_audience_blocks_floor`, `part_audience_is_named`, `bare_audience_never_blocks`, `floor_loses_no_part` | `proofs/sequence/CovenSequence/Retention.lean` | §16.4, §16.6 |

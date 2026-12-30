@@ -34,6 +34,23 @@ impl StoreDatabase {
         .await
     }
 
+    /// The original object of the kept slot `slot`, one of
+    /// [`Self::original_slots`].
+    pub async fn original_slot(&self, slot: coven_merge::Slot) -> Result<Vec<u8>, DbError> {
+        self.call(move |inner| {
+            inner.access.with_committed(|db, _| {
+                db.query(
+                    "SELECT record FROM _coven_slot_records WHERE slot=?1",
+                    [slot.get().to_be_bytes()],
+                    |row| row.get(0),
+                )?
+                .pop()
+                .ok_or(DbError::DamagedDatabase)
+            })
+        })
+        .await
+    }
+
     /// Greatest locally reserved claim number, including finished journals.
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn claim_counter(&self) -> Result<u64, DbError> {

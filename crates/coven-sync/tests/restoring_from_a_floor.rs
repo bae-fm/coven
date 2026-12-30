@@ -3,8 +3,11 @@
 //! budget without retaining it (§16.2, §21.1).
 
 #![cfg(feature = "test-utils")]
-use coven_storage::{ObjectPath, Storage};
-use coven_sync::test_support::group::{insert, insert_large_note, rows, Device, Group};
+use coven_format::admin::StoreChange;
+use coven_foundation::id_source::CircleId;
+use coven_merge::Audience;
+use coven_storage::{test_utils::Faults, ObjectPath, ObjectPrefix, Storage, StorageFailure};
+use coven_sync::test_support::group::{insert, insert_large_note, pin, pins, rows, Device, Group};
 use coven_sync::{DamagedObject, Refusal, SyncError};
 use coven_sync_objects::snapshot_object;
 use coven_sync_sequence::test_support::MadeStores;
@@ -17,7 +20,7 @@ async fn a_restored_device_opens_the_floor_copies_when_old_slots_are_deleted() {
     insert(ana.database(), "a", "covered by the snapshot").await;
     ana.sync.pass().await.unwrap();
     let covered = ana.database().applied_slot().await.unwrap();
-    ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     group
         .clock
         .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
@@ -59,7 +62,7 @@ async fn a_restored_device_starts_from_a_fresh_snapshot_while_every_slot_is_kept
         insert(ana.database(), id, title).await;
         ana.sync.pass().await.unwrap();
     }
-    let announced = ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+    let announced = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     let covers = ana.history().await.announcements[&announced].covers;
     insert(ana.database(), "d", "after the snapshot").await;
     ana.sync.pass().await.unwrap();
@@ -117,7 +120,7 @@ async fn floor_snapshot_of_large_notes(group: &Group) -> Device {
             let ana = group.created().await;
             large_notes(ana.database()).await;
             ana.sync.pass().await.unwrap();
-            ana.sync.operations().snapshot(coven_merge::Audience::Store).await.unwrap();
+            ana.sync.operations().snapshot(Audience::Store).await.unwrap();
             group.clock.set(past_grace);
             ana.sync.pass().await.unwrap();
             group.made([&ana], ()).await
@@ -268,6 +271,165 @@ async fn a_tampered_snapshot_body_is_refused_for_its_digest() {
     assert!(rows(laptop.database()).await.is_empty());
     assert_eq!(laptop.database().applied_slot().await.unwrap(), 0);
     for device in [&ana, &laptop] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// Ana's store with a large note and a pin in a circle, and the snapshots of
+/// both that its floor names. The large note keeps the store's small later
+/// changes from asking for a snapshot.
+async fn store_and_circle_snapshots(group: &Group) -> (Device, CircleId) {
+    static SNAPSHOTS: MadeStores<CircleId> = MadeStores::new();
+    let ([ana], gifts) = SNAPSHOTS
+        .copy_into(group, |storage| async move {
+            let group = Group::on(storage);
+            let ana = group.created().await;
+            let gifts = ana.invites().create_circle("Gifts".into()).await.unwrap();
+            insert_large_note(ana.database(), "large").await;
+            pin(ana.database(), "00000000-0000-4000-8000-000000000001", gifts, "scarf").await;
+            ana.sync.pass().await.unwrap();
+            ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
+            ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+            ana.sync.pass().await.unwrap();
+            assert_eq!(ana.stored_floor().await.header.snapshots.len(), 2);
+            group.made([&ana], gifts).await
+        })
+        .await;
+    (group.open_copy(ana).await, gifts)
+}
+
+/// Ana's new laptop loads what her Mac has.
+async fn restores_from(group: &Group, ana: &Device) {
+    let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
+    laptop.sync.pass().await.unwrap();
+    assert_eq!(rows(laptop.database()).await, rows(ana.database()).await);
+    assert_eq!(pins(laptop.database()).await, pins(ana.database()).await);
+    laptop.database().close().await.unwrap();
+}
+
+/// §16.4: after the store's key is replaced, a floor that names Gifts' next
+/// snapshot would have copies of the new key alone, and the store's snapshot
+/// still has the old one. The floor stays as it is, and a new device starts from
+/// it, until a store snapshot has the new key.
+#[tokio::test]
+async fn a_floor_waits_for_a_store_snapshot_under_the_store_s_new_key() {
+    let group = Group::new();
+    let (ana, gifts) = store_and_circle_snapshots(&group).await;
+    let before = ana.stored_floor().await.header;
+    ana.sync.keys().rotate_key(Audience::Store).await.unwrap();
+    ana.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
+    ana.sync.pass().await.unwrap();
+    assert_eq!(ana.stored_floor().await.header, before, "no floor under the new key");
+    restores_from(&group, &ana).await;
+
+    let store = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    ana.sync.pass().await.unwrap();
+    assert_eq!(ana.stored_floor().await.header.snapshots[0], store);
+    restores_from(&group, &ana).await;
+    ana.database().close().await.unwrap();
+}
+
+/// §16.4: the floor's Gifts announcement is in a slot under the store's old key,
+/// and its store snapshot has the new one. A new device finds the old key's copy
+/// in the store snapshot's history.
+#[tokio::test]
+async fn a_circle_s_announcement_may_have_an_older_store_key_than_the_floor() {
+    let group = Group::new();
+    let (ana, _) = store_and_circle_snapshots(&group).await;
+    let circle = ana.stored_floor().await.header.snapshots[1];
+    ana.sync.keys().rotate_key(Audience::Store).await.unwrap();
+    let store = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    ana.sync.pass().await.unwrap();
+    assert_eq!(ana.stored_floor().await.header.snapshots, [store, circle]);
+    restores_from(&group, &ana).await;
+    ana.database().close().await.unwrap();
+}
+
+/// §16.2: the store's key is replaced after Ana's store snapshot is uploaded and
+/// before it is announced. Announced under the new key, it would still be sealed
+/// with the old one, so Ana takes it again.
+#[tokio::test]
+async fn a_store_snapshot_uploaded_before_the_store_s_key_changes_is_taken_again() {
+    let group = Group::new();
+    let (ana, ben) = group.admitted().await;
+    insert_large_note(ana.database(), "large").await;
+    ana.sync.pass().await.unwrap();
+    ben.sync.pass().await.unwrap();
+    let announcement = ObjectPath::slot(group.store, (ana.through().await + 1).try_into().unwrap());
+    ana.storage
+        .set_faults(Faults {
+            create_failures: [(announcement, (StorageFailure::ProviderUnavailable, 503))].into(),
+            ..Faults::none()
+        })
+        .await;
+    assert!(ana.sync.operations().snapshot(Audience::Store).await.is_err());
+    ana.storage.set_faults(Faults::none()).await;
+    let waiting = ana.database().operations().await.unwrap()[0].id;
+    ben.sync.keys().rotate_key(Audience::Store).await.unwrap();
+    ana.retry_pending_operation(waiting).await.unwrap();
+    ana.sync.pass().await.unwrap();
+    assert_eq!(ana.stored_floor().await.header.snapshots.len(), 1);
+    restores_from(&group, &ana).await;
+    for device in [&ana, &ben] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// §16.2: Carol replaces the store's key while Ana removes Ben. Carol's copy of
+/// her key to Ben lands before his removal, and her entry lands after Ana has
+/// replaced the key too. Ben has the newest key now, and not Ana's. A store
+/// snapshot can have no one key: he could read one under Carol's, and a new
+/// device looks for Carol's alone. Ana takes none until a pass has replaced it.
+#[tokio::test]
+async fn a_store_snapshot_waits_while_a_removed_member_has_the_newest_key() {
+    let group = Group::new();
+    let (ana, ben) = group.admitted().await;
+    let carol = group.device(3).await;
+    group.admit(&ana, &carol).await;
+    insert_large_note(ana.database(), "large").await;
+    ana.sync.pass().await.unwrap();
+    carol.sync.pass().await.unwrap();
+    // Her copies to the three members land, and her entry doesn't yet.
+    let offline_at = async |slot: u64| {
+        let path = ObjectPath::slot(group.store, slot.try_into().unwrap());
+        group
+            .storage
+            .set_faults(Faults {
+                create_failures: [(path, (StorageFailure::ProviderUnavailable, 503))].into(),
+                ..Faults::none()
+            })
+            .await;
+    };
+    offline_at(carol.through().await + 4).await;
+    assert!(carol.sync.keys().rotate_key(Audience::Store).await.is_err());
+    group.storage.set_faults(Faults::none()).await;
+    let rotation = carol.database().operations().await.unwrap()[0].id;
+    ana.sync
+        .operations()
+        .administer(StoreChange::RemoveMember { member: ben.identity.member() })
+        .await
+        .unwrap();
+    ana.sync.keys().rotate_key(Audience::Store).await.unwrap();
+    carol.history.retry_operation(rotation).await.unwrap();
+    // Her entry lands, and she is offline again before she can replace the key
+    // that it introduces.
+    offline_at(ana.through().await + 2).await;
+    carol.sync.pass().await.unwrap();
+    group.storage.set_faults(Faults::none()).await;
+    let uploads =
+        async || group.storage.list(&ObjectPrefix::snapshots(group.store)).await.unwrap().len();
+    let before = uploads().await;
+    let refused = ana.sync.operations().snapshot(Audience::Store).await;
+    assert!(matches!(refused, Err(SyncError::KeyUnavailable { .. })), "{refused:?}");
+    assert_eq!(uploads().await, before, "nothing was captured");
+
+    let waiting = ana.database().operations().await.unwrap()[0].id;
+    ana.sync.pass().await.unwrap();
+    ana.retry_pending_operation(waiting).await.unwrap();
+    ana.sync.pass().await.unwrap();
+    assert_eq!(uploads().await, before + 1);
+    restores_from(&group, &ana).await;
+    for device in [&ana, &ben, &carol] {
         device.database().close().await.unwrap();
     }
 }

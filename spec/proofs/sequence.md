@@ -856,6 +856,17 @@ what make one conditional floor write safe.
   `JoinScanExamples.exponential_probes_miss_approval` and
   `missing_below_existing_is_deleted` show why a missing slot below a kept
   one is read as deleted history, not probed past.
+- That scan ends at one store key, and a floor's copies are of its own sealing
+  key. [`FloorKey`](sequence/CovenSequence/FloorKey.lean) models the
+  replacements of the store's key between a store snapshot's capture, its
+  announcement and the floor that names it. `scanned_key_opens_start` shows that
+  the floor's key opens the snapshot. `old_body_strands` and
+  `floor_under_new_key_strands` show a new device that can't open it when a
+  device leaves out one of the two rules. `capture_waits` shows that a device takes
+  no store snapshot while a removed member has the newest key, and
+  `older_key_never_announces` that one taken under an older key is never
+  announced. `floor_moves_on` shows that a store snapshot after the next
+  replacement ends the wait.
 - A restore or an unlock that finds no key answers from what its scan read
   (`restore`). `second_scan_same_answer` shows that a second scan from the kept
   value (`Kept`) answers the same over unchanged storage.

@@ -98,6 +98,25 @@ impl History {
             .ok_or_else(|| SyncError::Rejected(OperationRejection::NotAllowed))
     }
 
+    /// The one key of an ordinary store snapshot: its body has it, and so do
+    /// its announcement's slot and a floor that names it, whose copies a new
+    /// device finds (§16.4). While a removed member or a replaced credential has
+    /// the newest store key, no key serves all three, and the next replacement
+    /// brings one.
+    pub fn store_snapshot_key(
+        &self,
+        ring: &StoreKeyring,
+        member: MemberId,
+    ) -> Result<KeyId, SyncError> {
+        let sending = self.sending_key(ring, member, &Audience::Store)?;
+        let newest = self.metadata_key(ring)?;
+        if sending == newest {
+            Ok(newest)
+        } else {
+            Err(SyncError::KeyUnavailable { audience: Audience::Store, key: newest })
+        }
+    }
+
     /// The routing of one copy of `key` to each current member of `audience`.
     pub fn routes(&self, audience: &Audience, key: KeyId) -> Vec<KeyCopyPrefix> {
         self.state

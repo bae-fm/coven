@@ -460,6 +460,13 @@ import SequenceApply
 #print axioms CovenSequence.Retention.daily_announcements_advance
 #print axioms CovenSequence.Deadline.selection_advances
 
+#print axioms CovenSequence.FloorKey.scanned_key_opens_start
+#print axioms CovenSequence.FloorKey.capture_waits
+#print axioms CovenSequence.FloorKey.older_key_never_announces
+#print axioms CovenSequence.FloorKey.floor_moves_on
+#print axioms CovenSequence.FloorKey.floor_under_new_key_strands
+#print axioms CovenSequence.FloorKey.old_body_strands
+
 #print axioms CovenSequence.JoinScan.captured_iff
 #print axioms CovenSequence.JoinScan.floor_captures_deleted_copy
 #print axioms CovenSequence.JoinScan.approved_progress

@@ -41,6 +41,7 @@ import CovenSequence.Rejoin
 import CovenSequence.KeyCustody
 import CovenSequence.MemberKeyReplacement
 import CovenSequence.Authorship
+import CovenSequence.FloorKey
 import CovenSequence.JoinScan
 import CovenSequence.JoinScanExamples
 import CovenSequence.InviteLifecycle

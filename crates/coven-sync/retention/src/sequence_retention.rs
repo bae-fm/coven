@@ -4,7 +4,7 @@ use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::operation_kind;
 use coven_database::{NewOperation, OperationRecord};
 use coven_format::sequence::Purpose;
-use coven_foundation::id_source::DeviceId;
+use coven_foundation::id_source::{DeviceId, KeyId};
 use coven_merge::{Audience, Slot};
 use coven_storage::{ObjectPath, StorageFailure, StoredObject};
 use coven_sync_base::{OperationKind, SyncError};
@@ -493,6 +493,12 @@ impl Retention {
         }
 
         let key = session.history().metadata_key(ring)?;
+        // A new device opens the store snapshot with the key its copy in the
+        // floor gives it. After the store's key is replaced, the current floor
+        // stays until a store snapshot has the new key (§16.4).
+        if self.sealing_key(named[0]).await? != key {
+            return Ok(None);
+        }
         // The slots carrying copies of the floor's key: key-copy slots and
         // admissions, each once (D9).
         let copies: BTreeSet<Slot> = session
@@ -515,6 +521,13 @@ impl Retention {
             copies,
             name: format!("floor-{}.sealed", self.ids.new_id()),
         })))
+    }
+
+    /// The store key that seals the applied slot `slot`. A store snapshot's
+    /// announcement has the snapshot's own key (§16.2).
+    async fn sealing_key(&self, slot: Slot) -> Result<KeyId, SyncError> {
+        let original = self.database.original_slot(slot).await?;
+        Ok(coven_format::sealed_slot::BoundedSlot::decode(&original)?.prefix.key)
     }
 
     async fn apply_retention(

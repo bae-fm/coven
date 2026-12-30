@@ -2,7 +2,7 @@
 
 use crate::{
     journaled_operation::{OperationProgress, OperationStep, Request, SequenceOperation},
-    operations_facet::snapshot_capture::{Capture, SnapshotRequest},
+    operations_facet::snapshot_capture::{Capture, SnapshotArtifact, SnapshotRequest},
     Operations,
 };
 use coven_crypto::{MemberIdentity, StoreKeyring};
@@ -796,6 +796,15 @@ impl Operations {
                         }
                     }
                     Request::Snapshot(request) => {
+                        let history = session.history();
+                        let key = match (&request.audience, request.purpose) {
+                            (Audience::Store, Purpose::Ordinary) => {
+                                history.store_snapshot_key(ring, member.member())?
+                            }
+                            (audience, _) => {
+                                history.sending_key(ring, member.member(), audience)?
+                            }
+                        };
                         let number = self.database.reserve_snapshot_number().await?.get();
                         OperationStep::Capturing(Capture {
                             id: coven_format::admin::SnapshotId {
@@ -804,11 +813,7 @@ impl Operations {
                                 number,
                             },
                             purpose: request.purpose,
-                            key: session.history().sending_key(
-                                ring,
-                                member.member(),
-                                &request.audience,
-                            )?,
+                            key,
                             name: format!("snapshot-{number}.sealed"),
                         })
                     }
@@ -862,7 +867,8 @@ impl Operations {
                 }
                 OperationStep::Announcing(ref artifact)
                 | OperationStep::Activating { ref artifact, .. }
-                    if !session.history().preparation_current(&artifact.announcement()) =>
+                    if !session.history().preparation_current(&artifact.announcement())
+                        || Self::has_older_store_key(session, ring, artifact)? =>
                 {
                     // No activation has landed. Its counted announcement
                     // remains history while its unusable body is reclaimed.
@@ -880,6 +886,20 @@ impl Operations {
                 _ => self.claim_step(session, ring, member, &record, &request, &step).await?,
             }
         }
+    }
+
+    /// Whether `artifact` is an ordinary store snapshot sealed before the store's
+    /// key was replaced. Its announcement would have the new key, and a floor
+    /// that names it copies of the new key alone (§16.2, §16.4).
+    fn has_older_store_key(
+        session: &Session,
+        ring: &StoreKeyring,
+        artifact: &SnapshotArtifact,
+    ) -> Result<bool, SyncError> {
+        let capture = &artifact.capture;
+        Ok(capture.id.audience == Audience::Store
+            && capture.purpose == Purpose::Ordinary
+            && capture.key != session.history().metadata_key(ring)?)
     }
 
     /// End the operation's journal row with its outcome, which the app's
