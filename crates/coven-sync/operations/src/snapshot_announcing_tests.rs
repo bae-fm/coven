@@ -173,6 +173,31 @@ async fn a_call_whose_file_adds_nothing_returns_the_other_announcement() {
     close([&ana, &ben]).await;
 }
 
+/// Ana announced the file of a reset whose entry hasn't landed, and Ben's next
+/// file covers more than hers. He names his beside the whole file and not hers,
+/// which is in no usable snapshot, and Ana's device accepts the announcement.
+#[tokio::test]
+async fn a_file_is_announced_without_a_prepared_one_that_covers_less() {
+    let (group, ana, ben, whole) = after_a_whole_file().await;
+    let covered = note(&ana, "b", &[&ben]).await;
+    refuse_slot(&group, covered + 2).await;
+    assert!(ana.operations.reset(Audience::Store).await.is_err());
+    group.storage.set_faults(Faults::none()).await;
+    let through = note(&ben, "c", &[]).await;
+    ben.operations.snapshot(Audience::Store).await.unwrap();
+    let (slot, announced) = newest(&ben).await;
+    assert_eq!(slots_of(&announced), [(ana.device, 0, whole), (ben.device, whole, through)]);
+    {
+        let session = ben.history.lock().await;
+        let prepared = &session.history().announcements[&coven_merge::slot(covered + 1)];
+        assert_eq!((prepared.purpose(), prepared.covers), (Purpose::Reset, covered));
+    }
+
+    ana.sequence.pass().await.unwrap();
+    assert_eq!(ana.history.lock().await.history().announcements[&slot], announced);
+    close([&ana, &ben]).await;
+}
+
 /// Ana resets the store after Ben uploaded a file. He deletes it, and his next
 /// one starts where the reset's ends.
 #[tokio::test]

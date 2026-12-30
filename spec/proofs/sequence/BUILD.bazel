@@ -196,6 +196,7 @@ lean_differential_test(
     cases = [
         "retention_facet::sequence_retention::tests::sequence_audience_coverage_matches_lean",
         "retention_facet::sequence_retention::tests::sequence_daily_retention_matches_lean",
+        "retention_facet::sequence_snapshots::tests::history_of_files::sequence_history_of_files_matches_lean",
     ],
     package = "crates/coven-sync/retention",
     runner = ":sequenceRunner",

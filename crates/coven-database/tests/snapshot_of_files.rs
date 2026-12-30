@@ -531,3 +531,58 @@ async fn files_after_a_rename_have_a_rows_records_under_both_names() {
         db.close().await.unwrap();
     }
 }
+
+/// A raise drops `body`, for which two devices wrote values, so one is lost. A
+/// later version adds `mood`. The raise's file, one from before the addition and
+/// one from after it list the row, and a device that loads the three has what a
+/// device that read the slots has, the lost body among it.
+#[tokio::test]
+async fn files_keep_a_dropped_columns_loss_across_an_added_column() {
+    let dropped = || {
+        let sql = "ALTER TABLE notes DROP COLUMN body";
+        vec![
+            Migration::addition(1, "notes", NOTES),
+            Migration::breaking(2, "no body", sql, OldWrites::Drop, notes()),
+        ]
+    };
+    let added = || {
+        let sql = "ALTER TABLE notes ADD COLUMN mood TEXT";
+        [dropped(), vec![Migration::addition(3, "mood", sql)]].concat()
+    };
+    let ids = SequentialIds::new();
+    let stores: Vec<_> = (0..4).map(|_| TestStore::with_ids(&ids)).collect();
+    let a = stores[0].schema(notes(), NOTES).await.unwrap();
+    let raising = stores[1].schema(notes(), NOTES).await.unwrap();
+    sql(&a, "INSERT INTO notes(id,title,body) VALUES('n','n','')").await.unwrap();
+    publish(&a, &[&a, &raising]).await;
+    sql(&a, "UPDATE notes SET body='from a'").await.unwrap();
+    sql(&raising, "UPDATE notes SET body='from raising'").await.unwrap();
+    publish(&raising, &[&raising, &a]).await;
+    publish(&a, &[&a, &raising]).await;
+    raising.close().await.unwrap();
+    let raising = stores[1].builder(notes(), dropped()).open().await.unwrap();
+    let raise = frames(&raising, Audience::Store).await;
+
+    let read = stores[2].builder(notes(), dropped()).open().await.unwrap();
+    load_raised_files(&read, &raise, &[]).await;
+    let losses = read.lost_values().await.unwrap();
+    assert_eq!(losses.len(), 1);
+    sql(&read, "UPDATE notes SET title='before'").await.unwrap();
+    publish(&read, &[&read]).await;
+    let before = file_after(&read, raise.prefix.through, 2).await;
+    read.close().await.unwrap();
+    let read = stores[2].builder(notes(), added()).open().await.unwrap();
+    sql(&read, "UPDATE notes SET mood='glad'").await.unwrap();
+    publish(&read, &[&read]).await;
+    let after = file_after(&read, before.prefix.through, 3).await;
+    assert_eq!([&before, &after].map(|file| decode(file).0.schema_version), [2, 3]);
+
+    let loaded = stores[3].builder(notes(), added()).open().await.unwrap();
+    load_raised_files(&loaded, &raise, &[before, after]).await;
+    let id = id(Audience::Store);
+    assert_eq!(decode(&capture(&loaded, id.clone()).await), decode(&capture(&read, id).await));
+    assert_eq!(loaded.lost_values().await.unwrap(), losses);
+    for db in [a, raising, read, loaded] {
+        db.close().await.unwrap();
+    }
+}

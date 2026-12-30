@@ -325,6 +325,8 @@ async fn work_a_pass_starts_that_ends_refused_leaves_the_pass_going() {
     }
 }
 
+#[path = "sequence_snapshots_tests/history_of_files.rs"]
+mod history_of_files;
 #[path = "sequence_snapshots_tests/published_snapshots.rs"]
 mod published_snapshots;
 #[path = "sequence_snapshots_tests/unraised_audiences.rs"]

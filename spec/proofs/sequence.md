@@ -2869,6 +2869,11 @@ and settlement comparisons also include deterministic seeded cases.
   her claim slot, so the floor's first kept slot passes it. With one of the
   slots after her claim slot lost, or none, it compares what her settling pass
   reports with `floorCheck`.
+- `coven-sync`'s `sequence_history_of_files_matches_lean` loads a snapshot of
+  several files whose writers forgot different announcements. The test compares
+  the keys that the loaded history accepts, exposes and chooses with the model's.
+  The test also checks that the history of a device that read each slot gives the
+  model the same input.
 - `coven-database` applies write slots and compares visible unique winners,
   permanent owner creations (slot, write number, author and member) and consumed
   cut-off refusals at every prefix.
