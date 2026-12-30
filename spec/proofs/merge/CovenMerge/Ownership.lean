@@ -26,26 +26,69 @@ structure Policy (W Row Table Member : Type) where
   /-- Whether the write's author was an admin in the sequence state just
   before its slot (`CovenSequence.Authority.isAdmin` of that ledger). -/
   admin : W → Bool
+  /-- Whether the device that judges takes the write's change of the row from
+  the records of a migration that it ran itself (`takenFromOwnMigration`). The
+  app's own code made those changes, so no role and no owner limits them. The
+  devices' policies differ in this alone. -/
+  ownMigration : W → Row → Bool := fun _ _ => false
 
 variable {W Row Col Table Member K : Type}
   [DecidableEq W] [DecidableEq Member]
 
 def owner (P : Policy W Row Table Member) (r : Row) : Member := P.author (P.creator r)
 
-def allowed (P : Policy W Row Table Member) (w : W) (r : Row) : Bool :=
+/-- What the table's declaration says of a change that a slot brought. -/
+def tableAllows (P : Policy W Row Table Member) (w : W) (r : Row) : Bool :=
   match P.permission (P.table r) with
   | .anyone => true
   | .owner => decide (P.author w = owner P r)
   | .admin => P.admin w
 
+def allowed (P : Policy W Row Table Member) (w : W) (r : Row) : Bool :=
+  P.ownMigration w r || tableAllows P w r
+
+/-- `here` takes a write's changes in an audience from its own records when it
+wrote the write, the write says that it is a migration, and the audience's rows
+here are ones that the migration made (coven §18.5). `says` is all that the write
+itself tells. -/
+def takenFromOwnMigration {Device Audience : Type} [DecidableEq Device] (device : W → Device)
+    (here : Device) (says : W → Bool) (audience : Row → Audience)
+    (shown : W → Audience → Bool)
+    (w : W) (r : Row) : Bool :=
+  decide (device w = here) && says w && shown w (audience r)
+
+/-- **A received write gets no exemption**, whatever it says of itself: another
+device's write needs its table's permission. -/
+theorem received_needs_permission {Device Audience : Type} [DecidableEq Device]
+    (P : Policy W Row Table Member) (device : W → Device) (here : Device)
+    (says : W → Bool) (audience : Row → Audience) (shown : W → Audience → Bool)
+    (own : P.ownMigration = takenFromOwnMigration device here says audience shown)
+    (w : W) (r : Row) (received : device w ≠ here) : allowed P w r = tableAllows P w r := by
+  simp [allowed, own, takenFromOwnMigration, received]
+
+/-- In an audience whose shared state replaced the migration's rows, the
+migration's write gets no exemption either, whatever other audiences it keeps. -/
+theorem replaced_needs_permission {Device Audience : Type} [DecidableEq Device]
+    (P : Policy W Row Table Member) (device : W → Device) (here : Device)
+    (says : W → Bool) (audience : Row → Audience) (shown : W → Audience → Bool)
+    (own : P.ownMigration = takenFromOwnMigration device here says audience shown)
+    (w : W) (r : Row) (replaced : shown w (audience r) = false) :
+    allowed P w r = tableAllows P w r := by
+  simp [allowed, own, takenFromOwnMigration, replaced]
+
+/-- A migration's changes on the device that ran it need no permission. -/
+theorem own_migration_allowed (P : Policy W Row Table Member) (w : W) (r : Row)
+    (own : P.ownMigration w r = true) : allowed P w r = true := by simp [allowed, own]
+
 theorem opt_out (P : Policy W Row Table Member) (w : W) (r : Row)
-    (h : P.permission (P.table r) = .anyone) : allowed P w r = true := by simp [allowed, h]
+    (h : P.permission (P.table r) = .anyone) : allowed P w r = true := by
+  simp [allowed, tableAllows, h]
 
 /-- A row's creator may change it unless its table is limited to admins. -/
 theorem creator_allowed (P : Policy W Row Table Member) (r : Row)
     (h : P.permission (P.table r) ≠ .admin) :
     allowed P (P.creator r) r = true := by
-  unfold allowed
+  unfold allowed tableAllows
   cases hp : P.permission (P.table r) <;> simp_all [owner]
 
 /-- Moves and reinsertions cannot replace the creator. Different merge states
@@ -54,27 +97,32 @@ theorem owner_fixed (P : Policy W Row Table Member) (a b : Row)
     (same : P.creator a = P.creator b) : owner P a = owner P b := by simp [owner, same]
 
 theorem non_owner_denied (P : Policy W Row Table Member) (w : W) (r : Row)
+    (sent : P.ownMigration w r = false)
     (owned : P.permission (P.table r) = .owner) (other : P.author w ≠ owner P r) :
-    allowed P w r = false := by simp [allowed, owned, other]
+    allowed P w r = false := by simp [allowed, tableAllows, sent, owned, other]
 
 /-- On an admin table, a write whose author was no admin as of its slot may
 not change a row, whoever created it. -/
 theorem non_admin_denied (P : Policy W Row Table Member) (w : W) (r : Row)
+    (sent : P.ownMigration w r = false)
     (limited : P.permission (P.table r) = .admin) (member : P.admin w = false) :
-    allowed P w r = false := by simp [allowed, limited, member]
+    allowed P w r = false := by simp [allowed, tableAllows, sent, limited, member]
 
 /-- On an admin table, a write whose author was an admin as of its slot may
 change any row, whoever created it. -/
 theorem admin_allowed (P : Policy W Row Table Member) (w : W) (r : Row)
     (limited : P.permission (P.table r) = .admin) (admin : P.admin w = true) :
-    allowed P w r = true := by simp [allowed, limited, admin]
+    allowed P w r = true := by simp [allowed, tableAllows, limited, admin]
 
-/-- Rows of one table with one creation give every write the same answer. -/
+/-- Rows of one table with one creation give every write the same answer, when
+the device takes the write's changes of both from a slot or of both from its own
+migration's records. -/
 theorem allowed_fixed (P : Policy W Row Table Member) (w : W) (a b : Row)
-    (creation : P.creator a = P.creator b) (table : P.table a = P.table b) :
+    (creation : P.creator a = P.creator b) (table : P.table a = P.table b)
+    (taken : P.ownMigration w a = P.ownMigration w b) :
     allowed P w a = allowed P w b := by
-  unfold allowed owner
-  rw [creation, table]
+  unfold allowed tableAllows owner
+  rw [creation, table, taken]
 
 /-- Snapshot verification supplies the same owner enforced by the filter.
 The policy's authors come from authenticated write identities; creation

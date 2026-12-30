@@ -182,6 +182,9 @@ open CovenMerge
 #print axioms Ownership.non_admin_denied
 #print axioms Ownership.admin_allowed
 #print axioms Ownership.allowed_fixed
+#print axioms Ownership.received_needs_permission
+#print axioms Ownership.replaced_needs_permission
+#print axioms Ownership.own_migration_allowed
 #print axioms Ownership.guard_recorded
 #print axioms Ownership.excluded_recorded
 #print axioms Ownership.converges
@@ -268,6 +271,8 @@ open CovenMerge
 #print axioms Ownership.Admission.statement_allowed
 #print axioms Ownership.Admission.statement_admin
 #print axioms Ownership.Admission.every_applied_statement_admin
+#print axioms Ownership.Admission.own_migration_kept
+#print axioms Ownership.Admission.own_migration_source_dropped
 #print axioms Ownership.Admission.dropped_contributing_root_no_effect
 #print axioms Ownership.CascadeAuthorization.trigger_cannot_claim_foreign
 #print axioms Ownership.ForeignKeyExamples.coalesced_actions_keep_both_causes

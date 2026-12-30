@@ -783,7 +783,8 @@ and reinsertions. The cell merge's generation setter does not select ownership.
 `Admission.statement_authorized` proves the direct-target permission, including
 a row whose direct and derived effects coalesce;
 `every_applied_statement_authorized` proves it for every change that enters the
-filtered history, on every device and for every valid authored history.
+filtered history, for every valid authored history, except a change that the
+device takes from its own migration's records (below).
 Shared-trigger writes have direct origin, even when an FK action fires the
 trigger. A derived label grants no permission by itself. `Evidence` separates the
 proposed payload from the receiver's `Execution`, which supplies actual direct
@@ -794,12 +795,13 @@ is reconstructed, never taken from an unverified sender label.
 in the sequence state just before the write's slot: `Authority.isAdmin` of
 the ledger that [the sequence proof](sequence/CovenSequence/Authority.lean)
 judges admin entries against (`applied_membership_authorized`). Like the
-creator, it is an input to this model. `allowed` lets a write change an admin
-table's row directly exactly when its author was an admin then, whoever
-created the row (`non_admin_denied`, `admin_allowed`).
+creator, it is an input to this model. `tableAllows` lets a write change an
+admin table's row directly exactly when its author was an admin then, whoever
+created the row (`non_admin_denied`, `admin_allowed`). `allowed` is `tableAllows`
+or the exemption for the device's own migration (below).
 `Admission.statement_allowed` proves that every kept statement or trigger
-target passes its table's permission, and `statement_admin` and
-`every_applied_statement_admin` state it for admin tables. A refused change
+target passes `allowed`. For a change that a slot brought, `statement_admin` and
+`every_applied_statement_admin` say that an admin wrote it. A refused change
 names `notAdmin` as its cause instead of an owner (`refusal`). Foreign-key
 actions follow the rule they follow on owned rows: the exact consequence of
 an authorized direct change needs no permission of its own.
@@ -808,6 +810,17 @@ before their slots made to an admin table's row. The same changes survive as
 under the owner rule (`demoted_same_base`, `demoted_keeps_unrelated`).
 `promoted_applies` keeps them once the member was promoted before their
 slots.
+
+**A device's own migration.** `Policy.ownMigration` says whether the judging
+device takes a write's change of a row from the records of a migration it ran
+itself. `allowed` asks for no permission then (`own_migration_allowed`), so such
+a change is kept when its payload is what the migration did
+(`own_migration_kept`), and is lost when it used a dropped source
+(`own_migration_source_dropped`). `takenFromOwnMigration` says when a device uses
+the exemption: it wrote the write, and the rows of the changed row's audience are
+the migration's there. Another device's write that calls itself a migration gets
+none (`received_needs_permission`), and neither does the device's own in an
+audience whose shared state replaced those rows (`replaced_needs_permission`).
 
 **Exact foreign-key consequences.** `ForeignKey.evaluate` starts at a direct
 change in this same write, checked against its target's owner. Each subsequent
@@ -892,7 +905,10 @@ are not new authored edits or fabricated lost values.
 
 **Agreement and termination.** `Admission.result_converges` includes the
 merged state, final view, ordinary losses, rejected changes and derived causal
-records in every causal order of the same authenticated inputs. Permission and
+records in every causal order of the same authenticated inputs, for devices with
+the same `ownMigration`. The device that ran a migration takes that migration's
+changes, which the others get from the raise's snapshot, and it agrees with them
+once it loads a shared state. Permission and
 FK verification use those inputs, not an arrival prefix. Certificate order is
 part of the canonical reconstructed evidence. `dropped_order_independent`
 proves that changing the enumeration of the same change set cannot change
@@ -1116,7 +1132,9 @@ album while it carries Ana's track (`Album.foreign_track_refuses`).
 the writer, a non-admin's copy of an admin table's row included.
 `copy_refused` proves such a copy fails `Admission.check` whatever origin a
 sender proposes, and its loss names the original owner; `admitted_permitted`
-proves admitted copies mean a permitted move.
+proves admitted copies mean a permitted move. These three are about a move that
+an app's write makes. A copy that a device takes from its own migration's
+records needs no permission there (above).
 
 **Authorship a snapshot carries.** `OwnerSnapshotAuthors.lean` models the
 evidence behind a snapshot's claims that a write created a row or set a present

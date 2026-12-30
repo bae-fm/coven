@@ -123,7 +123,7 @@ theorem per_change_keeps_unrelated :
 theorem non_owner_loss :
     (loss history valid provenance permission values first .intrude false).map (fun l => l.cause) =
       some (.notOwner 0) := by
-  simp [loss, permission, first, history, allowed, policy, owner, changeLoss]
+  simp [loss, permission, first, history, allowed, tableAllows, policy, owner, changeLoss]
 
 theorem dependent_loss :
     (loss history valid provenance permission values first .dependent false).map (fun l => l.cause) =
@@ -135,7 +135,8 @@ theorem dependent_loss :
     change [Write.create, .intrude].filter (fun a => !DataDependency.retained evidence a false) = [.intrude]
     simp [retained]
   simp only [loss, first, List.mem_cons, reduceCtorEq, or_true,
-    true_or, ↓reduceIte, history, Option.bind_some, permission, allowed, policy, owner]
+    true_or, ↓reduceIte, history, Option.bind_some, permission, allowed, tableAllows,
+    policy, owner]
   change (if DataDependency.dependsOnDropped evidence .dependent false then
     some (changeLoss .dependent false 1 (values .dependent false)
       (.dependency ((DataDependency.droppedSources evidence .dependent false).map (·, false))))
@@ -164,7 +165,8 @@ theorem demoted_same_base : base (adminPermission false) = base permission := by
 theorem demoted_loss :
     (loss history valid provenance (adminPermission false) values first .intrude false).map
       (fun l => l.cause) = some .notAdmin := by
-  simp [loss, adminPermission, first, history, allowed, adminPolicy, policy, refusal, changeLoss]
+  simp [loss, adminPermission, first, history, allowed, tableAllows, adminPolicy, policy, refusal,
+    changeLoss]
 
 theorem demoted_keeps_unrelated :
     (merged history valid provenance (adminPermission false) first).cell false () = some .create ∧
@@ -217,7 +219,7 @@ theorem promoted_applies :
   · have independent : DataDependency.dependsOnDropped promotedEvidence .intrude false = false :=
       DataDependency.retained_not_dependent _ _ _ (promoted_retained .intrude false)
     simp only [loss, first, List.mem_cons, reduceCtorEq, true_or, or_true, ↓reduceIte, history,
-      Option.bind_some, adminPermission, allowed, adminPolicy, policy]
+      Option.bind_some, adminPermission, allowed, tableAllows, adminPolicy, policy]
     change (if DataDependency.dependsOnDropped promotedEvidence .intrude false then _ else none) = none
     rw [independent]
     rfl

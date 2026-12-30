@@ -57,10 +57,11 @@ theorem direct_allowed (P : Policy W Row Table Member) (E : Evidence W Row Paylo
   exact kept.1
 
 theorem direct_authorized (P : Policy W Row Table Member) (E : Evidence W Row Payload)
-    (w : W) (r : Row) (origin : (E.execution w).origin r = .direct)
+    (w : W) (r : Row) (sent : P.ownMigration w r = false)
+    (origin : (E.execution w).origin r = .direct)
     (owned : P.permission (P.table r) = .owner) (kept : check P E w r = true) :
     P.author w = owner P r := by
-  simpa [allowed, owned] using direct_allowed P E w r origin kept
+  simpa [allowed, tableAllows, sent, owned] using direct_allowed P E w r origin kept
 
 /-- Coalescing a row with an FK action does not hide a direct edit. Every
 actual statement/trigger target must still pass its own permission. -/
@@ -74,18 +75,21 @@ theorem statement_allowed (P : Policy W Row Table Member) (E : Evidence W Row Pa
     simpa [target] using kept.1
 
 theorem statement_authorized (P : Policy W Row Table Member) (E : Evidence W Row Payload)
-    (w : W) (r : Row) (target : ((E.execution w).directPayload r).isSome = true)
+    (w : W) (r : Row) (sent : P.ownMigration w r = false)
+    (target : ((E.execution w).directPayload r).isSome = true)
     (owned : P.permission (P.table r) = .owner) (kept : check P E w r = true) :
     P.author w = owner P r := by
-  simpa [allowed, owned] using statement_allowed P E w r target kept
+  simpa [allowed, tableAllows, sent, owned] using statement_allowed P E w r target kept
 
 /-- A kept statement or trigger target of an admin table was written by an
-admin as of the write's slot, whoever created the row. -/
+admin as of the write's slot, whoever created the row, unless the device takes
+the change from its own migration's records. -/
 theorem statement_admin (P : Policy W Row Table Member) (E : Evidence W Row Payload)
-    (w : W) (r : Row) (target : ((E.execution w).directPayload r).isSome = true)
+    (w : W) (r : Row) (sent : P.ownMigration w r = false)
+    (target : ((E.execution w).directPayload r).isSome = true)
     (limited : P.permission (P.table r) = .admin) (kept : check P E w r = true) :
     P.admin w = true := by
-  simpa [allowed, limited] using statement_allowed P E w r target kept
+  simpa [allowed, tableAllows, sent, limited] using statement_allowed P E w r target kept
 
 theorem derived_exact (P : Policy W Row Table Member) (E : Evidence W Row Payload)
     (w : W) (r : Row) (d : Derivation Row) (origin : (E.execution w).origin r = .foreign d)
@@ -266,36 +270,41 @@ theorem applied_checked (M : Writes W Row Col) (valid : Valid M)
 theorem every_applied_direct_authorized (M : Writes W Row Col) (valid : Valid M)
     (p : DataDependency.Authored M) (P : Policy W Row Table Member)
     (E : Evidence W Row Payload) (D : Dependencies W Row) (prior : W → Row → Option (Cause W Member Row))
-    (w : W) (r : Row) (ch : Change Col) (origin : (E.execution w).origin r = .direct)
+    (w : W) (r : Row) (ch : Change Col)
+    (sent : P.ownMigration w r = false) (origin : (E.execution w).origin r = .direct)
     (owned : P.permission (P.table r) = .owner)
     (applied : (DataDependency.effective M valid p (base (guard P E D prior))).chg w r = some ch) :
     P.author w = owner P r :=
-  direct_authorized P E w r origin owned (applied_checked M valid p P E D prior w r ch applied)
+  direct_authorized P E w r sent origin owned (applied_checked M valid p P E D prior w r ch applied)
 
 theorem every_applied_statement_authorized (M : Writes W Row Col) (valid : Valid M)
     (p : DataDependency.Authored M) (P : Policy W Row Table Member)
     (E : Evidence W Row Payload) (D : Dependencies W Row)
     (prior : W → Row → Option (Cause W Member Row))
     (w : W) (r : Row) (ch : Change Col)
+    (sent : P.ownMigration w r = false)
     (target : ((E.execution w).directPayload r).isSome = true)
     (owned : P.permission (P.table r) = .owner)
     (applied : (DataDependency.effective M valid p (base (guard P E D prior))).chg w r = some ch) :
     P.author w = owner P r :=
-  statement_authorized P E w r target owned (applied_checked M valid p P E D prior w r ch applied)
+  statement_authorized P E w r sent target owned
+    (applied_checked M valid p P E D prior w r ch applied)
 
 /-- **Only admins change an admin table directly.** Every statement or
-trigger target of an admin table that enters the filtered history, on every
-device, was written by a member who was an admin as of the write's slot. -/
+trigger target of an admin table that enters the filtered history was written by
+a member who was an admin as of the write's slot, except on the device whose own
+migration made the change. -/
 theorem every_applied_statement_admin (M : Writes W Row Col) (valid : Valid M)
     (p : DataDependency.Authored M) (P : Policy W Row Table Member)
     (E : Evidence W Row Payload) (D : Dependencies W Row)
     (prior : W → Row → Option (Cause W Member Row))
     (w : W) (r : Row) (ch : Change Col)
+    (sent : P.ownMigration w r = false)
     (target : ((E.execution w).directPayload r).isSome = true)
     (limited : P.permission (P.table r) = .admin)
     (applied : (DataDependency.effective M valid p (base (guard P E D prior))).chg w r = some ch) :
     P.admin w = true :=
-  statement_admin P E w r target limited (applied_checked M valid p P E D prior w r ch applied)
+  statement_admin P E w r sent target limited (applied_checked M valid p P E D prior w r ch applied)
 
 theorem every_applied_derived_exact (M : Writes W Row Col) (valid : Valid M)
     (p : DataDependency.Authored M) (P : Policy W Row Table Member)
@@ -307,6 +316,26 @@ theorem every_applied_derived_exact (M : Writes W Row Col) (valid : Valid M)
       evaluate ((E.execution w).schema) (direct P E w) d = some (r, value) ∧
       Implied ((E.execution w).schema) (direct P E w) r value :=
   derived_exact P E w r d origin (applied_checked M valid p P E D prior w r ch applied)
+
+/-- **A migration's changes stay on the device that ran it**, whoever owns the
+rows: a direct change that the device takes from its own migration's records
+passes the check when its payload is what the migration did. -/
+theorem own_migration_kept (P : Policy W Row Table Member) (E : Evidence W Row Payload)
+    (w : W) (r : Row) (own : P.ownMigration w r = true)
+    (origin : (E.execution w).origin r = .direct)
+    (exact : E.payload w r = (E.execution w).directPayload r) : check P E w r = true := by
+  simp [check, origin, own_migration_allowed P w r own, exact]
+
+/-- A change that names a dropped source is lost, one of the device's own
+migration included, though that one needs no permission. -/
+theorem own_migration_source_dropped (P : Policy W Row Table Member) (E : Evidence W Row Payload)
+    (D : Dependencies W Row) (prior : W → Row → Option (Cause W Member Row)) (w : W) (r : Row)
+    (mem : (w, r) ∈ D.changes) (source : W × Row) (used : source ∈ D.sources w r)
+    (gone : dropped D (seed P E prior) source = true) : guard P E D prior w r ≠ none := by
+  intro kept
+  have lost := source_dropped D (seed P E prior) w r source mem used gone
+  rw [guard_keeps_source P E D prior w r kept] at lost
+  contradiction
 
 /-- A dropped FK cause excludes the original derived row change, including a
 recorded delete. Replaying the remaining history restores its prior generation
@@ -432,7 +461,9 @@ theorem applied_derived_recorded (M : Writes W Row Col) (valid : Valid M)
 variable [DecidableEq Col] [DecidableEq K]
 
 /-- Core merge, constraint losses, rejected changes, and derived causal
-records agree on every device given the same authenticated inputs. -/
+records agree on the devices that have the same authenticated inputs and one
+policy, `ownMigration` included. A device that takes changes from its own
+migration's records agrees with the others once it loads a shared state. -/
 theorem result_converges (M : Writes W Row Col) (valid : Valid M)
     (p : DataDependency.Authored M) (P : Policy W Row Table Member)
     (E : Evidence W Row Payload) (D : Dependencies W Row)

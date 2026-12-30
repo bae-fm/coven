@@ -50,19 +50,25 @@ is the mover's own row. -/
 theorem carried_foreign_refuses (P : Policy W Row Table Member) (w : W)
     (s : MoveState Row Member Audience) (root r : Row) (mem : r ∈ s.rows)
     (present : s.present r = true) (carriedRow : carried s.rows s.parent root r = true)
+    (sent : P.ownMigration w r = false)
     (owned : P.permission (P.table r) = .owner) (other : P.author w ≠ owner P r) :
     permitted P w s root = false :=
   (refused_iff P w s root).mpr
-    ⟨r, mem, by simp [moved, present, carriedRow], non_owner_denied P w r owned other⟩
+    ⟨r, mem, by simp [moved, present, carriedRow], non_owner_denied P w r sent owned other⟩
 
-/-- A copy keeps its original row's creation and table, so the check
-refuses it exactly where it refuses the original row. -/
+/-- A copy keeps its original row's creation and table, so the check refuses it
+where it refuses the original row, unless the device takes the copy from its own
+migration's records. -/
 theorem copy_denied (P : Policy W Row Table Member) (E : Evidence W Row Payload) (w : W)
     (r c : Row) (creation : P.creator c = P.creator r) (table : P.table c = P.table r)
-    (denied : allowed P w r = false)
+    (sent : P.ownMigration w c = false) (denied : allowed P w r = false)
     (target : ((E.execution w).directPayload c).isSome = true) :
     check P E w c = false := by
-  have same : allowed P w c = false := by rw [allowed_fixed P w c r creation table]; exact denied
+  have same : allowed P w c = false := by
+    have own : P.ownMigration w r = false := by
+      cases own : P.ownMigration w r <;> simp_all [allowed]
+    rw [allowed_fixed P w c r creation table (sent.trans own.symm)]
+    exact denied
   cases h : check P E w c
   · rfl
   · rw [statement_allowed P E w c target h] at same
@@ -73,29 +79,33 @@ keeps `r`'s creation and table, and is a direct target of the move. Whatever
 origin is proposed for it, it fails the check and its loss names `r`'s owner. -/
 theorem copy_refused (P : Policy W Row Table Member) (E : Evidence W Row Payload) (w : W)
     (r c : Row) (creation : P.creator c = P.creator r) (table : P.table c = P.table r)
+    (slotRow : P.ownMigration w r = false) (sent : P.ownMigration w c = false)
     (owned : P.permission (P.table r) = .owner) (other : P.author w ≠ owner P r)
     (target : ((E.execution w).directPayload c).isSome = true) :
     check P E w c = false ∧
       ∀ D prior, Admission.guard P E D prior w c = some (.notOwner (owner P r)) := by
   have same : owner P c = owner P r := owner_fixed P c r creation
   have denied : allowed P w c = false :=
-    non_owner_denied P w c (by rw [table]; exact owned) (by rw [same]; exact other)
-  have refused := copy_denied P E w r c creation table
-    (non_owner_denied P w r owned other) target
+    non_owner_denied P w c sent (by rw [table]; exact owned) (by rw [same]; exact other)
+  have refused := copy_denied P E w r c creation table sent
+    (non_owner_denied P w r slotRow owned other) target
   refine ⟨refused, fun D prior => ?_⟩
   simp [Admission.guard, refused, denied, refusal, table, owned, same]
 
 /-- **Admitted copies mean a permitted move.** If the copy of every moved
-row passes the check, the mover may change every moved row. -/
+row passes the check, the mover may change every moved row. The move is an app's
+write: no copy comes from the device's own migration. -/
 theorem admitted_permitted (P : Policy W Row Table Member) (E : Evidence W Row Payload) (w : W)
     (s : MoveState Row Member Audience) (root : Row) (copy : Row → Row)
     (creation : ∀ r, P.creator (copy r) = P.creator r) (table : ∀ r, P.table (copy r) = P.table r)
     (target : ∀ r, moved s root r = true → ((E.execution w).directPayload (copy r)).isSome = true)
+    (sent : ∀ r, P.ownMigration w (copy r) = false)
     (admitted : ∀ r ∈ s.rows, moved s root r = true → check P E w (copy r) = true) :
     permitted P w s root = true := by
   cases h : permitted P w s root
   · obtain ⟨r, mem, isMoved, denied⟩ := (refused_iff P w s root).mp h
-    have := copy_denied P E w r (copy r) (creation r) (table r) denied (target r isMoved)
+    have := copy_denied P E w r (copy r) (creation r) (table r) (sent r) denied
+      (target r isMoved)
     rw [admitted r mem isMoved] at this
     cases this
   · rfl
