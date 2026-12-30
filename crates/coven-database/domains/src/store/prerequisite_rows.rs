@@ -45,8 +45,8 @@ pub fn number(number: u64) -> SqlValue {
     blob(number.to_be_bytes())
 }
 
-/// Rows of `table` whose primary key holds `key`, through every listed
-/// column: its non-key columns, so an update to any of them counts.
+/// Rows of `table` whose primary key, or another unique key, holds `key`,
+/// through every listed column, so an update to any of them counts.
 pub fn rows(table: &str, key: &[(&str, SqlValue)], columns: &[&str]) -> TableRead {
     let scope = key
         .iter()
@@ -66,7 +66,8 @@ pub const UPLOADS: &[&str] = &["record"];
 pub const UPLOAD_KEYS: &[&str] = &["sealing_keys"];
 /// The columns a claim's prerequisite reads.
 pub const UPLOAD_CLAIMS: &[&str] = &["claim"];
-/// The columns a reload's prerequisite reads.
+/// The columns a reload's prerequisite reads. `attempted` is left out: no
+/// waiting operation reads it, so a change of it is no evidence (§18.3).
 pub const DATA_RELOADS: &[&str] = &["subject", "rebuild", "marker", "failed", "waiting"];
 /// The columns a provider access request's prerequisite reads.
 pub const PROVIDER_ACCESS: &[&str] = &["intended", "granted", "invitation", "operation", "target"];
