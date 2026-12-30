@@ -226,3 +226,35 @@ async fn a_pointer_whose_body_differs_or_is_gone_is_refused() {
     assert!(result.is_err());
     device.database().close().await.unwrap();
 }
+
+/// §16.4: a device without store keys takes a floor's key copies from the
+/// body its pointer names by digest, and refuses another body as damaged.
+#[tokio::test]
+async fn a_scan_refuses_a_floor_body_its_pointer_does_not_name() {
+    let mut group = HistoryGroup::new();
+    group.store = f::STORE_ID;
+    let device = group.device(1).await;
+    let floor = hex(include_str!("../../../coven-format/fixtures/sealed-floor.hex"));
+    let pointer = ObjectPath::floor(f::STORE_ID);
+    // The pointer agrees with the body's clear key and `first`, and names the
+    // digest of other bytes.
+    let mut other = floor.clone();
+    other[40] ^= 1;
+    group.storage.create(&pointer, &pointer_to(&other, 6)).await.unwrap();
+    group.storage.create(&body_path(), &floor).await.unwrap();
+    let result = coven_sync_objects::floor_object::routed_keys(
+        device.database(),
+        &group.storage,
+        &pointer,
+        &f::identity(),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(coven_sync_base::SyncError::Damaged(ref object))
+            if object.path == body_path().as_str()
+                && matches!(object.failure, coven_sync_base::Refusal::WrongIdentity { .. })),
+        "{:?}",
+        result.map(|routing| routing.map(|routing| routing.first))
+    );
+    device.database().close().await.unwrap();
+}

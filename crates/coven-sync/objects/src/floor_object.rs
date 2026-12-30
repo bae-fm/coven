@@ -77,8 +77,8 @@ async fn pointer_prefix(
 }
 
 /// The floor's routing for this member, or `None` without a floor: the
-/// pointer's clear prefix names the body, and the body's clear prefix holds
-/// the key copies.
+/// pointer's clear prefix names the body and its digest, and the body's clear
+/// prefix holds the key copies. A body with another digest is damaged.
 pub async fn routed_keys(
     database: &StoreDatabase,
     storage: &dyn Storage,
@@ -123,8 +123,9 @@ pub async fn routed_keys(
             routed_past |= past;
         }
         checked(&body, decoder.finish())?;
+        let signed = SignedDigest::read(input.local_bytes().await?, &body)?;
         input.release().await?;
-        if pointer.key != key || pointer.first != first {
+        if pointer.key != key || pointer.first != first || signed.complete() != &pointer.body {
             return Err(coven_sync_base::write_object::wrong_identity(&body));
         }
         return Ok(Some(FloorRouting { key, first, keys, routed_past }));
