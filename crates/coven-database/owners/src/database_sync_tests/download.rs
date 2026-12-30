@@ -205,7 +205,8 @@ async fn older_schema_inserts_use_new_defaults_without_inventing_cell_setters() 
             .unwrap(),
         ("second".into(), "blue".into())
     );
-    assert_eq!(count(&receiver, "_coven_cells"), 3);
+    let cells = format!("{} w", coven_database_base::internal_schema::CELL_WRITERS_SQL);
+    assert_eq!(count(&receiver, &cells), 3);
     assert_eq!(receiver.schema_version().await.unwrap(), 2);
     assert_eq!(source.schema_version().await.unwrap(), 1);
     receiver.close().await.unwrap();

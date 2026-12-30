@@ -14250,9 +14250,20 @@ the app can't read or write them. §8 and §9 explain what each record is for.
   primary key and audience; the generation, how many times the row had been
   created, deleted or re-added; and the write that moved it there, or of several
   concurrent ones, the one with the smallest timestamp. This write is not the
-  first-slot creator kept for owner permission (§9.6).
-- **`_coven_cells`:** one row per synced cell, naming its `_coven_columns` row,
-  its `_coven_rows` row and the write that set it.
+  first-slot creator kept for owner permission (§9.6). A present row's current
+  generation also names a set of columns: those whose cells this write had set
+  when the device last stored the generation, or none when it had set no cell
+  then. A later write that sets a cell leaves the set as it is.
+- **`_coven_column_sets`:** one row per column of each set, naming its
+  `_coven_columns` row. The rows that inserts of one table made at one schema
+  version share a set, so a store has a few sets for each table.
+- **`_coven_cells`:** one row per synced cell whose value came from a write
+  other than the one its `_coven_rows` row names. It names the cell's
+  `_coven_columns` row, its `_coven_rows` row and the write that set the cell.
+  When a column is in the generation's set and also has a `_coven_cells` row,
+  coven reads the write from the `_coven_cells` row. A column that is in neither
+  has no cell: the app that made the generation's write had a schema without the
+  column, and no write has set the column since.
 - **`_coven_references`:** one row per reference a synced cell holds, naming the
   cell's `_coven_rows` and `_coven_columns` rows, its `_coven_foreign_keys` row,
   and the parent's table, key, audience and the generation it points at (§9.1).
@@ -14287,13 +14298,17 @@ _coven_columns
   2    notes   body
 
 _coven_rows
-  id   table   key   audience   generation   write
-  3    notes   42    store      1            1
+  id   table   key   audience   generation   write   columns
+  3    notes   42    store      1            1       1
+
+_coven_column_sets
+  id   column
+  1    1
+  1    2
 
 _coven_cells
   column   row   write
   1        3     7
-  2        3     1
 
 _coven_writes
   id   timestamp                                number
@@ -14309,10 +14324,13 @@ To find which write set note 42's title:
 4. in `_coven_writes`, write row 7 is Ben's phone's write 9, stamped
    13:01:00.000 #1.
 
+Note 42's body has no row in `_coven_cells`. Row 3 names set 1, which has the
+body, column 2, so row 3's own write, write row 1, set it.
+
 When a device applies a write that sets the title, it adds the write's row to
 `_coven_writes`, compares the write's timestamp with that of the title's current
-write, and, if the new one is larger, sets the title in `notes` and points the
-title's `_coven_cells` row at the new write.
+write, and, if the new one is larger, sets the title in `notes` and stores the
+title's `_coven_cells` row, or points it at the new write.
 
 Each device has its own `_coven_writes`, so one write gets a different row number
 on each device. Ana's write 4, for example, is row 6 on Ben's phone and row 14 on

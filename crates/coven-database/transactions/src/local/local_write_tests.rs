@@ -178,15 +178,18 @@ fn a_row_stores_its_cells_in_one_statement() {
         "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<50)
          INSERT INTO notes SELECT 'note ' || i, 'title', 'body' FROM n",
     );
-    assert_eq!(runs(&store, write_commit_store::STORES_CELLS), 1);
+    // Each cell is the row's own write's, which the row's record says.
+    assert_eq!(runs(&store, write_commit_store::STORES_CELLS), 0);
     assert_eq!(runs(&store, write_commit_store::STORES_ROWS), 1);
     assert_eq!(runs(&store, written_values::CLEARED), 0);
     assert_eq!(runs(&store, "SELECT constraint_id,value FROM _coven_claims"), 0);
     assert_eq!(runs(&store, "SELECT DISTINCT table_name,key,audience FROM _coven_rows"), 0);
     assert_eq!(runs(&store, "SELECT id FROM _coven_rows WHERE"), 0);
-    assert_eq!(count(&store, "_coven_cells"), 150);
+    assert_eq!(count(&store, "_coven_cells"), 0);
     run(&store, "UPDATE notes SET title='again' WHERE id<'note 2'");
     let updated = count(&store, "notes WHERE title='again'") as usize;
+    assert_eq!(runs(&store, write_commit_store::STORES_CELLS), 1);
+    assert_eq!(count(&store, "_coven_cells") as usize, updated);
     let cleared = runs(&store, written_values::CLEARED);
     let claims = runs(&store, "SELECT constraint_id,value FROM _coven_claims");
     assert!(updated > 0);

@@ -128,10 +128,13 @@ async fn a_migration_leaves_file_records_and_references_with_their_writes() {
     let marker = coven_database::test_support::records(&db)[1].header.position;
     let set: i64 = db.inspect_writer(|sql, _| {
         sql.query_row(
-            "SELECT (SELECT count(*) FROM _coven_rows r JOIN _coven_writes w ON w.id=r.write_id
+            &format!(
+                "SELECT (SELECT count(*) FROM _coven_rows r JOIN _coven_writes w ON w.id=r.write_id
                      WHERE w.number=?1)
-                  + (SELECT count(*) FROM _coven_cells c JOIN _coven_writes w ON w.id=c.write_id
+                  + (SELECT count(*) FROM {cells} c JOIN _coven_writes w ON w.id=c.write_id
                      WHERE w.number=?1)",
+                cells = coven_database_base::internal_schema::CELL_WRITERS_SQL
+            ),
             [marker.number.to_be_bytes()],
             |r| r.get(0),
         )

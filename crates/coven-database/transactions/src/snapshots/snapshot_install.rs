@@ -18,6 +18,7 @@ use coven_merge::{Audience, RowId};
 use sqlive::rusqlite::types::{ToSqlOutput, Value};
 use sqlive::rusqlite::{params, params_from_iter};
 use sqlive::sql::identifier;
+use std::collections::BTreeSet;
 
 /// The passes installing makes over each snapshot's tables, one table at a
 /// time: `copy_rows`, `persist_rows` and `finish`. Each table counts once in
@@ -274,8 +275,8 @@ pub fn exists<P: sqlive::rusqlite::Params>(
 }
 
 /// Write the merge records of the audience's rows, one statement per table
-/// for its rows and its earlier generations, and one per column for its
-/// cells and per reference for their parents. The audience's records were
+/// for its rows and its earlier generations, one per column for the cells that
+/// another write than their row's set, and one per reference for their parents. The audience's records were
 /// deleted first, so nothing conflicts.
 pub fn persist_rows(
     db: &StoreSql,
@@ -293,33 +294,45 @@ pub fn persist_rows(
         ),
         params![audience],
     )?;
+    db.batch("CREATE TEMP TABLE _coven_install_sets(own TEXT PRIMARY KEY NOT NULL,id INTEGER) WITHOUT ROWID;")?;
     for table in &layout.tables {
         let installed = table.installed();
         let key = table.column("key");
         let audience_column = table.column("audience");
         let generation = table.column("generation");
+        let ids = table
+            .columns
+            .iter()
+            .map(|name| {
+                coven_database_base::transaction_constants::column_id(db, call, &table.table, name)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let edited = store_sets(db, table, audience, &ids)?;
         db.execute(
             &format!(
-                "INSERT INTO _coven_rows(table_name,key,audience,generation,write_id)
+                "INSERT INTO _coven_rows(table_name,key,audience,generation,write_id,columns_id)
                  SELECT ?2,i.{key},i.{audience_column},i.{generation},
-                   (SELECT id FROM _coven_writes WHERE {WRITE_DEVICE_SQL}=i.{device} AND number=i.{number})
+                   (SELECT id FROM _coven_writes WHERE {WRITE_DEVICE_SQL}=i.{device} AND number=i.{number}),
+                   (SELECT id FROM temp._coven_install_sets WHERE own={own})
                  FROM {installed} AS i WHERE i.{audience_column}=?1 ORDER BY i.{key}",
                 device = table.column("device"),
                 number = table.column("number"),
+                own = own_columns(table),
             ),
             params![audience, table.table],
         )?;
-        for (j, name) in table.columns.iter().enumerate() {
+        for j in edited {
             db.execute(
                 &format!(
                     "INSERT INTO _coven_cells(column_id,row_id,write_id)
                      SELECT ?3,r.id,(SELECT id FROM _coven_writes WHERE {WRITE_DEVICE_SQL}=i.{setter_device} AND number=i.{setter_number})
                      FROM {installed} AS i JOIN _coven_rows r ON r.table_name=?2 AND r.key=i.{key} AND r.audience=i.{audience_column} AND r.generation=i.{generation}
-                     WHERE i.{audience_column}=?1 AND i.{setter_device} IS NOT NULL",
+                     WHERE i.{audience_column}=?1 AND i.{setter_device} IS NOT NULL AND NOT {own}",
                     setter_device = table.setter_device(j),
                     setter_number = table.setter_number(j),
+                    own = own_column(table, j),
                 ),
-                params![audience, table.table, coven_database_base::transaction_constants::column_id(db, call, &table.table, name)?],
+                params![audience, table.table, ids[j]],
             )?;
         }
         for (q, (j, foreign)) in table.pairs.iter().enumerate() {
@@ -344,7 +357,73 @@ pub fn persist_rows(
         }
         progress.advance();
     }
-    Ok(())
+    Ok(db.batch("DROP TABLE temp._coven_install_sets")?)
+}
+
+/// Whether the write of the installed row `i`'s generation set column `j`: 1
+/// or 0.
+fn own_column(table: &TableLayout, j: usize) -> String {
+    format!(
+        "(i.{} IS i.{} AND i.{} IS i.{})",
+        table.setter_device(j),
+        table.column("device"),
+        table.setter_number(j),
+        table.column("number")
+    )
+}
+
+/// One digit for each column of the installed row `i`: whether its
+/// generation's write set the column.
+fn own_columns(table: &TableLayout) -> String {
+    std::iter::once("''".to_owned())
+        .chain((0..table.columns.len()).map(|j| own_column(table, j)))
+        .collect::<Vec<_>>()
+        .join("||")
+}
+
+/// Store the sets of columns that the generations of `table`'s installed rows
+/// need, with `ids` the columns' ids, and name each by its digits in
+/// `_coven_install_sets`. Returns the columns that another write set in some row.
+fn store_sets(
+    db: &StoreSql,
+    table: &TableLayout,
+    audience: &Audience,
+    ids: &[i64],
+) -> Result<Vec<usize>, DbError> {
+    let others = (0..table.columns.len())
+        .map(|j| {
+            format!("(i.{} IS NOT NULL AND NOT {})", table.setter_device(j), own_column(table, j))
+        })
+        .collect::<Vec<_>>()
+        .join("||");
+    let digits = |text: String| -> Vec<usize> {
+        text.bytes().enumerate().filter(|(_, digit)| *digit == b'1').map(|(j, _)| j).collect()
+    };
+    let shapes: Vec<(String, String)> = db.query(
+        &format!(
+            "SELECT DISTINCT {},''||{others} FROM {} AS i WHERE i.{}=?1",
+            own_columns(table),
+            table.installed(),
+            table.column("audience")
+        ),
+        params![audience],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    db.execute("DELETE FROM temp._coven_install_sets", [])?;
+    let mut edited = BTreeSet::new();
+    for (own, others) in shapes {
+        edited.extend(digits(others));
+        let mut columns: Vec<_> = digits(own.clone()).into_iter().map(|j| ids[j]).collect();
+        columns.sort_unstable();
+        if !columns.is_empty() {
+            let id = coven_database_domains::merge::write_commit_store::column_set(db, &columns)?;
+            db.execute(
+                "INSERT INTO temp._coven_install_sets(own,id) VALUES(?1,?2) ON CONFLICT DO NOTHING",
+                params![own, id],
+            )?;
+        }
+    }
+    Ok(edited.into_iter().collect())
 }
 
 /// Each cell of a row the snapshot's author shows holds what SQLite stores for

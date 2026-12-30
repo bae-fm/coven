@@ -21,17 +21,18 @@
 //! RETURNING, which EXPLAIN QUERY PLAN includes alongside explicit lookups.
 
 /// The version of coven's own schema.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 pub use coven_schema::{CACHE_COMPLETE_FILE, CACHE_HEADER, FOLLOWED, WRITE_DEVICE_SQL};
 /// Coven's tables no live query reads: the merge state, authorship, creation,
 /// publication and claim records each write keeps beside its rows. A write records no
 /// change to them, and recording one costs as much as an app row's (§4); a
 /// live query that read one would be a bug coven refuses at once.
-pub const UNRECORDED: [&str; 25] = [
+pub const UNRECORDED: [&str; 26] = [
     "_coven_attestations",
     "_coven_attested_migrations",
     "_coven_cells",
     "_coven_claims",
+    "_coven_column_sets",
     "_coven_creations",
     "_coven_foreign_keys",
     "_coven_kept_leaves",
@@ -54,6 +55,12 @@ pub const UNRECORDED: [&str; 25] = [
     "_coven_constraints",
     "_coven_written_values",
 ];
+/// Each cell of the merge rows, as its `row_id`, `column_id` and the `write_id`
+/// that set it: a cell that another write than its generation's set has a row of
+/// its own, and the generation's write set every other column of its set.
+pub const CELL_WRITERS_SQL: &str = "(SELECT row_id,column_id,write_id FROM _coven_cells
+  UNION ALL SELECT g.id,s.column_id,g.write_id FROM _coven_rows AS g JOIN _coven_column_sets AS s ON s.id=g.columns_id
+  WHERE NOT EXISTS(SELECT 1 FROM _coven_cells AS o WHERE o.row_id=g.id AND o.column_id=s.column_id))";
 /// Whether removal rules took out the merge row `r` names, through its
 /// `r.table_name`, `r.key` and `r.audience`: an active rules loss holds its
 /// values. An active one is always at the row's current generation

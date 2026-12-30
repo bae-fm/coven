@@ -486,7 +486,7 @@ fn setters(db: &Migrated) -> Vec<(Vec<u8>, String, i64)> {
     db.store.on_writer(|writer, _| {
         writer
             .query(
-                "SELECT r.key,c.column_name,k.write_id FROM _coven_cells k JOIN _coven_columns c ON c.id=k.column_id JOIN _coven_rows r ON r.id=k.row_id ORDER BY r.key,c.column_name",
+                &format!("SELECT r.key,c.column_name,k.write_id FROM {cells} k JOIN _coven_columns c ON c.id=k.column_id JOIN _coven_rows r ON r.id=k.row_id ORDER BY r.key,c.column_name", cells = coven_database_base::internal_schema::CELL_WRITERS_SQL),
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )

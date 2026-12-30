@@ -1,6 +1,6 @@
 //! Indexed loading of the merge's own row state and causal metadata.
 
-use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
+use coven_database_base::internal_schema::{CELL_WRITERS_SQL, WRITE_DEVICE_SQL};
 use coven_database_base::row_cache::{value_weight, RowCache, Weight};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
@@ -506,7 +506,7 @@ impl<'a> MergeStore<'a> {
             for (column,key,parent) in self.database.query("SELECT c.column_name,f.identity,v.parent_table,v.parent_key,v.parent_audience,v.parent_generation FROM _coven_references v JOIN _coven_foreign_keys f ON f.id=v.foreign_key_id JOIN _coven_columns c ON c.id=v.column_id WHERE v.row_id=?1", [ordinal], |r| Ok((r.get::<_,String>(0)?,decoded(merge_fields::decode_foreign_key(&r.get::<_,Vec<u8>>(1)?))?, coven_merge::Parent { row: RowId { table:r.get(2)?,key:r.get(3)?,audience:coven_database_base::write_encoding::audience(r, 4)? }, generation:counter(r.get(5)?)? })))? {
                 references.entry(column).or_default().insert(key,parent);
             }
-            for (name, write) in self.database.query("SELECT c.column_name,w.id,w.timestamp,w.number,w.read_through,w.slot,w.schema_version FROM _coven_cells v JOIN _coven_columns c ON c.id=v.column_id JOIN _coven_writes w ON w.id=v.write_id WHERE v.row_id=?1", [ordinal], |r| Ok((r.get::<_,String>(0)?,self.metadata.retain(r,1)?)))? {
+            for (name, write) in self.database.query(&format!("SELECT c.column_name,w.id,w.timestamp,w.number,w.read_through,w.slot,w.schema_version FROM {CELL_WRITERS_SQL} v JOIN _coven_columns c ON c.id=v.column_id JOIN _coven_writes w ON w.id=v.write_id WHERE v.row_id=?1"), [ordinal], |r| Ok((r.get::<_,String>(0)?,self.metadata.retain(r,1)?)))? {
                 let parents = references.remove(&name).unwrap_or_default();
                 cells.insert(name.clone(), Cell { write, value: ColumnValue { value: values[&name].clone(), parents } });
             }

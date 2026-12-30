@@ -159,8 +159,8 @@ pub fn forget_entry(database: &StoreSql, ordinal: i64) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Which stored rows [`forget`] deletes, with their cells, references and
-/// claims.
+/// Which stored rows [`forget`] deletes, with their cells, references, claims
+/// and written values.
 pub enum StoredRows<'a> {
     /// Every row an audience holds.
     InAudience(&'a Audience),
@@ -172,7 +172,8 @@ pub enum StoredRows<'a> {
     Generation(i64),
 }
 
-/// Remove the stored `rows` and their cells, references and claims.
+/// Remove the stored `rows` and their cells, references, claims and written
+/// values.
 pub fn forget(database: &StoreSql, rows: &StoredRows<'_>) -> Result<(), DbError> {
     delete_children(database, rows)?;
     match rows {
@@ -191,9 +192,10 @@ pub fn forget(database: &StoreSql, rows: &StoredRows<'_>) -> Result<(), DbError>
     Ok(())
 }
 
-/// Remove the cells, references and claims of `rows` in `_coven_rows`. The
-/// rows themselves stay for the caller to remove or keep.
+/// Remove the cells, references, claims and written values of `rows` in
+/// `_coven_rows`. The rows themselves stay for the caller to remove or keep.
 pub fn delete_children(database: &StoreSql, rows: &StoredRows<'_>) -> Result<(), DbError> {
+    crate::merge::written_values::forget(database, rows)?;
     for table in ["_coven_references", "_coven_cells", "_coven_claims"] {
         match rows {
             StoredRows::InAudience(audience) => database.execute(
@@ -242,20 +244,32 @@ pub fn persist(
 ) -> Result<BTreeMap<RowId, StoredGeneration>, DbError> {
     let mut present = BTreeMap::new();
     let mut olds = Vec::with_capacity(updates.len());
-    // Each generation this write stores, as a row, a generation and the
-    // writer's ordinal.
+    let mut cells = crate::merge::write_commit_store::StoredCells::default();
     let mut stores = Vec::new();
     for (row, update) in updates {
         let old = prior(row)?;
         for (generation, writer) in update.state.generations() {
             if old.state.generations().get(generation) != Some(writer) {
-                stores.push((row, *generation, ordinal(*writer)?));
+                stores.push(crate::merge::write_commit_store::Generation {
+                    row,
+                    generation: *generation,
+                    writer: ordinal(*writer)?,
+                    columns: if *generation == update.state.generation() {
+                        crate::merge::write_commit_store::set_of(
+                            &mut cells,
+                            database,
+                            call,
+                            &update.state,
+                        )?
+                    } else {
+                        None
+                    },
+                });
             }
         }
         olds.push(old);
     }
     let mut generations = crate::merge::write_commit_store::store_generations(database, &stores)?;
-    let mut all_cells = Vec::new();
     let mut all_references = Vec::new();
     for ((row, update), old) in updates.iter().zip(olds) {
         let audience = &row.audience;
@@ -265,12 +279,17 @@ pub fn persist(
         if advanced {
             if let Some(ordinal) = old.ordinal {
                 delete_children(database, &StoredRows::Generation(ordinal))?;
+                if old.state.present() {
+                    database
+                        .execute("UPDATE _coven_rows SET columns_id=NULL WHERE id=?1", [ordinal])?;
+                }
             }
             if let Some(loss) = old.loss {
                 crate::merge::loss_record::delete(database, loss)?;
             }
         }
         if update.state.present() {
+            let set_stored = current.is_some();
             let stored = match current {
                 Some(stored) => stored,
                 None => StoredGeneration {
@@ -280,19 +299,16 @@ pub fn persist(
             };
             let row_ordinal = stored.ordinal;
             present.insert(row.clone(), stored);
-            let mut cells = Vec::new();
-            for (name, cell) in update.state.cells() {
-                if !advanced && old.state.cells().get(name) == Some(cell) {
-                    continue;
-                }
-                cells.push((
-                    coven_database_base::transaction_constants::column_id(
-                        database, call, &row.table, name,
-                    )?,
-                    ordinal(cell.write)?,
-                ));
-            }
-            all_cells.extend(cells.into_iter().map(|(column, write)| (column, row_ordinal, write)));
+            crate::merge::write_commit_store::take_row(
+                &mut cells,
+                database,
+                call,
+                stored,
+                set_stored,
+                &old.state,
+                &update.state,
+                &ordinal,
+            )?;
             for (name, cell) in update.state.cells() {
                 if !advanced && old.state.cells().get(name) == Some(cell) {
                     continue;
@@ -340,7 +356,7 @@ pub fn persist(
             }
         }
     }
-    crate::merge::write_commit_store::store_cells(database, &all_cells)?;
+    crate::merge::write_commit_store::store_cells(database, cells)?;
     crate::merge::write_commit_store::store_references(database, &all_references)?;
     Ok(present)
 }
@@ -387,17 +403,25 @@ pub fn rename_table(database: &StoreSql, old: &str, new: &str) -> Result<(), DbE
     Ok(())
 }
 
-/// Delete the cells and references of column `id`, which a migration dropped.
+/// Delete the cells, references and written values of column `id`, which a
+/// migration dropped, and take it out of each column set.
 pub fn forget_column(database: &StoreSql, id: i64) -> Result<(), DbError> {
     database.execute("DELETE FROM _coven_references WHERE column_id=?1", [id])?;
     database.execute("DELETE FROM _coven_cells WHERE column_id=?1", [id])?;
-    Ok(())
+    crate::merge::write_commit_store::forget_set_column(database, id)?;
+    crate::merge::written_values::forget_column(database, id)
 }
 
-/// The cells and references of column `old` move to column `new`.
+/// The cells, references and written values of column `old` move to column
+/// `new`, which replaces it in each column set.
 pub fn move_column(database: &StoreSql, old: i64, new: i64) -> Result<(), DbError> {
-    database
-        .execute("UPDATE _coven_cells SET column_id=?2 WHERE column_id=?1", params![old, new])?;
+    crate::merge::written_values::move_column(database, old, new)?;
+    for table in ["_coven_cells", "_coven_column_sets"] {
+        database.execute(
+            &format!("UPDATE {table} SET column_id=?2 WHERE column_id=?1"),
+            params![old, new],
+        )?;
+    }
     database.execute(
         "UPDATE _coven_references SET column_id=?2 WHERE column_id=?1",
         params![old, new],
@@ -449,13 +473,25 @@ pub fn restore_first_generation(
         "DELETE FROM _coven_rows WHERE table_name=?1 AND key=?2 AND audience=?3 AND generation=?4",
         coven_database_base::params![row.table, row.key, audience, 2u64.to_be_bytes().as_slice()],
     )?;
-    let id: i64 = db.query_row(
-        "SELECT id FROM _coven_rows WHERE table_name=?1 AND key=?2 AND audience=?3 AND generation=?4",
+    let (id, writer): (i64, i64) = db.query_row(
+        "SELECT id,write_id FROM _coven_rows WHERE table_name=?1 AND key=?2 AND audience=?3 AND generation=?4",
         coven_database_base::params![row.table, row.key, audience, 1u64.to_be_bytes().as_slice()],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut own: Vec<i64> =
+        cells.iter().filter(|(_, write)| *write == writer).map(|(column, _)| *column).collect();
+    own.sort_unstable();
+    let set = if own.is_empty() {
+        None
+    } else {
+        Some(crate::merge::write_commit_store::column_set(db, &own)?)
+    };
+    db.execute(
+        "UPDATE _coven_rows SET columns_id=?2 WHERE id=?1",
+        coven_database_base::params![id, set],
     )?;
     db.execute("DELETE FROM _coven_cells WHERE row_id=?1", [id])?;
-    for (column, write) in cells {
+    for (column, write) in cells.iter().filter(|(_, write)| *write != writer) {
         db.execute(
             "INSERT INTO _coven_cells(column_id,row_id,write_id) VALUES(?1,?2,?3)",
             coven_database_base::params![column, id, write],
@@ -485,7 +521,8 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
         "INSERT INTO _coven_writes
            SELECT i,CAST(n || device AS BLOB),n,counter(0),n,1 FROM fixture;
-         INSERT INTO _coven_rows SELECT i,tab,key,audience,counter(1),i FROM fixture;
+         INSERT INTO _coven_rows SELECT i,tab,key,audience,counter(1),i,i FROM fixture;
+         INSERT INTO _coven_column_sets SELECT i,i FROM fixture;
          INSERT INTO _coven_cells
            SELECT (i-1)%1024+1+offset,i,i FROM fixture
            CROSS JOIN (SELECT 0 AS offset UNION ALL SELECT 1024 UNION ALL SELECT 2048);
@@ -527,7 +564,7 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
         (
             "write_commit.rs",
             "DELETE FROM _coven_cells WHERE column_id=?1"
-            | "UPDATE _coven_cells SET column_id=?2 WHERE column_id=?1",
+            | "UPDATE {table} SET column_id=?2 WHERE column_id=?1",
             "_coven_cells",
         ) => Some("once per migration: move/drop a column and check its cell references"),
         _ => None,

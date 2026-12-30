@@ -139,6 +139,10 @@ pub(super) fn statements(db: &Connection) -> Vec<Statement> {
                     coven_database_base::internal_schema::CACHE_NAME_USED_SQL,
                 )
                 .replace(
+                    "{CELL_WRITERS_SQL}",
+                    coven_database_base::internal_schema::CELL_WRITERS_SQL,
+                )
+                .replace(
                     "{RULES_REMOVED_SQL}",
                     coven_database_base::internal_schema::RULES_REMOVED_SQL,
                 )
@@ -350,6 +354,9 @@ pub(super) fn staging_schema() -> String {
         &sources["snapshot_install.rs"].strings,
         "CREATE TEMP TABLE _coven_install_generations",
     ) + &select_constant(
+        &sources["snapshot_install.rs"].strings,
+        "CREATE TEMP TABLE _coven_install_sets",
+    ) + &select_constant(
         &sources["staged_rows.rs"].strings,
         "CREATE TEMP TABLE IF NOT EXISTS _coven_download_rows",
     );
@@ -412,6 +419,7 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
             ("{present}", "coven_present"),
             ("{passes}", "coven_passes"),
             ("{stored}", "i.coven_d0 IS NOT NULL"),
+            ("{own}", "(i.coven_d0 IS i.coven_device AND i.coven_n0 IS i.coven_number)"),
             ("{setter_device}", "coven_d0"),
             ("{setter_number}", "coven_n0"),
             ("{parent_key}", "coven_k0"),

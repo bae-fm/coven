@@ -1,6 +1,10 @@
 //! The merge store: each write this device has a record of, each stored
 //! generation of a synced row, and the cells, references and unique-constraint
 //! claims of each.
+//!
+//! A generation's write sets most of its cells, and `columns_id` names the set
+//! of columns that it set. `_coven_cells` has a row for each cell that another
+//! write set.
 
 macro_rules! coven_merge_store_tables {
     ($visit:ident) => {
@@ -24,10 +28,19 @@ macro_rules! coven_merge_store_tables {
                 audience TEXT NOT NULL,
                 generation BLOB NOT NULL CHECK(length(generation) = 8 AND generation > x'0000000000000000'),
                 write_id INTEGER NOT NULL REFERENCES _coven_writes(id),
+                columns_id INTEGER,
                 UNIQUE(table_name, key, audience, generation)
             ) STRICT;
             CREATE INDEX _coven_rows_audience ON _coven_rows(audience,table_name,key,generation);
             CREATE INDEX _coven_rows_write ON _coven_rows(write_id);
+        ");
+        $visit!(_coven_column_sets, "
+            CREATE TABLE _coven_column_sets (
+                id INTEGER NOT NULL,
+                column_id INTEGER NOT NULL REFERENCES _coven_columns(id),
+                PRIMARY KEY(id, column_id)
+            ) STRICT, WITHOUT ROWID;
+            CREATE INDEX _coven_column_sets_column ON _coven_column_sets(column_id);
         ");
         $visit!(_coven_cells, "
             CREATE TABLE _coven_cells (

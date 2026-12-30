@@ -102,7 +102,7 @@ async fn grocery_title_and_errands_tag_are_one_unsigned_write() {
     assert_eq!(rows[1].old["id"], Value::Text("errands".into()));
     assert_eq!(count(&database, "local_rows"), 1);
     database.inspect_writer(|db, _| {
-        let setters: Vec<(String, Vec<u8>)> = db.query("SELECT c.column_name,w.number FROM _coven_cells x JOIN _coven_columns c ON c.id=x.column_id JOIN _coven_writes w ON w.id=x.write_id ORDER BY c.column_name", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let setters: Vec<(String, Vec<u8>)> = db.query(&format!("SELECT c.column_name,w.number FROM {cells} x JOIN _coven_columns c ON c.id=x.column_id JOIN _coven_writes w ON w.id=x.write_id ORDER BY c.column_name", cells = coven_database_base::internal_schema::CELL_WRITERS_SQL), [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(setters, vec![("body".into(), 1u64.to_be_bytes().to_vec()), ("id".into(), 1u64.to_be_bytes().to_vec()), ("title".into(), 3u64.to_be_bytes().to_vec())]);
     });
     database.close().await.unwrap();
@@ -145,7 +145,7 @@ async fn hardware_store_note_delete_and_readd_advance_generations() {
     database.inspect_writer(|db, _| {
         let generations = db.query("SELECT generation FROM _coven_rows ORDER BY generation", [], |r| r.get::<_, Vec<u8>>(0)).unwrap();
         assert_eq!(generations, [1u64,2,3].map(|g| g.to_be_bytes().to_vec()));
-        assert_eq!(db.query_row("SELECT count(*) FROM _coven_cells c JOIN _coven_rows r ON r.id=c.row_id WHERE r.generation=?1", [3u64.to_be_bytes().as_slice()], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        assert_eq!(db.query_row(&format!("SELECT count(*) FROM {cells} c JOIN _coven_rows r ON r.id=c.row_id WHERE r.generation=?1", cells = coven_database_base::internal_schema::CELL_WRITERS_SQL), [3u64.to_be_bytes().as_slice()], |r| r.get::<_, i64>(0)).unwrap(), 3);
     });
     database.close().await.unwrap();
 }

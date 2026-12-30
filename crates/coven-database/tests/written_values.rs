@@ -69,7 +69,7 @@ async fn a_restored_parent_restores_a_live_reference(lost: bool, assigned: bool)
     // Save only the parent's input metadata for the reset fixture. The
     // production recompute below owns all changes to the child.
     let parent = coven_database::test_support::store_row("parents", "parent");
-    let cells = b.inspect_writer(|db, _| db.query("SELECT c.column_id,c.row_id,c.write_id FROM _coven_cells c JOIN _coven_rows r ON r.id=c.row_id WHERE r.table_name='parents' AND r.key=?1", [&parent.key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap());
+    let cells = b.inspect_writer(|db, _| db.query(&format!("SELECT c.column_id,c.row_id,c.write_id FROM {cells} c JOIN _coven_rows r ON r.id=c.row_id WHERE r.table_name='parents' AND r.key=?1", cells = coven_database_base::internal_schema::CELL_WRITERS_SQL), [&parent.key], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap());
     sql(&a, "DELETE FROM parents WHERE id='parent'").await.unwrap();
     b.receive(records(&a).remove(1).into()).await.unwrap();
     assert_eq!(reference(&b, lost).await, if lost { Some("parent".into()) } else { None });

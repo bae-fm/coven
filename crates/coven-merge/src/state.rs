@@ -1,7 +1,7 @@
 use crate::{ColumnValue, MergeError, Operation, RowId, Timestamp, Write, WriteId, WriteOracle};
 use std::collections::BTreeMap;
 
-/// The winning write and its value in one column (`_coven_cells`).
+/// The winning write and its value in one column.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell<V> {
     /// The write whose timestamp won.

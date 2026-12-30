@@ -18,7 +18,8 @@ checked permissions, causal records, restoration, and SQL boundary.
 - Two devices that read the same audiences and applied the same writes and
   sequence entries, each in an order that respects causality, hold the same
   database:
-  - the same `_coven_rows` and `_coven_cells`;
+  - the same generations of each row, the same write for each generation, and
+    the same write for each cell;
   - the same rows in the app's tables, with the same values;
   - the same `_coven_lost` rows, for lost values and removed rows alike.
 - This holds whatever order each device ran the removal rules in.

@@ -38,6 +38,11 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
             coven_database_domains::merge::merge_store::scan_reason(file, template, sql, relation)
         })
         .or_else(|| {
+            coven_database_domains::merge::written_values::scan_reason(
+                file, template, sql, relation,
+            )
+        })
+        .or_else(|| {
             coven_database_domains::files::file_queue::scan_reason(file, template, sql, relation)
         })
         .or_else(|| coven_database_base::file_moves::scan_reason(file, template, sql, relation))

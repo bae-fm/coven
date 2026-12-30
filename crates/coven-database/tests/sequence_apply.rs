@@ -467,7 +467,7 @@ async fn devices_that_applied_the_same_slots_hold_the_same_merge_records() {
             ("owned", "SELECT * FROM owned ORDER BY 1".to_owned()),
             ("_coven_writes", "SELECT * FROM _coven_writes ORDER BY 1".to_owned()),
             ("_coven_rows", format!("SELECT {ROW},r.write_id FROM _coven_rows r ORDER BY 1,2,3,4")),
-            ("_coven_cells", format!("SELECT {ROW},c.column_id,c.write_id FROM _coven_cells c JOIN _coven_rows r ON r.id=c.row_id ORDER BY 1,2,3,4,5")),
+            ("_coven_cells", format!("SELECT {ROW},c.column_id,c.write_id FROM {cells} c JOIN _coven_rows r ON r.id=c.row_id ORDER BY 1,2,3,4,5", cells = coven_database_base::internal_schema::CELL_WRITERS_SQL)),
             ("_coven_references", format!("SELECT {ROW},f.column_id,f.foreign_key_id,f.parent_table,f.parent_key,f.parent_audience,f.parent_generation FROM _coven_references f JOIN _coven_rows r ON r.id=f.row_id ORDER BY 1,2,3,4,5,6")),
             ("_coven_claims", format!("SELECT {ROW},c.constraint_id,c.value FROM _coven_claims c JOIN _coven_rows r ON r.id=c.row_id ORDER BY 1,2,3,4,5")),
             ("_coven_written_values", format!("SELECT {ROW},v.column_id,v.value FROM _coven_written_values v JOIN _coven_rows r ON r.id=v.row_id ORDER BY 1,2,3,4,5")),

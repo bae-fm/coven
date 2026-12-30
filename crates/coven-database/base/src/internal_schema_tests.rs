@@ -113,6 +113,7 @@ fn only_the_spec_tables_are_created() {
                 "_coven_claim_journal",
                 "_coven_claims",
                 "_coven_column_origins",
+                "_coven_column_sets",
                 "_coven_columns",
                 "_coven_constraints",
                 "_coven_conversion_schemas",

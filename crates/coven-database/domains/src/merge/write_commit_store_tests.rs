@@ -9,6 +9,9 @@ fn stored_generations_tell_inserted_from_found() {
     let mut writer = coven_tables(&directory.path().join("store.db"));
     let row = |n: u8| RowId { table: "notes".into(), key: vec![n], audience: Audience::Store };
     let (one, two, three) = (row(1), row(2), row(3));
+    fn store(row: &RowId, generation: u64, writer: i64) -> super::Generation<'_> {
+        super::Generation { row, generation, writer, columns: None }
+    }
     writer
             .transaction(|writer| {
                 let write = |n: u8| {
@@ -19,11 +22,11 @@ fn stored_generations_tell_inserted_from_found() {
                     )
                 };
                 let (early, late) = (write(1)?, write(2)?);
-                let first = super::store_generations(writer, &[(&one, 1, early), (&two, 1, early)])?;
+                let first = super::store_generations(writer, &[store(&one, 1, early), store(&two, 1, early)])?;
                 assert!(first.values().all(|stored| stored.fresh));
                 let second = super::store_generations(
                     writer,
-                    &[(&one, 1, late), (&three, 1, late), (&one, 2, late)],
+                    &[store(&one, 1, late), store(&three, 1, late), store(&one, 2, late)],
                 )?;
                 assert!(!second[&(&one, 1)].fresh);
                 assert_eq!(second[&(&one, 1)].ordinal, first[&(&one, 1)].ordinal);

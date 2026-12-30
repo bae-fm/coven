@@ -9,7 +9,8 @@
   and the writes' metadata: each row's generation, the writes recorded for
   each generation, each cell's winning write, and the lost values.
 * `St`: what a device stores for the merged state: `_coven_rows` (one row per
-  generation), `_coven_cells`, and `_coven_lost`.
+  generation), the write of each cell (`_coven_column_sets` and
+  `_coven_cells`), and `_coven_lost`.
 * `step`: how a device applies one arriving write. It reads only its state,
   the timestamps of writes (`_coven_writes`) and the arriving write's record.
 
@@ -137,7 +138,7 @@ end Defs
 * `gen r`: row `r`'s current generation.
 * `genWrite r n`: generation `n`'s `_coven_rows` row: the write that moved the
   row there, or of several, the one with the smallest timestamp (§8.3).
-* `cell r c`: the write whose value cell `(r, c)` holds (`_coven_cells`), or
+* `cell r c`: the write whose value cell `(r, c)` holds, or
   `none` while the row is absent or the cell was never set. The app's value
   is that write's value for the cell.
 * `lost r c a`: `_coven_lost`'s row for the value write `a` set in cell `(r, c)`:

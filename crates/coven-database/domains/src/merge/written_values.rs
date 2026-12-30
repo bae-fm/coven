@@ -68,6 +68,47 @@ pub fn store(
     Ok(())
 }
 
+/// Delete the written values of the stored `rows`.
+pub fn forget(
+    database: &StoreSql,
+    rows: &crate::merge::write_commit::StoredRows<'_>,
+) -> Result<(), DbError> {
+    use crate::merge::write_commit::StoredRows;
+    match rows {
+        StoredRows::InAudience(audience) => database.execute(
+            "DELETE FROM _coven_written_values WHERE row_id IN (SELECT id FROM _coven_rows WHERE audience=?1)",
+            [audience],
+        ),
+        StoredRows::Row(row) => database.execute(
+            "DELETE FROM _coven_written_values WHERE row_id IN (SELECT id FROM _coven_rows WHERE table_name=?1 AND key=?2 AND audience=?3)",
+            params![row.table, row.key, &row.audience],
+        ),
+        StoredRows::InTable(name) => database.execute(
+            "DELETE FROM _coven_written_values WHERE row_id IN (SELECT id FROM _coven_rows WHERE table_name=?1)",
+            [name],
+        ),
+        StoredRows::Generation(id) => {
+            database.execute("DELETE FROM _coven_written_values WHERE row_id=?1", [id])
+        }
+    }?;
+    Ok(())
+}
+
+/// Delete the written values of column `id`, which a migration dropped.
+pub fn forget_column(database: &StoreSql, id: i64) -> Result<(), DbError> {
+    database.execute("DELETE FROM _coven_written_values WHERE column_id=?1", [id])?;
+    Ok(())
+}
+
+/// The written values of column `old` move to column `new`.
+pub fn move_column(database: &StoreSql, old: i64, new: i64) -> Result<(), DbError> {
+    database.execute(
+        "UPDATE _coven_written_values SET column_id=?2 WHERE column_id=?1",
+        params![old, new],
+    )?;
+    Ok(())
+}
+
 /// Fill this domain's tables from the rows of the plan audit's `fixture`
 /// table, inside its transaction (the store's plan audit).
 #[cfg(any(test, feature = "test-utils"))]
@@ -83,3 +124,19 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
 /// profile of the statements a write ran shows it.
 #[cfg(any(test, feature = "test-utils"))]
 pub const CLEARED: &str = "DELETE FROM _coven_written_values";
+
+/// The scans this module's statements may make, with their reasons, for the
+/// plan audit (`internal_schema_scan_reasons.rs`): `template` is the statement as
+/// written, `sql` as run.
+#[cfg(any(test, feature = "test-utils"))]
+pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
+    match (file, template, relation) {
+        (
+            "written_values.rs",
+            "DELETE FROM _coven_written_values WHERE column_id=?1"
+            | "UPDATE _coven_written_values SET column_id=?2 WHERE column_id=?1",
+            "_coven_written_values",
+        ) => Some("once per migration: move/drop a column's written values"),
+        _ => None,
+    }
+}

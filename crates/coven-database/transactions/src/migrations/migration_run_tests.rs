@@ -78,7 +78,7 @@ coven_foundation::test_cases! {
 
 fn setters(db: &Migrated, table: &str, key: &str) -> BTreeMap<String, u64> {
     let key = crate::test_support::text_key(key);
-    db.store.on_writer(|db, _| db.query("SELECT c.column_name,w.number FROM _coven_cells v JOIN _coven_columns c ON c.id=v.column_id JOIN _coven_writes w ON w.id=v.write_id JOIN _coven_rows r ON r.id=v.row_id WHERE r.table_name=?1 AND r.key=?2 ORDER BY c.column_name", sqlive::rusqlite::params![table,key], |r| Ok((r.get(0)?, coven_database_base::write_encoding::counter(r.get(1)?)?))).unwrap().into_iter().collect())
+    db.store.on_writer(|db, _| db.query(&format!("SELECT c.column_name,w.number FROM {cells} v JOIN _coven_columns c ON c.id=v.column_id JOIN _coven_writes w ON w.id=v.write_id JOIN _coven_rows r ON r.id=v.row_id WHERE r.table_name=?1 AND r.key=?2 ORDER BY c.column_name", cells = coven_database_base::internal_schema::CELL_WRITERS_SQL), sqlive::rusqlite::params![table,key], |r| Ok((r.get(0)?, coven_database_base::write_encoding::counter(r.get(1)?)?))).unwrap().into_iter().collect())
 }
 
 /// A store at version 1 whose first write inserted two notes and whose second
@@ -516,7 +516,10 @@ fn changing_primary_key_arity_deletes_old_rows_and_inserts_new_ones() {
     db.store.on_writer(|db, _| {
         let numbers = db
             .query(
-                "SELECT w.number FROM _coven_cells c JOIN _coven_writes w ON w.id=c.write_id",
+                &format!(
+                    "SELECT w.number FROM {cells} c JOIN _coven_writes w ON w.id=c.write_id",
+                    cells = coven_database_base::internal_schema::CELL_WRITERS_SQL
+                ),
                 [],
                 |r| coven_database_base::write_encoding::counter(r.get(0)?),
             )

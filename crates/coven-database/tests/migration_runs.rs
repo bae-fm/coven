@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 fn setters(db: &StoreDatabase, table: &str, key: &str) -> BTreeMap<String, u64> {
     let key = coven_database::test_support::text_key(key);
-    db.inspect_writer(|db, _| db.query("SELECT c.column_name,w.number FROM _coven_cells v JOIN _coven_columns c ON c.id=v.column_id JOIN _coven_writes w ON w.id=v.write_id JOIN _coven_rows r ON r.id=v.row_id WHERE r.table_name=?1 AND r.key=?2 ORDER BY c.column_name", sqlive::rusqlite::params![table,key], |r| Ok((r.get(0)?, coven_database_base::write_encoding::counter(r.get(1)?)?))).unwrap().into_iter().collect())
+    db.inspect_writer(|db, _| db.query(&format!("SELECT c.column_name,w.number FROM {cells} v JOIN _coven_columns c ON c.id=v.column_id JOIN _coven_writes w ON w.id=v.write_id JOIN _coven_rows r ON r.id=v.row_id WHERE r.table_name=?1 AND r.key=?2 ORDER BY c.column_name", cells = coven_database_base::internal_schema::CELL_WRITERS_SQL), sqlive::rusqlite::params![table,key], |r| Ok((r.get(0)?, coven_database_base::write_encoding::counter(r.get(1)?)?))).unwrap().into_iter().collect())
 }
 
 #[tokio::test]
@@ -103,7 +103,8 @@ async fn a_hidden_row_is_deleted_at_its_generation_and_reinsertion_follows_it() 
         (&lost[0].table, &lost[0].key, &lost[0].lost)
     );
     assert_eq!(count(&db, "_coven_rows"), 2, "both generations stay");
-    for table in ["notes", "_coven_cells", "_coven_references", "_coven_claims"] {
+    let cells = format!("{} w", coven_database_base::internal_schema::CELL_WRITERS_SQL);
+    for table in ["notes", cells.as_str(), "_coven_references", "_coven_claims"] {
         assert_eq!(count(&db, table), 0, "{table}");
     }
     sql(&db, "INSERT INTO notes VALUES('n','new','new')").await.unwrap();
