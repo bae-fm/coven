@@ -211,6 +211,11 @@ SCENARIOS: tuple[Scenario, ...] = (
         "a snapshot's and a store's bytes as one note is edited (unit count)",
     ),
     Scenario(
+        "edited-store",
+        (Measurement(COVEN, "edited-store"),),
+        "bytes a row and time an edit, unedited and edited, with another device writing or idle",
+    ),
+    Scenario(
         "bulk-write-cost",
         (Measurement(DATABASE, "bulk-write"),),
         "filling and clearing a device-local table through a write and a bulk write",

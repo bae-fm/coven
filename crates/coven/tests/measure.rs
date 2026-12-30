@@ -1,6 +1,8 @@
 //! coven's measurements, which `scripts/perf.sh run` starts: a program and no
 //! test (bazel/rust_test.bzl).
 
+#[path = "measure/edited_store.rs"]
+mod edited_store;
 #[path = "support/grace_clock.rs"]
 mod grace_clock;
 #[path = "support/notes.rs"]
@@ -19,6 +21,7 @@ fn main() {
         ("restore-projections", restore_projections),
         ("snapshot-cost", snapshot_cost),
         ("snapshot-growth", growth),
+        ("edited-store", edited),
     ]);
 }
 
@@ -45,4 +48,9 @@ async fn snapshot_cost() {
 #[tokio::main]
 async fn growth() {
     snapshot_growth::snapshot_growth().await;
+}
+
+#[tokio::main]
+async fn edited() {
+    edited_store::edited_store().await;
 }
