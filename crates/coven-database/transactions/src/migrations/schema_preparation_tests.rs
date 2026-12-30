@@ -281,7 +281,10 @@ fn triggers_that_passed_are_checked_again_under_other_synced_tables() {
     let store = MigrationStore::new();
     let schema = compiled(&[fingerprint(&[PIN_TALLY])]);
     builder(&store, &[PIN_TALLY]).compiled_schema(&schema).open().unwrap().close();
-    let migrations = vec![Migration::addition(1, NAMES[0], PIN_TALLY)];
+    let migrations = vec![
+        Migration::addition(1, NAMES[0], PIN_TALLY),
+        Migration::breaking(2, "sync tallies", "", coven_database_base::OldWrites::Drop, notes()),
+    ];
     let mut tables = notes();
     tables.push(SyncedTable::new("tallies", RowIdentity::SharedKey));
     let refused =

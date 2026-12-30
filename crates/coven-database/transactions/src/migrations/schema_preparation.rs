@@ -28,6 +28,14 @@ pub fn checked_schema(sql: &StoreSql, tables: &[SyncedTable]) -> Result<Schema, 
         })
         .into());
     }
+    // With no migration to run, each table keeps its name and nothing starts
+    // to sync.
+    crate::migrations::migration_run::check_sync_starts(
+        sql,
+        tables,
+        |table| Some(table.to_owned()),
+        |_| false,
+    )?;
     Ok(schema)
 }
 

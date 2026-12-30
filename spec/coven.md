@@ -10492,9 +10492,34 @@ a table left out. A table left out and not declared after the migration has
 stopped syncing, and the device opens, also when it skipped the release that
 stopped declaring it.
 
-An app starts syncing a device-local table with a breaking migration whose
-tables leave it out. The migration write records the rows the table already
-has.
+**A table starts to sync at a breaking migration.** Ana's app keeps `drafts`
+device-local, and her phone has three. An update that declares `drafts` synced
+with no migration would list it among the synced tables with no merge record of
+those three: no other device would get them, and the next breaking migration
+would fail with `DbError::UnrecordedRow`. So the open fails with
+`SchemaError::SyncStartsWithoutMigration`, which names the table, and commits
+nothing. It does so for each table for which all of these hold:
+
+- the app declares it after the run;
+- the table existed before the run, and the last open didn't declare it. Coven
+  follows the table back through the run one migration at a time, through the
+  tables each one renames and keeps: after
+  `DROP TABLE b; ALTER TABLE a RENAME TO b` with `a` declared at the last open,
+  `b` is the old `a`, and the open passes
+  ([`renamed_table_follows_its_old_name`](proofs/queue/CovenQueue/MigrationKinds.lean)).
+  A table that one of the migrations creates has no rows from before, also when
+  an earlier one dropped that name
+  ([`recreated_table_opens`](proofs/queue/CovenQueue/MigrationKinds.lean));
+- no breaking migration of the run starts syncing it
+  ([`local_table_needs_a_breaking_start`, `breaking_start_opens`](proofs/queue/CovenQueue/MigrationKinds.lean)).
+
+Coven makes this check before it compares the kinds the app declared with the
+kinds §18.1 finds. So when the app declares a table that exists already and its
+pending migrations are additions, the open fails with this error, not with
+`DbError::MigrationKindMismatch`. An app starts syncing a table, one that was
+device-local or one it stopped declaring, with a breaking migration whose tables
+leave it out. The migration write records the rows the table already has
+(§18.4).
 
 An app may stop declaring a synced table without a breaking migration, and a
 later breaking migration's tables leave it out. One kind of table is closed to
@@ -10517,7 +10542,9 @@ and find it left out and declared again, which it can't tell from a wrong list.
 When an app changes a declaration with no breaking migration for it, coven
 refuses the open on a device that recorded the old declaration. When the first
 migration that device has to run is an addition, the open fails with
-`DbError::MigrationKindMismatch` naming it.
+`DbError::MigrationKindMismatch` naming it. A table that the last open didn't
+declare has no old declaration to compare: the rule for a table that starts to
+sync decides it.
 
 Declaring the kind, and the choice for old writes, means late old writes are
 never lost without the app having chosen it: a breaking change the app took for an
@@ -16241,6 +16268,7 @@ Write-ups explain each model and state its assumptions:
 | *Body.* Every device finds, for each migration it runs, the kind a new install finds; deciding by what a device recorded of its last open makes devices disagree | `kinds_of_a_new_install`, `recorded_classification_diverges` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.1 |
 | A changed declaration makes its migration breaking on a new install and on an existing device; the change belongs to the migration that made it, also when one run upgrades through several; a new file reference column of a table that syncs after the migration is breaking, and so is a table that starts syncing at it or that the app stops declaring at it; a table counts as synced before the app stops syncing it, and so does a new table that the migration fills | `declaration_change_breaking_on_each_device`, `change_belongs_to_its_migration`, `new_file_column_breaking`, `left_table_breaking`, `started_table_breaking`, `stopped_table_counts_before_it_stops`, `filled_new_table_breaking` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.1 |
 | *Body.* A device refuses a breaking migration whose tables declare otherwise a table its last open declared, or leave out one that the app declares after it; a table that has stopped syncing refuses nothing | `omitted_table_refused`, `changed_declaration_refused`, `skipped_release_admitted` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
+| *Body.* A table that existed, that the last open didn't declare and that the app declares is refused unless a breaking migration of the run starts syncing it, followed back through each migration of the run; a table the run creates and a table the last open declared are not | `local_table_needs_a_breaking_start`, `breaking_start_opens`, `renamed_table_follows_its_old_name`, `recreated_table_opens`, `declared_table_opens`, `created_table_opens`, `undeclared_table_refused` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
 | *Body.* A breaking change declared as an addition, and an addition declared as breaking, are refused, and no part of the run commits; a migration that changes only local tables must be declared `addition` | `undeclared_breaking_refused`, `declared_breaking_addition_refused`, `accepted_prefix_does_not_commit_on_mismatch`, `local_only_requires_addition` | `proofs/queue/CovenQueue/ConversionChain.lean` | §18.3 |
 | Migrating keeps every queued original, tried or untried | `conversions_preserve_uploads`, `conversions_preserve_attempt`, `conversions_preserve_untried` | `proofs/queue/CovenQueue/Conversion.lean` | §18.5 |
 | *Body.* A source that a genuine write names counts exactly when the state that judges it accepted the source, for the shared state and for a device's own, given that each raise's state follows from the shared state its raiser's migration had read, with each stop since at the raise | `genuine_counts` | `proofs/queue/CovenQueue/OwnState.lean` | §9.5, §18.5 |
@@ -16404,6 +16432,7 @@ maps them are with each provider in Appendix E.
 | `RelativePathError` | a path below a folder has no names, or an empty one | §17.3 |
 | `SchemaError::FileColumnsChanged` | a synced table's file reference columns changed without a breaking migration | §18.1 |
 | `SchemaError::StartsFromOmits` | the tables a breaking migration starts from leave out a synced table that the app declared at the last open and declares after the migration | §18.3 |
+| `SchemaError::SyncStartsWithoutMigration` | the app declares a table that existed before the run and that the last open didn't declare, and no breaking migration of the run starts syncing it; nothing commits | §18.3 |
 
 Other schema refusals have no variant of their own here; each names the table and
 the constraint or foreign key (§9, §15.1, §15.2, Appendix A).

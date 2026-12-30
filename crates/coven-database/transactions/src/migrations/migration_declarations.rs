@@ -41,6 +41,51 @@ pub fn synced(
     synced
 }
 
+/// The name that the table which a run leaves as `table` had before it,
+/// followed back through the names each of the run's migrations matched, or
+/// none when one of them creates it (Lean `origin`).
+pub fn origin<'a>(
+    steps: impl DoubleEndedIterator<Item = &'a MigrationMatch>,
+    table: &str,
+) -> Option<String> {
+    let mut name = table.to_owned();
+    for names in steps.rev() {
+        let (old, _) = names.tables.iter().find(|(_, new)| new.eq_ignore_ascii_case(&name))?;
+        name = old.clone();
+    }
+    Some(name)
+}
+
+/// Whether a breaking migration of a run starts syncing the table that the run
+/// leaves as `table` (Lean `starts`). `steps` are the run's migrations in
+/// order, each with the names it matched, through which the table is followed
+/// back.
+pub fn starts<'a>(
+    migrations: &'a [Migration],
+    newest: &'a [SyncedTable],
+    steps: impl DoubleEndedIterator<Item = (&'a Migration, &'a MigrationMatch)>,
+    table: &str,
+) -> bool {
+    let declares = |version, name: &str| {
+        at(migrations, newest, version).iter().any(|t| t.name.eq_ignore_ascii_case(name))
+    };
+    let mut name = table.to_owned();
+    for (migration, names) in steps.rev() {
+        let Some((old, _)) = names.tables.iter().find(|(_, new)| new.eq_ignore_ascii_case(&name))
+        else {
+            return false;
+        };
+        if matches!(migration.kind, MigrationKind::Breaking(_))
+            && !declares(migration.version - 1, old)
+            && declares(migration.version, &name)
+        {
+            return true;
+        }
+        name = old.clone();
+    }
+    false
+}
+
 /// Whether a migration changes what the app declares of a table it keeps (Lean
 /// `declarationChanged`): whether the table syncs, or the write permission or
 /// the file columns of one that syncs before and after it, a new column

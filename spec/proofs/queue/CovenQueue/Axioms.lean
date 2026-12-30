@@ -25,6 +25,13 @@ import CovenQueue
 #print axioms CovenQueue.failed_reload_unchanged
 #print axioms CovenQueue.frozen_values_keep_setters
 #print axioms CovenQueue.hidden_row_retired_and_frozen
+#print axioms CovenQueue.Kinds.local_table_needs_a_breaking_start
+#print axioms CovenQueue.Kinds.breaking_start_opens
+#print axioms CovenQueue.Kinds.renamed_table_follows_its_old_name
+#print axioms CovenQueue.Kinds.recreated_table_opens
+#print axioms CovenQueue.Kinds.declared_table_opens
+#print axioms CovenQueue.Kinds.created_table_opens
+#print axioms CovenQueue.Kinds.undeclared_table_refused
 #print axioms CovenQueue.migrated_hidden_row_rejects_late_edit
 #print axioms CovenQueue.retired_edit_loses
 #print axioms CovenQueue.retired_edit_cannot_touch_readded

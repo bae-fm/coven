@@ -2,10 +2,13 @@
 //! declarations and on one with no record: a join, a restore or a creator's
 //! first open.
 
-use crate::test_support::{database_error, notes, Migrated, MigrationStore, NOTES};
+use crate::test_support::{
+    database_error, notes, text_key, MadeStore, Migrated, MigrationStore, NOTES,
+};
 use crate::Migration;
 use coven_database_base::{
-    DbError, FileColumn, MigrationChange, OldWrites, RowIdentity, SyncedTable,
+    DbError, FileColumn, MigrationChange, OldWrites, OpenError, RowIdentity, SchemaError,
+    SyncedTable,
 };
 use coven_format::write::WriteDisposition;
 use MigrationChange::{Addition, Breaking};
@@ -492,17 +495,261 @@ fn a_declaration_changed_with_no_breaking_migration_is_refused_on_the_device_tha
     db.close();
 }
 
+/// The open refused because `expected` would start to sync with no breaking
+/// migration.
+fn refuses_to_start(error: Option<OpenError>, expected: &str) {
+    let error = database_error(error.expect("refused"));
+    assert!(
+        matches!(&error, DbError::Schema(SchemaError::SyncStartsWithoutMigration { table }) if table == expected),
+        "{error:?}"
+    );
+}
+
 #[test]
 fn a_table_declared_again_with_another_permission_is_refused() {
     let migrations = || vec![Migration::addition(1, "notes", NOTES)];
     let store = ran_notes();
     store.migrate(Vec::new(), migrations()).open().unwrap().close();
-    let error =
-        database_error(store.migrate(owned_notes(), migrations()).open().err().expect("refused"));
-    assert!(
-        matches!(&error, DbError::Schema(coven_database_base::SchemaError::WritePermissionChanged { table }) if table == "notes"),
-        "{error:?}"
+    refuses_to_start(store.migrate(owned_notes(), migrations()).open().err(), "notes");
+}
+
+fn tables_v1() -> Vec<Migration> {
+    vec![Migration::addition(1, "tables", CACHE)]
+}
+
+/// A store whose `cache` holds a row and was not declared at the last open:
+/// device-local all along, or synced until the app stopped declaring it.
+fn unsynced_cache(stopped: bool) -> MigrationStore {
+    static LOCAL: MadeStore = MadeStore::new();
+    static STOPPED: MadeStore = MadeStore::new();
+    if stopped {
+        STOPPED.copy(|store| {
+            store
+                .migrate(notes_and_cache(), tables_v1())
+                .open()
+                .unwrap()
+                .sql("INSERT INTO cache VALUES('c','value')")
+                .unwrap();
+            store.migrate(notes(), tables_v1()).open().unwrap()
+        })
+    } else {
+        LOCAL.copy(|store| {
+            let db = store.migrate(notes(), tables_v1()).open().unwrap();
+            db.sql("INSERT INTO cache VALUES('c','value')").unwrap();
+            db
+        })
+    }
+}
+
+/// What the update that declares `cache` has to run.
+#[derive(Clone, Copy)]
+enum Update2 {
+    Nothing,
+    Addition,
+    /// A breaking migration whose list names `cache`, so it doesn't start
+    /// syncing it.
+    Breaking,
+}
+
+fn refused_to_start(stopped: bool, update: Update2) {
+    let store = unsynced_cache(stopped);
+    let mut migrations = tables_v1();
+    match update {
+        Update2::Nothing => {}
+        Update2::Addition => migrations.push(Migration::addition(
+            2,
+            "local",
+            "CREATE TABLE local(id TEXT PRIMARY KEY NOT NULL)",
+        )),
+        Update2::Breaking => migrations.push(breaking(
+            2,
+            "ALTER TABLE notes RENAME COLUMN title TO name",
+            notes_and_cache(),
+        )),
+    }
+    refuses_to_start(store.migrate(notes_and_cache(), migrations).open().err(), "cache");
+    // Nothing committed: the store opens as it was.
+    let db = store.migrate(notes(), tables_v1()).open().unwrap();
+    assert!(db.outcomes.is_empty());
+    assert_eq!(db.schema_version(), 1);
+    assert_eq!(db.count("_coven_rows WHERE table_name='cache'"), i64::from(stopped));
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    refused_to_start;
+    a_local_table_cannot_start_to_sync_with_no_migration(false, Update2::Nothing);
+    a_local_table_cannot_start_to_sync_at_an_addition(false, Update2::Addition);
+    a_local_table_cannot_start_to_sync_at_a_migration_that_lists_it(false, Update2::Breaking);
+    a_table_that_stopped_cannot_start_to_sync_with_no_migration(true, Update2::Nothing);
+    a_table_that_stopped_cannot_start_to_sync_at_an_addition(true, Update2::Addition);
+    a_table_that_stopped_cannot_start_to_sync_at_a_migration_that_lists_it(true, Update2::Breaking);
+}
+
+#[test]
+fn a_read_only_open_refuses_a_table_that_would_start_to_sync() {
+    let store = unsynced_cache(false);
+    refuses_to_start(store.migrate(notes_and_cache(), tables_v1()).open_read_only().err(), "cache");
+}
+
+#[test]
+fn a_new_table_of_an_addition_starts_to_sync() {
+    let mut migrations = vec![Migration::addition(1, "notes", NOTES)];
+    migrations.push(Migration::addition(
+        2,
+        "tags",
+        "CREATE TABLE tags(id TEXT NOT NULL PRIMARY KEY)",
+    ));
+    let db = ran_notes().migrate(vec![table("notes"), table("tags")], migrations).open().unwrap();
+    assert_eq!(kinds(&db), [Addition]);
+    db.close();
+}
+
+const PAIR: &str = "CREATE TABLE a(id TEXT NOT NULL PRIMARY KEY, value TEXT); CREATE TABLE b(id TEXT NOT NULL PRIMARY KEY, value TEXT)";
+
+/// Each recorded row of `table`, present or deleted, by key and generation.
+fn recorded_rows(db: &Migrated, table: &'static str) -> Vec<(Vec<u8>, u64)> {
+    db.store.on_writer(|writer, _| {
+        writer
+            .query(
+                "SELECT r.key,max(r.generation) FROM _coven_rows r WHERE r.table_name=?1 GROUP BY r.key,r.audience ORDER BY r.key",
+                [table],
+                |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        coven_database_base::write_encoding::counter(r.get(1)?)?,
+                    ))
+                },
+            )
+            .unwrap()
+    })
+}
+
+/// Each recorded cell, by its row's key and its column, with the write that set
+/// it.
+fn setters(db: &Migrated) -> Vec<(Vec<u8>, String, i64)> {
+    db.store.on_writer(|writer, _| {
+        writer
+            .query(
+                "SELECT r.key,c.column_name,k.write_id FROM _coven_cells k JOIN _coven_columns c ON c.id=k.column_id JOIN _coven_rows r ON r.id=k.row_id ORDER BY r.key,c.column_name",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+    })
+}
+
+#[test]
+fn a_synced_table_that_a_run_renames_keeps_its_cells_setters() {
+    let store = existing(
+        vec![table("a")],
+        vec![Migration::addition(1, "pair", PAIR)],
+        "INSERT INTO a VALUES('x','one')",
     );
+    let db =
+        store.migrate(vec![table("a")], vec![Migration::addition(1, "pair", PAIR)]).open().unwrap();
+    let before = setters(&db);
+    db.close();
+    let db = store
+        .migrate(
+            vec![table("renamed")],
+            vec![
+                Migration::addition(1, "pair", PAIR),
+                breaking(2, "ALTER TABLE a RENAME TO renamed", vec![table("a")]),
+            ],
+        )
+        .open()
+        .unwrap();
+    assert_eq!(setters(&db), before);
+    db.close();
+}
+
+/// After `DROP TABLE b; ALTER TABLE a RENAME TO b`, the new `b` is the old `a`,
+/// which the last open declared: the open passes, and it keeps its records.
+fn a_table_renamed_onto_another(synced: &'static str) {
+    let store = existing(
+        vec![table(synced)],
+        vec![Migration::addition(1, "pair", PAIR)],
+        "INSERT INTO a VALUES('x','one'); INSERT INTO b VALUES('y','two')",
+    );
+    let db = store
+        .migrate(
+            vec![table("b")],
+            vec![
+                Migration::addition(1, "pair", PAIR),
+                breaking(2, "DROP TABLE b; ALTER TABLE a RENAME TO b", vec![table(synced)]),
+            ],
+        )
+        .open()
+        .unwrap();
+    assert_eq!(recorded_rows(&db, "b"), [(text_key("x"), 1)]);
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_table_renamed_onto_another;
+    a_synced_table_renamed_onto_a_local_one_opens("a");
+}
+
+#[test]
+fn an_app_syncs_an_owner_only_table_again_through_two_breaking_migrations() {
+    let migrations = || vec![Migration::addition(1, "notes", NOTES)];
+    let store = MigrationStore::new();
+    let db = store.migrate(owned_notes(), migrations()).open().unwrap();
+    db.sql("INSERT INTO notes VALUES('n','Title','body')").unwrap();
+    db.close();
+    store.migrate(Vec::new(), migrations()).open().unwrap().close();
+    let mut again = migrations();
+    again.push(breaking(2, "", owned_notes()));
+    again.push(breaking(3, "", Vec::new()));
+    let db = store.migrate(owned_notes(), again).open().unwrap();
+    assert_eq!(kinds(&db), [Breaking, Breaking]);
+    db.close();
+}
+
+/// A table that one open stops syncing loses its records there, so a later open
+/// that starts it records each row it has.
+#[test]
+fn a_table_that_stops_in_one_open_and_starts_in_a_later_one_records_its_rows() {
+    let migrations = || {
+        vec![
+            Migration::addition(1, "tables", CACHE),
+            breaking(2, "", notes_and_cache()),
+            breaking(3, "", notes()),
+        ]
+    };
+    let store = ran_tables();
+    let db = store.migrate(notes(), migrations()[..2].to_vec()).open().unwrap();
+    assert!(recorded_rows(&db, "cache").is_empty());
+    db.sql("DELETE FROM cache; INSERT INTO cache VALUES('later','value')").unwrap();
+    db.close();
+    let db = store.migrate(notes_and_cache(), migrations()).open().unwrap();
+    assert_eq!(recorded_rows(&db, "cache"), [(text_key("later"), 1)]);
+    db.close();
+}
+
+const CREATE_CACHE: &str = "CREATE TABLE cache(id TEXT NOT NULL PRIMARY KEY, value TEXT)";
+
+/// A release drops `cache`, and a later one creates a synced table of that
+/// name: a device that skipped the first opens, and no record of the old
+/// table's rows stays present.
+fn a_table_dropped_and_created_again_starts_to_sync(stopped: bool) {
+    let mut update = tables_v1();
+    update.push(breaking(2, "DROP TABLE cache", notes()));
+    update.push(Migration::addition(3, "cache again", CREATE_CACHE));
+    let db = unsynced_cache(stopped).migrate(notes_and_cache(), update).open().unwrap();
+    assert_eq!(kinds(&db), [Breaking, Addition]);
+    assert!(recorded_rows(&db, "cache").iter().all(|(_, generation)| generation % 2 == 0));
+    db.close();
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_table_dropped_and_created_again_starts_to_sync;
+    a_local_table_dropped_and_created_again_opens(false);
+    a_stopped_table_dropped_and_created_again_opens(true);
 }
 
 const CREATE_AND_FILL: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL); INSERT INTO notes VALUES('n','Title')";

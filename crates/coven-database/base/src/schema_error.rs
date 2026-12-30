@@ -86,6 +86,14 @@ pub enum SchemaError {
         /// The table it leaves out.
         table: String,
     },
+    /// The app declares a table that existed before and that it didn't declare
+    /// when the device last opened, and no pending breaking migration starts
+    /// syncing it, so its rows would sync with no merge record (§18.3).
+    #[error("table {table} starts to sync without a breaking migration that starts syncing it")]
+    SyncStartsWithoutMigration {
+        /// The table that would start to sync.
+        table: String,
+    },
     /// A synced table's file reference columns changed without a breaking
     /// migration to raise the schema (§18.1).
     #[error("synced table {table} changed its file columns without a migration")]

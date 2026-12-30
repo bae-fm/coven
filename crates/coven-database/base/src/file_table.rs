@@ -114,8 +114,9 @@ pub fn register(
     Ok(())
 }
 
-/// The first registered table whose file references differ from the
-/// declarations'. A table never registered has none to change.
+/// The first synced table whose file references differ from the last writable
+/// open's. A table that open didn't declare has no earlier declaration to
+/// change (§18.3).
 pub fn changed(
     db: &StoreSql,
     schema: &crate::schema::Schema,
@@ -123,15 +124,12 @@ pub fn changed(
 ) -> Result<Option<String>, DbError> {
     let declared = spelled(schema, tables);
     let registered = registered(db)?;
+    let last_open = crate::row_queries::declared_tables(db)?;
     for declaration in tables {
         let Some(table) = schema.tables.get(&declaration.name.to_ascii_lowercase()) else {
             continue;
         };
-        let known: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM _coven_columns WHERE table_name=?1 AND synced=1)",
-            [&table.name],
-            |r| r.get(0),
-        )?;
+        let known = last_open.iter().any(|name| name.eq_ignore_ascii_case(&table.name));
         let of = |files: &[(String, String, bool)]| {
             files.iter().filter(|(name, _, _)| *name == table.name).cloned().collect::<Vec<_>>()
         };

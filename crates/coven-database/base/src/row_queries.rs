@@ -174,9 +174,10 @@ pub fn declared_tables(database: &StoreSql) -> Result<Vec<String>, DbError> {
     Ok(database.query("SELECT table_name FROM _coven_declared_tables", [], |r| r.get(0))?)
 }
 
-/// The first registered synced table whose write permission differs from
-/// the one the last writable open declared, anyone for a table it didn't
-/// declare. A table never registered has no earlier declaration to change.
+/// The first synced table whose write permission differs from the one the
+/// last writable open declared. A table that open didn't declare has no
+/// earlier declaration to change: a breaking migration has to start syncing
+/// it (§18.3).
 pub fn permission_changed(
     database: &StoreSql,
     schema: &crate::schema::Schema,
@@ -186,13 +187,16 @@ pub fn permission_changed(
         let Some(table) = schema.tables.get(&declaration.name.to_ascii_lowercase()) else {
             continue;
         };
-        let (registered, permission): (bool, Option<String>) = database.query_row(
-            "SELECT EXISTS(SELECT 1 FROM _coven_columns WHERE table_name=?1 AND synced=1),
-                    (SELECT permission FROM _coven_declared_tables WHERE table_name=?1)",
-            [&table.name],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        if registered && permission.as_deref() != registered_permission(declaration.permission) {
+        let declared = database
+            .query(
+                "SELECT permission FROM _coven_declared_tables WHERE table_name=?1",
+                [&table.name],
+                |r| r.get::<_, Option<String>>(0),
+            )?
+            .pop();
+        if declared.is_some_and(|permission| {
+            permission.as_deref() != registered_permission(declaration.permission)
+        }) {
             return Ok(Some(table.name.clone()));
         }
     }
@@ -389,7 +393,7 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
 ("_coven_lost_column_deleted" | "_coven_lost_column_moved", "DELETE FROM _coven_columns WHERE id=?4 AND synced=0 AND NOT EXISTS(SELECT 1 FROM _coven_lost WHERE column_id=?4)", "_coven_cells") =>
     Some("only a dropped column's last frozen loss deletes a row, and SQLite then checks the cells' foreign key"),
 ("row_queries.rs", "SELECT table_name FROM _coven_declared_tables", "_coven_declared_tables") =>
-    Some("once per writable open and migration run: each table the app declared at its last open"),
+    Some("a few times per open and migration run: each table the app declared at its last writable open"),
 ("row_queries.rs", "WITH k(t,k,a) AS (VALUES {values}) SELECT DISTINCT k.t,k.k,k.a FROM k CROSS JOIN _coven_references v ON v.parent_table=k.t AND v.parent_key=k.k AND v.parent_audience=k.a", "2" | "k") =>
     Some("a write's inserted rows are the statement's own values"),
         _ => None,

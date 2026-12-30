@@ -2236,6 +2236,10 @@ pub enum SchemaError {
     /// the app declared when the device last opened and declares after the
     /// migration (§18.3).
     StartsFromOmits { table: String },
+    /// The app declares a table that existed before and that it didn't
+    /// declare when the device last opened, and no pending breaking migration
+    /// starts syncing it (§18.3).
+    SyncStartsWithoutMigration { table: String },
     /// A trigger declared shared isn't on the table (§9.4).
     MissingTrigger { table: String, trigger: String },
     /// A table, synced or device-local, has no primary key (§9.2).
@@ -11389,7 +11393,10 @@ pub struct CircleMemberInfo {
   local-only changes accept `addition`. A declaration that the app changed
   with no breaking migration returns the same error on a device that recorded
   the old one, when the first migration that device has to run is an addition
-  (§18.3). Reopening checks historical declarations
+  (§18.3). A table that existed before the run, that the last open didn't
+  declare and that no breaking migration of the run starts syncing returns
+  `SchemaError::SyncStartsWithoutMigration` instead, whatever the kinds of the
+  pending migrations (§18.3). Reopening checks historical declarations
   against committed classifications before running new migrations.
 - As a migration statement runs, coven parses it once, and finds from it both
   whether the statement breaks (§18.1) and what it renames or drops. A run

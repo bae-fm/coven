@@ -45,6 +45,12 @@ otherwise than the device's last open did, or that leaves out a table which that
 open declared and the app still declares after the migration
 (`SchemaError::StartsFromOmits`).
 
+To start syncing a table that the database already has, one that was device-local
+or one the app stopped declaring, add a breaking migration whose list leaves it
+out. The migration records the rows the table has. Opening refuses a table that
+starts to sync any other way (`SchemaError::SyncStartsWithoutMigration`), and
+changes nothing.
+
 To stop syncing a table that started syncing at a breaking migration, add another
 breaking migration whose list names it. Without one, a new install finds no
 change in the earlier migration and refuses the app.

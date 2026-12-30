@@ -14,7 +14,11 @@ A device also records the declarations of its last open. A new install, a join,
 a restore, a creator's first open and a rebuild's database record none. The
 record refuses an open whose app disagrees with it (`admits`), and it never
 decides a kind (`kinds_of_a_new_install`). Deciding kinds by the record makes
-devices disagree (`recorded_classification_diverges`). -/
+devices disagree (`recorded_classification_diverges`).
+
+A table's rows have merge records from the writes of an open that declares it,
+or from the migration write of a breaking migration that starts syncing it. So
+an open refuses a table that would sync with neither (`unstarted`). -/
 
 namespace CovenQueue.Kinds
 
@@ -124,9 +128,9 @@ syncs before its first pending migration is declared alike there, and each
 other one does not sync after that migration, under the name the migration
 gives it. A table that syncs on neither side has stopped syncing.
 
-The model leaves out a table that the app stopped declaring and declares again.
-The database still has its columns, and coven compares it as a table that
-anyone writes and that has no file column. -/
+A table that the record leaves out has no earlier declaration to compare, such
+as one that the app stopped declaring and declares again: `unstarted` decides
+whether it may sync. -/
 def admits (migrations : List Migration) (newest : Declarations) (d : Device) : Bool :=
   match d.recorded, migrations.find? fun m => decide (d.current < m.version) with
   | some recorded, some first =>
@@ -224,8 +228,70 @@ theorem started_table_breaking (migrations : List Migration) (newest : Declarati
     List.any_eq_true.mpr ⟨(old, new), survives, by simp [before, after]⟩
   simp [kind, changed]
 
+/-- Whether one of the migrations `run`, newest first, is a breaking one at
+which the table that the newest of them names `table` starts syncing. -/
+def starts (migrations : List Migration) (newest : Declarations) :
+    List Migration → Nat → Bool
+  | [], _ => false
+  | m :: earlier, table =>
+    match m.tables.find? fun names => names.2 == table with
+    | some (old, _) =>
+        (m.declaration.isBreaking &&
+          ((declarationsAt migrations newest (m.version - 1)).lookup old).isNone &&
+          ((declarationsAt migrations newest m.version).lookup table).isSome) ||
+        starts migrations newest earlier old
+    | none => false
+
+/-- The name that `table`, as the migrations `run`, newest first, leave it, had
+before them, as Rust `migration_declarations::origin` follows it back through
+each migration in turn. None when one of them creates it, also when an earlier
+one dropped that name: such a table has no rows from before. -/
+def origin : List Migration → Nat → Option Nat
+  | [], table => some table
+  | m :: earlier, table =>
+    (m.tables.find? fun names => names.2 == table).bind fun names => origin earlier names.1
+
+/-- Whether coven refuses the open because `table`, as the run leaves it, would
+start to sync with no breaking migration that starts syncing it. -/
+def unstarted (migrations : List Migration) (newest : Declarations) (d : Device)
+    (table : Nat) : Bool :=
+  let run := (migrations.filter fun m => decide (d.current < m.version)).reverse
+  (newest.lookup table).isSome &&
+    match origin run table with
+    | some old => ((d.recorded.getD []).lookup old).isNone && !starts migrations newest run table
+    | none => false
+
+/-- A table that the last open declared, under the name it had before the run,
+is not refused. -/
+theorem declared_table_opens (migrations : List Migration) (newest : Declarations)
+    (d : Device) (old table : Nat) (was : Declared)
+    (named : origin (migrations.filter fun m => decide (d.current < m.version)).reverse table =
+      some old)
+    (held : (d.recorded.getD []).lookup old = some was) :
+    unstarted migrations newest d table = false := by
+  simp [unstarted, named, held]
+
+/-- A table that the run creates is not refused. -/
+theorem created_table_opens (migrations : List Migration) (newest : Declarations)
+    (d : Device) (table : Nat)
+    (created : origin (migrations.filter fun m => decide (d.current < m.version)).reverse table =
+      none) :
+    unstarted migrations newest d table = false := by
+  simp [unstarted, created]
+
+/-- With no migration pending, each table that the last open left out and that
+the app declares is refused. -/
+theorem undeclared_table_refused (migrations : List Migration) (newest : Declarations)
+    (d : Device) (table : Nat) (is : Declared)
+    (declared : newest.lookup table = some is)
+    (left : (d.recorded.getD []).lookup table = none)
+    (done : (migrations.filter fun m => decide (d.current < m.version)) = []) :
+    unstarted migrations newest d table = true := by
+  simp [unstarted, declared, left, done, origin, starts]
+
 def notes : Nat := 0
 def cache : Nat := 1
+def draft : Nat := 2
 def anyone : Declared := ⟨0, []⟩
 def owner : Declared := ⟨1, []⟩
 
@@ -304,6 +370,54 @@ theorem skipped_release_admitted :
         ⟨2, .breaking .drop, [(notes, anyone)], [(notes, notes), (cache, cache)], [(notes, 0, 1)],
           [notes], false⟩ ]
       [(notes, anyone)] ⟨1, some [(notes, anyone), (cache, anyone)]⟩ = true := by
+  decide
+
+/-- Version 1 creates `notes` and `cache`, and the app declares `notes` alone. An
+update then declares `cache` too. With no migration pending, with an addition
+pending, and with a breaking one whose list names `cache`, the open is
+refused. -/
+theorem local_table_needs_a_breaking_start :
+    let created : Migration := ⟨1, .addition, [], [], [], [], false⟩
+    let device : Device := ⟨1, some [(notes, anyone)]⟩
+    let names := [(notes, notes), (cache, cache)]
+    let declared := [(notes, anyone), (cache, anyone)]
+    unstarted [created] declared device cache = true ∧
+      unstarted [created, ⟨2, .addition, [], names, [], [], false⟩] declared device
+        cache = true ∧
+      unstarted [created, ⟨2, .breaking .drop, declared, names, [], [notes], false⟩] declared
+        device cache = true := by
+  decide
+
+/-- A breaking migration whose list leaves `cache` out starts syncing it, also as
+the second of two that one run takes, the first of which stops it. -/
+theorem breaking_start_opens :
+    let created : Migration := ⟨1, .addition, [], [], [], [], false⟩
+    let device : Device := ⟨1, some [(notes, anyone)]⟩
+    let names := [(notes, notes), (cache, cache)]
+    let declared := [(notes, anyone), (cache, anyone)]
+    unstarted [created, ⟨2, .breaking .drop, [(notes, anyone)], names, [], [], false⟩] declared
+        device cache = false ∧
+      unstarted
+        [created, ⟨2, .breaking .drop, declared, names, [], [], false⟩,
+          ⟨3, .breaking .drop, [(notes, anyone)], names, [], [], false⟩]
+        declared device cache = false := by
+  decide
+
+/-- After `DROP TABLE cache; ALTER TABLE draft RENAME TO cache`, with `draft`
+declared before, the new `cache` is the old `draft`, which the last open
+declared: it opens. -/
+theorem renamed_table_follows_its_old_name :
+    unstarted [⟨2, .breaking .drop, [(draft, anyone)], [(draft, cache)], [], [cache], true⟩]
+      [(cache, anyone)] ⟨1, some [(draft, anyone)]⟩ cache = false := by
+  decide
+
+/-- Version 2 drops `cache`, which the app doesn't declare, and version 3
+creates it again, declared: the open passes. -/
+theorem recreated_table_opens :
+    unstarted
+      [ ⟨2, .breaking .drop, [(notes, anyone)], [(notes, notes)], [], [cache], true⟩,
+        ⟨3, .addition, [], [(notes, notes)], [], [], false⟩ ]
+      [(notes, anyone), (cache, anyone)] ⟨1, some [(notes, anyone)]⟩ cache = false := by
   decide
 
 end CovenQueue.Kinds

@@ -153,6 +153,27 @@ pub fn run<'a>(
         .with_files(&coven_database_base::file_table::declared(tables));
     final_schema.validate(tables)?;
     coven_database_base::schema::validate_local_keys(database, &final_schema, tables)?;
+    // Only now are the run's renames known. The check comes before the kinds':
+    // an addition that writes rows of a newly declared table would fail there
+    // without naming what is wrong.
+    let renames = MigrationNames::through(
+        &initial,
+        &final_schema,
+        steps.iter().flat_map(|s| s.effects.statements.iter().map(String::as_str)),
+    )?;
+    check_sync_starts(
+        database,
+        tables,
+        |table| migration_declarations::origin(steps.iter().map(|step| &step.effects.names), table),
+        |table| {
+            migration_declarations::starts(
+                migrations,
+                tables,
+                steps.iter().map(|step| (step.migration, &step.effects.names)),
+                table,
+            )
+        },
+    )?;
     // Refuse the first mismatch before retaining conversions or publishing a marker.
     for (step, outcome) in steps.iter().zip(&outcomes) {
         *at = step.migration;
@@ -191,11 +212,7 @@ pub fn run<'a>(
     *at = steps.last().expect("pending migrations").migration;
     let mut marker = None;
     if let Some(first) = outcomes.iter().position(|o| o.change == MigrationChange::Breaking) {
-        let mut names = MigrationNames::through(
-            &initial,
-            &final_schema,
-            steps.iter().flat_map(|s| s.effects.statements.iter().map(String::as_str)),
-        )?;
+        let mut names = renames;
         let mut baseline_names = MigrationNames::through(
             &steps[first].before,
             &final_schema,
@@ -397,6 +414,33 @@ pub fn check_recorded(
         || coven_database_base::file_table::changed(database, schema, declared)?.is_some()
     {
         return Err(DbError::MigrationKindMismatch { version: addition.version });
+    }
+    Ok(())
+}
+
+/// Refuse a table that `tables` declare, that existed before the run, under the
+/// name `existed_as` gives, and that this device's last open didn't declare,
+/// unless a breaking migration of the run `starts` syncing it: its rows would
+/// sync with no merge record (§18.3, Lean `unstarted`).
+pub fn check_sync_starts(
+    database: &StoreSql,
+    tables: &[SyncedTable],
+    existed_as: impl Fn(&str) -> Option<String>,
+    starts: impl Fn(&str) -> bool,
+) -> Result<(), DbError> {
+    let declared = coven_database_base::row_queries::declared_tables(database)?;
+    for table in tables {
+        let Some(old) = existed_as(&table.name) else {
+            continue;
+        };
+        if declared.iter().any(|name| name.eq_ignore_ascii_case(&old)) || starts(&table.name) {
+            continue;
+        }
+        return Err(DbError::Schema(
+            coven_database_base::SchemaError::SyncStartsWithoutMigration {
+                table: table.name.clone(),
+            },
+        ));
     }
     Ok(())
 }
