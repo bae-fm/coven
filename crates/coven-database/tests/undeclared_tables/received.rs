@@ -93,6 +93,30 @@ async fn a_release_may_declare_a_restarted_table_after_one_that_left_it_out() {
     db.close().await.unwrap();
 }
 
+/// Version 3 drops `rows`, and version 4 creates a table of that name, which the
+/// app leaves out: the drop is of the table before, so a change of the new one
+/// stops the device.
+#[tokio::test]
+async fn a_drop_says_nothing_of_a_table_created_under_its_name() {
+    let store = TestStore::new();
+    let mut later = migrations();
+    later.push(Migration::breaking(3, "drop", "DROP TABLE rows", OldWrites::Drop, all()));
+    later.push(Migration::addition(
+        4,
+        "rows again",
+        "CREATE TABLE rows(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,a INTEGER,b TEXT,parent TEXT)",
+    ));
+    let db = store.builder(stopped(), later).open().await.unwrap();
+    connect(&db).await;
+    for device in [store.device(), DeviceId(101)] {
+        TestStore::register(&db, device, 1);
+    }
+    let mut change = insert_with_note();
+    change.header.schema_version = 4;
+    names(db.receive(change.into()).await.unwrap_err(), "rows");
+    db.close().await.unwrap();
+}
+
 /// A removal leaves the removed device's later writes out on each device, so a
 /// change of the table among them passes.
 #[tokio::test]

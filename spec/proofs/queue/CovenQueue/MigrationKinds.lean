@@ -288,7 +288,8 @@ def pending (migrations : List Migration) (d : Device) : List Migration :=
 
 /-- What a device recorded of the breaking migrations it ran: for each table
 that one of them stopped, by its name now, the version of the newest one that
-did. The entry stays once a later migration syncs the table again. -/
+did. The entry stays once a later migration syncs the table again. It is the
+table's and not the name's (`stoppedAt`, `a_stop_follows_its_table`). -/
 abbrev Stopped := List (Nat × Nat)
 
 /-- Whether a breaking migration that the device ran stopped `table`, by its
@@ -627,6 +628,24 @@ theorem restarted_table_opens :
     unstarted (app [(notes, anyone)]) declared device (fun _ => false) [(cache, 2)] cache =
         false ∧
       unstarted (app declared) declared device (fun _ => false) [(cache, 2)] cache = true := by
+  decide
+
+/-- Version 2 stops `cache`. Where version 3 renames it to `draft`, the stop is
+`draft`'s. Where version 3 drops it and version 4 creates a `cache` again, the
+new `cache` has no stop. -/
+theorem a_stop_follows_its_table :
+    let created : Migration := ⟨1, .addition, [], [], [], [], false⟩
+    let stop : Migration :=
+      ⟨2, .breaking .drop, [(notes, anyone), (cache, anyone)], [(notes, notes), (cache, cache)],
+        [(notes, 0, 1)], [notes], false⟩
+    let declared := [(notes, anyone)]
+    let renamed : List Migration :=
+      [created, stop, ⟨3, .addition, [], [(notes, notes), (cache, draft)], [], [], false⟩]
+    let again : List Migration :=
+      [created, stop, ⟨3, .breaking .drop, declared, [(notes, notes)], [], [cache], true⟩,
+        ⟨4, .addition, [], [(notes, notes)], [], [], false⟩]
+    stoppedAt renamed declared renamed.reverse draft = some 2 ∧
+      stoppedAt again declared again.reverse cache = none := by
   decide
 
 /-- A breaking migration whose list leaves `cache` out starts syncing it, also as

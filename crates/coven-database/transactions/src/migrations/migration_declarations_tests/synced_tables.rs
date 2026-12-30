@@ -542,3 +542,48 @@ coven_foundation::test_cases! {
     a_local_tables_rows_follow_their_circles_row(false);
     a_stopped_tables_rows_follow_their_circles_row(true);
 }
+
+/// What the app does to the stopped `cache` in the releases after the stop.
+#[derive(Clone, Copy)]
+enum AfterStop {
+    /// An addition renames it, creating another under the old name, and the
+    /// app then declares the new name.
+    Renamed,
+    /// A migration drops it, and a later one creates a table of that name.
+    CreatedAgain,
+}
+
+/// The record of a stop names the table and not its spelling: a rename keeps it,
+/// and a table created again under a dropped name has none.
+fn a_stop_follows_its_table(after: AfterStop) {
+    let store = stopped_cache_written_since();
+    let db = store.migrate(notes(), cache_history(true)).open().unwrap();
+    db.sql("DELETE FROM cache").unwrap();
+    db.close();
+    let mut update = cache_history(true);
+    let name = match after {
+        AfterStop::Renamed => {
+            let sql = "ALTER TABLE cache RENAME TO drafts; CREATE TABLE cache(id TEXT NOT NULL PRIMARY KEY, value TEXT)";
+            update.push(Migration::addition(3, "rename", sql));
+            "drafts"
+        }
+        AfterStop::CreatedAgain => {
+            update.push(breaking(3, "DROP TABLE cache", notes()));
+            update.push(Migration::addition(4, "cache again", CREATE_CACHE));
+            "cache"
+        }
+    };
+    store.migrate(notes(), update.clone()).open().unwrap().close();
+    let opened = store.migrate(vec![table("notes"), table(name)], update).open();
+    match after {
+        AfterStop::Renamed => refuses_to_start(opened.err(), name),
+        AfterStop::CreatedAgain => opened.unwrap().close(),
+    }
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_stop_follows_its_table;
+    through_a_rename(AfterStop::Renamed);
+    but_not_to_a_table_created_under_its_name(AfterStop::CreatedAgain);
+}

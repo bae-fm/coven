@@ -660,12 +660,20 @@ async fn a_write_of_the_rebuilds_version_naming_a_table_no_version_had_is_refuse
     app.close().await.unwrap();
 }
 
+const PINS_AND_DRAFTS: &str = "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL, title TEXT NOT NULL); CREATE TABLE drafts(id TEXT NOT NULL PRIMARY KEY)";
+
+/// The version of a write beside that of the rebuild it reaches.
+#[derive(Clone, Copy)]
+enum Written {
+    AtItsVersion,
+    Above,
+}
+
 /// Version 1 also makes `drafts`, which the app never declares. A write of the
 /// rebuild's version that changes it stops the rebuild as it would stop the
-/// device: an app that declares the table applies what this one can't.
-#[tokio::test]
-async fn a_write_of_the_rebuilds_version_naming_a_table_the_app_leaves_out_stops_it() {
-    const PINS_AND_DRAFTS: &str = "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL, title TEXT NOT NULL); CREATE TABLE drafts(id TEXT NOT NULL PRIMARY KEY)";
+/// device: an app that declares the table applies what this one can't. A write
+/// above that version is kept as a lost value.
+async fn a_rebuild_meets_a_write_of_a_table_the_app_leaves_out(written: Written) {
     let store = TestStore::new();
     let mut app_migrations = migrations(tables());
     app_migrations[0] = Migration::addition(1, "pins", PINS_AND_DRAFTS);
@@ -681,14 +689,100 @@ async fn a_write_of_the_rebuilds_version_naming_a_table_the_app_leaves_out_stops
         .unwrap();
     let mut other = crate::test_support::records(&source).pop().unwrap();
     other.parts[0].rows[0].row.table = "drafts".into();
+    if let Written::Above = written {
+        other.header.schema_version = 2;
+    }
     let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &[other]).await;
     let through = reload.target;
-    let stopped = rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await;
-    assert!(
-        matches!(&stopped, Err(DbError::UndeclaredTable { table }) if table == "drafts"),
-        "{stopped:?}"
-    );
+    let loaded = rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await;
+    match written {
+        Written::AtItsVersion => assert!(
+            matches!(&loaded, Err(DbError::UndeclaredTable { table }) if table == "drafts"),
+            "{loaded:?}"
+        ),
+        Written::Above => {
+            loaded.unwrap();
+            let lost = rebuild.database.as_ref().unwrap().lost_values().await.unwrap();
+            assert_eq!(lost.len(), 1, "{lost:#?}");
+            assert_eq!(lost[0].table, "drafts");
+        }
+    }
+    rebuild.discard().await.unwrap();
+    source.close().await.unwrap();
+    app.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_rebuild_meets_a_write_of_a_table_the_app_leaves_out;
+    at_its_version_the_table_left_out_stops_it(Written::AtItsVersion);
+    above_its_version_the_change_is_kept_as_lost(Written::Above);
+}
+
+/// Version 2 stops syncing `drafts`, and version 3 is breaking, so a circle at
+/// version 2 is rebuilt at version 2, by a store whose migrations record the
+/// stop. A write of `drafts` made at version 1 lands late: the rebuild leaves it
+/// out, as a device that holds the circle does.
+#[tokio::test]
+async fn a_rebuild_leaves_out_a_late_write_from_before_a_stop() {
+    let ids = SequentialIds::new();
+    let store = TestStore::with_ids(&ids);
+    let source_store = TestStore::with_ids(&ids);
+    let both = || {
+        let mut both = tables();
+        both.push(SyncedTable::new("drafts", RowIdentity::IndependentUuid));
+        both
+    };
+    let history = || {
+        vec![
+            Migration::addition(1, "pins", PINS_AND_DRAFTS),
+            Migration::breaking(2, "stop syncing", "", OldWrites::Drop, both()),
+            Migration::breaking(
+                3,
+                "another",
+                "UPDATE pins SET title=title",
+                OldWrites::Drop,
+                tables(),
+            ),
+        ]
+    };
+    let app = store.builder(tables(), history()).open().await.unwrap();
+    let source = source_store.builder(tables(), history()[..2].to_vec()).open().await.unwrap();
+    connect(&source).await;
+    source_store.join_circle(&source, garden());
+    let statement = pin(1, &Audience::Circle(garden()));
+    source
+        .write(move |context| {
+            context.execute_batch(&statement)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    source.discard_raise_capture(Audience::Store, 2).await.unwrap();
+    let circle = frames(&source, Audience::Circle(garden())).await;
+    let store_frames = crate::test_support::snapshots::capture(
+        &source,
+        crate::test_support::snapshots::id(Audience::Store),
+    )
+    .await;
+    let statement = pin(2, &Audience::Circle(garden()));
+    source
+        .write(move |context| {
+            context.execute_batch(&statement)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut late = crate::test_support::records(&source).pop().unwrap();
+    late.parts[0].rows[0].row.table = "drafts".into();
+    late.header.schema_version = 1;
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 2, Vec::new()).await.unwrap();
+    let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &[late]).await;
+    let through = reload.target;
+    rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await.unwrap();
+    assert!(rebuild.database.as_ref().unwrap().lost_values().await.unwrap().is_empty());
+    assert_eq!(pin_ids(&rebuild), ["00000000-0000-4000-8000-000000000001"]);
     rebuild.discard().await.unwrap();
     source.close().await.unwrap();
     app.close().await.unwrap();

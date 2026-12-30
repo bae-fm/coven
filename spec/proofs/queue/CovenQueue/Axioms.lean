@@ -158,6 +158,7 @@ import CovenQueue
 #print axioms CovenQueue.Kinds.later_release_hides_a_stop
 #print axioms CovenQueue.Kinds.empty_table_opens
 #print axioms CovenQueue.Kinds.restarted_table_opens
+#print axioms CovenQueue.Kinds.a_stop_follows_its_table
 #print axioms CovenQueue.Kinds.left_out_only_after_a_stop
 #print axioms CovenQueue.Kinds.declared_table_merges
 #print axioms CovenQueue.Kinds.recorded_classification_diverges
