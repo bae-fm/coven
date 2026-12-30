@@ -822,17 +822,15 @@ pub fn validate_local_keys(
     schema: &Schema,
     declarations: &[SyncedTable],
 ) -> Result<(), DbError> {
-    db.refuse_tables_without_primary_key()?;
+    let tables = db.main_tables()?;
+    db.refuse_tables_without_primary_key(&tables)?;
     let synced: BTreeSet<String> =
         declarations.iter().map(|table| table.name.to_ascii_lowercase()).collect();
-    let sqlite_own: BTreeSet<String> = db
-        .query(
-            "SELECT lower(name) FROM pragma_table_list
-             WHERE schema='main' AND type IN ('virtual','shadow')",
-            [],
-            |r| r.get(0),
-        )?
-        .into_iter()
+    let sqlite_own: BTreeSet<String> = tables
+        .virtual_tables()
+        .iter()
+        .chain(tables.tables().iter().filter(|table| table.shadow).map(|table| &table.name))
+        .map(|name| name.to_ascii_lowercase())
         .collect();
     for (name, table) in &schema.tables {
         if synced.contains(name)

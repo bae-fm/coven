@@ -232,7 +232,10 @@ they were before the write first changed the row and after it last did. A column
 whose values sqlive doesn't keep counts as changed once a statement changes it.
 No key names a row of a table with no primary key, so sqlive refuses a schema
 that has one, with an error that names the table, wherever it captures changes
-or runs a live read.
+or runs a live read. A host can have such a table refused as it opens the
+database, before anything captures or reads: it asks for the main schema's
+tables as SQLite lists them (`HostSql::main_tables`) and passes them to
+`refuse_tables_without_primary_key`.
 
 ### Streamed transactions
 

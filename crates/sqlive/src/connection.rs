@@ -13,6 +13,8 @@ mod event_capture;
 mod live_judging;
 #[path = "live_statement.rs"]
 mod live_statement;
+#[path = "main_tables.rs"]
+mod main_tables;
 #[path = "page_cache.rs"]
 mod page_cache;
 #[path = "pre_update_changes.rs"]
@@ -43,6 +45,7 @@ use app_statements::StepsOf;
 pub(crate) use app_statements::{KeptStatements, SchemaChecked};
 pub use event_capture::Operation;
 pub use live_statement::LiveStatement;
+pub use main_tables::{ListedColumn, ListedTable, MainTables, Rowid};
 pub use schema_cookie::CookieScope;
 
 use crate::host_judge::HostAttachment;

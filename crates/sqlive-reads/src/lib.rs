@@ -74,7 +74,7 @@ pub use rusqlite::{Error as SqliteError, Result as SqliteResult, Row, ToSql};
 pub use schema_fingerprint::{
     SchemaDiffers, SchemaFingerprint, UndecodableFingerprint, UnusableFingerprint,
 };
-pub use schema_objects::{MainSchema, FTS5_CONTENT, MAIN_TABLES};
+pub use schema_objects::{MainSchema, FTS5_CONTENT};
 pub use schema_probe::{
     ColumnOrigin, ProbeOpenError, ProbedColumn, ProbedStatement, SchemaProbe, SetupPieces,
     StandInFunction, TableColumn,

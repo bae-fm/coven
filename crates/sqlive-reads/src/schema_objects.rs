@@ -20,7 +20,7 @@ use sqlite3_parser::{
 /// Every table of the main schema but SQLite's own, with its type: an
 /// ordinary table, a virtual table, or the shadow table that holds a virtual
 /// table's rows. A write can change each of them.
-pub const MAIN_TABLES: &str = "SELECT name,type FROM pragma_table_list
+const MAIN_TABLES: &str = "SELECT name,type FROM pragma_table_list
      WHERE schema='main' AND type IN ('table','shadow','virtual') AND name NOT GLOB 'sqlite_*'";
 
 /// The names SQLite gives a rowid table's rowid where no column has them.

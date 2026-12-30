@@ -9,6 +9,7 @@
 //! them again.
 
 use super::HostSql;
+use super::MainTables;
 use crate::authorization::Policy;
 use crate::authorization::PolicyError;
 use std::collections::HashMap;
@@ -53,23 +54,9 @@ pub(crate) struct TableShapes {
 }
 
 impl TableShapes {
-    fn read<P: Policy>(database: &HostSql<P>) -> Result<Self, PolicyError<P>> {
-        let tables = database.query(crate::MAIN_TABLES, [], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })?;
-        let columns = |table: &str| {
-            database.query(
-                "SELECT name,pk,hidden FROM pragma_table_xinfo(?1,'main') ORDER BY cid",
-                [table],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?.to_ascii_lowercase(),
-                        r.get::<_, bool>(1)?,
-                        r.get::<_, u32>(2)? != 0,
-                    ))
-                },
-            )
-        };
+    /// The shapes of the tables `listed`, with those of the contentful FTS5
+    /// tables, whose own columns `database` reads.
+    fn of<P: Policy>(database: &HostSql<P>, listed: &MainTables) -> Result<Self, PolicyError<P>> {
         let mut shapes = Vec::new();
         // Each contentful FTS5 table's own shape, its rowid first, as its
         // content table's `id` is, and its content table, lowercase.
@@ -77,32 +64,32 @@ impl TableShapes {
         for (table, content) in database.query(crate::FTS5_CONTENT, [], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })? {
-            let own = columns(&table)?.into_iter().filter(|(_, _, hidden)| !hidden);
+            let own = database.table_columns(&table)?.into_iter().filter(|column| !column.hidden);
             let columns = std::iter::once(("rowid".to_owned(), true, false))
-                .chain(own.map(|(name, _, _)| (name, false, false)))
+                .chain(own.map(|column| (column.name.to_ascii_lowercase(), false, false)))
                 .collect();
             contents.insert(content.to_ascii_lowercase(), shapes.len());
             shapes.push(TableShape { name: table.to_ascii_lowercase(), columns, shadow: None });
         }
         // SQLite's built-in virtual modules name shadow tables with the owning
         // table's name and a suffix. Longest prefix disambiguates underscores.
-        let mut virtuals: Vec<String> = tables
-            .iter()
-            .filter(|(_, kind)| kind == "virtual")
-            .map(|(name, _)| name.to_ascii_lowercase())
-            .collect();
+        let mut virtuals: Vec<String> =
+            listed.virtual_tables().iter().map(|name| name.to_ascii_lowercase()).collect();
         virtuals.sort_by_key(|name| std::cmp::Reverse(name.len()));
         let mut positions = HashMap::new();
-        for (table, kind) in tables {
-            if kind == "virtual" {
-                continue;
-            }
-            let name = table.to_ascii_lowercase();
-            let columns = columns(&table)?;
+        for table in listed.tables() {
+            let name = table.name.to_ascii_lowercase();
+            let columns: Vec<_> = table
+                .columns
+                .iter()
+                .map(|column| {
+                    (column.name.to_ascii_lowercase(), column.primary_key > 0, column.hidden)
+                })
+                .collect();
             if !columns.iter().any(|(_, key, _)| *key) {
-                return Err(crate::Error::TableWithoutPrimaryKey { table });
+                return Err(crate::Error::TableWithoutPrimaryKey { table: table.name.clone() });
             }
-            let shadow = (kind == "shadow").then(|| {
+            let shadow = table.shadow.then(|| {
                 let parent = virtuals
                     .iter()
                     .find(|parent| name.starts_with(&format!("{parent}_")))
@@ -117,7 +104,7 @@ impl TableShapes {
                     Shadow::Whole(parent.clone())
                 }
             });
-            positions.insert(table, shapes.len());
+            positions.insert(table.name.clone(), shapes.len());
             shapes.push(TableShape { name, columns, shadow });
         }
         Ok(Self { positions, shapes })
@@ -179,16 +166,27 @@ impl<P: Policy> HostSql<P> {
                 return Ok(Arc::clone(shapes));
             }
         }
-        let shapes = Arc::new(TableShapes::read(self)?);
-        self.shapes.replace(Some((cookie, Arc::clone(&shapes))));
+        self.shape_tables(&self.main_tables()?)
+    }
+
+    /// Shape the tables `listed`, and keep the shapes under the listing's
+    /// cookie, so those of a listing that is out of date never pass as the
+    /// shapes of the schema the connection has now.
+    fn shape_tables(&self, listed: &MainTables) -> Result<Arc<TableShapes>, PolicyError<P>> {
+        let shapes = Arc::new(TableShapes::of(self, listed)?);
+        self.shapes.replace(Some((listed.cookie(), Arc::clone(&shapes))));
         Ok(shapes)
     }
 
-    /// Refuse the schema if any of its tables has no primary key, naming the
-    /// table. A host calls this when it opens a database, so a keyless table
-    /// fails then and not at the first capture or live read.
-    pub fn refuse_tables_without_primary_key(&self) -> Result<(), PolicyError<P>> {
-        self.table_shapes().map(drop)
+    /// Refuse the schema if any table `listed` has no primary key, naming the
+    /// table. A host calls this with [`Self::main_tables`]' listing when it
+    /// opens a database, so a keyless table fails then and not at the first
+    /// capture or live read.
+    pub fn refuse_tables_without_primary_key(
+        &self,
+        listed: &MainTables,
+    ) -> Result<(), PolicyError<P>> {
+        self.shape_tables(listed).map(drop)
     }
 
     /// Run `change`, which moves SQLite's schema cookie without changing any

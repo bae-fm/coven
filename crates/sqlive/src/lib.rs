@@ -69,7 +69,10 @@ pub use checkpointed_size::CheckpointedSize;
 pub use commit_scope::{committing, enter, CommitScope};
 #[cfg(any(test, feature = "profiles"))]
 pub use connection::ProfiledStatement;
-pub use connection::{CookieScope, HostSql, LiveStatement, Operation, Recorded};
+pub use connection::{
+    CookieScope, HostSql, ListedColumn, ListedTable, LiveStatement, MainTables, Operation,
+    Recorded, Rowid,
+};
 pub use connection_setup::Setup;
 pub use database::{Database, Options, Reader, SetupFn};
 pub use database_changes::{DatabaseChanges, UnseenChanges};
@@ -107,7 +110,7 @@ pub use sqlive_reads::{
 };
 pub(crate) use sqlive_reads::{
     affected_by, compare, past_row_limit, CompiledFootprint, Footprint, MainSchema, ValueKey,
-    FTS5_CONTENT, MAIN_TABLES,
+    FTS5_CONTENT,
 };
 pub use sqlive_reads::{
     SchemaDiffers, SchemaFingerprint, SetupPieces, UndecodableFingerprint, UnusableFingerprint,
