@@ -6,7 +6,7 @@ use coven_database_base::write_encoding::{counter, decoded, slot_counter};
 use coven_database_base::write_failure::{hosted, Hosted};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
-use coven_database_domains::history::authorship::Attester;
+use coven_database_domains::history::snapshot_evidence::Attester;
 use coven_format::{
     admin::SnapshotId,
     merge_fields,
@@ -111,8 +111,9 @@ pub fn write<E>(
         counts[section::CREATION] += 1;
         Ok::<_, DbError>(())
     })?;
-    let evidence =
-        coven_database_domains::history::authorship::evidence(db, call, schema, &id, attester)?;
+    let evidence = coven_database_domains::history::snapshot_evidence::evidence(
+        db, call, schema, &id, attester,
+    )?;
     counts[section::EVIDENCE] = evidence.records.len() as u64;
     if audience == Audience::Store {
         for (at, kind) in [

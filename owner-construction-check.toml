@@ -778,6 +778,7 @@ name = "authorship"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
     "crates/coven-database/domains/src/history/authorship.rs",
+    "crates/coven-database/domains/src/history/snapshot_evidence.rs",
     "crates/coven-schema/src/authorship_schema.rs",
 ]
 tables = [

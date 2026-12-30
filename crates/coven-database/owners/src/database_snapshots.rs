@@ -2,7 +2,7 @@
 
 use super::StoreDatabase;
 use coven_database_base::DbError;
-use coven_database_domains::history::authorship::Attester;
+use coven_database_domains::history::snapshot_evidence::Attester;
 use coven_foundation::progress::ProgressReport;
 
 impl StoreDatabase {

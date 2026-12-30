@@ -6,9 +6,9 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, LoadStep};
+use coven_database_domains::history::past_changes::PendingStops;
 use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
 use coven_database_domains::history::snapshot_metadata::STAGED_WRITES;
-use coven_database_domains::history::past_changes::PendingStops;
 use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
 use coven_format::snapshot::{section, SnapshotHeader, SnapshotRecord};
 use coven_foundation::progress::ProgressReport;
@@ -138,7 +138,7 @@ pub fn load<P: coven_database_base::PendingValue>(
                     }
                     coven_database_domains::history::snapshot_state::begin(database, &audience)?;
                     coven_database_domains::store::ownership::clear_audience(database, &audience)?;
-                    coven_database_domains::history::authorship::clear_attestations(
+                    coven_database_domains::history::snapshot_evidence::clear_attestations(
                         database, &audience,
                     )?;
                     coven_database_domains::staging::staged_rows::replace(database, &audience)?;
@@ -267,7 +267,7 @@ pub fn read(
     let layout = SnapshotLayout::new(schema);
     coven_database_domains::history::snapshot_state::begin(database, audience)?;
     coven_database_domains::store::ownership::clear_audience(database, audience)?;
-    coven_database_domains::history::authorship::clear_attestations(database, audience)?;
+    coven_database_domains::history::snapshot_evidence::clear_attestations(database, audience)?;
     let metadata = SnapshotMetadata::new(database);
     prepared.each(
         &format!("{STAGED_WRITES} ORDER BY device,number"),
@@ -320,7 +320,7 @@ pub fn read(
     prepared.frames(section::EVIDENCE..=section::MIGRATION, &metadata, |record| {
         match record {
             SnapshotRecord::Evidence(evidence) => {
-                coven_database_domains::history::authorship::load(
+                coven_database_domains::history::snapshot_evidence::load(
                     database,
                     call,
                     schema,
@@ -350,7 +350,7 @@ pub fn read(
         Ok(())
     })?;
     crate::snapshots::snapshot_install::finish(database, &layout, audience, progress)?;
-    coven_database_domains::history::authorship::check(
+    coven_database_domains::history::snapshot_evidence::check(
         database,
         call,
         schema,

@@ -4,7 +4,7 @@ use coven_database_base::snapshot_error::invalid;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_metadata::MetadataFailure;
 use coven_database_base::DbError;
-use coven_database_domains::history::authorship::{Authenticated, Authorship};
+use coven_database_domains::history::snapshot_evidence::{Authenticated, Authorship};
 use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
 use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
 use std::collections::VecDeque;
@@ -46,7 +46,7 @@ pub fn prepare<'a>(
             let SnapshotRecord::Evidence(original) = record else {
                 return Err(invalid("staged evidence is another record"));
             };
-            evidence.push_back(coven_database_domains::history::authorship::authenticate(
+            evidence.push_back(coven_database_domains::history::snapshot_evidence::authenticate(
                 authorship, &header.id, original,
             )?);
             Ok::<_, DbError>(())
