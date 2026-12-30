@@ -195,7 +195,7 @@ mod fixture {
         coven_database_domains::merge::file_protection::fill_for_plans(&db);
         crate::database::file_database::copies::tests::fill_for_plans(&db);
         coven_database_base::row_queries::fill_for_plans(&db);
-        coven_database_transactions::migrations::captured_changes::fill_for_plans(&db);
+        coven_database_domains::history::own_states::fill_for_plans(&db);
         coven_database_transactions::migrations::migration_receive::fill_for_plans(&db);
         coven_database_base::reload_gate::fill_for_plans(&db);
         coven_database_base::file_moves::fill_for_plans(&db);
@@ -229,9 +229,8 @@ mod fixture {
             match table.as_str() {
                 "_coven_store"
                 | "_coven_published"
-                | "_coven_migration_prefix"
                 | "_coven_sequence"
-                | "_coven_forgotten"
+                | "_coven_forgotten_entries"
                 | "_coven_snapshot_reservation"
                 | "_coven_snapshot_schema"
                 | "_coven_device_reset"

@@ -9,6 +9,7 @@ use coven_database_base::write_encoding::{audience, counter};
 use coven_database_base::write_schema::breaking_version;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::history::own_states;
 use coven_format::admin::SnapshotId;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{Audience, WriteId};
@@ -27,7 +28,9 @@ pub struct RaiseCapture {
     pub covers: u64,
 }
 
-/// Capture the rows the migration write `marker` changes at `version`.
+/// Capture the rows the migration write `marker` changes at `version`, of
+/// each audience this device reads: each is in its own state, those with no
+/// write yet among them (§18.5).
 pub fn capture(
     db: &StoreSql,
     _schema: &WriteSchema,
@@ -51,6 +54,7 @@ pub fn capture(
         if rebuilding.contains_key(&selected) {
             continue;
         }
+        own_states::migrated(db, &selected, marker, None)?;
         db.execute("INSERT INTO _coven_raise_captures(audience,version,through,covers) VALUES(?1,?2,?3,?4)",params![&selected,version,marker.number.to_be_bytes(),coven_database_base::sequence::applied(db)?.to_be_bytes()])?;
     }
     Ok(true)
@@ -127,25 +131,26 @@ pub fn capture_made(
         Some(through) => through,
         None => coven_database_base::write_metadata::newest_number(db, device)?.unwrap_or(0),
     };
-    capture_circle(db, call, &audience, through, operation)
+    capture_circle(db, call, &audience, WriteId { device, number: through }, operation)
 }
 
-/// Capture `audience` through the device's write number `through` at the
-/// device's version, and open the journal through which passes publish the
-/// capture if the migration's has finished.
+/// Capture `audience`, in this device's own state, through the device's write
+/// `through` at the device's version, and open the journal through which
+/// passes publish the capture if the migration's has finished.
 pub fn capture_circle(
     db: &StoreSql,
     call: &StoreCall<'_>,
     audience: &Audience,
-    through: u64,
+    through: WriteId,
     operation: Option<&crate::migrations::migration::MigrationOperation>,
 ) -> Result<(), DbError> {
+    own_states::migrated(db, audience, through, None)?;
     db.execute(
         "INSERT INTO _coven_raise_captures(audience,version,through,covers) VALUES(?1,?2,?3,?4)",
         params![
             audience,
             coven_database_base::transaction_constants::schema_version(db, call)?,
-            through.to_be_bytes(),
+            through.number.to_be_bytes(),
             coven_database_base::sequence::applied(db)?.to_be_bytes()
         ],
     )?;
@@ -179,7 +184,7 @@ pub fn capture_rebuilt(
     marker: WriteId,
     operation: Option<&crate::migrations::migration::MigrationOperation>,
 ) -> Result<(), DbError> {
-    capture_circle(db, call, audience, marker.number, operation)
+    capture_circle(db, call, audience, marker, operation)
 }
 
 /// Journal the operation through which passes publish this installation's

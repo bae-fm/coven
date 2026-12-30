@@ -1594,9 +1594,9 @@ Not covered:
 
 - a check that reads more than the rows and which sources count, such as an
   entry's end, on an unsent write;
-- a change that a migration or a reset ends, compared with today: §16.7 gives its
-  kept record no stop slot, so a forged write that claims to have read past the
-  raise can name it today, and can't by its entry;
+- a change that a reset ends, compared with today: §16.7 gives its kept record no
+  stop slot, so a forged write that claims to have read past the reset can name it
+  today, and can't by its entry;
 - a row whose setter is a migration write although this device refused that
   write's change of the row: the kept record says refused, and the row says that
   the write counts;

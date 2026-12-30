@@ -1,46 +1,70 @@
-//! The local captured prefix follows schema identities before its raise publishes.
+//! What a breaking migration captures of this device's queue in each audience
+//! it holds, and those writes read as the migration read them (§18.5).
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
-use coven_format::write::{WriteHeader, WritePart};
+use coven_database_domains::history::own_states::{self, QueueRead};
+use coven_format::write::{WriteDisposition, WriteHeader, WritePart};
 use coven_merge::{Audience, Operation};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// All local originals through the migration marker follow the migrated schema,
-/// whether this installation has joined a store yet or not.
-pub fn capture(db: &StoreSql, marker: coven_merge::WriteId, version: u32) -> Result<(), DbError> {
-    db.execute("INSERT INTO _coven_migration_prefix(singleton,device,through,version) VALUES(1,?1,?2,?3) ON CONFLICT(singleton) DO UPDATE SET device=excluded.device,through=excluded.through,version=excluded.version",sqlive::rusqlite::params![marker.device,marker.number.to_be_bytes(),version])?;
+/// The migration write `marker` changed the rows of every audience this
+/// device holds, whether it has joined a store yet or not: each is in its own
+/// state now. `read` is what the migration read of the queue, absent for a
+/// rebuild. An audience waiting for its rebuild has no rows here.
+pub fn capture(
+    db: &StoreSql,
+    marker: coven_merge::WriteId,
+    read: Option<QueueRead>,
+) -> Result<(), DbError> {
+    let rebuilding = coven_database_base::reload_gate::rebuilding(db)?;
+    let mut held: BTreeSet<Audience> = db
+        .query("SELECT DISTINCT audience FROM _coven_authored_parts", [], |r| {
+            coven_database_base::write_encoding::audience(r, 0)
+        })?
+        .into_iter()
+        .collect();
+    held.insert(Audience::Store);
+    for audience in held.iter().filter(|audience| !rebuilding.contains_key(audience)) {
+        own_states::migrated(db, audience, marker, read)?;
+    }
     Ok(())
 }
 
-/// Whether what this device captured for a reload includes the write of
-/// `header`.
-pub fn includes(db: &StoreSql, header: &WriteHeader) -> Result<bool, DbError> {
-    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM _coven_migration_prefix WHERE singleton=1 AND device=?1 AND through>=?2 AND version>=?3)",sqlive::rusqlite::params![header.position.device,header.position.number.to_be_bytes(),header.schema_version],|r|r.get(0))?)
-}
-
-/// The captured audiences that the write of `header` reaches.
-pub fn audiences(db: &StoreSql, header: &WriteHeader) -> Result<Vec<Audience>, DbError> {
-    if !includes(db, header)? {
-        return Ok(vec![]);
+/// The audiences whose own state here is made of what the write `header`
+/// heads changed, when it is this device's migration write: its parts there
+/// come from its own records, not from its slot (§18.4).
+pub fn audiences(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    header: &WriteHeader,
+) -> Result<Vec<Audience>, DbError> {
+    let mut captured = Vec::new();
+    if header.disposition != WriteDisposition::Migration {
+        return Ok(captured);
     }
-    Ok(db.query(
+    for audience in db.query(
         "SELECT audience FROM _coven_authored_parts WHERE write_id=?1 ORDER BY audience",
         [coven_format::merge_fields::encode_write_id(&header.position)?],
         |r| coven_database_base::write_encoding::audience(r, 0),
-    )?)
+    )? {
+        if own_states::captured(db, call, &audience, header)?.is_some() {
+            captured.push(audience);
+        }
+    }
+    Ok(captured)
 }
 
-/// Rewrite `part` in the columns of the captured rows.
+/// Rewrite `part`, whose columns are those of version `from`, in the current
+/// columns.
 pub fn project(
     db: &StoreSql,
     schema: &WriteSchema,
-    header: &WriteHeader,
+    from: u32,
     part: &mut WritePart,
 ) -> Result<(), DbError> {
     let current = *schema.versions.end();
-    let from = header.schema_version;
     let mut rows = Vec::new();
     for mut row in std::mem::take(&mut part.rows) {
         let old = row.row.table.clone();
@@ -97,9 +121,7 @@ pub fn project(
 /// The two differ where only the kept state or only the app's state had a
 /// loss to freeze, so the write changes the rows of both.
 pub fn loss_rows(db: &StoreSql, header: &WriteHeader) -> Result<Vec<coven_merge::RowId>, DbError> {
-    if header.disposition != coven_format::write::WriteDisposition::Migration
-        || !includes(db, header)?
-    {
+    if header.disposition != WriteDisposition::Migration {
         return Ok(Vec::new());
     }
     let write = coven_format::merge_fields::encode_write_id(&header.position)?;
@@ -130,10 +152,7 @@ pub fn losses(
     schema: &WriteSchema,
     header: &WriteHeader,
 ) -> Result<(), DbError> {
-    if header.disposition != coven_format::write::WriteDisposition::Migration {
-        return Ok(());
-    }
-    if !includes(db, header)? {
+    if header.disposition != WriteDisposition::Migration {
         return Ok(());
     }
     // The freezes the migration made of the kept state covered the counted
@@ -166,10 +185,16 @@ pub fn losses(
     Ok(())
 }
 
-/// Fill this domain's tables from the rows of the plan audit's `fixture`
-/// table, inside its transaction (the store's plan audit).
+/// The full scans these statements' plans may contain, each with its reason,
+/// as the plan audit asks (`internal_schema_scan_reasons.rs`).
 #[cfg(any(test, feature = "test-utils"))]
-pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
-    db.execute_batch("INSERT INTO _coven_migration_prefix VALUES(1,counter(1),counter(4096),2);")
-        .unwrap();
+pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
+    match (file, template, relation) {
+        (
+            "captured_changes.rs",
+            "SELECT DISTINCT audience FROM _coven_authored_parts",
+            "_coven_authored_parts",
+        ) => Some("a breaking migration finds once every audience this device holds"),
+        _ => None,
+    }
 }

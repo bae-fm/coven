@@ -343,7 +343,7 @@ pub fn snapshot_header() -> SnapshotHeader {
         id: SnapshotId { device: DeviceId(1), number: 1, audience: Audience::Store },
         schema_version: 2,
         covers: 9,
-        counts: [4, 1, 1, 4, 5, 1, 1, 1, 1, 1, 2],
+        counts: [4, 1, 1, 4, 5, 1, 1, 1, 1, 1, 2, 1],
     }
 }
 /// The sealed prefix carrying a snapshot's coverage, with a fixed test key.
@@ -406,6 +406,11 @@ pub fn snapshot_records() -> Vec<SnapshotRecord> {
         device: DeviceId(2),
         number: 1,
         digest: Some([0x21; 32]),
+    }));
+    records.push(SnapshotRecord::Migration(crate::snapshot_rows::MigrationWrite {
+        write: WriteId { device: DeviceId(1), number: 1 },
+        read_through: 0,
+        schema_version: 1,
     }));
     records
 }
@@ -489,7 +494,7 @@ pub fn authored_records() -> Vec<crate::snapshot_rows::AuthoredRecord> {
         // An execution never becomes current: it stops at its own slot.
         applied(
             KeptRecord::keep(PartRecord::Execution(&part.executions[0]), |_| true).unwrap(),
-            Some(slot(6)),
+            Some(crate::snapshot_rows::Stop::At(slot(6))),
         ),
     ]
 }

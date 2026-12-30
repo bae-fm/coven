@@ -5,7 +5,7 @@ use crate::StoreDatabase;
 use coven_format::admin::SnapshotId;
 use coven_format::snapshot::SnapshotDecoder;
 use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
-use coven_format::snapshot_rows::AppliedWrite;
+use coven_format::snapshot_rows::{AppliedWrite, AuthoredRecord, Stop};
 use coven_format::value::Value;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{Audience, WriteId};
@@ -90,6 +90,13 @@ pub struct SnapshotFrames {
     pub frames: Vec<Vec<u8>>,
 }
 impl SnapshotFrames {
+    /// The snapshot as one published for a raise to its schema version, as a
+    /// device in its own state publishes it.
+    pub fn for_a_raise(mut self) -> Self {
+        let version = decode(&self).0.schema_version;
+        self.prefix.purpose = coven_format::sequence::Purpose::Raise(version);
+        self
+    }
     pub fn concat(&self) -> Vec<u8> {
         self.frames.concat()
     }
@@ -282,6 +289,80 @@ pub async fn assert_loaded_losses(source: &StoreDatabase, target: &StoreDatabase
         .await
         .unwrap();
     assert_eq!(frames(target, Audience::Store).await, snapshot);
+    assert_same_losses(source, target).await;
+}
+
+/// Load `snapshot`, which a device that migrated the store wrote, into
+/// `target` as its raise's, and give the raise's slot, which the stops that
+/// wait for a raise take (§18.5).
+pub async fn load_raised(target: &StoreDatabase, snapshot: &SnapshotFrames) -> coven_merge::Slot {
+    let header = decode(snapshot).0;
+    let entry = coven_merge::slot(header.covers + 1);
+    let boundary = coven_database_base::Boundary::SchemaChange(coven_database_base::StoreVersion {
+        number: header.schema_version,
+        snapshot: header.id.clone(),
+        entry,
+    });
+    let mut reload = crate::test_support::reload::<_, std::io::Empty>(
+        target,
+        vec![snapshot.input()],
+        vec![],
+        Arc::new(crate::test_utils::TestAuthorship),
+    )
+    .await;
+    boundary.apply(&mut reload.state);
+    let change = coven_format::admin::StoreChange::RaiseSchema {
+        version: header.schema_version,
+        announcement: entry,
+    };
+    reload.target = entry.get();
+    reload.boundaries =
+        vec![coven_database_transactions::BoundaryCoverage { boundary, included: header.covers }];
+    reload.slots = vec![coven_database_transactions::IncomingSlot {
+        digest: [0x31; 32],
+        slot: entry,
+        header: coven_format::sequence::SlotHeader {
+            device: header.id.device,
+            claim: 1,
+            author: crate::test_support::member(1),
+            after: header.covers,
+        },
+        content: coven_database_transactions::SlotContent::Admin {
+            original: crate::test_support::admin_original(entry, &change),
+            effect: None,
+        },
+    }];
+    target.load_snapshots::<crate::test_support::pending::Record, _>(reload, None).await.unwrap();
+    entry
+}
+
+/// Load the store of `source`, which migrated, into `target` from its raise,
+/// and check that both have the same records but for the store's admin slots,
+/// the raise's among them.
+pub async fn assert_raised_losses(source: &StoreDatabase, target: &StoreDatabase) {
+    let snapshot = frames(source, Audience::Store).await;
+    let entry = load_raised(target, &snapshot).await;
+    let (header, mut expected) = decode(&snapshot);
+    for record in &mut expected {
+        if let SnapshotRecord::Authored(AuthoredRecord::Change(change)) = record {
+            if change.stop == Some(Stop::Pending) {
+                change.stop = Some(Stop::At(entry));
+            }
+        }
+    }
+    let (_, mut loaded) = decode(&frames(target, Audience::Store).await);
+    for records in [&mut expected, &mut loaded] {
+        records.retain(|record| match record {
+            SnapshotRecord::Admin(_) => false,
+            SnapshotRecord::Claim(claim) => claim.device != header.id.device,
+            _ => true,
+        });
+    }
+    assert_eq!(loaded, expected);
+    assert_same_losses(source, target).await;
+}
+
+async fn assert_same_losses(source: &StoreDatabase, target: &StoreDatabase) {
     let loaded = target.lost_values().await.unwrap();
     let expected = source.lost_values().await.unwrap();
     assert_eq!(loaded.len(), expected.len());

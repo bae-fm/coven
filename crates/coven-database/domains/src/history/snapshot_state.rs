@@ -14,7 +14,8 @@ use std::collections::BTreeSet;
 /// keeping in `_coven_install_before` which of its rows there were and
 /// which the app showed: at an odd generation, with no rules loss; and in
 /// `_coven_install_lost` the keys whose lost values it deletes, whose
-/// protection the install brings up to date once its rows are in.
+/// protection the install brings up to date once its rows are in. Whatever
+/// state this device had of the audience ends (§18.5).
 pub fn begin(database: &StoreSql, audience: &Audience) -> Result<(), DbError> {
     database.execute(
         &format!(
@@ -35,6 +36,7 @@ pub fn begin(database: &StoreSql, audience: &Audience) -> Result<(), DbError> {
         &crate::merge::write_commit::StoredRows::InAudience(audience),
     )?;
     crate::merge::loss_record::forget_audience(database, audience)?;
+    crate::history::own_states::end(database, audience)?;
     // The deleted merge rows and lost values no longer name their writes.
     crate::history::forget_entries::look_again_all(database)
 }

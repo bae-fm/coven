@@ -186,16 +186,19 @@ impl Retention {
     }
 
     /// Whether every other device not gone for good has published a write
-    /// that read through `since`, or was added after it (§17.10). A device
-    /// sends its writes in the order it made them, so each one it made
-    /// without reading that far is then published, and the retained slots or
-    /// snapshots show what it names. A gone device's later writes don't
-    /// count (§14.1), and this device's own unpublished writes protect what
-    /// they name locally.
+    /// that had read the shared state of each audience its member belonged to
+    /// through `since`, or was added after it (§17.10): a device that migrated
+    /// may still show a name that the shared state lost (§18.5), in an
+    /// audience whose rows it has. A device sends its writes in the order it
+    /// made them, so each one it made without reading that far is then
+    /// published, and the retained slots or snapshots show what it names. A
+    /// gone device's later writes don't count (§14.1), and this device's own
+    /// unpublished writes protect what they name locally.
     async fn seen_by_all(&self, session: &Session) -> Result<impl Fn(Slot) -> bool, SyncError> {
-        let writers = session.history().writers().besides(self.device);
-        let reads = self.database.published_reads(writers.devices().collect()).await?;
-        let through = writers.through(&reads);
+        let history = session.history();
+        let writers = history.writers().besides(self.device);
+        let published = self.database.published_reads(writers.devices().collect()).await?;
+        let through = writers.through(&history.read_by(&published));
         Ok(move |since: Slot| since.get() <= through)
     }
 

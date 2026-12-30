@@ -12,6 +12,10 @@ macro_rules! coven_authored_sources_tables {
                 PRIMARY KEY(write_id,audience)
             ) STRICT, WITHOUT ROWID;
         ");
+        // `stop` is NULL while the change is current, the slot at which it
+        // stopped, or empty for a stop in this device's own state, which has
+        // no slot (§18.5). An empty blob sorts below every slot, so a range of
+        // slots leaves it out.
         $visit!(_coven_authored_changes, "
             CREATE TABLE _coven_authored_changes (
                 write_id BLOB NOT NULL,
@@ -19,12 +23,12 @@ macro_rules! coven_authored_sources_tables {
                 table_name TEXT NOT NULL,
                 key BLOB NOT NULL,
                 record BLOB NOT NULL,
-                stop BLOB CHECK(stop IS NULL OR length(stop)=8),
+                stop BLOB CHECK(stop IS NULL OR length(stop) IN (0,8)),
                 PRIMARY KEY(write_id,audience,table_name,key),
                 FOREIGN KEY(write_id,audience) REFERENCES _coven_authored_parts(write_id,audience)
             ) STRICT, WITHOUT ROWID;
             CREATE INDEX _coven_authored_changes_audience ON _coven_authored_changes(audience,write_id,table_name,key);
-            CREATE INDEX _coven_authored_changes_stop ON _coven_authored_changes(stop) WHERE stop IS NOT NULL;
+            CREATE INDEX _coven_authored_changes_stop ON _coven_authored_changes(audience,stop) WHERE stop IS NOT NULL;
         ");
         // This device's verdict on an original change, beside its record for
         // the reason `_coven_upload_keys` is beside an upload's.

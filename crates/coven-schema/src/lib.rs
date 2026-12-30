@@ -35,9 +35,6 @@ mod sequence;
 #[path = "authorship_schema.rs"]
 mod authorship_schema;
 #[macro_use]
-#[path = "captured_changes_schema.rs"]
-mod captured_changes_schema;
-#[macro_use]
 #[path = "claim_schema.rs"]
 mod claim_schema;
 #[macro_use]
@@ -94,6 +91,9 @@ mod object_removals_schema;
 #[macro_use]
 #[path = "operation_schema.rs"]
 mod operation_schema;
+#[macro_use]
+#[path = "own_states_schema.rs"]
+mod own_states_schema;
 #[macro_use]
 #[path = "ownership_schema.rs"]
 mod ownership_schema;

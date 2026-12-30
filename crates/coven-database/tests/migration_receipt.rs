@@ -462,19 +462,7 @@ mod data_sources {
         }));
         let loader = open(&loader_store, migrations(converting)).await;
         loader.exclude_later_writes(2).await;
-        loader
-            .load_snapshots::<coven_database::test_support::pending::Record, std::io::Cursor<Vec<u8>>>(
-                coven_database::test_support::reload(
-                    &loader,
-                    vec![snapshot.input()],
-                    vec![],
-                    Arc::new(coven_database::test_utils::TestAuthorship),
-                )
-                .await,
-                None,
-            )
-            .await
-            .unwrap();
+        coven_database::test_support::snapshots::load_raised(&loader, &snapshot).await;
         let ten = &writes[2];
         assert_eq!(loader.receive(ten.clone().into()).await.unwrap(), ApplyOutcome::Applied);
         assert_eq!(calls.load(Ordering::SeqCst), 1);

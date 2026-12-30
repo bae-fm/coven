@@ -10,7 +10,7 @@ use coven_database_domains::staging::staged_rows::{put_values, records_table};
 use coven_format::{
     dismissal::WriteFrame,
     merge_fields,
-    write::{OriginalRow, PartRecord, WriteDisposition, WriteHeader, WritePart, WriteRecord},
+    write::{OriginalRow, PartRecord, WriteHeader, WritePart, WriteRecord},
 };
 use coven_merge::{Audience, RowId};
 use sqlive::rusqlite::params;
@@ -66,18 +66,16 @@ pub fn frame(
 }
 
 /// Judge the whole streamed write, then stage each opened part's admitted
-/// changes one record at a time, as they were staged. A write in the local
-/// captured prefix also stages its captured parts, but only in audiences
-/// `selected` admits: a reload replays its slots only into the audiences it
-/// loads, and the others already hold the write. An ordinary write's parts
-/// come whole only from its slot, so each captured part it stages is one its
-/// slot opened; the migration write's come from its own records (§18.4).
+/// changes one record at a time, as they were staged. This device's migration
+/// write has no parts in its slot: its changes come from its own records, in
+/// each audience whose own state they made that `selected` admits, since a
+/// reload replays its slots only into the audiences it loads (§18.4).
 ///
 /// `ahead` is the breaking version a rebuild's write above its database's
 /// version needs: every part of it is frozen as lost values.
 ///
-/// A write landing in `slot` marks where each change it replaces stopped
-/// being current, and where each of its own that never became current
+/// A write landing in `slot` marks when each change it replaces stopped
+/// being current, and when each of its own that never became current
 /// stopped (§16.7). A queued write folded over the counted state has no slot
 /// and marks nothing: what it replaces is current still in the counted state.
 pub fn stage(
@@ -91,13 +89,8 @@ pub fn stage(
     selected: impl Fn(&Audience) -> Result<bool, DbError>,
 ) -> Result<(), DbError> {
     let mut captured = Vec::new();
-    for audience in crate::migrations::captured_changes::audiences(database, header)? {
+    for audience in crate::migrations::captured_changes::audiences(database, call, header)? {
         if selected(&audience)? {
-            if header.disposition == WriteDisposition::Apply && !opened.contains(&audience) {
-                return Err(DbError::Invariant {
-                    what: "a captured write's selected part is opened from its slot",
-                });
-            }
             captured.push(audience);
         }
     }
@@ -114,6 +107,11 @@ pub fn stage(
     )?;
     let write = merge_fields::encode_write_id(&header.position)?;
     for audience in opened {
+        let landing = slot
+            .map(|slot| {
+                coven_database_domains::history::forget_records::landing(database, audience, slot)
+            })
+            .transpose()?;
         // One record at a time, past the last: admitting it updates its row.
         // Before the first, the last is below every record, since no table's
         // name is empty. The row value alone bounds the read, so SQLite seeks
@@ -143,16 +141,16 @@ pub fn stage(
                 OriginalRow::Execution(execution) => part.executions.push(execution),
             }
             // A change of a write landing in a slot that isn't current once
-            // staged never became current: it stops at its own slot.
+            // staged never became current: it stops as it lands.
             let Some(part) = interpreter.part(part)? else {
-                if let Some(slot) = slot {
+                if let Some(landing) = landing {
                     coven_database_domains::history::forget_records::stopped_at(
                         database,
                         header.position,
                         audience,
                         table,
                         key,
-                        slot,
+                        landing,
                     )?;
                 }
                 continue;
@@ -160,7 +158,7 @@ pub fn stage(
             let record = WriteRecord { header: header.clone(), parts: vec![part] };
             let store = MergeStore::from_staged(database, call, &schema.schema);
             let updates = store.apply(&record)?;
-            if let Some(slot) = slot {
+            if let Some(landing) = landing {
                 for (row, update) in &updates {
                     let before = store.row(row)?.state;
                     coven_database_domains::history::forget_records::stopped(
@@ -169,7 +167,7 @@ pub fn stage(
                         header.position,
                         &before,
                         &update.state,
-                        slot,
+                        landing,
                     )?;
                     coven_database_domains::history::forget_entries::changed(
                         database,
@@ -181,7 +179,7 @@ pub fn stage(
             coven_database_domains::merge::write_commit::commit(
                 database, call, &record, &store, &updates,
             )?;
-            if let Some(slot) = slot {
+            if let Some(landing) = landing {
                 if !coven_database_domains::history::forget_records::applied(
                     header.position,
                     updates.values().map(|update| &update.state),
@@ -192,7 +190,7 @@ pub fn stage(
                         audience,
                         table,
                         key,
-                        slot,
+                        landing,
                     )?;
                 }
             }

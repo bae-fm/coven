@@ -11,6 +11,7 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{sql_value, value};
 use coven_database_base::write_schema::{evaluation_name, ordinal, WriteSchema};
 use coven_database_base::{DbError, LoadStep};
+use coven_database_domains::history::write_sources::PendingStops;
 use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_foundation::progress::ProgressReport;
 use coven_merge::{Audience, RowId};
@@ -393,13 +394,15 @@ pub fn finish(
     Ok(())
 }
 
-/// Install the snapshot's source records (D7): each part's header must be
-/// the one the device holds, and an original the device holds must be the
-/// same bytes. The snapshot's verdicts and stop slots replace the device's.
+/// Install the snapshot's source records (D7) in place of the device's: each
+/// part's header must be the one the device held, and an original the device
+/// held must be the same bytes.
 pub fn sources(
     db: &StoreSql,
+    call: &StoreCall<'_>,
     prepared: &PreparedSnapshot<'_>,
     audience: &Audience,
+    pending: PendingStops,
 ) -> Result<(), DbError> {
     copy(
         db,
@@ -434,22 +437,8 @@ pub fn sources(
     )? {
         return Err(invalid("original source change changed"));
     }
-    coven_database_domains::history::write_sources::install(db, audience)
-}
-
-/// Whether the snapshot carries the source record of this change.
-pub fn carried(
-    db: &StoreSql,
-    write: &[u8],
-    audience: &Audience,
-    table: &str,
-    key: &[u8],
-) -> Result<bool, DbError> {
-    exists(
-        db,
-        "SELECT EXISTS(SELECT 1 FROM temp._coven_install_authored WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4)",
-        params![write, audience, table, key],
-    )
+    coven_database_domains::history::write_sources::forget_audience(db, call, audience)?;
+    coven_database_domains::history::write_sources::install(db, audience, pending)
 }
 
 /// The audience's creations, after `ownership::clear_audience` removed its

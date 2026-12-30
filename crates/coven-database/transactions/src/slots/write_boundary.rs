@@ -112,6 +112,20 @@ pub fn replace(
     Ok(changed_resets)
 }
 
+/// The slot of the raise whose snapshot is `snapshot`, if one is.
+pub fn raised_by(
+    database: &StoreSql,
+    snapshot: &coven_format::admin::SnapshotId,
+) -> Result<Option<Slot>, DbError> {
+    Ok(database
+        .query(
+            "SELECT slot FROM _coven_boundaries WHERE kind='schema' AND audience=?1 AND snapshot_device=?2 AND snapshot_number=?3",
+            params![&snapshot.audience, snapshot.device, snapshot.number.to_be_bytes().as_slice()],
+            |row| coven_database_domains::store::store_state_tables::slot(row, 0),
+        )?
+        .pop())
+}
+
 /// The boundaries this device keeps.
 pub fn retained(database: &StoreSql) -> Result<Vec<RetainedBoundary>, DbError> {
     Ok(database.query(

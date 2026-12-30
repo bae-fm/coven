@@ -5,10 +5,13 @@ use coven_database::test_support::records;
 use coven_database::test_support::snapshots::*;
 use coven_database::test_support::TestStore;
 use coven_database::test_support::{count, notes, sql, NOTES};
+use coven_database::test_utils::TestAuthorship;
 use coven_database::StoreDatabase;
-use coven_database_base::DbError;
+use coven_database_base::{DbError, SnapshotError};
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_transactions::snapshots::snapshot_write::*;
+use coven_format::sealed_snapshot::SnapshotObjectPrefix;
+use coven_format::sequence::Purpose;
 use coven_format::snapshot::section;
 use coven_format::snapshot::SnapshotRecord;
 use coven_format::value::Value;
@@ -97,7 +100,7 @@ async fn a_snapshot_round_trips_rows_history_and_excluded_changes() {
     let target_store = TestStore::with_ids(&ids);
     let target = version_two(&target_store, true).await;
     consume_marker(&receiver, &target).await;
-    assert_loaded_losses(&receiver, &target).await;
+    assert_raised_losses(&receiver, &target).await;
     target.close().await.unwrap();
     source.close().await.unwrap();
     receiver.close().await.unwrap();
@@ -410,7 +413,7 @@ async fn a_migration_deletes_removed_rows_and_snapshots_their_losses() {
         a.receive(write.into()).await.unwrap();
     }
     for _ in 0..2 {
-        assert_loaded_losses(&a, &d).await;
+        assert_raised_losses(&a, &d).await;
     }
     let cells: Vec<_> = a
         .lost_values()
@@ -420,10 +423,10 @@ async fn a_migration_deletes_removed_rows_and_snapshots_their_losses() {
         .filter(|loss| matches!(loss.lost, coven_database_base::Lost::Cell(_)))
         .collect();
     a.dismiss_lost_values(&cells).await.unwrap();
-    assert_loaded_losses(&a, &d).await;
+    assert_raised_losses(&a, &d).await;
     assert_eq!(decode(&frames(&d, Audience::Store).await).0.counts[section::LOSS], 1);
     a.dismiss_lost_values(&a.lost_values().await.unwrap()).await.unwrap();
-    assert_loaded_losses(&a, &d).await;
+    assert_raised_losses(&a, &d).await;
     assert_eq!(decode(&frames(&d, Audience::Store).await).0.counts[section::LOSS], 0);
     assert_eq!(count(&d, "notes"), 2);
     for database in [a, b, c, d] {
@@ -551,12 +554,12 @@ async fn an_excluded_snapshot_keeps_only_undismissed_cells_and_rows(
     let target_store = TestStore::with_ids(&ids);
     let target = version_two(&target_store, operation != "insert").await;
     consume_marker(&receiver, &target).await;
-    assert_loaded_losses(&receiver, &target).await;
+    assert_raised_losses(&receiver, &target).await;
     receiver.dismiss_lost_values(&receiver.lost_values().await.unwrap()).await.unwrap();
     let (header, snapshot) = decode(&frames(&receiver, Audience::Store).await);
     assert_eq!(header.counts[section::LOSS], 0);
     assert!(!snapshot.iter().any(|record| matches!(record, SnapshotRecord::Loss(_))));
-    assert_loaded_losses(&receiver, &target).await;
+    assert_raised_losses(&receiver, &target).await;
     target.close().await.unwrap();
     source.close().await.unwrap();
     receiver.close().await.unwrap();
@@ -618,7 +621,7 @@ async fn excluded_deletions_without_old_values_keep_distinct_write_identities() 
         .collect();
     assert_eq!(writes, [first, deletion.header.position]);
     consume_marker(&receiver, &target).await;
-    assert_loaded_losses(&receiver, &target).await;
+    assert_raised_losses(&receiver, &target).await;
     for database in [source, receiver, target] {
         database.close().await.unwrap();
     }
@@ -697,4 +700,78 @@ async fn a_loaded_snapshot_reruns_a_joined_query_by_the_rows_it_changes() {
     for db in [ana, ben] {
         db.close().await.unwrap();
     }
+}
+
+/// A device that migrated the store and hasn't raised it holds stops that no
+/// slot has given. A snapshot with one is refused unless a raise names it
+/// (§18.5).
+#[tokio::test]
+async fn a_stop_that_waits_for_a_raise_is_refused_outside_the_raises_snapshot() {
+    let ids = SequentialIds::new();
+    let (store, other) = (TestStore::with_ids(&ids), TestStore::with_ids(&ids));
+    let source = store.schema(notes(), NOTES).await.unwrap();
+    sql(&source, "INSERT INTO notes VALUES('n','title','body')").await.unwrap();
+    source.close().await.unwrap();
+    let migrated = version_two(&store, false).await;
+    let snapshot = frames(&migrated, Audience::Store).await;
+    let target = version_two(&other, false).await;
+    let (expected, prefix, input) = snapshot.input();
+    let refused = load_one(&target, expected, prefix, input).await;
+    assert!(
+        matches!(
+            refused,
+            Err(DbError::Snapshot(SnapshotError::Inconsistent(
+                "a snapshot no raise made has a stop with no slot"
+            )))
+        ),
+        "{refused:?}"
+    );
+    load_raised(&target, &snapshot).await;
+    for database in [migrated, target] {
+        database.close().await.unwrap();
+    }
+}
+
+/// Reading the files that a snapshot names accepts a stop that waits for a
+/// raise when the snapshot is a raise's, before the raise lands, and refuses it
+/// in any other published snapshot.
+async fn file_reading_accepts_a_waiting_stop(purpose: Purpose, accepted: bool) {
+    let ids = SequentialIds::new();
+    let (store, other) = (TestStore::with_ids(&ids), TestStore::with_ids(&ids));
+    let source = store.schema(notes(), NOTES).await.unwrap();
+    sql(&source, "INSERT INTO notes VALUES('n','title','body')").await.unwrap();
+    source.close().await.unwrap();
+    let migrated = version_two(&store, false).await;
+    let snapshot = frames(&migrated, Audience::Store).await;
+    let target = version_two(&other, false).await;
+    let (expected, prefix, input) = snapshot.input();
+    let prefix = SnapshotObjectPrefix { purpose, ..prefix };
+    let read = validate_one(&target, expected, prefix, input, Arc::new(TestAuthorship)).await;
+    if accepted {
+        assert!(read.unwrap().is_empty());
+    } else {
+        let Err(DbError::Snapshot(SnapshotError::Body { error, .. })) = read else {
+            panic!("{read:?}");
+        };
+        assert!(
+            matches!(
+                *error,
+                DbError::Snapshot(SnapshotError::Inconsistent(
+                    "a snapshot no raise made has a stop with no slot"
+                ))
+            ),
+            "{error:?}"
+        );
+    }
+    for database in [migrated, target] {
+        database.close().await.unwrap();
+    }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    file_reading_accepts_a_waiting_stop;
+    the_files_of_a_raises_snapshot_are_read_before_the_raise_lands(Purpose::Raise(2), true);
+    the_files_of_an_ordinary_snapshot_with_a_waiting_stop_are_not_read(Purpose::Ordinary, false);
+    the_files_of_a_resets_snapshot_with_a_waiting_stop_are_not_read(Purpose::Reset, false);
 }

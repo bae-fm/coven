@@ -619,3 +619,58 @@ fn attestations_open_creations_and_cells_of_their_audience() {
     };
     assert!(deletion.encode().is_err());
 }
+
+/// A change that stopped in its writer's own state says so in place of a slot
+/// (D7.3).
+#[test]
+fn a_pending_stop_streams_and_an_uncovered_stop_slot_is_refused() {
+    let records: Vec<_> =
+        test_utils::authored_records().into_iter().take(2).map(SnapshotRecord::Authored).collect();
+    let [part, SnapshotRecord::Authored(AuthoredRecord::Change(change))] = records.as_slice()
+    else {
+        panic!("the fixture begins with a part and its change");
+    };
+    let stopped = |stop| {
+        SnapshotRecord::Authored(AuthoredRecord::Change(AuthoredChange {
+            stop: Some(stop),
+            ..change.clone()
+        }))
+    };
+    let (mut writer, first) =
+        SnapshotEncoder::start(single_header(section::AUTHORED, Audience::Store, 2)).unwrap();
+    let mut reader =
+        SnapshotDecoder::start(&first, &test_utils::snapshot_prefix(writer.header())).unwrap();
+    let oracle = test_utils::oracle();
+    reader.frame(&writer.record(part.clone()).unwrap(), &oracle).unwrap();
+    let uncovered = stopped(Stop::At(slot(writer.header().covers + 1)));
+    assert!(writer.record(uncovered.clone()).is_err());
+    assert!(reader.frame(&raw(&uncovered), &oracle).is_err());
+    let pending = stopped(Stop::Pending);
+    let frame = writer.record(pending.clone()).unwrap();
+    assert_eq!(reader.frame(&frame, &oracle).unwrap(), Some(pending));
+}
+
+/// Only a store snapshot lists migration writes, each of which had read less
+/// than the snapshot covers (D7.8).
+#[test]
+fn migration_writes_belong_to_store_snapshots_and_their_covered_slots() {
+    let covers = test_utils::snapshot_header().covers;
+    let make = |read_through| {
+        SnapshotRecord::Migration(MigrationWrite {
+            write: WriteId { device: DeviceId(1), number: 1 },
+            read_through,
+            schema_version: 2,
+        })
+    };
+    round_trip(make(covers - 1), Audience::Store);
+    for (audience, read_through) in
+        [(Audience::Circle(CircleId(Uuid::from_u128(1))), 0), (Audience::Store, covers)]
+    {
+        let header = single_header(section::MIGRATION, audience, 1);
+        let (mut writer, first) = SnapshotEncoder::start(header).unwrap();
+        let mut reader =
+            SnapshotDecoder::start(&first, &test_utils::snapshot_prefix(writer.header())).unwrap();
+        assert!(writer.record(make(read_through)).is_err());
+        assert!(reader.frame(&raw(&make(read_through)), &test_utils::oracle()).is_err());
+    }
+}

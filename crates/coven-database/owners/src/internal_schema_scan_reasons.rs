@@ -72,6 +72,24 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
                 file, template, sql, relation,
             )
         })
+        .or_else(|| {
+            coven_database_transactions::migrations::captured_changes::scan_reason(
+                file, template, sql, relation,
+            )
+        })
+        .or_else(|| {
+            coven_database_transactions::migrations::dropped_sources::scan_reason(
+                file, template, sql, relation,
+            )
+        })
+        .or_else(|| {
+            coven_database_domains::history::shared_reads::scan_reason(
+                file, template, sql, relation,
+            )
+        })
+        .or_else(|| {
+            coven_database_domains::history::authorship::scan_reason(file, template, sql, relation)
+        })
 }
 
 fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str> {
@@ -400,6 +418,11 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
             "SELECT timestamp,number,read_through,slot FROM _coven_writes WHERE slot<=?1 ORDER BY {WRITE_DEVICE_SQL},number",
             "_coven_writes",
         ) => Some("the snapshot emits the counted write history in canonical identity order"),
+        (
+            "write_boundary.rs",
+            "SELECT slot FROM _coven_boundaries WHERE kind='schema' AND audience=?1 AND snapshot_device=?2 AND snapshot_number=?3",
+            "_coven_boundaries",
+        ) => Some("the store keeps one raise for each breaking version of an audience"),
         (
             "write_boundary.rs",
             "SELECT b.kind,b.version,b.audience,b.snapshot_device,b.snapshot_number,b.slot,b.included,b.applied FROM _coven_boundaries b ORDER BY b.slot",

@@ -77,6 +77,11 @@ impl StoreCall<'_> {
     pub fn forget_authored_part(&self, write: &[u8], audience: &Audience) {
         self.constants().parts.borrow_mut().remove(&(write.to_vec(), audience.clone()));
     }
+
+    /// Every authored part of `audience` may have changed.
+    pub fn forget_authored_parts(&self, audience: &Audience) {
+        self.constants().parts.borrow_mut().retain(|(_, part), _| part != audience);
+    }
 }
 
 /// Read each constant once until the returned scope drops. The caller's

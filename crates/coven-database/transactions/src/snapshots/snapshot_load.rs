@@ -8,6 +8,7 @@ use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, LoadStep};
 use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
 use coven_database_domains::history::snapshot_metadata::STAGED_WRITES;
+use coven_database_domains::history::write_sources::PendingStops;
 use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
 use coven_format::snapshot::{section, SnapshotHeader, SnapshotRecord};
 use coven_foundation::progress::ProgressReport;
@@ -115,14 +116,15 @@ pub fn load<P: coven_database_base::PendingValue>(
                     if !selected.insert(id.audience.clone()) {
                         return Err(invalid("reload repeats an audience"));
                     }
-                    let header =
-                        read(database, call, schema, input, progress).map_err(|error| {
-                            SnapshotError::Body {
-                                snapshot: id.clone(),
-                                error: Box::new(error),
-                                staged: None,
-                            }
-                        })?;
+                    let own = rebuilt.as_ref().is_some_and(|rebuilt| rebuilt.circle == id.audience);
+                    let pending = pending_stops(database, &id, own)?;
+                    let header = read(database, call, schema, input, pending, progress).map_err(
+                        |error| SnapshotError::Body {
+                            snapshot: id.clone(),
+                            error: Box::new(error),
+                            staged: None,
+                        },
+                    )?;
                     coven_database_domains::staging::staged_rows::replace(database, &id.audience)?;
                     let files = crate::snapshots::file_candidates::snapshot_references(
                         database,
@@ -135,10 +137,6 @@ pub fn load<P: coven_database_base::PendingValue>(
                         &id.audience,
                         header.schema_version,
                     )?;
-                    coven_database_base::migration_records::forget_audience(
-                        database,
-                        &id.audience,
-                    )?;
                     loaded.push(crate::LoadedSnapshot { id, files });
                 }
                 crate::SnapshotSource::Empty(audience, covers) => {
@@ -149,6 +147,9 @@ pub fn load<P: coven_database_base::PendingValue>(
                     coven_database_domains::store::ownership::clear_audience(database, &audience)?;
                     coven_database_domains::history::authorship::clear_attestations(
                         database, &audience,
+                    )?;
+                    coven_database_domains::history::write_sources::forget_audience(
+                        database, call, &audience,
                     )?;
                     coven_database_domains::staging::staged_rows::replace(database, &audience)?;
                     coverage.loaded(audience, covers)?;
@@ -245,6 +246,21 @@ pub fn begin_installing(
     }
 }
 
+/// What the snapshot `id` may say of stops with no slot: this device's own
+/// rebuild keeps them, a raise's snapshot dates them with its raise, and no
+/// other snapshot has one (§18.5).
+fn pending_stops(
+    database: &StoreSql,
+    id: &coven_format::admin::SnapshotId,
+    rebuilt: bool,
+) -> Result<PendingStops, DbError> {
+    if rebuilt {
+        return Ok(PendingStops::Stay);
+    }
+    Ok(crate::slots::write_boundary::raised_by(database, id)?
+        .map_or(PendingStops::Refused, PendingStops::At))
+}
+
 /// Install one staged snapshot's rows, counting each table once in each
 /// pass toward the `Installing` step `progress` is on.
 pub fn read(
@@ -252,6 +268,7 @@ pub fn read(
     call: &StoreCall<'_>,
     schema: &WriteSchema,
     mut prepared: PreparedSnapshot<'_>,
+    pending: PendingStops,
     progress: &mut ProgressReport<LoadStep>,
 ) -> Result<SnapshotHeader, DbError> {
     let header = prepared.header().clone();
@@ -305,12 +322,12 @@ pub fn read(
         _ => Err(invalid("staged loss section holds another record")),
     })?;
     prepared.refuse(section::AUTHORED)?;
-    crate::snapshots::snapshot_install::sources(database, &prepared, audience)?;
+    crate::snapshots::snapshot_install::sources(database, call, &prepared, audience, pending)?;
     prepared.refuse(section::CREATION)?;
     crate::snapshots::snapshot_install::creations(database, &prepared)?;
     let mut authenticated = Vec::new();
     let mut replaced = BTreeSet::new();
-    prepared.frames(section::EVIDENCE..=section::CLAIM, &metadata, |record| {
+    prepared.frames(section::EVIDENCE..=section::MIGRATION, &metadata, |record| {
         match record {
             SnapshotRecord::Evidence(evidence) => {
                 coven_database_domains::history::authorship::load(
@@ -333,20 +350,13 @@ pub fn read(
             SnapshotRecord::Claim(claim) => {
                 coven_database_base::sequence::note_record(database, &claim, header.covers)?;
             }
+            SnapshotRecord::Migration(migration) => {
+                coven_database_domains::history::shared_reads::keep(database, &migration)?
+            }
             _ => return Err(invalid("staged history section holds another record")),
         }
         Ok(())
     })?;
-    coven_database_domains::history::write_sources::forget_own_migration(
-        database,
-        call,
-        audience,
-        |write| metadata.covers(write),
-        header.schema_version,
-        |write, audience, table, key| {
-            crate::snapshots::snapshot_install::carried(database, write, audience, table, key)
-        },
-    )?;
     crate::snapshots::snapshot_install::finish(database, &layout, audience, progress)?;
     coven_database_domains::history::authorship::check(
         database,

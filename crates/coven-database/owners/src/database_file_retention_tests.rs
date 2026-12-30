@@ -224,7 +224,9 @@ async fn checked_snapshots_protect_files_named_only_by_losses() {
     let (store, db, _) = file_loss_fixture().await;
     let (db, file) =
         frozen_loss(&store, db, vec![files_table()], "CREATE INDEX t_file ON t(file)").await;
-    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
+    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store)
+        .await
+        .for_a_raise();
     let (id, prefix, input) = snapshot.input();
     let references = crate::test_support::snapshots::validate_one(
         &db,
@@ -243,7 +245,9 @@ async fn frozen_losses_keep_file_paths_after_the_apps_declaration_is_removed() {
     let (store, db, _) = file_loss_fixture().await;
     let (db, file) = frozen_loss(&store, db, Vec::new(), "DROP TABLE t").await;
     assert!(db.retained_files().await.unwrap().references.contains(&(DeviceId(4), file)));
-    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
+    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store)
+        .await
+        .for_a_raise();
     let (id, prefix, input) = snapshot.input();
     assert!(crate::test_support::snapshots::validate_one(
         &db,
@@ -537,4 +541,51 @@ async fn a_deleted_circles_lost_value_keeps_its_stored_file() {
     assert_eq!(candidates.len(), 1);
     assert!(candidates[0].protected, "the lost value protects the bytes");
     db.close().await.unwrap();
+}
+
+/// Ben's device migrated after it had read slot 1, and its last write claims
+/// to have read every slot before it. The slot through which it had
+/// read the store and a circle that nobody raised, once the store is raised at
+/// slot 3 if `raised` (§18.5).
+async fn read_after_a_migration(raised: bool) -> (u64, u64) {
+    let ids = SequentialIds::new();
+    let (bens, anas) = (TestStore::with_ids(&ids), TestStore::with_ids(&ids));
+    // Ana's migration is the older one, since Ben's had read it.
+    let ana = crate::test_support::boundary::version_two(&anas, true).await;
+    let ben = crate::test_support::boundary::version_two(&bens, true).await;
+    crate::test_support::sql(&ben, "INSERT INTO notes VALUES('n','ben','body')").await.unwrap();
+    let circle = coven_foundation::id_source::CircleId(uuid::Uuid::from_u128(10));
+    anas.join_circle(&ana, circle);
+    let [marker, edit] = crate::test_support::records(&ben).try_into().unwrap();
+    for own in crate::test_support::records(&ana) {
+        ana.receive(own.into()).await.unwrap();
+    }
+    let mut marker: coven_format::write::WriteRecord = marker;
+    marker.header.read_through = 1;
+    ana.receive(marker.into()).await.unwrap();
+    if raised {
+        ana.exclude_later_writes(2).await;
+    }
+    let mut edit = edit;
+    let claimed = ana.applied_slot().await.unwrap();
+    edit.header.read_through = claimed;
+    ana.receive(edit.into()).await.unwrap();
+    let read = ana.published_reads(BTreeSet::from([bens.device()])).await.unwrap();
+    for database in [ben, ana] {
+        database.close().await.unwrap();
+    }
+    let read = &read[&bens.device()];
+    assert_eq!(read.read_through, claimed);
+    let store = coven_merge::Audience::Store;
+    (read.shared[&store], read.shared[&coven_merge::Audience::Circle(circle)])
+}
+
+#[tokio::test]
+async fn a_migrated_device_has_read_no_further_than_its_migration_before_a_raise() {
+    assert_eq!(read_after_a_migration(false).await, (1, 1));
+}
+
+#[tokio::test]
+async fn a_raise_that_a_migrated_device_read_ends_its_own_state_of_that_audience() {
+    assert_eq!(read_after_a_migration(true).await, (3, 1));
 }

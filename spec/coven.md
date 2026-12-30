@@ -306,13 +306,18 @@ covers history, not live rows, lost values, signature evidence, or unlimited wri
 Stored files have no such bound. Stored bytes stay until every active device
 besides the one deleting them has published a write that saw the last record
 naming them deleted or made device-only, so an idle device holds them until it
-writes or is removed (§17.10).
+writes or is removed (§17.10). A device that has run a breaking migration
+holds them until each audience its member is in is raised, as its own state may
+still name them (§18.5).
 
 The records of past changes are bounded the same way. A change's record goes
 once every active device has landed a write that read past the slot where the
 change stopped being current, so history holds about one record per current
 value, not one per edit; an idle device holds back the records of changes
-that stopped being current after its last write (§16.7).
+that stopped being current after its last write (§16.7). So does a device that
+has run a breaking migration, in each audience that nobody has raised yet, a
+circle its member isn't in included (§18.5). A change that a migration replaced
+has no such slot until the raise, and its record stays until then.
 
 #### 2.8 Visible failures
 
@@ -3594,7 +3599,10 @@ as written, and a later replacement of the cell doesn't clear it.
     kept record carries the slot at which its change stopped being current
     (§16.7). A source that stopped at or below the write's `read_through`
     counts as dropped: the write claims to build on a value its author had
-    already seen replaced.
+    already seen replaced. A write that its device made after a migration, and
+    before the audience was raised, had read the shared slots only through its
+    migration (§18.5), so a source counts as dropped for it at or below that
+    slot. A stop that has no slot yet drops no source.
   - **A source whose write landed, but whose record this device doesn't
     hold.** A device's writes land in number order, so the source's write
     landed before the write being judged when another write of its device
@@ -7079,7 +7087,8 @@ consumed without effect, such as refused writes. A snapshot holds:
   each row change's *source verdict*, the record of whether the data it built on
   was kept or dropped (§9.5), with its kept record: who made it, which row,
   generation and columns, the values of its reference columns and a digest of
-  every other value it wrote, and the slot at which it stopped being current.
+  every other value it wrote, and the slot at which it stopped being current,
+  or that it stopped in a state no slot had given yet (§18.5).
   Without them, an old edit arriving late could bring a deleted generation
   back, or refused data could become an accepted source. The values a change
   replaced, and the sources it named, are not kept: only judging it read them.
@@ -7091,7 +7100,9 @@ consumed without effect, such as refused writes. A snapshot holds:
 A store snapshot also holds the signed admin entries, key copies and
 announcements needed to know who was a member when, which keys exist, and which
 schema raises and resets happened
-([format.md D7](format.md#d7-snapshots)). It holds only announcements its
+([format.md D7](format.md#d7-snapshots)). It lists each device's migration
+writes too, with what each had read: they tell what a later write of the device
+had read of an audience (§18.5). It holds only announcements its
 writer accepted. No rule reads a refused announcement again, so no device
 keeps one, and a loader rebuilding history from the snapshot never meets it.
 Of the accepted ones it holds those its writer still keeps: an announcement no
@@ -7542,6 +7553,13 @@ naming them. Tried again, it selects the newest snapshots and loads.
 verdicts and the applied slot, in one transaction. A failed reload leaves the old
 state visible.
 
+**A loaded audience is replaced whole.** Its kept records and stop slots (§16.7)
+become the snapshot's, with those of the slots applied after it. The device
+keeps none of the records it had, except those of its own queued writes. A
+device that had migrated the audience held stops and verdicts of its own there,
+which no other device has (§18.5); one of them left beside the snapshot's would
+make it judge a later write as no other device does.
+
 **A reload past the device's own removal stops there.** When the history a
 reload reads up to its target removes this device, or its member, the reload
 commits none of what it loaded. The device keeps its copy and stops at the
@@ -7888,9 +7906,14 @@ since a cell only moves to a write applied later and each write applies once
 applies the same slots in the same order, so every device finds the same stop
 slot. A kept record carries it once its change has one.
 
-A change whose last cell leaves some other way than by a later write, such as
-a migration dropping its column or a reset replacing its audience (§19.4),
-has no stop slot. Its record stays.
+A device that has migrated an audience holds a state of its own there until it
+loads the audience's shared state (§18.5). A change that stops in that state has
+a *pending stop*, with no slot: other devices may still show it. A change whose
+last cell goes when the migration drops its table or column stops that way too.
+The load of the raise's snapshot gives the stop the raise's slot.
+
+A change that a reset ends by replacing its audience (§19.4) has no stop slot.
+Its record stays.
 
 **When a record goes.** A device forgets a change's record once the change
 has a stop slot, say 31, and:
@@ -7918,6 +7941,20 @@ slot 31, each of its earlier writes has landed and been judged, and each
 later one reads past slot 31, where Ana's change is no longer current. A
 device added after slot 31 can write nothing that read less than the slot
 that added it (§7.1). A device gone for good has its later writes cut off.
+A change with a pending stop has no stop slot, so its record stays.
+
+**Each audience is tested apart.** What a write had read of an audience is its
+`read_through`, or less where its device had migrated and no raise had reached
+the audience (§18.5). So the test above takes, for each audience, the slot that
+each device's last landed write and this device's queued ones had read *there*.
+Ben's phone has migrated and holds Garden, which nobody has raised: his phone
+holds back Garden's records that stopped after his migration, and none of the
+store's once the store is raised. A migrated phone whose person isn't in Garden
+holds them back too: that person may join Garden before it is raised, and each
+device then judges the phone's edits there by that migration. No other device's
+write to a deleted circle is judged (§15.9), so there a record waits for this
+device's own queued writes alone.
+
 So every write still to be judged here either reads past the stop slot, and
 §9.5 drops a source that stopped within its past whether the record is held
 or not, or never names the change
@@ -8032,9 +8069,10 @@ above read
   write can name. A device that loads a snapshot judges only writes that land
   after its coverage, and every device whose writes could still name a
   record the snapshot's writer forgot held it back there.
-- **Reloading keeps what the device held.** A record this device holds and
-  the loaded snapshot doesn't stays until this device forgets it. Holding a
-  record longer changes no verdict.
+- **Reloading replaces the records.** A record that this device holds and the
+  loaded snapshot doesn't goes with the state the load replaces (§16.5), unless
+  a queued write of this device made it. A write still to be judged that names
+  it gets the same verdict without it.
 
 #### 16.8 Forgetting announcements
 
@@ -9864,6 +9902,18 @@ longer current by the same test, with its own landed writes counted too
   unnamed again counts from the later slot. A reload skips the slots it
   replaces, and with them any naming it can't see, so after a reload every
   candidate counts from the reload's target (§16.5).
+- **A migrated device may still show the name.** Ben's phone has migrated, and
+  his migration drops late old writes. Ana, on the old app, deletes photo A in
+  slot 40. His own state leaves her delete out (§18.5), so his next write, which
+  read through 41, may still name A's bytes, and his raise brings A's record
+  back. So what a device has read here is the least that its last published write
+  had read of an audience (§18.5), over the store and the circles its member was
+  in at that write's `read_through`, deleted ones aside. A candidate has no
+  audience, since records in two audiences can name the same bytes. A circle
+  that Ben isn't in holds nothing back: his phone has none of its rows, or he
+  left it and can't make a new file over one of its files (§17.2). When Dan's
+  only phone is removed before anyone raises his private circle, that circle
+  stays at its old version and holds back no file either.
 - **Only writes count.** An admin entry, key copy or announcement doesn't send
   the device's waiting writes, so it shows nothing about them.
 - **A device added after that slot has seen it.** Each of its writes reads
@@ -10423,10 +10473,11 @@ migrations, and installing it makes the circle's capture (§18.4).
    raises it with its other captures. The circle's rebuilt state is installed
    in one commit: the circle's rows are replaced by the rebuild's snapshot, at
    the slot the device has applied, the capture is made through the migration
-   marker, and the circle's gate and wait end. Every other audience stays as it
-   is. A pass that reaches this runs only after the marker has a slot, and a
-   rebuild that fails changes nothing, so the circle still waits and the next
-   pass runs it again.
+   marker, and the circle's gate and wait end. The circle is then in the device's
+   own state (§18.5), and stops that are pending in the rebuild's snapshot stay
+   pending. Every other audience stays as it is. A pass that reaches this runs
+   only after the marker has a slot, and a rebuild that fails changes nothing, so
+   the circle still waits and the next pass runs it again.
 
 Ben's app migrates to version 2 while he reads only Household's store, and his
 raise of the store waits for his queued writes to land. Ana, on the old app,
@@ -10697,6 +10748,70 @@ that raise; writes after the latest marker wait. Ana queues write 1, migrates
 claim one slot, the raise follows, and 5 waits for it. Reopening keeps the same
 queued writes, captured version and wait.
 
+**The device's own state.** From her migration until the raise, Ana's phone
+holds the store in a state that no slot has given: the rows that her migration
+made, with the slots she reads since applied to them. Those rows are the store's *own
+state* on her phone. The state that follows from the slots alone, which each
+device that hasn't migrated holds, is the *shared state*. For each audience a
+device holds one or the other. A circle that its member made before the update
+(§18.3) and an audience the device rebuilt (§18.3) are in an own state too.
+
+A load of the audience's shared state ends the own state, whatever version it is
+at: from the raise's snapshot, on Ana's phone as on every other device, or from
+the floor's. The load replaces the whole audience (§16.5). The deletion of a circle
+doesn't end it, since no later shared state of that circle comes.
+
+The two states can differ in more than their columns, so coven never takes what
+happened in an own state for something every device has seen:
+
+- **A change that stops there has a pending stop** (§16.7). Ana sets note 42's
+  `color`, which Ben's migration drops, and her write lands in slot 30. On Ben's
+  phone, which has migrated, her change sets no cell there, so it stops as it lands.
+  Carol, on the old app, reads slot 30, sees the color and changes it, and her
+  edit names Ana's change. If Ben's phone gave the stop slot 30, his raise would
+  carry it, Carol's edit would name a change that had stopped within its past,
+  and every device would drop it. So the stop has no slot until the raise's
+  snapshot is loaded, and then takes the raise's slot. The slots that a loading
+  device reads between the snapshot's coverage and the raise stop changes at the
+  raise's slot too
+  ([`dated_applyPart`](proofs/queue/CovenQueue/OwnState.lean)).
+- **A change can't stop before its write lands.** Ana's phone shows her
+  migration write's values before the marker has a slot. Her captured writes
+  land first and may replace such a value for a moment; the marker sets it again
+  as it lands.
+- **What a write had read there isn't read of the shared state.** Ben's
+  migration declares `Drop`. Ana's red color shows on his phone. Her old-app
+  green lands in slot 31, and his phone leaves it out. In slot 33 he sets blue
+  over red, with `read_through` 32. In Ana's raised state red stopped at slot
+  31, below 32, yet Ben never saw green. So a write above the version that its
+  audience had reached at its `read_through` had read the shared state only
+  through the `read_through` of its device's first migration write above that
+  version. That slot is never past what the author's own state had read before
+  it left the shared one
+  ([`sharedRead_le_branch`](proofs/queue/CovenQueue/OwnState.lean)). Each
+  receiver works it out from the raises and the migration writes that landed.
+  The other checks of what a write had read keep its `read_through`: that reads
+  never go back (§7.1), its author's credential, and resets (§19.4).
+
+With these, a source that a genuine write names counts on every device exactly
+when the state that judges it accepted the source
+([`genuine_counts`](proofs/queue/CovenQueue/OwnState.lean)). Without the pending
+stop, two devices that both migrated lose edits with no old app taking part:
+Ana's migration write replaces her own old edit, Ben's phone still shows that
+edit, and he edits over it before her raise lands.
+
+**How a captured write is read.** While an audience is in the own state that
+captured it, a queued write's part there is read as the migration that captured
+it had read it: the converters bring it to the breaking version that the rows had
+then, and its columns are renamed from there on. What the migration changed is in
+its own migration write. In the shared state the write is a late one like any
+other device's, and the converters bring it to the raise's version (§18.6). Ben
+queues a retitle at version 1. Ana's raise to 2, which capitalizes titles, lands,
+and his app updates to 2 and then to 3 before the retitle is sent. His migration
+to 3 read the retitle converted to 2, so his raise has it capitalized. A rebuild
+read none of the device's queued writes, so its state captures the marker alone:
+the device's other old-schema parts in that audience are late writes.
+
 **An addition before the raise.** An update that only adds, run while a raise
 this device captured still waits to publish, moves that raise to the new
 version. Each waiting capture is taken again at the new schema, through the
@@ -10737,7 +10852,7 @@ version first, Ana's phone loads that announced state and judges the uncovered
 writes the way every receiver does (§18.6). Its local migration's results never
 become shared lost values.
 
-Every audience a migrated device reads below its version has a capture to
+Every audience a migrated device reads below its version is in an own state to
 judge by: one it read when it migrated, a circle its member made later, or one
 it rebuilt (§18.3). So a received part never waits for this device's raise.
 
@@ -10751,7 +10866,9 @@ so nothing disappears silently.
 Conversion is for late old-schema writes received from other devices, including
 writes their author had already tried to send that arrive after the raise. Once
 Ben adopts the raise, his own device rebuilds its local state from his unchanged
-records by the same rule every receiver uses.
+records by the same rule every receiver uses: a write of his that his migration
+had captured goes through the converters then too. Otherwise his late "carol"
+would show as "carol" on his phone and "CAROL" on every other device.
 
 **What the raise's snapshot supplies.** It supplies the effects of every write it
 covers, with the consumed slots and the source verdicts (§16.1) kept separately.
@@ -13352,9 +13469,13 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_queued_dismissals` | the rows each waiting write's dismissals name, recorded with the write, so a slot finds the rows each waiting write changes without reading its record (§6.2) |
 | `_coven_upload_claims` | the claim each waiting write was last sent in, whose landing removes it from `_coven_uploads` (§5.1) |
 | `_coven_authored_parts` | the header of each write part whose changes this device keeps (§9.5) |
-| `_coven_authored_changes` | each change's kept record: its row, generation, operation and columns, a reference column's value and parents in full and any other column's digest, its copy's creator and its count of operations ([format.md D7.3](format.md#d73-authored-changes-section-4)); and the slot at which the change stopped being current, once it has (§16.7) |
+| `_coven_authored_changes` | each change's kept record: its row, generation, operation and columns, a reference column's value and parents in full and any other column's digest, its copy's creator and its count of operations ([format.md D7.3](format.md#d73-authored-changes-section-4)); and its stop once it isn't current any more: the slot at which it stopped, or a pending stop (§16.7) |
 | `_coven_authored_admissions` | this device's verdict on each original change it keeps as source evidence, once it has judged it (§9.5) |
-| `_coven_forgotten` | the slot through which this device has looked at every kept record that stopped being current and every applied-write entry, so each slot looks only at those past it, and the latest stamped entry at or below it, which stays; a reload or a dropped table or column clears it, since records and entries it passed can come back or lose what kept them (§16.7) |
+| `_coven_own_states` | each audience that is in this device's own state (§18.5), with the number of the write from which this device's migration writes belong to that state; a load of the audience's shared state removes it |
+| `_coven_own_reads` | for each migration of an own state, the last of this device's writes that the migration read, and the breaking version that the audience's rows had then (§18.5) |
+| `_coven_migration_writes` | each migration write that landed or waits in this device's queue, with its `read_through` and its app's schema version: they tell what a write had read of an audience (§18.5) |
+| `_coven_forgotten` | for each audience, the slot through which this device has looked at its kept records that stopped being current, so each slot looks only at those past it; a load of the audience or a dropped table or column clears it, since records it passed can come back (§16.7) |
+| `_coven_forgotten_entries` | the slot through which this device has looked at every applied-write entry, and the latest stamped entry at or below it, which stays; a reload or a dropped table or column clears it, since entries it passed can come back or lose what kept them (§16.7) |
 | `_coven_unnamed_writes` | the applied writes something stopped naming since the last applied slot: a merge row's cell or generation that moved to another write, a lost value that went, the counted state let go, a device's last landed write a later one replaced. The next applied slot looks at each again (§16.7) |
 | `_coven_write_evidence` | each write's signed header evidence, its cleartext prefix, sealed header chunk, part roots and header signature, this device's own member's writes included: a snapshot this device writes proves authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
 | `_coven_part_leaves` | the leaf hashes of each part this device received whole, so a later snapshot opens the leaves it needs ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
@@ -15867,6 +15988,10 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A migration's kind follows its statements; deciding by the rows a device holds makes devices disagree | `statement_plans_agree`, `row_classification_diverges` | `proofs/queue/CovenQueue/ConversionChain.lean` | §18.1 |
 | *Body.* A breaking change declared as an addition, and an addition declared as breaking, are refused, and no part of the run commits; a migration that changes only local tables must be declared `addition` | `undeclared_breaking_refused`, `declared_breaking_addition_refused`, `accepted_prefix_does_not_commit_on_mismatch`, `local_only_requires_addition` | `proofs/queue/CovenQueue/ConversionChain.lean` | §18.3 |
 | Migrating keeps every queued original, tried or untried | `conversions_preserve_uploads`, `conversions_preserve_attempt`, `conversions_preserve_untried` | `proofs/queue/CovenQueue/Conversion.lean` | §18.5 |
+| *Body.* A source that a genuine write names counts exactly when the state that judges it accepted the source, for the shared state and for a device's own, given that each raise's state follows from the shared state its raiser's migration had read, with each stop since at the raise | `genuine_counts` | `proofs/queue/CovenQueue/OwnState.lean` | §9.5, §18.5 |
+| *Body.* What a write had read of an audience, worked out from the raises and the migration writes that landed, is never more than its author's own state had read before it left the shared one, and a device's later write had read no less | `sharedRead_le_branch`, `sharedRead_mono` | `proofs/queue/CovenQueue/OwnState.lean` | §16.7, §18.5 |
+| *Body.* A device that forgot what stopped at or below a slot applies each write that had read past that slot as a device that kept it does | `forget_applyPart` | `proofs/queue/CovenQueue/OwnState.lean` | §16.7 |
+| *Body.* Applying a slot below a raise in the raised state, with its stops at the raise, gives what the raiser's own state gave with those stops pending | `dated_applyPart` | `proofs/queue/CovenQueue/OwnState.lean` | §18.5 |
 | Capturing freezes the queue through the marker; later writes don't delay it | `captured_prefix`, `later_writes_do_not_delay` | `proofs/sequence/CovenSequence/RaiseQueue.lean` | §18.5 |
 | The captured writes are published once; writes after the marker wait for the raise; originals and their order are kept | `confirm_captured`, `confirmation_not_repeated`, `tail_waits`, `raise_without_waiting`, `originals_preserved` | `proofs/sequence/CovenSequence/RaiseQueue.lean` | §18.5 |
 | Taking and uploading the raise snapshot wait for confirmation, and the raise waits for the announcement; no storage or contention deadline is imposed | `preparation_waits_for_confirmation`, `activation_waits_for_announcement` | `proofs/sequence/CovenSequence/RaiseQueue.lean` | §18.5 |

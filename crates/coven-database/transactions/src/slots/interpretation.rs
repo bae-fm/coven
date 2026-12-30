@@ -6,6 +6,7 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::history::own_states::Captured;
 use coven_format::{
     loss::LossCause,
     snapshot_rows::ChangeVerdict,
@@ -37,8 +38,16 @@ pub enum Interpretation {
     Native,
     /// A change that converts from this schema version.
     Convert(u32),
-    /// A change read against the captured rows.
-    Captured,
+    /// A change this device's migration read, in rows of this breaking
+    /// version, or its migration write's own: it converts up to that version,
+    /// and takes the names the migrations since gave its columns (§18.5).
+    Captured(u32),
+}
+
+/// Whether an old part at version `from` counts in rows of version `to`: each
+/// breaking step between them has a converter, or there is none.
+fn converts(schema: &WriteSchema, from: u32, to: u32) -> bool {
+    from >= to || coven_database_base::received_migration::available(&schema.conversions, from, to)
 }
 
 /// One write's received interpretation: every opened change's verdict,
@@ -85,26 +94,35 @@ impl<'a> Interpreter<'a> {
         let boundaries = crate::slots::write_boundary::WriteBoundary::judging(database)?;
         for audience in audiences {
             // The part's direct admission before its changes' sources are followed.
-            let captured = crate::migrations::captured_changes::includes(database, header)?;
-            let judged = match crate::slots::write_boundary::WriteBoundary::part_verdict(
+            let captured = coven_database_domains::history::own_states::captured(
+                database, call, audience, header,
+            )?;
+            let verdict = crate::slots::write_boundary::WriteBoundary::part_verdict(
                 &boundaries,
                 header,
                 audience,
                 coven_database_base::sequence::write_slot(database, header.position)?,
-            ) {
-                Some(ChangeVerdict::Ignored(entry)) => PartAdmission::Ignored(entry),
-                _ if captured => PartAdmission::Judged(Interpretation::Captured),
+            );
+            let judged = match (verdict, captured) {
+                (Some(ChangeVerdict::Ignored(entry)), _) => PartAdmission::Ignored(entry),
+                (_, Some(Captured::Migration)) => {
+                    PartAdmission::Judged(Interpretation::Captured(header.schema_version))
+                }
+                (_, Some(Captured::Read(rows)))
+                    if !converts(schema, header.schema_version, rows) =>
+                {
+                    PartAdmission::Excluded(rows)
+                }
+                (_, Some(Captured::Read(rows))) => {
+                    PartAdmission::Judged(Interpretation::Captured(rows))
+                }
                 _ if header.disposition == WriteDisposition::Migration => {
                     PartAdmission::Judged(Interpretation::Native)
                 }
                 // Crossed breaking steps need converters; with no breaking steps
                 // in range, judge the older-schema part with unchanged values.
-                Some(ChangeVerdict::Excluded(version)) => {
-                    if coven_database_base::received_migration::available(
-                        &schema.conversions,
-                        header.schema_version,
-                        version,
-                    ) {
+                (Some(ChangeVerdict::Excluded(version)), None) => {
+                    if converts(schema, header.schema_version, version) {
                         PartAdmission::Judged(Interpretation::Convert(version))
                     } else {
                         PartAdmission::Excluded(version)
@@ -205,7 +223,7 @@ impl<'a> Interpreter<'a> {
             .get(&part.audience)
             .ok_or(DbError::Invariant { what: "an interpreted part was judged with its write" })?;
         if header.disposition == WriteDisposition::Migration
-            && !matches!(admission, PartAdmission::Judged(Interpretation::Captured))
+            && !matches!(admission, PartAdmission::Judged(Interpretation::Captured(_)))
         {
             return Ok(None);
         }
@@ -322,12 +340,25 @@ impl<'a> Interpreter<'a> {
                             &mut part,
                         )?
                     }
-                    Interpretation::Captured => crate::migrations::captured_changes::project(
-                        database, schema, header, &mut part,
-                    )?,
+                    Interpretation::Captured(rows) => {
+                        if header.schema_version < *rows {
+                            coven_database_base::received_migration::convert(
+                                &schema.conversions,
+                                header.schema_version,
+                                *rows,
+                                &mut part,
+                            )?;
+                        }
+                        crate::migrations::captured_changes::project(
+                            database,
+                            schema,
+                            header.schema_version.max(*rows),
+                            &mut part,
+                        )?
+                    }
                     Interpretation::Native => (),
                 }
-                if !matches!(converts, Interpretation::Captured) {
+                if !matches!(converts, Interpretation::Captured(_)) {
                     coven_database_domains::judging::download_checks::part(schema, &part)?;
                 }
                 Ok(Some(part))

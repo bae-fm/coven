@@ -29,6 +29,7 @@ use std::collections::BTreeSet;
 /// longer name their writes. The next slot looks at every one again.
 pub fn look_again_all(db: &StoreSql) -> Result<(), DbError> {
     db.execute("DELETE FROM _coven_forgotten", [])?;
+    db.execute("DELETE FROM _coven_forgotten_entries", [])?;
     Ok(())
 }
 

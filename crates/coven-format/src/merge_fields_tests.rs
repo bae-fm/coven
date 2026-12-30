@@ -54,7 +54,7 @@ fn metadata_fields_are_the_bytes_in_snapshot_merge_records() {
     )
     .unwrap();
     let mut header = fixture::snapshot_header();
-    header.counts = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    header.counts = [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let (mut encoder, _) = SnapshotEncoder::start(header).unwrap();
     let frame = encoder.record(SnapshotRecord::Merge(merged.clone())).unwrap();
     let mut input = Decoder::new(&frame[crate::FRAME_PREFIX_LEN..]).unwrap();
@@ -109,7 +109,10 @@ fn applied_write_and_loss_fields_match_snapshot_records() {
                 let verdict = encode_change_verdict(&authored.verdict).unwrap();
                 let stop = match authored.stop {
                     None => vec![0],
-                    Some(stop) => [&[1][..], &stop.get().to_be_bytes()].concat(),
+                    Some(crate::snapshot_rows::Stop::At(slot)) => {
+                        [&[1, 0][..], &slot.get().to_be_bytes()].concat()
+                    }
+                    Some(crate::snapshot_rows::Stop::Pending) => vec![1, 1],
                 };
                 assert!(bytes.ends_with(&[verdict.as_slice(), &stop].concat()));
                 assert_eq!(decode_change_verdict(&verdict).unwrap(), authored.verdict);
@@ -121,7 +124,8 @@ fn applied_write_and_loss_fields_match_snapshot_records() {
             | SnapshotRecord::Admin(_)
             | SnapshotRecord::KeyCopy(_)
             | SnapshotRecord::Announcement(_)
-            | SnapshotRecord::Claim(_) => {}
+            | SnapshotRecord::Claim(_)
+            | SnapshotRecord::Migration(_) => {}
         }
     }
     encoder.finish().unwrap();
@@ -409,7 +413,7 @@ fn unnamed_check_rules_retain_full_expressions_in_loss_fields() {
     let bytes = encode_loss(&loss).unwrap();
     assert_eq!(decode_loss(&bytes).unwrap(), loss);
     let mut header = fixture::snapshot_header();
-    header.counts = [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+    header.counts = [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
     let (mut encoder, start) = SnapshotEncoder::start(header.clone()).unwrap();
     let mut decoder =
         crate::snapshot::SnapshotDecoder::start(&start, &fixture::snapshot_prefix(&header))

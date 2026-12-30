@@ -129,6 +129,13 @@ pub fn write<E>(
                 .map_err(DbError::from)?;
         }
     }
+    // What each device's writes had read of each audience follows from the
+    // migration writes, which one store snapshot lists for all of them.
+    let migrations = match &audience {
+        Audience::Store => coven_database_domains::history::shared_reads::landed(db)?,
+        Audience::Circle(_) => Vec::new(),
+    };
+    counts[section::MIGRATION] = migrations.len() as u64;
     let claims = coven_database_base::sequence::claims(db)?;
     counts[section::CLAIM] = claims.len() as u64;
     let breaking = coven_database_base::write_schema::breaking_version(db)?;
@@ -175,6 +182,9 @@ pub fn write<E>(
     }
     for claim in claims {
         record(SnapshotRecord::Claim(claim))?;
+    }
+    for migration in migrations {
+        record(SnapshotRecord::Migration(migration))?;
     }
     emit(encoder.finish()?).map_err(SnapshotWriteError::Output)?;
     Ok(Written { breaking_version: breaking, attests: evidence.attests })

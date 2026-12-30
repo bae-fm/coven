@@ -731,8 +731,9 @@ carries that.
   table and key in another audience, which the author must have read.
 - The copy's owner is that creation's author (§9.6).
 - A receiver checks the named creation against its kept record, unless the
-  creation stopped being current at or below the copy's `read_through`, or its
-  write landed while the receiver holds no record of it. Then, as for a source
+  creation stopped being current at or below the slot through which the copy had
+  read that audience ([coven.md §18.5](coven.md#185-the-migrating-devices-own-queue)),
+  or its write landed while the receiver holds no record of it. Then, as for a source
   that doesn't count ([coven.md §9.5](coven.md#95-dependent-changes)), it takes
   the claim as written, as it does a creation in a part it couldn't open.
 - Every other change has no creator. A generation-zero insert's own write is its
@@ -1087,13 +1088,13 @@ audience's state and the evidence old writes still need.
 A snapshot's plaintext is a header frame, its record frames in order, then an
 end frame (kind 7).
 
-The header (kind 5) is `id:SnapshotId | schema_version:u32 | counts:11×u64`:
+The header (kind 5) is `id:SnapshotId | schema_version:u32 | counts:12×u64`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | `SnapshotId` | which snapshot (D2) |
 | `schema_version` | `u32` | the writing device's app schema version, the shape of the rows it holds: the audience's raised version (§18.3) or a later one reached only by additions |
-| `counts` | `11×u64` | the number of records in each section below |
+| `counts` | `12×u64` | the number of records in each section below |
 
 The covered slot is in the sealed prefix, not the header (D9).
 
@@ -1106,13 +1107,14 @@ as shown. Empty sections emit nothing.
 | 1 | Synced column: `table:name \| column:name` | table, column |
 | 2 | Merge row: `row:RowId \| generations:map<u64, WriteId> \| cells:map<name, Cell>` | `RowId` |
 | 3 | Loss: `row:RowId \| generation:u64 \| frozen:bool \| values \| cause` | identity, below |
-| 4 | Authored change: `header:WriteHeader \| change:record \| verdict \| stop:Option<Slot>` | `ChangeId` |
+| 4 | Authored change: `header:WriteHeader \| change:record \| verdict \| stop:Option<Stop>` | `ChangeId` |
 | 5 | Creation: `row:RowId \| write:WriteId \| creator:ChangeId` | `RowId` |
 | 6 | Write evidence: `tag:u8 \| record` (D7.5) | write evidence by `WriteId`, then attestations by `device` and `number`; records of one tree by their first opened leaf |
 | 7 | Original admin or admission slot: `slot:Slot \| object:bytes` | slot |
 | 8 | Original key-copy slot: `slot:Slot \| object:bytes` | slot |
 | 9 | Original announcement slot: `slot:Slot \| object:bytes` | slot |
 | 10 | Last included claim: `device:DeviceId \| number:u64 \| digest:Option<32 bytes>` | device |
+| 11 | Migration write: `write:WriteId \| read_through:u64 \| schema_version:u32` | `WriteId` |
 
 `Cell` is `write:WriteId | value:ColumnValue`: the write that set a cell, and the
 value it set.
@@ -1323,7 +1325,7 @@ a tag: `0` for a part, `1` for a change.
 | --- | --- |
 | `record` | its kept record, below |
 | `verdict` | the author's verdict, below |
-| `stop` | the slot at which the change stopped being current, if it has, at or below the snapshot's coverage ([coven.md §16.7](coven.md#167-forgetting-kept-records)) |
+| `stop` | absent while the change is current; otherwise its `Stop`, below ([coven.md §16.7](coven.md#167-forgetting-kept-records)) |
 
 A part may hold fewer changes than its write made: the rest were forgotten. A
 row the part doesn't hold proves nothing about the write.
@@ -1341,6 +1343,17 @@ belongs to the part record before it.
 | `generation`, `operation` | as in D5.5. An insert or update carries its columns, each `0 \| value \| parents` in full, or `1 \| digest`; a delete carries none. |
 | `creator` | as in D5.7 |
 | `steps` | a `u32`: how many operations the record listed (D5.8), the step leaves its part's authorship tree holds for it (D11). It is at least one for an execution record. |
+
+| Stop | Meaning |
+| --- | --- |
+| `0 \| slot:Slot` | the change stopped being current at that slot, at or below the snapshot's coverage |
+| `1` | pending: the change stopped in the own state of the device that wrote the snapshot, before a raise gave that state a slot ([coven.md §18.5](coven.md#185-the-migrating-devices-own-queue)) |
+
+Only two snapshots can hold a pending stop: one prepared for a raise, and the
+output of a device's own rebuild, which is never stored. Loading a raise's
+snapshot turns each into the raise's slot. A loader refuses any other snapshot
+that holds one. A device that reads the files an announced raise snapshot names,
+before the raise lands or after another won, accepts the pending stop.
 
 A column is kept in full exactly when it was a reference under the schema of
 the change's write (§9.6): its value and the parents it named, which a later
@@ -1377,15 +1390,17 @@ disposition     u8            1 byte
 **Rules.**
 
 - Only unjudged, applied and derived changes survive as sources, and only
-  for a write whose `read_through` is below their stop slot (coven.md §9.5).
+  for a write that had read the audience to below their stop slot, or whatever
+  it had read when their stop is pending (coven.md §9.5, §18.5).
 - A part's write, a copy's creator and every change a verdict names must be
   covered by the snapshot's consumed prefix, by number (D7.1).
 - Dismissing a lost value never changes a verdict.
 - A loader refuses a kept record that holds in full a column that was no
   reference under its write's schema, or digests one that was.
-- A loader keeps the same kept record for one identity, and adopts the
-  snapshot's verdicts and stop slots with its data. A record it already keeps
-  must equal the snapshot's byte for byte.
+- A loader replaces the audience's kept records, verdicts and stops with the
+  snapshot's, and keeps besides only the records of its own queued writes
+  (coven.md §16.5). A record it already keeps must equal the snapshot's byte for
+  byte.
 
 **Evidence that must survive.**
 
@@ -1625,7 +1640,28 @@ claims count is [§16.1's](coven.md#161-what-a-snapshot-holds).
 - Authenticate the snapshot before using these numbers. They establish that
   claims were included, not that their effects survived.
 
-### D7.8 Edge cases
+### D7.8 Migration writes (section 11)
+
+A write that a device makes after a migration, before a raise reaches the
+audience, had read the audience only through that migration
+([coven.md §18.5](coven.md#185-the-migrating-devices-own-queue)). A device that
+judges the write needs the migration write's `read_through` and version, long
+after the entry of the migration write in section 0 was forgotten.
+
+*Example.* Ben's migration write 8 had read through slot 20 at version 2. His
+write 12 lands with `read_through` 40, and Garden is still at version 1. Carol's
+new phone starts from a store snapshot that covers slot 45. Section 11 lists
+write 8, so her phone knows that write 12 had read Garden through slot 20.
+
+- Only a store snapshot has records here. It lists every migration write in the
+  slots it covers, one for each breaking migration of each device, and none is
+  forgotten.
+- A circle's snapshot has none: a device loads it beside the store.
+- `read_through` is below the snapshot's coverage. One device's records rise in
+  `read_through` and `schema_version` with their numbers, or stay equal: its reads
+  and its app never go back.
+
+### D7.9 Edge cases
 
 **Audiences and coverage.**
 

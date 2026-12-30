@@ -6,6 +6,7 @@ pub mod floor_object;
 pub mod history;
 pub mod history_rebuild;
 pub mod own_removal;
+mod shared_reads;
 pub mod slot_object;
 pub mod snapshot_authorship;
 pub mod snapshot_object;

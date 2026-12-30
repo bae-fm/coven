@@ -156,6 +156,10 @@ pub fn stage_selected(
     selected: impl Fn(&coven_merge::Audience) -> bool,
     reach: Option<&mut crate::slots::queued_writes::Reach>,
 ) -> Result<(), coven_database_base::DbError> {
+    // A deleted circle's parts open nowhere, those this device queued before
+    // the deletion among them.
+    let unopened: Vec<_> =
+        write.unopened_audiences().filter(|audience| selected(audience)).cloned().collect();
     let opened: Vec<_> = write
         .header
         .parts
@@ -243,6 +247,12 @@ pub fn stage_selected(
             dismissed,
         )?;
     }
+    coven_database_domains::history::forget_records::none_current(
+        database,
+        original_header.header.position,
+        &unopened,
+        slot,
+    )?;
     if refused {
         coven_database_domains::history::forget_records::none_current(
             database,

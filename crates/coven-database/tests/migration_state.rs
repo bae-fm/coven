@@ -131,7 +131,7 @@ async fn late_edits_to_a_migration_deleted_row_lose_to_its_delete() {
     for write in records(&fresh) {
         target.receive(write.into()).await.unwrap();
     }
-    coven_database::test_support::snapshots::assert_loaded_losses(&target, &fresh).await;
+    coven_database::test_support::snapshots::assert_raised_losses(&target, &fresh).await;
     for db in [&target, &fresh] {
         db.receive(edit.clone().into()).await.unwrap();
         assert_eq!(generations(db, &row_of(&created)), [(1, created.header.position), (2, marker)]);

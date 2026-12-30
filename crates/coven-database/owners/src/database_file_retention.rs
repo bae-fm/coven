@@ -4,6 +4,7 @@ use super::StoreDatabase;
 use crate::{FileEvidence, UnprovenFiles};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{DbError, Slot};
+use coven_database_domains::history::shared_reads::PublishedRead;
 use coven_database_domains::merge::file_protection::value as retain_value;
 use coven_database_transactions::{DownloadedPartStream, DownloadedWriteStream};
 use coven_format::{value::Value, write::RowChange};
@@ -193,21 +194,22 @@ impl StoreDatabase {
         .await
     }
 
-    /// The slot count each of these devices had read through when it made its
-    /// last published write, for those that published one. Every write it
-    /// made before is published too (§6.3, §17.10).
+    /// What the last published write of each of these devices had read, for
+    /// those that published one. Every write it made before is published too
+    /// (§6.3, §17.10).
     pub async fn published_reads(
         &self,
         devices: BTreeSet<DeviceId>,
-    ) -> Result<BTreeMap<DeviceId, u64>, DbError> {
+    ) -> Result<BTreeMap<DeviceId, PublishedRead>, DbError> {
         self.call(move |inner| {
             inner.access.with_committed(|db, _| {
+                let shared = coven_database_domains::history::shared_reads::SharedReads::read(db)?;
                 let mut reads = BTreeMap::new();
                 for device in devices {
-                    if let Some(read) =
-                        coven_database_base::write_metadata::last_landed_read(db, device)?
+                    if let Some((write, read)) =
+                        coven_database_base::write_metadata::last_landed(db, device)?
                     {
-                        reads.insert(device, read);
+                        reads.insert(device, shared.published(write, read));
                     }
                 }
                 Ok(reads)

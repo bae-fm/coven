@@ -243,6 +243,8 @@ impl InputDatabase {
 pub struct SnapshotStaging {
     database: StoreDatabase,
     expected: SnapshotId,
+    /// What the snapshot was published for.
+    purpose: coven_format::sequence::Purpose,
     /// Absent once the load or file check that read them removed them.
     tables: Option<StagedTables>,
     phase: Phase,
@@ -353,6 +355,7 @@ impl StoreDatabase {
         Ok(SnapshotStaging {
             database: self.clone(),
             expected: id,
+            purpose: prefix.purpose,
             tables: Some(tables),
             phase: Phase::Streaming(Box::new(StagingState {
                 decoder: SnapshotChunkDecoder::new(prefix),
@@ -454,6 +457,20 @@ pub(crate) async fn refuse(stagings: Vec<SnapshotStaging>, error: DbError) -> Db
 }
 
 impl SnapshotStaging {
+    /// What becomes of a pending stop when a device reads the snapshot's files
+    /// and loads nothing: a raise's snapshot can have one before its raise
+    /// lands, and after another raise won (format.md D7.3).
+    pub(crate) fn pending_stops_unloaded(
+        &self,
+    ) -> coven_database_domains::history::write_sources::PendingStops {
+        use coven_database_domains::history::write_sources::PendingStops;
+        use coven_format::sequence::Purpose;
+        match self.purpose {
+            Purpose::Raise(_) => PendingStops::Stay,
+            Purpose::Ordinary | Purpose::Reset => PendingStops::Refused,
+        }
+    }
+
     fn id(&self) -> Result<i64, DbError> {
         self.tables.as_ref().map(|tables| tables.id).ok_or(DbError::Invariant {
             what: "a staged snapshot is read once, before it is discarded",
@@ -685,7 +702,8 @@ impl RecordStaging<'_> {
             | SnapshotRecord::Admin(_)
             | SnapshotRecord::KeyCopy(_)
             | SnapshotRecord::Announcement(_)
-            | SnapshotRecord::Claim(_) => {}
+            | SnapshotRecord::Claim(_)
+            | SnapshotRecord::Migration(_) => {}
         }
         let section = record.section();
         let evidence = section == section::EVIDENCE;
@@ -796,7 +814,7 @@ impl RecordStaging<'_> {
                 row.key,
                 change.record.encode()?,
                 coven_database_domains::history::write_sources::stored_verdict(&change.verdict)?,
-                change.stop.map(|stop| stop.get().to_be_bytes().to_vec())
+                change.stop.map(coven_database_domains::history::forget_records::stop_bytes)
             ],
         )?;
         Ok(Ok(()))

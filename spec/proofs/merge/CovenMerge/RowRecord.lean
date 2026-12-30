@@ -44,7 +44,7 @@ raise, the slots the raise covers included; and the rest as they land.
   when they land one after another.
 * `tracks_counts`, `tracks_next`: over merges of writes, the verdicts are those
   of the kept records that §9.5 and §16.7 describe (`ForgetEdits.counts`). A
-  change that a migration or a reset ends differs: §16.7 gives it no stop slot.
+  change that a reset ends differs: §16.7 gives it no stop slot.
 -/
 
 namespace CovenMerge.RowRecord
@@ -462,9 +462,9 @@ theorem tracks_counts {view : W → Option Kept} {r : Record W} (h : Tracks view
 open Classical in
 /-- What §9.5 and §16.7 keep after a merge: the arriving change's own record,
 and a stop slot on each record whose change no longer holds anything. A change
-that wasn't accepted never held anything, and keeps the slot it has. For a
-migration, §16.7 differs: a change whose last cell a dropped column took has no
-stop slot. -/
+that wasn't accepted never held anything, and keeps the slot it has. When a
+migration on this device takes a change's last cell with a dropped column, the
+stop is pending until the raise gives it a slot (§16.7). -/
 noncomputable def keep (view : W → Option Kept) (op : Op W) (a : W) : Option Kept :=
   if a = op.writer then
     some ⟨decide op.accepted, if op.after a then none else some op.date⟩

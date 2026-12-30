@@ -4,14 +4,25 @@
 
 macro_rules! coven_forgetting_tables {
     ($visit:ident) => {
-        // The slot through which this device has looked at every kept record
-        // that stopped being current and every applied-write entry, and
-        // forgotten those it may: each slot looks only past it. `newest` is
-        // the latest stamped entry at or below it, which stays.
+        // For each audience, the slot through which this device has looked at
+        // every kept record of it that stopped being current, and forgotten
+        // those it may: each slot looks only past it.
         $visit!(
             _coven_forgotten,
             "
             CREATE TABLE _coven_forgotten (
+                audience TEXT PRIMARY KEY NOT NULL,
+                through BLOB NOT NULL CHECK(length(through)=8)
+            ) STRICT, WITHOUT ROWID;
+        "
+        );
+        // The slot through which this device has looked at every applied-write
+        // entry. `newest` is the latest stamped entry at or below it, which
+        // stays.
+        $visit!(
+            _coven_forgotten_entries,
+            "
+            CREATE TABLE _coven_forgotten_entries (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 through BLOB NOT NULL CHECK(length(through)=8),
                 newest INTEGER REFERENCES _coven_writes(id)

@@ -1,21 +1,21 @@
 //! Original authored changes and their admission, independent of dismissible losses.
 
 use crate::merge::merge_store::MergeStore;
+use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
-use coven_database_base::write_encoding::counter;
 use coven_database_base::write_failure::{hosted, Hosted};
 use coven_database_base::DbError;
 use coven_format::{
     merge_fields,
     snapshot_rows::{
-        AuthoredChange, AuthoredPart, AuthoredRecord, ChangeVerdict, KeptChange, KeptRecord,
+        AuthoredChange, AuthoredPart, AuthoredRecord, ChangeVerdict, KeptChange, KeptRecord, Stop,
     },
     value::Value,
     write::{PartRecord, RowChange, WriteDisposition, WriteHeader},
     write_sources::{CellSource, ChangeId, WriteSources},
 };
-use coven_merge::{Change, Operation, RowId, WriteId};
+use coven_merge::{Audience, Change, Operation, RowId, Slot, WriteId};
 use sqlive::rusqlite::params;
 use std::collections::BTreeMap;
 
@@ -43,8 +43,9 @@ pub fn invalid(field: &'static str) -> DbError {
 pub enum Standing<T> {
     /// Its record is held, and the source counts.
     Counts(T),
-    /// It doesn't count: it stopped being current at or below the write's
-    /// `read_through`, or its write landed while this device holds no record
+    /// It doesn't count: it stopped being current at or below the slot the
+    /// write had read the shared state through, or its write landed while
+    /// this device holds no record
     /// of it. Nothing more of it is read: a device that forgot the record
     /// couldn't, so one that holds it doesn't either.
     Dropped,
@@ -54,11 +55,13 @@ pub enum Standing<T> {
 }
 
 /// The standing of `source` for the write `header` heads, from `held`: its
-/// record's stop slot and what the caller read beside it, when held.
+/// record's stop and what the caller read beside it, when held.
 ///
-/// A held source that stopped being current within the write's past counts
-/// as dropped: the write claims to build on a value its author had already
-/// seen replaced, which no genuine write does. One whose write landed but
+/// A held source that stopped being current within what the write had read of
+/// the shared state (`shared_reads`) counts as dropped: the write claims to
+/// build on a value its author had already seen replaced, which no genuine
+/// write does. A stop in this device's own state has no slot, so no write had
+/// read past it (§18.5). One whose write landed but
 /// whose record this device doesn't hold counts as dropped too: one device
 /// can hold a record that another has forgotten, and a holder drops the same
 /// source by the first rule (§16.7). A migration write whose raise lost to
@@ -69,12 +72,24 @@ pub fn standing<T>(
     db: &StoreSql,
     header: &WriteHeader,
     source: &ChangeId,
-    held: Option<(Option<u64>, T)>,
+    held: Option<(Option<Stop>, T)>,
 ) -> Result<Standing<T>, DbError> {
-    match held {
-        Some((stop, _)) if stop.is_some_and(|stop| stop <= header.read_through) => {
-            Ok(Standing::Dropped)
+    let replaced = match &held {
+        // The shared read is at most the header's, so a stop past that one
+        // needs no more reading.
+        Some((Some(Stop::At(stop)), _)) if stop.get() <= header.read_through => {
+            let audience = &source.row.audience;
+            let read = crate::history::shared_reads::SharedReads::read(db)?.through(
+                audience,
+                header.position,
+                header.read_through,
+            );
+            stop.get() <= read
         }
+        _ => false,
+    };
+    match held {
+        Some(_) if replaced => Ok(Standing::Dropped),
         Some((_, held)) => Ok(Standing::Counts(held)),
         None if coven_database_base::write_metadata::landed_before(
             db,
@@ -108,10 +123,7 @@ pub fn source(
             "SELECT stop,record FROM _coven_authored_changes WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
             params![write, audience, source.row.table, source.row.key],
             |r| {
-                Ok((
-                    r.get::<_, Option<Vec<u8>>>(0)?.map(counter).transpose()?,
-                    r.get::<_, Vec<u8>>(1)?,
-                ))
+                Ok((crate::history::forget_records::read_stop(r, 0)?, r.get::<_, Vec<u8>>(1)?))
             },
         )?
         .pop();
@@ -656,36 +668,57 @@ pub fn retain(
     crate::staging::staged_rows::stage_record(db, header, record)
 }
 
+/// The stops a loaded snapshot may leave without a slot (§18.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PendingStops {
+    /// The snapshot is that of the raise in this slot, where each of them
+    /// happened for every device.
+    At(Slot),
+    /// The snapshot is for a raise still to come: this device's own rebuild
+    /// made it, or the device only reads the files it names.
+    Stay,
+    /// None: the snapshot is of a shared state no raise made.
+    Refused,
+}
+
 /// Install a snapshot's source records for `audience` from the copies its
 /// install staged in `temp._coven_install_parts` and
 /// `temp._coven_install_authored`, once they are checked against this
-/// device's: an original the device holds stays, with the snapshot's stop
-/// slot, and the snapshot's verdict replaces the device's, an unjudged one
-/// too. A record the device holds and the snapshot doesn't stays until the
-/// device forgets it (§16.7).
-pub fn install(db: &StoreSql, audience: &coven_merge::Audience) -> Result<(), DbError> {
+/// device's and `forget_audience` deleted those.
+pub fn install(db: &StoreSql, audience: &Audience, pending: PendingStops) -> Result<(), DbError> {
+    let unslotted: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM temp._coven_install_authored WHERE audience=?1 AND stop=x'')",
+        [audience],
+        |r| r.get(0),
+    )?;
+    match pending {
+        PendingStops::At(raise) => {
+            db.execute(
+                "UPDATE temp._coven_install_authored SET stop=?2 WHERE audience=?1 AND stop=x''",
+                params![audience, raise.get().to_be_bytes().as_slice()],
+            )?;
+        }
+        PendingStops::Refused if unslotted => {
+            return Err(coven_database_base::snapshot_error::invalid(
+                "a snapshot no raise made has a stop with no slot",
+            ));
+        }
+        PendingStops::Stay | PendingStops::Refused => {}
+    }
     db.execute(
         "INSERT INTO _coven_authored_parts(write_id,audience,header)
-         SELECT write_id,audience,header FROM temp._coven_install_parts s WHERE s.audience=?1
-         AND NOT EXISTS(SELECT 1 FROM _coven_authored_parts p WHERE p.write_id=s.write_id AND p.audience=s.audience)",
-        params![audience],
+         SELECT write_id,audience,header FROM temp._coven_install_parts WHERE audience=?1",
+        [audience],
     )?;
     db.execute(
         "INSERT INTO _coven_authored_changes(write_id,audience,table_name,key,record,stop)
-         SELECT write_id,audience,table_name,key,record,stop FROM temp._coven_install_authored WHERE audience=?1
-         ON CONFLICT(write_id,audience,table_name,key) DO UPDATE SET stop=excluded.stop",
-        params![audience],
-    )?;
-    db.execute(
-        "DELETE FROM _coven_authored_admissions WHERE (write_id,audience,table_name,key) IN
-         (SELECT write_id,audience,table_name,key FROM temp._coven_install_authored WHERE audience=?1 AND admission IS NULL)",
-        params![audience],
+         SELECT write_id,audience,table_name,key,record,stop FROM temp._coven_install_authored WHERE audience=?1",
+        [audience],
     )?;
     db.execute(
         "INSERT INTO _coven_authored_admissions(write_id,audience,table_name,key,admission)
-         SELECT write_id,audience,table_name,key,admission FROM temp._coven_install_authored WHERE audience=?1 AND admission IS NOT NULL
-         ON CONFLICT(write_id,audience,table_name,key) DO UPDATE SET admission=excluded.admission",
-        params![audience],
+         SELECT write_id,audience,table_name,key,admission FROM temp._coven_install_authored WHERE audience=?1 AND admission IS NOT NULL",
+        [audience],
     )?;
     crate::history::forget_entries::look_again_all(db)
 }
@@ -744,7 +777,7 @@ pub fn retained(db: &StoreSql, header: &WriteHeader, source: &ChangeId) -> Resul
             ],
             |r| {
                 Ok((
-                    r.get::<_, Option<Vec<u8>>>(0)?.map(counter).transpose()?,
+                    crate::history::forget_records::read_stop(r, 0)?,
                     r.get::<_, Option<Vec<u8>>>(1)?,
                 ))
             },
@@ -777,8 +810,8 @@ pub fn read_verdict(stored: Option<Vec<u8>>) -> Result<ChangeVerdict, DbError> {
 }
 
 /// Every kept change of an audience whose write landed, each part's header
-/// before its changes, with this device's verdict on each and the slot at
-/// which it stopped being current, in D7 section 4 order. A snapshot covers
+/// before its changes, with this device's verdict on each and when it stopped
+/// being current, in D7 section 4 order. A snapshot covers
 /// the slots this device applied, so every landed write; this device's own
 /// queued writes are left out.
 pub fn visit_evidence<E: From<DbError>>(
@@ -807,12 +840,7 @@ pub fn visit_evidence<E: From<DbError>>(
             }
             let record = KeptRecord::decode(&r.get::<_, Vec<u8>>(3).map_err(DbError::from)?)
                 .map_err(DbError::from)?;
-            let stop = r
-                .get::<_, Option<Vec<u8>>>(2)
-                .map_err(DbError::from)?
-                .map(coven_database_base::write_encoding::slot_counter)
-                .transpose()
-                .map_err(DbError::from)?;
+            let stop = crate::history::forget_records::read_stop(r, 2).map_err(DbError::from)?;
             visit(AuthoredRecord::Change(AuthoredChange {
                 record,
                 verdict: read_verdict(r.get(4).map_err(DbError::from)?)?,
@@ -822,60 +850,32 @@ pub fn visit_evidence<E: From<DbError>>(
     ).map_err(Hosted::into_inner)
 }
 
-/// This device's migration write changes rows only through its own raise's
-/// snapshot (§18.4). A loaded snapshot that covers it without carrying those
-/// changes was made from another raise's data, in which they never counted:
-/// their evidence goes with the data they described. A loaded snapshot at
-/// the marker's version or later, covering it or not, comes from the raise
-/// that established that version: the marker's own results are replaced and
-/// it changes nothing anywhere. `covers` tells whether the loaded snapshot
-/// covers a write: it lists its device's writes through its coverage by
-/// number, whatever this device has forgotten of them (§16.7).
-pub fn forget_own_migration(
+/// Forget every kept record of `audience`, whose state a load replaces, but
+/// those of the writes this device queued, which it still sends (§16.7,
+/// §18.5). What its migration writes changed goes too: the loaded state has
+/// those changes, or no history does.
+pub fn forget_audience(
     db: &StoreSql,
     call: &StoreCall<'_>,
-    audience: &coven_merge::Audience,
-    covers: impl Fn(WriteId) -> Result<bool, DbError>,
-    version: u32,
-    carried: impl Fn(&[u8], &coven_merge::Audience, &str, &[u8]) -> Result<bool, DbError>,
+    audience: &Audience,
 ) -> Result<(), DbError> {
     let own = call
         .local_device()
         .ok_or(DbError::Invariant { what: "a writer connection observes this device" })?;
-    let first = merge_fields::encode_write_id(&WriteId { device: own, number: 1 })?;
-    let last = merge_fields::encode_write_id(&WriteId { device: own, number: u64::MAX })?;
-    for (write_id, header) in db.query(
-        "SELECT write_id,header FROM _coven_authored_parts WHERE write_id BETWEEN ?2 AND ?3 AND audience=?1",
-        params![audience, first, last],
-        |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
-    )? {
-        let header = merge_fields::decode_write_header(&header)?;
-        if header.disposition != coven_format::write::WriteDisposition::Migration
-            || (header.schema_version > version && !covers(header.position)?)
-        {
-            continue;
-        }
-        for (table, key) in db.query(
-            "SELECT table_name,key FROM _coven_authored_changes WHERE write_id=?1 AND audience=?2",
-            params![write_id, audience],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
-        )? {
-            if !carried(&write_id, audience, &table, &key)? {
-                db.execute(
-                    "DELETE FROM _coven_authored_changes WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
-                    params![write_id, audience, table, key],
-                )?;
-                coven_database_base::migration_records::forget_record(db, &write_id, audience, &table, &key)?;
-            }
-        }
+    // `retain_authored`'s identity: the write's device, then its number.
+    for table in ["_coven_authored_changes", "_coven_authored_parts"] {
         db.execute(
-            "DELETE FROM _coven_authored_parts WHERE write_id=?1 AND audience=?2
-             AND NOT EXISTS(SELECT 1 FROM _coven_authored_changes c WHERE c.write_id=?1 AND c.audience=?2)",
-            params![write_id, audience],
+            &format!(
+                "DELETE FROM {table} WHERE audience=?1 AND write_id NOT IN (
+                   SELECT CAST({WRITE_DEVICE_SQL}||w.number AS BLOB) FROM _coven_writes w WHERE {WRITE_DEVICE_SQL}=?2 AND w.slot IS NULL
+                   AND NOT EXISTS(SELECT 1 FROM _coven_migration_writes m WHERE m.device=?2 AND m.number=w.number))"
+            ),
+            params![audience, own],
         )?;
-        call.forget_authored_part(&write_id, audience);
     }
-    Ok(())
+    call.forget_authored_parts(audience);
+    crate::history::authorship::forget_audience(db, audience)?;
+    coven_database_base::migration_records::forget_audience(db, audience)
 }
 
 /// Fill this domain's tables from the rows of the plan audit's `fixture`
@@ -884,7 +884,7 @@ pub fn forget_own_migration(
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
         "INSERT INTO _coven_authored_parts SELECT CAST(device || n AS BLOB),audience,x'00' FROM fixture;
-         INSERT INTO _coven_authored_changes SELECT CAST(device || n AS BLOB),audience,tab,key,x'00',CASE WHEN i%3=0 THEN n END FROM fixture;
+         INSERT INTO _coven_authored_changes SELECT CAST(device || n AS BLOB),audience,tab,key,x'00',CASE WHEN i%3=0 THEN n WHEN i%5=0 THEN x'' END FROM fixture;
          INSERT INTO _coven_authored_admissions SELECT CAST(device || n AS BLOB),audience,tab,key,x'00' FROM fixture;",
     )
     .unwrap();
@@ -896,10 +896,18 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
 #[cfg(any(test, feature = "test-utils"))]
 pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
     match (file, template, relation) {
-("write_sources.rs", sql, relation)
-    if (relation == "s" || relation.starts_with("temp._coven_install_"))
-        && (sql.contains("temp._coven_install_parts") || sql.contains("temp._coven_install_authored")) =>
-    Some("installing writes every source record of the snapshot once; each lookup of the device's own is indexed"),
+        ("write_sources.rs", sql, relation)
+            if (relation == "s" || relation.starts_with("temp._coven_install_"))
+                && (sql.contains("temp._coven_install_parts")
+                    || sql.contains("temp._coven_install_authored")) =>
+        {
+            Some("installing writes every source record of the snapshot once")
+        }
+        ("write_sources.rs", sql, "_coven_authored_parts")
+            if sql.starts_with("DELETE FROM {table}") =>
+        {
+            Some("a load replaces every part of its audience once")
+        }
         _ => None,
     }
 }

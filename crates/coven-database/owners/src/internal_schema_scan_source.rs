@@ -94,7 +94,7 @@ pub(super) fn statements(db: &Connection) -> Vec<Statement> {
                 | "file_protection_schema.rs"
                 | "file_database_copies_schema.rs"
                 | "row_queries_schema.rs"
-                | "captured_changes_schema.rs"
+                | "own_states_schema.rs"
                 | "migration_receive_schema.rs"
                 | "reload_gate_schema.rs"
                 | "file_moves_schema.rs"

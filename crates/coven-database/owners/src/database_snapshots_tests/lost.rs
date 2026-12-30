@@ -3,7 +3,7 @@
 /// old names with its original cause and setters.
 mod dropped_schema {
     use crate::test_support::records;
-    use crate::test_support::snapshots::assert_loaded_losses;
+    use crate::test_support::snapshots::assert_raised_losses;
     use crate::test_support::TestStore;
     use crate::test_support::{count, sql};
     use crate::StoreDatabase;
@@ -121,10 +121,10 @@ mod dropped_schema {
         for write in records(&fresh) {
             a.receive(write.into()).await.unwrap();
         }
-        assert_loaded_losses(&a, &fresh).await;
+        assert_raised_losses(&a, &fresh).await;
         a.dismiss_lost_values(&after).await.unwrap();
         assert!(a.lost_values().await.unwrap().is_empty());
-        assert_loaded_losses(&a, &fresh).await;
+        assert_raised_losses(&a, &fresh).await;
         for db in [a, b, fresh] {
             db.close().await.unwrap();
         }
@@ -203,7 +203,7 @@ mod dropped_schema {
         for write in records(&fresh) {
             a.receive(write.into()).await.unwrap();
         }
-        assert_loaded_losses(&a, &fresh).await;
+        assert_raised_losses(&a, &fresh).await;
         assert_frozen(&fresh, &before).await;
         assert_eq!(count(&fresh, "notes"), 1);
         for db in [a, b, fresh] {

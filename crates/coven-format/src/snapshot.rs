@@ -1,4 +1,4 @@
-//! Snapshots stream a header, eleven ordered sections and an end marker (§16.1).
+//! Snapshots stream a header, twelve ordered sections and an end marker (§16.1).
 //! The caller stages records and supplies the applied write metadata to merge.
 
 use crate::admin::SnapshotId;
@@ -22,12 +22,12 @@ pub struct SnapshotHeader {
     /// Last included slot from the signed sealed prefix.
     pub covers: u64,
     /// Counts: applied writes, columns, merged rows, losses, authored
-    /// changes, creations, write evidence, three original-slot sections and
-    /// per-device last included claims.
+    /// changes, creations, write evidence, three original-slot sections,
+    /// per-device last included claims and migration writes.
     pub counts: [u64; SECTIONS],
 }
 /// The number of record sections (D7).
-pub const SECTIONS: usize = 11;
+pub const SECTIONS: usize = 12;
 
 /// Each record section's place in the stream, and its count's in the
 /// header (D7).
@@ -55,6 +55,8 @@ pub mod section {
     pub const ANNOUNCEMENT: usize = 9;
     /// Each device's last included claim.
     pub const CLAIM: usize = 10;
+    /// Each device's migration writes.
+    pub const MIGRATION: usize = 11;
 }
 impl Wire for [u64; SECTIONS] {
     fn put(&self, out: &mut Encoder) -> Result<(), Error> {
@@ -118,6 +120,8 @@ pub enum SnapshotRecord<E = crate::authorship::Evidence> {
     Announcement(crate::floor::OriginalSlot),
     /// Last claim included for each known device, including refused claims.
     Claim(LastClaim),
+    /// A migration write in the covered slots; store snapshots only.
+    Migration(MigrationWrite),
 }
 
 /// A device's last included claim and its complete-slot digest.
@@ -158,12 +162,13 @@ impl SnapshotRecord {
             Self::KeyCopy(value) => SnapshotRecord::KeyCopy(value),
             Self::Announcement(value) => SnapshotRecord::Announcement(value),
             Self::Claim(value) => SnapshotRecord::Claim(value),
+            Self::Migration(value) => SnapshotRecord::Migration(value),
             Self::Evidence(value) => SnapshotRecord::Evidence(prepare(value)?),
         })
     }
 
     pub(crate) fn put(&self, out: &mut Encoder) -> Result<(), Error> {
-        u8::try_from(self.section()).expect("eleven sections").put(out)?;
+        u8::try_from(self.section()).expect("twelve sections").put(out)?;
         match self {
             Self::Write(v) => v.put(out),
             Self::Column(v) => v.put(out),
@@ -174,6 +179,7 @@ impl SnapshotRecord {
             Self::Evidence(v) => v.put(out),
             Self::Admin(v) | Self::KeyCopy(v) | Self::Announcement(v) => v.put(out),
             Self::Claim(v) => v.put(out),
+            Self::Migration(v) => v.put(out),
         }
     }
     pub(crate) fn get<O: WriteOracle>(input: &mut Decoder<'_>, oracle: &O) -> Result<Self, O::Error>
@@ -216,6 +222,7 @@ impl SnapshotRecord {
             section::KEY_COPY => Ok(Self::KeyCopy(Wire::get(input)?)),
             section::ANNOUNCEMENT => Ok(Self::Announcement(Wire::get(input)?)),
             section::CLAIM => Ok(Self::Claim(Wire::get(input)?)),
+            section::MIGRATION => Ok(Self::Migration(Wire::get(input)?)),
             _ => Err(Error::UnknownTag { field: "snapshot section", tag }.into()),
         }
     }
@@ -239,6 +246,7 @@ impl SnapshotRecord {
             Self::Claim(v) => {
                 require((v.number == 0) == v.digest.is_none(), "last claim digest", Rule::Required)
             }
+            Self::Migration(v) => v.validate(),
         }
     }
     /// The section the record belongs to.
@@ -255,6 +263,7 @@ impl SnapshotRecord {
             Self::KeyCopy(_) => section::KEY_COPY,
             Self::Announcement(_) => section::ANNOUNCEMENT,
             Self::Claim(_) => section::CLAIM,
+            Self::Migration(_) => section::MIGRATION,
         }
     }
     /// The record's place in its section's order. A kept change is ordered
@@ -280,6 +289,7 @@ impl SnapshotRecord {
             }
             Self::Admin(v) | Self::KeyCopy(v) | Self::Announcement(v) => RecordKey::Slot(v.slot),
             Self::Claim(v) => RecordKey::Device(v.device),
+            Self::Migration(v) => RecordKey::Write(v.write, 0),
         })
     }
     fn check_header(&self, h: &SnapshotHeader) -> Result<(), Error> {
@@ -315,7 +325,10 @@ impl SnapshotRecord {
             Self::Authored(AuthoredRecord::Change(v)) => {
                 audience(v.record.row())?;
                 require(
-                    v.stop.is_none_or(|stop| stop.get() <= h.covers),
+                    match v.stop {
+                        Some(Stop::At(slot)) => slot.get() <= h.covers,
+                        Some(Stop::Pending) | None => true,
+                    },
                     "authored stop slot",
                     Rule::Coverage,
                 )?;
@@ -334,6 +347,14 @@ impl SnapshotRecord {
                 "snapshot historical slot",
                 Rule::Coverage,
             ),
+            Self::Migration(v) => {
+                require(
+                    h.id.audience == coven_merge::Audience::Store,
+                    "migration write audience",
+                    Rule::Audience,
+                )?;
+                require(v.read_through < h.covers, "migration write read-through", Rule::Coverage)
+            }
         }
     }
 
@@ -386,6 +407,7 @@ impl SnapshotRecord {
             Self::Evidence(Evidence::Write(v)) => (Vec::new(), vec![v.write]),
             // Its leaves name writes the merge rows and creations name.
             Self::Evidence(Evidence::Attestation(_)) => (Vec::new(), Vec::new()),
+            Self::Migration(v) => (Vec::new(), vec![v.write]),
             Self::Authored(AuthoredRecord::Part(v)) => (Vec::new(), vec![v.header.position]),
             Self::Authored(AuthoredRecord::Change(v)) => {
                 let verdict = match &v.verdict {
@@ -410,7 +432,7 @@ impl SnapshotRecord {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum RecordKey {
     Row(RowId),
-    /// An applied write, or one of its evidence records by the first leaf it
+    /// An applied or a migration write, or an evidence record by the first leaf it
     /// opens.
     Write(WriteId, u64),
     /// An attestation's record by its raise snapshot and first opened leaf.
@@ -551,7 +573,7 @@ impl SnapshotDecoder {
         require(kind == kinds::SNAPSHOT_RECORD, "snapshot record kind", Rule::Kind)?;
         let tag = u8::get(&mut input)?;
         let at = usize::from(tag);
-        if at < section::ADMIN {
+        if at < section::ADMIN || at == section::MIGRATION {
             require(
                 !self.0.ended && self.0.remaining.iter().position(|n| *n > 0) == Some(at),
                 "snapshot section/count",

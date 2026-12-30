@@ -41,10 +41,10 @@ pub use coven_database_domains::{
     DeviceInfo, FilePlace, FileRef, FileUpload, FolderCopy, FunctionArguments, HeaderEvidence,
     LocalFileError, LocalFileStream, Located, MemberInfo, NewOperation, OperationRecord,
     OperationUpdate, PinRequest, PreparedPin, PreparedUploads, PrerequisiteRows, ProviderAccess,
-    ProviderAccessChange, ProviderAccessRequest, QueueFacts, SqlFunctions, SqlRead, SyncFacts,
-    SyncFunctions, SyncStateRow, TransferHolds, UnsentWork, UploadBytes, UploadCompletion,
-    UploadFacts, UploadParts, UploadPhaseFacts, UploadPhaseRow, UploadPlaintext, UploadProgress,
-    UploadQueueState, UploadRecords, WaitingUpload, Writers, REQUEST_FIXED_STEP,
+    ProviderAccessChange, ProviderAccessRequest, PublishedRead, QueueFacts, SqlFunctions, SqlRead,
+    SyncFacts, SyncFunctions, SyncStateRow, TransferHolds, UnsentWork, UploadBytes,
+    UploadCompletion, UploadFacts, UploadParts, UploadPhaseFacts, UploadPhaseRow, UploadPlaintext,
+    UploadProgress, UploadQueueState, UploadRecords, WaitingUpload, Writers, REQUEST_FIXED_STEP,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database_owners::StagedDamage;

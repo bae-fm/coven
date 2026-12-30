@@ -226,8 +226,9 @@ pub fn holds_leaves(db: &StoreSql, write: WriteId, audience: &Audience) -> Resul
 }
 
 /// The kept records of `write`'s part in `audience` are forgotten (§16.7):
-/// its leaf hashes and openings go, and the write's header evidence once no
-/// part of it keeps either.
+/// its leaf hashes and openings go, and the write's header evidence once none
+/// of its parts has a kept record. A migration write's changes have no leaves,
+/// and its header proves those that other audiences still show.
 pub fn forget_part(db: &StoreSql, write: WriteId, audience: &Audience) -> Result<(), DbError> {
     let id = encoded(merge_fields::encode_write_id(&write))?;
     db.execute(
@@ -237,6 +238,7 @@ pub fn forget_part(db: &StoreSql, write: WriteId, audience: &Audience) -> Result
     forget_openings(db, write, audience)?;
     db.execute(
         "DELETE FROM _coven_write_evidence WHERE write_id=?1
+         AND NOT EXISTS(SELECT 1 FROM _coven_authored_parts WHERE write_id=?1)
          AND NOT EXISTS(SELECT 1 FROM _coven_part_leaves WHERE write_id=?1)
          AND NOT EXISTS(SELECT 1 FROM _coven_part_proofs WHERE write_id=?1)",
         [id],
@@ -942,6 +944,23 @@ pub fn authenticate(
     Ok(Authenticated::Write { evidence, verified })
 }
 
+/// The kept records of every part of `audience` are forgotten, as a load
+/// replaces them: their leaf hashes and openings go, and the header evidence
+/// of each write that no audience keeps a record of. The loaded snapshot
+/// supplies those its rows need.
+pub fn forget_audience(db: &StoreSql, audience: &Audience) -> Result<(), DbError> {
+    db.execute("DELETE FROM _coven_part_leaves WHERE audience=?1", [audience])?;
+    db.execute("DELETE FROM _coven_part_proofs WHERE audience=?1", [audience])?;
+    db.execute(
+        "DELETE FROM _coven_write_evidence
+         WHERE NOT EXISTS(SELECT 1 FROM _coven_authored_parts a WHERE a.write_id=_coven_write_evidence.write_id)
+         AND NOT EXISTS(SELECT 1 FROM _coven_part_leaves l WHERE l.write_id=_coven_write_evidence.write_id)
+         AND NOT EXISTS(SELECT 1 FROM _coven_part_proofs p WHERE p.write_id=_coven_write_evidence.write_id)",
+        [],
+    )?;
+    Ok(())
+}
+
 /// Forget what this device kept of `audience`'s attestations, before a loaded
 /// snapshot supplies those its rows need.
 pub fn clear_attestations(db: &StoreSql, audience: &Audience) -> Result<(), DbError> {
@@ -1160,6 +1179,25 @@ impl PartRoot {
             ));
         }
         Ok(self.hashes)
+    }
+}
+
+/// The full scans these statements' plans may contain, each with its reason,
+/// as the plan audit asks (`internal_schema_scan_reasons.rs`).
+#[cfg(any(test, feature = "test-utils"))]
+pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
+    match (file, relation) {
+        ("authorship.rs", "_coven_part_leaves" | "_coven_part_proofs")
+            if template.ends_with("WHERE audience=?1") =>
+        {
+            Some("a load replaces every part of its audience once")
+        }
+        ("authorship.rs", "_coven_write_evidence")
+            if template.starts_with("DELETE FROM _coven_write_evidence") =>
+        {
+            Some("a load looks once at the header evidence of every write whose part it replaced")
+        }
+        _ => None,
     }
 }
 

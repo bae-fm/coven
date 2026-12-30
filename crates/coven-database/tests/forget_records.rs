@@ -1,6 +1,9 @@
 //! Forgetting records: how a store drops the history of rows and what it keeps of them.
 use coven_database::{
-    test_support::{MadeStores, TestStore},
+    test_support::{
+        snapshots::{frames, load_one, SnapshotFrames},
+        MadeStores, TestStore,
+    },
     *,
 };
 use coven_format::{
@@ -60,7 +63,19 @@ fn insert(write: WriteId, tick: u64, read: u64, key: usize) -> WriteRecord {
 /// An update of row 1's `b` to `value`, over the generation `created`
 /// started and the `b` that `setter` set.
 fn update(write: WriteId, tick: u64, read: u64, created: WriteId, setter: WriteId) -> WriteRecord {
-    let mut record = insert(write, tick, read, 1);
+    update_row(1, write, tick, read, created, setter)
+}
+
+/// [`update`] of row `key`.
+fn update_row(
+    key: usize,
+    write: WriteId,
+    tick: u64,
+    read: u64,
+    created: WriteId,
+    setter: WriteId,
+) -> WriteRecord {
+    let mut record = insert(write, tick, read, key);
     let row = &mut record.parts[0].rows[0];
     let source = |write| ChangeId { write, row: row.row.clone() };
     row.sources = WriteSources {
@@ -526,6 +541,55 @@ async fn an_own_creation_keeps_its_record_after_its_cells_are_gone() {
     for db in [db, target] {
         db.close().await.unwrap();
     }
+}
+
+/// `first` with the change of `second` in the same part.
+fn with_change_of(mut first: WriteRecord, second: WriteRecord) -> WriteRecord {
+    first.parts[0].rows.extend(second.parts.into_iter().next().unwrap().rows);
+    first
+}
+
+/// Ben makes rows 1 and 2, edits both in write 2, replaces that edit of row 1
+/// and writes past it. A device that received write 2 whole keeps the records
+/// of both edits, with the hashes that open them. A device that loaded write 2
+/// from a snapshot forgets row 1's edit alone, and its snapshot lists row 2's.
+/// Once the first device loads that snapshot, it lists the one edit and the
+/// snapshot's opening of it too, and its own next snapshot proves row 2.
+#[tokio::test]
+async fn a_load_that_lists_one_record_of_a_part_replaces_the_parts_hashes() {
+    let owned = || vec![SyncedTable::new("rows", RowIdentity::SharedKey).owner_only()];
+    let stores: Vec<_> = (0..3).map(|_| TestStore::new()).collect();
+    let mut devices = Vec::new();
+    for store in &stores {
+        let db = store.schema(owned(), SCHEMA).await.unwrap();
+        register(&db);
+        devices.push(db);
+    }
+    let [whole, loaded, joined] = &devices[..] else { unreachable!() };
+    let (created, edited) = (id(BEN, 1), id(BEN, 2));
+    let edit = |key| update_row(key, edited, 2, 1, created, created);
+    land(whole, 1, with_change_of(insert(created, 1, 0, 1), insert(created, 1, 0, 2)), &[BEN])
+        .await;
+    land(whole, 2, with_change_of(edit(1), edit(2)), &[BEN]).await;
+    load(loaded, &frames(whole, Audience::Store).await).await;
+    for db in [whole, loaded] {
+        land(db, 3, update(id(BEN, 3), 3, 2, created, edited), &[BEN]).await;
+        land(db, 4, insert(id(BEN, 4), 4, 3, 3), &[BEN]).await;
+    }
+    assert_eq!(kept(whole, edited), [2, 2, 1, 1, 1]);
+    assert_eq!(kept(loaded, edited), [1, 1, 1, 0, 1]);
+
+    load(whole, &frames(loaded, Audience::Store).await).await;
+    assert_eq!(kept(whole, edited), [1, 1, 1, 0, 1]);
+    load(joined, &frames(whole, Audience::Store).await).await;
+    for db in devices {
+        db.close().await.unwrap();
+    }
+}
+
+async fn load(db: &StoreDatabase, snapshot: &SnapshotFrames) {
+    let (expected, prefix, plaintext) = snapshot.input();
+    load_one(db, expected, prefix, plaintext).await.unwrap();
 }
 
 /// Ben's and Cleo's writes, each with the slot it lands in: Cleo replaces

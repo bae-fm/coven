@@ -2,6 +2,7 @@
 
 pub mod audience_database;
 pub mod captured_changes;
+pub mod dropped_sources;
 pub mod migration;
 pub mod migration_capture;
 pub mod migration_files;

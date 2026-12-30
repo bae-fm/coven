@@ -457,17 +457,63 @@ pub struct AuthoredPart {
 }
 wire_struct!(AuthoredPart, header);
 
+/// How a kept change stopped being current (coven.md §16.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// It stopped at this slot, for every device.
+    At(Slot),
+    /// It stopped in one device's own state of its audience, which no slot had
+    /// given yet; other devices may still show it (coven.md §18.5).
+    Pending,
+}
+impl Wire for Stop {
+    fn put(&self, out: &mut Encoder) -> Result<(), Error> {
+        match self {
+            Self::At(slot) => {
+                0u8.put(out)?;
+                slot.put(out)
+            }
+            Self::Pending => 1u8.put(out),
+        }
+    }
+    fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
+        match u8::get(input)? {
+            0 => Ok(Self::At(Wire::get(input)?)),
+            1 => Ok(Self::Pending),
+            tag => Err(Error::UnknownTag { field: "stop", tag }),
+        }
+    }
+}
+
+/// A migration write in the slots a store snapshot covers, kept for what a
+/// later write of its device had read of an audience (coven.md §18.5, D7.8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MigrationWrite {
+    /// The migration write.
+    pub write: WriteId,
+    /// The last slot its device had applied when it migrated.
+    pub read_through: u64,
+    /// The app version it migrated to, as its header states it.
+    pub schema_version: u32,
+}
+wire_struct!(MigrationWrite, write, read_through, schema_version);
+impl MigrationWrite {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        positive(self.write.number)
+    }
+}
+
 /// One kept change of the part before it in section 4, its verdict by the
-/// snapshot's author, and the slot at which it stopped being current (D7.3).
+/// snapshot's author, and how it stopped being current (D7.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthoredChange {
     /// The change's kept record.
     pub record: KeptRecord,
     /// Its interpretation by the snapshot's author.
     pub verdict: ChangeVerdict,
-    /// The slot at which it stopped being current, once it has, at or below
-    /// the snapshot's coverage (coven.md §16.7).
-    pub stop: Option<Slot>,
+    /// How it stopped being current, once it has: a slot is at or below the
+    /// snapshot's coverage.
+    pub stop: Option<Stop>,
 }
 wire_struct!(AuthoredChange, record, verdict, stop);
 impl AuthoredChange {

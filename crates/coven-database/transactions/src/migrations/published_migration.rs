@@ -57,6 +57,7 @@ pub fn carry(
             // Its table goes, and the app's row with it, but this device's
             // queue still reached it: the counted state keeps only its kept
             // losses, never the ones the app's row leaves frozen (§18.7).
+            crate::migrations::dropped_sources::kept(db, &merged.state, None)?;
             db.execute(
                 "INSERT INTO _coven_published_dropped(table_name,key,audience) VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
                 params![old.table, old.key, &old.audience],
@@ -66,7 +67,9 @@ pub fn carry(
         let row = RowId { table: table.clone(), ..old.clone() };
         let state = merged
             .state
+            .clone()
             .map_schema(row.clone(), |name, value| column(names, schema, &old.table, name, value));
+        crate::migrations::dropped_sources::kept(db, &merged.state, Some(&state))?;
         coven_database_domains::history::published::put_row(db, state)
     })?;
     db.batch("DROP TABLE temp._coven_carried_rows; CREATE TEMP TABLE _coven_carried_creations AS SELECT * FROM _coven_published_creations; CREATE INDEX temp._coven_carried_creations_table ON _coven_carried_creations(table_name); DELETE FROM _coven_published_creations")?;

@@ -3,8 +3,10 @@
 pub mod authorship;
 pub mod forget_entries;
 pub mod forget_records;
+pub mod own_states;
 pub mod published;
 pub mod removal_view;
+pub mod shared_reads;
 pub mod snapshot_metadata;
 pub mod snapshot_state;
 pub mod snapshot_view;

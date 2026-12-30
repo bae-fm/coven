@@ -101,6 +101,7 @@ impl StoreDatabase {
                 super::input_database::staging::refuse(vec![staging], STAGED_ELSEWHERE).await
             );
         }
+        let pending = staging.pending_stops_unloaded();
         let mut stagings = [staging];
         self.call(move |inner| {
             inner.inputs.read_staged(&mut stagings, |input_db, _, [staging]| {
@@ -136,7 +137,8 @@ impl StoreDatabase {
                             call,
                             schema,
                             prepared,
-                                                        &mut progress,
+                            pending,
+                            &mut progress,
                         )
                         .map_err(&body)?;
                         coven_database_transactions::snapshots::file_candidates::snapshot_references(

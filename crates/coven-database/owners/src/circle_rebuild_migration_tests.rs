@@ -609,7 +609,7 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
             .await
             .unwrap();
     let state = holder.db.store_state().await.unwrap();
-    app.load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
+    app.install_rebuilt::<crate::test_support::pending::Record, std::io::Empty>(
         coven_database_transactions::SnapshotReload {
             snapshots: vec![
                 coven_database_transactions::SnapshotSource::Stored {
@@ -631,7 +631,8 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
             rebuilds: Vec::new(),
             authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
         },
-        None,
+        Audience::Circle(garden()),
+        marker.header.position,
     )
     .await
     .unwrap();

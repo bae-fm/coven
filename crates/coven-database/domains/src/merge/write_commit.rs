@@ -37,12 +37,14 @@ pub fn retain_metadata(
     retain(database, write.id, write.timestamp, write.read_through, Some(write.slot))
 }
 
-/// Keep the header and slot of this device's write.
+/// Keep the header and slot of a write, and what a migration write tells of
+/// its device's later ones (§18.5).
 pub fn retain_original(
     database: &StoreSql,
     header: &coven_format::write::WriteHeader,
     slot: Option<coven_merge::Slot>,
 ) -> Result<i64, DbError> {
+    crate::history::shared_reads::note(database, header)?;
     retain(database, header.position, header.timestamp, header.read_through, slot)
 }
 

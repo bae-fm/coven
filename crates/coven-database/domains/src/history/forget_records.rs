@@ -9,10 +9,11 @@
 
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
-use coven_database_base::write_encoding::{counter, decoded, encoded};
+use coven_database_base::write_encoding::{counter, decoded, encoded, slot_counter};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_format::merge_fields;
+use coven_format::snapshot_rows::Stop;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{Audience, RowId, RowState, Slot, WriteId};
 use sqlive::rusqlite::params;
@@ -73,34 +74,93 @@ pub fn current(state: &RowState<coven_format::value::Value>) -> BTreeSet<WriteId
         .collect()
 }
 
-/// `write`, landing in `slot`, moved `before` to `after`: every other write
-/// current before and not after stopped being current at `slot`, and its
-/// kept record says so.
+/// The stop a record keeps in `column`: none while its change is current.
+pub fn read_stop(
+    r: &sqlive::rusqlite::Row<'_>,
+    column: usize,
+) -> sqlive::rusqlite::Result<Option<Stop>> {
+    let Some(stop) = r.get::<_, Option<Vec<u8>>>(column)? else {
+        return Ok(None);
+    };
+    Ok(Some(if stop.is_empty() { Stop::Pending } else { Stop::At(slot_counter(stop)?) }))
+}
+
+/// `stop` as a record keeps it.
+pub fn stop_bytes(stop: Stop) -> Vec<u8> {
+    match stop {
+        Stop::At(slot) => slot.get().to_be_bytes().to_vec(),
+        Stop::Pending => Vec::new(),
+    }
+}
+
+/// When a change that a write landing in `slot` replaces in `audience` stops
+/// being current. In this device's own state the stop has no slot. In a slot
+/// below a raise whose snapshot this device loaded and didn't include it, the
+/// change stopped for every device at the raise, whose state the write had
+/// not changed before (§18.5).
+pub fn landing(db: &StoreSql, audience: &Audience, slot: Slot) -> Result<Stop, DbError> {
+    if crate::history::own_states::holds(db, audience)? {
+        return Ok(Stop::Pending);
+    }
+    let raise: Option<Vec<u8>> = db.query_row(
+        "SELECT max(slot) FROM _coven_boundaries WHERE slot>?1 AND kind='schema' AND audience=?2 AND included<?1",
+        params![slot.get().to_be_bytes().as_slice(), audience],
+        |r| r.get(0),
+    )?;
+    Ok(Stop::At(raise.map(slot_counter).transpose()?.unwrap_or(slot)))
+}
+
+/// `write`, landing, moved `before` to `after`: every other write current
+/// before and not after stopped being current at `stop`, and its kept record
+/// says so.
 pub fn stopped(
     db: &StoreSql,
     call: &StoreCall<'_>,
     write: WriteId,
     before: &RowState<coven_format::value::Value>,
     after: &RowState<coven_format::value::Value>,
-    slot: Slot,
+    at: Stop,
 ) -> Result<(), DbError> {
     let after = current(after);
     for writer in current(before) {
         if writer != write && !after.contains(&writer) {
-            stop(db, call, writer, before.row(), slot)?;
+            stop(db, call, writer, before.row(), at)?;
         }
     }
     Ok(())
 }
 
+/// Record that a migration ended `writer`'s change at `row`, named as version
+/// `named_at` named it: the stop has no slot until a raise lands (§18.5).
+pub fn stop_in_own_state(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    writer: WriteId,
+    row: &RowId,
+    named_at: u32,
+) -> Result<(), DbError> {
+    let id = coven_format::merge_fields::encode_write_id(&writer)?;
+    let Some(header) =
+        coven_database_base::transaction_constants::authored_part(db, call, &id, &row.audience)?
+    else {
+        // As in `stop`, a migration write whose changes no history has.
+        tracing::debug!(?writer, ?row, "a migration ended a change with no record held");
+        return Ok(());
+    };
+    let version = coven_format::merge_fields::decode_write_header(&header)?.schema_version;
+    let table = coven_database_base::source_names::table(db, named_at, &row.table, version)?
+        .ok_or(DbError::DamagedDatabase)?;
+    stopped_at(db, writer, &row.audience, &table, &row.key, Stop::Pending)
+}
+
 /// Record that `writer`'s change at `row`, named as the row is now, stopped
-/// being current at `slot`.
+/// being current at `at`.
 pub fn stop(
     db: &StoreSql,
     call: &StoreCall<'_>,
     writer: WriteId,
     row: &RowId,
-    slot: Slot,
+    at: Stop,
 ) -> Result<(), DbError> {
     let Some((_, table)) = crate::history::write_sources::kept_part(db, call, writer, row)? else {
         // A migration write another raise replaced, or one a loaded
@@ -109,7 +169,7 @@ pub fn stop(
         tracing::debug!(?writer, ?row, "a write stopped being current with no record held");
         return Ok(());
     };
-    stopped_at(db, writer, &row.audience, &table, &row.key, slot)
+    stopped_at(db, writer, &row.audience, &table, &row.key, at)
 }
 
 /// Whether `write` is current in a row it just changed, as `updates` leave
@@ -122,14 +182,14 @@ pub fn applied<'a>(
 }
 
 /// `write`'s change at `table` and `key` in `audience`, as its write named
-/// them, stopped being current at `slot`, unless it had already stopped.
+/// them, stopped being current at `at`, unless it had already stopped.
 pub fn stopped_at(
     db: &StoreSql,
     write: WriteId,
     audience: &Audience,
     table: &str,
     key: &[u8],
-    slot: Slot,
+    at: Stop,
 ) -> Result<(), DbError> {
     db.execute(
         "UPDATE _coven_authored_changes SET stop=?5 WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4 AND stop IS NULL",
@@ -138,15 +198,16 @@ pub fn stopped_at(
             audience,
             table,
             key,
-            slot.get().to_be_bytes().as_slice()
+            stop_bytes(at)
         ],
     )?;
     Ok(())
 }
 
 /// `write` landed in `slot` and was consumed in `audiences` without being
-/// staged, as a write the cut-off refuses: none of its changes there ever
-/// became current, so each stops at its own slot.
+/// staged, as a write the cut-off refuses, or one this device queued in a
+/// circle deleted before it landed: none of its changes there ever became
+/// current, so each stops as it lands.
 pub fn none_current(
     db: &StoreSql,
     write: WriteId,
@@ -157,72 +218,116 @@ pub fn none_current(
     for audience in audiences {
         db.execute(
             "UPDATE _coven_authored_changes SET stop=?3 WHERE write_id=?1 AND audience=?2 AND stop IS NULL",
-            params![id, audience, slot.get().to_be_bytes().as_slice()],
+            params![id, audience, stop_bytes(landing(db, audience, slot)?)],
         )?;
     }
     Ok(())
 }
 
 /// Forget every kept record no write still to be judged here can name: those
-/// that stopped being current at or below the slot every device that can
-/// still write has seen, and this device's queued writes have read (§16.7).
-/// The queue counts apart from this device, which keeps and shows it once
-/// it is gone for good and in `writers` no more. Then forget the
-/// applied-write entries no check reads any more (`forget_entries`). Run in
-/// the transaction that applies a slot, after its writes are judged; it
-/// deletes only what nothing can name, so no state is wrong before it runs.
+/// that stopped being current at or below the slot through which every device
+/// that can still write has read the shared state of their audience, and this
+/// device's queued writes have (§16.7, §18.5). The queue counts apart from
+/// this device, which keeps and shows it once it is gone for good and in
+/// `writers` no more. Nobody else writes in a deleted circle, so its records
+/// wait for the queue alone. Then forget the applied-write entries no check
+/// reads any more (`forget_entries`). Run in the transaction that applies a
+/// slot, after its writes are judged; it deletes only what nothing can name,
+/// so no state is wrong before it runs.
 pub fn forget(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
     writers: &Writers,
 ) -> Result<(), DbError> {
-    let mut reads = BTreeMap::new();
+    let mut landed = BTreeMap::new();
     for device in writers.devices() {
-        if let Some(read) = coven_database_base::write_metadata::last_landed_read(db, device)? {
-            reads.insert(device, read);
+        if let Some(last) = coven_database_base::write_metadata::last_landed(db, device)? {
+            landed.insert(device, last);
         }
     }
     let own = call
         .local_device()
         .ok_or(DbError::Invariant { what: "a writer connection observes this device" })?;
+    let queued = coven_database_base::write_metadata::first_queued(db, own)?;
     // No record stopped after the slot this device has applied, so looking
     // past it would mark slots forgotten through before they come.
-    let seen = writers.through(&reads).min(coven_database_base::sequence::applied(db)?);
-    let through = match coven_database_base::write_metadata::queued_read(db, own)? {
-        Some(queued) => seen.min(queued),
-        None => seen,
-    };
-    let (from, newest) = forgotten_through(db)?;
+    let applied = coven_database_base::sequence::applied(db)?;
+    let shared = crate::history::shared_reads::SharedReads::read(db)?;
+    let deleted = crate::store::store_state_tables::deleted_circles(db)?;
+    let circles = db.query("SELECT circle FROM _coven_circles", [], |r| {
+        crate::store::store_state_tables::circle(r, 0)
+    })?;
+    let circles: BTreeSet<_> = circles.into_iter().chain(deleted.keys().copied()).collect();
+    for audience in
+        std::iter::once(Audience::Store).chain(circles.into_iter().map(Audience::Circle))
+    {
+        let read = |(write, read)| shared.through(&audience, write, read);
+        let waiting = queued.map_or(applied, read).min(applied);
+        let through = match &audience {
+            Audience::Circle(circle) if deleted.contains_key(circle) => waiting,
+            _ => writers
+                .through(&landed.iter().map(|(device, last)| (*device, read(*last))).collect())
+                .min(waiting),
+        };
+        forget_in_audience(db, call, schema, &audience, through)?;
+    }
+    // An entry is read by the write's own claim of what it had read, not by
+    // what it had read of one audience's shared state.
+    let through = writers
+        .through(&landed.iter().map(|(device, (_, read))| (*device, *read)).collect())
+        .min(queued.map_or(applied, |(_, read)| read))
+        .min(applied);
+    let (from, newest) = entries_forgotten_through(db)?;
     if through <= from {
         return crate::history::forget_entries::forget(db, through, newest);
     }
-    let candidates = db.query(
-        "SELECT write_id,audience,table_name,key FROM _coven_authored_changes WHERE stop>?1 AND stop<=?2 ORDER BY write_id,audience",
-        params![from.to_be_bytes().as_slice(), through.to_be_bytes().as_slice()],
-        |r| {
-            Ok((
-                r.get::<_, Vec<u8>>(0)?,
-                coven_database_base::write_encoding::audience(r, 1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, Vec<u8>>(3)?,
-            ))
-        },
-    )?;
-    let mut parts = BTreeMap::<(Vec<u8>, Audience), Vec<(String, Vec<u8>)>>::new();
-    for (write, audience, table, key) in candidates {
-        parts.entry((write, audience)).or_default().push((table, key));
-    }
-    for ((write, audience), records) in parts {
-        forget_in_part(db, call, schema, &write, &audience, records, through)?;
-    }
     let newest = crate::history::forget_entries::passed(db, from, through, newest)?;
     db.execute(
-        "INSERT INTO _coven_forgotten(singleton,through,newest) VALUES(1,?1,?2)
+        "INSERT INTO _coven_forgotten_entries(singleton,through,newest) VALUES(1,?1,?2)
          ON CONFLICT(singleton) DO UPDATE SET through=excluded.through,newest=excluded.newest",
         params![through.to_be_bytes().as_slice(), newest],
     )?;
     crate::history::forget_entries::forget(db, through, newest)
+}
+
+/// Forget the records of `audience` that every write still to be judged has
+/// read past, having read its shared state through `through`.
+fn forget_in_audience(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    audience: &Audience,
+    through: u64,
+) -> Result<(), DbError> {
+    let from = db
+        .query("SELECT through FROM _coven_forgotten WHERE audience=?1", [audience], |r| {
+            counter(r.get(0)?)
+        })?
+        .pop()
+        .unwrap_or(0);
+    if through <= from {
+        return Ok(());
+    }
+    // A stop with no slot sorts below every slot, so it is in no range.
+    let candidates = db.query(
+        "SELECT write_id,table_name,key FROM _coven_authored_changes WHERE audience=?1 AND stop>?2 AND stop<=?3 ORDER BY write_id",
+        params![audience, from.to_be_bytes().as_slice(), through.to_be_bytes().as_slice()],
+        |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?, r.get::<_, Vec<u8>>(2)?)),
+    )?;
+    let mut parts = BTreeMap::<Vec<u8>, Vec<(String, Vec<u8>)>>::new();
+    for (write, table, key) in candidates {
+        parts.entry(write).or_default().push((table, key));
+    }
+    for (write, records) in parts {
+        forget_in_part(db, call, schema, &write, audience, records, through)?;
+    }
+    db.execute(
+        "INSERT INTO _coven_forgotten(audience,through) VALUES(?1,?2)
+         ON CONFLICT(audience) DO UPDATE SET through=excluded.through",
+        params![audience, through.to_be_bytes().as_slice()],
+    )?;
+    Ok(())
 }
 
 /// Forget the `candidates` of one part that may go once every write still to
@@ -271,11 +376,12 @@ pub fn forget_in_part(
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, Vec<u8>>(1)?,
-                    r.get::<_, Option<Vec<u8>>>(2)?.map(counter).transpose()?,
+                    read_stop(r, 2)?,
                 ))
             },
         )? {
-            if stop.is_none_or(|stop| stop > through) || protected(&table, &key)? {
+            let passed = matches!(stop, Some(Stop::At(stop)) if stop.get() <= through);
+            if !passed || protected(&table, &key)? {
                 return Ok(());
             }
             records.push((table, key));
@@ -308,12 +414,11 @@ pub fn forget_in_part(
     Ok(())
 }
 
-/// The slot through which this device has looked at every stopped record
-/// and every applied-write entry, zero before it looked at any, and the
-/// latest stamped entry at or below it.
-pub fn forgotten_through(db: &StoreSql) -> Result<(u64, Option<i64>), DbError> {
+/// The slot through which this device has looked at every applied-write entry,
+/// zero before it looked at any, and the latest stamped entry at or below it.
+pub fn entries_forgotten_through(db: &StoreSql) -> Result<(u64, Option<i64>), DbError> {
     let forgotten = db
-        .query("SELECT through,newest FROM _coven_forgotten WHERE singleton=1", [], |r| {
+        .query("SELECT through,newest FROM _coven_forgotten_entries WHERE singleton=1", [], |r| {
             Ok((counter(r.get(0)?)?, r.get::<_, Option<i64>>(1)?))
         })?
         .pop();
@@ -325,7 +430,8 @@ pub fn forgotten_through(db: &StoreSql) -> Result<(u64, Option<i64>), DbError> {
 #[cfg(any(test, feature = "test-utils"))]
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
-        "INSERT INTO _coven_forgotten VALUES(1,counter(1),1);
+        "INSERT INTO _coven_forgotten SELECT 'audience_' || i,n FROM fixture;
+         INSERT INTO _coven_forgotten_entries VALUES(1,counter(1),1);
          INSERT INTO _coven_unnamed_writes SELECT i FROM fixture;",
     )
     .unwrap();
@@ -336,7 +442,10 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
 #[cfg(any(test, feature = "test-utils"))]
 pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
     match (file, template, relation) {
-        (_, _, "_coven_forgotten") => Some("the table holds at most one row"),
+        (_, _, "_coven_forgotten_entries") => Some("the table holds at most one row"),
+        ("forget_records.rs", "SELECT circle FROM _coven_circles", "_coven_circles") => {
+            Some("each applied slot looks at the records of every circle")
+        }
         (
             "forget_entries.rs",
             "SELECT write_id FROM _coven_unnamed_writes" | "DELETE FROM _coven_unnamed_writes",

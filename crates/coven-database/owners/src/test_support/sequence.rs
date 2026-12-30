@@ -236,7 +236,7 @@ impl StoreDatabase {
     }
 }
 
-fn admin_original(
+pub fn admin_original(
     slot: Slot,
     change: &coven_format::admin::StoreChange,
 ) -> coven_format::floor::OriginalSlot {

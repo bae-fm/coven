@@ -48,10 +48,12 @@ pub fn keep_loss(
     Ok(())
 }
 
-/// Forget the migration losses kept for `audience`, whose state a loaded
-/// snapshot replaces.
+/// Forget the records and losses this device's migration writes kept for
+/// `audience`, whose state a load replaces (§18.5).
 pub fn forget_audience(db: &StoreSql, audience: &coven_merge::Audience) -> Result<(), DbError> {
-    for table in ["_coven_migration_losses", "_coven_migration_counted_losses"] {
+    for table in
+        ["_coven_migration_records", "_coven_migration_losses", "_coven_migration_counted_losses"]
+    {
         db.execute(&format!("DELETE FROM {table} WHERE audience=?1"), [audience])?;
     }
     Ok(())
@@ -79,22 +81,6 @@ pub fn retain_record(
     Ok(())
 }
 
-/// Forget one of this device's migration write's whole records, with its
-/// kept record, once a loaded snapshot replaced it (§18.5).
-pub fn forget_record(
-    database: &StoreSql,
-    write: &[u8],
-    audience: &coven_merge::Audience,
-    table: &str,
-    key: &[u8],
-) -> Result<(), DbError> {
-    database.execute(
-        "DELETE FROM _coven_migration_records WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
-        sqlive::rusqlite::params![write, audience, table, key],
-    )?;
-    Ok(())
-}
-
 /// Fill this domain's tables from the rows of the plan audit's `fixture`
 /// table, inside its transaction (the store's plan audit).
 #[cfg(any(test, feature = "test-utils"))]
@@ -115,6 +101,8 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
     match (file, template, relation) {
 ("migration_records.rs", "INSERT INTO _coven_migration_losses(write_id,audience,record) SELECT ?1,audience,record FROM temp._coven_migration_frozen", "temp._coven_migration_frozen") =>
     Some("the marker retains every loss frozen by this migration"),
+("migration_records.rs", "DELETE FROM {table} WHERE audience=?1", "_coven_migration_records") =>
+    Some("a load of an audience ends what this device's own migrations kept for it; the table has no other device's changes"),
         _ => None,
     }
 }
