@@ -57,6 +57,17 @@ write commits.
 If SQLite keeps another journal mode, the open fails with `WalUnavailable`,
 naming the mode SQLite kept.
 
+A host may need temporary tables on its readers whose columns depend on the
+schema that `prepare` read. The host passes the SQL that creates them to
+`prepare_readers`, and sqlive runs that SQL once on each reader before a call
+uses the reader: at once on a reader already open, and on each other reader as
+it opens. The tables stay with the connection, and a read's transaction rolls
+back what the read puts in them. Coven makes two temporary tables this way for
+each table whose rows it evaluates: one for its CHECKs and one for the type
+affinities of its columns. A host that made a table inside the read that uses it
+would change the temporary schema, and SQLite parses the whole schema again
+after it rolls such a change back.
+
 A database whose checks must not write sets `prepare_on_reader`. sqlive then
 runs `prepare` on the first reader and opens the writer only once it passes,
 leaving the journal mode as it is: a writer opened first would create the file,

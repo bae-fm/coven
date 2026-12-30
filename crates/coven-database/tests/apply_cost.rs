@@ -1,6 +1,7 @@
-//! What applying a received change costs: in proportion to the change
-//! (§21.2). The test compares the CPU time of two applications of a slot,
-//! however coven does the work, so a new way to repeat it fails it too.
+//! What applying a received change costs: in proportion to the change, and
+//! not to the app's schema (§21.2). Each test compares the CPU time of two
+//! applications of a slot, however coven does the work, so a new way to
+//! repeat it fails them too.
 
 use coven_database::test_support;
 use coven_database::test_support::{count, records, TestStore};
@@ -127,4 +128,85 @@ async fn the_cost_of_a_row_does_not_grow_with_the_rows_of_its_change() {
     let many = cost_per_row(4000, 3).await;
     let ratio = many as f64 / few as f64;
     assert!(ratio < 2.5, "a row of 4,000 cost {ratio:.2} times a row of 500: {many} and {few}");
+}
+
+/// A foreign key on the changed table, and a local trigger that writes a
+/// local table whose key names a synced row that is there already.
+const SEEN: &str = "CREATE TABLE boxes(id TEXT NOT NULL PRIMARY KEY);
+    CREATE TABLE items(id TEXT NOT NULL PRIMARY KEY,
+        box TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE, n INTEGER NOT NULL);
+    CREATE TABLE seen(box TEXT NOT NULL PRIMARY KEY REFERENCES boxes(id) ON DELETE CASCADE,
+        n INTEGER NOT NULL);
+    CREATE TRIGGER item_seen AFTER UPDATE ON items BEGIN
+        INSERT INTO seen VALUES(NEW.box, NEW.n) ON CONFLICT(box) DO UPDATE SET n=excluded.n;
+    END;";
+
+/// How many more synced tables the large schema has, and how many statements
+/// the trigger that only it has on the changed table.
+const OTHER_TABLES: usize = 150;
+const LONG_TRIGGER: usize = 3000;
+
+/// The synced tables of `SEEN` and `others` more.
+fn synced(others: usize) -> Vec<SyncedTable> {
+    ["boxes".to_owned(), "items".to_owned()]
+        .into_iter()
+        .chain((0..others).map(|n| format!("other{n}")))
+        .map(|table| shared(&table))
+        .collect()
+}
+
+/// `SEEN` with `others` more synced tables and, on the changed table, a
+/// trigger of `statements` statements that no change of these fires.
+fn schema(others: usize, statements: usize) -> String {
+    let mut schema = SEEN.to_owned();
+    for n in 0..others {
+        schema.push_str(&format!(
+            "CREATE TABLE other{n}(id TEXT NOT NULL PRIMARY KEY, a TEXT, b TEXT);"
+        ));
+    }
+    if statements > 0 {
+        schema.push_str("CREATE TRIGGER item_long AFTER UPDATE ON items WHEN NEW.n < 0 BEGIN ");
+        for n in 0..statements {
+            schema.push_str(&format!("UPDATE seen SET n=n+{n} WHERE box=NEW.box AND n<NEW.n-{n};"));
+        }
+        schema.push_str("END;");
+    }
+    schema
+}
+
+/// The CPU time that a change of one row costs a device whose schema has
+/// `others` more synced tables and a trigger of `statements` statements: the
+/// least of several, after the first ones have warmed the device up.
+async fn cost_of_a_change(others: usize, statements: usize) -> u64 {
+    let changes = 12;
+    let writes = made(
+        synced(others),
+        schema(others, statements),
+        std::iter::once(
+            "INSERT INTO boxes VALUES('b'); INSERT INTO items VALUES('i','b',0)".to_owned(),
+        )
+        .chain((1..=changes).map(|n| format!("UPDATE items SET n={n}")))
+        .collect(),
+    )
+    .await;
+    let mut device = Receiver::new(synced(others), schema(others, statements)).await;
+    let mut costs = Vec::new();
+    for write in &writes {
+        costs.push(device.apply(write).await);
+    }
+    assert_eq!(count(&device.db, "seen"), 1);
+    device.close().await;
+    costs.into_iter().skip(4).min().unwrap()
+}
+
+/// A change costs about the same whatever else the app's schema holds. It
+/// measures 1.1 times here; repeating setup that grows with the schema in each
+/// slot measured 4.8 times for the temporary tables of rule evaluation, and
+/// 6.8 times for compiling the writer's statements again.
+#[tokio::test]
+async fn the_cost_of_a_change_does_not_grow_with_the_apps_schema() {
+    let small = cost_of_a_change(0, 0).await;
+    let large = cost_of_a_change(OTHER_TABLES, LONG_TRIGGER).await;
+    let ratio = large as f64 / small as f64;
+    assert!(ratio < 2.5, "a change cost {ratio:.2} times as much: {large} and {small}");
 }

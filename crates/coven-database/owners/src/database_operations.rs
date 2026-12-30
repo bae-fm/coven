@@ -445,10 +445,6 @@ impl StoreDatabase {
                         reader,
                         reader_call,
                         || {
-                            coven_database_base::write_schema::prepare_evaluators(
-                                reader,
-                                &inner.access.write_schema,
-                            )?;
                             coven_database_base::transaction_constants::schema_version(
                                 reader,
                                 reader_call,

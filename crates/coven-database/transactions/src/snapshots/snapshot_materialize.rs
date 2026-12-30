@@ -13,7 +13,7 @@ use coven_database_base::write_encoding::{sql_value, value};
 use coven_database_base::write_rows::{key_columns, key_parameters, key_predicate, AppValues};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
-use coven_database_domains::apply::removal::Deferral;
+use coven_database_domains::apply::removal::change_app_rows;
 use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_merge::RowId;
 use sqlive::rusqlite::{params, params_from_iter};
@@ -36,15 +36,14 @@ pub fn materialize(
     let layout = SnapshotLayout::new(schema);
     let order = crate::snapshots::snapshot_conflicts::parents_first(schema);
     coven_database_domains::apply::removal::applying(db, |db| {
-        let mut deferred = Deferral::new(db);
         for name in &order {
-            insert(db, schema, layout.table(name), &mut deferred)?;
+            insert(db, schema, layout.table(name))?;
         }
         for name in &order {
-            update(db, schema, layout.table(name), &mut deferred)?;
+            update(db, schema, layout.table(name))?;
         }
         for name in order.iter().rev() {
-            delete(db, schema, layout.table(name), &mut deferred)?;
+            delete(db, schema, layout.table(name))?;
         }
         Ok(())
     })?;
@@ -77,12 +76,7 @@ pub fn same_key(schema: &WriteSchema, table: &TableLayout, a: &str, b: &str) -> 
 }
 
 /// Insert the rows the app's table doesn't have yet, in key order.
-pub fn insert(
-    db: &StoreSql,
-    schema: &WriteSchema,
-    table: &TableLayout,
-    deferred: &mut Deferral<'_>,
-) -> Result<(), DbError> {
+pub fn insert(db: &StoreSql, schema: &WriteSchema, table: &TableLayout) -> Result<(), DbError> {
     let schema_table = format!("main.{}", identifier(&table.table));
     let new = format!(
         "FROM {} AS i WHERE {} AND NOT EXISTS(SELECT 1 FROM {schema_table} AS a WHERE {})",
@@ -102,17 +96,14 @@ pub fn insert(
         ),
         [&table.table],
     )?;
-    deferred.before_change()?;
     let columns = written_columns(table);
-    let inserted = db.execute(
-        &format!(
-            "INSERT INTO {schema_table}({}) SELECT {} {new} ORDER BY i.{}",
-            columns.join(","),
-            columns.iter().map(|column| format!("i.{column}")).collect::<Vec<_>>().join(","),
-            table.column("key")
-        ),
-        [&table.table],
-    )?;
+    let statement = format!(
+        "INSERT INTO {schema_table}({}) SELECT {} {new} ORDER BY i.{}",
+        columns.join(","),
+        columns.iter().map(|column| format!("i.{column}")).collect::<Vec<_>>().join(","),
+        table.column("key")
+    );
+    let inserted = change_app_rows(db, || Ok(db.execute(&statement, [&table.table])?))?;
     if inserted as i64 != count {
         return Err(sqlive::rusqlite::Error::StatementChangedRows(inserted).into());
     }
@@ -121,12 +112,7 @@ pub fn insert(
 
 /// Change in place each row the app's table shows differently, setting
 /// only the columns that differ.
-pub fn update(
-    db: &StoreSql,
-    schema: &WriteSchema,
-    table: &TableLayout,
-    deferred: &mut Deferral<'_>,
-) -> Result<(), DbError> {
+pub fn update(db: &StoreSql, schema: &WriteSchema, table: &TableLayout) -> Result<(), DbError> {
     let schema_table = schema.table(&table.table);
     let app = format!("main.{}", identifier(&table.table));
     let columns = written_columns(table);
@@ -183,36 +169,29 @@ pub fn update(
             Ok((read(0)?, read(names.len())?))
         })?;
         let changed: Vec<_> = names.iter().filter(|name| before[*name] != values[*name]).collect();
-        deferred.before_change()?;
         let parameters = changed
             .iter()
             .map(|name| sql_value(&values[*name]))
             .chain(key_columns(schema_table).iter().map(|column| sql_value(&before[&column.name])))
             .collect::<Vec<_>>();
-        let changed_rows = db.execute(
-            &format!(
-                "UPDATE {app} SET {} WHERE {}",
-                changed
-                    .iter()
-                    .map(|name| format!("{}=?", identifier(name)))
-                    .collect::<Vec<_>>()
-                    .join(","),
-                key_predicate(schema_table)
-            ),
-            params_from_iter(parameters),
-        )?;
+        let statement = format!(
+            "UPDATE {app} SET {} WHERE {}",
+            changed
+                .iter()
+                .map(|name| format!("{}=?", identifier(name)))
+                .collect::<Vec<_>>()
+                .join(","),
+            key_predicate(schema_table)
+        );
+        let changed_rows =
+            change_app_rows(db, || Ok(db.execute(&statement, params_from_iter(&parameters))?))?;
         coven_database_base::sqlite::changed_once(changed_rows)
     })
 }
 
 /// Delete each row the app showed for the audience that its snapshot no
 /// longer has.
-pub fn delete(
-    db: &StoreSql,
-    schema: &WriteSchema,
-    table: &TableLayout,
-    deferred: &mut Deferral<'_>,
-) -> Result<(), DbError> {
+pub fn delete(db: &StoreSql, schema: &WriteSchema, table: &TableLayout) -> Result<(), DbError> {
     let schema_table = schema.table(&table.table);
     db.execute(
         &format!(
@@ -231,23 +210,21 @@ pub fn delete(
         if coven_database_base::write_rows::read_values(db, schema_table, key)?.is_none() {
             return Ok(());
         }
-        deferred.before_change()?;
-        let changed = db.execute(
-            &format!(
-                "DELETE FROM main.{} WHERE {}",
-                identifier(&table.table),
-                key_predicate(schema_table)
-            ),
-            params_from_iter(key_parameters(key)?),
-        )?;
+        let statement = format!(
+            "DELETE FROM main.{} WHERE {}",
+            identifier(&table.table),
+            key_predicate(schema_table)
+        );
+        let parameters = key_parameters(key)?;
+        let changed =
+            change_app_rows(db, || Ok(db.execute(&statement, params_from_iter(&parameters))?))?;
         coven_database_base::sqlite::changed_once(changed)
     })
 }
 
 /// Run `change` on the key of each row of `table` that `kind` says to change,
 /// in key order. A statement of its own reads each key past the last, so no
-/// read is running while the row changes: setting the flag PRAGMA that defers
-/// foreign keys aborts a running statement at the next cursor it opens.
+/// read is running while the row changes (`change_app_rows`).
 fn each_changed(
     db: &StoreSql,
     table: &str,

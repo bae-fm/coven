@@ -470,7 +470,15 @@ impl DatabaseBuilder {
                 Ok((outcomes, write_schema, migrating, migrated))
             },
         );
-        let (database, (outcomes, write_schema, migrating, migrated)) = opened?;
+        let (mut database, (outcomes, write_schema, migrating, migrated)) = opened?;
+        // The readers evaluate rules too, as they apply a slot or write a
+        // snapshot.
+        database
+            .prepare_readers(coven_database_base::write_schema::evaluator_tables(
+                &write_schema.schema,
+                &write_schema.rules,
+            ))
+            .map_err(DbError::from)?;
         let opened = clock.elapsed();
         #[cfg(any(test, feature = "test-utils"))]
         if self.refuse_close {

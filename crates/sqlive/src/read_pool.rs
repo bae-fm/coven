@@ -15,6 +15,8 @@ pub(super) struct ReadPool<P: Policy> {
     handle: crate::Handle<P::Failure>,
     /// Each slot holds its reader once a call has taken it.
     readers: Vec<Mutex<Option<HostSql<P>>>>,
+    /// What each reader runs before a call uses it (`Database::prepare_readers`).
+    script: Option<String>,
     idle_readers: Mutex<Vec<usize>>,
     reader_ready: Condvar,
     #[cfg(any(test, feature = "test-utils"))]
@@ -28,7 +30,7 @@ impl<P: Policy> ReadPool<P> {
     pub(super) fn each(&self, mut visit: impl FnMut(&mut HostSql<P>)) {
         for reader in &self.readers {
             super::with_locked(reader, |reader| {
-                open_reader(&self.connections, &self.handle, reader)
+                open_reader(&self.connections, &self.handle, self.script.as_deref(), reader)
                     .expect("a test's reader opens");
                 visit(reader.as_mut().expect("opened above"));
             });
@@ -50,10 +52,22 @@ impl<P: Policy> ReadPool<P> {
             handle,
             idle_readers: Mutex::new((0..count.get()).collect()),
             readers,
+            script: None,
             reader_ready: Condvar::new(),
             #[cfg(any(test, feature = "test-utils"))]
             waiting: Mutex::new(None),
         }
+    }
+
+    /// Run `script` on the readers already open, and keep it for the others.
+    pub(super) fn prepare(&mut self, script: String) -> Result<(), PolicyError<P>> {
+        for reader in &self.readers {
+            if let Some(open) = lock_unpoisoned(reader).as_ref() {
+                open.batch(&script)?;
+            }
+        }
+        self.script = Some(script);
+        Ok(())
     }
 
     pub(super) fn close(self) -> Vec<PolicyError<P>> {
@@ -74,7 +88,7 @@ impl<P: Policy> ReadPool<P> {
     pub(super) fn acquire_reader(&self) -> Result<Reader<'_, P>, PolicyError<P>> {
         let reader = self.take_slot();
         let mut slot = lock_unpoisoned(&self.readers[reader.index]);
-        open_reader(&self.connections, &self.handle, &mut slot)?;
+        open_reader(&self.connections, &self.handle, self.script.as_deref(), &mut slot)?;
         drop(slot);
         Ok(reader)
     }
@@ -129,15 +143,20 @@ impl<P: Policy> ReadPool<P> {
     }
 }
 
-/// Open the reader of `slot` when no call has taken the slot before.
+/// Open the reader of `slot` when no call has taken the slot before, and
+/// run `script` on it before the slot holds it.
 fn open_reader<P: Policy>(
     connections: &Connections<P>,
     handle: &crate::Handle<P::Failure>,
+    script: Option<&str>,
     slot: &mut Option<HostSql<P>>,
 ) -> Result<(), PolicyError<P>> {
     if slot.is_none() {
         let mut opened = connections.open(true)?;
         opened.serve(handle.clone(), None);
+        if let Some(script) = script {
+            opened.batch(script)?;
+        }
         *slot = Some(opened);
     }
     Ok(())

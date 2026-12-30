@@ -178,10 +178,6 @@ impl StoreDatabase {
                 {
                     return Err(DbError::RaiseWaiting.into());
                 }
-                coven_database_base::write_schema::prepare_evaluators(
-                    reader,
-                    &inner.access.write_schema,
-                )?;
                 coven_database_transactions::snapshots::snapshot_write::write(
                     reader,
                     call,
@@ -211,10 +207,6 @@ impl StoreDatabase {
     {
         self.call(move |inner| {
             inner.access.with_committed(|reader, call| {
-                coven_database_base::write_schema::prepare_evaluators(
-                    reader,
-                    &inner.access.write_schema,
-                )?;
                 coven_database_transactions::snapshots::snapshot_write::write(
                     reader,
                     call,
@@ -314,10 +306,6 @@ impl StoreDatabase {
     {
         self.call(move |inner| {
             inner.access.with_committed(|reader, call| {
-                coven_database_base::write_schema::prepare_evaluators(
-                    reader,
-                    &inner.access.write_schema,
-                )?;
                 coven_database_transactions::migrations::raise_capture::check(
                     reader, &id, version,
                 )?;
@@ -510,10 +498,6 @@ impl StoreDatabase {
                             reader,
                             reader_call,
                             || {
-                                coven_database_base::write_schema::prepare_evaluators(
-                                    reader,
-                                    &inner.access.write_schema,
-                                )?;
                                 coven_database_transactions::snapshots::snapshot_load::load::<P>(
                                     writer,
                                     call,

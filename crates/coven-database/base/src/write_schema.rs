@@ -382,16 +382,29 @@ pub fn prepare_rule_evaluators(
     schema: &Schema,
     rules: &BTreeMap<String, TableRules>,
 ) -> Result<(), DbError> {
+    db.batch(&evaluator_tables(schema, rules))?;
+    Ok(())
+}
+
+/// The statements that create the temporary tables of each table `rules`
+/// holds, which a connection runs once and keeps. Each evaluation puts one row
+/// in a table: a reader's transaction rolls that row back, the writer's last
+/// row stays after its commit, and each evaluation replaces the row before it
+/// reads it. Making the tables in the transaction that uses them would change
+/// the temporary schema each time, and SQLite parses the whole schema again
+/// after such a change is rolled back.
+pub fn evaluator_tables(schema: &Schema, rules: &BTreeMap<String, TableRules>) -> String {
+    let mut statements = String::new();
     for (name, rules) in rules {
         let table = &schema.tables[&name.to_ascii_lowercase()];
-        db.batch(&format!(
-            "CREATE TEMP TABLE {} ({} INTEGER PRIMARY KEY, {})",
+        statements.push_str(&format!(
+            "CREATE TEMP TABLE {} ({} INTEGER PRIMARY KEY, {});",
             identifier(&evaluation_name(table)),
             identifier(&ordinal(table)),
             rules.columns.join(",")
-        ))?;
-        db.batch(&format!(
-            "CREATE TEMP TABLE {} ({} INTEGER PRIMARY KEY, {})",
+        ));
+        statements.push_str(&format!(
+            "CREATE TEMP TABLE {} ({} INTEGER PRIMARY KEY, {});",
             identifier(&affinity_name(table)),
             identifier(&ordinal(table)),
             table
@@ -400,9 +413,9 @@ pub fn prepare_rule_evaluators(
                 .map(|c| format!("{} {}", identifier(&c.name), identifier(&c.kind)))
                 .collect::<Vec<_>>()
                 .join(",")
-        ))?;
+        ));
     }
-    Ok(())
+    statements
 }
 
 /// The name of `table`'s temporary table that evaluates its CHECKs.

@@ -402,12 +402,15 @@ pub enum Audience {
   beside the database, keep SQLite's defaults, with the same
   `checkpoint_fullfsync` on macOS and iOS and sqlive's own checkpoints and
   `journal_size_limit`.
-- Coven creates its temporary triggers, and the tables the writer keeps for
-  staging each slot's rows, after `temp_store` applies, since changing it drops
-  temporary objects. The writer keeps those tables, emptied after each slot,
-  rather than making them per slot: creating or dropping a temporary table makes
-  SQLite parse and plan every prepared statement again. Coven's own `inputs.db`
-  connection keeps them in files (§21.2).
+- Coven creates its temporary triggers, the tables the writer keeps for
+  staging each slot's rows, and the tables the writer and each reader keep for
+  evaluating rules (§9), after `temp_store` applies, since changing it drops
+  temporary objects. A connection keeps its tables rather than making them per
+  slot: creating or dropping a temporary table makes SQLite parse and plan every
+  prepared statement again. The writer empties its staging tables after each
+  slot, a reader's read transaction rolls back what it put in its tables, and
+  each evaluation on the writer replaces the row the last one left. Coven's own
+  `inputs.db` connection keeps its temporary tables in files (§21.2).
 - sqlive checkpoints the WAL itself, off the commit path, once it holds
   `wal_autocheckpoint` pages not yet copied, 1,000 when unset, and
   `WalAutocheckpoint::Off` leaves checkpoints to the app. A checkpoint that

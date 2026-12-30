@@ -383,9 +383,6 @@ task_types = [
     # One received write's interpretation, admitting its parts on the
     # connection that stages it (§9.5, §9.6).
     "coven_database_transactions::slots::interpretation::Interpreter",
-    # Whether one transaction's materialization has deferred foreign keys on
-    # its connection.
-    "coven_database_domains::apply::removal::Deferral",
     # One join's request and the bootstrap file that keeps it, from preparing
     # or resuming the request until the join ends (§13.2).
     "coven_sync_base::joining_identity::JoiningIdentity",

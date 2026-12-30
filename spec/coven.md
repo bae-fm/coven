@@ -1032,9 +1032,9 @@ how the app receives them.
   it. A statement that alters a table makes coven read every table again, since
   SQLite never reports a renamed table's new name.
 - **SQLite's flags.** Setting one of SQLite's flags also prepares every
-  statement again. Coven defers foreign-key checks while it puts back and
-  takes out rows (§8.4), so it sets that flag only in a transaction where it
-  changes such a row, and once there.
+  statement again. Coven puts back and takes out rows (§8.4) with each foreign
+  key checked as its statement ends, so it sets the flag that defers them only
+  in a transaction where a statement fails one.
 - **Coven's records beside each write.** Coven names to sqlive the tables a live
   query can't read, whose changes no write keeps for live queries ([sqlive's
   spec, section 2](../crates/sqlive/SPEC.md#tables-live-queries-cant-read)). The
@@ -2578,15 +2578,25 @@ app's table with ordinary SQL, which the app's triggers see like any other chang
 They see each row's change once, in the order SQLite's constraints and cascades
 need: a key or unique value given up before another row takes it, a child's
 delete before its parent's, and otherwise a parent's insert or update before its
-children's. SQLite checks a key or unique value at once, while coven defers the
-foreign keys to the commit, so where the two disagree the value comes first and
-a child can arrive before its parent. In one write Ana renames note 1 from
-"Plan" to "Ideas", adds note 2 titled "Plan", adds note 3 as a sub-note of note
-2, and moves note 1 under note 3. Ben's device can't insert note 2 until note 1
-gives "Plan" up, and note 1's update points it at note 3, so note 3 goes in
-first: Ben's triggers see it while its parent is missing, and every foreign key
-holds again by the commit. Nothing else about the order across rows is promised;
-a reload inserts the rows it installs a table at a time (§16.5).
+children's. SQLite checks a key or unique value at once, while a foreign key can
+wait for the commit, so where the two disagree the value comes first and a child
+can arrive before its parent. Coven makes each change with its foreign keys
+checked as the statement ends. When a statement fails one, it changes nothing,
+and coven makes it again with every foreign key deferred to the commit, as they
+stay for the rest of the transaction. Coven doesn't defer the keys before that,
+because setting SQLite's flag that defers them makes SQLite prepare every
+statement again. An app's trigger can also make a statement fail a key: a
+trigger can write a device-local row whose key names a row coven hasn't
+inserted yet, or delete a device-local row that a `RESTRICT` key lets go only
+after a later change's trigger deletes the row that names it.
+
+For example, in one write Ana renames note 1 from "Plan" to "Ideas", adds note
+2 titled "Plan", adds note 3 as a sub-note of note 2, and moves note 1 under
+note 3. Ben's device can't insert note 2 until note 1 gives "Plan" up, and note
+1's update points it at note 3, so note 3 goes in first: Ben's triggers see it
+while its parent is missing, and every foreign key holds again by the commit.
+Nothing else about the order across rows is promised; a reload inserts the rows
+it installs a table at a time (§16.5).
 
 **Which rows coven judges again.** After a write or a slot, coven judges again
 only the rows whose verdict can differ, and keeps what it recorded for the rest.
@@ -12514,6 +12524,18 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   and key, each read seeking past the last one taken. A read that steps past
   the records already done makes a change cost the square of its rows: in a
   restore of bae's library, one write of 14,961 rows took 16 s that way.
+- **Applying a change repeats no setup that grows with the app's schema.**
+  Each connection that evaluates rules, the writer and every reader, makes the
+  one-row temporary tables that evaluation uses once, as the store opens it. A
+  slot makes none: a transaction that changes the temporary schema and rolls
+  back, as a slot's read does, makes SQLite parse the whole schema again.
+  Coven defers foreign keys only in a transaction where a statement fails one
+  (§8.4). Replaying 605 changes on bae's schema, setup of those two kinds took 59% of the time.
+  Some work in each slot still grows with the schema: the count of
+  `sqlite_schema`'s rows that begins each read, a pass over each table's
+  columns to record the changes for live queries, a loop over the synced
+  tables for each row inserted or deleted, and the temporary rowid guards that
+  SQLite walks as it compiles a write.
 - **Applying a streamed write keeps only the rows it used last.** Merging
   and putting back a region reads each row's merge state and evaluation
   several times, and a region can be the whole write, so it keeps the rows it

@@ -309,6 +309,51 @@ async fn a_failed_rollback_keeps_both_causes_and_fails_the_handle_until_reopen()
     }
 }
 
+/// The script a database prepares its readers with runs once on each, on the
+/// reader already open and on one that opens later, and what it makes stays
+/// through the reads' rollbacks.
+#[test]
+fn each_reader_runs_the_prepared_script_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let bugs: panic_as_error::BugSinkRef = Arc::new(crate::test_database::HeardBugs::default());
+    let (mut database, ()) = crate::Database::open_with(
+        &directory.path().join("prepared.sqlite"),
+        crate::Handle::recording_all(bugs),
+        crate::Options {
+            settings: crate::SqliteSettings::default(),
+            readers: std::num::NonZeroUsize::new(2).unwrap(),
+            prepare_on_reader: false,
+            policy: Arc::new(|| crate::NoPolicy),
+            setup: Arc::new(|_, _| Ok(())),
+            capture: None,
+            checkpoint_pages: None,
+            statistics: false,
+        },
+        |_| Ok::<_, TestError>(()),
+    )
+    .unwrap();
+    drop(database.reader().unwrap());
+    database.prepare_readers("CREATE TEMP TABLE scratch(n)".to_owned()).unwrap();
+    let rows = |reader: &crate::Reader<'_, crate::NoPolicy>| {
+        reader.host(|reader| {
+            reader
+                .read_transaction::<_, TestError>(|| {
+                    reader.batch("INSERT INTO temp.scratch VALUES(1)")?;
+                    reader
+                        .query_row("SELECT count(*) FROM temp.scratch", [], |r| r.get::<_, i64>(0))
+                })
+                .unwrap()
+        })
+    };
+    // Held together, the two leases are two readers.
+    let first = database.reader().unwrap();
+    let second = database.reader().unwrap();
+    assert_eq!([rows(&first), rows(&second)], [1, 1]);
+    assert_eq!([rows(&first), rows(&second)], [1, 1]);
+    drop((first, second));
+    assert!(database.close().is_empty());
+}
+
 /// A profile inside another, as a host's step inside the open's, leaves the
 /// outer one tracing: the open's profile holds every statement it traced,
 /// the inner profile's and those after it.

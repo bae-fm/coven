@@ -233,6 +233,16 @@ impl<P: Policy> Database<P> {
         with_locked(&self.writer, run)
     }
 
+    /// Run `script`, the host's own SQL, on each reader before a call uses
+    /// it: now on the readers already open, and on each as it opens later.
+    /// What the script makes stays with the connection, such as temporary
+    /// tables, and a read's transaction rolls back what the read puts in
+    /// them. A reader the script fails on doesn't open, and the call that
+    /// took it fails.
+    pub fn prepare_readers(&mut self, script: String) -> Result<(), PolicyError<P>> {
+        self.readers.prepare(script)
+    }
+
     /// An idle reader, once one is free; it stays the caller's until the
     /// lease drops. A reader opens the first time a call takes it, so a
     /// database opens only as many readers as calls have needed at once.

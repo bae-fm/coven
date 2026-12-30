@@ -41,9 +41,9 @@ pub fn materialize(
         result.references.keys().filter(|id| !result.removed.contains_key(*id)).cloned().collect();
     let actions: BTreeSet<_> = removed_visible.iter().chain(returning.iter()).cloned().collect();
     let mut dependencies = BTreeMap::<RowId, BTreeSet<RowId>>::new();
-    // A returning child's parent is put first when it can be; foreign keys are
-    // deferred, so this order yields to unique claims, which SQLite checks at
-    // once (§9.2).
+    // A returning child's parent is put first when it can be. A foreign key
+    // that fails can defer to the commit, so this order yields to unique
+    // claims, which SQLite checks at once (§9.2).
     let mut parents = BTreeMap::<RowId, BTreeSet<RowId>>::new();
     let mut old_claims = BTreeMap::new();
     for id in &actions {
@@ -100,7 +100,6 @@ pub fn materialize(
     }
     let ordered = dependency_order(actions, &dependencies, &parents);
     applying(database, |database| {
-        let mut deferred = Deferral::new(database);
         for id in ordered {
             let table = schema.table(&id.table);
             if removed_visible.contains(&id) {
@@ -109,21 +108,20 @@ pub fn materialize(
                 if let Some(values) =
                     coven_database_base::write_rows::read_values(database, table, &id.key)?
                 {
-                    deferred.before_change()?;
-                    changed_once(database.app_execute(
-                        &format!(
-                            "DELETE FROM main.{} WHERE {}",
-                            identifier(&table.name),
-                            coven_database_base::write_rows::key_predicate(table)
-                        ),
-                        params_from_iter(
-                            key_columns(table).iter().map(|c| sql_value(&values[&c.name])),
-                        ),
-                    )?)?;
+                    let statement = format!(
+                        "DELETE FROM main.{} WHERE {}",
+                        identifier(&table.name),
+                        coven_database_base::write_rows::key_predicate(table)
+                    );
+                    let key: Vec<_> =
+                        key_columns(table).iter().map(|c| sql_value(&values[&c.name])).collect();
+                    changed_once(change_app_rows(database, || {
+                        Ok(database.app_execute(&statement, params_from_iter(&key))?)
+                    })?)?;
                 }
             } else {
                 let values = view.evaluated(&id)?.values;
-                put(database, table, &id, &values, visible, &mut deferred)?;
+                put(database, table, &id, &values, visible)?;
             }
         }
         record(database, call, view, result, stored)
@@ -140,34 +138,44 @@ pub fn applying<T>(
     sql.within(coven_database_base::app_policy::CovenScope::Applying, || run(sql))
 }
 
-/// Whether foreign keys are deferred for the rest of the transaction, so the
-/// rows put back and taken out may pass through states their keys reject.
-/// Setting a flag PRAGMA expires every statement prepared on the connection,
-/// the app's included, so it is set only before materialization changes an
-/// app row, and once per transaction: SQLite clears it at COMMIT and ROLLBACK.
-/// One transaction's materialization holds it, on that transaction's
-/// connection.
-pub struct Deferral<'a> {
-    database: &'a StoreSql,
-    deferred: bool,
+/// Run `change`, one statement that changes app rows, with foreign keys
+/// checked as it ends. The rows put back and taken out can pass through states
+/// their keys reject: a unique value given up before another row takes it can
+/// bring a child before its parent, and an app's trigger can write a
+/// device-local row whose key names a row a later statement adds. A statement
+/// that fails a key changed nothing, so it runs again with every key deferred
+/// to the commit, for the rest of the transaction.
+///
+/// Only such a statement pays for deferring: setting a flag PRAGMA expires
+/// every statement prepared on the connection, the app's included, so each is
+/// compiled again, with its triggers. SQLite clears the flag at COMMIT and
+/// ROLLBACK.
+///
+/// Setting it also aborts a statement of the connection that is still running,
+/// at the next cursor it opens. A caller therefore changes rows between its
+/// reads, never inside one that opens a cursor for each row, as a correlated
+/// subquery does.
+pub fn change_app_rows<T>(
+    database: &StoreSql,
+    change: impl Fn() -> Result<T, DbError>,
+) -> Result<T, DbError> {
+    match change() {
+        Err(error) if fails_a_key(&error) => {
+            database.batch("PRAGMA defer_foreign_keys=ON")?;
+            change()
+        }
+        changed => changed,
+    }
 }
 
-impl<'a> Deferral<'a> {
-    /// A deferral of changes to `database`.
-    pub fn new(database: &'a StoreSql) -> Self {
-        Self { database, deferred: false }
-    }
-
-    /// Run what must happen before the next change.
-    pub fn before_change(&mut self) -> Result<(), DbError> {
-        if !self.deferred
-            && !self.database.query_row("PRAGMA defer_foreign_keys", [], |r| r.get::<_, bool>(0))?
-        {
-            self.database.batch("PRAGMA defer_foreign_keys=ON")?;
-        }
-        self.deferred = true;
-        Ok(())
-    }
+/// Whether `error` is a foreign key failing: the check as a statement ends,
+/// or a RESTRICT action, which SQLite raises from a trigger of its own.
+fn fails_a_key(error: &DbError) -> bool {
+    use sqlive::rusqlite::{ffi, Error};
+    matches!(error, DbError::Sqlite(Error::SqliteFailure(failure, message))
+        if failure.extended_code == ffi::SQLITE_CONSTRAINT_FOREIGNKEY
+            || (failure.extended_code == ffi::SQLITE_CONSTRAINT_TRIGGER
+                && message.as_deref() == Some("FOREIGN KEY constraint failed")))
 }
 
 /// Store removal losses and reverse unique indexes without changing app rows.
@@ -246,9 +254,9 @@ pub fn record(
 /// repointed before its old parent's native cascade, and a key or unique
 /// claim vacated before another row takes it. `deferrable` orders a returning
 /// child after its parent only where no immediate dependency runs the other
-/// way: SQLite defers that foreign-key check to commit. Any remaining back edge
-/// is a deferred cycle; native actions still execute, and any constraint
-/// failure rolls back the write.
+/// way: there the foreign key fails and defers to the commit
+/// (`change_app_rows`). Any remaining back edge is a deferred cycle; native
+/// actions still execute, and any constraint failure rolls back the write.
 pub fn dependency_order(
     rows: BTreeSet<RowId>,
     dependencies: &BTreeMap<RowId, BTreeSet<RowId>>,
@@ -305,7 +313,6 @@ pub fn put(
     id: &RowId,
     values: &AppValues,
     visible: &AppView<'_>,
-    deferred: &mut Deferral<'_>,
 ) -> Result<bool, DbError> {
     let before =
         visible.row(&(id.table.clone(), id.key.clone()))?.filter(|app| app.audience == id.audience);
@@ -317,39 +324,38 @@ pub fn put(
                 .filter(|c| !c.generated && before.values[&c.name] != values[&c.name])
                 .collect();
             if !changed.is_empty() {
-                deferred.before_change()?;
                 let parameters = changed
                     .iter()
                     .map(|c| sql_value(&values[&c.name]))
                     .chain(key_columns(table).iter().map(|c| sql_value(&before.values[&c.name])))
                     .collect::<Vec<_>>();
-                changed_once(database.app_execute(
-                    &format!(
-                        "UPDATE main.{} SET {} WHERE {}",
-                        identifier(&table.name),
-                        changed
-                            .iter()
-                            .map(|c| format!("{}=?", identifier(&c.name)))
-                            .collect::<Vec<_>>()
-                            .join(","),
-                        coven_database_base::write_rows::key_predicate(table)
-                    ),
-                    params_from_iter(parameters),
-                )?)?;
+                let statement = format!(
+                    "UPDATE main.{} SET {} WHERE {}",
+                    identifier(&table.name),
+                    changed
+                        .iter()
+                        .map(|c| format!("{}=?", identifier(&c.name)))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    coven_database_base::write_rows::key_predicate(table)
+                );
+                changed_once(change_app_rows(database, || {
+                    Ok(database.app_execute(&statement, params_from_iter(&parameters))?)
+                })?)?;
             }
         }
         None => {
-            deferred.before_change()?;
             let columns: Vec<_> = table.columns.iter().filter(|c| !c.generated).collect();
-            changed_once(database.app_execute(
-                &format!(
-                    "INSERT INTO main.{} ({}) VALUES ({})",
-                    identifier(&table.name),
-                    columns.iter().map(|c| identifier(&c.name)).collect::<Vec<_>>().join(","),
-                    vec!["?"; columns.len()].join(",")
-                ),
-                params_from_iter(columns.iter().map(|c| sql_value(&values[&c.name]))),
-            )?)?;
+            let statement = format!(
+                "INSERT INTO main.{} ({}) VALUES ({})",
+                identifier(&table.name),
+                columns.iter().map(|c| identifier(&c.name)).collect::<Vec<_>>().join(","),
+                vec!["?"; columns.len()].join(",")
+            );
+            let parameters: Vec<_> = columns.iter().map(|c| sql_value(&values[&c.name])).collect();
+            changed_once(change_app_rows(database, || {
+                Ok(database.app_execute(&statement, params_from_iter(&parameters))?)
+            })?)?;
             return Ok(true);
         }
     }
