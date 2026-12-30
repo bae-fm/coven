@@ -307,6 +307,42 @@ async fn a_reset_while_the_store_waits_ends_its_edits() {
     close([ana, ben]).await;
 }
 
+/// Ana removes Ben from Garden with his edit of the seal still queued, once Garden
+/// waits for its rebuild when `waiting`. Nothing of Garden waits on his device any
+/// more, his later edits go out, and Garden is Ana's alone.
+async fn a_member_leaves_a_circle_that_the_migration_changed(waiting: bool) {
+    let (group, [ana, ben]) = two().await;
+    let new = App::new("UPDATE seals SET title=upper(title)");
+    let in_passes = || app_updates::App { raises: Raises::InPasses, ..new.into() };
+    let garden = garden_with(&ana, &ben, "seals").await;
+    edit(&ben, "UPDATE seals SET title='ben'").await;
+    let ben = update_app(&group, ben, in_passes()).await;
+    if waiting {
+        ben_is(&ana, &ben, MemberRole::Member).await;
+        ben.read_forward().await;
+    }
+    assert_eq!(waits(&ben, &Audience::Circle(garden)).await, waiting);
+    ana.sync.keys().remove_circle_member(garden, ben.identity.member()).await.unwrap();
+    ben.read_forward().await;
+    assert!(!waits(&ben, &Audience::Circle(garden)).await);
+    edit(&ben, "UPDATE notes SET label='after'").await;
+    settle(&[&ben]).await;
+    let ana = update_app(&group, ana, in_passes()).await;
+    settle(&[&ana, &ben]).await;
+    assert_eq!(read(ana.database(), SEALS).await, ["FIRST"]);
+    for device in [&ana, &ben] {
+        assert_eq!(read(device.database(), NOTE_LABELS).await, ["after"]);
+    }
+    close([ana, ben]).await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_member_leaves_a_circle_that_the_migration_changed;
+    a_circle_that_the_member_leaves_before_its_raise_holds_nothing_back(false);
+    a_circle_that_the_member_leaves_while_it_waits_holds_nothing_back(true);
+}
+
 const SEALS: &str = "SELECT title FROM seals";
 
 /// Ben edits Garden's seal before each of his two migrations, and Ana refuses

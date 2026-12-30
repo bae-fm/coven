@@ -42,8 +42,8 @@ impl Retention {
 
     /// Raise every captured audience to its migration's version through the
     /// operation path, the store first, then finish the migration's journal. An audience
-    /// another device already raised to that version, or a circle deleted
-    /// since the capture, keeps no capture (§15.9, §18.5).
+    /// another device already raised to that version, or a circle deleted or
+    /// left by the member since the capture, keeps no capture (§15.9, §18.5).
     pub async fn publish_raises(
         &self,
         session: &mut Session,
@@ -77,7 +77,10 @@ impl Retention {
             })
             .collect();
         for capture in self.database.raise_captures().await? {
-            if !session.history().state.awaits_raise(&capture.audience, capture.version) {
+            let state = &session.history().state;
+            if !state.awaits_raise(&capture.audience, capture.version)
+                || !state.readable_audiences(&member.member()).contains(&capture.audience)
+            {
                 self.database.discard_raise_capture(capture.audience, capture.version).await?;
                 continue;
             }

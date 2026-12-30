@@ -11431,6 +11431,10 @@ it are new-version writes and wait behind it.
   deletion ends the wait of a circle awaiting its rebuild. If Ana deletes
   Garden before anyone raises it, Ben's pin is taken out with Garden's other
   rows.
+- **A circle that the member has left needs no raise from this device.** Only a
+  member who reads a circle can raise it. Ana removes Ben from Garden after his app
+  migrated. His next pass drops his capture of Garden, and his later writes to the
+  store no longer wait for it. If she adds him again, he rebuilds Garden (§18.3).
 - **Before uploading the raise snapshot,** the device confirms the captured
   writes and the marker have landed. The snapshot leaves out app writes without a
   slot and includes the migration's effects over the slots it covers. Those are
