@@ -9,19 +9,18 @@ use coven_storage::ObjectPath;
 use coven_sync_base::{write_object::database_failure, SyncError};
 
 impl SequenceHistory {
-    /// Judge `error`, a failed load or file check over stagings: a failure
+    /// Judge `error`, a failed load over stagings: a failure
     /// of a stored snapshot's body, one `stored` names with its announcement
     /// and path, is judged at that snapshot's object as `judge_staged` does,
-    /// and any other failure is `other`'s. A failed removal of the stagings
+    /// and any other failure is returned. A failed removal of the stagings
     /// the failure ends is this device's and says nothing about the
     /// snapshot's bytes, so it is reported beside that verdict, never in its
     /// place (§19.1).
-    pub async fn judge_staged_body(
+    pub(crate) async fn judge_staged_body(
         &self,
         error: DbError,
         stored: &[(SnapshotAnnouncement, ObjectPath)],
         ring: &StoreKeyring,
-        other: impl FnOnce(DbError) -> SyncError,
     ) -> SyncError {
         let (error, cleanup) = match error {
             DbError::StagingCleanup { operation, cleanup } => (*operation, Some(*cleanup)),
@@ -40,11 +39,11 @@ impl SequenceHistory {
                         .await
                     }
                     None => {
-                        other(DbError::Snapshot(SnapshotError::Body { snapshot, error, staged }))
+                        DbError::Snapshot(SnapshotError::Body { snapshot, error, staged }).into()
                     }
                 }
             }
-            error => other(error),
+            error => error.into(),
         };
         match cleanup {
             None => judged,
@@ -86,10 +85,10 @@ impl SequenceHistory {
         }
     }
 
-    /// End `staging`, which failed with `failed` before a load or file check
+    /// End `staging`, which failed with `failed` before a load
     /// took it: a refusal reads back its digest first, its records are
     /// removed (§16.2), and the refusal is judged as `judge_staged` does.
-    pub async fn end_staged(
+    pub(crate) async fn end_staged(
         &self,
         failed: SyncError,
         staging: SnapshotStaging,

@@ -729,12 +729,12 @@ pub enum DbError {
         /// Each failed byte removal or pending-record update.
         failures: Vec<DbError>,
     },
-    /// A snapshot load or file check failed, and so did removing the records
+    /// A snapshot load failed, and so did removing the records
     /// it staged, which its failure ends (§16.2); both failures are kept,
-    /// and sync judges the load's or check's own as it would alone (§19.1).
+    /// and sync judges the load's own as it would alone (§19.1).
     #[error("removing staged snapshot records failed: {cleanup}; after: {operation}")]
     StagingCleanup {
-        /// The load's or check's own failure.
+        /// The load's own failure.
         operation: Box<DbError>,
         /// Removing the staged records' tables.
         cleanup: Box<DbError>,

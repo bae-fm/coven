@@ -3,9 +3,7 @@ use crate::{BoundaryCoverage, IncomingSlot};
 use coven_database_base::StoreState;
 use coven_database_domains::OperationUpdate;
 use coven_format::admin::{SnapshotId, StoreChange};
-use coven_foundation::id_source::{DeviceId, ObjectId};
 use coven_merge::{Audience, Slot};
-use std::collections::BTreeSet;
 
 /// One readable audience's starting prefix.
 pub enum SnapshotSource<R> {
@@ -21,13 +19,6 @@ pub enum SnapshotSource<R> {
     Empty(Audience, u64),
     /// Preserve this audience's committed prefix and apply only subsequent slots.
     Current(Audience),
-}
-/// Files retained by a loaded snapshot.
-pub struct LoadedSnapshot {
-    /// Snapshot identity.
-    pub id: SnapshotId,
-    /// Fixed file paths in its rows and losses.
-    pub files: BTreeSet<(DeviceId, ObjectId)>,
 }
 /// Complete checked input for an atomic reload. Sync derives the administrative
 /// projection from the original signed history carried by the store snapshot

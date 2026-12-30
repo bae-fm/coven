@@ -22,6 +22,7 @@ pub use files::prepared_pin::PreparedPin;
 pub use history::authorship::{AttestingRaise, Authorship, HeaderEvidence};
 pub use history::forget_records::Writers;
 pub use history::shared_reads::PublishedRead;
+pub use merge::snapshot_file_names::SnapshotFileNames;
 pub use sending::claim::{
     Claim, ClaimAttempt, ClaimBytes, ClaimRead, ClaimSettlement, ClaimUpload, ClaimWork,
 };

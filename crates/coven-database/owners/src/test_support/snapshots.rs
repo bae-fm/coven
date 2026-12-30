@@ -90,15 +90,22 @@ pub struct SnapshotFrames {
     pub frames: Vec<Vec<u8>>,
 }
 impl SnapshotFrames {
-    /// The snapshot as one published for a raise to its schema version, as a
-    /// device in its own state publishes it.
-    pub fn for_a_raise(mut self) -> Self {
-        let version = decode(&self).0.schema_version;
-        self.prefix.purpose = coven_format::sequence::Purpose::Raise(version);
-        self
-    }
     pub fn concat(&self) -> Vec<u8> {
         self.frames.concat()
+    }
+    /// The files it names, as file retention reads them.
+    pub fn file_names(
+        &self,
+    ) -> Result<
+        std::collections::BTreeSet<(
+            coven_foundation::id_source::DeviceId,
+            coven_foundation::id_source::ObjectId,
+        )>,
+        coven_database_base::DbError,
+    > {
+        let mut names = coven_database_domains::SnapshotFileNames::new(self.prefix.clone());
+        names.read(&self.concat())?;
+        names.finish()
     }
     pub fn input(
         &self,
@@ -193,26 +200,6 @@ pub fn stream(
             })
             .collect(),
     }
-}
-
-/// Stage one snapshot and check it as file retention does, returning the
-/// files it names. A failure to stage it is returned as the staging's verdict.
-pub async fn validate_one<R: std::io::Read + Send + 'static>(
-    database: &StoreDatabase,
-    id: SnapshotId,
-    prefix: coven_format::sealed_snapshot::SnapshotObjectPrefix,
-    plaintext: R,
-    authorship: Arc<dyn coven_database_domains::Authorship>,
-) -> Result<
-    std::collections::BTreeSet<(
-        coven_foundation::id_source::DeviceId,
-        coven_foundation::id_source::ObjectId,
-    )>,
-    coven_database_base::DbError,
-> {
-    let staged =
-        crate::test_utils::stage_plaintext(database, id.clone(), prefix, plaintext).await?;
-    database.validate_snapshot(id, staged, authorship).await
 }
 
 /// Stage and load one snapshot. A failure of its body is returned as the

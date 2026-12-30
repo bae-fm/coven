@@ -76,6 +76,12 @@ import CovenStorage
 #print axioms CovenStorage.Seen.unseen_copy_unpublished
 #print axioms CovenStorage.Seen.next_write_publishes_copy
 #print axioms CovenStorage.Seen.gone_holds_nothing
+#print axioms CovenStorage.Evidence.named_stays
+#print axioms CovenStorage.Evidence.unread_leaves
+#print axioms CovenStorage.Evidence.unnamed_goes
+#print axioms CovenStorage.Evidence.version_holds_nothing
+#print axioms CovenStorage.Evidence.unfrozen_lost_names_nothing
+#print axioms CovenStorage.Evidence.own_version_reading_keeps_every_file
 #print axioms CovenStorage.Files.make_local_whole
 #print axioms CovenStorage.Files.make_local_keeps_candidates
 #print axioms CovenStorage.Files.make_local_with_whole

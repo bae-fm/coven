@@ -1,5 +1,5 @@
 //! A snapshot's checked records, staged on the input connection while its
-//! body streams, until one load or file check reads them (§16.2, §21.2).
+//! body streams, until one load reads them (§16.2, §21.2).
 //! Rows, cells, references, source records and creations are staged as
 //! columns of tables of their own, so installing reads fields rather than
 //! decoding records again; the few other records keep their frames.
@@ -173,7 +173,7 @@ impl InputDatabase {
         self.with_writer(|writer, _| writer.transaction(|db| remove(db, staging)))
     }
 
-    /// Run one load or file check over `stagings`, the last phase of each:
+    /// Run one load over `stagings`, the last phase of each:
     /// `consume` reads their records in one input transaction, which removes
     /// them as it commits. When it fails, the records are removed before the
     /// failure is reported, so nothing staged outlives its operation (§16.2).
@@ -235,7 +235,7 @@ impl InputDatabase {
     }
 }
 
-/// One snapshot's staging, from its first batch to the load or file check
+/// One snapshot's staging, from its first batch to the load
 /// that reads its records, or the discard that removes them (§16.2). It is
 /// the one holder of what it stages for that whole operation: its steps are
 /// its phases, and the load takes it whole. Dropped while still holding
@@ -243,9 +243,7 @@ impl InputDatabase {
 pub struct SnapshotStaging {
     database: StoreDatabase,
     expected: SnapshotId,
-    /// What the snapshot was published for.
-    purpose: coven_format::sequence::Purpose,
-    /// Absent once the load or file check that read them removed them.
+    /// Absent once the load that read them removed them.
     tables: Option<StagedTables>,
     phase: Phase,
     /// The batches staged so far, and the time staging them took.
@@ -264,12 +262,11 @@ enum Phase {
     /// The stream checked out to its end marker.
     Staged {
         header: SnapshotHeader,
-        /// The digest of the records as staging ended, which every load or
-        /// file check compares with what the disk holds before it reads
-        /// any (§16.2).
+        /// The digest of the records as staging ended, which every load
+        /// compares with what the disk holds before it reads any (§16.2).
         digest: StagedDigest,
         /// The first record that failed the loader's checks as it staged,
-        /// and its section: the load or file check refuses the body with it
+        /// and its section: the load refuses the body with it
         /// where it reaches that section.
         refusal: Option<(usize, DbError)>,
     },
@@ -355,7 +352,6 @@ impl StoreDatabase {
         Ok(SnapshotStaging {
             database: self.clone(),
             expected: id,
-            purpose: prefix.purpose,
             tables: Some(tables),
             phase: Phase::Streaming(Box::new(StagingState {
                 decoder: SnapshotChunkDecoder::new(prefix),
@@ -382,7 +378,7 @@ impl StoreDatabase {
         .await
     }
 
-    /// Make `damage` to a staging before the next load or file check reads
+    /// Make `damage` to a staging before the next load reads
     /// it, as damage to this device's disk would (§19.1).
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn damage_next_staged_read(&self, damage: StagedDamage) -> Result<(), DbError> {
@@ -442,7 +438,7 @@ impl StoreDatabase {
     }
 }
 
-/// The failure that ends `stagings` before their load or file check runs,
+/// The failure that ends `stagings` before their load runs,
 /// reported once each has removed its records, beside any removal that
 /// failed (§16.2).
 pub(crate) async fn refuse(stagings: Vec<SnapshotStaging>, error: DbError) -> DbError {
@@ -457,20 +453,6 @@ pub(crate) async fn refuse(stagings: Vec<SnapshotStaging>, error: DbError) -> Db
 }
 
 impl SnapshotStaging {
-    /// What becomes of a pending stop when a device reads the snapshot's files
-    /// and loads nothing: a raise's snapshot can have one before its raise
-    /// lands, and after another raise won (format.md D7.3).
-    pub(crate) fn pending_stops_unloaded(
-        &self,
-    ) -> coven_database_domains::history::write_sources::PendingStops {
-        use coven_database_domains::history::write_sources::PendingStops;
-        use coven_format::sequence::Purpose;
-        match self.purpose {
-            Purpose::Raise(_) => PendingStops::Stay,
-            Purpose::Ordinary | Purpose::Reset => PendingStops::Refused,
-        }
-    }
-
     fn id(&self) -> Result<i64, DbError> {
         self.tables.as_ref().map(|tables| tables.id).ok_or(DbError::Invariant {
             what: "a staged snapshot is read once, before it is discarded",
@@ -579,8 +561,8 @@ impl SnapshotStaging {
     }
 }
 
-/// Authenticate the staged write evidence of `staging` for the load or file
-/// check reading it, in that operation's input transaction `db` (D7.5).
+/// Authenticate the staged write evidence of `staging` for the load reading
+/// it, in that operation's input transaction `db` (D7.5).
 pub(crate) fn prepare_staged<'a>(
     staging: &mut SnapshotStaging,
     db: &'a StoreSql,

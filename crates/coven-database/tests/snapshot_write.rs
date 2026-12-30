@@ -5,13 +5,10 @@ use coven_database::test_support::records;
 use coven_database::test_support::snapshots::*;
 use coven_database::test_support::TestStore;
 use coven_database::test_support::{count, notes, sql, NOTES};
-use coven_database::test_utils::TestAuthorship;
 use coven_database::StoreDatabase;
 use coven_database_base::{DbError, SnapshotError};
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_transactions::snapshots::snapshot_write::*;
-use coven_format::sealed_snapshot::SnapshotObjectPrefix;
-use coven_format::sequence::Purpose;
 use coven_format::snapshot::section;
 use coven_format::snapshot::SnapshotRecord;
 use coven_format::value::Value;
@@ -730,48 +727,4 @@ async fn a_stop_that_waits_for_a_raise_is_refused_outside_the_raises_snapshot() 
     for database in [migrated, target] {
         database.close().await.unwrap();
     }
-}
-
-/// Reading the files that a snapshot names accepts a stop that waits for a
-/// raise when the snapshot is a raise's, before the raise lands, and refuses it
-/// in any other published snapshot.
-async fn file_reading_accepts_a_waiting_stop(purpose: Purpose, accepted: bool) {
-    let ids = SequentialIds::new();
-    let (store, other) = (TestStore::with_ids(&ids), TestStore::with_ids(&ids));
-    let source = store.schema(notes(), NOTES).await.unwrap();
-    sql(&source, "INSERT INTO notes VALUES('n','title','body')").await.unwrap();
-    source.close().await.unwrap();
-    let migrated = version_two(&store, false).await;
-    let snapshot = frames(&migrated, Audience::Store).await;
-    let target = version_two(&other, false).await;
-    let (expected, prefix, input) = snapshot.input();
-    let prefix = SnapshotObjectPrefix { purpose, ..prefix };
-    let read = validate_one(&target, expected, prefix, input, Arc::new(TestAuthorship)).await;
-    if accepted {
-        assert!(read.unwrap().is_empty());
-    } else {
-        let Err(DbError::Snapshot(SnapshotError::Body { error, .. })) = read else {
-            panic!("{read:?}");
-        };
-        assert!(
-            matches!(
-                *error,
-                DbError::Snapshot(SnapshotError::Inconsistent(
-                    "a snapshot no raise made has a stop with no slot"
-                ))
-            ),
-            "{error:?}"
-        );
-    }
-    for database in [migrated, target] {
-        database.close().await.unwrap();
-    }
-}
-
-coven_foundation::test_cases! {
-    tokio::test;
-    file_reading_accepts_a_waiting_stop;
-    the_files_of_a_raises_snapshot_are_read_before_the_raise_lands(Purpose::Raise(2), true);
-    the_files_of_an_ordinary_snapshot_with_a_waiting_stop_are_not_read(Purpose::Ordinary, false);
-    the_files_of_a_resets_snapshot_with_a_waiting_stop_are_not_read(Purpose::Reset, false);
 }

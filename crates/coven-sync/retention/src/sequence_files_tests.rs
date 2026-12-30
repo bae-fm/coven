@@ -491,97 +491,6 @@ async fn a_refused_file_deletion_keeps_the_file_and_stays_visible() {
     ana.database().close().await.unwrap();
 }
 
-/// The snapshot a deletion decision reads changes on Ana's disk while she
-/// holds it staged, before its check or as its staging checks its writes.
-/// It is what she wrote, so it is not refused: the deletion fails here as
-/// the local database's failure, and its retry deletes the file (§19.1).
-async fn a_staged_snapshot_damaged_here_is_not_refused(finishing: bool) {
-    let (group, ana, object) = ana_with_an_unreferenced_stored_file().await;
-    if finishing {
-        ana.database()
-            .damage_staged_finishes(coven_database::StagedDamage::Writes, 1)
-            .await
-            .unwrap();
-    } else {
-        ana.database().damage_next_staged_read(coven_database::StagedDamage::Record).await.unwrap();
-    }
-    ana.retention.pass().await.unwrap();
-    assert!(group.storage.status(&object).await.unwrap().is_some(), "the file stays");
-    let operation = ana
-        .database()
-        .operations()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|record| record.kind == "sequence-files")
-        .expect("the failed deletion stays journaled")
-        .id;
-    let pending = ana
-        .database()
-        .operation_pending::<coven_sync_base::PendingRecord>(operation)
-        .await
-        .unwrap()
-        .expect("the failure is reported");
-    assert_eq!(
-        pending.reason,
-        coven_sync_base::PendingReason::Failed(coven_sync_base::LocalFailure::Database),
-        "{finishing}: {pending:?}"
-    );
-    ana.retention.retry_pending_operation(operation).await.unwrap();
-    assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
-    assert!(ana.database().operation(operation).await.unwrap().is_none());
-    ana.files().close().await;
-    ana.database().close().await.unwrap();
-}
-
-coven_foundation::test_cases! {
-    tokio::test;
-    a_staged_snapshot_damaged_here_is_not_refused;
-    a_snapshot_damaged_before_its_check_for_file_deletion_is_not_refused(false);
-    a_snapshot_damaged_as_its_staging_checks_its_writes_is_not_refused(true);
-}
-
-/// The same damage, and removing the staging the failed check ends fails
-/// too. That removal says nothing about the snapshot's bytes, so the check
-/// is judged as it would be alone: the snapshot is not refused on its one
-/// staging, and the record keeps both local failures (§19.1).
-#[tokio::test]
-async fn a_snapshot_damaged_here_is_not_refused_when_removing_its_staging_fails() {
-    let (group, ana, object) = ana_with_an_unreferenced_stored_file().await;
-    ana.database().damage_next_staged_read(coven_database::StagedDamage::Record).await.unwrap();
-    ana.database().fail_next_staging_removal().await.unwrap();
-    ana.retention.pass().await.unwrap();
-    assert!(group.storage.status(&object).await.unwrap().is_some(), "the file stays");
-    let operation = ana
-        .database()
-        .operations()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|record| record.kind == "sequence-files")
-        .expect("the failed deletion stays journaled")
-        .id;
-    let pending = ana
-        .database()
-        .operation_pending::<coven_sync_base::PendingRecord>(operation)
-        .await
-        .unwrap()
-        .expect("the failure is reported");
-    let local = coven_sync_base::PendingReason::Failed(coven_sync_base::LocalFailure::Database);
-    assert_eq!(
-        pending.reason,
-        coven_sync_base::PendingReason::Cleanup {
-            operation: Box::new(local.clone()),
-            cleanup: Box::new(local)
-        },
-        "{pending:?}"
-    );
-    ana.retention.retry_pending_operation(operation).await.unwrap();
-    assert!(group.storage.status(&object).await.unwrap().is_none(), "the file is deleted");
-    ana.files().close().await;
-    ana.database().close().await.unwrap();
-}
-
 /// The snapshots a deletion decision reads are the ones announcements and
 /// the floor name, read by their paths: no pass lists a snapshot folder to
 /// find them (§17.10).
@@ -933,6 +842,32 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
     assert!(read(&kept), "the kept announcement's snapshot is read: {trace:?}");
     assert!(!read(&forgotten), "the forgotten one's is not: {trace:?}");
     ana.files().close().await;
+    ana.database().close().await.unwrap();
+}
+
+/// Ana's device keeps the prefix of a snapshot whose body is then deleted.
+/// Checking its files finds no body: the snapshot names nothing, its absence
+/// is recorded and the kept prefix goes with it (§17.10).
+#[tokio::test]
+async fn a_snapshot_whose_body_is_gone_past_a_kept_prefix_names_nothing() {
+    use coven_database::FileEvidence;
+    use coven_sync_objects::snapshot_object::SnapshotObject;
+    let group = RetentionGroup::new();
+    let ana = group.created().await;
+    let slot = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
+    let path = announced_body(&group, &ana, slot).await;
+    let history = ana.history.lock().await.history().clone();
+    let announcement = history.announcements[&slot].clone();
+    let kept = SnapshotObject::read_prefix(ana.database(), &group.storage, &path);
+    drop(kept.await.unwrap());
+    let retained = || ana.database().retained_observation(path.as_str().to_owned());
+    assert!(retained().await.unwrap().is_some());
+    group.storage.delete(&path).await.unwrap();
+
+    let evidence = ana.retention.snapshot_files(&announcement, &history, &group.ring).await;
+    assert_eq!(evidence.unwrap(), FileEvidence::Complete(Default::default()));
+    assert!(ana.database().snapshot_absent(announcement.snapshot.clone()).await.unwrap());
+    assert!(retained().await.unwrap().is_none());
     ana.database().close().await.unwrap();
 }
 

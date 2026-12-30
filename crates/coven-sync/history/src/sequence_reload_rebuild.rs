@@ -216,7 +216,7 @@ impl SequenceHistory {
             Err(error) => return release(selected, Err(error)).await,
         };
         if let Err(error) = rebuild.load::<PendingRecord, _>(reload, starts.store_through).await {
-            return Err(self.judge_staged_body(error, &stored, ring, SyncError::from).await);
+            return Err(self.judge_staged_body(error, &stored, ring).await);
         }
         if let Some(version) = circle_version {
             rebuild.migrate_store_to(audience.clone(), version).await.map_err(failed)?;
@@ -321,7 +321,7 @@ impl SequenceHistory {
             }),
         };
         if let Err(error) = rebuild.load::<PendingRecord, _>(reload, starts.store_through).await {
-            return Err(self.judge_staged_body(error, &stored, ring, SyncError::from).await);
+            return Err(self.judge_staged_body(error, &stored, ring).await);
         }
         Ok(())
     }

@@ -15,10 +15,15 @@ fn lost_title(loss: &coven_format::loss::Loss) -> &Value {
 fn app_losses(database: &coven_database::StoreDatabase) -> Vec<coven_format::loss::Loss> {
     database.inspect_writer(|db, _| {
         let mut losses = Vec::new();
-        coven_database_domains::merge::loss_record::visit(db, &Audience::Store, |loss| {
-            losses.push(loss);
-            Ok::<_, DbError>(())
-        })
+        coven_database_domains::merge::loss_record::visit_table(
+            db,
+            &Audience::Store,
+            coven_database_domains::merge::loss_record::LossTable::Stored,
+            |loss| {
+                losses.push(loss);
+                Ok::<_, DbError>(())
+            },
+        )
         .unwrap();
         losses
     })

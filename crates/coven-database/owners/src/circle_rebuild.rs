@@ -156,7 +156,7 @@ impl RebuildDatabase {
             coven_database_transactions::DownloadedWriteStream<W>,
         >,
         store_through: u64,
-    ) -> Result<Vec<coven_database_transactions::LoadedSnapshot>, DbError>
+    ) -> Result<(), DbError>
     where
         W: std::io::Read + Send + 'static,
     {
@@ -173,8 +173,7 @@ impl RebuildDatabase {
                 .map(|m| m.version)
                 .collect(),
         };
-        let loaded = database.load_through::<P, W>(reload, None, Some(rebuilding), None).await;
-        loaded
+        database.load_through::<P, W>(reload, None, Some(rebuilding), None).await
     }
 
     /// Close the rebuild's store and remove its folder with its row in the

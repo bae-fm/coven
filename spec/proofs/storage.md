@@ -179,6 +179,20 @@ leaves out where a write's names come from: that a write made after reading
 the change names the bytes only through a record the evidence still sees is
 argued in §17.10, not proved.
 
+[Evidence.lean](storage/CovenStorage/Evidence.lean) models what the kept
+snapshots and slots say about stored files. An object carries the app version
+it was written at, the keys its parts are sealed under, whether its bytes
+decode, the coordinates of its file records and its lost values. It states its
+names when the device holds every key and the bytes decode, and a file goes
+when every kept object states its names and none names the file. The model
+proves that a named file stays, that one unread object keeps every file, that a
+file nothing names goes, that the app versions change nothing and that an
+unfrozen lost value names nothing. Its counterexample reads only objects of the
+device's own version, and keeps a file that no object names. The model takes
+each object as authenticated and its records as decoded. That a load's further
+checks refuse an object and add no name is argued in coven.md §17.10, not
+proved.
+
 [Holds.lean](storage/CovenStorage/Holds.lean) models how bound uploads hold
 one device's writes (§17.4). Writes are numbered as they commit, and a pass
 publishes the largest prefix it may: one that ends before every queued bound

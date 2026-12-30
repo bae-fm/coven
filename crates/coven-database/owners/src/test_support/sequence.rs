@@ -309,7 +309,7 @@ pub fn data(
         let store=coven_database_domains::merge::merge_store::MergeStore::from_schema(db, call,&schema);
         let rows=db.query("SELECT DISTINCT table_name,key,audience FROM _coven_rows WHERE audience=?1 ORDER BY table_name,key",[&audience],coven_database_base::row_queries::read_identity).unwrap().into_iter().map(|row|store.row(&row).unwrap().state).collect();
         let mut losses=Vec::new();
-        coven_database_domains::merge::loss_record::visit(db,&audience,|loss|{losses.push(loss);Ok::<_,DbError>(())}).unwrap();
+        coven_database_domains::merge::loss_record::visit_table(db,&audience,coven_database_domains::merge::loss_record::LossTable::Stored,|loss|{losses.push(loss);Ok::<_,DbError>(())}).unwrap();
         (rows,losses)
     })
 }

@@ -1,5 +1,4 @@
 //! Staging and installing a snapshot decode and check its records outside the application writer.
-use coven_database::test_support;
 use coven_database::test_support::snapshots::{frames, id, load_one};
 use coven_database::test_support::TestStore;
 use coven_database::test_support::{notes, sql, NOTES};
@@ -27,9 +26,10 @@ async fn snapshot_installation_does_not_decode_prepared_records_under_the_writer
 }
 
 /// Staging decodes each batch on the input connection and commits it there,
-/// so the application can write between batches, before loading or checking
-/// files takes the writer (§21.2).
-async fn staging_a_snapshot_leaves_the_application_writer_available(validating: bool) {
+/// so the application can write between batches, before loading takes the
+/// writer (§21.2).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn staging_a_snapshot_leaves_the_application_writer_available() {
     let store = TestStore::new();
     let db = store.schema(notes(), NOTES).await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('n','before','')").await.unwrap();
@@ -44,19 +44,7 @@ async fn staging_a_snapshot_leaves_the_application_writer_available(validating: 
     };
     let loading = db.clone();
     let load = tokio::spawn(async move {
-        if validating {
-            test_support::snapshots::validate_one(
-                &loading,
-                id(Audience::Store),
-                snapshot.prefix,
-                input,
-                std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
-            )
-            .await
-            .map(drop)
-        } else {
-            load_one(&loading, id(Audience::Store), snapshot.prefix, input).await
-        }
+        load_one(&loading, id(Audience::Store), snapshot.prefix, input).await
     });
     started.await.unwrap();
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
@@ -69,12 +57,6 @@ async fn staging_a_snapshot_leaves_the_application_writer_available(validating: 
     written.expect("snapshot staging held the application writer").unwrap();
 }
 
-coven_foundation::test_cases! {
-    tokio::test(flavor = "multi_thread", worker_threads = 2);
-    staging_a_snapshot_leaves_the_application_writer_available;
-    staging_a_snapshot_to_load_leaves_the_application_writer_available(false);
-    staging_a_snapshot_to_check_leaves_the_application_writer_available(true);
-}
 /// Plaintext that arrives in two halves and stalls between them, once the
 /// first half is staged.
 struct HeldSnapshot {

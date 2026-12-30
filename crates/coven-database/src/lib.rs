@@ -41,10 +41,11 @@ pub use coven_database_domains::{
     DeviceInfo, FilePlace, FileRef, FileUpload, FolderCopy, FunctionArguments, HeaderEvidence,
     LocalFileError, LocalFileStream, Located, MemberInfo, NewOperation, OperationRecord,
     OperationUpdate, PinRequest, PreparedPin, PreparedUploads, PrerequisiteRows, ProviderAccess,
-    ProviderAccessChange, ProviderAccessRequest, PublishedRead, QueueFacts, SqlFunctions, SqlRead,
-    SyncFacts, SyncFunctions, SyncStateRow, TransferHolds, UnsentWork, UploadBytes,
-    UploadCompletion, UploadFacts, UploadParts, UploadPhaseFacts, UploadPhaseRow, UploadPlaintext,
-    UploadProgress, UploadQueueState, UploadRecords, WaitingUpload, Writers, REQUEST_FIXED_STEP,
+    ProviderAccessChange, ProviderAccessRequest, PublishedRead, QueueFacts, SnapshotFileNames,
+    SqlFunctions, SqlRead, SyncFacts, SyncFunctions, SyncStateRow, TransferHolds, UnsentWork,
+    UploadBytes, UploadCompletion, UploadFacts, UploadParts, UploadPhaseFacts, UploadPhaseRow,
+    UploadPlaintext, UploadProgress, UploadQueueState, UploadRecords, WaitingUpload, Writers,
+    REQUEST_FIXED_STEP,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database_owners::StagedDamage;
@@ -55,11 +56,11 @@ pub use coven_database_owners::{
     InputBudget, LiveResult, LocalBytes, LocalEvidence, Mode, NamespaceBytes, PendingRead,
     PinProgress, PreparedDeviceOnly, ReadOnly, RebuildDatabase, RebuildError, RetainedBytes,
     RetainedInput, RetainedRange, SnapshotStaging, SqlContext, SqlReadContext, SqlWrite,
-    StoreDatabase, UnprovenFiles, Writer,
+    StoreDatabase, Writer,
 };
 pub use coven_database_transactions::{
     newest_breaking_version, AdminEffect, BoundaryCoverage, DeviceOnlyCopy, DownloadedPartStream,
-    DownloadedWriteStream, IncomingSlot, Joining, JoiningWrite, Journal, LoadedSnapshot, Migration,
+    DownloadedWriteStream, IncomingSlot, Joining, JoiningWrite, Journal, Migration,
     MigrationContext, MigrationOutcome, MoveFile, RaiseCapture, SlotContent, SnapshotReload,
     SnapshotSource, SnapshotWriteError, StagedFiles, WriteAuthorship, Written,
 };

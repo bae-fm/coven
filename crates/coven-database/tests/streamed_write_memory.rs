@@ -61,7 +61,7 @@ fn state_digest(db: &StoreDatabase) -> coven_crypto::ObjectDigest {
             digest.update(&coven_format::merge_fields::encode_merge_row(&coven_format::snapshot_rows::MergeRow{state})?);
             Ok::<_,DbError>(())
         }).unwrap();
-        coven_database_domains::merge::loss_record::visit(db,&Audience::Store,|loss| {
+        coven_database_domains::merge::loss_record::visit_table(db,&Audience::Store,coven_database_domains::merge::loss_record::LossTable::Stored,|loss| {
             digest.update(&coven_format::merge_fields::encode_loss(&loss)?);
             Ok::<_,DbError>(())
         }).unwrap();

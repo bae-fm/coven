@@ -17,5 +17,5 @@ pub use migrations::raise_capture::RaiseCapture;
 pub use slots::download_stream::{DownloadedPartStream, DownloadedWriteStream, WriteAuthorship};
 pub use slots::sequence_apply::{AdminEffect, IncomingSlot, SlotContent};
 pub use slots::write_boundary::BoundaryCoverage;
-pub use snapshots::snapshot_reload::{LoadedSnapshot, SnapshotReload, SnapshotSource};
+pub use snapshots::snapshot_reload::{SnapshotReload, SnapshotSource};
 pub use snapshots::snapshot_write::{SnapshotWriteError, Written};

@@ -575,22 +575,16 @@ refused only when the second staging's digest is the first's.
 `staged_snapshots::a_staged_snapshot_damaged_before_its_load_is_not_refused`
 changes a staged record before a reload's load reads it, and
 `staged_snapshots::a_staged_snapshot_damaged_while_it_stages_is_not_refused`
-a staged write as its staging checks it; the cases of
-`sequence_sync::sequence_files::tests::a_staged_snapshot_damaged_here_is_not_refused`
-do both to the snapshot a file deletion reads. Each fails with
-`DamagedDatabase` and records no refusal, and the next one loads the snapshot
-or deletes the file.
+a staged write as its staging checks it. Each fails with `DamagedDatabase` and
+records no refusal, and the next one loads the snapshot.
 The cases of `staged_snapshots::agreeing_stagings_refuse_the_snapshot`
 damage both stagings alike, as a snapshot whose own records fail stages
 them, and the refusal stands, at the staging's check and at the load's.
 A failed removal of the staging a failed check ends is a local failure outside
-the model, and changes no outcome `pass` gives:
-the cases of
-`staged_snapshots::a_body_failure_is_judged_beside_a_failed_removal`
-fail that removal under both damages at a reload, and
-`sequence_sync::sequence_files::tests::a_snapshot_damaged_here_is_not_refused_when_removing_its_staging_fails`
-under local damage at a file deletion's check; each reports the outcome with
-the failed removal beside it.
+the model, and changes no outcome `pass` gives: the cases of
+`staged_snapshots::a_body_failure_is_judged_beside_a_failed_removal` fail that
+removal under both damages at a reload, and each reports the outcome with the
+failed removal beside it.
 
 ## Rechecking a refusal
 

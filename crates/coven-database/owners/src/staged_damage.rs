@@ -109,14 +109,13 @@ pub(super) fn with_staged_digest(
 #[cfg(any(test, feature = "test-utils"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StagedDamage {
-    /// Its first staged record is cut to one byte, which a load or file
-    /// check refuses.
+    /// Its first staged record is cut to one byte, which a load refuses.
     Record,
     /// Its staged writes claim to have read through their own slots, which
     /// finishing the staging refuses.
     Writes,
     /// Its first staged row is gone: the records that remain are valid, and
-    /// a load or file check finds nothing wrong with them.
+    /// a load finds nothing wrong with them.
     Row,
 }
 
@@ -183,7 +182,7 @@ pub(super) fn removal_failure() -> DbError {
 }
 
 impl crate::StoreDatabase {
-    /// Fail the next removal of the stagings a failed load or file check
+    /// Fail the next removal of the stagings a failed load
     /// ends, as a disk error would; the stagings keep their records until
     /// they are dropped (§16.2).
     #[cfg(any(test, feature = "test-utils"))]

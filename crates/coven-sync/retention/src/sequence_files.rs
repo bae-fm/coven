@@ -3,23 +3,22 @@ use crate::retention_facet::snapshot_file_scan::{Listing, UploaderScan};
 use crate::Retention;
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::operation_kind;
-use coven_database::{DownloadedPartStream, FileEvidence, NewOperation, Slot, UnprovenFiles};
+use coven_database::{DownloadedPartStream, FileEvidence, NewOperation, Slot};
 use coven_format::{sealed_write::WriteObjectPrefix, sequence::SnapshotAnnouncement};
 use coven_foundation::id_source::{DeviceId, ObjectId};
 use coven_storage::{ObjectPath, StorageFailure};
 use coven_sync_base::{
     object_input::ObjectInput, OperationKind, OperationRejection, PendingReason, PendingRecord,
-    PendingSubject, RequiredUpdate, SyncError,
+    PendingSubject, SyncError,
 };
 use coven_sync_history::Session;
 use coven_sync_objects::{
     history::History,
     slot_object::{self, SlotBody},
-    snapshot_authorship::SnapshotAuthorship,
     snapshot_object::{self, SnapshotObject},
 };
 use coven_sync_operations::SequenceOperation;
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 impl Retention {
     /// The uploaders whose files this device deletes: its own, and each
@@ -278,44 +277,28 @@ impl Retention {
     ) -> Result<BTreeSet<(DeviceId, ObjectId)>, SyncError> {
         match evidence {
             FileEvidence::Complete(files) => Ok(files),
-            FileEvidence::Unproven(reason) => {
-                let reason = match reason {
-                    UnprovenFiles::Parts(parts) => {
-                        let (audience, key) =
-                            parts.into_iter().next().expect("unread parts name a key");
-                        let holders = Some(history.key_holders(&audience, key, member.member()));
-                        PendingReason::KeyUnavailable { audience, key, holders }
-                    }
-                    UnprovenFiles::Schema(version) => {
-                        PendingReason::UpdateRequired(RequiredUpdate::AppSchema { version })
-                    }
-                };
+            FileEvidence::Unproven(parts) => {
+                let (audience, key) = parts.into_iter().next().expect("unread parts name a key");
+                let holders = Some(history.key_holders(&audience, key, member.member()));
                 Err(SyncError::Pending(Box::new(PendingRecord::new(
                     PendingSubject::Operation { id, kind: OperationKind::RetainFiles },
-                    reason,
+                    PendingReason::KeyUnavailable { audience, key, holders },
                 ))))
             }
         }
     }
 
-    async fn reuse_files(
-        &self,
+    /// The evidence kept with an object, unless a part it couldn't open now
+    /// opens, so reading the same bytes again could name its files.
+    fn reuse_files(
         recorded: Option<FileEvidence>,
         history: &History,
         ring: &StoreKeyring,
-    ) -> Result<Option<FileEvidence>, SyncError> {
-        let Some(evidence) = recorded else {
-            return Ok(None);
-        };
-        if let FileEvidence::Unproven(reason) = &evidence {
-            if reason.changed(
-                |audience, key| history.accepted(ring, audience, key),
-                &self.database.write_schema_versions().await?,
-            ) {
-                return Ok(None);
-            }
-        }
-        Ok(Some(evidence))
+    ) -> Option<FileEvidence> {
+        recorded.filter(|evidence| {
+            !matches!(evidence, FileEvidence::Unproven(parts)
+                if parts.iter().any(|(audience, key)| history.accepted(ring, audience, *key)))
+        })
     }
 
     pub(crate) async fn slot_files(
@@ -325,7 +308,7 @@ impl Retention {
         ring: &StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<FileEvidence, SyncError> {
-        if let Some(evidence) = self.reuse_files(input.files().await?, history, ring).await? {
+        if let Some(evidence) = Self::reuse_files(input.files().await?, history, ring) {
             return Ok(evidence);
         }
         input.receive(self.storage.as_ref()).await?;
@@ -340,7 +323,6 @@ impl Retention {
         )?;
         let mut files = BTreeSet::new();
         let mut unread = BTreeSet::new();
-        let mut schema = None;
         if let (_, SlotBody::Writes { writes, .. }) = received.into_parts() {
             for write in writes {
                 let prefix = WriteObjectPrefix::decode(&write.authorship.evidence.prefix)?;
@@ -357,17 +339,14 @@ impl Retention {
                     .collect();
                 match self.database.write_file_references(write, skipped).await? {
                     FileEvidence::Complete(references) => files.extend(references),
-                    FileEvidence::Unproven(UnprovenFiles::Parts(parts)) => unread.extend(parts),
-                    FileEvidence::Unproven(UnprovenFiles::Schema(version)) => {
-                        schema = Some(version)
-                    }
+                    FileEvidence::Unproven(parts) => unread.extend(parts),
                 }
             }
         }
-        let evidence = match schema {
-            Some(version) => FileEvidence::Unproven(UnprovenFiles::Schema(version)),
-            None if !unread.is_empty() => FileEvidence::Unproven(UnprovenFiles::Parts(unread)),
-            None => FileEvidence::Complete(files),
+        let evidence = if unread.is_empty() {
+            FileEvidence::Complete(files)
+        } else {
+            FileEvidence::Unproven(unread)
         };
         input.keep_files(evidence.clone()).await?;
         Ok(evidence)
@@ -383,103 +362,47 @@ impl Retention {
         let object =
             match SnapshotObject::read_prefix(&self.database, self.storage.as_ref(), &path).await {
                 Ok(object) => object,
-                Err(SyncError::Storage(error)) if error.failure() == StorageFailure::NotFound => {
-                    self.database
-                        .record_absent_snapshot(announcement.snapshot.clone(), BTreeSet::new())
-                        .await?;
-                    return Ok(FileEvidence::Complete(BTreeSet::new()));
-                }
-                Err(error) => return Err(error),
+                Err(error) => return self.absent_snapshot_files(announcement, error).await,
             };
-        if let Some(evidence) = self.reuse_files(object.files().await?, history, ring).await? {
+        if let Some(evidence) = Self::reuse_files(object.files().await?, history, ring) {
             return Ok(evidence);
         }
         let prefix = object.prefix();
         let evidence = if !history.accepted(ring, &prefix.audience, prefix.key) {
-            FileEvidence::Unproven(UnprovenFiles::Parts(BTreeSet::from([(
-                prefix.audience.clone(),
-                prefix.key,
-            )])))
-        } else if !self.database.write_schema_versions().await?.contains(&match prefix.purpose {
-            coven_format::sequence::Purpose::Raise(version) => version,
-            _ => self.database.schema_version().await?,
-        }) {
-            let coven_format::sequence::Purpose::Raise(version) = prefix.purpose else {
-                unreachable!("current schema is supported");
-            };
-            FileEvidence::Unproven(UnprovenFiles::Schema(version))
+            FileEvidence::Unproven(BTreeSet::from([(prefix.audience.clone(), prefix.key)]))
         } else {
-            object.check_announced(self.storage.as_ref(), announcement).await?;
-            let staging = self
-                .database
-                .stage_snapshot(announcement.snapshot.clone(), object.prefix().clone())
-                .await?;
-            FileEvidence::Complete(
-                self.snapshot_references(&object, announcement, history, ring, staging).await?,
-            )
+            match object.file_names(self.storage.as_ref(), ring, history, announcement).await {
+                Ok(names) => FileEvidence::Complete(names),
+                Err(error) => {
+                    // Recording an absence forgets the kept prefix, which it
+                    // can't while `object` holds it.
+                    drop(object);
+                    return self.absent_snapshot_files(announcement, error).await;
+                }
+            }
         };
         object.keep_files(evidence.clone()).await?;
         object.release().await?;
         Ok(evidence)
     }
-}
 
-impl Retention {
-    /// The files a snapshot's rows and losses name, from its body read once
-    /// into `staging` for the loader's checks. The check is the staging's
-    /// last phase, and a failure before it removes what it staged (§16.2).
-    async fn snapshot_references(
+    /// What a failed read of an announced snapshot says of its files. A read
+    /// that found no body, of the prefix or past one this device kept, shows
+    /// the snapshot is gone: it names nothing, and its absence is recorded.
+    /// Any other failure is returned.
+    async fn absent_snapshot_files(
         &self,
-        object: &SnapshotObject,
         announcement: &SnapshotAnnouncement,
-        history: &History,
-        ring: &StoreKeyring,
-        mut staging: coven_database::SnapshotStaging,
-    ) -> Result<BTreeSet<(DeviceId, ObjectId)>, SyncError> {
-        let path = object.path();
-        let read = async {
-            let body = object
-                .read_body(self.storage.as_ref(), ring, announcement, Some(&mut staging), None)
-                .await?;
-            staging
-                .finish()
-                .await
-                .map_err(|error| coven_sync_base::write_object::database_failure(path, error))?;
-            Ok(body)
-        }
-        .await;
-        let body = match read {
-            Ok(body) => body,
-            Err(error) => {
-                return Err(self.history.end_staged(error, staging, announcement, ring).await)
+        error: SyncError,
+    ) -> Result<FileEvidence, SyncError> {
+        match error {
+            SyncError::Storage(failed) if failed.failure() == StorageFailure::NotFound => {
+                self.database
+                    .record_absent_snapshot(announcement.snapshot.clone(), BTreeSet::new())
+                    .await?;
+                Ok(FileEvidence::Complete(BTreeSet::new()))
             }
-        };
-        if let Err(error) =
-            object.authenticate(history, &announcement.snapshot, &body.digest, &announcement.digest)
-        {
-            return Err(match staging.discard().await {
-                Ok(()) => error,
-                Err(cleanup) => SyncError::cleanup(error, cleanup.into()),
-            });
-        }
-        let authorship = Arc::new(SnapshotAuthorship {
-            store: self.history.store(),
-            history: history.clone(),
-            ring: ring.clone(),
-            rebuilt: None,
-        });
-        match self
-            .database
-            .validate_snapshot(announcement.snapshot.clone(), staging, authorship)
-            .await
-        {
-            Ok(files) => Ok(files),
-            Err(error) => Err(self
-                .history
-                .judge_staged_body(error, &[(announcement.clone(), path.clone())], ring, |error| {
-                    coven_sync_base::write_object::database_failure(path, error)
-                })
-                .await),
+            error => Err(error),
         }
     }
 }

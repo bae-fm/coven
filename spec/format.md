@@ -1352,8 +1352,8 @@ belongs to the part record before it.
 Only two snapshots can hold a pending stop: one prepared for a raise, and the
 output of a device's own rebuild, which is never stored. Loading a raise's
 snapshot turns each into the raise's slot. A loader refuses any other snapshot
-that holds one. A device that reads the files an announced raise snapshot names,
-before the raise lands or after another won, accepts the pending stop.
+that holds one. A file check reads no stop (coven.md §17.10), so it names the
+files of a raise's snapshot before the raise lands or after another won.
 
 A column is kept in full exactly when it was a reference under the schema of
 the change's write (§9.6): its value and the parents it named, which a later

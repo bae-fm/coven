@@ -6,6 +6,8 @@ use coven_merge::slot;
 
 pub(crate) use crate::test_support::retention::{files_table, stored, write, FILES};
 
+/// Coven's file records are the same in every app version, so a write of a
+/// version newer than the app's names its files as any write does.
 #[tokio::test]
 async fn written_and_deleted_coordinates_protect_their_stored_files() {
     let store = TestStore::new();
@@ -20,6 +22,7 @@ async fn written_and_deleted_coordinates_protect_their_stored_files() {
         Operation::Delete,
     ] {
         let mut write = coven_format::test_utils::write();
+        write.header.schema_version = 7;
         let change = &mut write.parts[0].rows[0];
         change.row.table = "coven_files".into();
         let delete = matches!(operation, Operation::Delete);
@@ -51,8 +54,7 @@ async fn written_and_deleted_coordinates_protect_their_stored_files() {
     }
     // A skipped part proves nothing and is named by the caller with its key,
     // so the same bytes wait for that key; the stream's skipped parts must
-    // agree with the ones named. A schema this version cannot interpret
-    // proves no file absent either.
+    // agree with the ones named.
     let write = coven_format::test_utils::write();
     let encoder = coven_format::write_stream::WriteEncoder::new(&write).unwrap();
     let header =
@@ -79,27 +81,9 @@ async fn written_and_deleted_coordinates_protect_their_stored_files() {
                 Err(DbError::Snapshot(coven_database_base::SnapshotError::Inconsistent(_)))
             ));
         } else {
-            assert_eq!(skipped.unwrap(), FileEvidence::Unproven(UnprovenFiles::Parts(named)));
+            assert_eq!(skipped.unwrap(), FileEvidence::Unproven(named));
         }
     }
-    let mut newer = write.clone();
-    newer.header.schema_version = 7;
-    let encoder = coven_format::write_stream::WriteEncoder::new(&newer).unwrap();
-    let header =
-        coven_format::write_stream::WriteHeaderFrame::decode(encoder.header_frame()).unwrap();
-    let unsupported = db
-        .write_file_references(
-            DownloadedWriteStream::<std::io::Cursor<Vec<u8>>> {
-                signer: crate::test_utils::signer(),
-                header,
-                parts: vec![DownloadedPartStream::Skipped],
-                authorship: crate::test_utils::TestAuthorship::write(&newer),
-            },
-            BTreeSet::new(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(unsupported, FileEvidence::Unproven(UnprovenFiles::Schema(7)));
 }
 
 /// Device 2 and device 3 each, unaware of the other, record `RECORD` over
@@ -219,25 +203,55 @@ async fn a_schema_loss_protects_its_file_without_a_displayed_row_change() {
     assert!(db.retained_files().await.unwrap().references.contains(&(DeviceId(4), file)));
 }
 
+/// A snapshot names the coordinates of its file records and what its frozen
+/// lost values name. A record's coordinates that lost to another's, which
+/// aren't frozen, name nothing.
 #[tokio::test]
-async fn checked_snapshots_protect_files_named_only_by_losses() {
-    let (store, db, _) = file_loss_fixture().await;
-    let (db, file) =
+async fn a_snapshot_names_its_records_and_frozen_losses() {
+    let (store, db, lost) = file_loss_fixture().await;
+    let shown = (DeviceId(3), ObjectId(uuid::Uuid::from_u128(8)));
+    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
+    assert_eq!(snapshot.file_names().unwrap(), BTreeSet::from([shown]));
+    let (db, frozen) =
         frozen_loss(&store, db, vec![files_table()], "CREATE INDEX t_file ON t(file)").await;
-    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store)
-        .await
-        .for_a_raise();
-    let (id, prefix, input) = snapshot.input();
-    let references = crate::test_support::snapshots::validate_one(
-        &db,
-        id,
-        prefix,
-        input,
-        std::sync::Arc::new(crate::test_utils::TestAuthorship),
-    )
-    .await
-    .unwrap();
-    assert!(references.contains(&(DeviceId(4), file)));
+    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
+    let names = snapshot.file_names().unwrap();
+    assert!(names.contains(&(DeviceId(4), frozen)), "{names:?}");
+    assert!(names.contains(&shown), "{names:?}");
+    assert!(!names.contains(&(DeviceId(2), lost)), "{names:?}");
+}
+
+/// A present file record without its coordinates is damage. Passing over it
+/// would lose the name of its bytes, so the read refuses the snapshot.
+#[tokio::test]
+async fn a_snapshot_with_a_file_record_without_coordinates_names_nothing() {
+    let (_store, db, _) = file_loss_fixture().await;
+    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
+    let (header, mut records) = crate::test_support::snapshots::decode(&snapshot);
+    crate::test_support::snapshots::edit_cells(
+        &mut records,
+        |row| row.table == "coven_files",
+        |cells| {
+            cells.remove("coordinates").unwrap();
+        },
+    );
+    let (mut encoder, mut body) = coven_format::snapshot::SnapshotEncoder::start(header).unwrap();
+    for record in records {
+        body.extend(encoder.record(record).unwrap());
+    }
+    body.extend(encoder.finish().unwrap());
+    let damaged = crate::test_support::snapshots::SnapshotFrames {
+        prefix: snapshot.prefix,
+        frames: vec![body],
+    };
+    let names = damaged.file_names();
+    assert!(
+        matches!(
+            names,
+            Err(DbError::Snapshot(coven_database_base::SnapshotError::Inconsistent(_)))
+        ),
+        "{names:?}"
+    );
 }
 
 #[tokio::test]
@@ -245,20 +259,8 @@ async fn frozen_losses_keep_file_paths_after_the_apps_declaration_is_removed() {
     let (store, db, _) = file_loss_fixture().await;
     let (db, file) = frozen_loss(&store, db, Vec::new(), "DROP TABLE t").await;
     assert!(db.retained_files().await.unwrap().references.contains(&(DeviceId(4), file)));
-    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store)
-        .await
-        .for_a_raise();
-    let (id, prefix, input) = snapshot.input();
-    assert!(crate::test_support::snapshots::validate_one(
-        &db,
-        id,
-        prefix,
-        input,
-        std::sync::Arc::new(crate::test_utils::TestAuthorship)
-    )
-    .await
-    .unwrap()
-    .contains(&(DeviceId(4), file)));
+    let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
+    assert!(snapshot.file_names().unwrap().contains(&(DeviceId(4), file)));
     // The published loss remains until the dismissal acquires a slot.
     db.dismiss_lost_values(&db.lost_values().await.unwrap()).await.unwrap();
     let row_references: i64 = db.inspect_writer(|db, _| {

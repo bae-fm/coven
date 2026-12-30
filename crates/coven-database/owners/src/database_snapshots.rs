@@ -77,82 +77,6 @@ impl StoreDatabase {
         .await
     }
 
-    /// Run the snapshot loader's schema and merge checks over a staged
-    /// snapshot in a transaction that always rolls back, returning the uploaded
-    /// files it names. File retention uses this for a snapshot no reload has
-    /// read; a damaged snapshot cannot leave rows, metadata or observations
-    /// behind. Supply the staging of a body that authenticated: the check is
-    /// its last phase, and removes its records whether it passes or fails
-    /// (§16.2).
-    pub async fn validate_snapshot(
-        &self,
-        id: coven_format::admin::SnapshotId,
-        staging: crate::SnapshotStaging,
-        authorship: std::sync::Arc<dyn coven_database_domains::Authorship>,
-    ) -> Result<
-        std::collections::BTreeSet<(
-            coven_foundation::id_source::DeviceId,
-            coven_foundation::id_source::ObjectId,
-        )>,
-        DbError,
-    > {
-        if !staging.staged_by(self) {
-            return Err(
-                super::input_database::staging::refuse(vec![staging], STAGED_ELSEWHERE).await
-            );
-        }
-        let pending = staging.pending_stops_unloaded();
-        let mut stagings = [staging];
-        self.call(move |inner| {
-            inner.inputs.read_staged(&mut stagings, |input_db, _, [staging]| {
-                // A failure reading the body names the snapshot.
-                let body = |error: DbError| coven_database_base::SnapshotError::Body {
-                    snapshot: id.clone(),
-                    error: Box::new(error),
-                    staged: None,
-                };
-                let prepared = super::input_database::staging::prepare_staged(
-                    staging,
-                    input_db,
-                    authorship.as_ref(),
-                )
-                .map_err(&body)?;
-                inner.access.with_writer(|writer, call| {
-                    let db = &*writer;
-                    db.discarded_transaction(|_| {
-                        let writer = &db;
-                        let schema = &inner.access.write_schema;
-                        coven_database_domains::history::snapshot_state::create_tables(writer)?;
-                        coven_database_transactions::snapshots::snapshot_install::create_tables(writer, schema)?;
-                        // Validating runs installing's passes where no
-                        // host draws them.
-                        let mut progress = ProgressReport::unwatched(inner.clock.clone());
-                        coven_database_transactions::snapshots::snapshot_load::begin_installing(
-                            schema,
-                            1,
-                            &mut progress,
-                        );
-                        coven_database_transactions::snapshots::snapshot_load::read(
-                            writer,
-                            call,
-                            schema,
-                            prepared,
-                            pending,
-                            &mut progress,
-                        )
-                        .map_err(&body)?;
-                        coven_database_transactions::snapshots::file_candidates::snapshot_references(
-                            writer,
-                            schema,
-                            &id.audience,
-                        )
-                    })
-                })
-            })
-        })
-        .await
-    }
-
     /// Stream an audience's plaintext snapshot frames from one committed reader
     /// transaction. `begin` receives metadata before any frame, so the consumer
     /// can write the sealed prefix and seal each subsequent frame as it arrives;
@@ -403,7 +327,7 @@ impl StoreDatabase {
             coven_database_transactions::DownloadedWriteStream<W>,
         >,
         progress: Option<ProgressReport<coven_database_base::LoadStep>>,
-    ) -> Result<Vec<coven_database_transactions::LoadedSnapshot>, DbError>
+    ) -> Result<(), DbError>
     where
         W: std::io::Read + Send + 'static,
     {
@@ -423,7 +347,7 @@ impl StoreDatabase {
         >,
         circle: coven_merge::Audience,
         marker: coven_merge::WriteId,
-    ) -> Result<Vec<coven_database_transactions::LoadedSnapshot>, DbError>
+    ) -> Result<(), DbError>
     where
         W: std::io::Read + Send + 'static,
     {
@@ -443,7 +367,7 @@ impl StoreDatabase {
         progress: Option<ProgressReport<coven_database_base::LoadStep>>,
         rebuilding: Option<coven_database_base::snapshot_coverage::Rebuilding>,
         rebuilt: Option<(coven_merge::Audience, coven_merge::WriteId)>,
-    ) -> Result<Vec<coven_database_transactions::LoadedSnapshot>, DbError>
+    ) -> Result<(), DbError>
     where
         W: std::io::Read + Send + 'static,
     {

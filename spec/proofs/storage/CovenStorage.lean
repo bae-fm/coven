@@ -5,6 +5,7 @@ import CovenStorage.Moves
 import CovenStorage.Holds
 import CovenStorage.Shared
 import CovenStorage.Seen
+import CovenStorage.Evidence
 import CovenStorage.Keep
 import CovenStorage.DeviceOnly
 import CovenStorage.LocalBytes

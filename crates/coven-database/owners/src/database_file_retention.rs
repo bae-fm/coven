@@ -1,7 +1,7 @@
 //! File references used to prove that storage deletion cannot strand a row.
 
 use super::StoreDatabase;
-use crate::{FileEvidence, UnprovenFiles};
+use crate::FileEvidence;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{DbError, Slot};
 use coven_database_domains::history::shared_reads::PublishedRead;
@@ -12,7 +12,6 @@ use coven_foundation::id_source::{DeviceId, ObjectId};
 use coven_merge::{ColumnValue, Operation};
 use sqlive::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ops::RangeInclusive;
 
 /// Local references read in one database transaction.
 #[cfg(any(test, feature = "test-utils"))]
@@ -103,22 +102,19 @@ impl StoreDatabase {
         .await
     }
 
-    /// Stream the stored paths a write's records name from checked plaintext. The caller
-    /// must authenticate the complete object before using this result. It
-    /// names the audience and key of each part it skipped: a skipped part, or
-    /// a schema version this version cannot interpret, proves no file absent.
+    /// Stream the stored paths a write's records name from checked plaintext,
+    /// whatever schema version wrote it: coven's file records are the same in
+    /// each (§17.10). The caller must authenticate the complete object before
+    /// using this result. It names the audience and key of each part it
+    /// skipped: a skipped part proves no file absent.
     pub async fn write_file_references<R: std::io::Read + Send + 'static>(
         &self,
         write: DownloadedWriteStream<R>,
         skipped: BTreeSet<(coven_merge::Audience, coven_foundation::id_source::KeyId)>,
     ) -> Result<FileEvidence, DbError> {
-        self.call(move |inner| {
+        self.call(move |_| {
             let mut references = BTreeSet::new();
             write.header.encode()?;
-            let version = write.header.header.schema_version;
-            if !inner.access.write_schema.versions.contains(&version) {
-                return Ok(FileEvidence::Unproven(UnprovenFiles::Schema(version)));
-            }
             if write.header.parts.len() != write.parts.len() {
                 return Err(coven_database_base::SnapshotError::Inconsistent(
                     "write stream count differs from its header",
@@ -137,7 +133,7 @@ impl StoreDatabase {
                 .into());
             }
             if !skipped.is_empty() {
-                return Ok(FileEvidence::Unproven(UnprovenFiles::Parts(skipped)));
+                return Ok(FileEvidence::Unproven(skipped));
             }
             for (header, part) in write.header.parts.into_iter().zip(write.parts) {
                 let DownloadedPartStream::Opened(input) = part else {
@@ -157,11 +153,6 @@ impl StoreDatabase {
             Ok(FileEvidence::Complete(references))
         })
         .await
-    }
-
-    /// The schema versions whose writes and snapshots this version interprets.
-    pub async fn write_schema_versions(&self) -> Result<RangeInclusive<u32>, DbError> {
-        self.call(move |inner| Ok(inner.access.write_schema.versions.clone())).await
     }
 
     /// The candidates of these uploaders, each with whether local data still

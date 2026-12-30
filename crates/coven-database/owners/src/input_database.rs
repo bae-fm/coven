@@ -52,8 +52,8 @@ pub(crate) struct InputDatabase {
     active: Arc<Mutex<BTreeMap<i64, Weak<InputRead>>>>,
     /// The next snapshot staging's number; 0 is the installing snapshot's.
     stagings: std::sync::atomic::AtomicI64,
-    /// A test's request to damage a staging before the next load or file
-    /// check reads it, as damage on this device's disk would.
+    /// A test's request to damage a staging before the next load reads it,
+    /// as damage on this device's disk would.
     #[cfg(any(test, feature = "test-utils"))]
     damage_staged: Mutex<Option<staging::StagedDamage>>,
     /// A test's request to damage the next stagings that finish, and how
@@ -62,7 +62,7 @@ pub(crate) struct InputDatabase {
     #[cfg(any(test, feature = "test-utils"))]
     damage_finishing: Mutex<Option<(staging::StagedDamage, u32)>>,
     /// A test's request to fail the next removal of the stagings a failed
-    /// load or file check ends, as a disk error would.
+    /// load ends, as a disk error would.
     #[cfg(any(test, feature = "test-utils"))]
     fail_removal: std::sync::atomic::AtomicBool,
 }
@@ -669,17 +669,14 @@ impl RetainedInput {
     /// The checked file evidence of these bytes, if any (§17.10).
     pub async fn files(&self) -> Result<Option<FileEvidence>, DbError> {
         self.read(|db, _, id| {
-            let (complete, schema): (Option<bool>, Option<u32>) = db.query_row(
-                "SELECT files_complete,files_schema FROM _coven_input_objects WHERE id=?1",
+            let complete: Option<bool> = db.query_row(
+                "SELECT files_complete FROM _coven_input_objects WHERE id=?1",
                 [id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )?;
-            Ok(match (complete, schema) {
-                (None, _) => None,
-                (Some(false), Some(version)) => {
-                    Some(FileEvidence::Unproven(UnprovenFiles::Schema(version)))
-                }
-                (Some(false), None) => {
+            Ok(match complete {
+                None => None,
+                Some(false) => {
                     let parts = db
                         .query(
                             "SELECT audience,key FROM _coven_input_unread WHERE object=?1",
@@ -696,9 +693,9 @@ impl RetainedInput {
                     if parts.is_empty() {
                         return Err(DbError::DamagedDatabase);
                     }
-                    Some(FileEvidence::Unproven(UnprovenFiles::Parts(parts)))
+                    Some(FileEvidence::Unproven(parts))
                 }
-                (Some(true), _) => Some(FileEvidence::Complete(
+                Some(true) => Some(FileEvidence::Complete(
                     db.query(
                         "SELECT device,stored_object FROM _coven_input_files WHERE object=?1 ORDER BY device,stored_object",
                         [id],
@@ -722,14 +719,9 @@ impl RetainedInput {
         self.write(move |db: &StoreSql, _, id| {
             db.execute("DELETE FROM _coven_input_files WHERE object=?1", [id])?;
             db.execute("DELETE FROM _coven_input_unread WHERE object=?1", [id])?;
-            let (complete, schema) = match &files {
-                FileEvidence::Complete(_) => (true, None),
-                FileEvidence::Unproven(UnprovenFiles::Schema(version)) => (false, Some(*version)),
-                FileEvidence::Unproven(UnprovenFiles::Parts(_)) => (false, None),
-            };
             db.execute(
-                "UPDATE _coven_input_objects SET files_complete=?2,files_schema=?3 WHERE id=?1",
-                (id, complete, schema),
+                "UPDATE _coven_input_objects SET files_complete=?2 WHERE id=?1",
+                (id, matches!(files, FileEvidence::Complete(_))),
             )?;
             match files {
                 FileEvidence::Complete(files) => {
@@ -740,7 +732,7 @@ impl RetainedInput {
                         )?;
                     }
                 }
-                FileEvidence::Unproven(UnprovenFiles::Parts(parts)) => {
+                FileEvidence::Unproven(parts) => {
                     if parts.is_empty() {
                         return Err(DbError::Invariant {
                             what: "unproven file evidence names a part",
@@ -757,7 +749,6 @@ impl RetainedInput {
                         )?;
                     }
                 }
-                FileEvidence::Unproven(UnprovenFiles::Schema(_)) => (),
             }
             Ok(())
         })
@@ -771,34 +762,11 @@ impl RetainedInput {
 pub enum FileEvidence {
     /// Every fixed file path the bytes name, after complete authentication.
     Complete(BTreeSet<(DeviceId, ObjectId)>),
-    /// The bytes cannot prove any file absent, and are not read again for that
-    /// purpose until this prerequisite changes.
-    Unproven(UnprovenFiles),
-}
-
-/// Why retained bytes cannot yet name every file they refer to (§17.10).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum UnprovenFiles {
     /// Parts sealed for these audiences under these keys, which this device
-    /// could not open: it lacked the key or could not read the audience.
-    Parts(BTreeSet<(coven_merge::Audience, KeyId)>),
-    /// A schema version this version cannot interpret.
-    Schema(u32),
-}
-
-impl UnprovenFiles {
-    /// Whether reading the same bytes again could now succeed: one of the
-    /// parts now opens, or the schema version is now supported.
-    pub fn changed(
-        &self,
-        opens: impl Fn(&coven_merge::Audience, KeyId) -> bool,
-        versions: &std::ops::RangeInclusive<u32>,
-    ) -> bool {
-        match self {
-            Self::Parts(parts) => parts.iter().any(|(audience, key)| opens(audience, *key)),
-            Self::Schema(version) => versions.contains(version),
-        }
-    }
+    /// could not open: it lacked the key or could not read the audience. The
+    /// bytes prove no file absent, and are not read again for that purpose
+    /// until one of them opens.
+    Unproven(BTreeSet<(coven_merge::Audience, KeyId)>),
 }
 
 #[cfg(any(test, feature = "test-utils"))]

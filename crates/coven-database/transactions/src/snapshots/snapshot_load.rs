@@ -42,7 +42,7 @@ pub fn load<P: coven_database_base::PendingValue>(
     joining: Option<&crate::local::joining_write::JoiningHook>,
     now: std::time::SystemTime,
     rebuilt: Option<Rebuilt<'_>>,
-) -> Result<Vec<crate::LoadedSnapshot>, DbError> {
+) -> Result<(), DbError> {
     // A load that brings the state registering this device runs the app's
     // joining write in the same transaction (§13.2).
     let registering = crate::local::joining_write::owed(
@@ -100,7 +100,6 @@ pub fn load<P: coven_database_base::PendingValue>(
             coven_database_domains::history::published::restore(database, call, schema)?;
         coven_database_domains::history::snapshot_state::create_tables(database)?;
         crate::snapshots::snapshot_install::create_tables(database, schema)?;
-        let mut loaded = Vec::new();
         let mut selected = BTreeSet::new();
         let stored = snapshots
             .iter()
@@ -126,18 +125,12 @@ pub fn load<P: coven_database_base::PendingValue>(
                         },
                     )?;
                     coven_database_domains::staging::staged_rows::replace(database, &id.audience)?;
-                    let files = crate::snapshots::file_candidates::snapshot_references(
-                        database,
-                        schema,
-                        &id.audience,
-                    )?;
                     coverage.loaded(id.audience.clone(), header.covers)?;
                     crate::migrations::raise_capture::loaded(
                         database,
                         &id.audience,
                         header.schema_version,
                     )?;
-                    loaded.push(crate::LoadedSnapshot { id, files });
                 }
                 crate::SnapshotSource::Empty(audience, covers) => {
                     if !selected.insert(audience.clone()) {
@@ -228,7 +221,7 @@ pub fn load<P: coven_database_base::PendingValue>(
             coven_database_domains::sending::operation::advance(database, &operation)?;
         }
         coven_database_domains::sending::operation::end_on_stop(database)?;
-        Ok((loaded, true))
+        Ok(((), true))
     })
 }
 

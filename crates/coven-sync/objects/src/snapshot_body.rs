@@ -2,9 +2,12 @@
 //! nowhere whole (§16.2, §21.1).
 
 use super::SnapshotObject;
-use crate::slot_object::{DigestStream, SignedDigest};
+use crate::{
+    history::History,
+    slot_object::{DigestStream, SignedDigest},
+};
 use coven_crypto::{DerivedKeys, StoreKeyring, SIGNATURE_LEN};
-use coven_database::{LoadStep, SnapshotStaging};
+use coven_database::{DbError, LoadStep, SnapshotFileNames, SnapshotStaging};
 use coven_format::{
     chunks::CHUNK_SIZE,
     floor::OriginalSlot,
@@ -14,13 +17,16 @@ use coven_format::{
     snapshot::{LastClaim, SnapshotHeader, SnapshotRecord},
     snapshot_stream::SnapshotChunkDecoder,
 };
-use coven_foundation::progress::ProgressReport;
+use coven_foundation::{
+    id_source::{DeviceId, ObjectId},
+    progress::ProgressReport,
+};
 use coven_storage::{ObjectStream, StorageFailure};
 use coven_sync_base::{
     write_object::{checked, damaged, database_failure},
     Refusal, SyncError,
 };
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Opened plaintext staged in one input transaction: 16 chunks, 1 MiB.
 const STAGED_BATCH: usize = 16 * CHUNK_SIZE;
@@ -57,7 +63,31 @@ impl<E: Into<SyncError>> From<E> for BodyFailure {
     }
 }
 
+/// Sees each opened chunk of a body, in order.
+type EachChunk<'a> = dyn FnMut(&[u8]) -> Result<(), DbError> + Send + 'a;
+
 impl SnapshotObject {
+    /// The uploaded files this snapshot names, read whatever app version
+    /// wrote it (§17.10). They come only from an authenticated snapshot: its
+    /// prefix says what `announcement` does, its body has the announced
+    /// digest, and the device `history` names signed both.
+    pub async fn file_names(
+        &self,
+        storage: &dyn coven_storage::Storage,
+        ring: &StoreKeyring,
+        history: &History,
+        announcement: &SnapshotAnnouncement,
+    ) -> Result<BTreeSet<(DeviceId, ObjectId)>, SyncError> {
+        self.check_announced(storage, announcement).await?;
+        let mut names = SnapshotFileNames::new(self.prefix.clone());
+        let body = self
+            .read(storage, ring, announcement, None, &mut |chunk| names.read(chunk), None)
+            .await
+            .map_err(|failure| failure.error)?;
+        self.authenticate(history, &announcement.snapshot, &body.digest, &announcement.digest)?;
+        names.finish().map_err(|error| database_failure(self.path(), error))
+    }
+
     /// `read_body_confirmed` for a caller that doesn't ask how its refusal
     /// was confirmed.
     pub async fn read_body(
@@ -86,7 +116,19 @@ impl SnapshotObject {
         storage: &dyn coven_storage::Storage,
         ring: &StoreKeyring,
         announcement: &SnapshotAnnouncement,
+        staging: Option<&mut SnapshotStaging>,
+        progress: Option<&mut ProgressReport<LoadStep>>,
+    ) -> Result<SnapshotBody, BodyFailure> {
+        self.read(storage, ring, announcement, staging, &mut |_| Ok(()), progress).await
+    }
+
+    async fn read(
+        &self,
+        storage: &dyn coven_storage::Storage,
+        ring: &StoreKeyring,
+        announcement: &SnapshotAnnouncement,
         mut staging: Option<&mut SnapshotStaging>,
+        each: &mut EachChunk<'_>,
         mut progress: Option<&mut ProgressReport<LoadStep>>,
     ) -> Result<SnapshotBody, BodyFailure> {
         let path = &self.input.object().path;
@@ -126,7 +168,7 @@ impl SnapshotObject {
         };
         let mut refused = None;
         while body.remaining > 0 {
-            match opening.chunk(&mut body, staging.as_deref_mut()).await {
+            match opening.chunk(&mut body, staging.as_deref_mut(), each).await {
                 Ok(()) => (),
                 Err(
                     failure @ BodyFailure {
@@ -268,10 +310,12 @@ impl Opening<'_> {
         &mut self,
         body: &mut HashedBody<'_>,
         staging: Option<&mut SnapshotStaging>,
+        each: &mut EachChunk<'_>,
     ) -> Result<(), BodyFailure> {
         let path = body.path;
         let chunk =
             self.open(body).await.map_err(|error| BodyFailure { error, confirmed: true })?;
+        each(&chunk).map_err(|error| database_failure(path, error))?;
         if let Some(staging) = staging {
             self.batch.extend_from_slice(&chunk);
             if self.batch.len() >= STAGED_BATCH || body.remaining == 0 {

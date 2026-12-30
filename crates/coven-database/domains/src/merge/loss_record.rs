@@ -97,15 +97,6 @@ impl LossTable {
     }
 }
 
-/// Pass each kept loss of `audience` to `visit`.
-pub fn visit<E: From<DbError>>(
-    database: &StoreSql,
-    audience: &Audience,
-    visit: impl FnMut(Loss) -> Result<(), E>,
-) -> Result<(), E> {
-    visit_table(database, audience, LossTable::Stored, visit)
-}
-
 /// Pass each loss of `audience` in `table` to `visit`.
 pub fn visit_table<E: From<DbError>>(
     database: &StoreSql,

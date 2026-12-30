@@ -7416,10 +7416,10 @@ back one at a time and writing each row's merge records through the merge took
   Records on this device's disk can change after they are staged, to others
   that are still valid, which no check of the records would notice. When the
   stream checks out to its end, staging keeps a digest of everything it staged
-  (§19.1), and every load or file check reads the digest of what the disk holds
-  before it reads a record. If the two differ, the call fails with
-  `DamagedDatabase`, removes its stagings as any failed load does, and the
-  next reload or pass reads the snapshot again. Say a disk error drops one of
+  (§19.1), and every load reads the digest of what the disk holds before it
+  reads a record. If the two differ, the call fails with `DamagedDatabase`,
+  removes its stagings as any failed load does, and the next reload reads the
+  snapshot again. Say a disk error drops one of
   the rows Ben's laptop staged from Ana's snapshot while it waits for the
   slots after it: the reload fails, and his next one installs every row.
   Without the digest, that reload would install the snapshot without the row,
@@ -7428,6 +7428,10 @@ back one at a time and writing each row's merge records through the merge took
 - **Reading only the history.** A device that needs only a store snapshot's
   original slots and claims, to authenticate the floor (§16.4) or settle a claim
   (§5.3), reads the body the same way and stages nothing.
+- **Reading only the file names.** A file check (§17.10) reads the body the
+  same way, with coven's format alone, and stages nothing, so it reads a
+  snapshot of any app version. It takes the names as the records stream past,
+  and they count once the body's hash, signature and prefix check out.
 
 **Which snapshot a device loads.** It loads the newest snapshot that applies to
 the audience's current schema version and reset. If that snapshot needs a key the
@@ -10026,14 +10030,33 @@ longer current by the same test, with its own landed writes counted too
   device, a pass reads which slots each device has read through and does no
   other file work.
 
-- **Proof of absence must be complete.** The device reads and authenticates all
-  the data needed to show the file is unreferenced. Incomplete or unreadable data
-  prevents deletion.
+- **Proof of absence must be complete.** The device reads and authenticates each
+  slot it keeps and each snapshot announced to it before it takes a file to be
+  unreferenced. Incomplete or unreadable data prevents deletion.
+- **Each kept object names its files, whatever app version wrote it.** Before it
+  deletes a file, the device reads which files each kept object names: the *file
+  check*. The names are in coven's own file records, whose columns no app
+  migration changes, so the check reads them with coven's format alone. It takes
+  the coordinates a write's file records carry and, in a snapshot, those in the
+  file records' merged rows and the paths that frozen lost values name. It
+  builds no row and converts no write. A load checks more, such as each row
+  against the app's schema, who made an owned row and whether a stop still
+  waits, but each of those checks refuses an object and none adds a name. The
+  file check does refuse a snapshot's file record that lacks its coordinates or
+  whose coordinates don't decode, which would otherwise hide a name. Say Ana's
+  laptop is at version 3 and keeps the store's version-2 snapshot, because a
+  circle stays at version 2 (§16.6): it keeps a photo that the snapshot names
+  and deletes one that nothing names. A device that waited for objects of its
+  own version would keep both
+  ([`own_version_reading_keeps_every_file`](proofs/storage/CovenStorage/Evidence.lean)).
 - **If it can't read everything, it leaves the file.** When retained data belongs
-  to an audience this device can't read, lacks a key copy, or fails validation,
-  the device can't prove the file is unreferenced and leaves uploaded files in
-  storage. It tries again only when that prerequisite or its own version changes,
-  or the object is deleted. An unchanged pass doesn't download that data again.
+  to an audience this device can't read, lacks a key copy, doesn't authenticate
+  or decode, or is in a newer coven format, the device can't prove the file is
+  unreferenced and leaves uploaded files in storage. It tries again only when
+  that prerequisite or its own version changes, or the object is deleted. An
+  unchanged pass doesn't download that data again. When the device reads a
+  snapshot and storage has no body for it, the snapshot names no file, and the
+  device records it absent (Appendix C.1).
 - **Permission.** A device deletes uploaded files only with provider permission;
   missing permission stays visible (§19.1).
 - **No idle listing.** No quiet pass lists files. File work follows changed
@@ -11583,12 +11606,12 @@ read, never a refusal.
   write it (§9.6), is refused at its own object, never taken for a failure of
   the local database. Those checks read the records as this device staged them
   (§16.2), a copy on its own disk, so a check that refuses them, as the
-  snapshot stages, loads or has its files read, is not yet a refusal: coven
-  stages the snapshot again from another read, and refuses it only when the
-  second staging holds the same records. Staging is a function of the
-  snapshot's bytes, so different records mean this device's disk changed the
-  first staging: the call fails with `DamagedDatabase`, nothing is refused, and
-  the next reload or pass reads the snapshot again. Say a disk error changes a
+  snapshot stages or loads, is not yet a refusal: coven stages the snapshot
+  again from another read, and refuses it only when the second staging holds
+  the same records. Staging is a function of the snapshot's bytes, so different
+  records mean this device's disk changed the first staging: the call fails
+  with `DamagedDatabase`, nothing is refused, and the next reload reads the
+  snapshot again. Say a disk error changes a
   record Ben's laptop staged while his reload reads its slots: that reload
   fails, and his next one loads the snapshot
   ([`refusal_judges_stored`](proofs/io/CovenIO/Reread.lean), with the two
@@ -13109,6 +13132,12 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   rows the removal rules reach (§16.5). Only a store snapshot's
   original slots and claims, and the write evidence a snapshot carries, are
   held whole (§16.2).
+- **A file check keeps the names and the applied writes.** While a snapshot's
+  body streams past, the check holds one chunk and one record, the snapshot's
+  applied writes, which decoding its rows needs, and the file names it has
+  found so far (§17.10). A write takes about 100 bytes and a name under 40, so
+  a library of 100,000 files written in as many writes takes about 15 MB. The
+  check stages nothing.
 - **A statement's journal stays in memory up to 124 KiB.** SQLite keeps the
   pages a statement changes so it can undo that statement alone, and moves
   them to a file once they pass a limit, 64 KiB by default; the file then
@@ -16148,6 +16177,8 @@ Write-ups explain each model and state its assumptions:
 | A new file over an existing file's bytes, in another audience or its own, keeps every file whose coordinates say cloud in storage and every stored path within deletion's reach; stored bytes are deleted only when no record names them, so they stay while either of two records over them does | `Shared.steps_cloud_stored`, `Shared.steps_reachable`, `purge_unnamed`, `bytes_stay_while_either_record_names_them` | `proofs/storage/CovenStorage/Shared.lean` | §17.2, §17.10 |
 | Once a device has seen the slot where stored bytes lost their last name, every write it can still send that counts read through that slot, so every write of another device not gone for good that missed the change is published; a device's next write sends a copy that missed a delete, and a device gone for good holds nothing back | `seen_unpublished`, `missed_published`, `next_write_publishes_copy`, `gone_holds_nothing` | `proofs/storage/CovenStorage/Seen.lean` | §17.10 |
 | *Body.* A copy that missed a delete names the stored bytes in a write its device hasn't sent, while nothing published names them | `unseen_copy_unpublished` | `proofs/storage/CovenStorage/Seen.lean` | §17.10 |
+| A file that a kept object names stays, and so does every file while the device can't read a kept object whole. Once the device has read each kept object and none names a file, that file goes. The app versions that wrote the objects change nothing, and a lost value that isn't frozen names nothing | `named_stays`, `unread_leaves`, `unnamed_goes`, `version_holds_nothing`, `unfrozen_lost_names_nothing` | `proofs/storage/CovenStorage/Evidence.lean` | §17.10 |
+| *Body.* A device that read only objects of its own version would keep every file while one older object remained, though that object names none | `own_version_reading_keeps_every_file` | `proofs/storage/CovenStorage/Evidence.lean` | §17.10 |
 | No file of a move, or of one write's files for the cloud, is in the cloud unless every file of it is; a move switches only once every one of its uploads is stored | `move_whole`, `switch_needs_every_upload` | `proofs/storage/CovenStorage/Moves.lean` | §17.3 |
 | A file is in at most one move; only a moving or failed move lists files, and every file waiting for a moving move is listed under it; failing a move keeps every listing and leaves no file waiting for it | `list_while_live`, `fail_keeps_list` | `proofs/storage/CovenStorage/Moves.lean` | §17.3 |
 | While a bound upload is queued, no write from the one staging its file on is published; a pass publishing a held write publishes the write ending its upload in the same slot, unless a raise's marker falls between them | `held_unpublished`, `held_with_completion` | `proofs/storage/CovenStorage/Holds.lean` | §17.4 |

@@ -675,7 +675,7 @@ pub enum PendingStops {
     /// happened for every device.
     At(Slot),
     /// The snapshot is for a raise still to come: this device's own rebuild
-    /// made it, or the device only reads the files it names.
+    /// made it.
     Stay,
     /// None: the snapshot is of a shared state no raise made.
     Refused,

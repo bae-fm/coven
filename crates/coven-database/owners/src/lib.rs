@@ -24,7 +24,7 @@ pub use database::file_retention::FileCandidate;
 pub use database::input_database::StagedDamage;
 pub use database::input_database::{
     FileEvidence, InputBudget, RetainedBytes, RetainedInput, RetainedRange, SnapshotStaging,
-    StagedDigest, UnprovenFiles,
+    StagedDigest,
 };
 pub use database::local_bytes::{CacheBytes, LocalBytes, NamespaceBytes};
 pub use database::{

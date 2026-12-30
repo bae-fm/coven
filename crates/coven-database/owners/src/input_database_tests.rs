@@ -31,7 +31,7 @@ async fn ranges_facts_and_uncertainty_survive_reopen_and_explicit_eviction() {
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     let first = input(&db, "write", 1, false).await;
     first.keep_range(0, vec![1, 2, 3, 4]).await.unwrap();
-    let unreadable = FileEvidence::Unproven(UnprovenFiles::Parts(BTreeSet::from([
+    let unreadable = FileEvidence::Unproven(BTreeSet::from([
         (
             coven_merge::Audience::Circle(coven_foundation::id_source::CircleId(
                 uuid::Uuid::from_u128(4),
@@ -42,7 +42,7 @@ async fn ranges_facts_and_uncertainty_survive_reopen_and_explicit_eviction() {
             coven_merge::Audience::Store,
             coven_foundation::id_source::KeyId(uuid::Uuid::from_u128(6)),
         ),
-    ])));
+    ]));
     first.keep_files(unreadable.clone()).await.unwrap();
     db.close().await.unwrap();
     let db = store.builder(vec![], vec![]).open().await.unwrap();
@@ -65,7 +65,6 @@ async fn ranges_facts_and_uncertainty_survive_reopen_and_explicit_eviction() {
     let files = BTreeSet::from([(DeviceId(5), ObjectId(uuid::Uuid::from_u128(6)))]);
     for evidence in [
         FileEvidence::Complete(files.clone()),
-        FileEvidence::Unproven(UnprovenFiles::Schema(9)),
         unreadable.clone(),
         FileEvidence::Complete(BTreeSet::new()),
     ] {
@@ -114,14 +113,17 @@ async fn unchanged_observations_and_facts_take_no_writer_or_transaction() {
     let db = store.builder(vec![], vec![]).open().await.unwrap();
     let saved = input(&db, "write", 1, false).await;
     saved.keep_range(0, vec![1, 2]).await.unwrap();
-    let unsupported = FileEvidence::Unproven(UnprovenFiles::Schema(9));
-    saved.keep_files(unsupported.clone()).await.unwrap();
+    let unread = FileEvidence::Unproven(BTreeSet::from([(
+        coven_merge::Audience::Store,
+        coven_foundation::id_source::KeyId(uuid::Uuid::from_u128(6)),
+    )]));
+    saved.keep_files(unread.clone()).await.unwrap();
     let work = crate::test_utils::WorkCounter::new();
     db.test_track_work(work.clone()).await.unwrap();
     for _ in 0..3 {
         let saved = input(&db, "write", 1, false).await;
         assert_eq!(saved.ranges(0, 2).await.unwrap()[0].bytes, [1, 2]);
-        saved.keep_files(unsupported.clone()).await.unwrap();
+        saved.keep_files(unread.clone()).await.unwrap();
     }
     assert_eq!(work.take(), crate::test_utils::WorkCounts::default());
 }

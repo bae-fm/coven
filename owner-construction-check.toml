@@ -308,7 +308,7 @@ task_types = [
     "coven_sync_history::sequence_history::sequence_reload::snapshot::ReadSnapshot",
     "coven_sync_history::sequence_history::sequence_reload::snapshot::SelectedSnapshot",
     # One snapshot's staging: its records, from the first batch of its
-    # body to the load or file check that reads them.
+    # body to the load that reads them.
     "coven_database_owners::database::input_database::staging::SnapshotStaging",
     # One rebuild's store, in the real store's folder, until the rebuild
     # discards it (§18.3).

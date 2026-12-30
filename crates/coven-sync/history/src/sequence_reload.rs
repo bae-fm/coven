@@ -741,7 +741,7 @@ impl SequenceHistory {
             )
             .await;
         if let Err(error) = loaded {
-            return Err(self.judge_staged_body(error, &stored, ring, SyncError::from).await);
+            return Err(self.judge_staged_body(error, &stored, ring).await);
         }
         tracing::info!(
             store_rows = rows,
