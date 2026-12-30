@@ -14000,15 +14000,16 @@ connection at that bucket removes (§20.7).
 - **A device that has stopped for good.** Ben's phone lost its credentials,
   and Ana removed him. Ben enters his S3 key again, setup reads the removal,
   and the call fails with `StorageSetupError::Removed`. A device stops for
-  good when an admin removes it or its member, when a reset replaces it, when
-  another device replaces its member's keys with a pair it doesn't hold, when
-  history refuses its admission, or when it finds another copy using its id
-  (§14.1, §19.3). Setup on such a device ends. Its outcome is `Stopped`,
-  naming the stop, and setup's own copy of the credentials goes. A connection
-  that setup had committed before the stop stays, as on a stopped device with
-  no setup. Past the point of no return setup ends its record first and then
-  deletes its copy, as a refused claim does: deleted first, a crash between
-  the two would leave a finishing setup with nothing to connect with
+  good when its member or an admin removes it, when an admin removes its
+  member, when a reset replaces it, when another device replaces its member's
+  keys with a pair it doesn't hold, when history refuses its admission, or
+  when it finds another copy using its id (§10.1, §14.1, §19.3). Setup on
+  such a device ends. Its outcome is `Stopped`, naming the stop, and setup's
+  own copy of the credentials goes. A connection that setup had committed
+  before the stop stays, as on a stopped device with no setup. Past the point
+  of no return setup ends its record first and then deletes its copy, as a
+  refused claim does: deleted first, a crash between the two would leave a
+  finishing setup with nothing to connect with
   ([`early_forget_strands`](proofs/sequence/CovenSequence/Setup.lean)).
   A stop ends setup before the point of no return and after it, in the setup
   call and in the connection that resumes the setup. So setup checks its

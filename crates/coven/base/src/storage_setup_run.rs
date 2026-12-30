@@ -188,6 +188,19 @@ pub async fn settle_opened(
     if stop.is_none() && past_point {
         return Ok(true);
     }
+    let outcome = match stop {
+        Some(stop) => StorageSetupOutcome::Stopped(stop),
+        None => StorageSetupOutcome::Undone(UndoCause::Interrupted),
+    };
+    // Past its point a setup's row ends before its credentials go, as when a
+    // stop ends it in a session: a row still finishing connects with them.
+    let (ends_first, ends_last) = match past_point {
+        true => (running, None),
+        false => (None, running),
+    };
+    if let Some(journal) = ends_first {
+        journal.end(database, outcome.clone()).await?;
+    }
     let kept = keychain.clone();
     let bugs = database.bugs().clone();
     crate::task::blocking_completing("delete storage setup's credentials", bugs, move || {
@@ -197,11 +210,7 @@ pub async fn settle_opened(
         Ok::<_, KeyError>(())
     })
     .await??;
-    if let Some(journal) = running {
-        let outcome = match stop {
-            Some(stop) => StorageSetupOutcome::Stopped(stop),
-            None => StorageSetupOutcome::Undone(UndoCause::Interrupted),
-        };
+    if let Some(journal) = ends_last {
         journal.end(database, outcome).await?;
     }
     Ok(false)

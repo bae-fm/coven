@@ -156,10 +156,10 @@ async fn settle_opened_undoes_a_run_cut_before_its_point_and_keeps_one_cut_past_
     assert!(f.running().await);
 }
 
-/// Ana's phone applied the removal of this device and crashed before a
-/// reconnect's setup had ended. Opening the store ends the setup as stopped,
-/// on either side of its point of no return.
-async fn settle_opened_ends_a_reconnect_on_a_stopped_device_as_stopped(past_point: bool) {
+/// Ana's phone with a reconnect's setup journaled, `past_point` of no return
+/// or not, and the removal of this device applied: the phone crashed before
+/// the setup had ended.
+async fn stopped_reconnect(past_point: bool) -> (StoreFixture, Arc<StoreKeychain>, SetupJournal) {
     let f = StoreFixture::synced_on_s3().await;
     let retired = f.connections.retire().await;
     assert!(matches!(retired, Err(SyncError::Removed(Removal::Device))), "{retired:?}");
@@ -169,12 +169,13 @@ async fn settle_opened_ends_a_reconnect_on_a_stopped_device_as_stopped(past_poin
     if past_point {
         journal.claim(&f.database, location()).await.unwrap();
     }
+    (f, keychain, journal)
+}
 
-    assert!(!settle_opened(&f.database, &keychain).await.unwrap());
-    assert!(keychain.setup_credentials().unwrap().is_none());
+/// How `journal`'s setup ended, if it has.
+async fn outcome_of(f: &StoreFixture, journal: &SetupJournal) -> Option<StorageSetupOutcome> {
     let id = journal.id();
-    let outcome = f
-        .database
+    f.database
         .read(move |sql| {
             Ok::<_, DbError>(sql.query_row(
                 "SELECT outcome FROM coven_operations WHERE operation=?1",
@@ -183,9 +184,19 @@ async fn settle_opened_ends_a_reconnect_on_a_stopped_device_as_stopped(past_poin
             )?)
         })
         .await
-        .unwrap();
-    let stopped = StorageSetupOutcome::Stopped(DeviceStop::Removed(Removal::Device));
-    assert_eq!(outcome, Some(stopped));
+        .unwrap()
+}
+
+const REMOVED: StorageSetupOutcome =
+    StorageSetupOutcome::Stopped(DeviceStop::Removed(Removal::Device));
+
+/// Opening the store ends a reconnect on a stopped device as stopped, on
+/// either side of its point of no return.
+async fn settle_opened_ends_a_reconnect_on_a_stopped_device_as_stopped(past_point: bool) {
+    let (f, keychain, journal) = stopped_reconnect(past_point).await;
+    assert!(!settle_opened(&f.database, &keychain).await.unwrap());
+    assert!(keychain.setup_credentials().unwrap().is_none());
+    assert_eq!(outcome_of(&f, &journal).await, Some(REMOVED));
     f.close().await;
 }
 
@@ -194,4 +205,20 @@ coven_foundation::test_cases! {
     settle_opened_ends_a_reconnect_on_a_stopped_device_as_stopped;
     settle_opened_ends_a_stopped_reconnect_cut_before_its_point(false);
     settle_opened_ends_a_stopped_reconnect_cut_past_its_point(true);
+}
+
+/// The keychain refuses to delete the credentials of a stopped reconnect past
+/// its point of no return: its row has ended already, so no setup is left to
+/// finish without them, and the next open deletes them.
+#[tokio::test]
+async fn a_stopped_reconnect_past_its_point_ends_its_row_before_its_credentials_go() {
+    let (f, keychain, journal) = stopped_reconnect(true).await;
+    // Reading the credentials succeeds, and deleting them fails.
+    f.keychain().fail_operations_after(&[1]);
+    settle_opened(&f.database, &keychain).await.unwrap_err();
+    assert_eq!(outcome_of(&f, &journal).await, Some(REMOVED));
+    assert!(keychain.setup_credentials().unwrap().is_some());
+    assert!(!settle_opened(&f.database, &keychain).await.unwrap());
+    assert!(keychain.setup_credentials().unwrap().is_none());
+    f.close().await;
 }

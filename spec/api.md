@@ -5474,8 +5474,8 @@ loop {
     connection that would finish setup meets the refusal, the outcome alone
     carries it: the connection attempt goes on with the credentials the device
     had committed, or finds no storage set up.
-  - A device stops for good when, for one, an admin removes it or another
-    device replaces its member's keys. Setup on such a device ends on either
+  - A device stops for good when, for one, its member or an admin removes it,
+    or another device replaces its member's keys. Setup on such a device ends on either
     side of the point, outcome `Stopped` naming the stop, and setup's own
     credentials go. A connection that setup had committed stays. The call returns `Removed` for
     a removal and `Internal` for another stop, and the connection that would

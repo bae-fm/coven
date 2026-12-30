@@ -335,10 +335,12 @@ impl SequenceHistory {
     /// Stop for good once a store's history, read to the end of the
     /// sequence, binds its pair nowhere: the admission a join published it
     /// on was refused, and its device never became a member (§13.2, §14.1).
-    /// Only a pass, and the first load of a store a join published, check
-    /// this: every store a pass runs on has a pair its history binds first,
-    /// but a joined store's, while a creation that loses slot 1 never gets a
-    /// pass. No slot applies this stop, so it ends what the app journaled
+    /// A pass, the first load of a store a join published and a storage
+    /// setup's read check this. Every store a pass runs on has a pair its
+    /// history binds first, but a joined store's, while a creation that loses
+    /// slot 1 never gets a pass. A setup reads so on a reconnect alone, whose
+    /// store has a recorded location: its history binds the pair unless a
+    /// join's admission was refused. No slot applies this stop, so it ends what the app journaled
     /// and the invites the device made, as a stopped copy does; every pass
     /// finds it again. A failed write fails the handle with its cause, which
     /// every call reports.
