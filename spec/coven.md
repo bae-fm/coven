@@ -14316,6 +14316,17 @@ the app can't read or write them. §8 and §9 explain what each record is for.
   table. When a cell reads differently from what was written (a reference read as
   null, §9.1), this table keeps the written value by cell until the two agree
   again. A generated column has no cell, so it never has a written value (§8.1).
+- **`_coven_creations`:** one row per synced row whose first insert has applied,
+  by the row's audience, table and primary key. Each names the write whose insert
+  is the row's creation, and in `creator` the change that originally created the
+  row, whose author's member owns it (§9.6). A null `creator` means the named
+  write's own change of the row, under the table's current name. Coven stores the
+  change itself, as a write, a table, a primary key and an audience, when the
+  insert copied the row from another audience, or when the change used an earlier
+  name of the table. A migration that renames a table stores the change for each
+  of the table's creations, which then keep it through later renames. Coven keeps
+  the counted state aside beside the queue (§6.2), and
+  `_coven_published_creations` has the same columns for the creations in it.
 - **`_coven_lost`:** every lost value (B.3).
 - **`_coven_circle_deletions`:** the entry deleting each circle (§15.9).
 

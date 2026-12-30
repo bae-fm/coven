@@ -70,10 +70,9 @@ macro_rules! coven_published_tables {
                 key BLOB NOT NULL,
                 audience TEXT NOT NULL,
                 write_id BLOB NOT NULL,
-                creator BLOB NOT NULL,
-                PRIMARY KEY(table_name,key,audience)
+                creator BLOB,
+                PRIMARY KEY(audience,table_name,key)
             ) STRICT, WITHOUT ROWID;
-            CREATE INDEX _coven_published_creations_audience ON _coven_published_creations(audience,table_name,key);
         ");
     };
 }

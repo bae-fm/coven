@@ -89,6 +89,7 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
         .or_else(|| {
             coven_database_domains::history::authorship::scan_reason(file, template, sql, relation)
         })
+        .or_else(|| coven_database_domains::store::ownership::scan_reason(file, template, relation))
 }
 
 fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str> {

@@ -103,10 +103,12 @@ pub fn creations<E: From<DbError>>(
     mut visit: impl FnMut(Creation) -> Result<(), E>,
 ) -> Result<(), E> {
     db.for_each("SELECT c.table_name,c.key,c.write_id,c.creator FROM _coven_creations c WHERE c.audience=?1 AND NOT EXISTS(SELECT 1 FROM _coven_published_rows p WHERE p.table_name=c.table_name AND p.key=c.key AND p.audience=c.audience) UNION ALL SELECT table_name,key,write_id,creator FROM _coven_published_creations WHERE audience=?1 ORDER BY table_name,key",[audience],|r| hosted(|| {
-        visit(Creation {
-            row:RowId {table:r.get(0).map_err(DbError::from)?,key:r.get(1).map_err(DbError::from)?,audience:audience.clone()},
-            write:decoded(merge_fields::decode_write_id(&r.get::<_,Vec<u8>>(2).map_err(DbError::from)?)).map_err(DbError::from)?,
-            creator:decoded(merge_fields::decode_change_id(&r.get::<_,Vec<u8>>(3).map_err(DbError::from)?)).map_err(DbError::from)?,
-        })
+        let row = RowId {table:r.get(0).map_err(DbError::from)?,key:r.get(1).map_err(DbError::from)?,audience:audience.clone()};
+        let crate::store::ownership::Creation { write, creator } = crate::store::ownership::stored_creation(
+            &row,
+            &r.get::<_,Vec<u8>>(2).map_err(DbError::from)?,
+            r.get::<_,Option<Vec<u8>>>(3).map_err(DbError::from)?.as_deref(),
+        ).map_err(DbError::from)?;
+        visit(Creation { row, write, creator })
     })).map_err(Hosted::into_inner)
 }

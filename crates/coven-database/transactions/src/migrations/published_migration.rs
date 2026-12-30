@@ -91,6 +91,9 @@ pub fn carry(
         )?;
         coven_database_domains::history::published::put_row(db, state)
     })?;
+    for (old, _) in names.tables.iter().filter(|(old, new)| old != new) {
+        coven_database_domains::history::published::write_out_creators(db, old)?;
+    }
     db.batch("DROP TABLE temp._coven_carried_rows; CREATE TEMP TABLE _coven_carried_creations AS SELECT * FROM _coven_published_creations; CREATE INDEX temp._coven_carried_creations_table ON _coven_carried_creations(table_name); DELETE FROM _coven_published_creations")?;
     for (old, new) in &names.tables {
         db.execute("INSERT INTO _coven_published_creations SELECT ?2,key,audience,write_id,creator FROM temp._coven_carried_creations WHERE table_name=?1",params![old,new])?;

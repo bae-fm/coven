@@ -11,10 +11,9 @@ macro_rules! coven_creations_tables {
                 key BLOB NOT NULL,
                 audience TEXT NOT NULL,
                 write_id BLOB NOT NULL CHECK(length(write_id)=16),
-                creator BLOB NOT NULL,
-                PRIMARY KEY(table_name,key,audience)
+                creator BLOB,
+                PRIMARY KEY(audience,table_name,key)
             ) STRICT, WITHOUT ROWID;
-            CREATE INDEX _coven_creations_audience ON _coven_creations(audience,table_name,key);
         "
         );
     };

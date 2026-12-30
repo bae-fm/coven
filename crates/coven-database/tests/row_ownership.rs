@@ -1,13 +1,15 @@
 //! Which device or member owns a synced row, and how a write or a loaded snapshot keeps that owner.
 use coven_database::test_support::lean::{insert, SCHEMA};
 use coven_database::test_support::snapshots::{frames, load_one, stream};
-use coven_database::test_support::sql;
 use coven_database::test_support::TestStore;
+use coven_database::test_support::{records, sql};
 use coven_database::StoreDatabase;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_domains::store::ownership::*;
+use coven_database_transactions::DownloadedWriteStream;
 use coven_format::write_sources::ChangeId;
+use coven_foundation::id_source::{CircleId, SequentialIds};
 use coven_merge::{Audience, RowId, WriteId};
 
 fn owned() -> Vec<SyncedTable> {
@@ -154,6 +156,173 @@ async fn a_table_rename_keeps_the_original_creation() {
     assert_eq!(selected(&db, &renamed), Some(original));
     assert_eq!(selected(&db, &row(0)), None);
     db.close().await.unwrap();
+}
+
+/// A row that an older app inserts under a table's earlier name, once this
+/// device has renamed the table, keeps that name as its creator's (§18.4).
+#[tokio::test]
+async fn an_old_insert_into_a_renamed_table_names_the_earlier_table() {
+    let store = TestStore::new();
+    let db = store
+        .builder(
+            vec![SyncedTable::new("items", RowIdentity::SharedKey).owner_only()],
+            vec![
+                coven_database_transactions::Migration::addition(1, "schema", SCHEMA),
+                coven_database_transactions::Migration::breaking(
+                    2,
+                    "rename",
+                    "ALTER TABLE rows RENAME TO items",
+                    coven_database_base::OldWrites::Convert(std::sync::Arc::new(|change| {
+                        change.table = "items".into();
+                        Ok(())
+                    })),
+                    owned(),
+                ),
+            ],
+        )
+        .open()
+        .await
+        .unwrap();
+    // The store has been raised to the version of the rename.
+    db.install_schema_fixture(Audience::Store, 2, 0).await.unwrap();
+    let theirs = insert(0, 0);
+    TestStore::register(&db, theirs.header.position.device, 1);
+    db.receive(theirs.clone().into()).await.unwrap();
+    let renamed = RowId { table: "items".into(), ..row(0) };
+    assert_eq!(selected(&db, &renamed), Some(own(theirs.header.position, row(0))));
+    db.close().await.unwrap();
+}
+
+/// The creation that `table` stores of the only row it has.
+fn only(db: &StoreDatabase, table: &'static str) -> (RowId, Creation) {
+    db.inspect_writer(|c, _| {
+        c.query_row(
+            &format!("SELECT table_name,key,audience,write_id,creator FROM {table}"),
+            [],
+            |r| {
+                let row = RowId { table: r.get(0)?, key: r.get(1)?, audience: r.get(2)? };
+                let creation = stored_creation(
+                    &row,
+                    &r.get::<_, Vec<u8>>(3)?,
+                    r.get::<_, Option<Vec<u8>>>(4)?.as_deref(),
+                )
+                .unwrap();
+                Ok((row, creation))
+            },
+        )
+        .unwrap()
+    })
+}
+
+/// A migration that renames a table while an edit of its row waits in the
+/// queue keeps the original name in both records of the row's creation: the
+/// row's own, and the one the counted state keeps beside the queue. A rename
+/// back to the first name keeps it too.
+#[tokio::test]
+async fn renames_beside_a_waiting_edit_keep_both_creations() {
+    let store = TestStore::new();
+    let declared = |table: &str| vec![SyncedTable::new(table, RowIdentity::SharedKey).owner_only()];
+    let mut migrations =
+        vec![coven_database_transactions::Migration::addition(1, "schema", SCHEMA)];
+    let db = store.builder(declared("rows"), migrations.clone()).open().await.unwrap();
+    let theirs = insert(0, 0);
+    TestStore::register(&db, store.device(), 1);
+    TestStore::register(&db, theirs.header.position.device, 1);
+    db.receive_stream(stream(&theirs), || Ok(())).await.unwrap();
+    sql(&db, "UPDATE rows SET a='queued' WHERE id='0'").await.unwrap();
+    let original = own(theirs.header.position, row(0));
+    for table in ["_coven_creations", "_coven_published_creations"] {
+        assert_eq!(only(&db, table), (row(0), original.clone()), "{table}");
+    }
+    db.close().await.unwrap();
+
+    for (version, from, to) in [(2, "rows", "items"), (3, "items", "rows")] {
+        migrations.push(coven_database_transactions::Migration::breaking(
+            version,
+            to,
+            if to == "items" {
+                "ALTER TABLE rows RENAME TO items"
+            } else {
+                "ALTER TABLE items RENAME TO rows"
+            },
+            coven_database_base::OldWrites::Drop,
+            declared(from),
+        ));
+        let db = store.builder(declared(to), migrations.clone()).open().await.unwrap();
+        let renamed = RowId { table: to.into(), ..row(0) };
+        for table in ["_coven_creations", "_coven_published_creations"] {
+            assert_eq!(only(&db, table), (renamed.clone(), original.clone()), "{table} at {to}");
+        }
+        db.close().await.unwrap();
+    }
+}
+
+/// A row that its owner moves into a circle is a copy whose creation names the
+/// store row's. The device that moves it, one that receives the write and one
+/// that loads both audiences' snapshots store the same creation of each row.
+#[tokio::test]
+async fn a_copy_keeps_its_creator_through_writes_and_snapshots() {
+    const NOTE: &str = "00000000-0000-4000-8000-000000000001";
+    let garden = CircleId(uuid::Uuid::from_u128(10));
+    let ids = SequentialIds::new();
+    let stores = [(); 3].map(|()| TestStore::with_ids(&ids));
+    let mut devices = Vec::new();
+    for store in &stores {
+        let tables = vec![SyncedTable::new("notes", RowIdentity::IndependentUuid)
+            .owner_only()
+            .audience_column("audience")];
+        let db = store
+            .schema(
+                tables,
+                "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL)",
+            )
+            .await
+            .unwrap();
+        store.join_circle(&db, garden);
+        for of in &stores {
+            TestStore::register(&db, of.device(), 1);
+        }
+        devices.push(db);
+    }
+    let [mover, receiver, loader] = &devices[..] else { unreachable!("three stores opened") };
+    sql(mover, "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001','store')")
+        .await
+        .unwrap();
+    sql(mover, "UPDATE notes SET audience='00000000-0000-0000-0000-00000000000a'").await.unwrap();
+    let written = records(mover);
+    for record in &written {
+        receiver.receive_stream(stream(record), || Ok(())).await.unwrap();
+    }
+    let circle = Audience::Circle(garden);
+    let mut snapshots = Vec::new();
+    for audience in [Audience::Store, circle.clone()] {
+        let frames = frames(mover, audience).await;
+        snapshots.push(frames.input());
+    }
+    let reload = coven_database::test_support::reload(
+        loader,
+        snapshots,
+        Vec::<DownloadedWriteStream<std::io::Cursor<Vec<u8>>>>::new(),
+        std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
+    )
+    .await;
+    loader
+        .load_snapshots::<coven_database::test_support::pending::Record, _>(reload, None)
+        .await
+        .unwrap();
+    let [stored, copied] = [Audience::Store, circle].map(|audience| RowId {
+        audience,
+        ..coven_database::test_support::store_row("notes", NOTE)
+    });
+    let created = own(written[0].header.position, stored.clone());
+    let copy = Creation { write: written[1].header.position, creator: created.creator.clone() };
+    for (device, db) in devices.iter().enumerate() {
+        assert_eq!(selected(db, &stored), Some(created.clone()), "device {device}");
+        assert_eq!(selected(db, &copied), Some(copy.clone()), "device {device}");
+    }
+    for db in devices {
+        db.close().await.unwrap();
+    }
 }
 
 /// A creation still in the local queue is provisional. When a published

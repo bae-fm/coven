@@ -69,7 +69,7 @@ fn create_staged(
         "CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,generation BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL);
          CREATE TEMP TABLE {}(table_name TEXT NOT NULL,column_name TEXT NOT NULL,PRIMARY KEY(table_name,column_name)) WITHOUT ROWID;
          CREATE TEMP TABLE {}(device BLOB NOT NULL,number BLOB NOT NULL,table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,ended BLOB NOT NULL,column_name TEXT,foreign_key BLOB,incarnation BLOB,reference BLOB);
-         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,write_id BLOB NOT NULL,creator BLOB NOT NULL);
+         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,write_id BLOB NOT NULL,creator BLOB);
          CREATE TEMP TABLE {}(section INTEGER NOT NULL,evidence INTEGER NOT NULL CHECK(evidence IN (0,1)),record BLOB NOT NULL);",
         name("generations"),
         name("columns"),
@@ -665,7 +665,11 @@ impl RecordStaging<'_> {
                         creation.row.key,
                         &creation.row.audience,
                         encoded(merge_fields::encode_write_id(&creation.write))?,
-                        encoded(merge_fields::encode_change_id(&creation.creator))?
+                        coven_database_domains::store::ownership::stored_creator(
+                            &creation.row,
+                            creation.write,
+                            &creation.creator,
+                        )?
                     ],
                 )?;
                 return Ok(Ok(()));

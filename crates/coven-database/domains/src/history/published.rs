@@ -449,6 +449,17 @@ fn with_referenced(schema: &Schema, mut tables: BTreeSet<String>) -> BTreeSet<St
     tables
 }
 
+/// Write out the creators that the kept creations of `table` leave implied,
+/// before a migration changes the table's name (§18.4).
+pub fn write_out_creators(db: &StoreSql, table: &str) -> Result<(), DbError> {
+    crate::store::ownership::write_out_creators(
+        db,
+        table,
+        "SELECT key,audience,write_id FROM _coven_published_creations WHERE table_name=?1 AND creator IS NULL",
+        "UPDATE _coven_published_creations SET creator=?4 WHERE audience=?3 AND table_name=?1 AND key=?2",
+    )
+}
+
 /// Forget the published state.
 pub fn clear(db: &StoreSql) -> Result<(), DbError> {
     crate::history::forget_entries::unnamed_by_published(db, None)?;
@@ -663,6 +674,8 @@ pub fn scan_reason(file: &str, template: &str, sql: &str, relation: &str) -> Opt
     Some("releasing the counted projection clears all of its retained records"),
 ("published.rs", "SELECT table_name,key,audience FROM _coven_published_rows UNION SELECT table_name,key,audience FROM _coven_published_losses UNION SELECT table_name,key,audience FROM _coven_published_dropped", "_coven_published_rows" | "_coven_published_losses" | "_coven_published_dropped") =>
     Some("restoration visits every saved row identity"),
+("published.rs", "SELECT key,audience,write_id FROM _coven_published_creations WHERE table_name=?1 AND creator IS NULL", "_coven_published_creations") =>
+    Some("once per table that a migration renames: visit its kept creations"),
 ("published.rs", "SELECT table_name,key,audience FROM _coven_published_rows", "_coven_published_rows") =>
     Some("the counted removals start from every kept row"),
 ("published.rs", "SELECT DISTINCT lower(table_name) FROM _coven_columns WHERE synced=1", "_coven_columns") =>
