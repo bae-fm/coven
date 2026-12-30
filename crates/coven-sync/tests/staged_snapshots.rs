@@ -82,12 +82,7 @@ async fn a_store_damaged_in_a_load_fails_the_reload() {
         db.on_test_point(|db, name| {
             if name == "load began" {
                 // The load's own transaction, which rolls it back.
-                db.batch(
-                    "PRAGMA ignore_check_constraints=ON;
-                 UPDATE _coven_sequence SET applied=x'00';
-                 PRAGMA ignore_check_constraints=OFF;",
-                )
-                .unwrap();
+                coven_database::damage_applied(db);
             }
         })
     });

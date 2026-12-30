@@ -73,6 +73,8 @@ pub use coven_database_base::{
 };
 
 #[cfg(any(test, feature = "test-utils"))]
+pub use coven_database_base::sequence::damage_applied;
+#[cfg(any(test, feature = "test-utils"))]
 pub use coven_database_base::sqlite_error_is_interrupted;
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database_owners::test_utils;

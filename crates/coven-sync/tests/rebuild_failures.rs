@@ -224,13 +224,7 @@ async fn an_install_stopped_by_the_device_leaves_the_circle_waiting(stop: Stop) 
                         db.batch(&format!("PRAGMA max_page_count={pages}")).unwrap();
                     }
                     // The load's own transaction, which rolls it back.
-                    _ => db
-                        .batch(
-                            "PRAGMA ignore_check_constraints=ON;
-                 UPDATE _coven_sequence SET applied=x'00';
-                 PRAGMA ignore_check_constraints=OFF;",
-                        )
-                        .unwrap(),
+                    _ => coven_database::damage_applied(db),
                 }
             })
         }),

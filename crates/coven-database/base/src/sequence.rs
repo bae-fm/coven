@@ -28,6 +28,17 @@ pub fn set_applied(db: &StoreSql, slot: u64) -> Result<(), DbError> {
     Ok(())
 }
 
+/// Replace the newest applied slot with a value that no longer decodes, which
+/// the table's check refuses.
+#[cfg(any(test, feature = "test-utils"))]
+pub fn damage_applied(db: &StoreSql) {
+    db.batch(
+        "PRAGMA ignore_check_constraints=ON; UPDATE _coven_sequence SET applied=x'00' WHERE singleton=1;
+         PRAGMA ignore_check_constraints=OFF;",
+    )
+    .unwrap()
+}
+
 /// Each device's last claim, as this device recorded it.
 pub fn claims(db: &StoreSql) -> Result<Vec<LastClaim>, DbError> {
     Ok(db.query(
