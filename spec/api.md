@@ -5485,12 +5485,12 @@ loop {
     before its point of no return,
     outcome `Undone(Interrupted)`, and leaves one past it running. It ends a
     reconnect on either side of its point as `Stopped` when the applied state
-    stops the device. For a setup left running, the first
-    connection attempt after `start_sync` connects with setup's own
-    credentials, settles its claim and finishes it. Another setup meanwhile
-    fails with `SetupRunning`. When a failure that a person clears holds that
-    attempt, such as storage refusing permission, the app calls `start_sync`
-    once the person has cleared it, and the attempt tries again.
+    stops the device. For a setup left running, the first connection attempt
+    after `start_sync` connects with setup's own credentials, settles its
+    claim and finishes it, as `unlock_store_key` does too. Another setup
+    meanwhile fails with `SetupRunning`. When a failure that a person clears
+    holds that attempt, such as storage refusing permission, the app calls
+    `start_sync` once the person has cleared it, and the attempt tries again.
 - The app calls `authenticate(access)` on the handle before OAuth setup.
   Coven owns the request, checked redirect and code exchange. The builder's
   presenter opens the page and returns the redirect or cancellation; it receives
@@ -7109,6 +7109,9 @@ impl CovenHandle {
 
     /// Opens store keys from their copies sealed to this member in storage
     /// (§12.1), keeps them in custody, and connects without starting sync.
+    /// With a storage setup still finishing, it connects with that setup's
+    /// credentials and finishes it, also on a device that has committed none,
+    /// and returns the location of that connection (§20.8).
     /// Uses the member-key session already held at open; it does not unlock
     /// custody again. Key selection follows §12.2; other waits remain in pending().
     /// A member removed from the store gets `Removed`, also when a floor

@@ -13967,6 +13967,11 @@ connection at that bucket removes (§20.7).
   failure is one a person clears, such as storage refusing permission, the
   connection waits: Ana fixes the permission at the provider, her app starts
   sync, and the connection finishes the setup (§6.7).
+  Unlocking the store keys connects too, and so finishes the setup, on a
+  device that has committed no credentials as well. Ben's phone lost its
+  credentials, and a reconnect was cut past the point with no store key in
+  custody: sync can't start without the key, so an unlock that asked for
+  committed credentials first would leave the setup finishing for good.
   Opening also ends a reconnect, on either side of its point, as `Stopped`
   when the applied state stops the device (below).
 - **A reconnect that fails past the point.** Ana's laptop syncs already when

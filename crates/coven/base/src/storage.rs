@@ -565,13 +565,13 @@ impl StorageConnections {
     /// Read the store's keys into this session and connect.
     pub async fn unlock(self: &Arc<Self>) -> Result<ConnectedStorage, StoreKeyUnlockError> {
         self.call(|owner| async move {
-            let data = owner
-                .codes
-                .connection()
-                .await
-                .map_err(unlock_error)?
-                .ok_or(StoreKeyUnlockError::NoStorage)?;
-            let config = data.location.clone();
+            // A setup still finishing connects with its own credentials, so
+            // this device may have committed none (§20.8).
+            if !owner.runs.setup_finishing()
+                && owner.codes.connection().await.map_err(unlock_error)?.is_none()
+            {
+                return Err(StoreKeyUnlockError::NoStorage);
+            }
             let mut live = owner.live.lock().await;
             owner.release(&mut live).await.map_err(unlock_error)?;
             owner.connect(&mut live).await.map_err(unlock_error)?;
@@ -592,7 +592,14 @@ impl StorageConnections {
             }
             // Connected without syncing.
             owner.publish_released(Ok(())).await.map_err(unlock_error)?;
-            Ok(ConnectedStorage { storage: config, key_state: StoreKeyState::Available })
+            let location =
+                owner.codes.location().await.map_err(unlock_error)?.ok_or_else(|| {
+                    unlock_error(
+                        DbError::Invariant { what: "a connected store records its location" }
+                            .into(),
+                    )
+                })?;
+            Ok(ConnectedStorage { storage: location, key_state: StoreKeyState::Available })
         })
         .await
     }

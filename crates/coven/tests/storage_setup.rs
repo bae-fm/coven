@@ -551,3 +551,27 @@ coven_foundation::test_cases! {
     a_reconnect_whose_claim_loses_its_slot_to_its_members_removal_ends_as_stopped(Removal::Member, true);
     a_reconnect_whose_claim_loses_its_slot_to_its_devices_removal_ends_as_stopped(Removal::Device, true);
 }
+
+/// Ben's phone lost its credentials, and the app is killed once a reconnect
+/// has passed its point of no return, with no store key in custody, so sync
+/// can't start. Unlocking connects with the setup's credentials, which
+/// finishes the setup.
+#[tokio::test]
+async fn a_setup_cut_past_its_point_is_finished_by_an_unlock() {
+    let mut network = Network::new(2).await;
+    lose_bens_credentials(&mut network).await;
+    let ben = &network.devices[1];
+    ben.handle.test_setup_hook(SetupHook::Crash(SetupStop::Claiming));
+    reconnect(ben, "member-1").await.unwrap_err();
+    ben.handle.forget_store_keys().await.unwrap();
+    reopen_ben(&mut network).await;
+
+    let ben = &network.devices[1];
+    let unlocked = ben.handle.unlock_store_key().await.unwrap();
+    assert_eq!(unlocked.storage, ben.storage.config());
+    assert_eq!(unlocked.key_state, StoreKeyState::Available);
+    assert_eq!(ended(&ben.handle).await, StorageSetupOutcome::Satisfied);
+    assert!(ben.app.store_keychain(ben.store).storage_credentials().unwrap().is_some());
+    assert!(!candidate_kept(&ben.app, ben.store));
+    network.close().await;
+}
