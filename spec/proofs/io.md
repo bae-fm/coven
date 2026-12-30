@@ -532,14 +532,15 @@ garbles a read on its way: the pass fails as a read and the next applies the
 slot, and a garbled copy an earlier build refused is applied after another build rechecks
 it.
 
-A refusal also forgets what the device saw of the slot. A slot object never
-changes, so a read that sees another size or publication time than the recorded
-one fails, and records nothing. A read that a load sent ahead and dropped can
-still be recording as the refusal comes. Forgetting once it has recorded leaves
-no record, so the next read takes what storage holds
-(`waited_forget_reads_afresh`); forgetting at once, it records the replaced
-object afterwards, and the right object is refused (`early_forget_strands`), by
-that read and every later one (`refused_read_stays_refused`).
+When a stored slot differs from the one that the device applied there (§16.4),
+the device also forgets the size and publication time that it saw. A slot object
+never changes, so a read that sees another size or publication time than the
+recorded one fails, and records nothing. A load can drop a read that it sent
+ahead while that read is still recording. If the device forgets after that read
+has recorded, no record remains, and the next read takes what storage holds
+(`waited_forget_reads_afresh`). If the device forgets at once, the dropped read
+records the replaced object afterwards. The next read and every later one then
+refuse the right object (`early_forget_strands`, `refused_read_stays_refused`).
 `database::input_database::tests::forgetting_slots_waits_for_an_observation_its_caller_dropped`
 forgets while a dropped observation still waits to record.
 

@@ -325,45 +325,62 @@ async fn a_floor_past_a_slot_forgets_its_record() {
 
 /// An observation whose caller stopped waiting records all the same, so
 /// forgetting the slot's records waits for it (§19.1).
-#[tokio::test]
-async fn forgetting_slots_waits_for_an_observation_its_caller_dropped() {
-    let store = TestStore::new();
-    let db = store.builder(vec![], vec![]).open().await.unwrap();
-    let slot = Slot::new(3).unwrap();
-    let path = ObjectPath::slot(crate::test_support::store_id(), slot.into()).as_str().to_owned();
-    let inputs = db.inner.read().unwrap().as_ref().unwrap().inputs.database.clone();
-    // Hold the input database's one reader, which an observation asks first.
-    let (entered, wait_entered) = std::sync::mpsc::channel();
-    let (release, wait_release) = std::sync::mpsc::channel();
-    let held = inputs.clone();
-    let holder = std::thread::spawn(move || {
-        read_local(&held, |_, _| {
-            entered.send(()).unwrap();
-            wait_release.recv_timeout(HANG_GUARD).unwrap();
-            Ok(())
-        })
-        .unwrap();
-    });
-    wait_entered.recv_timeout(HANG_GUARD).unwrap();
-    let waiting = inputs.read().unwrap().as_ref().unwrap().observe_next_reader_wait();
-    let mut observing = Box::pin(db.observe_input(path.clone(), vec![1], vec![1], false));
-    tokio::select! {
-        biased;
-        _ = &mut observing => panic!("the observation had no reader to ask"),
-        () = std::future::ready(()) => {}
-    }
-    tokio::time::timeout(HANG_GUARD, waiting).await.unwrap().unwrap();
-    drop(observing);
+#[test]
+fn forgetting_slots_waits_for_an_observation_its_caller_dropped() {
+    // Two blocking threads: the held observation takes one, so the other runs
+    // the calls queued after it one at a time, in order.
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(2)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let store = TestStore::new();
+            let db = store.builder(vec![], vec![]).open().await.unwrap();
+            let slot = Slot::new(3).unwrap();
+            let path = ObjectPath::slot(crate::test_support::store_id(), slot.into());
+            let path = path.as_str().to_owned();
+            let inputs = db.inner.read().unwrap().as_ref().unwrap().inputs.database.clone();
+            // Hold the input database's one reader, which an observation asks
+            // first.
+            let (entered, wait_entered) = std::sync::mpsc::channel();
+            let (release, wait_release) = std::sync::mpsc::channel();
+            let held = inputs.clone();
+            let holder = std::thread::spawn(move || {
+                read_local(&held, |_, _| {
+                    entered.send(()).unwrap();
+                    wait_release.recv_timeout(HANG_GUARD).unwrap();
+                    Ok(())
+                })
+                .unwrap();
+            });
+            wait_entered.recv_timeout(HANG_GUARD).unwrap();
+            let waiting = inputs.read().unwrap().as_ref().unwrap().observe_next_reader_wait();
+            let mut observing = Box::pin(db.observe_input(path.clone(), vec![1], vec![1], false));
+            tokio::select! {
+                biased;
+                _ = &mut observing => panic!("the observation had no reader to ask"),
+                () = std::future::ready(()) => {}
+            }
+            tokio::time::timeout(HANG_GUARD, waiting).await.unwrap().unwrap();
+            drop(observing);
 
-    let mut forgetting = Box::pin(db.forget_slot_inputs_from(slot));
-    // Start forgetting while the observation waits for the reader.
-    tokio::select! {
-        biased;
-        _ = &mut forgetting => panic!("forgot before the observation recorded"),
-        () = std::future::ready(()) => {}
-    }
-    release.send(()).unwrap();
-    forgetting.await.unwrap();
-    holder.join().unwrap();
-    assert!(db.retained_observation(path).await.unwrap().is_none());
+            let mut forgetting = Box::pin(db.forget_slot_inputs_from(slot));
+            tokio::select! {
+                biased;
+                _ = &mut forgetting => panic!("forgot before the observation recorded"),
+                () = std::future::ready(()) => {}
+            }
+            // A delete that the first poll queued has run once this has.
+            db.call(|_| Ok::<_, DbError>(())).await.unwrap();
+            tokio::select! {
+                biased;
+                _ = &mut forgetting => panic!("forgot before the observation recorded"),
+                () = std::future::ready(()) => {}
+            }
+            release.send(()).unwrap();
+            forgetting.await.unwrap();
+            holder.join().unwrap();
+            assert!(db.retained_observation(path).await.unwrap().is_none());
+        });
 }

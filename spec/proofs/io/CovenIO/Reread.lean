@@ -312,17 +312,19 @@ theorem unchecked_load_installs_damage :
 theorem checked_load_fails_damage : loadStaged damagedStaging = none := by
   decide
 
-/-! A refusal also forgets what the device saw of the slot: a slot object
-never changes, so a read that sees another size or publication time than the
-recorded one fails, and records nothing (`accepts`, `record`). The reads that a
-load sends ahead record what they saw, and one that the load dropped can still
-be doing so as the refusal comes (`Sights.underWay`).
+/-! When a stored slot differs from the one the device applied there (§16.4),
+the device also forgets what it saw of the slot. A slot object never changes,
+so a read that sees another size or publication time than the recorded one
+fails, and records nothing (`accepts`, `record`). The reads that a load sends
+ahead record what they saw, and one that the load dropped can still be doing so
+when the device forgets (`Sights.underWay`).
 
-Proved here: forgetting once those reads have recorded leaves no record, so the
-next read takes whatever storage holds (`waited_forget_reads_afresh`).
-Forgetting at once, a read under way records the replaced object afterwards,
-and the right object is refused (`early_forget_strands`), by that read and
-every later one (`refused_read_stays_refused`). -/
+Proved here: if the device forgets once those reads have recorded, no record
+remains, so the next read takes whatever storage holds
+(`waited_forget_reads_afresh`). If it forgets at once, a read under way records
+the replaced object afterwards, and that record refuses the right object
+(`early_forget_strands`), for that read and every later one
+(`refused_read_stays_refused`). -/
 
 /-- One slot on a device: the sight it recorded, and those that reads under
 way are about to record. -/
