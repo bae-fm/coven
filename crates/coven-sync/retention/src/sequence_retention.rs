@@ -130,7 +130,7 @@ impl Retention {
             )
             .await;
             self.history
-                .settle_resumed(record.id, OperationKind::RetainSequence, result, ring)
+                .settle_resumed(session, record.id, OperationKind::RetainSequence, result, ring)
                 .await?;
         }
         Ok(())

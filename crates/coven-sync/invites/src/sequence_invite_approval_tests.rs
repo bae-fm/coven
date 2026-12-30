@@ -172,12 +172,22 @@ async fn an_approval_under_way_refuses_the_apps_decisions() {
     }
 }
 
-/// Ana's approval claims the admission's slot, and applying it fails. The
-/// pass fails, since the slot it claimed has not applied, and the invite
-/// keeps no record of it: the next pass applies the slot and ends the
-/// approval (§11.4).
-#[tokio::test]
-async fn a_claimed_slot_that_fails_to_apply_fails_the_pass() {
+/// What goes wrong once the create of the admission's slot is under way.
+enum AfterClaim {
+    /// The slot lands, and reading the floor to settle it fails.
+    FloorUnread,
+    /// Bytes no device can open take the slot first.
+    SlotUnreadable,
+    /// The slot lands and settles, and applying it fails.
+    ApplyFails,
+}
+
+/// Ana's approval claims the admission's slot, and reading or applying that
+/// slot fails. The pass fails, since the slot it claimed is taken and has not
+/// applied, and the invite keeps no record of it: once the failure ends, a
+/// later pass applies the slot and ends the approval (§11.4).
+async fn a_claimed_slot_left_unapplied_fails_the_pass(failure: AfterClaim) {
+    use coven_storage::test_utils::Faults;
     let group = InvitesGroup::shared();
     let ana = group.created().await;
     let invite = invite(&ana).await;
@@ -185,14 +195,44 @@ async fn a_claimed_slot_that_fails_to_apply_fails_the_pass() {
     ana.invites.pass().await.unwrap();
     approve(&ana, &requests(&ana).await.remove(0)).await;
     let applied = ana.database.applied_slot().await.unwrap();
-    ana.database.inspect_writer(|db, _| {
-        db.batch(
-            "CREATE TEMP TRIGGER fail_apply BEFORE UPDATE OF applied ON main._coven_sequence
-             BEGIN SELECT RAISE(ABORT,'injected apply failure'); END;",
-        )
-        .unwrap();
+    let slot = ObjectPath::slot(group.store, (applied + 1).try_into().unwrap());
+    if matches!(failure, AfterClaim::ApplyFails) {
+        ana.database.inspect_writer(|db, _| {
+            db.batch(
+                "CREATE TEMP TRIGGER fail_apply BEFORE UPDATE OF applied ON main._coven_sequence
+                 BEGIN SELECT RAISE(ABORT,'injected apply failure'); END;",
+            )
+            .unwrap();
+        });
+    }
+    let (posting, posted) = tokio::sync::oneshot::channel();
+    let (resume, held) = tokio::sync::oneshot::channel();
+    group
+        .storage
+        .hold_next_creation(coven_storage::ObjectPrefix::all(group.store), posting, held)
+        .await;
+    let (failed, ()) = tokio::join!(ana.invites.pass(), async {
+        posted.await.unwrap();
+        match failure {
+            AfterClaim::FloorUnread => {
+                ana.storage
+                    .set_faults(Faults {
+                        read_failures: [(
+                            ObjectPath::floor(group.store),
+                            coven_storage::StorageFailure::Network,
+                        )]
+                        .into(),
+                        ..Faults::none()
+                    })
+                    .await;
+            }
+            AfterClaim::SlotUnreadable => {
+                group.storage.create(&slot, b"not a slot").await.unwrap();
+            }
+            AfterClaim::ApplyFails => (),
+        }
+        resume.send(()).unwrap();
     });
-    let failed = ana.invites.pass().await;
     assert!(failed.is_err(), "{failed:?}");
     assert_eq!(ana.database.applied_slot().await.unwrap(), applied);
     let operation = ana
@@ -205,16 +245,37 @@ async fn a_claimed_slot_that_fails_to_apply_fails_the_pass() {
         .unwrap()
         .id;
     assert_eq!(ana.database.operation_pending::<PendingRecord>(operation).await.unwrap(), None);
-    ana.database.inspect_writer(|db, _| db.batch("DROP TRIGGER fail_apply;").unwrap());
-    ana.invites.pass().await.unwrap();
-    assert!(listed(&ana).await.is_empty());
-    assert_eq!(
-        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
-        JoinOutcome::Admitted
-    );
+    let recovers = match failure {
+        AfterClaim::FloorUnread => {
+            ana.storage.set_faults(Faults::none()).await;
+            true
+        }
+        AfterClaim::ApplyFails => {
+            ana.database.inspect_writer(|db, _| db.batch("DROP TRIGGER fail_apply;").unwrap());
+            true
+        }
+        // No later pass can apply bytes no device opens.
+        AfterClaim::SlotUnreadable => false,
+    };
+    if recovers {
+        ana.invites.pass().await.unwrap();
+        assert!(listed(&ana).await.is_empty());
+        assert_eq!(
+            carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
+            JoinOutcome::Admitted
+        );
+    }
     for device in [&ana, &carol.device] {
         device.database.close().await.unwrap();
     }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_claimed_slot_left_unapplied_fails_the_pass;
+    a_claim_whose_floor_read_fails_fails_the_pass(AfterClaim::FloorUnread);
+    a_claim_whose_slot_is_unreadable_fails_the_pass(AfterClaim::SlotUnreadable);
+    a_claim_whose_slot_fails_to_apply_fails_the_pass(AfterClaim::ApplyFails);
 }
 
 /// Ana's approval posts one slot, the admission carrying Carol's copies.

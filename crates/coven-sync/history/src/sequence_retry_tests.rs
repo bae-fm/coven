@@ -211,8 +211,9 @@ async fn a_bug_a_resumed_operation_hit_reaches_the_sink_once() {
     let id = ana.database().start_operation(operation("failing")).await.unwrap();
     let kind = coven_sync_base::OperationKind::RetainFiles;
     let bug = coven_foundation::task::Bug::new("resume an operation", "the attempt broke");
+    let session = ana.history.lock().await;
     ana.history
-        .settle_resumed(id, kind, Err(SyncError::Bug(bug.clone())), &group.ring)
+        .settle_resumed(&session, id, kind, Err(SyncError::Bug(bug.clone())), &group.ring)
         .await
         .unwrap();
     assert!(ana.database().operation_pending::<PendingRecord>(id).await.unwrap().is_some());
@@ -220,7 +221,7 @@ async fn a_bug_a_resumed_operation_hit_reaches_the_sink_once() {
 
     ana.database().finish_operation(id).await.unwrap();
     ana.history
-        .settle_resumed(id, kind, Err(SyncError::Bug(bug.clone())), &group.ring)
+        .settle_resumed(&session, id, kind, Err(SyncError::Bug(bug.clone())), &group.ring)
         .await
         .unwrap();
     assert_eq!(group.bugs.take(), [bug]);

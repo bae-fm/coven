@@ -184,7 +184,13 @@ impl Keys {
             )
             .await;
             self.history
-                .settle_resumed(record.id, OperationKind::ReplaceMemberKeys, result.map(drop), ring)
+                .settle_resumed(
+                    session,
+                    record.id,
+                    OperationKind::ReplaceMemberKeys,
+                    result.map(drop),
+                    ring,
+                )
                 .await?;
         }
         Ok(())
@@ -298,9 +304,14 @@ impl Keys {
                     self.history.retry_operation(entry).await?;
                     self.operations.run_administration(session, ring, &identity, entry).await
                 }
-                (None, _) => {
+                (None, Advancer::Call) => {
                     self.operations
                         .start_request(session, ring, &identity, request, MEMBER_KEYS)
+                        .await
+                }
+                (None, Advancer::Pass) => {
+                    self.operations
+                        .start_request_in_pass(session, ring, &identity, request, MEMBER_KEYS)
                         .await
                 }
             };

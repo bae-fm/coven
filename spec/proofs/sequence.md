@@ -1403,7 +1403,7 @@ with its record, and the pass goes on.
   failure with the operation's record lets the pass that claimed the slot end
   synced with the slot unapplied.
 
-The model has one claim and its slot, and not why a step failed.
+The model has one claim open at a time, and it leaves out why a step failed.
 
 ## Invites and the app's operations
 

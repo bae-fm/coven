@@ -284,8 +284,7 @@ impl Invites {
                 continue;
             }
             if let Err(error) = self.run_invite(session, ring, member, record.id).await {
-                if self.database.operation(record.id).await?.is_none()
-                    || self.history.claimed_slot_unapplied().await?
+                if self.database.operation(record.id).await?.is_none() || session.claim_unapplied()
                 {
                     return Err(error);
                 }

@@ -221,11 +221,45 @@ impl Operations {
         request: Request,
         started_by: &str,
     ) -> Result<EntryOutcome, SyncError> {
-        if !self.validate_request(session, member, &request)?? {
-            return Ok(EntryOutcome::Satisfied);
+        match self.journal_wanted(session, member, request, started_by).await? {
+            Some(id) => self.run_administration(session, ring, member, id).await,
+            None => Ok(EntryOutcome::Satisfied),
         }
-        let id = self.start_request_row(request, started_by).await?;
-        self.run_administration(session, ring, member, id).await
+    }
+
+    /// As `start_request`, for a step of a pass that settles the failure
+    /// itself. One that left the claimed slot unapplied is the pass's, so the
+    /// journaled entry keeps none (§11.4).
+    pub async fn start_request_in_pass(
+        &self,
+        session: &mut Session,
+        ring: &mut StoreKeyring,
+        member: &MemberIdentity,
+        request: Request,
+        started_by: &str,
+    ) -> Result<EntryOutcome, SyncError> {
+        let Some(id) = self.journal_wanted(session, member, request, started_by).await? else {
+            return Ok(EntryOutcome::Satisfied);
+        };
+        let result = self.attempt(session, ring, member, id).await;
+        if result.is_err() && session.claim_unapplied() {
+            return result;
+        }
+        self.keep_outcome(ring, id, result).await
+    }
+
+    /// Journal `request`, unless nothing of it is left to claim.
+    async fn journal_wanted(
+        &self,
+        session: &Session,
+        member: &MemberIdentity,
+        request: Request,
+        started_by: &str,
+    ) -> Result<Option<OperationId>, SyncError> {
+        if !self.validate_request(session, member, &request)?? {
+            return Ok(None);
+        }
+        self.start_request_row(request, started_by).await.map(Some)
     }
 
     fn operation_header(
@@ -383,7 +417,8 @@ impl Operations {
     /// Journal `request` as coven's own work in a pass and run it, unless it
     /// can't claim a slot now: the work then starts in a later pass (§11.4). A
     /// failure before the work is journaled ends the pass. Once journaled, a
-    /// failure is settled as a resumed operation's is, and the pass goes on.
+    /// failure is settled as a resumed operation's is, and the pass goes on,
+    /// unless it left the claimed slot unapplied.
     pub async fn start_in_pass(
         &self,
         session: &mut Session,
@@ -432,7 +467,8 @@ impl Operations {
     }
 
     /// Run each journaled operation that is ready, as a pass does: a failure
-    /// is settled in the operation's record, and the pass goes on. While a
+    /// is settled in the operation's record, and the pass goes on, unless it
+    /// left the claimed slot unapplied, which fails the pass. While a
     /// claim is open, its operation alone runs, and the others follow once it
     /// ends (§11.4). None follows a replacement that retired the pass's pair:
     /// a later pass runs them with the new one.
@@ -486,7 +522,8 @@ impl Operations {
     }
 
     /// Run the journaled operation `id` in a pass. Nothing waits for it, so
-    /// its record keeps a failure with its cause.
+    /// its record keeps a failure with its cause, except one that left the
+    /// claimed slot unapplied, which is the pass's.
     async fn run_in_pass(
         &self,
         session: &mut Session,
@@ -501,7 +538,7 @@ impl Operations {
         if result.as_ref().is_err_and(Self::stopped_for_new_pair) {
             return Ok(());
         }
-        self.history.settle_resumed(id, kind, result, ring).await
+        self.history.settle_resumed(session, id, kind, result, ring).await
     }
 
     /// Run the journaled operation `id` one step at a time, for a caller that
@@ -519,6 +556,17 @@ impl Operations {
             return self.advance_administration(session, ring, member, id).await;
         }
         let result = self.attempt(session, ring, member, id).await;
+        self.keep_outcome(ring, id, result).await
+    }
+
+    /// Keep in the record of `id` what an attempt whose caller receives its
+    /// `result` left.
+    async fn keep_outcome(
+        &self,
+        ring: &StoreKeyring,
+        id: OperationId,
+        result: Result<EntryOutcome, SyncError>,
+    ) -> Result<EntryOutcome, SyncError> {
         if let Err(error) = &result {
             if Self::stopped_for_new_pair(error) {
                 return result;

@@ -1,8 +1,8 @@
 use crate::test_support::{KeysDevice, KeysGroup};
 use coven_crypto::SecretText;
 use coven_format::{admin::StoreChange, MemberAccess};
-use coven_storage::{S3Credentials, Storage};
-use coven_sync_base::SyncError;
+use coven_storage::{test_utils::Faults, S3Credentials, Storage};
+use coven_sync_base::{PendingRecord, SyncError};
 use coven_sync_operations::Request;
 
 fn key(id: &str) -> S3Credentials {
@@ -109,5 +109,49 @@ async fn a_left_entry_ends_until_its_key_is_taken_and_then_claims() {
     assert_eq!(slots(&ana).await, before + 1);
     assert_eq!(recorded(&ana).await, group.access("new"));
     assert!(ana.database.operations().await.unwrap().is_empty());
+    ana.database.close().await.unwrap();
+}
+
+/// The entry's create lands, and reading the floor to settle it fails: the
+/// slot is taken and unapplied. The call succeeds, the entry's pending record
+/// keeps the failure, and a later pass applies the slot (§14.3).
+#[tokio::test]
+async fn a_floor_read_that_fails_after_the_create_stays_on_the_entry() {
+    let group = KeysGroup::new();
+    let ana = ana(&group).await;
+    let before = slots(&ana).await;
+    let storage = ana.storage.clone();
+    let (posting, posted) = tokio::sync::oneshot::channel();
+    let (resume, held) = tokio::sync::oneshot::channel();
+    group
+        .storage
+        .hold_next_creation(coven_storage::ObjectPrefix::all(group.store), posting, held)
+        .await;
+    let call = ana.keys.use_access_key("new".into(), async move {
+        storage.set_s3_credentials(key("new")).await.map_err(SyncError::from)
+    });
+    let (replaced, ()) = tokio::join!(call, async {
+        posted.await.unwrap();
+        ana.storage
+            .set_faults(Faults {
+                read_failures: [(
+                    coven_storage::ObjectPath::floor(group.store),
+                    coven_storage::StorageFailure::Network,
+                )]
+                .into(),
+                ..Faults::none()
+            })
+            .await;
+        resume.send(()).unwrap();
+    });
+    assert_eq!(replaced.unwrap().as_deref(), Some("ana"));
+    assert_eq!(slots(&ana).await, before);
+    let entry = ana.database.operations().await.unwrap().remove(0).id;
+    let pending = ana.database.operation_pending::<PendingRecord>(entry).await.unwrap();
+    assert!(pending.is_some());
+    ana.storage.set_faults(Faults::none()).await;
+    ana.pass().await.unwrap();
+    assert_eq!(slots(&ana).await, before + 1);
+    assert_eq!(recorded(&ana).await, group.access("new"));
     ana.database.close().await.unwrap();
 }

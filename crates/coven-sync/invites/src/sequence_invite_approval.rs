@@ -39,7 +39,7 @@ impl Invites {
         };
         // A claimed slot left unapplied is the pass's failure, not the
         // invite's.
-        if result.is_err() && self.history.claimed_slot_unapplied().await? {
+        if result.is_err() && session.claim_unapplied() {
             return result;
         }
         if let Some(error) = result.as_ref().err().or(pending.as_ref()) {

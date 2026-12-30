@@ -38,7 +38,7 @@ impl Keys {
             )
             .await;
             self.history
-                .settle_resumed(record.id, OperationKind::RevokeAccess, result, ring)
+                .settle_resumed(session, record.id, OperationKind::RevokeAccess, result, ring)
                 .await?;
         }
         Ok(())

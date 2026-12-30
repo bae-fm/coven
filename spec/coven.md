@@ -4338,18 +4338,22 @@ snapshot body is deleted (§16.3).
   removal's outcome.
 - **A pass goes on after an operation fails.** The operation's record keeps the
   failure with its cause (§19.1), a bug it hit goes to the app's bug sink, and
-  the pass takes its later steps unless this device has stopped. The pass's end
+  the pass takes its later steps unless this device has stopped or a claimed
+  slot is left unapplied (below). The pass's end
   reports a failed operation of coven's own, such as a snapshot or a raise;
   the record reports one the app's write journaled. A call of the app that runs
   journaled operations before its own work returns the failure of one.
 - **A slot that fails to apply fails the pass.** An operation claims a slot
   and reads and applies it in the same run, but reading and applying are the
-  pass's work (§6.1). Once the device knows the claimed slot is taken, a
-  failure that leaves it unapplied fails the pass: the pass takes no later
-  step, and the operation's record keeps nothing of the failure. Ben removes
-  himself at slot 52, and his keychain refuses to delete his restore code
-  (§14.1): the pass that claimed slot 52 fails, as the retried pass would. A
-  pass that went on would end synced with slot 52 unapplied
+  pass's work (§6.1). The device knows the claimed slot is taken once its
+  create answers, or once a read finds it occupied. From then, a failure in a
+  pass that leaves the slot unapplied fails the pass: the pass takes no later
+  step, and no operation's record keeps the failure. A call of the app that
+  runs the operation keeps such a failure in the operation's record, as it
+  keeps its others (§19.1). Ben removes himself at slot 52, and his keychain
+  refuses to delete his restore code (§14.1): the pass that claimed slot 52
+  fails. The next pass reads slot 52 again, and fails too while the keychain
+  refuses. A pass that went on would end synced with slot 52 unapplied
   ([`kept_failure_leaves_slot_unapplied`](proofs/sequence/CovenSequence/OperationFailure.lean)).
 - **Other sequence work waits for an open claim.** A device keeps one claim
   open at a time (§5.1), for an operation or for its queued writes. While one
@@ -4359,12 +4363,14 @@ snapshot body is deleted (§16.3).
   run in the same pass, unless it bound a new pair for this member (§12.3) or
   an invite's entry ended it, which asks for another pass. Steps that claim no
   slot run meanwhile.
-- **Waits are visible.** Each wait records its first unmet condition (§19.1).
-  An operation that waits behind another's open claim, or behind a pair a
+- **Waits are visible.** Each wait records its first unmet condition (§19.1). An
+  operation that waits behind another's open claim, or behind a pair a
   replacement retired (§12.3), has no record of its own, and `coven_operations`
   shows it as running. The record of the operation that has the claim says what
   is awaited behind a claim, and the record of the member's key replacement says
-  it behind a retired pair. The app may ask for a retry, but it can't discard a
+  it behind a retired pair. A pass that fails with a claimed slot unapplied
+  keeps no record of it on the operation: the pass's failure says it, or the
+  blocked slot's record. The app may ask for a retry, but it can't discard a
   reload or provider work that is required. A retry is a step of a write (§4):
   the operation's pending record and retry wait end in that write, with or
   without storage, and its commit asks for a pass, which runs the operation once
@@ -11694,7 +11700,8 @@ The app reads the list with `pending()`, or as a live query over the
 - **An operation that waits for another has no record.** Behind an open claim,
   the record of the operation that has the claim names the condition; behind a
   pair a replacement retired, the record of the member's key replacement does
-  (§11.4).
+  (§11.4). A pass that fails with a claimed slot unapplied keeps no record of it
+  on the operation: the pass's failure names it, or the blocked slot's record.
 - **The other subjects** are writes, key copies, snapshots, uploads, downloads,
   pins coven keeps, moves, operations, history deletion, audiences, joins and the connection. A
   key copy's record names the exact recipient key. An upload's record and a

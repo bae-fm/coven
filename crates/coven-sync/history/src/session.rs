@@ -39,6 +39,8 @@ impl CopyScan {
 pub struct Session {
     history: History,
     through: u64,
+    /// The last slot a claim of this device found taken, or 0 before any.
+    claimed_taken: u64,
     floor: Option<FloorObject>,
     /// The floor revision `read_forward` last authenticated. Reading it back
     /// unchanged needs no second check: the history through its `at`, which
@@ -66,6 +68,7 @@ impl Session {
         Self {
             history,
             through,
+            claimed_taken: 0,
             floor: None,
             checked_floor: None,
             blocked,
@@ -83,6 +86,13 @@ impl Session {
     /// The last slot applied.
     pub fn through(&self) -> u64 {
         self.through
+    }
+
+    /// Whether a claimed slot found taken has not applied. Reading and
+    /// applying it are the pass's work, so a pass's failure that leaves it so
+    /// is no operation's: the pass fails with it (§11.4).
+    pub fn claim_unapplied(&self) -> bool {
+        self.claimed_taken > self.through
     }
 
     /// The floor the last read found, if one was loaded.
@@ -119,6 +129,12 @@ impl Session {
     pub fn applied(&mut self, history: History, through: u64) {
         self.history = history;
         self.through = through;
+    }
+
+    /// A claim's `slot` is taken, by this device's entry or another's: the
+    /// create answered so, a read found it occupied, or the floor passed it.
+    pub fn found_claim_taken(&mut self, slot: Slot) {
+        self.claimed_taken = self.claimed_taken.max(slot.get());
     }
 
     /// A reload installed `history` through `through` and the floor it read.

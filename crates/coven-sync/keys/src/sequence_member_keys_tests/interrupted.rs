@@ -309,6 +309,47 @@ async fn a_first_replacement_behind_an_open_claim_finishes_in_a_later_pass() {
     ana.database().close().await.unwrap();
 }
 
+/// A pass journals the replacement's entry itself, and applying the entry's
+/// slot fails: the pass fails, and the entry keeps no record and no wait, so
+/// the next pass finishes it (§11.4).
+#[tokio::test]
+async fn a_pass_whose_own_entry_fails_to_apply_keeps_nothing_on_it() {
+    let group = KeysGroup::new();
+    let ana = group.created().await;
+    ana.database()
+        .start_operation(coven_database::NewOperation {
+            kind: super::super::MEMBER_KEYS.into(),
+            data: serde_json::to_vec(&super::super::MemberKeysWork::Draining).unwrap(),
+            started_by: "replace_member_keys".into(),
+            pauses_writes: true,
+        })
+        .await
+        .unwrap();
+    // Applying a copy's slot leaves the members' rows alone; applying the
+    // replacement's writes them.
+    let binding = ana.database().applied_slot().await.unwrap() + 3;
+    ana.database().inspect_writer(|db, _| {
+        db.batch(
+            "CREATE TEMP TRIGGER fail_apply BEFORE INSERT ON main._coven_members
+             BEGIN SELECT RAISE(ABORT,'injected apply failure'); END;",
+        )
+        .unwrap();
+    });
+    let failed = ana.pass().await;
+    assert!(failed.is_err(), "{failed:?}");
+    assert_eq!(ana.database().applied_slot().await.unwrap(), binding - 1);
+    let claim = ana.database().current_claim().await.unwrap().unwrap().work;
+    let coven_database::ClaimWork::Operation(entry) = claim else {
+        panic!("the entry's claim is open: {claim:?}");
+    };
+    assert_eq!(ana.database().operation_pending::<PendingRecord>(entry).await.unwrap(), None);
+    assert_eq!(ana.waits.remaining(coven_database::RetrySubject::Operation(entry)), None);
+    ana.database().inspect_writer(|db, _| db.batch("DROP TRIGGER fail_apply;").unwrap());
+    ana.pass().await.unwrap();
+    assert_installed(&ana).await;
+    ana.database().close().await.unwrap();
+}
+
 /// The slot of `group` at `number`, whose create the network fails.
 fn refused_slot(group: &KeysGroup, number: u64) -> coven_storage::test_utils::Faults {
     let path = coven_storage::ObjectPath::slot(group.store, number.try_into().unwrap());

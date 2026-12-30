@@ -62,6 +62,9 @@ impl Sequence {
                 .await);
         }
         self.remove_compacted_attempts(&claim, session.floor()).await?;
+        if matches!(claim.settlement, ClaimSettlement::Landed | ClaimSettlement::NotLanded) {
+            session.found_claim_taken(path.slot_number().expect("claim slot"));
+        }
         if claim.settlement == ClaimSettlement::NotLanded {
             return Ok(Some(claim.settlement));
         }
@@ -70,6 +73,9 @@ impl Sequence {
             return Ok(Some(ClaimSettlement::Landed));
         }
         let input = self.history.fetch(path).await?;
+        if input.is_some() {
+            session.found_claim_taken(path.slot_number().expect("claim slot"));
+        }
         let (result, floor) = self
             .settle_attempt(session, ring, member, path, async move |session, ring| {
                 let Some(input) = input else {
@@ -144,10 +150,12 @@ impl Sequence {
         {
             Uploaded::Stored(object) => object,
             Uploaded::Occupied(_) => {
-                return Ok(self.settle_open(session, ring, member).await?.expect("open journal"))
+                session.found_claim_taken(path.slot_number().expect("claim slot"));
+                return Ok(self.settle_open(session, ring, member).await?.expect("open journal"));
             }
             Uploaded::Paused => unreachable!("claims retain their initiation until settlement"),
         };
+        session.found_claim_taken(path.slot_number().expect("claim slot"));
         let (result, floor) = self
             .settle_attempt(session, ring, member, path, async |_, _| {
                 Ok(self.database.settle_claim(ClaimRead::Created).await?)
@@ -189,7 +197,10 @@ impl Sequence {
             .as_ref()
             .filter(|floor| floor.header.first > path.slot_number().expect("claim slot"));
         let result = match compacted {
-            Some(floor) => self.settle_compacted(floor, ring, member).await?,
+            Some(floor) => {
+                session.found_claim_taken(path.slot_number().expect("claim slot"));
+                self.settle_compacted(floor, ring, member).await?
+            }
             None => {
                 if let Some(floor) = &floor {
                     self.history
