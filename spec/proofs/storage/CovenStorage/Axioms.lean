@@ -124,6 +124,10 @@ import CovenStorage
 #print axioms CovenStorage.Files.settle_keeps_unaccepted
 #print axioms CovenStorage.Files.settle_deletes_unreferenced
 #print axioms CovenStorage.Files.settle_with_nothing_writes_nothing
+#print axioms CovenStorage.UnreferencedFiles.listed_transaction
+#print axioms CovenStorage.UnreferencedFiles.listed_run
+#print axioms CovenStorage.UnreferencedFiles.arrived_record_needed
+#print axioms CovenStorage.UnreferencedFiles.settling_leaves_none_unnamed
 #print axioms CovenStorage.Files.step_cloud_stored
 #print axioms CovenStorage.Files.steps_cloud_stored
 #print axioms CovenStorage.Files.step_reachable

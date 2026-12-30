@@ -340,6 +340,7 @@ fn load_once<P: coven_database_base::PendingValue>(
             region.into_iter().map(|row| (row.table, row.key)).collect(),
             &coven_database_domains::merge::file_protection::Merged::new(),
         )?;
+        crate::snapshots::snapshot_files::list_unnamed(database)?;
         crate::slots::download_stage::finish(database)?;
         crate::snapshots::snapshot_install::drop_tables(database, schema)?;
         coven_database_base::pending::clear_covered_slots(database)?;

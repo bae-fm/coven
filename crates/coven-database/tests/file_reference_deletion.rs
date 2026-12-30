@@ -12,7 +12,7 @@ use coven_database::StoreDatabase;
 use coven_database_base::{DbError, Provenance};
 use coven_database_transactions::Migration;
 use coven_foundation::clock::FixedClock;
-use coven_foundation::id_source::SequentialIds;
+use coven_foundation::id_source::{FileId, SequentialIds};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -129,17 +129,9 @@ async fn a_late_write_naming_a_deleted_file_loses_everywhere() {
     b.close().await.unwrap();
 }
 
-/// Ana and Ben each remove one of a file's two references, neither seeing
-/// the other's: each write leaves the other reference, so neither deletes
-/// the record. Applying both leaves it with none, and the device's next own
-/// write deletes it.
-#[tokio::test]
-async fn a_file_others_leave_without_references_goes_in_this_devices_next_write() {
-    let ids = SequentialIds::new();
-    let a_store = TestStore::with_ids(&ids);
-    let b_store = TestStore::with_ids(&ids);
-    let a = open(&a_store, Provenance::AppProvided).await;
-    let b = open(&b_store, Provenance::AppProvided).await;
+/// Ana stages a file that two rows name, and Ana and Ben each delete one of
+/// the rows, neither seeing the other's delete. Both then apply both deletes.
+async fn without_a_reference(a: &StoreDatabase, b: &StoreDatabase) -> FileId {
     let file = a
         .staged_write::<_, _, _, _, coven_database_base::DbError>(
             |batch| {
@@ -152,9 +144,9 @@ async fn a_file_others_leave_without_references_goes_in_this_devices_next_write(
         )
         .await
         .unwrap();
-    share(&a, &b).await;
-    complete_uploads(&a).await;
-    share(&a, &b).await;
+    share(a, b).await;
+    complete_uploads(a).await;
+    share(a, b).await;
     a.write(|sql| {
         sql.execute("DELETE FROM files WHERE id='one'", [])?;
         Ok(())
@@ -167,8 +159,23 @@ async fn a_file_others_leave_without_references_goes_in_this_devices_next_write(
     })
     .await
     .unwrap();
-    share(&a, &b).await;
-    share(&b, &a).await;
+    share(a, b).await;
+    share(b, a).await;
+    file
+}
+
+/// Ana and Ben each remove one of a file's two references, neither seeing
+/// the other's: each write leaves the other reference, so neither deletes
+/// the record. Applying both leaves it with none, and the device's next own
+/// write deletes it.
+#[tokio::test]
+async fn a_file_others_leave_without_references_goes_in_this_devices_next_write() {
+    let ids = SequentialIds::new();
+    let a_store = TestStore::with_ids(&ids);
+    let b_store = TestStore::with_ids(&ids);
+    let a = open(&a_store, Provenance::AppProvided).await;
+    let b = open(&b_store, Provenance::AppProvided).await;
+    let file = without_a_reference(&a, &b).await;
     for db in [&a, &b] {
         assert!(rows(db).is_empty());
         assert!(has_record(db, file));
@@ -178,6 +185,34 @@ async fn a_file_others_leave_without_references_goes_in_this_devices_next_write(
         assert_eq!(count(db, "_coven_unreferenced_files"), 0);
         let settled = records(db).pop().unwrap();
         assert_eq!(settled.parts[0].rows[0].row.table, "coven_files");
+    }
+    a.close().await.unwrap();
+    b.close().await.unwrap();
+}
+
+/// Ana's and Ben's devices both list a file, and each deletes its record
+/// before it reads the other's delete. The later delete changes a record that
+/// is gone, and leaves no lost value.
+#[tokio::test]
+async fn two_deletes_of_one_record_leave_no_lost_value() {
+    let ids = SequentialIds::new();
+    let a_store = TestStore::with_ids(&ids);
+    let b_store = TestStore::with_ids(&ids);
+    let a = open(&a_store, Provenance::AppProvided).await;
+    let b = open(&b_store, Provenance::AppProvided).await;
+    let file = without_a_reference(&a, &b).await;
+    for db in [&a, &b] {
+        db.settle_files().await.unwrap();
+        assert!(!has_record(db, file));
+    }
+    share(&a, &b).await;
+    share(&b, &a).await;
+    for db in [&a, &b] {
+        assert!(records(db).is_empty());
+        assert!(!has_record(db, file));
+        assert_eq!(count(db, "_coven_unreferenced_files"), 0);
+        let lost = db.lost_values().await.unwrap();
+        assert!(lost.is_empty(), "{lost:?}");
     }
     a.close().await.unwrap();
     b.close().await.unwrap();

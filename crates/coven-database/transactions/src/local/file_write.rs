@@ -639,8 +639,9 @@ impl<'a> FileWrite<'a> {
     /// (§17.2, §17.10). A local write already deleted the records whose last
     /// reference it removed, and every file left without one is among them.
     /// Other devices' writes can leave a file with none, when two of them
-    /// each removed one of its references; a write of this device deletes
-    /// that record, once its audience takes one.
+    /// each removed one of its references, or bring a record that no row
+    /// names; each such file is listed, and a write of this device deletes
+    /// its record, once its audience takes one.
     pub fn retain_rows(
         &self,
         keys: BTreeSet<AppKey>,
@@ -692,8 +693,9 @@ impl<'a> FileWrite<'a> {
     }
 
     /// `retain_rows` for one row of a transaction that only applies other
-    /// devices' changes, which deletes no record of its own; settle the
-    /// files left unreferenced once every row is done.
+    /// devices' changes, which deletes no record of its own. It lists each
+    /// file the row leaves with no reference, and a record that arrived with
+    /// none; settle the list once every row is done.
     pub fn retain_received(&self, key: &AppKey) -> Result<(), DbError> {
         if self.files.deleted.borrow().is_some() {
             return Err(DbError::Invariant {

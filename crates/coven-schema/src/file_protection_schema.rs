@@ -43,10 +43,11 @@ macro_rules! coven_file_protection_tables {
             ) STRICT, WITHOUT ROWID;
             CREATE INDEX _coven_file_references_row ON _coven_file_references(table_name,key);
         ");
-        // Files with a record here and no reference (§17.2), which writes from
-        // other devices and migrations leave, until a write of this device
-        // deletes the record, once its audience takes one, or the file is
-        // referenced again or its record goes.
+        // Files with a record here and no reference (§17.2): those whose last
+        // reference went and those whose record arrived with none, as slots,
+        // loads and migrations leave them. Each stays until a write of this
+        // device deletes the record, once its audience takes one, or the file
+        // is referenced again or its record goes.
         $visit!(_coven_unreferenced_files, "
             CREATE TABLE _coven_unreferenced_files (
                 file TEXT PRIMARY KEY NOT NULL

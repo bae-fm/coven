@@ -439,7 +439,7 @@ pub fn run<'a>(
     // A file a dropped column or table referenced last waits for a write of
     // this device to delete its record, once the record's audience takes one
     // (§17.2).
-    coven_database_domains::merge::file_protection::await_own_write(
+    coven_database_domains::merge::file_protection::list_unreferenced(
         database,
         coven_database_domains::merge::file_protection::migrate(database, call, tables)?,
     )?;
@@ -965,7 +965,7 @@ pub(crate) fn clear_synced_rows(
             &coven_database_domains::merge::file_protection::Merged::new(),
         )?);
     }
-    coven_database_domains::merge::file_protection::await_own_write(database, released)
+    coven_database_domains::merge::file_protection::list_unreferenced(database, released)
 }
 
 #[cfg(test)]

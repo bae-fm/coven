@@ -129,6 +129,17 @@ transaction that retires its upload, and that an unconfirmed attempt or a crash
 before it changes nothing. Unequal bytes leave the queue intact and refuse that
 file attempt; they do not request a device reset.
 
+[UnreferencedFiles.lean](storage/CovenStorage/UnreferencedFiles.lean) models
+the list of files whose records a device deletes: its records, its references
+and the list. A transaction replaces the records and the references, adds the
+files whose last reference went and the files whose record arrived, and then
+removes those that a reference names or whose record is gone.
+`listed_transaction` and `listed_run` show that a list equal to the records
+with no reference stays equal to them. `arrived_record_needed` shows why a
+record that arrives is added: a new device loads one with no reference.
+`settling_leaves_none_unnamed` shows that a device which then settles has no
+such record left in the audiences that take its write.
+
 [Moves.lean](storage/CovenStorage/Moves.lean) models moves of several
 files: each file waits for at most one move through its upload, storing an
 upload marks it stored, and a move switches every file still waiting for it,

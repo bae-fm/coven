@@ -227,18 +227,27 @@ pub fn refresh(
     Ok(released)
 }
 
-/// `refresh` in a transaction applying other devices' changes: a file those
-/// changes left with no reference, while this device still has its record,
-/// waits for a write of this device to delete it, once the record's audience
-/// takes one (§17.2). That happens when two devices each removed one of its
-/// references, neither seeing the other.
+/// `refresh` in a transaction applying other devices' changes, which lists
+/// each file those changes leave with a record here and no reference (§17.2):
+/// one whose last reference went, as when two devices each removed one of its
+/// references, neither seeing the other, and one whose record arrived with
+/// none, which no reference's going would ever list. A row naming the file can
+/// come later in the transaction, whose `settle_unreferenced` then takes it
+/// off the list.
 pub fn refresh_received(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
     key: &AppKey,
 ) -> Result<(), DbError> {
-    await_own_write(db, refresh(db, call, schema, key, &Merged::new())?)
+    let mut unreferenced = refresh(db, call, schema, key, &Merged::new())?;
+    if file_table::is_files(&key.0) {
+        let file = file_table::file_of_key(&key.1)?;
+        if !referenced(db, file)? {
+            unreferenced.insert(file);
+        }
+    }
+    list_unreferenced(db, unreferenced)
 }
 
 /// A file referenced again, or whose record is gone, no longer waits for
@@ -329,11 +338,11 @@ pub fn rename_reference_table(db: &StoreSql, old: &str, new: &str) -> Result<(),
     Ok(())
 }
 
-/// Each of `released`, files left with no reference, whose record this
-/// device still has, waits for a write of this device to delete that record,
-/// once the record's audience takes one (§17.2).
-pub fn await_own_write(db: &StoreSql, released: BTreeSet<FileId>) -> Result<(), DbError> {
-    for file in released {
+/// Each of `files`, files with no reference, whose record this device has,
+/// waits for a write of this device to delete that record, once the record's
+/// audience takes one (§17.2).
+pub fn list_unreferenced(db: &StoreSql, files: BTreeSet<FileId>) -> Result<(), DbError> {
+    for file in files {
         if file_table::Record::read(db, file)?.is_some() {
             db.execute(
                 "INSERT INTO _coven_unreferenced_files(file) VALUES(?1) ON CONFLICT DO NOTHING",
