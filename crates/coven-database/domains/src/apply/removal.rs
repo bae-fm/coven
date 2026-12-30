@@ -40,6 +40,12 @@ pub fn materialize(
     let returning: BTreeSet<_> =
         result.references.keys().filter(|id| !result.removed.contains_key(*id)).cloned().collect();
     let actions: BTreeSet<_> = removed_visible.iter().chain(returning.iter()).cloned().collect();
+    // The leaving rows by table and key, which more than one audience can
+    // share, so each returning row looks up those it follows.
+    let mut leaving = BTreeMap::<(&str, &[u8]), Vec<&RowId>>::new();
+    for old in &removed_visible {
+        leaving.entry((&old.table, &old.key)).or_default().push(old);
+    }
     let mut dependencies = BTreeMap::<RowId, BTreeSet<RowId>>::new();
     // A returning child's parent is put first when it can be. A foreign key
     // that fails can defer to the commit, so this order yields to unique
@@ -77,15 +83,16 @@ pub fn materialize(
                 parents.entry(id.clone()).or_default().insert(parent.clone());
                 // SQLite matches a reference by key alone: a row leaving under
                 // the parent's key would cascade its delete into this one.
-                for old in removed_visible
-                    .iter()
-                    .filter(|old| old.table == parent.table && old.key == parent.key)
+                for &old in leaving
+                    .get(&(parent.table.as_str(), parent.key.as_slice()))
+                    .into_iter()
+                    .flatten()
                 {
                     dependencies.entry(id.clone()).or_default().insert(old.clone());
                 }
             }
         }
-        for old in removed_visible.iter().filter(|old| old.table == id.table && old.key == id.key) {
+        for &old in leaving.get(&(id.table.as_str(), id.key.as_slice())).into_iter().flatten() {
             dependencies.entry(id.clone()).or_default().insert(old.clone());
         }
         for (constraint, claim) in view.evaluated(id)?.constraints.unique {
