@@ -1,10 +1,11 @@
 //! Sequence fixtures exercise the public database application and claim APIs.
 use crate::StoreDatabase;
 use coven_database_base::download::{DownloadedPart, DownloadedWrite};
-use coven_database_base::{ApplyOutcome, DbError, Slot};
+use coven_database_base::{ApplyOutcome, DbError, Slot, StoreState};
 use coven_database_transactions::{DownloadedPartStream, DownloadedWriteStream};
 use coven_format::write::WriteRecord;
-use coven_merge::slot;
+use coven_foundation::id_source::MemberId;
+use coven_merge::{slot, Audience};
 use std::io::Cursor;
 
 pub fn stream(write: DownloadedWrite) -> DownloadedWriteStream<Cursor<Vec<u8>>> {
@@ -67,7 +68,8 @@ pub async fn publish(db: &StoreDatabase) -> Result<(), DbError> {
 }
 
 /// Claim, land and finish this device's queued writes numbered through
-/// `through` as the next slot.
+/// `through` as the next slot. As sync downloads it, a write's part in a
+/// circle that the device's member doesn't read is unopened (§15.8).
 pub async fn publish_through(db: &StoreDatabase, through: u64) -> Result<(), DbError> {
     let records: Vec<_> = crate::test_support::records(db)
         .into_iter()
@@ -126,7 +128,10 @@ pub async fn publish_through(db: &StoreDatabase, through: u64) -> Result<(), DbE
                 },
                 content: coven_database_transactions::SlotContent::Writes {
                     size: 1,
-                    writes: records.into_iter().map(|r| stream(r.into())).collect(),
+                    writes: records
+                        .into_iter()
+                        .map(|record| stream(downloaded(record, &state, &author)))
+                        .collect(),
                 },
             },
             crate::test_support::member(1),
@@ -136,6 +141,23 @@ pub async fn publish_through(db: &StoreDatabase, through: u64) -> Result<(), DbE
         .await?;
     assert_eq!(outcome, ApplyOutcome::Applied);
     db.finish_claim(None).await
+}
+
+/// The write `record` as a device of `member` downloads it while the store is
+/// at `state`.
+fn downloaded(record: WriteRecord, state: &StoreState, member: &MemberId) -> DownloadedWrite {
+    let mut write = DownloadedWrite::from(record);
+    for part in &mut write.parts {
+        let DownloadedPart::Opened(opened) = part else {
+            continue;
+        };
+        if let Audience::Circle(circle) = opened.audience {
+            if !state.reads_circle(circle, member) {
+                *part = DownloadedPart::Skipped(Audience::Circle(circle));
+            }
+        }
+    }
+    write
 }
 
 #[doc(hidden)]
