@@ -1,8 +1,12 @@
 //! A circle's rebuild and its holders' raises land in either order, and a write
 //! ahead of a rebuilt circle is kept or lost as its capture says (§16.6, §18.3).
 #![cfg(feature = "test-utils")]
-use coven_database::Replacement;
+use coven_database::{Migration, OldWrites, Replacement, RowIdentity, SyncedTable};
 use coven_merge::Audience;
+use coven_sync::test_support::app_updates::{
+    self, group_migration, group_tables, raise, raises_of_the_store, read, send, settle,
+    update_app, Installs, Raises,
+};
 use coven_sync::test_support::group::*;
 
 const EARLY: &str = "00000000-0000-4000-8000-000000000001";
@@ -457,4 +461,126 @@ async fn a_writers_raise_landing_before_the_rebuilders_keeps_its_captured_write(
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();
     }
+}
+
+/// The app whose version 2 inserts a pin into the store and renames `notes` to
+/// `memos`, and whose version 3 copies the titles of that pin and of the memo
+/// into each circle's pins. Both versions are breaking.
+fn inserting_and_renaming(version: usize) -> app_updates::App {
+    let renamed = || {
+        let memos = SyncedTable::new("memos", RowIdentity::SharedKey);
+        vec![memos, group_tables().pop().unwrap()]
+    };
+    let migrations = [
+        group_migration(),
+        Migration::breaking(
+            2,
+            "memos",
+            "INSERT INTO pins(id,audience,title)
+               VALUES('00000000-0000-4000-8000-0000000000a2','store','inserted');
+             ALTER TABLE notes RENAME TO memos",
+            OldWrites::Drop,
+            group_tables(),
+        ),
+        Migration::breaking(
+            3,
+            "copies",
+            "ALTER TABLE pins ADD COLUMN inserted TEXT; ALTER TABLE pins ADD COLUMN renamed TEXT;
+             UPDATE pins SET
+               inserted=(SELECT title FROM pins
+                 WHERE id='00000000-0000-4000-8000-0000000000a2'),
+               renamed=(SELECT title FROM memos
+                 WHERE id='00000000-0000-4000-8000-0000000000a1')
+               WHERE audience<>'store'",
+            OldWrites::Drop,
+            renamed(),
+        ),
+    ];
+    app_updates::App {
+        tables: renamed(),
+        migrations: migrations.into_iter().take(version).collect(),
+        raises: Raises::ByTheTest,
+        installs: Installs::Update,
+        joining: None,
+    }
+}
+
+/// How Ben's app goes from version 1 to version 3.
+#[derive(Clone, Copy, PartialEq)]
+enum Updates {
+    /// Through version 2, whose marker lands before the next update, so his
+    /// rebuild runs version 2 over the store under that marker.
+    OneByOne,
+    /// In one open, so he has no marker of version 2.
+    InOneOpen,
+}
+
+/// Ana makes Garden on version 2 while the store is at version 1, and Ben, on
+/// version 3 when he is added to it, rebuilds it: version 2 runs over the store
+/// alone, inserting a row and renaming the table of a landed one, and version 3
+/// copies both rows' titles into Garden's pin (§18.3).
+async fn a_rebuild_after_a_migration_inserts_and_renames(updates: Updates) {
+    let group = Group::new();
+    let (ana, mut ben) = group.admitted().await;
+    insert(ana.database(), ROW, "noted").await;
+    send(&ana).await;
+    ben.sync.pass().await.unwrap();
+    if updates == Updates::OneByOne {
+        ben = update_app(&group, ben, inserting_and_renaming(2)).await;
+        send(&ben).await;
+    }
+    let ana = update_app(&group, ana, inserting_and_renaming(2)).await;
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
+    pin(ana.database(), EARLY, garden, "early").await;
+    ana.sync
+        .operations()
+        .administer(coven_format::admin::StoreChange::AddCircleMember {
+            circle: garden,
+            member: ben.identity.member(),
+        })
+        .await
+        .unwrap();
+    // Her pin waits for a raise of the store, and a raise to version 2 would let
+    // Ben's rebuild start past that version. So she updates again: her next
+    // breaking migration captures the pin, which sends it with no raise.
+    let ana = update_app(&group, ana, inserting_and_renaming(3)).await;
+    send(&ana).await;
+
+    let ben = update_app(&group, ben, inserting_and_renaming(3)).await;
+    let circle = Audience::Circle(garden);
+    for _ in 0..4 {
+        ben.sync.pass().await.unwrap();
+    }
+    let mut raised = Vec::new();
+    if updates == Updates::OneByOne {
+        // A rebuild of two steps waits for the store's shared state.
+        assert!(ben.database().rebuilds_waiting().await.unwrap().contains_key(&circle));
+        raise(&ben).await;
+        raised.push(3);
+        for _ in 0..4 {
+            ben.sync.pass().await.unwrap();
+        }
+    }
+    assert!(ben.database().rebuilds_waiting().await.unwrap().is_empty());
+    assert_eq!(raises_of_the_store(&ben).await, raised);
+    assert_eq!(ben.database().store_state().await.unwrap().reached(&circle), 2);
+    let copied = "SELECT title||' '||inserted||' '||renamed FROM pins WHERE audience<>'store'";
+    assert_eq!(read(ben.database(), copied).await, ["early inserted noted"]);
+
+    settle(&[&ben]).await;
+    let state = ben.database().store_state().await.unwrap();
+    assert_eq!(state.reached(&circle), 3);
+    assert_eq!(state.schema[&circle].snapshot.device, ben.device_id());
+    assert_eq!(raises_of_the_store(&ben).await, [3]);
+    assert_eq!(read(ben.database(), copied).await, ["early inserted noted"]);
+    for device in [&ana, &ben] {
+        device.database().close().await.unwrap();
+    }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_rebuild_after_a_migration_inserts_and_renames;
+    a_rebuild_migrates_the_store_alone_under_its_own_marker(Updates::OneByOne);
+    a_rebuild_migrates_the_store_alone_with_no_marker_of_its_own(Updates::InOneOpen);
 }

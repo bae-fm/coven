@@ -9,8 +9,8 @@ use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::id_source::CircleId;
 use coven_merge::Audience;
 use coven_sync::test_support::app_updates::{
-    self, edit, group_migration, group_tables, raise, read, send, settle, update_app, updated,
-    Installs, Raises,
+    self, edit, group_migration, group_tables, raise, raises_of_the_store, read, send, settle,
+    update_app, updated, Installs, Raises,
 };
 use coven_sync::test_support::group::{Device, Group};
 use coven_sync_sequence::test_support::MadeStores;

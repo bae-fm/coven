@@ -282,21 +282,6 @@ async fn a_circle_rebuilt_twice_before_its_raise_has_nothing_of_a_store_edit() {
     close([ana, ben, carol]).await;
 }
 
-/// The breaking versions that the store was raised to in the slots that `device`
-/// has read.
-async fn raises_of_the_store(device: &Device) -> Vec<u32> {
-    let history = device.history().await;
-    let raises = history.boundaries.iter().filter_map(|coverage| match &coverage.boundary {
-        coven_database::Boundary::SchemaChange(raise)
-            if raise.snapshot.audience == Audience::Store =>
-        {
-            Some(raise.number)
-        }
-        _ => None,
-    });
-    raises.collect()
-}
-
 /// The snapshot of Ben's raise to version 3 is taken. He edits the rule and
 /// updates to version 5, and the edit is refused. The raise ends, and his raise to
 /// version 5 has the rule without his edit.

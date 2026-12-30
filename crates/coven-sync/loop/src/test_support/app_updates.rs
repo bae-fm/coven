@@ -203,6 +203,21 @@ async fn settled(devices: &[&Device]) -> bool {
     slots.len() == 1
 }
 
+/// The breaking versions that the store was raised to in the slots that `device`
+/// has read.
+pub async fn raises_of_the_store(device: &Device) -> Vec<u32> {
+    let history = device.history().await;
+    let raises = history.boundaries.iter().filter_map(|coverage| match &coverage.boundary {
+        coven_database::Boundary::SchemaChange(raise)
+            if raise.snapshot.audience == coven_merge::Audience::Store =>
+        {
+            Some(raise.number)
+        }
+        _ => None,
+    });
+    raises.collect()
+}
+
 /// `N` devices in `group`, a new one, each on `app`: Ana's, who creates the store,
 /// then those of the admins she admits. They start as `made` keeps them: the first
 /// call makes that state, and `begin` runs on its devices before they close.
