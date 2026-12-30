@@ -117,8 +117,12 @@ that an upload no file waits for switches nothing. `shared_file_stays` shows a
 record stays while another row references it, `last_reference_deletes` that
 the write removing the last reference deletes it, and
 `replaced_upload_writes_nothing` that the upload of a file a write left with no
-reference then writes nothing. `late_reference_taken_out` shows another
-device's late reference to a deleted record references nothing.
+reference then writes nothing. `settle_deletes_unreferenced` shows that a
+device's own write at the start of a pass deletes each record with no reference
+in the audiences it may write in, `settle_keeps_unaccepted` that it leaves each
+other record as it was, and `settle_with_nothing_writes_nothing` that the
+device makes no write when there is none to delete. `late_reference_taken_out`
+shows another device's late reference to a deleted record references nothing.
 `completion_idempotent`, `completion_retires_queue` and
 `unconfirmed_changes_nothing` show a completion happens once, in the
 transaction that retires its upload, and that an unconfirmed attempt or a crash

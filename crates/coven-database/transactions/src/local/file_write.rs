@@ -639,8 +639,8 @@ impl<'a> FileWrite<'a> {
     /// (§17.2, §17.10). A local write already deleted the records whose last
     /// reference it removed, and every file left without one is among them.
     /// Other devices' writes can leave a file with none, when two of them
-    /// each removed one of its references; this device's next write of its
-    /// own deletes that record.
+    /// each removed one of its references; a write of this device deletes
+    /// that record, once its audience takes one.
     pub fn retain_rows(
         &self,
         keys: BTreeSet<AppKey>,

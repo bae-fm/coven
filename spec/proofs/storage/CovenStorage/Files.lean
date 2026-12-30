@@ -407,16 +407,17 @@ records' coordinates gave: those paths become deletion candidates. -/
 def publish (s : State) : State :=
   { s with unpublished := [], candidates := s.unpublished ++ s.candidates }
 
-/-- The records nothing references. -/
-def State.unreferenced (s : State) : List Nat :=
-  (s.records.filter fun rec => !s.referenced rec.id).map (·.id)
+/-- The records among `accepted` that nothing references. -/
+def State.unreferenced (s : State) (accepted : List Nat) : List Nat :=
+  (s.records.filter fun rec => accepted.contains rec.id && !s.referenced rec.id).map (·.id)
 
-/-- §17.2: this device's own write deleting every record nothing references,
-which other devices' writes left so: two of them each removed one of a file's
-references, neither seeing the other. -/
-def settle (s : State) : State :=
-  if (s.unreferenced).isEmpty then s
-  else { s.unreferenced.foldl drop s with writes := s.writes + 1 }
+/-- §17.2: this device's own write deleting the records that nothing
+references, which other devices' writes left so: two of them each removed one
+of a file's references, neither seeing the other. `accepted` is the records
+whose audiences take this device's write now. The others stay. -/
+def settle (s : State) (accepted : List Nat) : State :=
+  if (s.unreferenced accepted).isEmpty then s
+  else { (s.unreferenced accepted).foldl drop s with writes := s.writes + 1 }
 
 /-- §17.3: switch a record named in `ids` to this device only, off its stored
 bytes. -/
@@ -491,7 +492,8 @@ inductive Step where
   | retire (inFlight : List Reference)
   | complete (r : Reference)
   | publish
-  | settle
+  /-- This device's write settling the records of `accepted` (§17.2). -/
+  | settle (accepted : List Nat)
 
 /-- Another device's switch of its file `id`, on that device only, to the
 stored bytes at `r`. -/
@@ -523,7 +525,7 @@ def Step.apply (s : State) : Step → State
   | .retire inFlight => Files.retire s inFlight
   | .complete r => Files.complete s r
   | .publish => Files.publish s
-  | .settle => Files.settle s
+  | .settle accepted => Files.settle s accepted
 
 def runSteps (s : State) (steps : List Step) : State := steps.foldl Step.apply s
 
@@ -897,13 +899,14 @@ theorem retire_parts (s : State) (inFlight : List Reference) :
     (retire s inFlight).unpublished = s.unpublished ∧ (retire s inFlight).self = s.self :=
   ⟨rfl, rfl, rfl, rfl⟩
 
-theorem settle_parts (s : State) :
-    ((settle s).stored = s.stored ∧ (settle s).candidates = s.candidates) ∧
-      (CloudStored s → CloudStored (settle s)) ∧ (Reachable s → Reachable (settle s)) := by
+theorem settle_parts (s : State) (accepted : List Nat) :
+    ((settle s accepted).stored = s.stored ∧ (settle s accepted).candidates = s.candidates) ∧
+      (CloudStored s → CloudStored (settle s accepted)) ∧
+      (Reachable s → Reachable (settle s accepted)) := by
   unfold settle
   split
   · exact ⟨⟨rfl, rfl⟩, id, id⟩
-  · generalize s.unreferenced = ids
+  · generalize s.unreferenced accepted = ids
     suffices ∀ (t : State), ((ids.foldl drop t).stored = t.stored ∧
         (ids.foldl drop t).candidates = t.candidates) ∧
         (CloudStored t → CloudStored (ids.foldl drop t)) ∧
@@ -918,8 +921,75 @@ theorem settle_parts (s : State) :
 
 /-- §17.10: settling what other devices left makes no path a candidate: the
 records it deletes keep their bytes until its write is published. -/
-theorem settle_keeps_candidates (s : State) : (settle s).candidates = s.candidates :=
-  (settle_parts s).1.2
+theorem settle_keeps_candidates (s : State) (accepted : List Nat) :
+    (settle s accepted).candidates = s.candidates :=
+  (settle_parts s accepted).1.2
+
+/-- Deleting each of `ids` leaves the records whose ids aren't among them. -/
+theorem drop_all_records (ids : List Nat) (s : State) (rec : Record) :
+    rec ∈ (ids.foldl drop s).records ↔ rec ∈ s.records ∧ rec.id ∉ ids := by
+  induction ids generalizing s with
+  | nil => simp
+  | cons id rest ih =>
+    simp only [List.foldl_cons, ih, drop_records, List.mem_cons, not_or, and_assoc]
+
+/-- What settling deletes: the records of `accepted` that nothing references. -/
+theorem mem_unreferenced (s : State) (accepted : List Nat) (id : Nat) :
+    id ∈ s.unreferenced accepted ↔
+      (∃ rec ∈ s.records, rec.id = id) ∧ id ∈ accepted ∧ s.referenced id = false := by
+  simp only [State.unreferenced, List.mem_map, List.mem_filter, Bool.and_eq_true,
+    List.contains_iff_mem, Bool.not_eq_true']
+  constructor
+  · rintro ⟨rec, ⟨hrec, ha, hr⟩, rfl⟩
+    exact ⟨⟨rec, hrec, rfl⟩, ha, hr⟩
+  · rintro ⟨⟨rec, hrec, rfl⟩, ha, hr⟩
+    exact ⟨rec, ⟨hrec, ha, hr⟩, rfl⟩
+
+/-- §17.2: a record whose audience takes no write of this device now stays as
+it was. -/
+theorem settle_keeps_unaccepted (s : State) (accepted : List Nat) (rec : Record)
+    (hrec : rec ∈ s.records) (hnot : rec.id ∉ accepted) :
+    rec ∈ (settle s accepted).records := by
+  unfold settle
+  split
+  · exact hrec
+  · exact (drop_all_records _ s rec).mpr
+      ⟨hrec, fun h => hnot ((mem_unreferenced s accepted rec.id).mp h).2.1⟩
+
+/-- §17.2: settling deletes each record of `accepted` that nothing
+references. -/
+theorem settle_deletes_unreferenced (s : State) (accepted : List Nat) (id : Nat)
+    (haccepted : id ∈ accepted) (hnone : s.referenced id = false) :
+    (settle s accepted).known id = false := by
+  rw [State.known, List.any_eq_false]
+  intro rec hrec
+  simp only [beq_iff_eq]
+  intro hid
+  unfold settle at hrec
+  split at hrec
+  · rename_i hempty
+    have : id ∈ s.unreferenced accepted :=
+      (mem_unreferenced s accepted id).mpr ⟨⟨rec, hrec, hid⟩, haccepted, hnone⟩
+    rw [List.isEmpty_iff] at hempty
+    rw [hempty] at this
+    simp at this
+  · obtain ⟨hold, hout⟩ := (drop_all_records _ s rec).mp hrec
+    exact hout ((mem_unreferenced s accepted rec.id).mpr
+      ⟨⟨rec, hold, rfl⟩, hid ▸ haccepted, hid ▸ hnone⟩)
+
+/-- §17.2: with no record of `accepted` left without a reference, settling
+leaves the state as it was and makes no write. -/
+theorem settle_with_nothing_writes_nothing (s : State) (accepted : List Nat)
+    (hall : ∀ rec ∈ s.records, rec.id ∈ accepted → s.referenced rec.id = true) :
+    settle s accepted = s := by
+  have hempty : s.unreferenced accepted = [] := by
+    rw [List.eq_nil_iff_forall_not_mem]
+    intro id h
+    obtain ⟨⟨rec, hrec, hid⟩, ha, hnone⟩ := (mem_unreferenced s accepted id).mp h
+    have := hall rec hrec (hid ▸ ha)
+    rw [hid, hnone] at this
+    exact Bool.false_ne_true this
+  simp [settle, hempty]
 
 /-- §17.3: making files device-only is one write: either every file it
 names is on this device only afterwards, or nothing changed. -/
@@ -1137,7 +1207,7 @@ theorem step_cloud_stored (s : State) (st : Step) (h : CloudStored s) :
         · simp at hc; subst hc; simp [hr]
         · exact List.mem_cons_of_mem _ (h y hy r' hc)
   | publish => exact h
-  | settle => exact (settle_parts s).2.1 h
+  | settle accepted => exact (settle_parts s accepted).2.1 h
 
 theorem steps_cloud_stored (s : State) (steps : List Step) (h : CloudStored s) :
     CloudStored (runSteps s steps) := by
@@ -1283,7 +1353,7 @@ theorem step_reachable (s : State) (st : Step) (h : Reachable s) :
     · right; left; exact hq
     · right; right; right; simp [Step.apply, publish, hp]
     · right; right; right; simp [Step.apply, publish, hc]
-  | settle => exact (settle_parts s).2.2 h
+  | settle accepted => exact (settle_parts s accepted).2.2 h
 
 theorem steps_reachable (s : State) (steps : List Step) (h : Reachable s) :
     Reachable (runSteps s steps) := by

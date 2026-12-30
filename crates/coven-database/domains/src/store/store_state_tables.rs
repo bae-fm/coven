@@ -84,21 +84,25 @@ pub fn check_membership(
         if deleted {
             return Err(DbError::DeletedCircle(*circle));
         }
-        let member: bool = database.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM _coven_circle_members cm
-                JOIN _coven_circles c ON c.circle=cm.circle
-                JOIN _coven_devices d ON d.member=cm.member
-                WHERE cm.circle=?1 AND d.device=?2
-            )",
-            params![circle, device],
-            |row| row.get(0),
-        )?;
-        if !member {
+        if !in_circle(database, device, *circle)? {
             return Err(DbError::NotInCircle(*circle));
         }
     }
     Ok(())
+}
+
+/// Whether `device`'s member is in `circle`, in the committed membership.
+pub fn in_circle(database: &StoreSql, device: DeviceId, circle: CircleId) -> Result<bool, DbError> {
+    Ok(database.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM _coven_circle_members cm
+            JOIN _coven_circles c ON c.circle=cm.circle
+            JOIN _coven_devices d ON d.member=cm.member
+            WHERE cm.circle=?1 AND d.device=?2
+        )",
+        params![circle, device],
+        |row| row.get(0),
+    )?)
 }
 
 /// Whether `member` is an active admin in the counted state.

@@ -281,6 +281,10 @@ pub fn prepare_schema(
                     crate::migrations::raise_capture::journal(db, operation, supported)?;
                 }
             }
+            // The run, and the rows it took out, put each file that lost a
+            // reference in the list of files with none. A file that a row
+            // names again, or whose record went with the rows, leaves it here.
+            coven_database_domains::merge::file_protection::settle_unreferenced(db)?;
             // The run's statements made the last change to the main schema.
             coven_database_base::row_queries::register_schema(db, &schema, tables)?;
             db.refresh_policy(sqlive::Refresh::Whole)?;

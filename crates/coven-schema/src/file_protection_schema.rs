@@ -1,7 +1,7 @@
 //! What protects each file (§17.2, §17.10): the files each synced row and lost
-//! value references, the stored bytes each file record names, the files left
-//! without a reference until this device's own write deletes their records,
-//! and the files each queued write references, kept until it is sent.
+//! value references, the stored bytes each file record names, the files with a
+//! record and no reference, and the files each queued write references, kept
+//! until it is sent.
 
 macro_rules! coven_file_protection_tables {
     ($visit:ident) => {
@@ -43,8 +43,10 @@ macro_rules! coven_file_protection_tables {
             ) STRICT, WITHOUT ROWID;
             CREATE INDEX _coven_file_references_row ON _coven_file_references(table_name,key);
         ");
-        // Files that writes from other devices left without a reference here
-        // (§17.2), until this device's own write deletes their records.
+        // Files with a record here and no reference (§17.2), which writes from
+        // other devices and migrations leave, until a write of this device
+        // deletes the record, once its audience takes one, or the file is
+        // referenced again or its record goes.
         $visit!(_coven_unreferenced_files, "
             CREATE TABLE _coven_unreferenced_files (
                 file TEXT PRIMARY KEY NOT NULL

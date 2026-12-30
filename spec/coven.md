@@ -8762,6 +8762,13 @@ count it as a reference.
   `existing_file(A)` fails with `NotInCircle`. If Ana adds him back, his record
   is that old one until Gifts has loaded on his phone, and the write fails with
   `AudienceReloading` until then (§15.7).
+- **A member who left a circle deletes none of its records.** Two of Gifts'
+  rows name photo A. Ana removes one on her laptop and Ben removes the other on
+  his phone, neither seeing the other's delete. Her laptop and his phone each
+  publish their write, and Ana then removes Ben from Gifts. Ben's phone reads
+  her delete and his removal, so no row there names A, but a delete of A's
+  record is a write into Gifts. His phone keeps the record and A's bytes and
+  goes on syncing, and Ana's laptop deletes the record.
 - **Moving a row to another audience** (§15.4) gives it a new file there for
   each file it references, the same way. A move is a delete in the old
   audience and a full insert in the new one, so coven makes a new record in
@@ -8808,8 +8815,21 @@ nowhere.
 - **Two removals neither device saw.** Ana's phone removes one of a file's two
   references and Ben's laptop removes the other, each write still seeing the
   other reference. Neither deletes the record. Applying both leaves it with no
-  reference, and each device's next write of its own, made at the start of its
-  next pass, deletes it.
+  reference, and each device whose member may write in the record's audience
+  deletes it at the start of its next pass, in a write of its own.
+- **A record that a device may not delete waits.** A device leaves the records
+  of an audience that is loading (§15.7, §16.5), of a circle its member has
+  left (§15.8), and of each audience while the device isn't registered (§13.4) or
+  its writes are paused (§12.3). The device deletes the other records in one
+  write. Coven would refuse that whole write if it also deleted a waiting
+  record, as it refuses an app's, and the pass would end before it read
+  anything. So the device leaves each waiting record out of the write, and the
+  other deletes and the rest of the pass go on.
+- **A migration can leave a file with no reference.** A migration that drops a
+  file column or a table leaves records in the same way, and devices delete
+  them by the same rules. A migration that gives a row a new key, or moves its
+  reference to another table, leaves the file referenced and its record in
+  place.
 - **The bytes go after the record.** Once the record's delete is published, its
   stored bytes become a deletion candidate when no other record names their
   location, under §17.10's rules.
@@ -10593,8 +10613,9 @@ hashes, and changing the row can't make A's upload forget itself before its
 attempt ends.
 
 The queue, the files each upload stores, the references each row holds and the
-files other devices' writes left for this device's next write are local records
-too ([Appendix C.1](#c1-covens-tables-in-the-apps-database)). So are the copies
+files with a record and no reference, which wait until this device may delete
+the record (§17.2), are local records too
+([Appendix C.1](#c1-covens-tables-in-the-apps-database)). So are the copies
 coven writes into the person's folders to make files device-only, and the
 folders it makes for them (§17.3): each recorded before it exists, kept as an
 original once its switch commits, and forgotten with that original's record.
@@ -14593,7 +14614,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_copy_chunks` | the plaintext chunk hashes of coven's copy of each app file, by the copy, which a move's upload checks (§17.3) |
 | `_coven_copy_sizes` | the size of each of coven's copies of app files that a row names, by the copy, once for a copy files share: the write that keeps a staged copy writes it, as it deletes the copy's cleanup record, and the write that records the copy for removal deletes it; triggers keep the sum in `coven_library_bytes`'s `copies` row (§17.8) |
 | `_coven_capture_sizes` | the size of each snapshot or floor body this device captured to upload, by its file's name at the top of `files`: the transaction that journals the body's bytes writes it, and coven deletes it before it deletes the file; triggers keep the sum in `coven_library_bytes`'s `captures` row (§17.8) |
-| `_coven_unreferenced_files` | the files other devices' writes left with no reference, whose records this device's next write deletes (§17.2) |
+| `_coven_unreferenced_files` | the files that other devices' writes or a migration left with no reference, whose records this device deletes at the start of a pass, once it may write in the record's audience (§17.2) |
 | `_coven_undoable_files` | each file whose record a change took off this device's bytes, while a reset may still undo the change, with the record's audience and the change: this device's write, by number, until it leaves the queue, then the slot it applied at or before (§17.11) |
 | `_coven_reset_bounds` | for each audience, the lowest coverage a later reset of it may name: the highest coverage announced for it, or the slot of its last raise or reset, whichever is later; it only rises (§16.3, §17.11) |
 | `_coven_pending` | one record per thing that can't proceed, with the stored object it describes and whether it is about its upload or its downloads, or the move it describes, or the own write a raise wait holds, if any, the text of the error behind it that this run met, and the build of coven that recorded it, numbered in the order the records arose (§19.1) |
@@ -17060,7 +17081,7 @@ Write-ups explain each model and state its assumptions:
 | Clearing a namespace's cache leaves it no unpinned entry, keeps every pinned entry, and keeps other namespaces' entries | `clear_empties`, `clear_keeps_pinned`, `clear_other_namespace_kept` | `proofs/io/CovenIO/Budget.lean` | §17.8 |
 | A pin's prepare retains and pins nothing and a successful one clears what was pending; only the write committing it keeps the whole file pinned, and only while a record names its stored bytes; bytes no commit takes are never retained | `prepare_retains_nothing`, `prepared_settles`, `commit_pins`, `unnamed_commit_keeps_nothing`, `uncommitted_never_retained` | `proofs/io/CovenIO/Downloads.lean`, `proofs/io/CovenIO/Trace.lean` | §17.8 |
 | Staging writes no cloud coordinates, for the cloud or on this device only; a completion switches each file still waiting for its upload to the stored location, and an upload no file waits for switches nothing | `stage_writes_no_cloud`, `stage_local_writes_no_cloud`, `completion_stores_waiting`, `stale_completion_writes_nothing` | `proofs/storage/CovenStorage/Files.lean` | §17.3, §17.9 |
-| Two rows share a file and its record stays until both references go; the write removing the last reference deletes the record; a late reference to a deleted record is taken out; once a write leaves a staged file with no reference, its upload's completion writes nothing | `shared_file_stays`, `last_reference_deletes`, `late_reference_taken_out`, `replaced_upload_writes_nothing` | `proofs/storage/CovenStorage/Files.lean` | §17.2, §17.3 |
+| Two rows share a file and its record stays until both references go; the write removing the last reference deletes the record; a late reference to a deleted record is taken out; once a write leaves a staged file with no reference, its upload's completion writes nothing; a device's own write at the start of a pass deletes each record with no reference in the audiences it may write in and leaves each other record as it was, and the device makes no write when there is none to delete | `shared_file_stays`, `last_reference_deletes`, `late_reference_taken_out`, `replaced_upload_writes_nothing`, `settle_deletes_unreferenced`, `settle_keeps_unaccepted`, `settle_with_nothing_writes_nothing` | `proofs/storage/CovenStorage/Files.lean` | §17.2, §17.3 |
 | No write of this device makes stored bytes a deletion candidate: a deleted record's bytes stay until that write is published | `change_keeps_candidates`, `settle_keeps_candidates`, `publish_releases` | `proofs/storage/CovenStorage/Files.lean` | §17.2, §17.10 |
 | A completion happens once, in the transaction retiring its upload; an unconfirmed attempt or a crash before it changes nothing | `completion_idempotent`, `completion_retires_queue`, `unconfirmed_changes_nothing` | `proofs/storage/CovenStorage/Files.lean` | §17.9 |
 | An upload going up in parts records only parts the provider holds, so the progress the app is shown is never ahead of them; an attempt counts confirmed only parts the provider holds, its parts going in any order, and the provider holds each part once and publishes every part once, in order, after any crashes, failed attempts, lost replies and expired sessions | `steps_good`, `progress_never_ahead`, `confirmed_held`, `held_nodup`, `published_whole` | `proofs/storage/CovenStorage/UploadSession.lean` | §17.9 |

@@ -121,6 +121,9 @@ import CovenStorage
 #print axioms CovenStorage.Files.unequal_bytes_keep_queue
 #print axioms CovenStorage.Files.replaced_upload_writes_nothing
 #print axioms CovenStorage.Files.settle_keeps_candidates
+#print axioms CovenStorage.Files.settle_keeps_unaccepted
+#print axioms CovenStorage.Files.settle_deletes_unreferenced
+#print axioms CovenStorage.Files.settle_with_nothing_writes_nothing
 #print axioms CovenStorage.Files.step_cloud_stored
 #print axioms CovenStorage.Files.steps_cloud_stored
 #print axioms CovenStorage.Files.step_reachable

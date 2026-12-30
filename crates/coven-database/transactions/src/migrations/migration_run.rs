@@ -436,8 +436,9 @@ pub fn run<'a>(
             })?;
         }
     }
-    // A file a dropped column or table referenced last waits for this
-    // device's next write of its own to delete its record (§17.2).
+    // A file a dropped column or table referenced last waits for a write of
+    // this device to delete its record, once the record's audience takes one
+    // (§17.2).
     coven_database_domains::merge::file_protection::await_own_write(
         database,
         coven_database_domains::merge::file_protection::migrate(database, call, tables)?,

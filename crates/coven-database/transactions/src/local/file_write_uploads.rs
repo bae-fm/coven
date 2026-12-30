@@ -186,24 +186,16 @@ impl FileWrite<'_> {
         Ok(())
     }
 
-    /// The app phase of this device's write settling what other devices'
-    /// writes left (§17.2): delete each record they left with no reference.
-    /// A file of a reloading audience waits.
+    /// The app phase of this device's write settling the files that other
+    /// devices' writes or a migration left with no reference (§17.2): delete
+    /// each of their records that the device may delete now, as this write
+    /// reads it.
     pub fn settle(&self) -> Result<(), DbError> {
         let db = self.database;
         for file in
-            db.query("SELECT file FROM _coven_unreferenced_files ORDER BY file", [], |r| {
-                r.get::<_, FileId>(0)
-            })?
+            coven_database_domains::merge::file_protection::settleable(db, self.files.device)?
         {
-            let Some(record) = Record::read(db, file)? else {
-                continue;
-            };
-            if !coven_database_domains::merge::file_protection::referenced(db, file)?
-                && !coven_database_base::reload_gate::reloading(db, &record.audience)?
-            {
-                coven_database_base::file_table::delete(db, file)?;
-            }
+            coven_database_base::file_table::delete(db, file)?;
         }
         Ok(())
     }

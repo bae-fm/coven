@@ -23,11 +23,11 @@ impl QueuedSend {
 }
 
 impl SequenceHistory {
-    /// The first step of a pass, run with the session locked: send what
-    /// earlier passes' slots left for this device's files in a write of its own
-    /// (§17.2), capture what the queue lets out, and read the member. A
-    /// raise's capture and a bound upload's hold keep later writes waiting
-    /// (§6.3).
+    /// The first step of a pass, run with the session locked: delete, in a
+    /// write of this device, the file records that earlier slots and
+    /// migrations left with no reference and that it may delete now (§17.2),
+    /// capture what the queue lets out, and read the member. A raise's capture
+    /// and a bound upload's hold keep later writes waiting (§6.3).
     pub async fn begin_pass(&self) -> Result<(MemberIdentity, Option<QueuedSend>), SyncError> {
         self.database.settle_files().await?;
         let waiting = self.database.waiting_snapshot_headers().await?;

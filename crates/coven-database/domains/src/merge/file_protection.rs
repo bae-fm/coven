@@ -16,7 +16,9 @@ use coven_format::{
     value::Value,
 };
 use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
+use coven_merge::Audience;
 use sqlive::rusqlite::params;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The merged state a write gave the rows it changed.
@@ -227,8 +229,9 @@ pub fn refresh(
 
 /// `refresh` in a transaction applying other devices' changes: a file those
 /// changes left with no reference, while this device still has its record,
-/// waits for this device's own write to delete it (§17.2). That happens when
-/// two devices each removed one of its references, neither seeing the other.
+/// waits for a write of this device to delete it, once the record's audience
+/// takes one (§17.2). That happens when two devices each removed one of its
+/// references, neither seeing the other.
 pub fn refresh_received(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -248,6 +251,57 @@ pub fn settle_unreferenced(db: &StoreSql) -> Result<(), DbError> {
         [],
     )?;
     Ok(())
+}
+
+/// The files whose records this device may delete now (§17.2): those with no
+/// reference whose record's audience takes a write of this device. None while
+/// a self-replacement pauses its writes or it awaits its registration. A file
+/// of an audience that reloads, or of a circle its member isn't in, waits.
+pub fn settleable(db: &StoreSql, device: DeviceId) -> Result<Vec<FileId>, DbError> {
+    if crate::sending::operation::writes_paused(db)?
+        || crate::store::store_state_tables::awaiting_registration(db, device)?
+    {
+        return Ok(Vec::new());
+    }
+    let unreferenced = db.query(
+        "SELECT u.file,f.audience FROM _coven_unreferenced_files AS u
+         JOIN main.coven_files AS f ON f.id=u.file
+         WHERE NOT EXISTS(SELECT 1 FROM _coven_file_references AS r WHERE r.file=u.file)",
+        [],
+        |r| Ok((r.get::<_, FileId>(0)?, coven_database_base::write_encoding::audience(r, 1)?)),
+    )?;
+    // Each audience is asked once: a migration can leave every file of a
+    // circle the member left in the list.
+    let mut audiences = BTreeMap::<Audience, bool>::new();
+    let mut files = Vec::new();
+    for (file, audience) in unreferenced {
+        let writable = match audiences.entry(audience) {
+            Entry::Occupied(known) => *known.get(),
+            Entry::Vacant(unknown) => {
+                let writable = takes_delete(db, device, unknown.key())?;
+                *unknown.insert(writable)
+            }
+        };
+        if writable {
+            files.push(file);
+        }
+    }
+    Ok(files)
+}
+
+/// Whether `audience` takes a delete of this device's records: it isn't
+/// reloading, and the device's member is in it. A deleted circle has no
+/// record left to ask about.
+fn takes_delete(db: &StoreSql, device: DeviceId, audience: &Audience) -> Result<bool, DbError> {
+    if coven_database_base::reload_gate::reloading(db, audience)? {
+        return Ok(false);
+    }
+    match audience {
+        Audience::Store => Ok(true),
+        Audience::Circle(circle) => {
+            crate::store::store_state_tables::in_circle(db, device, *circle)
+        }
+    }
 }
 
 /// A migration renamed `table`'s file column `old` to `new`: its references
@@ -276,8 +330,8 @@ pub fn rename_reference_table(db: &StoreSql, old: &str, new: &str) -> Result<(),
 }
 
 /// Each of `released`, files left with no reference, whose record this
-/// device still has, waits for this device's next write of its own to
-/// delete that record (§17.2).
+/// device still has, waits for a write of this device to delete that record,
+/// once the record's audience takes one (§17.2).
 pub fn await_own_write(db: &StoreSql, released: BTreeSet<FileId>) -> Result<(), DbError> {
     for file in released {
         if file_table::Record::read(db, file)?.is_some() {
@@ -647,7 +701,9 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
 ("file_protection.rs", "SELECT DISTINCT table_name,key FROM _coven_file_references", "_coven_file_references") =>
     Some("once per migration: rebuild every referencing row's file references"),
 ("file_protection.rs", "DELETE FROM _coven_unreferenced_files WHERE EXISTS( SELECT 1 FROM _coven_file_references AS r WHERE r.file=_coven_unreferenced_files.file) OR NOT EXISTS(SELECT 1 FROM main.coven_files AS f WHERE f.id=_coven_unreferenced_files.file)", "_coven_unreferenced_files") =>
-    Some("files other devices' writes left for this device's next write, which concurrent removals leave; normally none"),
+    Some("files waiting for their records' delete: those concurrent removals or a migration leave, normally none, and those of a circle the member left, which stay, so each local write, slot, load and migration goes through them"),
+("file_protection.rs", "SELECT u.file,f.audience FROM _coven_unreferenced_files AS u JOIN main.coven_files AS f ON f.id=u.file WHERE NOT EXISTS(SELECT 1 FROM _coven_file_references AS r WHERE r.file=u.file)", "u") =>
+    Some("settling reads every file that waits for its record's delete: those concurrent removals or a migration leave, normally none, and those of a circle the member left"),
 ("reset_bytes.rs", "DELETE FROM _coven_undoable_files WHERE past=1 RETURNING file", "_coven_undoable_files") =>
     Some("its partial index holds only the changes the reset bound reached, each of which the statement deletes"),
         _ => None,

@@ -1,7 +1,7 @@
 //! Which records a write deletes (§17.2): the write removing a file's last
 //! reference deletes its record, a late write naming it then loses, and a
-//! file other devices' writes leave with no reference goes in this device's
-//! next write.
+//! file other devices' writes leave with no reference goes in a write of this
+//! device that settles it.
 
 use coven_database::test_support::count;
 use coven_database::test_support::files::{

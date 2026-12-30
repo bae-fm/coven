@@ -830,21 +830,16 @@ fn open_upload_source<L>(
 }
 
 impl StoreDatabase {
-    /// Settle what other devices' writes left for this device's files, in
-    /// one write of its own (§17.2): delete each record they left with no
-    /// reference. An audience reloading, or a pause of this device's writes,
-    /// leaves its files for a later call.
+    /// Delete the records of the files that other devices' writes or a
+    /// migration left with no reference, in one write of this device (§17.2).
+    /// The records that the device may not delete now wait for a later call,
+    /// and with no record it may delete there is no write.
     pub async fn settle_files(&self) -> Result<(), DbError> {
         self.call(move |inner| {
-            let waiting = inner.access.with_committed(|db, _| {
-                Ok::<_, DbError>(db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM _coven_unreferenced_files)
-                        AND NOT EXISTS(SELECT 1 FROM _coven_write_pause)",
-                    [],
-                    |r| r.get::<_, bool>(0),
-                )?)
+            let settleable = inner.access.with_committed(|db, _| {
+                coven_database_domains::merge::file_protection::settleable(db, inner.access.device)
             })?;
-            if !waiting {
+            if settleable.is_empty() {
                 return Ok(());
             }
             inner.with_files("settle files", |writer, call, files| {

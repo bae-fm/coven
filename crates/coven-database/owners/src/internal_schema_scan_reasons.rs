@@ -254,20 +254,6 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ) => Some(
             "opening and each migration compare every registered file column with the declarations",
         ),
-        (
-            "file_write_uploads.rs",
-            "SELECT file FROM _coven_unreferenced_files ORDER BY file",
-            "_coven_unreferenced_files",
-        ) => Some(
-            "files other devices' writes left for this device's next write, which concurrent removals leave; normally none",
-        ),
-        (
-            "file_database.rs",
-            "SELECT EXISTS(SELECT 1 FROM _coven_unreferenced_files) AND NOT EXISTS(SELECT 1 FROM _coven_write_pause)",
-            "_coven_unreferenced_files" | "_coven_write_pause",
-        ) => {
-            Some("unfiltered EXISTS stops at the first row; the pause table holds at most one row")
-        }
         ("coven_sync_state", "SELECT * FROM coven_sync_state", "c" | "u" | "s" | "x") => Some(
             "the sync record and the table in memory of the sync this process runs hold one row each, the table in memory of files being sent holds one row per upload in flight, and the subquery gives one row",
         ),
