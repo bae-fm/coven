@@ -183,7 +183,7 @@ fn compare_lean(writes: &[WriteRecord], order: &[usize], db: &StoreDatabase) {
         let references: BTreeMap<_,_> = state.cells().values().flat_map(|c| &c.value.parents).collect();
         let references: Vec<_> = references.values().map(|p| json!({"parent": row_id(&p.row),
             "stale": states[row_id(&p.row)].generation() != p.generation})).collect();
-        json!({"id":i,"present":state.present(),"refs":references,"check":false,"deleted":false,"claims":[],"rank":i})
+        json!({"id":i,"present":state.present(),"refs":references,"fails":false,"deleted":false,"claims":[],"rank":i})
     }).collect();
     let input =
         json!({"mode":"boolean","writes":input_writes,"order":order,"columns":3,"rows":input_rows});
