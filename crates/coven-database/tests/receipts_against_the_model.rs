@@ -306,7 +306,7 @@ fn input(
             sources.extend(original.execution().sources.changes().cloned());
             let numbered: Vec<usize> = sources.iter().map(|s| ids.external(s)).collect();
             for (source, id) in sources.iter().zip(&numbered) {
-                if !coven_database_domains::history::past_changes::counts(
+                if !coven_database_domains::history::past_changes::standing::counts(
                     db,
                     call,
                     &record.header,

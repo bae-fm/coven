@@ -974,6 +974,7 @@ homes = [
     "crates/coven-schema/src/own_states_schema.rs",
 ]
 tables = [
+    "_coven_captured_changes",
     "_coven_migration_writes",
     "_coven_own_reads",
     "_coven_own_states",

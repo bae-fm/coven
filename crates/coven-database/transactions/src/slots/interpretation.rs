@@ -208,7 +208,7 @@ impl<'a> Interpreter<'a> {
                 Some(PartAdmission::Judged(_)) => {
                     if let OriginalRow::Change(change) = &record {
                         if let Some(source) = &change.sources.generation {
-                            if !coven_database_domains::history::past_changes::founds(
+                            if !coven_database_domains::history::past_changes::standing::founds(
                                 database,
                                 call,
                                 source,
@@ -479,7 +479,7 @@ pub fn verdicts(
         for source in provenance.sources() {
             if source.write != header.position
                 && asked.insert(source.clone())
-                && !coven_database_domains::history::past_changes::counts(
+                && !coven_database_domains::history::past_changes::standing::counts(
                     database, call, header, source,
                 )?
             {

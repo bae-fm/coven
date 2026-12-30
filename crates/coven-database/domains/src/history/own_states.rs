@@ -104,7 +104,7 @@ pub fn see_queue(db: &StoreSql, call: &StoreCall<'_>, device: DeviceId) -> Resul
     for write in crate::sending::upload::unsent(db, device)? {
         for row in crate::sending::upload::changed(db, write)? {
             let change = ChangeId { write, row };
-            let refused = !crate::history::past_changes::accepted(db, call, &change)?;
+            let refused = !crate::history::past_changes::standing::accepted(db, call, &change)?;
             db.execute(
                 "INSERT INTO _coven_captured_changes(number,table_name,key,audience,saw,refused)
                  VALUES(?1,?2,?3,?4,?5,?5) ON CONFLICT DO NOTHING",
@@ -156,7 +156,7 @@ pub fn judge_landed(
 ) -> Result<(), DbError> {
     for change in captured_changes(db, device, audience, false)? {
         if coven_database_base::write_metadata::landed(db, change.write)? {
-            let accepted = crate::history::past_changes::accepted(db, call, &change)?;
+            let accepted = crate::history::past_changes::standing::accepted(db, call, &change)?;
             judged(db, change.write.number, &change.row, accepted)?;
         }
     }

@@ -517,7 +517,9 @@ fn retain_loaded(
             Some(decided) => *decided,
             None => {
                 let holds = match &stored {
-                    Some(stored) => crate::history::past_changes::holds(db, call, stored, row)?,
+                    Some(stored) => {
+                        crate::history::past_changes::standing::holds(db, call, stored, row)?
+                    }
                     None => false,
                 };
                 let listed = crate::store::ownership::lists(db, call, header, row)?;

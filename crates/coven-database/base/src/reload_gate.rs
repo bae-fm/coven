@@ -69,11 +69,7 @@ pub fn fail_rebuild<P: PendingValue>(
 /// The store opens: each rebuild that couldn't run can be tried again, since the
 /// app may have other migrations now (§18.3).
 pub fn retry_rebuilds(db: &StoreSql) -> Result<(), DbError> {
-    db.execute(
-        "UPDATE _coven_pending SET value=(SELECT r.waiting FROM _coven_data_reloads r WHERE r.subject=_coven_pending.subject)
-         WHERE subject IN (SELECT subject FROM _coven_data_reloads WHERE failed IS NOT NULL)",
-        [],
-    )?;
+    crate::pending::restore_waiting_rebuilds(db)?;
     db.execute(
         "UPDATE _coven_data_reloads SET failed=NULL,waiting=NULL WHERE failed IS NOT NULL",
         [],

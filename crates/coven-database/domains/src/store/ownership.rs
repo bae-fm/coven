@@ -123,16 +123,6 @@ pub fn offer_change(
 pub const LOADED: &str =
     "INSERT INTO _coven_creations(table_name,key,audience,write_id,creator) VALUES(?1,?2,?3,?4,?5)";
 
-/// Keep `row`'s creation in the counted projection too, where the write
-/// `write` made it.
-pub fn keep_published(db: &StoreSql, row: &RowId, write: WriteId) -> Result<(), DbError> {
-    db.execute(
-        "INSERT INTO _coven_published_creations SELECT * FROM _coven_creations WHERE table_name=?1 AND key=?2 AND audience=?3 AND write_id=?4 ON CONFLICT DO NOTHING",
-        params![row.table, row.key, &row.audience, encoded(merge_fields::encode_write_id(&write))?],
-    )?;
-    Ok(())
-}
-
 /// Put back the creation the counted projection kept of `row`, if it kept
 /// one (`published`).
 pub fn restore_published(db: &StoreSql, row: &RowId) -> Result<(), DbError> {

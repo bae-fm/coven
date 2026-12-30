@@ -4,7 +4,7 @@
 //! A child's cell at a step is what an earlier step of the write set in the
 //! row's current incarnation, or else the reference its replaced setter
 //! wrote, which the setter's entry has or, while it still sets the cell, the
-//! row (`past_changes::written`). A setter that doesn't count for the write
+//! row (`past_changes::standing::written`). A setter that doesn't count for the write
 //! (§9.5) gives no value, and the change is lost anyway. A reference names the row its values key where the write's earlier steps leave that
 //! key, moves included, or, when no step touched it, the parent its setter
 //! recorded ([`StepIndex::place`]). The references a step's row holds
@@ -145,7 +145,7 @@ impl<'a> ChildView<'a> {
         let mut cell: Option<ColumnValue<Value>> = None;
         for key in table.foreign_keys_of(column) {
             let key = self.authoring.schema.foreign_key(table, key);
-            let Some(written) = past_changes::written(
+            let Some(written) = past_changes::standing::written(
                 self.authoring.database,
                 self.authoring.call,
                 self.authoring.now,

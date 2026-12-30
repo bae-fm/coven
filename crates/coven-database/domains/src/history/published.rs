@@ -791,7 +791,17 @@ pub fn advance(
         params![row.table, row.key, &row.audience],
     )?;
     put_row(db, state)?;
-    crate::store::ownership::keep_published(db, row, header.position)
+    keep_creation(db, row, header.position)
+}
+
+/// Keep `row`'s creation in the counted state too, where the write `write`
+/// made it.
+fn keep_creation(db: &StoreSql, row: &RowId, write: coven_merge::WriteId) -> Result<(), DbError> {
+    db.execute(
+        "INSERT INTO _coven_published_creations SELECT * FROM _coven_creations WHERE table_name=?1 AND key=?2 AND audience=?3 AND write_id=?4 ON CONFLICT DO NOTHING",
+        params![row.table, row.key, &row.audience, encoded(merge_fields::encode_write_id(&write))?],
+    )?;
+    Ok(())
 }
 
 /// Fill the published merge state's tables, thousands of rows each but one marker,

@@ -33,7 +33,7 @@ fn counts(db: &StoreSql, call: &StoreCall<'_>, id: &ChangeId) -> bool {
         schema_version: 1,
         disposition: WriteDisposition::Apply,
     };
-    coven_database_domains::history::past_changes::counts(db, call, &reader, id).unwrap()
+    coven_database_domains::history::past_changes::standing::counts(db, call, &reader, id).unwrap()
 }
 
 #[tokio::test]

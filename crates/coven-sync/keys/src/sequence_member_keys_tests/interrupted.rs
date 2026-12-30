@@ -1,6 +1,7 @@
 //! A self-replacement that stopped partway: what a later call or pass does
 //! with its journaled entry, its open claim and the pair it retired.
 
+use crate::keys_facet::sequence_member_keys::{MemberKeysWork, MEMBER_KEYS};
 use crate::test_support::{KeysDevice, KeysGroup};
 use coven_sync_base::*;
 use coven_sync_sequence::test_support::insert;
@@ -318,8 +319,8 @@ async fn a_pass_whose_own_entry_fails_to_apply_keeps_nothing_on_it() {
     let ana = group.created().await;
     ana.database()
         .start_operation(coven_database::NewOperation {
-            kind: super::super::MEMBER_KEYS.into(),
-            data: serde_json::to_vec(&super::super::MemberKeysWork::Draining).unwrap(),
+            kind: MEMBER_KEYS.into(),
+            data: serde_json::to_vec(&MemberKeysWork::Draining).unwrap(),
             started_by: "replace_member_keys".into(),
             pauses_writes: true,
         })

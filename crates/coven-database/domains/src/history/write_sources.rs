@@ -294,7 +294,9 @@ fn check_sources(
         if source.row.key != row.key || source.row.audience != row.audience {
             return Err(invalid("source row identity"));
         }
-        if !named_here || !past_changes::counts_stored(db, call, header, source, stored.as_ref())? {
+        if !named_here
+            || !past_changes::standing::counts_stored(db, call, header, source, stored.as_ref())?
+        {
             continue;
         }
         let version = stored.ok_or(DbError::DamagedDatabase)?.schema_version;

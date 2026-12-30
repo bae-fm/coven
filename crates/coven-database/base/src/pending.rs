@@ -240,6 +240,17 @@ pub fn forget_causes(db: &StoreSql) -> Result<(), DbError> {
     Ok(())
 }
 
+/// Put each failed rebuild's waiting record, which the reload gate kept
+/// aside, back in place of the record of its failure (§18.3).
+pub fn restore_waiting_rebuilds(db: &StoreSql) -> Result<(), DbError> {
+    db.execute(
+        "UPDATE _coven_pending SET value=(SELECT r.waiting FROM _coven_data_reloads r WHERE r.subject=_coven_pending.subject)
+         WHERE subject IN (SELECT subject FROM _coven_data_reloads WHERE failed IS NOT NULL)",
+        [],
+    )?;
+    Ok(())
+}
+
 /// Delete the record of `subject`.
 pub fn clear<S: Serialize>(db: &StoreSql, subject: &S) -> Result<(), DbError> {
     clear_key(db, &SubjectKey::of(subject)?)
@@ -513,6 +524,9 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
             "DELETE FROM _coven_pending AS p WHERE NOT EXISTS(SELECT 1 FROM _coven_provider_access a WHERE a.operation=p.operation)",
             "p",
         ) => Some("reset visits every condition; provider-obligation lookups remain indexed"),
+        ("pending.rs", template, "_coven_data_reloads" | "r") if template.contains("r.waiting") => {
+            Some("opening the store tries each audience's failed rebuild again")
+        }
         _ => None,
     }
 }

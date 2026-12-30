@@ -390,7 +390,7 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
             "SELECT audience,marker,failed FROM _coven_data_reloads WHERE rebuild=1",
             "_coven_data_reloads",
         ) => Some("applying a slot leaves unread the parts of every audience awaiting its rebuild"),
-        ("reload_gate.rs", _, "_coven_data_reloads" | "r") if sql.contains("failed") => {
+        ("reload_gate.rs", _, "_coven_data_reloads") if sql.contains("failed") => {
             Some("opening the store tries each audience's failed rebuild again")
         }
         (
