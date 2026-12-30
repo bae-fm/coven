@@ -129,6 +129,147 @@ async fn a_newly_readable_circle_without_snapshot_or_floor_loads_every_slot() {
     }
 }
 
+/// Ana, Ben and Carol, each an admin. Ana's circle Gifts has a pin, and Ben and Carol
+/// aren't in it.
+async fn gifts_before_ben_and_carol() -> (Group, [Device; 3], CircleId) {
+    let (group, ana, ben, gifts) = gifts_before_ben().await;
+    let carol = group.device(3).await;
+    group.admit(&ana, &carol).await;
+    ana.sync.pass().await.unwrap();
+    ben.sync.pass().await.unwrap();
+    (group, [ana, ben, carol], gifts)
+}
+
+/// Ana adds Ben to Gifts, and then Carol's reset of the store lands, whose snapshot
+/// lacks a row that Ben sent before the addition. A floor names a snapshot of Gifts
+/// taken after the reset. Ben's load of Gifts goes on to the floor, past the reset,
+/// so it loads the store too, and he shows the row no more than Ana does.
+#[tokio::test]
+async fn a_newly_readable_circle_loaded_past_a_reset_of_the_store_loads_the_store() {
+    let (group, [ana, ben, carol], gifts) = gifts_before_ben_and_carol().await;
+    insert(ana.database(), "a", "in the snapshot").await;
+    for device in [&ana, &ben, &carol] {
+        device.sync.pass().await.unwrap();
+    }
+    // The snapshot's announcement lands, and the reset's own entry doesn't.
+    let entry = carol.database().applied_slot().await.unwrap() + 2;
+    let path = ObjectPath::slot(group.store, entry.try_into().unwrap());
+    let failure = (StorageFailure::ProviderUnavailable, 503);
+    let faults = Faults { create_failures: [(path, failure)].into(), ..Faults::none() };
+    carol.storage.set_faults(faults).await;
+    assert!(carol.sync.operations().reset(Audience::Store).await.is_err());
+    carol.storage.set_faults(Faults::none()).await;
+    insert(ben.database(), "late", "after the capture").await;
+    ben.sync.pass().await.unwrap();
+    assert_eq!(rows(ben.database()).await.len(), 2);
+
+    add_to(&ana, gifts, &ben).await;
+    let operation = carol.database().operations().await.unwrap()[0].id;
+    carol.retry_pending_operation(operation).await.unwrap();
+    write_floor(&ana, gifts).await;
+    ben.sync.pass().await.unwrap();
+    for device in [&ana, &ben] {
+        assert_eq!(rows(device.database()).await, [("a".into(), "in the snapshot".into())]);
+    }
+    assert_eq!(pins(ben.database()).await, [(PIN_1.into(), "before Ben".into())]);
+    for device in [&ana, &ben, &carol] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// Ana adds Ben to Gifts and takes him out again, and a floor names a snapshot of
+/// Gifts taken after that, under a key that he never gets. His load goes on to the
+/// floor, where he reads Gifts no more, so he needs none of it and reads on.
+#[tokio::test]
+async fn a_circle_left_again_before_the_floor_is_not_loaded() {
+    let (_group, ana, ben, gifts) = gifts_before_ben().await;
+    ana.sync.pass().await.unwrap();
+    ben.sync.pass().await.unwrap();
+    add_to(&ana, gifts, &ben).await;
+    ana.sync.keys().remove_circle_member(gifts, ben.identity.member()).await.unwrap();
+    insert(ana.database(), "a", "after").await;
+    write_floor(&ana, gifts).await;
+    ben.sync.pass().await.unwrap();
+    assert_eq!(rows(ben.database()).await, [("a".into(), "after".into())]);
+    assert!(pins(ben.database()).await.is_empty());
+    assert!(ben.database().reloading_audiences().await.unwrap().is_empty());
+    for device in [&ana, &ben] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// Ana adds Ben to Gifts and then to two circles more, one with a pin and one empty,
+/// and a floor follows. His load of Gifts goes on to the floor, past the other two
+/// additions, so it loads those circles as well.
+#[tokio::test]
+async fn a_newly_readable_circle_loads_the_circles_joined_before_the_floor() {
+    let (_group, ana, ben, gifts) = gifts_before_ben().await;
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
+    let empty = ana.invites().create_circle("Shed".into()).await.unwrap();
+    pin(ana.database(), PIN_2, garden, "in the garden").await;
+    ana.sync.pass().await.unwrap();
+    ben.sync.pass().await.unwrap();
+    for circle in [gifts, garden, empty] {
+        add_to(&ana, circle, &ben).await;
+    }
+    ana.sync.operations().snapshot(Audience::Circle(garden)).await.unwrap();
+    write_floor(&ana, gifts).await;
+    ben.sync.pass().await.unwrap();
+    let both = [(PIN_1.into(), "before Ben".into()), (PIN_2.into(), "in the garden".into())];
+    assert_eq!(pins(ben.database()).await, both);
+    let later = "00000000-0000-4000-8000-000000000003";
+    pin(ana.database(), later, empty, "in the shed").await;
+    ana.sync.pass().await.unwrap();
+    ben.sync.pass().await.unwrap();
+    assert_eq!(pins(ben.database()).await.len(), 3);
+    for device in [&ana, &ben] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// Ben reads Garden. Ana adds him to Gifts, takes him out of Garden and edits the pin
+/// there, under a key that he never gets, and a floor follows. His load of Gifts goes
+/// past that edit, and he keeps the pin of Garden that he had.
+#[tokio::test]
+async fn a_load_goes_past_edits_of_a_circle_left_before_the_floor() {
+    let (_group, ana, ben, gifts) = gifts_before_ben().await;
+    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
+    add_to(&ana, garden, &ben).await;
+    pin(ana.database(), PIN_2, garden, "in the garden").await;
+    ana.sync.pass().await.unwrap();
+    ben.sync.pass().await.unwrap();
+    add_to(&ana, gifts, &ben).await;
+    ana.sync.keys().remove_circle_member(garden, ben.identity.member()).await.unwrap();
+    let later = "00000000-0000-4000-8000-000000000003";
+    pin(ana.database(), later, garden, "after Ben").await;
+    ana.sync.pass().await.unwrap();
+    ana.sync.operations().snapshot(Audience::Circle(garden)).await.unwrap();
+    write_floor(&ana, gifts).await;
+    ben.sync.pass().await.unwrap();
+    let both = [(PIN_1.into(), "before Ben".into()), (PIN_2.into(), "in the garden".into())];
+    assert_eq!(pins(ben.database()).await, both);
+    for device in [&ana, &ben] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// `device` adds `member` to `circle`.
+async fn add_to(device: &Device, circle: CircleId, member: &Device) {
+    let change = StoreChange::AddCircleMember { circle, member: member.identity.member() };
+    device.sync.operations().administer(change).await.unwrap();
+}
+
+/// `device` announces a snapshot of the store and of `circle`, and writes a floor
+/// that names them.
+async fn write_floor(device: &Device, circle: CircleId) {
+    device.sync.pass().await.unwrap();
+    for audience in [Audience::Store, Audience::Circle(circle)] {
+        device.sync.operations().snapshot(audience).await.unwrap();
+    }
+    device.retain_sequence().await.unwrap();
+    device.stored_floor().await;
+}
+
 const PIN_1: &str = "00000000-0000-4000-8000-000000000001";
 
 const PIN_2: &str = "00000000-0000-4000-8000-000000000002";

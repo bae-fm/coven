@@ -238,7 +238,9 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
                         })?,
                         member,
                     )?;
-                    crate::migrations::rebuild_wait::release(db, call, &effect.state)?;
+                    let rebuilding =
+                        coven_database_base::reload_gate::rebuilding(db)?.into_keys().collect();
+                    crate::migrations::rebuild_wait::release(db, call, &effect.state, rebuilding)?;
                     if created {
                         crate::migrations::raise_capture::capture_created(db, call, schema)?;
                     }

@@ -85,7 +85,8 @@ pub fn load<P: coven_database_base::PendingValue>(
                 .ok_or(DbError::Invariant { what: "a writer connection observes this device" })?,
             member,
         )?;
-        crate::migrations::rebuild_wait::release(database, call, &state)?;
+        let waited = coven_database_base::reload_gate::reloading_audiences(database)?;
+        crate::migrations::rebuild_wait::release(database, call, &state, waited)?;
         coven_database_domains::sending::provider_access::adopt::<P>(
             database,
             call,

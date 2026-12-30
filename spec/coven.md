@@ -7924,6 +7924,26 @@ start through that target. No history has been deleted, so those slots supply
 all its state. Once a floor exists, a missing snapshot cannot be replaced by an
 empty start: the floor supplies the required snapshot instead.
 
+When the floor supplies it, the target is the floor's `at`, or the slot that added
+Ben when that is later. An audience that the device already reads keeps its rows
+and reads the slots up to there, except these:
+
+- **An audience raised or reset on the way** loads the floor's snapshot of it too,
+  since the raise or reset replaces what the device has. Ana adds Ben to Gifts at
+  slot 12, and Carol resets Household at 14. A floor at 16 names a snapshot of each.
+  Ben's laptop, at slot 11, loads both snapshots. With its old rows of Household it
+  would go on showing a row that the reset had dropped, and no later slot would
+  tell it so.
+- **A circle that the member is added to on the way** starts from the floor's
+  snapshot of it, or empty when the floor names none. Ana adds Ben to Garden at slot
+  13, which his laptop never applies as a slot of its own. When Garden is below the
+  version of the newest breaking migration the device has run, it waits for its
+  rebuild (§18.3).
+- **A circle that the member leaves on the way** takes no part in the load. Its
+  snapshot, and its parts after the removal, are under a key that the member never
+  gets. The device keeps the rows that it had of the circle, as after any removal
+  (§15.8).
+
 Then each audience is rebuilt from its eligible queued writes. With good storage
 and every audience's key, all of them can be loaded to any target between the
 selected floor snapshots' coverage and the end of the sequence. A newly

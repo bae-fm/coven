@@ -22,6 +22,7 @@ use coven_sync_objects::{
     snapshot_authorship::SnapshotAuthorship,
     snapshot_object::{self, SnapshotObject},
 };
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// End a reload that ends before its load with `result`: remove the staged
@@ -109,6 +110,9 @@ mod rebuild;
 
 #[path = "sequence_reload_snapshot.rs"]
 mod snapshot;
+
+#[path = "sequence_reload_supply.rs"]
+mod supply;
 
 pub use snapshot::ReadSnapshot;
 pub use snapshot::SelectedSnapshot;
@@ -206,7 +210,8 @@ impl SequenceHistory {
     }
 
     /// Extend `history`, which holds slots through `after`, with the kept
-    /// slots through `through`.
+    /// slots through `through`, and give each audience that one of them makes
+    /// this member read anew.
     async fn advance_history(
         &self,
         history: &mut History,
@@ -214,9 +219,10 @@ impl SequenceHistory {
         through: u64,
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
-    ) -> Result<(), SyncError> {
+    ) -> Result<BTreeSet<Audience>, SyncError> {
         let started = self.clock.elapsed();
         let mut bytes = 0;
+        let mut reloads = BTreeSet::new();
         let from = next_slot(after)?;
         let range = SlotRange::new(from, through);
         let mut reads = crate::SlotReads::new(self, range);
@@ -230,7 +236,10 @@ impl SequenceHistory {
                     coven_sync_base::effects::belongs(&history.state, audience, &member.member())
                 })?;
             bytes += input.object().size;
-            history.consume(slot, member.member());
+            let consumed = history.consume(slot, member.member());
+            if let SlotContent::Admin { effect: Some(effect), .. } = consumed.content {
+                reloads.extend(effect.reload);
+            }
             history.acquire(ring, member)?;
         }
         if through > after {
@@ -241,7 +250,7 @@ impl SequenceHistory {
                 "read the slots between a snapshot and the floor"
             );
         }
-        Ok(())
+        Ok(reloads)
     }
 
     /// Load the floor's snapshots and the slots after them to a common
@@ -407,7 +416,8 @@ impl SequenceHistory {
     /// reset's audience from its prepared body, a newly readable circle from
     /// its newest usable snapshot. Where that start's following slots lie
     /// below the floor's first kept slot, or a newly readable circle has
-    /// none, the floor's snapshot for that audience is the start (§16.5).
+    /// none, the floor's snapshot for that audience is the start, and the load
+    /// goes on to the floor's `at` (§16.5).
     pub async fn reload_activation(
         &self,
         session: &mut Session,
@@ -418,94 +428,63 @@ impl SequenceHistory {
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
         let mut ring = ring.clone();
+        let own = |audience: &Audience| {
+            history.announcements.values().rev().find(|announcement| {
+                announcement.snapshot.audience == *audience && history.usable(announcement)
+            })
+        };
+        // The floor, when an audience's own start needs slots below its first
+        // kept slot or has none.
         let floor = session.floor().cloned();
-        // History through the floor, read only when the floor supplies a start.
-        let mut through_floor: Option<History> = None;
+        let short = |floor: &FloorObject| {
+            required.iter().any(|audience| {
+                own(audience)
+                    .is_none_or(|own| own.covers.saturating_add(1) < floor.header.first.get())
+            })
+        };
+        let supply = match &floor {
+            Some(floor) if short(floor) => {
+                Some(self.floor_supply(floor, &history, slot, &mut ring, member).await?)
+            }
+            _ => None,
+        };
+        let readable = history.state.readable_audiences(&member.member());
         let mut starts = Vec::new();
+        let mut rebuilds = Vec::new();
         let selected = async {
             for audience in required {
-                let boundary = history.boundaries.iter().any(|coverage| {
-                    coverage.boundary.entry() == slot
-                        && coverage.boundary.snapshot().audience == *audience
-                });
-                let own = history
-                    .announcements
-                    .values()
-                    .rev()
-                    .find(|announcement| {
-                        announcement.snapshot.audience == *audience && history.usable(announcement)
-                    })
-                    .cloned();
-                // The floor supplies the start when the audience's own start
-                // needs slots below its first kept slot, or has none.
-                let from_floor = match (&own, &floor) {
-                    (Some(own), Some(floor))
-                        if own.covers.saturating_add(1) >= floor.header.first.get() =>
-                    {
-                        None
+                starts.extend(match (own(audience), &supply) {
+                    (own, Some(supply)) => {
+                        supply.required(self, audience, own, &ring, member).await?
                     }
-                    (_, floor) => floor.as_ref(),
-                };
-                let start = match (own, from_floor) {
-                    (Some(own), None) => ReloadStart::Stored(self.select(own, &ring, None).await?),
-                    (own, Some(floor)) => {
-                        let later = match &mut through_floor {
-                            Some(later) => later,
-                            None => {
-                                let mut later = history.clone();
-                                if floor.header.at > slot.get() {
-                                    self.advance_history(
-                                        &mut later,
-                                        slot.get(),
-                                        floor.header.at,
-                                        &mut ring,
-                                        member,
-                                    )
-                                    .await?;
-                                }
-                                self.authenticate_floor(floor, &later, &mut ring, member).await?;
-                                through_floor.insert(later)
-                            }
-                        };
-                        let named = floor
-                            .announcements
-                            .iter()
-                            .filter_map(|original| later.announcements.get(&original.slot))
-                            .find(|announcement| announcement.snapshot.audience == *audience)
-                            .cloned();
-                        match (named, own) {
-                            // A raise or reset is replaced only by a snapshot
-                            // announced after it, which covers it.
-                            (Some(named), _) if !boundary || named.covers >= slot.get() => {
-                                ReloadStart::Stored(self.select(named, &ring, None).await?)
-                            }
-                            (_, Some(own)) => {
-                                return Err(coven_sync_base::write_object::damaged(
-                                    &self.path(next_slot(own.covers)?),
-                                    Refusal::Parse { cause: None },
-                                ))
-                            }
-                            // The floor names every audience that holds a part or
-                            // a snapshot, so an unnamed circle holds nothing below
-                            // its first kept slot (§16.4).
-                            (_, None) if !boundary => {
-                                ReloadStart::Empty(audience.clone(), floor.header.at)
-                            }
-                            (_, None) => {
-                                return Err(SyncError::Pending(Box::new(PendingRecord::new(
-                                    coven_sync_base::PendingSubject::Slot(slot),
-                                    coven_sync_base::PendingReason::Waits(
-                                        coven_sync_base::Prerequisite::Reload(audience.clone()),
-                                    ),
-                                ))))
-                            }
-                        }
+                    (Some(own), None) => {
+                        Some(ReloadStart::Stored(self.select(own.clone(), &ring, None).await?))
                     }
                     // No slot is deleted: a newly readable circle without a
                     // snapshot loads every slot from the start.
-                    (None, None) => ReloadStart::Empty(audience.clone(), 0),
-                };
-                starts.push(start);
+                    (None, None) => Some(ReloadStart::Empty(audience.clone(), 0)),
+                });
+            }
+            // A circle that the member leaves on the way has nothing left to load.
+            let others = |audience: &&Audience| {
+                !required.contains(audience)
+                    && supply.as_ref().is_none_or(|supply| supply.reads(audience, member))
+            };
+            let replaced = |audience: &Audience| {
+                supply.as_ref().is_some_and(|supply| supply.replaced.contains(audience))
+            };
+            for audience in readable.iter().filter(others).filter(|audience| !replaced(audience)) {
+                starts.push(ReloadStart::Current(audience.clone()));
+            }
+            let Some(supply) = &supply else { return Ok(()) };
+            let breaking = self.database.breaking_version().await?;
+            for audience in supply.replaced.iter().filter(others) {
+                // One below this device's version waits for its rebuild (§18.3).
+                if supply.history.state.rebuilt_by(audience, breaking) {
+                    rebuilds.push(audience.clone());
+                } else {
+                    starts.push(supply.start(self, audience, &ring).await?);
+                }
             }
             Ok(())
         }
@@ -513,23 +492,9 @@ impl SequenceHistory {
         if let Err(error) = selected {
             return release(starts, Err(error)).await;
         }
-        starts.extend(
-            history
-                .state
-                .readable_audiences(&member.member())
-                .into_iter()
-                .filter(|audience| !required.contains(audience))
-                .map(ReloadStart::Current),
-        );
-        let target = starts
-            .iter()
-            .map(|start| start.covers(session.through()))
-            .max()
-            .expect("required audience")
-            .max(slot.get());
-        let (history, through) = match (through_floor, &floor) {
-            (Some(later), Some(floor)) => (later, floor.header.at.max(slot.get())),
-            _ => (history, slot.get()),
+        let (target, history) = match supply {
+            Some(supply) => (supply.target, supply.history),
+            None => (slot.get(), history),
         };
         if let Some(newer) = self
             .install_selected(
@@ -538,9 +503,9 @@ impl SequenceHistory {
                 ReloadInputs {
                     target,
                     history,
-                    through,
+                    through: target,
                     operation: None,
-                    rebuilds: Vec::new(),
+                    rebuilds,
                     store_history: None,
                 },
                 &mut ring,

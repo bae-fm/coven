@@ -9,24 +9,31 @@ use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, PendingValue, StoreState};
 use coven_foundation::id_source::DeviceId;
 use coven_merge::Audience;
+use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-/// End the wait of every circle `state` no longer lets this device read, or
-/// deleted: there is nothing to rebuild.
-pub fn release(db: &StoreSql, call: &StoreCall<'_>, state: &StoreState) -> Result<(), DbError> {
-    let waiting = coven_database_base::reload_gate::rebuilding(db)?;
-    if waiting.is_empty() {
+/// End the wait of each circle in `waiting` that `state` no longer lets this device
+/// read, or deleted: there is nothing to rebuild or load.
+pub fn release(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    state: &StoreState,
+    waiting: BTreeSet<Audience>,
+) -> Result<(), DbError> {
+    let circles: BTreeSet<_> = waiting
+        .into_iter()
+        .filter_map(|audience| match audience {
+            Audience::Circle(circle) => Some(circle),
+            Audience::Store => None,
+        })
+        .collect();
+    if circles.is_empty() {
         return Ok(());
     }
     let member = member(db, device(call)?)?;
-    for audience in waiting.into_keys() {
-        let readable = match &audience {
-            Audience::Circle(circle) => {
-                state.reads_circle(*circle, &member) && !state.deleted(&audience)
-            }
-            Audience::Store => true,
-        };
-        if !readable {
+    for circle in circles {
+        let audience = Audience::Circle(circle);
+        if !state.reads_circle(circle, &member) || state.deleted(&audience) {
             coven_database_base::reload_gate::clear_reload(db, &audience)?;
         }
     }
@@ -54,7 +61,7 @@ pub fn begin<P: PendingValue>(
     if coven_database_domains::store::store_state_tables::device_member(db, device)?.is_none() {
         return unregistered::<P>(db, call, device);
     }
-    let mut waits: std::collections::BTreeSet<Audience> = below.iter().cloned().collect();
+    let mut waits: BTreeSet<Audience> = below.iter().cloned().collect();
     waits.extend(
         coven_database_base::reload_gate::rebuilding(db)?
             .into_iter()
