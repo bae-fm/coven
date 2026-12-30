@@ -8,7 +8,7 @@ use coven_database_base::removal_sql;
 use coven_database_base::snapshot_error::invalid;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
-use coven_database_base::write_encoding::{sql_value, value};
+use coven_database_base::write_encoding::sql_value;
 use coven_database_base::write_schema::{evaluation_name, ordinal, WriteSchema};
 use coven_database_base::{DbError, LoadStep};
 use coven_database_domains::history::past_changes::PendingStops;
@@ -424,40 +424,6 @@ pub fn creations(db: &StoreSql, prepared: &PreparedSnapshot<'_>) -> Result<(), D
             prepared.table("creations")
         ),
         coven_database_domains::store::ownership::LOADED,
-    )
-}
-
-/// Each coordinates value of the audience's file records, as the snapshot
-/// gives it.
-pub fn file_locations(
-    db: &StoreSql,
-    schema: &WriteSchema,
-    audience: &Audience,
-    mut visit: impl FnMut(&coven_format::value::Value) -> Result<(), DbError>,
-) -> Result<(), DbError> {
-    let Some(table) = SnapshotLayout::new(schema)
-        .tables
-        .into_iter()
-        .find(|table| coven_database_base::file_table::is_files(&table.table))
-    else {
-        return Ok(());
-    };
-    let Some(j) = table.columns.iter().position(|column| {
-        Some(column.as_str())
-            == coven_database_domains::merge::file_protection::location(&table.table)
-    }) else {
-        return Ok(());
-    };
-    db.for_each(
-        &format!(
-            "SELECT {} FROM {} WHERE {}=?1 AND {}=1",
-            table.value(j),
-            table.installed(),
-            table.column("audience"),
-            table.column("present"),
-        ),
-        params![audience],
-        |r| visit(&value(r.get_ref(0)?)?),
     )
 }
 
