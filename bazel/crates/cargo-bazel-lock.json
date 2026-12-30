@@ -1,5 +1,5 @@
 {
-  "checksum": "ee4b0dd7228ecb3ba28ae790e86cf33fe8668d22ddf1e8bb26187b3b89c7a1e0",
+  "checksum": "67729bf77b31310f909c33e09b7c6a725ac27fccff1076080e3070a18012f68d",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -3505,8 +3505,8 @@
                 "target": "yoke"
               },
               {
-                "alias": "zbus_utils_6_2_0",
-                "id": "zbus_utils 6.2.0",
+                "alias": "zbus_utils_6_2_1",
+                "id": "zbus_utils 6.2.1",
                 "target": "zbus_utils"
               },
               {
@@ -5649,8 +5649,8 @@
                 "target": "yoke"
               },
               {
-                "alias": "zbus_utils_6_2_0",
-                "id": "zbus_utils 6.2.0",
+                "alias": "zbus_utils_6_2_1",
+                "id": "zbus_utils 6.2.1",
                 "target": "zbus_utils"
               },
               {
@@ -6826,8 +6826,8 @@
                 "target": "yoke"
               },
               {
-                "alias": "zbus_6_9_0",
-                "id": "zbus 6.9.0",
+                "alias": "zbus_6_11_0",
+                "id": "zbus 6.11.0",
                 "target": "zbus"
               },
               {
@@ -6836,8 +6836,8 @@
                 "target": "zbus_secret_service_keyring_store"
               },
               {
-                "alias": "zbus_utils_6_2_0",
-                "id": "zbus_utils 6.2.0",
+                "alias": "zbus_utils_6_2_1",
+                "id": "zbus_utils 6.2.1",
                 "target": "zbus_utils"
               },
               {
@@ -6876,13 +6876,18 @@
                 "target": "zmij"
               },
               {
-                "alias": "zocket_0_2_2",
-                "id": "zocket 0.2.2",
+                "alias": "zocket_0_3_0",
+                "id": "zocket 0.3.0",
                 "target": "zocket"
               },
               {
                 "alias": "zruntime_0_2_5",
                 "id": "zruntime 0.2.5",
+                "target": "zruntime"
+              },
+              {
+                "alias": "zruntime_0_3_1",
+                "id": "zruntime 0.3.1",
                 "target": "zruntime"
               },
               {
@@ -6984,8 +6989,8 @@
                 "target": "yoke_derive"
               },
               {
-                "alias": "zbus_macros_6_9_0",
-                "id": "zbus_macros 6.9.0",
+                "alias": "zbus_macros_6_11_0",
+                "id": "zbus_macros 6.11.0",
                 "target": "zbus_macros"
               },
               {
@@ -7076,8 +7081,8 @@
                 "target": "yoke_derive"
               },
               {
-                "alias": "zbus_macros_6_9_0",
-                "id": "zbus_macros 6.9.0",
+                "alias": "zbus_macros_6_11_0",
+                "id": "zbus_macros 6.11.0",
                 "target": "zbus_macros"
               },
               {
@@ -7168,8 +7173,8 @@
                 "target": "yoke_derive"
               },
               {
-                "alias": "zbus_macros_6_9_0",
-                "id": "zbus_macros 6.9.0",
+                "alias": "zbus_macros_6_11_0",
+                "id": "zbus_macros 6.11.0",
                 "target": "zbus_macros"
               },
               {
@@ -14834,7 +14839,7 @@
             "target": "sha2"
           },
           {
-            "id": "zbus 6.9.0",
+            "id": "zbus 6.11.0",
             "target": "zbus"
           },
           {
@@ -20236,7 +20241,7 @@
       ],
       "version": "0.8.4"
     },
-    "zbus 6.9.0": {
+    "zbus 6.11.0": {
       "common_attrs": {
         "crate_features": [
           "comms",
@@ -20287,7 +20292,7 @@
             "target": "winnow"
           },
           {
-            "id": "zbus_utils 6.2.0",
+            "id": "zbus_utils 6.2.1",
             "target": "zbus_utils"
           },
           {
@@ -20295,11 +20300,11 @@
             "target": "zcheapstr"
           },
           {
-            "id": "zocket 0.2.2",
+            "id": "zocket 0.3.0",
             "target": "zocket"
           },
           {
-            "id": "zruntime 0.2.5",
+            "id": "zruntime 0.3.1",
             "target": "zruntime"
           }
         ],
@@ -20314,7 +20319,7 @@
             "target": "serde_repr"
           },
           {
-            "id": "zbus_macros 6.9.0",
+            "id": "zbus_macros 6.11.0",
             "target": "zbus_macros"
           }
         ]
@@ -20329,8 +20334,8 @@
       "package_url": "https://github.com/z-galaxy/zbus/",
       "repository": {
         "Http": {
-          "sha256": "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142",
-          "url": "https://static.crates.io/crates/zbus/6.9.0/download"
+          "sha256": "8be2b504253f0d71dd7b6ac3c8e192b8074715b8a1ab368be6701223a8f35788",
+          "url": "https://static.crates.io/crates/zbus/6.11.0/download"
         }
       },
       "targets": [
@@ -20341,7 +20346,7 @@
           }
         }
       ],
-      "version": "6.9.0"
+      "version": "6.11.0"
     },
     "zbus-secret-service-keyring-store 2.0.0": {
       "common_attrs": {
@@ -20360,7 +20365,7 @@
             "target": "secret_service"
           },
           {
-            "id": "zbus 6.9.0",
+            "id": "zbus 6.11.0",
             "target": "zbus"
           }
         ],
@@ -20391,7 +20396,7 @@
       ],
       "version": "2.0.0"
     },
-    "zbus_macros 6.9.0": {
+    "zbus_macros 6.11.0": {
       "common_attrs": {
         "crate_features": [
           "comms",
@@ -20411,7 +20416,7 @@
             "target": "syn"
           },
           {
-            "id": "zbus_utils 6.2.0",
+            "id": "zbus_utils 6.2.1",
             "target": "zbus_utils"
           }
         ],
@@ -20427,8 +20432,8 @@
       "package_url": "https://github.com/z-galaxy/zbus/",
       "repository": {
         "Http": {
-          "sha256": "20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375",
-          "url": "https://static.crates.io/crates/zbus_macros/6.9.0/download"
+          "sha256": "18e51f77d7cf7051b9b5857d3e9b96f441b6465aa7b32c50010ee87b67b9b404",
+          "url": "https://static.crates.io/crates/zbus_macros/6.11.0/download"
         }
       },
       "targets": [
@@ -20439,9 +20444,9 @@
           }
         }
       ],
-      "version": "6.9.0"
+      "version": "6.11.0"
     },
-    "zbus_utils 6.2.0": {
+    "zbus_utils 6.2.1": {
       "common_attrs": {
         "crate_features": [
           "codegen",
@@ -20481,8 +20486,8 @@
       "package_url": "https://github.com/z-galaxy/zbus/",
       "repository": {
         "Http": {
-          "sha256": "7b180774785a9d3ae6695dbf0d0baac91eb4facef62f7be0007d3e3965d86fc6",
-          "url": "https://static.crates.io/crates/zbus_utils/6.2.0/download"
+          "sha256": "a7e8e49bed430910cae6500b5908ba2ed2cecdcf7a1a545a28cf0b7b31bc7434",
+          "url": "https://static.crates.io/crates/zbus_utils/6.2.1/download"
         }
       },
       "targets": [
@@ -20493,7 +20498,7 @@
           }
         }
       ],
-      "version": "6.2.0"
+      "version": "6.2.1"
     },
     "zcheapstr 1.4.0": {
       "common_attrs": {
@@ -20937,7 +20942,7 @@
       ],
       "version": "1.0.23"
     },
-    "zocket 0.2.2": {
+    "zocket 0.3.0": {
       "common_attrs": {
         "deps": {
           "common": [],
@@ -20950,7 +20955,7 @@
             ],
             "cfg(windows)": [
               {
-                "id": "windows-sys 0.61.2",
+                "id": "windows-sys 0.101.0",
                 "target": "windows_sys"
               }
             ]
@@ -20968,8 +20973,8 @@
       "package_url": "https://github.com/z-galaxy/zocket",
       "repository": {
         "Http": {
-          "sha256": "17f93525a9098423fbb5e6106aec63a65c00ef72ead7e25b8c494b68ba6ce66c",
-          "url": "https://static.crates.io/crates/zocket/0.2.2/download"
+          "sha256": "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291",
+          "url": "https://static.crates.io/crates/zocket/0.3.0/download"
         }
       },
       "targets": [
@@ -20980,9 +20985,9 @@
           }
         }
       ],
-      "version": "0.2.2"
+      "version": "0.3.0"
     },
-    "zoter 0.3.0": {
+    "zoter 0.3.1": {
       "common_attrs": {
         "deps": {
           "common": [],
@@ -20993,7 +20998,7 @@
                 "target": "libc"
               },
               {
-                "id": "zocket 0.2.2",
+                "id": "zocket 0.3.0",
                 "target": "zocket"
               }
             ]
@@ -21011,8 +21016,8 @@
       "package_url": "https://github.com/z-galaxy/zoter",
       "repository": {
         "Http": {
-          "sha256": "f443372a23cd604c033c0ada0ac496fab76f72d77bc994ab6a25b71a293bb71b",
-          "url": "https://static.crates.io/crates/zoter/0.3.0/download"
+          "sha256": "b726c9307cab4f40398255f35c4fcab7388ab2a842a1833cef0c33d25c7e35b8",
+          "url": "https://static.crates.io/crates/zoter/0.3.1/download"
         }
       },
       "targets": [
@@ -21023,13 +21028,65 @@
           }
         }
       ],
-      "version": "0.3.0"
+      "version": "0.3.1"
     },
     "zruntime 0.2.5": {
       "common_attrs": {
         "crate_features": [
-          "broadcast",
           "default",
+          "event",
+          "helper",
+          "runtime",
+          "tracing"
+        ],
+        "deps": [
+          {
+            "id": "futures-core 0.3.34",
+            "target": "futures_core"
+          },
+          {
+            "id": "futures-io 0.3.34",
+            "target": "futures_io"
+          },
+          {
+            "id": "libc 0.2.192",
+            "target": "libc"
+          },
+          {
+            "id": "tracing 0.1.44",
+            "target": "tracing"
+          }
+        ],
+        "edition": "2024"
+      },
+      "library_target_name": "zruntime",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "MIT"
+      ],
+      "name": "zruntime",
+      "package_url": "https://github.com/z-galaxy/zruntime",
+      "repository": {
+        "Http": {
+          "sha256": "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23",
+          "url": "https://static.crates.io/crates/zruntime/0.2.5/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "zruntime",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.2.5"
+    },
+    "zruntime 0.3.1": {
+      "common_attrs": {
+        "crate_features": [
+          "broadcast",
           "event",
           "helper",
           "lock",
@@ -21058,7 +21115,7 @@
             "target": "tracing"
           },
           {
-            "id": "zocket 0.2.2",
+            "id": "zocket 0.3.0",
             "target": "zocket"
           }
         ],
@@ -21074,8 +21131,8 @@
       "package_url": "https://github.com/z-galaxy/zruntime",
       "repository": {
         "Http": {
-          "sha256": "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23",
-          "url": "https://static.crates.io/crates/zruntime/0.2.5/download"
+          "sha256": "e2cd8a3fd6e3ebdf7f59450972a15f22d86fb97c6e6b07b574f9c7391ec20e4f",
+          "url": "https://static.crates.io/crates/zruntime/0.3.1/download"
         }
       },
       "targets": [
@@ -21086,7 +21143,7 @@
           }
         }
       ],
-      "version": "0.2.5"
+      "version": "0.3.1"
     },
     "zstd 0.14.5": {
       "common_attrs": {
@@ -21534,10 +21591,10 @@
     "x25519-dalek 3.0.0",
     "yoke 0.8.4",
     "yoke-derive 0.8.4",
-    "zbus 6.9.0",
+    "zbus 6.11.0",
     "zbus-secret-service-keyring-store 2.0.0",
-    "zbus_macros 6.9.0",
-    "zbus_utils 6.2.0",
+    "zbus_macros 6.11.0",
+    "zbus_utils 6.2.1",
     "zcheapstr 1.4.0",
     "zerocopy 0.8.59",
     "zerofrom 0.1.8",
@@ -21547,8 +21604,9 @@
     "zerovec 0.11.9",
     "zerovec-derive 0.11.7",
     "zmij 1.0.23",
-    "zocket 0.2.2",
+    "zocket 0.3.0",
     "zruntime 0.2.5",
+    "zruntime 0.3.1",
     "zstd 0.14.5",
     "zstd-safe 8.4.0",
     "zstd-sys 2.2.0+zstd.1.6.0"
