@@ -144,7 +144,7 @@ pub(super) fn damage(db: &StoreSql, staging: i64, damage: StagedDamage) -> Resul
         )?,
         StagedDamage::Row => {
             let others: Vec<String> =
-                ["generations", "columns", "listed", "past", "creations", "records"]
+                ["generations", "columns", "listed", "past", "creations", "losses", "records"]
                     .iter()
                     .map(|name| {
                         staged_table_name(staging, name).trim_start_matches("temp.").to_owned()

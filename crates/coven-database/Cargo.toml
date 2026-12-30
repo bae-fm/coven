@@ -60,6 +60,10 @@ name = "changed_rows"
 required-features = ["test-utils"]
 
 [[test]]
+name = "snapshot_of_files"
+required-features = ["test-utils"]
+
+[[test]]
 name = "snapshot_preparation"
 required-features = ["test-utils"]
 

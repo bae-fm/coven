@@ -6,7 +6,9 @@ use coven_database::test_support;
 use coven_database::test_support::files::{has_record, namespaces, open, stage};
 use coven_database::test_support::library::{everything, publish};
 use coven_database::test_support::retention::{files_table, insert, stored, write, FILES};
-use coven_database::test_support::snapshots::{frames, id, load_one, stream};
+use coven_database::test_support::snapshots::{
+    file_after, frames, id, load_files, load_one, stream,
+};
 use coven_database::test_support::{count, records, TestStore};
 use coven_database::StoreDatabase;
 use coven_database_base::{DbError, FileColumn, Place, Provenance, RowIdentity, SyncedTable};
@@ -190,7 +192,8 @@ async fn write_sql(db: &StoreDatabase, sql: &str) {
 /// waits for its record's delete.
 ///
 /// A new device, and one that had the earlier rows, each install the
-/// source's snapshot and protect what the source does. The earlier device
+/// source's snapshot and protect what the source does. So does a new device
+/// that installs a file of the first writes and one of what came later. The earlier device
 /// had also applied device 6's write, which the source never did: it
 /// recorded a file for the fifth row, which device 2's later write kept as a
 /// lost value. The snapshot drops that write, and the fifth row, shown as
@@ -201,13 +204,13 @@ async fn write_sql(db: &StoreDatabase, sql: &str) {
 #[tokio::test]
 async fn installed_rows_protect_what_the_snapshots_device_does() {
     let ids = SequentialIds::new();
-    let [a, b, c, d, e] = [(); 5].map(|()| TestStore::with_ids(&ids));
+    let [a, b, c, d, e, f] = [(); 6].map(|()| TestStore::with_ids(&ids));
     let mut devices = Vec::new();
-    for store in [&a, &b, &c, &d, &e] {
+    for store in [&a, &b, &c, &d, &e, &f] {
         devices.push(store.schema(vec![files_table()], FILES).await.unwrap());
     }
-    let Ok::<[StoreDatabase; 5], _>([a, b, c, d, e]) = devices.try_into() else {
-        unreachable!("five devices opened")
+    let Ok::<[StoreDatabase; 6], _>([a, b, c, d, e, f]) = devices.try_into() else {
+        unreachable!("six devices opened")
     };
     let (shared, local, kept, dropped) = (file(1), file(2), file(3), file(4));
     let reference = |file: FileId| Value::Text(file.0.to_string());
@@ -249,6 +252,7 @@ async fn installed_rows_protect_what_the_snapshots_device_does() {
     .await
     .unwrap();
     assert!(!a.lost_values().await.unwrap().is_empty());
+    let first = file_after(&a, 0, 1).await;
     write_sql(&a, "UPDATE t SET file=NULL WHERE id='three'; DELETE FROM t WHERE id='four'").await;
     write_sql(&d, "DELETE FROM t WHERE id='one'").await;
     write_sql(&e, "DELETE FROM t WHERE id='two'").await;
@@ -271,10 +275,14 @@ async fn installed_rows_protect_what_the_snapshots_device_does() {
     });
     assert_eq!(count(&c, "_coven_pin_requests"), 1);
     let snapshot = frames(&a, Audience::Store).await;
-    for (device, db) in [("new", &b), ("earlier", &c)] {
+    for db in [&b, &c] {
         load_one(db, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(snapshot.concat()))
             .await
             .unwrap();
+    }
+    let later = file_after(&a, first.prefix.through, 2).await;
+    load_files(&f, &[first, later]).await.unwrap();
+    for (device, db) in [("new", &b), ("earlier", &c), ("third", &f)] {
         for ((table, installed), (_, source)) in protection(db).into_iter().zip(protection(&a)) {
             assert_eq!(installed, source, "{device} device's {table}");
         }
@@ -282,7 +290,7 @@ async fn installed_rows_protect_what_the_snapshots_device_does() {
     }
     assert_eq!(references(&c), [kept.0.to_string()]);
     assert_eq!(count(&c, "_coven_pin_requests"), 0);
-    for db in [a, b, c, d, e] {
+    for db in [a, b, c, d, e, f] {
         db.close().await.unwrap();
     }
 }

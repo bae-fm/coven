@@ -588,7 +588,7 @@ impl SequenceHistory {
         self.database
             .install_rebuilt::<PendingRecord, coven_sync_objects::chunk_reader::PartPlaintext>(
                 SnapshotReload {
-                    snapshots: vec![SnapshotSource::Stored { id, input: staging }],
+                    snapshots: vec![SnapshotSource::file(id, staging)],
                     slots: Vec::new(),
                     target: session.through(),
                     state: session.history().state.clone(),

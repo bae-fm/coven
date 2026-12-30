@@ -1,0 +1,399 @@
+//! Loads of a snapshot that is made of several files: each row's records come
+//! from the file that reaches furthest of those that list it (§16.2, §16.5).
+
+use coven_database::test_support::lean::{insert, SCHEMA};
+use coven_database::test_support::library::{app_rows, assert_installed, open, publish};
+use coven_database::test_support::snapshots::{
+    capture, decode, edit_cells, encode, file_after, frames, id, load_files, load_raised_files,
+    stream, SnapshotFrames,
+};
+use coven_database::test_support::{notes, records, sql, TestStore, NOTES};
+use coven_database::test_utils::stage_plaintext;
+use coven_database::StoreDatabase;
+use coven_database_base::{DbError, OldWrites, RowIdentity, SnapshotError, SyncedTable};
+use coven_database_transactions::Migration;
+use coven_format::admin::SnapshotId;
+use coven_format::authorship::Evidence;
+use coven_format::snapshot::SnapshotRecord;
+use coven_format::value::Value;
+use coven_foundation::id_source::{DeviceId, SequentialIds};
+use coven_merge::Audience;
+use std::sync::Arc;
+
+/// Each mark of `db`'s store: the table's name, the row's key and the slot.
+fn marks(db: &StoreDatabase) -> Vec<(String, Vec<u8>, u64)> {
+    db.inspect_writer(|db, _| {
+        db.query("SELECT table_name,key,slot FROM _coven_changed_rows ORDER BY 1,2", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, u64::from_be_bytes(r.get(2)?)))
+        })
+        .unwrap()
+    })
+}
+
+/// A library that device a writes and takes three files of: a whole one, one of
+/// the edits and an insert that follow, and one of a delete and of a row that
+/// goes and comes back.
+async fn three_files(a: &StoreDatabase) -> Vec<SnapshotFrames> {
+    sql(
+        a,
+        "INSERT INTO releases VALUES('r1','One',NULL,NULL),('r2','Two',NULL,NULL),('r3','Three',NULL,NULL);
+         INSERT INTO tracks(id,release_id,position,title) VALUES('t1','r1',1,'a'),('t2','r1',2,'b'),('t3','r2',1,'c')",
+    )
+    .await
+    .unwrap();
+    publish(a, &[a]).await;
+    let whole = file_after(a, 0, 1).await;
+    sql(a, "UPDATE tracks SET title='edited' WHERE id='t1'").await.unwrap();
+    sql(a, "INSERT INTO files(id,track_id,path) VALUES('f1','t2','/one')").await.unwrap();
+    publish(a, &[a]).await;
+    let second = file_after(a, whole.prefix.through, 2).await;
+    sql(a, "DELETE FROM releases WHERE id='r2'").await.unwrap();
+    sql(a, "DELETE FROM releases WHERE id='r3'").await.unwrap();
+    sql(a, "INSERT INTO releases VALUES('r3','Back',NULL,NULL)").await.unwrap();
+    publish(a, &[a]).await;
+    let third = file_after(a, second.prefix.through, 3).await;
+    vec![whole, second, third]
+}
+
+/// Edit the records of `file`.
+fn edit(file: &mut SnapshotFrames, change: impl FnOnce(&mut Vec<SnapshotRecord>)) {
+    let (header, mut records) = decode(file);
+    change(&mut records);
+    *file = encode(header, records);
+}
+
+/// A device that loads three files has what one that read each slot has, marks
+/// the rows that it took from the later two, and writes the next file from
+/// those marks and the slots it applies: a third device loads the four. Device
+/// b's edit of a track, made before the files were taken, lands after both
+/// loads and is judged there as it is on device a.
+#[tokio::test]
+async fn a_device_that_loaded_files_writes_the_next_one() {
+    let ids = SequentialIds::new();
+    let stores: Vec<_> = (0..4).map(|_| TestStore::with_ids(&ids)).collect();
+    let (a, b, c, d) = (
+        open(&stores[0]).await,
+        open(&stores[1]).await,
+        open(&stores[2]).await,
+        open(&stores[3]).await,
+    );
+    let mut files = three_files(&a).await;
+    let whole = files[0].clone();
+    load_files(&b, std::slice::from_ref(&whole)).await.unwrap();
+    assert!(marks(&b).is_empty(), "a whole file leaves no mark");
+    sql(&b, "UPDATE tracks SET title='late' WHERE id='t1'").await.unwrap();
+
+    load_files(&c, &files).await.unwrap();
+    assert_installed(&a, &c, &[Audience::Store]).await;
+    let ends = [files[1].prefix.through, files[2].prefix.through];
+    let from_files: Vec<_> = marks(&a)
+        .into_iter()
+        .filter(|(_, _, slot)| *slot > whole.prefix.through)
+        .map(|(table, key, slot)| (table, key, if slot > ends[0] { ends[1] } else { ends[0] }))
+        .collect();
+    assert_eq!(marks(&c), from_files);
+
+    publish(&b, &[&a, &c]).await;
+    assert_eq!(app_rows(&a)["tracks"], app_rows(&c)["tracks"]);
+    files.push(file_after(&c, ends[1], 4).await);
+    load_files(&d, &files).await.unwrap();
+    for loaded in [&c, &d] {
+        assert_installed(&a, loaded, &[Audience::Store]).await;
+    }
+    for db in [a, b, c, d] {
+        db.close().await.unwrap();
+    }
+}
+
+/// Load `files` into a new library and give what the load refuses, once it
+/// left no staged record and no row. The failure has the digest of the refused
+/// file as a second staging has it, by which the device tells the file's own
+/// damage from its disk's (§19.1).
+async fn refused(files: &[SnapshotFrames]) -> (SnapshotId, DbError) {
+    let store = TestStore::new();
+    let db = open(&store).await;
+    let refused = match load_files(&db, files).await {
+        Err(DbError::Snapshot(SnapshotError::Body { snapshot, error, staged })) => {
+            let file = files.iter().find(|file| file.input().0 == snapshot).unwrap();
+            let (id, prefix, bytes) = file.input();
+            let again = stage_plaintext(&db, id, prefix, bytes).await.unwrap();
+            assert_eq!(staged, Some(again.digest().await.unwrap()));
+            again.discard().await.unwrap();
+            (snapshot, *error)
+        }
+        other => panic!("expected a refused file, got {other:?}"),
+    };
+    assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
+    assert!(app_rows(&db).values().all(Vec::is_empty));
+    db.close().await.unwrap();
+    refused
+}
+
+/// The three files that the refusals start from, made once.
+async fn intact() -> Vec<SnapshotFrames> {
+    static FILES: tokio::sync::OnceCell<Vec<SnapshotFrames>> = tokio::sync::OnceCell::const_new();
+    FILES
+        .get_or_init(|| async {
+            let store = TestStore::new();
+            let a = open(&store).await;
+            let files = three_files(&a).await;
+            a.close().await.unwrap();
+            files
+        })
+        .await
+        .clone()
+}
+
+/// A cell of the second file has a value that SQLite would store as another
+/// one, which the load finds once the removal rules have run. The refusal names
+/// that file, though the third one reaches further.
+#[tokio::test]
+async fn a_load_names_the_file_with_an_unstored_value() {
+    let mut files = intact().await;
+    edit(&mut files[1], |records| {
+        edit_cells(
+            records,
+            |row| row.table == "tracks",
+            |cells| cells.get_mut("title").unwrap().value.value = Value::Integer(1),
+        );
+    });
+    let (file, error) = refused(&files).await;
+    assert_eq!(file, decode(&files[1]).0.id);
+    assert!(
+        matches!(error, DbError::Snapshot(SnapshotError::Inconsistent(reason))
+            if reason == "cell values disagree with their schema"),
+        "{error:?}"
+    );
+}
+
+/// Two files have different entries for one applied write. The load reads the
+/// third file first, so its refusal names the second, which differs from it.
+#[tokio::test]
+async fn a_load_refuses_two_entries_of_one_write() {
+    let mut files = intact().await;
+    let in_third: std::collections::BTreeSet<_> = decode(&files[2])
+        .1
+        .iter()
+        .filter_map(|record| match record {
+            SnapshotRecord::Write(write) => Some(write.id),
+            _ => None,
+        })
+        .collect();
+    edit(&mut files[1], |records| {
+        let write = records.iter_mut().find_map(|record| match record {
+            SnapshotRecord::Write(write) if in_third.contains(&write.id) => Some(write),
+            _ => None,
+        });
+        write.expect("a write that both files have").schema_version = 0;
+    });
+    let (file, error) = refused(&files).await;
+    assert_eq!(file, decode(&files[1]).0.id);
+    assert!(matches!(error, DbError::InvalidWrite { .. }), "{error:?}");
+}
+
+/// Files that leave out a slot aren't a snapshot. The refusal names the one
+/// that reaches furthest.
+async fn without(missing: usize) {
+    let mut files = intact().await;
+    files.remove(missing);
+    let (file, error) = refused(&files).await;
+    assert_eq!(file, decode(&files[1]).0.id);
+    assert!(
+        matches!(error, DbError::Snapshot(SnapshotError::Inconsistent(reason))
+            if reason == "snapshot's files leave out a slot"),
+        "{error:?}"
+    );
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    without;
+    a_load_refuses_files_without_the_whole_one(0);
+    a_load_refuses_files_without_the_one_between(1);
+}
+
+/// A library of rows with owners, which device a reads and device b edits, and
+/// two files that a takes of it. Before the whole one, one write makes the rows 0
+/// and 1, another makes row 2, and b sets a column of row 0. After it, b sets
+/// that column again: the second file lists row 0 alone.
+struct Owned {
+    a: StoreDatabase,
+    b: StoreDatabase,
+    /// The two devices' stores, and two more that load.
+    stores: Vec<TestStore>,
+    files: Vec<SnapshotFrames>,
+}
+
+impl Owned {
+    /// Open the library of the store at `at`.
+    async fn open(stores: &[TestStore], at: usize) -> StoreDatabase {
+        let owned = vec![SyncedTable::new("rows", RowIdentity::SharedKey).owner_only()];
+        let db = stores[at].schema(owned, SCHEMA).await.unwrap();
+        for device in [DeviceId(100), DeviceId(101), stores[1].device()] {
+            TestStore::register(&db, device, 1);
+        }
+        db
+    }
+
+    async fn new() -> Self {
+        let ids = SequentialIds::new();
+        let stores: Vec<_> = (0..4).map(|_| TestStore::with_ids(&ids)).collect();
+        let (a, b) = (Self::open(&stores, 0).await, Self::open(&stores, 1).await);
+        let mut both = insert(0, 0);
+        both.parts[0].rows.push(insert(0, 1).parts.remove(0).rows.remove(0));
+        for write in [both, insert(1, 2)] {
+            for db in [&a, &b] {
+                db.receive_stream(stream(&write), || Ok(())).await.unwrap();
+            }
+        }
+        Self::edit(&a, &b, "UPDATE rows SET a='first' WHERE id='0'").await;
+        let whole = file_after(&a, 0, 1).await;
+        Self::edit(&a, &b, "UPDATE rows SET a='second' WHERE id='0'").await;
+        let second = file_after(&a, whole.prefix.through, 2).await;
+        Self { a, b, stores, files: vec![whole, second] }
+    }
+
+    /// Device b runs `edit`, and device a reads the write.
+    async fn edit(a: &StoreDatabase, b: &StoreDatabase, edit: &'static str) {
+        sql(b, edit).await.unwrap();
+        a.receive(records(b).pop().unwrap().into()).await.unwrap();
+    }
+}
+
+/// The writes that `db` keeps signed evidence of, and those whose openings it
+/// keeps.
+fn proven(db: &StoreDatabase) -> [Vec<Vec<u8>>; 2] {
+    let writes = |sql: &str| {
+        db.inspect_writer(|db, _| db.query(sql, [], |r| r.get::<_, Vec<u8>>(0)).unwrap())
+    };
+    [
+        writes("SELECT write_id FROM _coven_write_evidence ORDER BY 1"),
+        writes("SELECT DISTINCT write_id FROM _coven_part_proofs ORDER BY 1"),
+    ]
+}
+
+/// The files prove their rows together: the whole one alone has the evidence of
+/// row 2, and both open leaves of the write that made the rows 0 and 1. A device
+/// that loads them keeps nothing of b's first edit, which no row needs. It opens
+/// each leaf once in the snapshot that it writes, which another device loads.
+#[tokio::test]
+async fn files_prove_their_rows_together() {
+    let Owned { a, b, stores, files } = Owned::new().await;
+    let c = Owned::open(&stores, 2).await;
+    load_files(&c, &files).await.unwrap();
+    let [evidence, openings] = proven(&c);
+    assert_eq!(evidence, proven(&a)[0]);
+    assert_eq!(openings, evidence);
+
+    let snapshot = file_after(&c, 0, 3).await;
+    let mut opened = Vec::new();
+    for record in decode(&snapshot).1 {
+        if let SnapshotRecord::Evidence(Evidence::Write(evidence)) = record {
+            opened.extend(evidence.proof.revealed.iter().map(|(at, _)| (evidence.write, *at)));
+        }
+    }
+    let count = opened.len();
+    opened.sort_unstable();
+    opened.dedup();
+    assert_eq!(opened.len(), count, "each leaf is open once");
+    let d = Owned::open(&stores, 3).await;
+    load_files(&d, std::slice::from_ref(&snapshot)).await.unwrap();
+    let shown = |db: &StoreDatabase| {
+        db.inspect_writer(|db, _| {
+            db.query("SELECT id,a FROM rows ORDER BY id", [], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })
+            .unwrap()
+        })
+    };
+    assert_eq!(shown(&d), shown(&a));
+    for db in [a, b, c, d] {
+        db.close().await.unwrap();
+    }
+}
+
+/// The whole file lacks the evidence of row 2, which it alone lists. The
+/// refusal names it, though the second file reaches further.
+#[tokio::test]
+async fn a_load_names_the_file_with_an_unproven_row() {
+    let Owned { a, b, stores, mut files } = Owned::new().await;
+    edit(&mut files[0], |records| {
+        let made = |record: &SnapshotRecord| {
+            matches!(record, SnapshotRecord::Evidence(Evidence::Write(evidence))
+                if evidence.write.device == DeviceId(101))
+        };
+        assert!(records.iter().any(made));
+        records.retain(|record| !made(record));
+    });
+    let c = Owned::open(&stores, 2).await;
+    match load_files(&c, &files).await {
+        Err(DbError::Snapshot(SnapshotError::Body { snapshot, .. })) => {
+            assert_eq!(snapshot, decode(&files[0]).0.id);
+        }
+        other => panic!("expected a refused file, got {other:?}"),
+    }
+    for db in [a, b, c] {
+        db.close().await.unwrap();
+    }
+}
+
+/// After a raise that renames `notes`, a write in the old shape and an edit in
+/// the new one change a row that has records under both names, and a dismissal
+/// ends a lost value from before the raise. A later file has them, and a device
+/// that loads it with the raise's own file has what a device that read the slots
+/// has.
+#[tokio::test]
+async fn files_after_a_rename_have_a_rows_records_under_both_names() {
+    let ids = SequentialIds::new();
+    let stores: Vec<_> = (0..4).map(|_| TestStore::with_ids(&ids)).collect();
+    let old = stores[0].schema(notes(), NOTES).await.unwrap();
+    let raising = stores[1].schema(notes(), NOTES).await.unwrap();
+    sql(&old, "INSERT INTO notes(id,title,body) VALUES('n','n',''),('m','m','')").await.unwrap();
+    publish(&old, &[&old, &raising]).await;
+    // Both devices edit the title before the raise, so one value is lost.
+    sql(&old, "UPDATE notes SET title='from old' WHERE id='m'").await.unwrap();
+    sql(&raising, "UPDATE notes SET title='from raising' WHERE id='m'").await.unwrap();
+    publish(&raising, &[&raising, &old]).await;
+    publish(&old, &[&old, &raising]).await;
+    raising.close().await.unwrap();
+    let memos = || vec![SyncedTable::new("memos", RowIdentity::SharedKey)];
+    let migrations = || {
+        vec![
+            Migration::addition(1, "notes", NOTES),
+            Migration::breaking(
+                2,
+                "rename",
+                "ALTER TABLE notes RENAME TO memos",
+                OldWrites::Convert(Arc::new(|row| {
+                    row.table = "memos".into();
+                    Ok(())
+                })),
+                notes(),
+            ),
+        ]
+    };
+    let raising = stores[1].builder(memos(), migrations()).open().await.unwrap();
+    let read = stores[2].builder(memos(), migrations()).open().await.unwrap();
+    let loaded = stores[3].builder(memos(), migrations()).open().await.unwrap();
+    let raise = frames(&raising, Audience::Store).await;
+    load_raised_files(&read, &raise, &[]).await;
+
+    sql(&old, "UPDATE notes SET title='late' WHERE id='n'").await.unwrap();
+    publish(&old, &[&read]).await;
+    sql(&read, "UPDATE memos SET title='new' WHERE id='n'").await.unwrap();
+    let losses = read.lost_values().await.unwrap();
+    assert_eq!(losses.len(), 1);
+    read.dismiss_lost_values(&losses).await.unwrap();
+    publish(&read, &[&read]).await;
+    let later = file_after(&read, raise.prefix.through, 2).await;
+    let names: std::collections::BTreeSet<_> =
+        marks(&read).into_iter().map(|(table, ..)| table).collect();
+    assert_eq!(names.into_iter().collect::<Vec<_>>(), ["memos", "notes"]);
+
+    load_raised_files(&loaded, &raise, &[later]).await;
+    let id = id(Audience::Store);
+    assert_eq!(decode(&capture(&loaded, id.clone()).await), decode(&capture(&read, id).await));
+    for db in [old, raising, read, loaded] {
+        db.close().await.unwrap();
+    }
+}

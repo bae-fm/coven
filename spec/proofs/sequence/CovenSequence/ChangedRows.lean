@@ -3,8 +3,6 @@ import CovenSequence.SnapshotFiles
 /-!
 # Which rows a file has
 
-An approved storage design that coven doesn't implement yet.
-
 A device writes a file from its own tables, and it has to know which rows
 changed in the file's slots. It keeps a mark for a row: the last slot that could
 have changed the row's record. A file of the slots after `after` lists the rows

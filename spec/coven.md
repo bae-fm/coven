@@ -7574,8 +7574,9 @@ app renamed `notes` to `memos`. Ben's edit of `memos/42` can end a past change
 that a record files under `notes/42`, so his slot marks both names. A write that
 dismisses a lost value marks the row under the one name that the lost value has,
 and changes nothing under another. An ordinary announcement deletes the marks
-that it covers. A load deletes each mark of an audience that it replaces, and
-the slots that it applies after the snapshot mark their rows again.
+that it covers. A load replaces the marks of an audience that it replaces with
+one for each row that it takes from a file that isn't whole (§16.5), and the
+slots that it applies after the snapshot mark their rows again.
 
 A device snapshots only audiences it can read, and only slots it has applied.
 Its own local writes that have no slot yet stay outside the snapshot.
@@ -7782,9 +7783,9 @@ Each record is staged as the fields loading needs, so loading never decodes it
 again. A row's merge record becomes one row of a table for the row's table, with
 a column for each of its values, its cells' setters and their references'
 parents, sorted by the row's key. The entries of past changes and of past
-references, and the creations, have tables of their own, sorted by row. Only the
-few records loading handles one at a time keep their frames: lost values, write
-evidence, history and claims. Checks that need nothing but the schema run as
+references, the creations and the lost values have tables of their own, sorted
+by row. Only the few records loading handles one at a time keep their frames:
+lost values, write evidence, history and claims. Checks that need nothing but the schema run as
 each record stages; the first record that fails one is remembered, and loading
 refuses the body with that reason when it reaches that record's section, as it
 would had it met the record there. Loading copies each staged row to the writer
@@ -8204,6 +8205,53 @@ into a copy of its history and checks the floor against that copy, as a settling
 claim does (§5.2). Checked against the slots through the target only, the honest
 floor would be refused as damaged
 ([`atTarget_refuses_honest_floor`](proofs/sequence/CovenSequence/ReloadFloor.lean)).
+
+**A load takes each row from one file.** A load can read a snapshot that is made
+of several files. Each file covers the slots after one slot through another, and
+lists each row that they could have changed, with the row's complete records
+([format.md D7.1](format.md#d71-writes-the-row-list-and-merge-records-sections-0-to-3)).
+Together the files cover each slot through the snapshot's coverage, and a load
+refuses files that leave a slot out. Devices don't write such files yet: a device
+writes one whole file, which covers the slots from 1, and an announcement names
+that one file (§16.2).
+
+The load takes a row's records, its lost values and entries of past changes among
+them, from the file that reaches furthest of those that list the row. No later
+file lists the row, so its records haven't changed since
+([`load_is_state`](proofs/sequence/CovenSequence/SnapshotFiles.lean)). Two files
+that end at one slot have the same records, and the load takes those of the file
+that comes first in the snapshot's list.
+
+E.g. the whole file of Ana's store covers slots 1 to 500, and a second file
+covers slots 501 to 560. In slot 510 Ben renamed track 7, and in slot 530 he
+deleted track 8. Both files list the two tracks. Ana's new phone takes track 7
+with its new name, and track 8's deletion, from the second file, and each other
+track from the first.
+
+A row of a renamed table can have records under two names, and the load picks
+the file for each name by itself. The load compares the lists alone: it deletes
+from each staging the records of the rows that a file reaching further lists. So
+its extra work grows with the rows that the newer files list, and not with those
+of the whole file.
+
+The load takes the applied writes, the columns, the evidence and the history of
+each of the files. It refuses the snapshot when two files have different entries
+for one write. It keeps with each proof of who made a row (§9.6) the place of
+the proof's file, since two files can open different leaves of one write. An
+older file can prove a record that a later file replaced. So once the load has
+read the evidence of each file, it deletes the openings of each write's part of
+which it keeps no leaf, and with a write's last part the write's signed header
+(§16.7). The openings of a raise's attestation stay until the audience's next
+load. Each file has the claims and the migration writes complete, so the load
+takes them from the file that reaches furthest.
+
+The load marks each row that it took from a file that isn't whole, at the slot
+where that file ends (§16.1). The next file that the device writes lists those
+rows, unless that file covers only slots after their marks.
+
+A failed check names the file that has the record, so that the device judges
+that file's bytes (§19.1). A failure that no one file shows, such as a missing
+slot, names the file that reaches furthest.
 
 **The removal rules run where they can reach.** A snapshot holds its author's
 merge state; the device runs the removal rules over it itself (§8.4). A row is
@@ -15043,14 +15091,14 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_own_reads` | for each migration of an own state, the last of this device's writes that the migration read, and the breaking version that the audience's rows had then (§18.5) |
 | `_coven_captured_changes` | each change that a migration of an own state read in this device's queue, with whether that migration saw it refused and whether it is refused now (§18.5); the rows go when no audience is in an own state |
 | `_coven_migration_writes` | each migration write that landed or waits in this device's queue, with its `read_through` and its app's schema version: they tell what a write had read of an audience (§18.5) |
-| `_coven_changed_rows` | for each audience, the last slot that could have changed a row's shared record, under each name that the row's table has had, for the slots since the audience's newest ordinary snapshot; a load deletes the rows of an audience that it replaces, and an ordinary announcement those that it covers (§16.1) |
+| `_coven_changed_rows` | for each audience, the last slot that could have changed a row's shared record, under each name that the row's table has had, for the slots since the audience's newest ordinary snapshot; an ordinary announcement deletes those that it covers, and a load replaces an audience's with one for each row that it takes from a file that isn't whole (§16.1, §16.5) |
 | `_coven_forgotten_entries` | the slot through which this device has looked at every applied-write entry, and the latest stamped entry at or below it, which stays; a reload or a dropped table or column clears it, since entries it passed can come back or lose what kept them (§16.7) |
 | `_coven_unnamed_writes` | the applied writes something stopped naming since the last applied slot: a merge row's cell or generation that moved to another write, a lost value that went, the counted state let go, a device's last landed write a later one replaced. The next applied slot looks at each again (§16.7) |
 | `_coven_write_evidence` | the signed header evidence of each write that has a row in `_coven_part_leaves` or `_coven_part_proofs`, this device's own member's writes included: its cleartext prefix, sealed header chunk, part roots and header signature, its schema version, and whether it is a migration write. The row goes with the last of those rows. A migration write has none of them, and its row stays while a claim of it can need it (§16.7). A snapshot this device writes proves authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-7)) |
 | `_coven_part_leaves` | the leaf hashes of each part this device received whole that has a leaf in `_coven_kept_leaves`, so a later snapshot opens the leaves it needs ([format.md D7.5](format.md#d75-write-evidence-section-7)) |
 | `_coven_kept_leaves` | what each leaf of such a part is that a snapshot can need: a listed creation of an owned row, or a cell of a change that holds something of one (§16.7) |
-| `_coven_part_proofs` | each opening a loaded snapshot proved, and every leaf of a received late write's part that the app's converters change, with the hashes to check them, which this device's own later snapshot prunes and carries on ([format.md D7.5](format.md#d75-write-evidence-section-7)) |
-| `_coven_attestations` | the openings of each applied raise's attestation that this device loaded from a snapshot, with their leaf hashes, the key that hashes them and the versions the raise moved between, which its later snapshots prune and carry on (§9.6). The next loaded snapshot of the audience replaces them |
+| `_coven_part_proofs` | each opening a loaded snapshot proved, and every leaf of a received late write's part that the app's converters change, with the hashes to check them, which this device's own later snapshot prunes and carries on ([format.md D7.5](format.md#d75-write-evidence-section-7)). Its key includes the place, among the loaded snapshot's files, of the file that the opening is from |
+| `_coven_attestations` | the openings of each applied raise's attestation that this device loaded from a snapshot, with their leaf hashes, the key that hashes them and the versions the raise moved between, which its later snapshots prune and carry on (§9.6). Its key includes the place, among the loaded snapshot's files, of the file that the opening is from. The next loaded snapshot of the audience replaces them |
 | `_coven_attested_migrations` | the migration writes that the openings in `_coven_attestations` name, for each audience: the header of each stays in `_coven_write_evidence` (§16.7). The next loaded snapshot of the audience replaces them |
 | `_coven_migration_records` | this device's own migration write's row changes, whole, which its marker's slot applies, since the marker carries none (§18.4), until a loaded snapshot replaces them (§18.5) |
 | `_coven_slot_records` | the original signed admin, admission and key-copy slots, with whether each admin entry took effect, and each announcement slot this device accepted and still keeps, which store snapshots carry and history is rebuilt from when the store opens ([format.md D7.6](format.md#d76-original-slots-sections-8-to-10)). A refused announcement has none (§16.1), and a forgotten one's goes (§16.8) |
@@ -17454,6 +17502,7 @@ Write-ups explain each model and state its assumptions:
 | Model premise, for preparation announcements only: the storage step that claims a preparation announcement requires its body to be in storage already, and the theorem reads that premise back. Ordinary announcements carry no such premise | `announcement_uploaded` | `proofs/sequence/CovenSequence/Preparations.lean` | §16.2 |
 | Among candidates already checked for applicability, explicit reload selects one with no later candidate, independently of the floor | `newest_mem`, `newest_latest` | `proofs/sequence/CovenSequence/Reload.lean` | §16.2 |
 | *Body.* A reader loads no snapshot but the one the floor names for its audience, its newest applicable, and only with the audience's key and that body in storage; without either it waits, moving at most to its next slot, and loads no older snapshot instead | `loads_only_floor_snapshot`, `unloadable_floor_snapshot_waits` | `proofs/sequence/CovenSequence/Reader.lean` | §16.2, §16.4 |
+| *Body.* A load that takes each row's record from the file that reaches furthest of those that list it gives the record at the snapshot's coverage, when the files together cover each slot through it and each has what its writer's tables had; a row that no file lists is as it was at the start | `load_is_state`, `absent_is_start` | `proofs/sequence/CovenSequence/SnapshotFiles.lean` | §16.5 |
 | A counted ordinary announcement covers the latest raise and reset, and matches the schema and reset state | `ordinary_covers_boundary`, `ordinary_matches_schema_reset` | `proofs/sequence/CovenSequence/Preparations.lean` | §16.3 |
 | A counted ordinary announcement names a schema version its audience had reached at its coverage | `ordinary_version_reached` | `proofs/sequence/CovenSequence/Preparations.lean` | §16.3 |
 | *Body.* A snapshot whose body is a version ahead of its audience meets every coverage rule, and only the version rule refuses it | `ahead_refused` | `proofs/sequence/CovenSequence/Preparations.lean` | §16.3 |

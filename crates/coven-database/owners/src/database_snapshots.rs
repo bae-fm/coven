@@ -384,18 +384,24 @@ impl StoreDatabase {
     where
         W: std::io::Read + Send + 'static,
     {
-        // Each stored source names its staging by its place among them.
+        // Each file of a stored source names its staging by its place among them.
         let mut stagings = Vec::new();
         let snapshots: Vec<coven_database_transactions::SnapshotSource<usize>> = reload
             .snapshots
             .into_iter()
             .map(|source| match source {
-                coven_database_transactions::SnapshotSource::Stored { id, input } => {
-                    stagings.push(input);
-                    coven_database_transactions::SnapshotSource::Stored {
-                        id,
-                        input: stagings.len() - 1,
-                    }
+                coven_database_transactions::SnapshotSource::Stored { audience, files } => {
+                    let files = files
+                        .into_iter()
+                        .map(|file| {
+                            stagings.push(file.input);
+                            coven_database_transactions::SnapshotInput {
+                                id: file.id,
+                                input: stagings.len() - 1,
+                            }
+                        })
+                        .collect();
+                    coven_database_transactions::SnapshotSource::Stored { audience, files }
                 }
                 coven_database_transactions::SnapshotSource::Empty(audience, covers) => {
                     coven_database_transactions::SnapshotSource::Empty(audience, covers)
@@ -442,20 +448,21 @@ impl StoreDatabase {
                         .snapshots
                         .iter()
                         .filter_map(|source| match source {
-                            coven_database_transactions::SnapshotSource::Stored { id, input } => {
-                                Some((id, *input))
-                            }
+                            coven_database_transactions::SnapshotSource::Stored {
+                                files, ..
+                            } => Some(files),
                             _ => None,
                         })
-                        .map(|(id, input)| {
+                        .flatten()
+                        .map(|file| {
                             super::input_database::staging::prepare_staged(
-                                &mut stagings[input],
+                                &mut stagings[file.input],
                                 input_db,
                                 reload.authorship.as_ref(),
                             )
                             .map_err(|error| {
                                 coven_database_base::SnapshotError::Body {
-                                    snapshot: id.clone(),
+                                    snapshot: file.id.clone(),
                                     error: Box::new(error),
                                     staged: None,
                                 }
@@ -463,6 +470,11 @@ impl StoreDatabase {
                             })
                         })
                         .collect::<Result<Vec<_>, DbError>>()
+                        .map(|files| {
+                            coven_database_transactions::snapshots::snapshot_preparation::PreparedFiles::new(
+                                input_db, files,
+                            )
+                        })
                 };
                 let staged = prepare()?;
                 let prepared = inner.clock.elapsed();

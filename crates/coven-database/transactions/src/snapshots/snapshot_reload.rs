@@ -20,14 +20,23 @@ pub struct RoleChange {
     pub removed: bool,
 }
 
+/// One of the files that a stored snapshot is made of.
+pub struct SnapshotInput<R> {
+    /// Expected object identity.
+    pub id: SnapshotId,
+    /// Its staged records, from a body that authenticated (§16.2).
+    pub input: R,
+}
+
 /// One readable audience's starting prefix.
 pub enum SnapshotSource<R> {
     /// A stored snapshot selected from authenticated history.
     Stored {
-        /// Expected object identity.
-        id: SnapshotId,
-        /// Its staged records, from a body that authenticated (§16.2).
-        input: R,
+        /// The audience whose snapshot it is.
+        audience: Audience,
+        /// Its files, in the order in which its announcement names them. They
+        /// cover each slot through the snapshot's coverage together.
+        files: Vec<SnapshotInput<R>>,
     },
     /// History starts empty after the slot given: slot zero, or a floor's `at`
     /// for a circle the floor leaves unnamed because it holds no part (§16.4).
@@ -39,6 +48,14 @@ pub enum SnapshotSource<R> {
     /// rebuild migrates between two writes of one slot (§18.3).
     Continued(Audience),
 }
+
+impl<R> SnapshotSource<R> {
+    /// The stored snapshot that is the one file `id`, staged as `input`.
+    pub fn file(id: SnapshotId, input: R) -> Self {
+        Self::Stored { audience: id.audience.clone(), files: vec![SnapshotInput { id, input }] }
+    }
+}
+
 /// An audience that a load leaves for its rebuild. `covers` is the slot its
 /// rows are counted through: the coverage of the snapshot the load leaves
 /// unloaded.

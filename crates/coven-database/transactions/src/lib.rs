@@ -18,5 +18,7 @@ pub use migrations::rebuild_wait::{RebuildPlan, RebuildStep};
 pub use slots::download_stream::{DownloadedPartStream, DownloadedWriteStream, WriteAuthorship};
 pub use slots::sequence_apply::{AdminEffect, IncomingSlot, SlotContent};
 pub use slots::write_boundary::BoundaryCoverage;
-pub use snapshots::snapshot_reload::{RoleChange, SnapshotReload, SnapshotSource, Unloaded};
+pub use snapshots::snapshot_reload::{
+    RoleChange, SnapshotInput, SnapshotReload, SnapshotSource, Unloaded,
+};
 pub use snapshots::snapshot_write::{SnapshotWriteError, Written};

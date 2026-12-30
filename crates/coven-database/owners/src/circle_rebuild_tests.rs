@@ -144,10 +144,10 @@ async fn snapshots_of_version_one_load_into_it() {
     let mut snapshots = Vec::new();
     for snapshot in [&store_frames, &circle] {
         let (id, _, _) = snapshot.input();
-        snapshots.push(coven_database_transactions::SnapshotSource::Stored {
+        snapshots.push(coven_database_transactions::SnapshotSource::file(
             id,
-            input: stage(&rebuild, snapshot).await,
-        });
+            stage(&rebuild, snapshot).await,
+        ));
     }
     rebuild
         .load::<crate::test_support::pending::Record, std::io::Empty>(

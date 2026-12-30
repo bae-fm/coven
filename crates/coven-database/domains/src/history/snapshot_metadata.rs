@@ -66,15 +66,16 @@ impl<'a> SnapshotMetadata<'a> {
         }
     }
 
-    /// Keep `write`'s metadata.
+    /// Keep `write`'s metadata, which another file of the snapshot may have
+    /// given already. One that differs from what the device keeps is refused.
     pub fn put(&self, write: &AppliedWrite) -> Result<(), DbError> {
-        self.stage(write)?;
         crate::merge::write_commit::retain_metadata(self.database, write)?;
-        Ok(())
+        self.stage(write)
     }
-    /// Keep `write`'s metadata with a snapshot being staged.
+    /// Keep `write`'s metadata with a snapshot being staged, whose decoder
+    /// refuses a repeated write.
     pub fn stage(&self, write: &AppliedWrite) -> Result<(), DbError> {
-        self.database.execute("INSERT INTO temp._coven_snapshot_writes(source,device,number,timestamp,read_through,slot,schema_version) VALUES(?1,?2,?3,?4,?5,?6,?7)", params![self.source,write.id.device,write.id.number.to_be_bytes().as_slice(),encoded(merge_fields::encode_timestamp(&write.timestamp))?,write.read_through.to_be_bytes().as_slice(),write.slot.get().to_be_bytes().as_slice(),write.schema_version])?;
+        self.database.execute("INSERT INTO temp._coven_snapshot_writes(source,device,number,timestamp,read_through,slot,schema_version) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT DO NOTHING", params![self.source,write.id.device,write.id.number.to_be_bytes().as_slice(),encoded(merge_fields::encode_timestamp(&write.timestamp))?,write.read_through.to_be_bytes().as_slice(),write.slot.get().to_be_bytes().as_slice(),write.schema_version])?;
         Ok(())
     }
 

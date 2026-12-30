@@ -56,6 +56,23 @@ pub fn dismissed(db: &StoreSql, row: &RowId, slot: Slot) -> Result<(), DbError> 
     Ok(())
 }
 
+/// Mark a row whose record a loaded file that isn't whole gave, as the file
+/// names it. `through` is where the file ends, at or after the row's last
+/// change.
+pub fn loaded(
+    db: &StoreSql,
+    audience: &Audience,
+    table: &str,
+    key: &[u8],
+    through: u64,
+) -> Result<(), DbError> {
+    db.execute(
+        "INSERT INTO _coven_changed_rows(audience,table_name,key,slot) VALUES(?1,?2,?3,?4)",
+        params![audience, table, key, through.to_be_bytes()],
+    )?;
+    Ok(())
+}
+
 /// Forget the marks of `audience` at or below `through`, the coverage of an
 /// ordinary snapshot that a slot announced.
 pub fn forget_through(db: &StoreSql, audience: &Audience, through: u64) -> Result<(), DbError> {

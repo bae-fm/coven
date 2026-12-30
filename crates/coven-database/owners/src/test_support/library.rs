@@ -1,7 +1,7 @@
 //! A music library and circle notes on stores that exchange writes and
 //! snapshots, and what a store holds once a snapshot is installed.
 
-use crate::test_support::snapshots::{decode, frames, SnapshotFrames};
+use crate::test_support::snapshots::{decode, encode, frames, SnapshotFrames};
 use crate::test_support::{records, sql, MadeStores, TestStore};
 use crate::StoreDatabase;
 use coven_database_base::sqlite::StoreSql;
@@ -382,10 +382,5 @@ pub fn edited(
 ) -> Vec<u8> {
     let (mut header, mut records) = decode(snapshot);
     edit(&mut header, &mut records);
-    let (mut encoder, mut bytes) = coven_format::snapshot::SnapshotEncoder::start(header).unwrap();
-    for record in records {
-        bytes.extend(encoder.record(record).unwrap());
-    }
-    bytes.extend(encoder.finish().unwrap());
-    bytes
+    encode(header, records).concat()
 }

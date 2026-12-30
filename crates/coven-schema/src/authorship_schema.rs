@@ -30,16 +30,20 @@ macro_rules! coven_authorship_tables {
             ) STRICT, WITHOUT ROWID;
         "
         );
+        // Files of one loaded snapshot can open different leaves of one part,
+        // and their proofs can start with the same leaf. `file` tells the
+        // proofs apart: the place among the files of the one it is from.
         $visit!(
             _coven_part_proofs,
             "
             CREATE TABLE _coven_part_proofs (
                 write_id BLOB NOT NULL CHECK(length(write_id)=16),
                 audience TEXT NOT NULL,
+                file INTEGER NOT NULL,
                 first INTEGER NOT NULL,
                 proof BLOB NOT NULL,
                 hashes BLOB NOT NULL CHECK(length(hashes)%32=0),
-                PRIMARY KEY(write_id,audience,first)
+                PRIMARY KEY(write_id,audience,file,first)
             ) STRICT, WITHOUT ROWID;
         "
         );
@@ -62,6 +66,7 @@ macro_rules! coven_authorship_tables {
             ) STRICT, WITHOUT ROWID;
         "
         );
+        // `file` is as in `_coven_part_proofs`.
         $visit!(
             _coven_attestations,
             "
@@ -69,13 +74,14 @@ macro_rules! coven_authorship_tables {
                 audience TEXT NOT NULL,
                 device BLOB NOT NULL CHECK(length(device)=8),
                 number BLOB NOT NULL CHECK(length(number)=8),
+                file INTEGER NOT NULL,
                 first INTEGER NOT NULL,
                 version INTEGER NOT NULL,
                 after INTEGER NOT NULL,
                 key BLOB NOT NULL CHECK(length(key)=16),
                 proof BLOB NOT NULL,
                 hashes BLOB NOT NULL CHECK(length(hashes)%32=0),
-                PRIMARY KEY(audience,device,number,first)
+                PRIMARY KEY(audience,device,number,file,first)
             ) STRICT, WITHOUT ROWID;
         "
         );

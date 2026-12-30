@@ -448,6 +448,8 @@ task_types = [
     "coven_database_domains::staging::input_preparation::PreparedRecords",
     "coven_database_transactions::slots::download_stream::PreparedWrite",
     "coven_database_transactions::slots::download_stream::PreparedPart",
+    "coven_database_transactions::snapshots::snapshot_preparation::PreparedFile",
+    "coven_database_transactions::snapshots::snapshot_preparation::PreparedFiles",
     "coven_database_transactions::snapshots::snapshot_preparation::PreparedSnapshot",
     # One batch of a snapshot's staging writes its records through the
     # input connection's transaction for that batch.

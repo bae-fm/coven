@@ -606,14 +606,11 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
     app.install_rebuilt::<crate::test_support::pending::Record, std::io::Empty>(
         coven_database_transactions::SnapshotReload {
             snapshots: vec![
-                coven_database_transactions::SnapshotSource::Stored {
-                    id: store_id,
-                    input: store_staging,
-                },
-                coven_database_transactions::SnapshotSource::Stored {
-                    id: circle_snapshot_id(&holder),
-                    input: staging,
-                },
+                coven_database_transactions::SnapshotSource::file(store_id, store_staging),
+                coven_database_transactions::SnapshotSource::file(
+                    circle_snapshot_id(&holder),
+                    staging,
+                ),
             ],
             slots: vec![],
             target: holder.saw.applied + next.len() as u64,

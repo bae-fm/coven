@@ -486,7 +486,7 @@ impl Multiproof {
     pub const RECORD_BYTES: usize = crate::wire::MAX_OBJECT / 4;
 
     /// The position of the first opened leaf, which orders a tree's records.
-    pub(crate) fn first(&self) -> u64 {
+    pub fn first(&self) -> u64 {
         self.revealed.first().map_or(0, |(at, _)| *at)
     }
 

@@ -2,7 +2,7 @@
 //! the input connection once, check the copies with SQL, and write the merge
 //! records from them one table at a time (§16.2, §21.2).
 
-use crate::snapshots::snapshot_preparation::PreparedSnapshot;
+use crate::snapshots::snapshot_preparation::{PreparedFile, PreparedSnapshot};
 use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
 use coven_database_base::removal_sql;
 use coven_database_base::snapshot_error::invalid;
@@ -11,7 +11,6 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::sql_value;
 use coven_database_base::write_schema::{evaluation_name, ordinal, WriteSchema};
 use coven_database_base::{DbError, LoadStep};
-use coven_database_domains::history::past_changes::PendingStops;
 use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_foundation::progress::ProgressReport;
 use coven_merge::{Audience, RowId};
@@ -62,16 +61,16 @@ pub fn drop_tables(db: &StoreSql, schema: &WriteSchema) -> Result<(), DbError> {
     )?)
 }
 
-/// Copy `select`'s rows from the staged tables into the writer with
+/// Copy `select`'s rows from `file`'s staged tables into the writer with
 /// `insert`, which takes each row's columns as its parameters, in order.
-/// `select` gives the snapshot's audience, its parameter, as a column.
+/// `select` gives the file's audience, its parameter, as a column.
 pub fn copy(
     db: &StoreSql,
-    prepared: &PreparedSnapshot<'_>,
+    file: &PreparedFile<'_>,
     select: &str,
     insert: &str,
 ) -> Result<(), DbError> {
-    prepared.each(select, [&prepared.header().id.audience], |row| {
+    file.each(select, [&file.header().id.audience], |row| {
         let count = row.as_ref().column_count();
         let values = (0..count)
             .map(|i| row.get_ref(i).map(ToSqlOutput::Borrowed))
@@ -81,13 +80,14 @@ pub fn copy(
     })
 }
 
-/// Copy the snapshot's rows and earlier generations. A row's app columns are
-/// given as SQLite stores them: a column a cell sets takes the cell's value,
-/// any other its default. Each copied row is judged by its table's schema.
+/// Copy the snapshot's rows and earlier generations, a file at a time. A row's
+/// app columns are given as SQLite stores them: a column a cell sets takes the
+/// cell's value, any other its default. Each copied row is judged by its
+/// table's schema.
 pub fn copy_rows(
     db: &StoreSql,
     schema: &WriteSchema,
-    prepared: &PreparedSnapshot<'_>,
+    prepared: &mut PreparedSnapshot<'_>,
     layout: &SnapshotLayout,
     progress: &mut ProgressReport<LoadStep>,
 ) -> Result<(), DbError> {
@@ -105,34 +105,39 @@ pub fn copy_rows(
                 &format!("?{}", table.value_at(j) + 1),
             ));
         }
-        copy(
-            db,
-            prepared,
-            &format!(
-                "SELECT {} FROM {} ORDER BY {}",
-                staged.join(","),
-                table.staged(prepared.staging()),
-                table.column("key")
-            ),
-            &format!(
-                "INSERT INTO {}({}) VALUES({})",
-                table.installed(),
-                columns.join(","),
-                values.join(",")
-            ),
-        )?;
-        judge_rows(db, schema, table)?;
+        let insert = format!(
+            "INSERT INTO {}({}) VALUES({})",
+            table.installed(),
+            columns.join(","),
+            values.join(",")
+        );
+        prepared.each_file(|file| {
+            copy(
+                db,
+                file,
+                &format!(
+                    "SELECT {} FROM {} ORDER BY {}",
+                    staged.join(","),
+                    table.staged(file.staging()),
+                    table.column("key")
+                ),
+                &insert,
+            )
+        })?;
+        judge_rows(db, schema, table).map_err(|error| prepared.refused(error))?;
         progress.advance();
     }
-    copy(
-        db,
-        prepared,
-        &format!(
-            "SELECT table_name,key,?1,generation,device,number FROM {} ORDER BY table_name,key,generation",
-            prepared.table("generations")
-        ),
-        "INSERT INTO temp._coven_install_generations(table_name,key,audience,generation,device,number) VALUES(?1,?2,?3,?4,?5,?6)",
-    )
+    prepared.each_file(|file| {
+        copy(
+            db,
+            file,
+            &format!(
+                "SELECT table_name,key,?1,generation,device,number FROM {} ORDER BY table_name,key,generation",
+                file.table("generations")
+            ),
+            "INSERT INTO temp._coven_install_generations(table_name,key,audience,generation,device,number) VALUES(?1,?2,?3,?4,?5,?6)",
+        )
+    })
 }
 
 /// How many rows a load judges with one statement for each part of
@@ -266,15 +271,6 @@ fn judge_row(
         params_from_iter(parameters),
     )?;
     Ok(())
-}
-
-/// Whether `sql` returns a row.
-pub fn exists<P: sqlive::rusqlite::Params>(
-    db: &StoreSql,
-    sql: &str,
-    params: P,
-) -> Result<bool, DbError> {
-    Ok(db.query_row(sql, params, |r| r.get(0))?)
 }
 
 /// Write the merge records of the audience's rows, one statement per table
@@ -429,8 +425,9 @@ fn store_sets(
     Ok(edited.into_iter().collect())
 }
 
-/// Each cell of the audience's rows that the removal rules don't reach holds
-/// what SQLite stores for its column. The rules work out the values of a row
+/// The first of the audience's rows, by its table and key, that the removal
+/// rules don't reach and that has a cell with another value than SQLite stores
+/// for its column. The rules work out the values of a row
 /// they reach with SQLite, which converts each cell, and a row they take out
 /// keeps its cells as written, whatever the columns became since. No check can
 /// tell a wrong snapshot by such a row: its author may have taken it out, and
@@ -439,7 +436,7 @@ pub fn stored_cells(
     db: &StoreSql,
     layout: &SnapshotLayout,
     audience: &Audience,
-) -> Result<(), DbError> {
+) -> Result<Option<(String, Vec<u8>)>, DbError> {
     for table in &layout.tables {
         let stored: Vec<_> = table
             .columns
@@ -456,53 +453,76 @@ pub fn stored_cells(
                 )
             })
             .collect();
-        let refused = exists(
-            db,
+        let refused = db.query(
             &format!(
-                "SELECT EXISTS(SELECT 1 FROM {installed} AS i WHERE {clean} AND i.{audience_column}=?2 AND ({stored}))",
+                "SELECT i.{key} FROM {installed} AS i WHERE {clean} AND i.{audience_column}=?2 AND ({stored}) LIMIT 1",
+                key = table.column("key"),
                 installed = table.installed(),
                 clean = crate::snapshots::snapshot_materialize::clean(table),
                 audience_column = table.column("audience"),
                 stored = stored.join(" OR "),
             ),
             params![table.table, audience],
+            |r| r.get(0),
         )?;
-        if refused {
-            return Err(invalid("cell values disagree with their schema"));
+        if let Some(key) = refused.into_iter().next() {
+            return Ok(Some((table.table.clone(), key)));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
-/// Install the snapshot's entries of past changes (D7.3) in place of the
-/// device's.
-pub fn past_changes(
+/// The stops that a loaded file may have without a slot (§18.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PendingStops {
+    /// The file is that of the raise in this slot, where each of them
+    /// happened for every device.
+    At(coven_merge::Slot),
+    /// The file is for a raise still to come: this device's own rebuild
+    /// made it.
+    Stay,
+    /// None: the file is of a shared state no raise made.
+    Refused,
+}
+
+/// Copy a file's entries of past changes (D7.3), for `past_changes::install`.
+/// `pending` says what the file may say of stops with no slot.
+pub fn copy_past_changes(
     db: &StoreSql,
-    prepared: &PreparedSnapshot<'_>,
-    audience: &Audience,
+    file: &PreparedFile<'_>,
     pending: PendingStops,
 ) -> Result<(), DbError> {
+    let past = file.table("past");
+    let ended = match pending {
+        PendingStops::At(raise) => {
+            format!("CASE ended WHEN x'' THEN x'{:016x}' ELSE ended END", raise.get())
+        }
+        PendingStops::Stay | PendingStops::Refused => "ended".to_owned(),
+    };
+    if pending == PendingStops::Refused {
+        file.each(&format!("SELECT 1 FROM {past} WHERE ended=x'' LIMIT 1"), [], |_| {
+            Err(invalid("a snapshot no raise made has a stop with no slot"))
+        })?;
+    }
     copy(
         db,
-        prepared,
+        file,
         &format!(
-            "SELECT device,number,table_name,key,?1,ended,nullif(column_name,''),nullif(foreign_key,x''),incarnation,reference FROM {} ORDER BY table_name,key,device,number,column_name,foreign_key",
-            prepared.table("past")
+            "SELECT device,number,table_name,key,?1,{ended},nullif(column_name,''),nullif(foreign_key,x''),incarnation,reference FROM {past} ORDER BY table_name,key,device,number,column_name,foreign_key"
         ),
         "INSERT INTO temp._coven_install_past(device,number,table_name,key,audience,ended,column_name,foreign_key,incarnation,reference) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-    )?;
-    coven_database_domains::history::past_changes::install(db, audience, pending)
+    )
 }
 
-/// The audience's creations, after `ownership::clear_audience` removed its
-/// earlier ones.
-pub fn creations(db: &StoreSql, prepared: &PreparedSnapshot<'_>) -> Result<(), DbError> {
+/// A file's creations, after `ownership::clear_audience` removed the
+/// audience's earlier ones.
+pub fn creations(db: &StoreSql, file: &PreparedFile<'_>) -> Result<(), DbError> {
     copy(
         db,
-        prepared,
+        file,
         &format!(
             "SELECT table_name,key,?1,write_id,creator FROM {} ORDER BY table_name,key",
-            prepared.table("creations")
+            file.table("creations")
         ),
         coven_database_domains::store::ownership::LOADED,
     )

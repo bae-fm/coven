@@ -2413,7 +2413,12 @@ state checks, the provider or the order in which a pass runs its steps.
 
 ## Snapshots made of files
 
-This section models an approved storage design that coven doesn't implement yet.
+This section models an approved storage design, which coven implements in part.
+Each device marks the rows that changed (`ChangedRows`), and a load reads a
+snapshot made of several files (`SnapshotFiles`,
+[§16.5](../coven.md#165-coming-back-after-a-long-absence)). Coven has no
+announcements that name several files, no choice of the files to write and name,
+and no deletion of files one by one.
 Today an announcement names one body, a whole snapshot
 ([§16.1](../coven.md#161-what-a-snapshot-holds) to
 [§16.4](../coven.md#164-the-floor), [§16.6](../coven.md#166-deleting-history),

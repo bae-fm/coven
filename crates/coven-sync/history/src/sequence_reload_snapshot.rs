@@ -73,7 +73,7 @@ impl SelectedSnapshot {
     }
     /// What the load reads: the snapshot's identity and its staging.
     pub(crate) fn into_source(self) -> SnapshotSource<SnapshotStaging> {
-        SnapshotSource::Stored { id: self.read.announcement.snapshot, input: self.staging }
+        SnapshotSource::file(self.read.announcement.snapshot, self.staging)
     }
     /// Remove its staged records.
     pub(crate) async fn discard(self) -> Result<(), SyncError> {

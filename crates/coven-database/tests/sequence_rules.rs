@@ -696,7 +696,7 @@ async fn snapshot_claim_digests_survive_loading_and_writing() {
         .unwrap();
         db.load_snapshots::<Pending, std::io::Empty>(
             SnapshotReload {
-                snapshots: vec![SnapshotSource::Stored { id: id.clone(), input: staged }],
+                snapshots: vec![SnapshotSource::file(id.clone(), staged)],
                 slots: vec![],
                 target: 2,
                 state: StoreState::default(),

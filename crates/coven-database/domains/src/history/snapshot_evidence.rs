@@ -14,7 +14,7 @@
 //! header beside it, which shows that it is a migration write.
 
 use crate::history::authorship::{
-    first, forget_openings, hash_bytes, hash_list, header, kept_leaves, retain_header,
+    first, forget_openings, forget_part, hash_bytes, hash_list, header, kept_leaves, retain_header,
     retain_kinds, retain_opening, HeaderEvidence,
 };
 use crate::history::authorship_claims::{
@@ -90,7 +90,7 @@ struct Held {
 fn held(db: &StoreSql, audience: &Audience) -> Result<Vec<(Held, Vec<AttestedLeaf>)>, DbError> {
     let rows = db.query(
         "SELECT device,number,version,after,key,proof,hashes FROM _coven_attestations
-         WHERE audience=?1 ORDER BY device,number,first",
+         WHERE audience=?1 ORDER BY device,number,file,first",
         [audience],
         |r| {
             Ok((
@@ -320,8 +320,7 @@ pub fn evidence(
             proof,
         }));
     }
-    // Stable: one raise's records stay in the order of their leaves.
-    attestations.sort_by_key(|a| (a.snapshot.device, a.snapshot.number));
+    attestations.sort_by_key(|a| (a.snapshot.device, a.snapshot.number, a.proof.first()));
     records.extend(attestations.into_iter().map(Evidence::Attestation));
     Ok(SnapshotEvidence { records, attests })
 }
@@ -343,7 +342,7 @@ fn open(
         |r| r.get(0),
     )?;
     let kept = db.query(
-        "SELECT proof,hashes FROM _coven_part_proofs WHERE write_id=?1 AND audience=?2 ORDER BY first",
+        "SELECT proof,hashes FROM _coven_part_proofs WHERE write_id=?1 AND audience=?2 ORDER BY file,first",
         params![id, audience],
         |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
     )?;
@@ -384,14 +383,18 @@ fn open(
         let positions = support(db, signed, &opened, claim)?;
         needed.extend(positions.ok_or_else(|| unproven(write, &claim.row))?);
     }
-    Ok(proofs
+    // Two files of a loaded snapshot can have opened one leaf: the first proof
+    // that opens it keeps it.
+    let mut kept: Vec<_> = proofs
         .into_iter()
         .map(|(proof, hashes)| {
-            let keep: Vec<_> = proof.revealed.iter().map(|(at, _)| needed.contains(at)).collect();
+            let keep: Vec<_> = proof.revealed.iter().map(|(at, _)| needed.remove(at)).collect();
             proof.retain_opened(&hashes, &keep)
         })
         .filter(|proof| !proof.revealed.is_empty())
-        .collect())
+        .collect();
+    kept.sort_by_key(Multiproof::first);
+    Ok(kept)
 }
 
 /// One evidence record of a loaded snapshot, checked against its signed root.
@@ -494,21 +497,25 @@ pub fn clear_attestations(db: &StoreSql, audience: &Audience) -> Result<(), DbEr
 }
 
 /// Keep an attestation's openings for the snapshots this device writes later.
+/// `file` is the place, among the files of the loaded snapshot, of the one that
+/// has it.
 fn retain_attestation(
     db: &StoreSql,
+    file: u32,
     attestation: &Attestation,
     hashes: &[[u8; 32]],
     version: u32,
     after: u32,
 ) -> Result<(), DbError> {
     db.execute(
-        "INSERT INTO _coven_attestations(audience,device,number,first,version,after,key,proof,hashes)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(audience,device,number,first) DO UPDATE SET
+        "INSERT INTO _coven_attestations(audience,device,number,file,first,version,after,key,proof,hashes)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(audience,device,number,file,first) DO UPDATE SET
          version=excluded.version,after=excluded.after,key=excluded.key,proof=excluded.proof,hashes=excluded.hashes",
         params![
             &attestation.snapshot.audience,
             attestation.snapshot.device,
             attestation.snapshot.number.to_be_bytes().as_slice(),
+            file,
             first(&attestation.proof)?,
             version,
             after,
@@ -540,7 +547,8 @@ fn retain_named_migrations(
 }
 
 /// Retain already authenticated evidence of a snapshot of `audience`, for
-/// snapshots this device writes later. `replaced` holds the writes whose kept
+/// snapshots this device writes later. `file` is the place of its file among the
+/// snapshot's. `replaced` holds the writes whose kept
 /// openings this load has already replaced. An attestation is kept once its
 /// raise applied: a rebuild's own is for loading it alone, since the raise
 /// that follows attests again.
@@ -549,6 +557,7 @@ pub fn load(
     call: &StoreCall<'_>,
     schema: &WriteSchema,
     audience: &Audience,
+    file: u32,
     evidence: &Authenticated,
     replaced: &mut BTreeSet<WriteId>,
 ) -> Result<(), DbError> {
@@ -556,8 +565,8 @@ pub fn load(
         Authenticated::Write { evidence, verified } => (evidence, verified),
         Authenticated::Raise { attestation, leaves, hashes, version, after, applied } => {
             if *applied {
-                retain_attestation(db, attestation, hashes, *version, *after)?;
-                // A snapshot's write evidence comes before its attestations.
+                retain_attestation(db, file, attestation, hashes, *version, *after)?;
+                // A file's write evidence comes before its attestations.
                 retain_named_migrations(db, audience, leaves)?;
             }
             return Ok(());
@@ -578,8 +587,24 @@ pub fn load(
         if replaced.insert(evidence.write) {
             forget_openings(db, evidence.write, audience)?;
         }
-        retain_opening(db, evidence.write, audience, &evidence.proof, &verified.hashes)?;
+        retain_opening(db, evidence.write, audience, file, &evidence.proof, &verified.hashes)?;
         retain_loaded(db, call, schema, audience, evidence, verified)?;
+    }
+    Ok(())
+}
+
+/// Forget the openings that a load of several files kept of each of `writes`
+/// that no loaded row needs, and those writes' header evidence (§16.7): an
+/// older file proves the records that it has of a row, and the load took the
+/// row from a later one. Runs once the evidence of the snapshot's files is kept,
+/// since a later file can need another leaf of the same write.
+pub fn forget_unneeded(
+    db: &StoreSql,
+    audience: &Audience,
+    writes: &BTreeSet<WriteId>,
+) -> Result<(), DbError> {
+    for write in writes {
+        forget_part(db, &encoded(merge_fields::encode_write_id(write))?, audience)?;
     }
     Ok(())
 }
@@ -623,18 +648,27 @@ fn retain_loaded(
     retain_kinds(db, &write, audience, authored, kept)
 }
 
-/// Refuse a loaded snapshot of `audience`, written at schema
-/// `snapshot_version`, that claims an owned row's creation or one of its
-/// present cells without evidence among `evidence` (§9.6, §16.2). A table
-/// has owners only from the version that gave them.
+/// The authenticated evidence of one file of a snapshot.
+pub struct FileEvidence {
+    /// The schema version its device wrote it at.
+    pub version: u32,
+    /// Its records.
+    pub records: Vec<Authenticated>,
+}
+
+/// Find a claim that a loaded snapshot of `audience` makes of an owned row's
+/// creation, or of one of its present cells, without evidence among that of
+/// its `files` (§9.6, §16.2). `file_of` gives the place among them of the one
+/// that the row is from. Returns the place of the file that is to be refused,
+/// with the refusal. A table has owners only from the version that gave them.
 pub fn check(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
     audience: &Audience,
-    snapshot_version: u32,
-    evidence: &[Authenticated],
-) -> Result<(), DbError> {
+    files: &[FileEvidence],
+    file_of: impl Fn(&RowId) -> Result<usize, DbError>,
+) -> Result<Option<(usize, DbError)>, DbError> {
     let current = coven_database_base::transaction_constants::schema_version(db, call)?;
     let refused = || {
         coven_database_base::snapshot_error::invalid(
@@ -648,12 +682,11 @@ pub fn check(
             "snapshot's records of one tree claim different sizes of it",
         )
     };
-    // The version from which the table's claims need evidence here.
-    let needs = |table: &str| schema.owned_since(table).filter(|since| *since <= snapshot_version);
     let mut writes = BTreeMap::<WriteId, (&AuthenticatedWrite, Openings)>::new();
     let mut raises = BTreeMap::<(DeviceId, u64), u64>::new();
     let mut attested = BTreeMap::<(WriteId, &[u8]), Vec<(&Leaf, Reach)>>::new();
-    for record in evidence {
+    let records = files.iter().enumerate();
+    for (at, record) in records.flat_map(|(at, file)| file.records.iter().map(move |r| (at, r))) {
         match record {
             Authenticated::Write { evidence, verified } => {
                 let (_, opened) = writes.entry(evidence.write).or_insert_with(|| {
@@ -661,7 +694,7 @@ pub fn check(
                     (verified, opened)
                 });
                 if opened.total != evidence.proof.leaves {
-                    return Err(resized());
+                    return Ok(Some((at, resized())));
                 }
                 opened.add_proof(&evidence.proof, verified.leaves.clone());
             }
@@ -669,7 +702,7 @@ pub fn check(
                 let raise = (attestation.snapshot.device, attestation.snapshot.number);
                 let size = *raises.entry(raise).or_insert(attestation.proof.leaves);
                 if size != attestation.proof.leaves {
-                    return Err(resized());
+                    return Ok(Some((at, resized())));
                 }
                 let signer = attestation.snapshot.device;
                 let reach = Reach { signer, after: *after, version: *version };
@@ -682,7 +715,7 @@ pub fn check(
             }
         }
     }
-    let prove = |write: WriteId, since: u32, claim: &Claim| -> Result<(), DbError> {
+    let proven = |write: WriteId, since: u32, claim: &Claim| -> Result<bool, DbError> {
         let key = claim.row.key.as_slice();
         let written = writes.get(&write);
         // The write's signed header says whether it is a migration write.
@@ -693,32 +726,44 @@ pub fn check(
             if (reach.gave(since) || migration && reach.of_signer(since, write))
                 && proves(db, &schema.schema, reach.version, current, leaf, claim)?
             {
-                return Ok(());
+                return Ok(true);
             }
         }
         // A migration write signs nothing that proves a claim of it.
-        let (verified, opened) = written.filter(|_| !migration).ok_or_else(refused)?;
+        let Some((verified, opened)) = written.filter(|_| !migration) else {
+            return Ok(false);
+        };
         let version = verified.opened.header.schema_version;
-        match support(db, &Signed { schema, audience, version, current }, opened, claim)? {
-            Some(_) => Ok(()),
-            None => Err(refused()),
-        }
+        let signed = Signed { schema, audience, version, current };
+        Ok(support(db, &signed, opened, claim)?.is_some())
     };
+    // A failure to prove a claim is about the file that its row is from too.
+    let refusal = |proven: Result<bool, DbError>| match proven {
+        Ok(true) => None,
+        Ok(false) => Some(refused()),
+        Err(error) => Some(error),
+    };
+    let mut unproven = None;
     crate::store::ownership::visit::<DbError>(db, audience, |row, creation| {
-        match needs(&row.table) {
-            Some(since) => {
-                let claim = Claim::creation(row, creation.write, &creation.creator);
-                prove(creation.write, since, &claim)
-            }
-            None => Ok(()),
+        let Some(since) = schema.owned_since(&row.table).filter(|_| unproven.is_none()) else {
+            return Ok(());
+        };
+        let at = file_of(&row)?;
+        let claim = Claim::creation(row, creation.write, &creation.creator);
+        if since <= files[at].version {
+            unproven = refusal(proven(creation.write, since, &claim)).map(|error| (at, error));
         }
+        Ok(())
     })?;
+    if unproven.is_some() {
+        return Ok(unproven);
+    }
     // The loaded rows are still the snapshot's staged values.
     let loaded = BTreeSet::from([audience.clone()]);
     let store =
         crate::merge::merge_store::MergeStore::from_snapshot(db, call, &schema.schema, &loaded);
     for declaration in &schema.declarations {
-        let Some(since) = needs(&declaration.name) else {
+        let Some(since) = schema.owned_since(&declaration.name) else {
             continue;
         };
         let rows = db.query(
@@ -731,15 +776,22 @@ pub fn check(
             if !state.present() {
                 continue;
             }
+            let at = file_of(&row)?;
+            if files[at].version < since {
+                continue;
+            }
             for (column, cell) in state.cells() {
                 let made = Made::Cell {
                     column: column.clone(),
                     value: cell.value.clone(),
                     incarnation: state.generation(),
                 };
-                prove(cell.write, since, &Claim { row: row.clone(), made })?;
+                let proven = proven(cell.write, since, &Claim { row: row.clone(), made });
+                if let Some(error) = refusal(proven) {
+                    return Ok(Some((at, error)));
+                }
             }
         }
     }
-    Ok(())
+    Ok(None)
 }

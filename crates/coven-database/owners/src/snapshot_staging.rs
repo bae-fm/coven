@@ -75,15 +75,17 @@ fn create_staged(
          CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,PRIMARY KEY(table_name,key)) WITHOUT ROWID;
          CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL,column_name TEXT NOT NULL,foreign_key BLOB NOT NULL,ended BLOB NOT NULL,incarnation BLOB,reference BLOB,PRIMARY KEY(table_name,key,device,number,column_name,foreign_key)) WITHOUT ROWID;
          CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,write_id BLOB NOT NULL,creator BLOB,PRIMARY KEY(table_name,key)) WITHOUT ROWID;
+         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,position INTEGER NOT NULL,record BLOB NOT NULL,PRIMARY KEY(table_name,key,position)) WITHOUT ROWID;
          CREATE TEMP TABLE {}(section INTEGER NOT NULL,position INTEGER NOT NULL,record BLOB NOT NULL,PRIMARY KEY(section,position)) WITHOUT ROWID;",
         name("generations"),
         name("columns"),
         name("listed"),
         name("past"),
         name("creations"),
+        name("losses"),
         name("records"),
     ))?;
-    for name in ["generations", "columns", "listed", "past", "creations", "records"] {
+    for name in ["generations", "columns", "listed", "past", "creations", "losses", "records"] {
         tables.push(staged_table_name(staging, name));
     }
     Ok(tables)
@@ -119,6 +121,7 @@ struct Inserts {
     is_listed: String,
     past: String,
     creations: String,
+    losses: String,
     records: String,
 }
 
@@ -159,6 +162,7 @@ impl Inserts {
                 "table_name,key,device,number,column_name,foreign_key,ended,incarnation,reference",
             ),
             creations: insert("creations", "table_name,key,write_id,creator"),
+            losses: insert("losses", "table_name,key,position,record"),
             records: insert("records", "section,position,record"),
         }
     }
@@ -567,14 +571,11 @@ impl SnapshotStaging {
 /// Authenticate the staged write evidence of `staging` for the load reading
 /// it, in that operation's input transaction `db` (D7.5). A load that runs
 /// again reads it once more: the first run met no refusal then.
-pub(crate) fn prepare_staged<'a>(
+pub(crate) fn prepare_staged(
     staging: &mut SnapshotStaging,
-    db: &'a StoreSql,
+    db: &StoreSql,
     authorship: &dyn coven_database_domains::Authorship,
-) -> Result<
-    coven_database_transactions::snapshots::snapshot_preparation::PreparedSnapshot<'a>,
-    DbError,
-> {
+) -> Result<coven_database_transactions::snapshots::snapshot_preparation::StagedFile, DbError> {
     let id = staging.id()?;
     let Phase::Staged { header, refusal, .. } = &mut staging.phase else {
         return Err(DbError::Invariant {
@@ -702,6 +703,11 @@ impl RecordStaging<'_> {
                 )? {
                     return Err(unlisted());
                 }
+                self.db.execute(
+                    &self.inserts.losses,
+                    params![loss.row.table, loss.row.key, self.position, frame],
+                )?;
+                return Ok(Ok(()));
             }
             SnapshotRecord::Evidence(_)
             | SnapshotRecord::Admin(_)
@@ -894,10 +900,6 @@ fn check_header(
 ) -> Result<(), DbError> {
     if header.id != *expected {
         return Err(invalid("snapshot identity differs from the requested object"));
-    }
-    // A load takes an audience's whole state from one snapshot.
-    if header.after != 0 {
-        return Err(invalid("snapshot holds only the changes after a slot"));
     }
     if !schema.versions.contains(&header.schema_version) {
         return Err(SnapshotError::Schema {

@@ -5,7 +5,7 @@
 use coven_database::test_support;
 use coven_database::test_support::library::*;
 use coven_database::test_support::records;
-use coven_database::test_support::snapshots::{frames, id, load_one};
+use coven_database::test_support::snapshots::{file_after, frames, id, load_files, load_one};
 use coven_database::test_support::{count, sql};
 use coven_database::test_support::{MadeStores, TestStore};
 use coven_database::StoreDatabase;
@@ -364,7 +364,8 @@ async fn a_table_referencing_itself_installs_parents_first() {
 /// with a reason of its own, both rows of every rival claim, and each row
 /// referencing them (proofs/merge.md B20's `Region`). The install shows what
 /// its author shows, and running the rules over every row changes nothing it
-/// left. Each of 16 seeds is its own test, so they run in
+/// left. So does a load of several files that the author wrote on the way, some
+/// of which overlap. Each of 16 seeds is its own test, so they run in
 /// parallel. A seed's history must leave rows the rules take out, or the
 /// install shows nothing of them. The seeds come from
 /// the first 20 places of a fixed sequence (a start of 0x853c_49e6_748f_ea9b,
@@ -434,8 +435,23 @@ async fn a_random_history_installs_what_replay_gives(seed: u64) {
                 .await;
         }
     }
-    publish(&a, &[&a]).await;
-    publish(&b, &[&a]).await;
+    let mut files = vec![file_after(&a, 0, 1).await];
+    let mut ends = vec![0, files[0].prefix.through];
+    for writer in [&a, &b] {
+        let writes = records(writer);
+        coven_database::test_support::upload::empty_queue(writer);
+        let last = writes.len() - 1;
+        for (n, write) in writes.into_iter().enumerate() {
+            a.receive(write.into()).await.unwrap();
+            if n == last || pick(5) == 0 {
+                // One of the last two ends: a file from the earlier one covers
+                // slots that another file covers too.
+                let after = ends[ends.len() - 1 - pick(2) as usize];
+                files.push(file_after(&a, after, files.len() as u64 + 1).await);
+                ends.push(files.last().unwrap().prefix.through);
+            }
+        }
+    }
     let snapshot = frames(&a, Audience::Store).await;
     let installed = open(&c_store).await;
     load_one(
@@ -447,8 +463,15 @@ async fn a_random_history_installs_what_replay_gives(seed: u64) {
     .await
     .unwrap();
     assert_installed(&a, &installed, &[Audience::Store]).await;
+    let d_store = TestStore::with_ids(&ids);
+    let from_files = open(&d_store).await;
+    // Their order in the announcement decides nothing.
+    let turn = pick(files.len() as u64) as usize;
+    files.rotate_left(turn);
+    load_files(&from_files, &files).await.unwrap();
+    assert_installed(&a, &from_files, &[Audience::Store]).await;
     let taken_out = taken_out(&a);
-    for db in [a, b, installed] {
+    for db in [a, b, installed, from_files] {
         db.close().await.unwrap();
     }
     assert!(taken_out > 0, "the history left no rows the rules take out");

@@ -49,9 +49,8 @@ fn reload(
         target: covers,
         snapshots: snapshots
             .into_iter()
-            .map(|snapshot| coven_database_transactions::SnapshotSource::Stored {
-                id: id(Audience::Store),
-                input: snapshot,
+            .map(|snapshot| {
+                coven_database_transactions::SnapshotSource::file(id(Audience::Store), snapshot)
             })
             .collect(),
         slots: vec![],
@@ -372,30 +371,6 @@ async fn a_record_of_a_row_that_the_snapshot_does_not_list_is_refused() {
                 if reason.contains("doesn't list")
         ),
         "{refused:?}"
-    );
-    staging.discard().await.unwrap();
-    db.close().await.unwrap();
-}
-
-/// A snapshot of the changes after a slot isn't an audience's whole state, so
-/// it is refused instead of loaded as one.
-#[tokio::test]
-async fn a_snapshot_of_the_changes_after_a_slot_is_refused() {
-    let (_store, db, snapshot) = fixture().await;
-    let mut prefix = snapshot.prefix.clone();
-    (prefix.after, prefix.through) = (1, 2);
-    let later = edited(&snapshot, |header, _| {
-        (header.after, header.through) = (1, 2);
-    });
-    let mut staging = db.stage_snapshot(id(Audience::Store), prefix).await.unwrap();
-    let staged = staging.stage(later).await;
-    assert!(
-        matches!(
-            &staged,
-            Err(DbError::Snapshot(SnapshotError::Inconsistent(reason)))
-                if reason.contains("after a slot")
-        ),
-        "{staged:?}"
     );
     staging.discard().await.unwrap();
     db.close().await.unwrap();

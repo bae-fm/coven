@@ -2128,8 +2128,10 @@ rest (§6.5). So snapshots carry a second signature, over the prefix alone.
 - Check it before using the coverage. Verify the final signature before loading.
 - The snapshot holds the changes of the slots from `after + 1` to `through`, its
   coverage. `after` is below `through`.
-- `after` is zero: a load takes an audience's whole state from one snapshot, and
-  a reader refuses a snapshot that starts later.
+- A snapshot whose `after` is zero is a whole file, and devices write no other.
+  A load of a file with a later `after` also needs files that cover the slots
+  from 1 through `after`, and refuses the snapshot when one of those slots is
+  missing ([coven.md §16.5](coven.md#165-coming-back-after-a-long-absence)).
 - Resolve the snapshot device's key at `through`. A store snapshot's author comes
   from its own original slots (D7.6); any other snapshot's comes from the
   reader's history through the slot that announced it. Either one holds every

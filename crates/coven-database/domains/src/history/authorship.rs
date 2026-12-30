@@ -139,25 +139,28 @@ pub fn retain_converted(
     let proofs = Multiproof::split(hashes, leaves.into_iter().map(Some).collect());
     for proof in proofs.iter().filter(|proof| !proof.revealed.is_empty()) {
         let opened: Vec<_> = proof.revealed.iter().map(|(at, _)| hashes[*at as usize]).collect();
-        retain_opening(db, write, audience, proof, &opened)?;
+        retain_opening(db, write, audience, 0, proof, &opened)?;
     }
     Ok(())
 }
 
 /// Keep one opening of `write`'s part in `audience`, with the hashes of the
-/// leaves it opens.
+/// leaves it opens. `file` is the place, among the files of a loaded snapshot,
+/// of the one that has it.
 pub(crate) fn retain_opening(
     db: &StoreSql,
     write: WriteId,
     audience: &Audience,
+    file: u32,
     proof: &Multiproof,
     hashes: &[[u8; 32]],
 ) -> Result<(), DbError> {
     db.execute(
-        "INSERT INTO _coven_part_proofs(write_id,audience,first,proof,hashes) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(write_id,audience,first) DO UPDATE SET proof=excluded.proof,hashes=excluded.hashes",
+        "INSERT INTO _coven_part_proofs(write_id,audience,file,first,proof,hashes) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(write_id,audience,file,first) DO UPDATE SET proof=excluded.proof,hashes=excluded.hashes",
         params![
             encoded(merge_fields::encode_write_id(&write))?,
             audience,
+            file,
             first(proof)?,
             encoded(merge_fields::encode_multiproof(proof))?,
             hash_bytes(hashes)
@@ -320,7 +323,7 @@ pub fn settle(
 /// no leaf of it is kept, and then the write's header evidence once no part
 /// has either. A migration write's header goes by its own rule
 /// ([`forget_migration_headers`]).
-fn forget_part(db: &StoreSql, write: &[u8], audience: &Audience) -> Result<(), DbError> {
+pub(crate) fn forget_part(db: &StoreSql, write: &[u8], audience: &Audience) -> Result<(), DbError> {
     let mut gone = 0;
     for table in ["_coven_part_leaves", "_coven_part_proofs"] {
         gone += db.execute(
@@ -511,12 +514,12 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
 #[cfg(any(test, feature = "test-utils"))]
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
-        "INSERT INTO _coven_attestations SELECT audience,device,n,0,2,1,zeroblob(16),x'00',zeroblob(32) FROM fixture;
+        "INSERT INTO _coven_attestations SELECT audience,device,n,0,0,2,1,zeroblob(16),x'00',zeroblob(32) FROM fixture;
          INSERT INTO _coven_write_evidence SELECT CAST(device || n AS BLOB),x'00',x'00',x'',zeroblob(64),1,0 FROM fixture;
          INSERT INTO _coven_attested_migrations SELECT CAST(device || n AS BLOB),audience FROM fixture;
          INSERT INTO _coven_kept_leaves SELECT CAST(device || n AS BLOB),audience,tab,key,i,i%2,x'00' FROM fixture;
          INSERT INTO _coven_part_leaves SELECT CAST(device || n AS BLOB),audience,zeroblob(32) FROM fixture;
-         INSERT INTO _coven_part_proofs SELECT CAST(device || n AS BLOB),audience,0,x'00',zeroblob(32) FROM fixture;",
+         INSERT INTO _coven_part_proofs SELECT CAST(device || n AS BLOB),audience,0,0,x'00',zeroblob(32) FROM fixture;",
     )
     .unwrap();
 }

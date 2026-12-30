@@ -3,14 +3,15 @@
 use crate::test_support::records;
 use crate::StoreDatabase;
 use coven_format::admin::SnapshotId;
+use coven_format::authorship::{AttestedLeaf, Evidence, Leaf};
 use coven_format::snapshot::SnapshotDecoder;
-use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
+use coven_format::snapshot::{section, SnapshotHeader, SnapshotRecord};
 use coven_format::snapshot_rows::{AppliedWrite, Stop};
 use coven_format::value::Value;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{Audience, WriteId};
 use coven_merge::{MergeError, Timestamp, WriteOracle};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -239,14 +240,32 @@ pub async fn load_staged(
     staged: crate::SnapshotStaging,
     authorship: Arc<dyn coven_database_domains::Authorship>,
 ) -> Result<(), coven_database_base::DbError> {
+    let source = coven_database_transactions::SnapshotSource::file(expected.clone(), staged);
+    load_source(database, source, target, authorship).await.map_err(|error| match error {
+        coven_database_base::DbError::Snapshot(coven_database_base::SnapshotError::Body {
+            snapshot,
+            error,
+            ..
+        }) => {
+            assert_eq!(snapshot, expected);
+            *error
+        }
+        error => error,
+    })
+}
+
+/// Load the snapshot `source`, which covers the slots through `target`.
+async fn load_source(
+    database: &StoreDatabase,
+    source: coven_database_transactions::SnapshotSource<crate::SnapshotStaging>,
+    target: u64,
+    authorship: Arc<dyn coven_database_domains::Authorship>,
+) -> Result<(), coven_database_base::DbError> {
     database
         .load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
             coven_database_transactions::SnapshotReload {
                 target,
-                snapshots: vec![coven_database_transactions::SnapshotSource::Stored {
-                    id: expected.clone(),
-                    input: staged,
-                }],
+                snapshots: vec![source],
                 slots: vec![],
                 state: database.store_state().await.unwrap(),
                 reads: database
@@ -272,17 +291,174 @@ pub async fn load_staged(
         )
         .await
         .map(drop)
-        .map_err(|error| match error {
-            coven_database_base::DbError::Snapshot(coven_database_base::SnapshotError::Body {
-                snapshot,
-                error,
-                ..
-            }) => {
-                assert_eq!(snapshot, expected);
-                *error
+}
+
+/// The file numbered `number` that `database` writes of the store's slots
+/// after `after`: the records of the rows that it marked past that slot, of
+/// all those that its whole snapshot has, and the writes, columns and evidence
+/// that these records need. An evidence record stays whole when it opens a leaf
+/// of a marked row.
+pub async fn file_after(database: &StoreDatabase, after: u64, number: u64) -> SnapshotFrames {
+    let marked: BTreeSet<(String, Vec<u8>)> = database.inspect_writer(|db, _| {
+        db.query(
+            "SELECT table_name,key FROM _coven_changed_rows WHERE audience=?1 AND slot>?2",
+            sqlive::rusqlite::params![Audience::Store, after.to_be_bytes()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+        .into_iter()
+        .collect()
+    });
+    let id = SnapshotId { number, ..id(Audience::Store) };
+    let (mut header, mut records) = decode(&capture(database, id).await);
+    if after > 0 {
+        let row = |row: &coven_merge::RowId| marked.contains(&(row.table.clone(), row.key.clone()));
+        records.retain(|record| match record {
+            SnapshotRecord::Listed(_) => false,
+            SnapshotRecord::Merge(merged) => row(merged.state.row()),
+            SnapshotRecord::Loss(loss) => row(&loss.row),
+            SnapshotRecord::PastChange(past) => row(&past.change.row),
+            SnapshotRecord::Creation(creation) => row(&creation.row),
+            SnapshotRecord::Admin(admin) => admin.original.slot.get() > after,
+            SnapshotRecord::KeyCopy(slot) | SnapshotRecord::Announcement(slot) => {
+                slot.slot.get() > after
             }
-            error => error,
+            SnapshotRecord::Column(column) => {
+                marked.iter().any(|(table, _)| *table == column.table)
+            }
+            SnapshotRecord::Evidence(evidence) => opened_rows(evidence).iter().any(row),
+            SnapshotRecord::Write(_) | SnapshotRecord::Claim(_) | SnapshotRecord::Migration(_) => {
+                true
+            }
+        });
+        keep_needed_writes(&mut records, after);
+        let listed = records
+            .iter()
+            .position(|record| record.section() > section::LISTED)
+            .unwrap_or(records.len());
+        records.splice(
+            listed..listed,
+            marked.iter().map(|(table, key)| {
+                SnapshotRecord::Listed(coven_format::snapshot_rows::ListedRow {
+                    table: table.clone(),
+                    key: key.clone(),
+                })
+            }),
+        );
+    }
+    header.after = after;
+    encode(header, records)
+}
+
+/// The rows whose creation or cells `evidence` opens.
+fn opened_rows(evidence: &Evidence) -> Vec<coven_merge::RowId> {
+    match evidence {
+        Evidence::Write(write) => {
+            let leaves = write.proof.revealed.iter().map(|(_, leaf)| Leaf::decode(leaf).unwrap());
+            leaves.map(|leaf| leaf.row().clone()).collect()
+        }
+        Evidence::Attestation(attestation) => {
+            let leaves = attestation.proof.revealed.iter();
+            leaves.map(|(_, leaf)| AttestedLeaf::decode(leaf).unwrap().leaf.row().clone()).collect()
+        }
+    }
+}
+
+/// Take from `records` the applied writes that a file of the slots after
+/// `after` doesn't need: those in an earlier slot that no other record names,
+/// but for the last one of each device and the one with the latest timestamp.
+fn keep_needed_writes(records: &mut Vec<SnapshotRecord>, after: u64) {
+    let named = Named::default();
+    for record in records.iter() {
+        record.validate_coverage(u64::MAX, &named).unwrap();
+    }
+    let named = named.0.into_inner();
+    let writes = || {
+        records.iter().filter_map(|record| match record {
+            SnapshotRecord::Write(write) => Some(write),
+            _ => None,
         })
+    };
+    let last: BTreeMap<DeviceId, u64> =
+        writes().map(|write| (write.id.device, write.id.number)).collect();
+    let latest = writes().map(|write| write.timestamp).max();
+    records.retain(|record| match record {
+        SnapshotRecord::Write(write) => {
+            write.slot.get() > after
+                || named.contains(&write.id)
+                || last[&write.id.device] == write.id.number
+                || latest == Some(write.timestamp)
+        }
+        _ => true,
+    });
+}
+
+/// The writes that a record's check asks for.
+#[derive(Default)]
+struct Named(std::cell::RefCell<BTreeSet<WriteId>>);
+impl WriteOracle for Named {
+    type Error = coven_format::Error;
+    fn timestamp(&self, _: WriteId) -> Result<Option<Timestamp>, coven_format::Error> {
+        unreachable!("a check of coverage reads no timestamp")
+    }
+    fn had_read(&self, _: WriteId, _: WriteId) -> Result<bool, coven_format::Error> {
+        unreachable!("a check of coverage compares no writes")
+    }
+}
+impl coven_format::snapshot::WriteSlots for Named {
+    fn slot(&self, id: WriteId) -> Result<Option<coven_merge::Slot>, coven_format::Error> {
+        self.0.borrow_mut().insert(id);
+        Ok(Some(coven_merge::slot(1)))
+    }
+    fn landed(&self, id: WriteId) -> Result<bool, coven_format::Error> {
+        self.0.borrow_mut().insert(id);
+        Ok(true)
+    }
+}
+
+/// The snapshot file with `header`, but for its counts, and `records`.
+pub fn encode(mut header: SnapshotHeader, records: Vec<SnapshotRecord>) -> SnapshotFrames {
+    header.counts = Default::default();
+    for record in &records {
+        header.counts[record.section()] += 1;
+    }
+    let prefix = prefix(&header);
+    let (mut encoder, first) = coven_format::snapshot::SnapshotEncoder::start(header).unwrap();
+    let mut frames = vec![first];
+    frames.extend(records.into_iter().map(|record| encoder.record(record).unwrap()));
+    frames.push(encoder.finish().unwrap());
+    SnapshotFrames { prefix, frames }
+}
+
+/// Stage `files` as the snapshot of their audience.
+async fn stage_files(
+    database: &StoreDatabase,
+    files: &[SnapshotFrames],
+) -> Result<
+    coven_database_transactions::SnapshotSource<crate::SnapshotStaging>,
+    coven_database_base::DbError,
+> {
+    let mut staged = Vec::new();
+    for file in files {
+        let (id, prefix, plaintext) = file.input();
+        let input =
+            crate::test_utils::stage_plaintext(database, id.clone(), prefix, plaintext).await?;
+        staged.push(coven_database_transactions::SnapshotInput { id, input });
+    }
+    Ok(coven_database_transactions::SnapshotSource::Stored {
+        audience: files[0].prefix.audience.clone(),
+        files: staged,
+    })
+}
+
+/// Stage `files` and load them as the snapshot that they are together.
+pub async fn load_files(
+    database: &StoreDatabase,
+    files: &[SnapshotFrames],
+) -> Result<(), coven_database_base::DbError> {
+    let source = stage_files(database, files).await?;
+    let target = files.iter().map(|file| file.prefix.through).max().unwrap();
+    load_source(database, source, target, Arc::new(crate::test_utils::TestAuthorship)).await
 }
 
 pub async fn assert_loaded_losses(source: &StoreDatabase, target: &StoreDatabase) {
@@ -311,6 +487,15 @@ pub async fn load_raised(
     target: &StoreDatabase,
     snapshot: &SnapshotFrames,
 ) -> coven_database_base::Boundary {
+    load_raised_files(target, snapshot, &[]).await
+}
+
+/// [`load_raised`], with the files that were written after the raise.
+pub async fn load_raised_files(
+    target: &StoreDatabase,
+    snapshot: &SnapshotFrames,
+    later: &[SnapshotFrames],
+) -> coven_database_base::Boundary {
     let header = decode(snapshot).0;
     let entry = coven_merge::slot(header.through + 1);
     let boundary = coven_database_base::Boundary::SchemaChange(coven_database_base::StoreVersion {
@@ -318,23 +503,34 @@ pub async fn load_raised(
         snapshot: header.id.clone(),
         entry,
     });
-    let mut reload = crate::test_support::reload::<_, std::io::Empty>(
+    let mut reload = crate::test_support::reload::<std::io::Empty, std::io::Empty>(
         target,
-        vec![snapshot.input()],
+        vec![],
         vec![],
         Arc::new(crate::test_utils::TestAuthorship),
     )
     .await;
+    let files: Vec<_> = std::iter::once(snapshot).chain(later).cloned().collect();
+    reload.snapshots = vec![stage_files(target, &files).await.unwrap()];
     boundary.apply(&mut reload.state);
     let change = coven_format::admin::StoreChange::RaiseSchema {
         version: header.schema_version,
         announcement: entry,
     };
-    reload.target = entry.get();
+    let through = files.iter().map(|file| file.prefix.through).max().unwrap();
+    reload.target = through.max(entry.get());
     reload.boundaries = vec![coven_database_transactions::BoundaryCoverage {
         boundary: boundary.clone(),
         included: header.through,
     }];
+    // The files after the raise cover its slot.
+    if through >= entry.get() {
+        target
+            .load_snapshots::<crate::test_support::pending::Record, _>(reload, None)
+            .await
+            .unwrap();
+        return boundary;
+    }
     reload.slots = vec![coven_database_transactions::IncomingSlot {
         digest: [0x31; 32],
         slot: entry,

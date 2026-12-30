@@ -27,7 +27,7 @@ use coven_format::write::{RowChange, WriteHeader};
 use coven_format::write_sources::ChangeId;
 use coven_format::{merge_fields, value::Value};
 use coven_merge::{
-    Audience, ColumnValue, ForeignKey, Operation, RowId, RowState, RowUpdate, Slot, WriteId,
+    Audience, ColumnValue, ForeignKey, Operation, RowId, RowState, RowUpdate, WriteId,
 };
 use sqlive::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
@@ -591,42 +591,10 @@ fn look_again(db: &StoreSql, writes: BTreeSet<i64>) -> Result<(), DbError> {
     writes.into_iter().try_for_each(|write| crate::history::forget_entries::look_again(db, write))
 }
 
-/// The ends a loaded snapshot may leave without a slot (§18.5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PendingStops {
-    /// The snapshot is that of the raise in this slot, where each of them
-    /// happened for every device.
-    At(Slot),
-    /// The snapshot is for a raise still to come: this device's own rebuild
-    /// made it.
-    Stay,
-    /// None: the snapshot is of a shared state no raise made.
-    Refused,
-}
-
 /// Install a snapshot's entries for `audience` from the copies its install
 /// staged in `temp._coven_install_past`, once `forget_audience` deleted this
 /// device's and the snapshot's writes are kept.
-pub fn install(db: &StoreSql, audience: &Audience, pending: PendingStops) -> Result<(), DbError> {
-    let unslotted: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM temp._coven_install_past WHERE audience=?1 AND ended=x'')",
-        [audience],
-        |r| r.get(0),
-    )?;
-    match pending {
-        PendingStops::At(raise) => {
-            db.execute(
-                "UPDATE temp._coven_install_past SET ended=?2 WHERE audience=?1 AND ended=x''",
-                params![audience, raise.get().to_be_bytes().as_slice()],
-            )?;
-        }
-        PendingStops::Refused if unslotted => {
-            return Err(coven_database_base::snapshot_error::invalid(
-                "a snapshot no raise made has a stop with no slot",
-            ));
-        }
-        PendingStops::Stay | PendingStops::Refused => {}
-    }
+pub fn install(db: &StoreSql, audience: &Audience) -> Result<(), DbError> {
     db.execute(
         &format!(
             "INSERT INTO _coven_past_changes(write_id,table_name,key,audience,ended)

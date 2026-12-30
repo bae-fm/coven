@@ -439,7 +439,7 @@ pub async fn reload<R: std::io::Read, W>(
     coven_database_transactions::SnapshotReload {
         snapshots: staged
             .into_iter()
-            .map(|(id, _, input)| coven_database_transactions::SnapshotSource::Stored { id, input })
+            .map(|(id, _, input)| coven_database_transactions::SnapshotSource::file(id, input))
             .collect(),
         slots,
         target,
