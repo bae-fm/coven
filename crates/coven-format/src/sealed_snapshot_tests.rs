@@ -13,7 +13,8 @@ fn listed_snapshot_size_recovers_plaintext_at_chunk_boundaries() {
     let prefix = SnapshotObjectPrefix {
         audience: Audience::Store,
         key: KeyId(uuid::Uuid::from_bytes([1; 16])),
-        covers: 9,
+        after: 0,
+        through: 9,
         purpose: Purpose::Ordinary,
     };
     let key = StoreKey::generate(prefix.key).unwrap().derive();
@@ -46,7 +47,8 @@ fn sealed_snapshot_has_its_own_kind_outside_the_plaintext_frames() {
     let prefix = SnapshotObjectPrefix {
         audience: Audience::Store,
         key: KeyId(uuid::Uuid::from_bytes([1; 16])),
-        covers: 9,
+        after: 0,
+        through: 9,
         purpose: Purpose::Ordinary,
     };
     let mut bytes = prefix.encode().unwrap();
@@ -65,7 +67,8 @@ fn a_snapshot_is_sealed_opened_and_applied_a_chunk_at_a_time() {
     let prefix = SnapshotObjectPrefix {
         audience: Audience::Store,
         key: key.id(),
-        covers: 9,
+        after: 0,
+        through: 9,
         purpose: Purpose::Ordinary,
     };
     assert_eq!(SnapshotObjectPrefix::decode(&prefix.encode().unwrap()).unwrap(), prefix);
@@ -123,7 +126,8 @@ fn prefix_and_chunk_lengths_are_bounded_and_have_no_aliases() {
         let prefix = SnapshotObjectPrefix {
             audience,
             key: KeyId(uuid::Uuid::from_bytes([0xab; 16])),
-            covers: 9,
+            after: 0,
+            through: 9,
             purpose: Purpose::Ordinary,
         };
         let mut bytes = prefix.encode().unwrap();
@@ -185,11 +189,12 @@ fn coverage_and_purpose_are_in_the_signed_prefix() {
             let prefix = SnapshotObjectPrefix {
                 audience: audience.clone(),
                 purpose,
-                covers: u64::MAX,
+                after: 0,
+                through: u64::MAX,
                 ..base.clone()
             };
             let bytes = prefix.encode().unwrap();
-            let offset = if audience == Audience::Store { 20 } else { 36 };
+            let offset = if audience == Audience::Store { 28 } else { 44 };
             assert_eq!(&bytes[offset..offset + 8], &u64::MAX.to_be_bytes());
             assert_eq!(SnapshotObjectPrefix::decode(&bytes).unwrap(), prefix);
             let mut signed = bytes.clone();
@@ -202,4 +207,28 @@ fn coverage_and_purpose_are_in_the_signed_prefix() {
         }
     }
     assert!(SnapshotObjectPrefix { purpose: Purpose::Raise(0), ..base }.encode().is_err());
+}
+
+/// A file has at least one slot, and one written for a raise or reset has each
+/// slot from 1 (D9). `before` is how far before the prefix's last slot the file
+/// starts, or None for a file from slot 1.
+fn a_prefix_with_this_range(purpose: Purpose, before: Option<u64>, valid: bool) {
+    let base = test_utils::snapshot_prefix(&test_utils::snapshot_header());
+    let after = before.map_or(0, |before| base.through - before);
+    let prefix = SnapshotObjectPrefix { purpose, after, ..base };
+    assert_eq!(prefix.encode().is_ok(), valid);
+    let mut bytes = SnapshotObjectPrefix { after: 0, ..prefix.clone() }.encode().unwrap();
+    bytes[20..28].copy_from_slice(&after.to_be_bytes());
+    assert_eq!(SnapshotObjectPrefix::decode(&bytes).ok(), valid.then_some(prefix));
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_prefix_with_this_range;
+    an_ordinary_file_from_slot_1_is_valid(Purpose::Ordinary, None, true);
+    an_ordinary_file_of_the_last_slot_is_valid(Purpose::Ordinary, Some(1), true);
+    an_ordinary_file_with_no_slot_is_refused(Purpose::Ordinary, Some(0), false);
+    a_raises_file_from_slot_1_is_valid(Purpose::Raise(2), None, true);
+    a_raises_file_that_starts_later_is_refused(Purpose::Raise(2), Some(1), false);
+    a_resets_file_that_starts_later_is_refused(Purpose::Reset, Some(1), false);
 }

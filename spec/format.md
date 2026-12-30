@@ -1087,15 +1087,15 @@ audience's state and the evidence old writes still need.
 A snapshot's plaintext is a header frame, its record frames in order, then an
 end frame (kind 7).
 
-The header (kind 5) is `id:SnapshotId | schema_version:u32 | counts:12×u64`:
+The header (kind 5) is `id:SnapshotId | schema_version:u32 | counts:13×u64`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | `SnapshotId` | which snapshot (D2) |
 | `schema_version` | `u32` | the writing device's app schema version, the shape of the rows it holds: the audience's raised version (§18.3) or a later one reached only by additions |
-| `counts` | `12×u64` | the number of records in each section below |
+| `counts` | `13×u64` | the number of records in each section below |
 
-The covered slot is in the sealed prefix, not the header (D9).
+The slots whose changes it holds are in the sealed prefix, not the header (D9).
 
 Each record (kind 6) is `section:u8 | record`. Sections come in order, each sorted
 as shown. Empty sections emit nothing.
@@ -1104,21 +1104,22 @@ as shown. Empty sections emit nothing.
 | --- | --- | --- |
 | 0 | Applied write: `id:WriteId \| slot:Slot \| timestamp:Timestamp \| read_through:u64 \| schema_version:u32` | `WriteId` |
 | 1 | Synced column: `table:name \| column:name` | table, column |
-| 2 | Merge row: `row:RowId \| generations:map<u64, WriteId> \| cells:map<name, Cell>` | `RowId` |
-| 3 | Loss: `row:RowId \| generation:u64 \| frozen:bool \| values \| cause` | identity, below |
-| 4 | Past change: `change:ChangeId \| reference:Option<PastReference> \| ended:Stop` | `ChangeId`, a change's own entry before those of its references, which go by column and foreign key |
-| 5 | Creation: `row:RowId \| write:WriteId \| creator:ChangeId` | `RowId` |
-| 6 | Write evidence: `tag:u8 \| record` (D7.5) | write evidence by `WriteId`, then attestations by `device` and `number`; records of one tree by their first opened leaf |
-| 7 | Original admin or admission slot: `slot:Slot \| object:bytes` | slot |
-| 8 | Original key-copy slot: `slot:Slot \| object:bytes` | slot |
-| 9 | Original announcement slot: `slot:Slot \| object:bytes` | slot |
-| 10 | Last included claim: `device:DeviceId \| number:u64 \| digest:Option<32 bytes>` | device |
-| 11 | Migration write: `write:WriteId \| read_through:u64 \| schema_version:u32` | `WriteId` |
+| 2 | Listed row: `table:name \| key:blob` | table, key |
+| 3 | Merge row: `row:RowId \| generations:map<u64, WriteId> \| cells:map<name, Cell>` | `RowId` |
+| 4 | Loss: `row:RowId \| generation:u64 \| frozen:bool \| values \| cause` | identity, below |
+| 5 | Past change: `change:ChangeId \| reference:Option<PastReference> \| ended:Stop` | the change's row, then its write, a change's own entry before those of its references, which go by column and foreign key |
+| 6 | Creation: `row:RowId \| write:WriteId \| creator:ChangeId` | `RowId` |
+| 7 | Write evidence: `tag:u8 \| record` (D7.5) | write evidence by `WriteId`, then attestations by `device` and `number`; records of one tree by their first opened leaf |
+| 8 | Original admin or admission slot: `slot:Slot \| object:bytes` | slot |
+| 9 | Original key-copy slot: `slot:Slot \| object:bytes` | slot |
+| 10 | Original announcement slot: `slot:Slot \| object:bytes` | slot |
+| 11 | Last included claim: `device:DeviceId \| number:u64 \| digest:Option<32 bytes>` | device |
+| 12 | Migration write: `write:WriteId \| read_through:u64 \| schema_version:u32` | `WriteId` |
 
 `Cell` is `write:WriteId | value:ColumnValue`: the write that set a cell, and the
 value it set.
 
-### D7.1 Writes and merge records (sections 0 to 2)
+### D7.1 Writes, the row list and merge records (sections 0 to 3)
 
 These sections are the audience's state, in the shape of coven's merge records
 (Appendix B.1). A row's values are its merge row's cells, and nothing else
@@ -1144,7 +1145,7 @@ The sections:
 - **Applied writes** (section 0) name each applied write that something in the
   snapshot reads more of than its identity: the setter of a merge row's cell,
   the write that moved it to a generation, an active lost value's setter and
-  replacer, and the write of each past change (section 4), whose
+  replacer, and the write of each past change (section 5), whose
   `schema_version` says what its names mean. They also name
   each device's last write through coverage, whose `read_through` and number
   later writes are checked against, and the latest stamped write its writer
@@ -1153,7 +1154,12 @@ The sections:
   with own earlier writes implicit. `schema_version` is the one in the write's
   header: the write's names for tables and columns are those of that version.
 - **Synced columns** (section 1) name each synced column.
-- **Merge rows** (section 2) hold each row's generations, with the write that
+- **The row list** (section 2) names, by table and key, each row that a merge row,
+  a lost value, a past change or a creation of the snapshot is about. When a
+  migration renamed the row's table, the writer lists the row under each name
+  that such a record uses. The writer doesn't list a row that only its unsent
+  writes made: the row's key would tell the audience of an edit that no slot has.
+- **Merge rows** (section 3) hold each row's generations, with the write that
   moved it to each, and each cell's setting write and value.
 
 **Checks.**
@@ -1168,6 +1174,7 @@ The sections:
   numbered at or above it, since a device's writes land in number order.
   For example, Ana's write 7 that a lost value's cause names is covered by
   her write 8 in section 0, though write 7's own entry was forgotten.
+- Each merge row, lost value, past change and creation is of a listed row.
 - A merge row must have contiguous generations, valid transition and cell
   timestamps, no cells when deleted, and valid parent generations and audiences.
   Its references obey merge's written-parent checks.
@@ -1177,11 +1184,11 @@ The sections:
   what SQLite stores for its column (coven.md §16.5). A row removal rules took
   out keeps its cells as written, whatever the columns became since.
 - A row deleted by a migration still carries its advanced even generation in
-  section 2 (§18.7).
+  section 3 (§18.7).
 
-### D7.2 Lost values (section 3)
+### D7.2 Lost values (section 4)
 
-Every lost value uses section 3, whatever caused it: a cell lost concurrently,
+Every lost value uses section 4, whatever caused it: a cell lost concurrently,
 removal rules that took a row out, a schema change that excluded a write, or a
 breaking migration that froze a removed row's lost values (§18.7). Appendix B.3
 describes the same record as coven keeps it locally.
@@ -1255,7 +1262,7 @@ rows, and for lost values frozen by a breaking migration.
   and cells.
 - Frozen lost values need no live cells or current schema columns.
 
-**Identity and order.** Section 3 is sorted by each record's identity: its row,
+**Identity and order.** Section 4 is sorted by each record's identity: its row,
 generation, values identity, frozen flag, cause tag, then the write id of a
 schema, dependency or unauthorized lost value when present.
 
@@ -1291,11 +1298,11 @@ schema, dependency or unauthorized lost value when present.
   snapshot's covered slot. A delete-circle entry has no companion write or row
   list (D6).
 
-### D7.3 Past changes (section 4)
+### D7.3 Past changes (section 5)
 
 A late write can depend on a change that the snapshot already judged (§9.5). For
 most changes the merge rows answer that: a change that sets a cell of its row, or
-supplies the row's generation, was accepted, and the row names it. Section 4 has
+supplies the row's generation, was accepted, and the row names it. Section 5 has
 the accepted changes that hold nothing of their row any more, as long as a write
 can still name them
 ([coven.md §16.7](coven.md#167-forgetting-past-changes)). A change that wasn't
@@ -1372,10 +1379,10 @@ PastReference = column:name | foreign_key:ForeignKey | incarnation:u64
 - A successor snapshot has the entries that its writer still has. Physical
   deletion of slots follows §16.6.
 
-### D7.4 Creations (section 5)
+### D7.4 Creations (section 6)
 
 An owned row's owner is the member whose write created it first (§9.6), and that
-must survive deletion and reloads. Section 5 holds each row's selected creation.
+must survive deletion and reloads. Section 6 holds each row's selected creation.
 
 - `write` is the generation-zero insert with the lowest slot, then the lowest
   write number.
@@ -1383,15 +1390,15 @@ must survive deletion and reloads. Section 5 holds each row's selected creation.
   insert copied the row from another audience (D5.7).
 - `creator` has the row's key, and names its table as its own write did, before
   any later rename. It is in another audience exactly when `write` copied it.
-- Section 5 holds a row whenever any write has created it, through deletion,
+- Section 6 holds a row whenever any write has created it, through deletion,
   removal and dismissal.
 - A loader replaces the audience's creations with these.
 
-### D7.5 Write evidence (section 6)
+### D7.5 Write evidence (section 7)
 
 A snapshot carries only one audience's rows, but owner checks need proof of who
 wrote them. Carol's snapshot can't simply claim that Ana created an owned row:
-it must carry signed evidence. Section 6 lets the snapshot prove authorship
+it must carry signed evidence. Section 7 lets the snapshot prove authorship
 without the writes' parts.
 
 The snapshot's own signer gets no exception. Ana's signature on her snapshot
@@ -1401,7 +1408,7 @@ evidence, and his snapshot carries it
 ([coven.md §9.6](coven.md#96-owner-and-admin-tables)).
 
 **What it holds.** For every creation of an `owner_only()` row, and every cell
-of a present owned row, section 6 holds an opening that proves it, and the
+of a present owned row, section 7 holds an opening that proves it, and the
 header of each migration write that such an opening needs. Each record starts
 with its tag:
 
@@ -1579,20 +1586,20 @@ and for rows written before their table had owners. A load replaces the openings
 the device kept of each write's part it has evidence for, and the audience's
 attestations, with the snapshot's.
 
-### D7.6 Original slots (sections 7 to 9)
+### D7.6 Original slots (sections 8 to 10)
 
 A device that loads the store snapshot must still check old signatures and know
 which keys reached whom. So the store snapshot keeps the signed slots
 themselves, not a summary.
 
-- Sections 7 to 9 occur only in the store snapshot.
+- Sections 8 to 10 occur only in the store snapshot.
 - They keep the original signed admin, admission and key-copy slots through
   coverage, including creation, and the announcement slots their writer
-  accepted and still keeps; section 7 holds admin slots and admissions. Verify
+  accepted and still keeps; section 8 holds admin slots and admissions. Verify
   each object using its original slot path.
 - A refused announcement is in none of them. No rule reads one again
   ([§16.1](coven.md#161-what-a-snapshot-holds)). Nor is one its writer forgot:
-  section 9 holds those an applied raise or reset names, each audience's
+  section 10 holds those an applied raise or reset names, each audience's
   newest and those newer than its newest ordinary one, those at its greatest
   coverage, and those at or after the floor's `first` or named by a journaled
   floor write ([§16.8](coven.md#168-forgetting-announcements)).
@@ -1600,7 +1607,7 @@ themselves, not a summary.
   announcements. Admin state is derived from them in order; retained later slots
   supply newer bindings.
 
-### D7.7 Last included claims (section 10)
+### D7.7 Last included claims (section 11)
 
 A device settles a claim whose slot was deleted from this section (§5.3); which
 claims count is [§16.1's](coven.md#161-what-a-snapshot-holds).
@@ -1614,7 +1621,7 @@ claims count is [§16.1's](coven.md#161-what-a-snapshot-holds).
 - Authenticate the snapshot before using these numbers. They establish that
   claims were included, not that their effects survived.
 
-### D7.8 Migration writes (section 11)
+### D7.8 Migration writes (section 12)
 
 A write that a device makes after a migration, before a raise reaches the
 audience, had read the audience only through that migration
@@ -1624,7 +1631,7 @@ after the entry of the migration write in section 0 was forgotten.
 
 *Example.* Ben's migration write 8 had read through slot 20 at version 2. His
 write 12 lands with `read_through` 40, and Garden is still at version 1. Carol's
-new phone starts from a store snapshot that covers slot 45. Section 11 lists
+new phone starts from a store snapshot that covers slot 45. Section 12 lists
 write 8, so her phone knows that write 12 had read Garden through slot 20.
 
 - Only a store snapshot has records here. It lists every migration write in the
@@ -1874,7 +1881,7 @@ objects.
 | --- | --- | --- |
 | 32 | Inner write | `header_key:uuid \| part_keys:[uuid]` |
 | 33 | Sequence slot | `slot_kind:u8 \| key:uuid \| copy:Option<CopyBox>`, or for an admission `slot_kind:u8 \| key:uuid \| copies:[CopyBox] \| own:Option<CopyBox>` |
-| 34 | Snapshot | `audience:Audience \| key:uuid \| covers:u64 \| purpose:Purpose` |
+| 34 | Snapshot | `audience:Audience \| key:uuid \| after:u64 \| through:u64 \| purpose:Purpose` |
 | 36 | Join request | empty |
 | 39 | Floor | `key:uuid \| first:Slot \| copies:[slot:Slot \| object:bytes]` |
 
@@ -2112,13 +2119,17 @@ rest (§6.5). So snapshots carry a second signature, over the prefix alone.
 - It signs `context("coven/prefix-signature/v1", path,
   kind | version | prefix)`.
 - Check it before using the coverage. Verify the final signature before loading.
-- Resolve the snapshot device's key at `covers`. A store snapshot's author comes
+- The snapshot holds the changes of the slots from `after + 1` to `through`, its
+  coverage. `after` is below `through`.
+- `after` is zero: a load takes an audience's whole state from one snapshot, and
+  a reader refuses a snapshot that starts later.
+- Resolve the snapshot device's key at `through`. A store snapshot's author comes
   from its own original slots (D7.6); any other snapshot's comes from the
   reader's history through the slot that announced it. Either one holds every
-  admin slot through `covers`, so no slot the reader fetches later can add the
+  admin slot through that slot, so no slot the reader fetches later can add the
   author there.
 - So an author that isn't an active device of a present member in that history
-  at `covers` makes the snapshot damaged (`Refusal::NotAuthorized`). Waiting for
+  at `through` makes the snapshot damaged (`Refusal::NotAuthorized`). Waiting for
   it would never end.
 - A reader takes the body in one stream after the prefix signature, in order:
   each chunk adds to the digest, then opens, and its frames decode. It uses no
@@ -2949,4 +2960,4 @@ supports. coven.md Appendix G lists every other proof.
 | The merge model's row is one table, key and audience, so equal keys must be one row; binary collation and D3 make equal keys equal bytes. The model abstracts keys, so B2 doesn't prove the byte order: Rust compares `RowId` keys as bytes, and `coven-format`'s key tests show D3's bytes sort as SQLite does | write-up B2 | [`proofs/merge.md`](proofs/merge.md#b2-terms) | D3 |
 | Entries for the columns that were references under a change's own schema are enough for each reference that a genuine write names: every schema change keeps each cell of a reference column set by a write that wrote it as a reference | `named_reference_read`, `write_keeps`, `addition_keeps`, `migration_keeps`, `drop_keeps` | `proofs/merge/CovenMerge/RowReferences.lean`, `proofs/merge/CovenMerge/ReferenceSetters.lean` | D7.3 |
 | A source counts exactly when its change was accepted, by what the row and its entries say, before and after a merge, a migration, a raise and forgetting; a receiver reads a reference only as an accepted change of the named write wrote it | write-up B22 | [`proofs/merge.md`](proofs/merge.md#b22-judging-a-source-from-its-row) | D5.6, D7.3 |
-| The data rule: receive order, progress, and dropping a change by its data, whose evidence the merge rows, section 4 and lost-value cause 3 supply | write-up B17 | [`proofs/merge.md`](proofs/merge.md#b17-receive-order-progress-and-dropping-by-data) | D7.3 |
+| The data rule: receive order, progress, and dropping a change by its data, whose evidence the merge rows, section 5 and lost-value cause 3 supply | write-up B17 | [`proofs/merge.md`](proofs/merge.md#b17-receive-order-progress-and-dropping-by-data) | D7.3 |

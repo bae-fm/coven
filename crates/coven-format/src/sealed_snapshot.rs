@@ -1,6 +1,6 @@
 //! Authenticated snapshot routing and coverage (D9).
 
-use crate::error::{exact_length, Error};
+use crate::error::{exact_length, require, Error, Rule};
 use crate::sealed;
 use crate::sequence::Purpose;
 use crate::wire::{Decoder, Encoder, Wire};
@@ -15,14 +15,16 @@ pub struct SnapshotObjectPrefix {
     pub audience: Audience,
     /// The audience key sealing section zero.
     pub key: KeyId,
+    /// The slot after which the file's changes start, zero for a whole file.
+    pub after: u64,
     /// Last included slot, including consumed refusals.
-    pub covers: u64,
+    pub through: u64,
     /// Ordinary snapshot or prepared admin state.
     pub purpose: Purpose,
 }
 impl SnapshotObjectPrefix {
     /// Greatest signed prefix end, including a circle and raised version.
-    pub const MAX_SIGNED_PREFIX: usize = 3 + 17 + 16 + 8 + 5 + SIGNATURE_LEN;
+    pub const MAX_SIGNED_PREFIX: usize = 3 + 17 + 16 + 8 + 8 + 5 + SIGNATURE_LEN;
     /// Bytes through the prefix signature.
     pub fn signed_length(bytes: &[u8]) -> Result<usize, Error> {
         Ok(Self::length(bytes)? + SIGNATURE_LEN)
@@ -35,11 +37,13 @@ impl SnapshotObjectPrefix {
     }
     /// Encode kind, format, routing, coverage and purpose.
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        self.validate()?;
         let mut out = Encoder::new();
         out.bytes(&crate::FormatVersion::CURRENT.prefix(crate::kinds::SNAPSHOT))?;
         self.audience.put(&mut out)?;
         self.key.put(&mut out)?;
-        self.covers.put(&mut out)?;
+        self.after.put(&mut out)?;
+        self.through.put(&mut out)?;
         self.purpose.put(&mut out)?;
         Ok(out.bytes)
     }
@@ -47,8 +51,8 @@ impl SnapshotObjectPrefix {
     pub fn length(bytes: &[u8]) -> Result<usize, Error> {
         sealed::prefix(bytes, crate::kinds::SNAPSHOT)?;
         let purpose = match *bytes.get(3).ok_or(Error::Truncated)? {
-            0 => 28,
-            1 => 44,
+            0 => 36,
+            1 => 52,
             tag => return Err(Error::UnknownTag { field: "audience", tag }),
         };
         match *bytes.get(purpose).ok_or(Error::Truncated)? {
@@ -70,11 +74,22 @@ impl SnapshotObjectPrefix {
         let prefix = Self {
             audience: Wire::get(&mut input)?,
             key: Wire::get(&mut input)?,
-            covers: Wire::get(&mut input)?,
+            after: Wire::get(&mut input)?,
+            through: Wire::get(&mut input)?,
             purpose: Wire::get(&mut input)?,
         };
         input.finish()?;
+        prefix.validate()?;
         Ok(prefix)
+    }
+    /// A file has at least one slot, and a prepared one has each slot from 1.
+    fn validate(&self) -> Result<(), Error> {
+        require(self.after < self.through, "snapshot slots", Rule::Coverage)?;
+        require(
+            self.after == 0 || self.purpose == Purpose::Ordinary,
+            "prepared snapshot slots",
+            Rule::Coverage,
+        )
     }
 }
 

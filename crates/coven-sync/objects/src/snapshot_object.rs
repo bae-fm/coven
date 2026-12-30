@@ -131,14 +131,17 @@ impl SnapshotObject {
         }
     }
 
-    /// The prefix covers what `announcement` says, for its purpose. A kept
-    /// prefix that doesn't is refused only once a second read agrees.
+    /// The prefix covers each slot from 1 through what `announcement` says, for
+    /// its purpose. A kept prefix that doesn't is refused only once a second
+    /// read agrees.
     pub async fn check_announced(
         &self,
         storage: &dyn Storage,
         announcement: &coven_format::sequence::SnapshotAnnouncement,
     ) -> Result<(), SyncError> {
-        if self.prefix.covers != announcement.covers || self.prefix.purpose != announcement.purpose
+        if self.prefix.after != 0
+            || self.prefix.through != announcement.covers
+            || self.prefix.purpose != announcement.purpose
         {
             let refused = coven_sync_base::write_object::wrong_identity(&self.input.object().path);
             return Err(confirm_prefix(&self.input, storage, refused).await);
@@ -157,8 +160,8 @@ impl SnapshotObject {
             return Err(coven_sync_base::write_object::wrong_identity(path));
         }
         let (author, signer) =
-            history.owner(id.device, self.prefix.covers).map_err(|cause| damaged(path, cause))?;
-        if !history.belonged(&id.audience, &author, self.prefix.covers) {
+            history.owner(id.device, self.prefix.through).map_err(|cause| damaged(path, cause))?;
+        if !history.belonged(&id.audience, &author, self.prefix.through) {
             return Err(damaged(path, Refusal::NotAuthorized));
         }
         signer
@@ -177,7 +180,7 @@ impl SnapshotObject {
         announced: &[u8; 32],
     ) -> Result<coven_foundation::id_source::MemberId, SyncError> {
         let (_, signer) = history
-            .owner(id.device, self.prefix.covers)
+            .owner(id.device, self.prefix.through)
             .map_err(|cause| damaged(&self.input.object().path, cause))?;
         body.verify(&self.input.object().path, &signer, Some(announced))?;
         self.verify_prefix(history, id)

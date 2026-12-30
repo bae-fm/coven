@@ -711,6 +711,7 @@ async fn waiting_for_a_snapshot_reader_keeps_the_writer_available() {
 async fn replaying_waiting_files_keeps_every_queued_copy() {
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
+    test_support::apply_entry(&db).await;
     let empty = frames(&db, Audience::Store).await;
     let empty_prefix = empty.prefix.clone();
     let empty = empty.concat();
@@ -912,6 +913,7 @@ async fn an_edit_after_reload_reads_the_generation_from_the_newer_snapshot() {
     let a = a_store.schema(notes(), NOTES).await.unwrap();
     let b = b_store.schema(notes(), NOTES).await.unwrap();
     let circle = Audience::Circle(CircleId(uuid::Uuid::from_u128(10)));
+    test_support::apply_entry(&a).await;
     let empty = frames(&a, circle.clone()).await;
     let empty_prefix = empty.prefix.clone();
     let empty = empty.concat();
@@ -933,7 +935,7 @@ async fn an_edit_after_reload_reads_the_generation_from_the_newer_snapshot() {
     .unwrap();
     sql(&b, "UPDATE notes SET title='edited after reload'").await.unwrap();
     let edited = records(&b).pop().unwrap();
-    assert_eq!(edited.header.read_through, 1);
+    assert_eq!(edited.header.read_through, 2);
     a.receive(edited.into()).await.unwrap();
     assert_eq!(frames(&b, Audience::Store).await, frames(&a, Audience::Store).await);
     for db in [a, b] {

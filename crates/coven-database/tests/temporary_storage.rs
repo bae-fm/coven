@@ -21,7 +21,8 @@ fn claims_snapshot(id: &SnapshotId, covers: u64, claims: u64) -> Vec<u8> {
     let (mut encoder, mut bytes) = SnapshotEncoder::start(SnapshotHeader {
         id: id.clone(),
         schema_version: 1,
-        covers,
+        after: 0,
+        through: covers,
         counts,
     })
     .unwrap();
@@ -76,10 +77,11 @@ async fn staged_records_spill_to_files_in_the_named_temporary_folder() {
     let prefix = SnapshotObjectPrefix {
         audience: Audience::Store,
         key: coven_foundation::id_source::KeyId(uuid::Uuid::from_u128(1)),
-        covers: 2,
+        after: 0,
+        through: 2,
         purpose: Purpose::Ordinary,
     };
-    let bytes = claims_snapshot(&id, prefix.covers, 60_000);
+    let bytes = claims_snapshot(&id, prefix.through, 60_000);
     let staged =
         coven_database::test_utils::stage_plaintext(&db, id, prefix, std::io::Cursor::new(bytes))
             .await

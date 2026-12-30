@@ -439,6 +439,8 @@ async fn slots_that_a_load_replays_leave_their_unnamed_records_listed() {
     let a = open(&a_store, Provenance::AppProvided).await;
     let b = open(&b_store, Provenance::AppProvided).await;
     let c = open(&c_store, Provenance::AppProvided).await;
+    test_support::apply_entry(&a).await;
+    test_support::apply_entry(&b).await;
     let snapshot = frames(&a, Audience::Store).await;
     let photo = named_twice(&a).await;
     let mut slots = records(&a);

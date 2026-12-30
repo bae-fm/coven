@@ -72,16 +72,18 @@ fn create_staged(
     db.batch(&format!(
         "CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,generation BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL,PRIMARY KEY(table_name,key,generation)) WITHOUT ROWID;
          CREATE TEMP TABLE {}(table_name TEXT NOT NULL,column_name TEXT NOT NULL,PRIMARY KEY(table_name,column_name)) WITHOUT ROWID;
+         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,PRIMARY KEY(table_name,key)) WITHOUT ROWID;
          CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL,column_name TEXT NOT NULL,foreign_key BLOB NOT NULL,ended BLOB NOT NULL,incarnation BLOB,reference BLOB,PRIMARY KEY(table_name,key,device,number,column_name,foreign_key)) WITHOUT ROWID;
          CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,write_id BLOB NOT NULL,creator BLOB,PRIMARY KEY(table_name,key)) WITHOUT ROWID;
          CREATE TEMP TABLE {}(section INTEGER NOT NULL,position INTEGER NOT NULL,record BLOB NOT NULL,PRIMARY KEY(section,position)) WITHOUT ROWID;",
         name("generations"),
         name("columns"),
+        name("listed"),
         name("past"),
         name("creations"),
         name("records"),
     ))?;
-    for name in ["generations", "columns", "past", "creations", "records"] {
+    for name in ["generations", "columns", "listed", "past", "creations", "records"] {
         tables.push(staged_table_name(staging, name));
     }
     Ok(tables)
@@ -112,6 +114,9 @@ struct Inserts {
     rows: Vec<String>,
     generations: String,
     columns: String,
+    listed: String,
+    /// Whether the list has a table name and key.
+    is_listed: String,
     past: String,
     creations: String,
     records: String,
@@ -144,6 +149,11 @@ impl Inserts {
             rows,
             generations: insert("generations", "table_name,key,generation,device,number"),
             columns: insert("columns", "table_name,column_name"),
+            listed: insert("listed", "table_name,key"),
+            is_listed: format!(
+                "SELECT EXISTS(SELECT 1 FROM {} WHERE table_name=?1 AND key=?2)",
+                staged_table_name(staging, "listed")
+            ),
             past: insert(
                 "past",
                 "table_name,key,device,number,column_name,foreign_key,ended,incarnation,reference",
@@ -516,7 +526,8 @@ impl SnapshotStaging {
                         .ok_or_else(|| invalid("snapshot has no header"))?
                         .clone();
                     check_header(&inner.access.write_schema, &expected, &header)?;
-                    SnapshotMetadata::staged(db, staging).validate(header.covers)?;
+                    SnapshotMetadata::staged(db, staging).validate(header.through)?;
+                    check_listed(db, &state.inserts.layout, staging)?;
                     let digest = damage::digest(db, &tables)?;
                     Ok((header, state.refusal, digest))
                 })
@@ -655,6 +666,10 @@ impl RecordStaging<'_> {
                 columns.insert((column.table.clone(), column.column.clone()));
                 return Ok(Ok(()));
             }
+            SnapshotRecord::Listed(row) => {
+                self.db.execute(&self.inserts.listed, params![row.table, row.key])?;
+                return Ok(Ok(()));
+            }
             SnapshotRecord::Merge(row) => return self.merged(row, columns),
             SnapshotRecord::PastChange(past) => {
                 self.past_change(past)?;
@@ -679,8 +694,16 @@ impl RecordStaging<'_> {
                 )?;
                 return Ok(Ok(()));
             }
-            SnapshotRecord::Loss(_)
-            | SnapshotRecord::Evidence(_)
+            SnapshotRecord::Loss(loss) => {
+                if !self.db.query_row(
+                    &self.inserts.is_listed,
+                    params![loss.row.table, loss.row.key],
+                    |row| row.get::<_, bool>(0),
+                )? {
+                    return Err(unlisted());
+                }
+            }
+            SnapshotRecord::Evidence(_)
             | SnapshotRecord::Admin(_)
             | SnapshotRecord::KeyCopy(_)
             | SnapshotRecord::Announcement(_)
@@ -778,6 +801,35 @@ impl RecordStaging<'_> {
     }
 }
 
+/// Refuse a snapshot with a merge row, a past change or a creation of a row
+/// that it doesn't list (D7.1). Losses are checked as they stage.
+fn check_listed(db: &StoreSql, layout: &SnapshotLayout, staging: i64) -> Result<(), DbError> {
+    let listed = staged_table_name(staging, "listed");
+    // A table of one synced table's rows names it in no column.
+    let rows = layout.tables.iter().map(|table| {
+        (table.staged(staging), "?1", table.column("key"), Some(table.table.as_str()))
+    });
+    let others = ["past", "creations"]
+        .map(|name| (staged_table_name(staging, name), "r.table_name", "key".into(), None));
+    for (records, named, key, name) in rows.chain(others) {
+        if db.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM {records} r WHERE NOT EXISTS(
+                   SELECT 1 FROM {listed} l WHERE l.table_name={named} AND l.key=r.{key}))"
+            ),
+            params_from_iter(name),
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(unlisted());
+        }
+    }
+    Ok(())
+}
+
+fn unlisted() -> DbError {
+    invalid("snapshot has a record of a row that it doesn't list")
+}
+
 /// The loader's checks of a merge row on its own.
 fn check_merged(
     schema: &WriteSchema,
@@ -842,6 +894,10 @@ fn check_header(
 ) -> Result<(), DbError> {
     if header.id != *expected {
         return Err(invalid("snapshot identity differs from the requested object"));
+    }
+    // A load takes an audience's whole state from one snapshot.
+    if header.after != 0 {
+        return Err(invalid("snapshot holds only the changes after a slot"));
     }
     if !schema.versions.contains(&header.schema_version) {
         return Err(SnapshotError::Schema {

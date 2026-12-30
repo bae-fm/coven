@@ -145,6 +145,7 @@ coven_foundation::test_cases! {
     a_section_takes_its_records_once_in_order;
     applied_writes_come_once_in_order(section::WRITE);
     columns_come_once_in_order(section::COLUMN);
+    listed_rows_come_once_in_order(section::LISTED);
     merge_rows_come_once_in_order(section::MERGE);
     losses_come_once_in_order(section::LOSS);
     past_changes_come_once_in_order(section::PAST_CHANGE);
@@ -344,7 +345,7 @@ fn creations_name_their_own_insert_or_a_copy_from_another_audience() {
         let record = SnapshotRecord::Creation(creation);
         assert!(writer
             .record(record.clone())
-            .and_then(|_| record.validate_coverage(writer.header().covers, &test_utils::oracle()))
+            .and_then(|_| record.validate_coverage(writer.header().through, &test_utils::oracle()))
             .is_err());
     };
     // A copy names a creation in another audience, by an earlier write.
@@ -379,7 +380,7 @@ fn write_evidence_has_one_root_per_part_key_and_decodable_openings() {
         let record = SnapshotRecord::Evidence(Evidence::Write(evidence));
         assert!(writer
             .record(record.clone())
-            .and_then(|_| record.validate_coverage(writer.header().covers, &test_utils::oracle()))
+            .and_then(|_| record.validate_coverage(writer.header().through, &test_utils::oracle()))
             .is_err());
     };
     let mut roots = test_utils::write_evidence();
@@ -410,7 +411,7 @@ fn claim_record_round_trips_the_complete_slot_digest() {
         )
         .unwrap();
         let frame = encode_frame_with(6, |out| {
-            10u8.put(out)?;
+            (section::CLAIM as u8).put(out)?;
             DeviceId(1).put(out)?;
             number.put(out)?;
             digest.put(out)
@@ -478,10 +479,19 @@ fn original_slot_sections_refuse_other_audiences_and_future_slots() {
             SnapshotRecord::Admin(_) | SnapshotRecord::KeyCopy(_) | SnapshotRecord::Announcement(_)
         )
     }) {
-        for header in [
-            single_header(record.section(), Audience::Circle(CircleId(Uuid::from_u128(1))), 1),
-            SnapshotHeader { covers: 0, ..single_header(record.section(), Audience::Store, 1) },
-        ] {
+        let (SnapshotRecord::Admin(original)
+        | SnapshotRecord::KeyCopy(original)
+        | SnapshotRecord::Announcement(original)) = &record
+        else {
+            unreachable!("filtered above")
+        };
+        let store = single_header(record.section(), Audience::Store, 1);
+        let circle =
+            single_header(record.section(), Audience::Circle(CircleId(Uuid::from_u128(1))), 1);
+        // A file has at least slot 1, so the creation's slot is in each one.
+        let through = original.slot.get() - 1;
+        let earlier = (through > 0).then_some(SnapshotHeader { through, ..store });
+        for header in [circle].into_iter().chain(earlier) {
             let (mut writer, first) = SnapshotEncoder::start(header).unwrap();
             let mut reader =
                 SnapshotDecoder::start(&first, &test_utils::snapshot_prefix(writer.header()))
@@ -501,7 +511,7 @@ fn pinned_refused_and_reset_ignored_parts_preserve_claim_numbers() {
         let mut input = bytes.as_slice();
         let first = frames.next(&mut input).unwrap().unwrap();
         let mut prefix = test_utils::snapshot_prefix(&test_utils::snapshot_header());
-        prefix.covers = 10;
+        prefix.through = 10;
         let mut reader = SnapshotDecoder::start(&first, &prefix).unwrap();
         let (mut writer, mut encoded) = SnapshotEncoder::start(reader.header().clone()).unwrap();
         let mut claims = Vec::new();
@@ -646,7 +656,7 @@ fn a_past_change_ends_within_the_coverage_and_lost_a_reference_it_could_write() 
         change(past.reference.as_mut().unwrap());
         past
     };
-    let covers = test_utils::snapshot_header().covers;
+    let covers = test_utils::snapshot_header().through;
     let refused = [
         PastChange { ended: Stop::At(slot(covers + 1)), ..reference.clone() },
         lost(&|lost| lost.column = "x".into()),
@@ -670,7 +680,7 @@ fn a_past_change_ends_within_the_coverage_and_lost_a_reference_it_could_write() 
 /// than the snapshot covers (D7.8).
 #[test]
 fn migration_writes_belong_to_store_snapshots_and_their_covered_slots() {
-    let covers = test_utils::snapshot_header().covers;
+    let covers = test_utils::snapshot_header().through;
     let make = |read_through| {
         SnapshotRecord::Migration(MigrationWrite {
             write: WriteId { device: DeviceId(1), number: 1 },

@@ -155,8 +155,8 @@ async fn a_refusal_of_announced_bytes_is_not_staged_again() {
     let path =
         coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
-    // Inside the first chunk, past the prefix.
-    group.storage.corrupt_byte(&path, 100).await.unwrap();
+    // Inside the first chunk, past the prefix and its signature.
+    group.storage.corrupt_byte(&path, 200).await.unwrap();
     let stored = group.storage.read_object(&path, None).await.unwrap().bytes;
     let mut hash = coven_crypto::ObjectHasher::new();
     hash.update(&stored);

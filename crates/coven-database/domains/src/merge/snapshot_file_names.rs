@@ -84,6 +84,7 @@ impl SnapshotFileNames {
                 // (format.md D7.3), and coordinates are none. No other record
                 // carries a value of a file record.
                 SnapshotRecord::Column(_)
+                | SnapshotRecord::Listed(_)
                 | SnapshotRecord::PastChange(_)
                 | SnapshotRecord::Creation(_)
                 | SnapshotRecord::Evidence(_)

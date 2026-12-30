@@ -421,6 +421,9 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ) => Some(
             "the timestamp index walks from the newest write down and stops at the first one the applied write had read",
         ),
+        ("snapshot_view.rs", _, "temp._coven_snapshot_losses") => {
+            Some("a snapshot lists the row of each loss that it gathered for its writing")
+        }
         (
             "snapshot_write.rs",
             "SELECT timestamp,number,read_through,slot,schema_version FROM _coven_writes WHERE slot<=?1 ORDER BY {WRITE_DEVICE_SQL},number",

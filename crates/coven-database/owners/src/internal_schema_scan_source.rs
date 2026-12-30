@@ -351,6 +351,9 @@ pub(super) fn staging_schema() -> String {
         &sources["snapshot_view.rs"].strings,
         "CREATE TEMP TABLE _coven_snapshot_losses",
     ) + &select_constant(
+        &sources["snapshot_view.rs"].strings,
+        "CREATE TEMP TABLE _coven_snapshot_listed",
+    ) + &select_constant(
         &sources["snapshot_install.rs"].strings,
         "CREATE TEMP TABLE _coven_install_generations",
     ) + &select_constant(

@@ -53,7 +53,7 @@ pub fn lost_values_read() -> coven_database_base::live_reads::CovenRead<
 }
 
 /// A table holding loss records: this device's, or the losses a snapshot
-/// view gathers for the counted state it publishes (`snapshot_view::losses`).
+/// view gathers for the counted state it publishes (`snapshot_view::gather`).
 #[derive(Clone, Copy)]
 pub enum LossTable {
     /// The table of kept losses.

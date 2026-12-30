@@ -184,7 +184,7 @@ const REFUSED_CLAIMS: &str = include_str!("../../coven-format/fixtures/snapshot-
 fn prefix_covering_10() -> SnapshotObjectPrefix {
     let mut prefix =
         coven_format::test_utils::snapshot_prefix(&coven_format::test_utils::snapshot_header());
-    prefix.covers = 10;
+    prefix.through = 10;
     prefix
 }
 
@@ -251,7 +251,7 @@ async fn a_lost_reply_settles_from_a_pinned_last_claim(
             (SnapshotObjectPrefix::decode(&snapshot[..length]).unwrap(), &snapshot[length..])
         }
     };
-    let covers = prefix.covers;
+    let covers = prefix.through;
     assert!(covers >= slot);
     let mut decoder = SnapshotChunkDecoder::new(prefix);
     let mut included = None;

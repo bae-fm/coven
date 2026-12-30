@@ -159,7 +159,8 @@ fn maximum_snapshot_prefix() -> Vec<u8> {
             uuid::Uuid::from_u128(2),
         )),
         key,
-        covers: u64::MAX,
+        after: 0,
+        through: u64::MAX,
         purpose: coven_format::sequence::Purpose::Raise(u32::MAX),
     };
     let mut signed = snapshot.encode().unwrap();

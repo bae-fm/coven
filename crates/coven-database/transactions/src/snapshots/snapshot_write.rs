@@ -7,6 +7,7 @@ use coven_database_base::write_failure::{hosted, Hosted};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_database_domains::history::snapshot_evidence::Attester;
+use coven_database_domains::history::snapshot_view;
 use coven_format::{
     admin::SnapshotId,
     merge_fields,
@@ -75,27 +76,22 @@ pub fn write<E>(
     )?;
     let mut counts = [0; SECTIONS];
     let mut columns = BTreeSet::new();
-    coven_database_domains::history::snapshot_view::rows(db, call, schema, &audience, |row| {
+    snapshot_view::rows(db, call, schema, &audience, |row| {
         counts[section::MERGE] += 1;
         columns.extend(
             row.state.cells().keys().map(|column| (row.state.row().table.clone(), column.clone())),
         );
         Ok::<_, DbError>(())
     })?;
-    coven_database_domains::history::snapshot_view::losses(
-        db,
-        call,
-        schema,
-        &removals,
-        &audience,
-        |loss| {
-            counts[section::LOSS] += 1;
-            if let coven_format::loss::LossValues::Cell { column, .. } = &loss.values {
-                columns.insert((loss.row.table.clone(), column.clone()));
-            }
-            Ok::<_, DbError>(())
-        },
-    )?;
+    snapshot_view::gather(db, call, schema, &removals, &audience)?;
+    snapshot_view::losses(db, &audience, |loss| {
+        counts[section::LOSS] += 1;
+        if let coven_format::loss::LossValues::Cell { column, .. } = &loss.values {
+            columns.insert((loss.row.table.clone(), column.clone()));
+        }
+        Ok::<_, DbError>(())
+    })?;
+    counts[section::LISTED] = snapshot_view::count_listed(db)?;
     counts[section::WRITE] = db
         .query_row(
             "SELECT count(*) FROM _coven_writes WHERE slot<=?1",
@@ -144,7 +140,8 @@ pub fn write<E>(
     let (mut encoder, header) = SnapshotEncoder::start(SnapshotHeader {
         id,
         schema_version: coven_database_base::transaction_constants::schema_version(db, call)?,
-        covers,
+        after: 0,
+        through: covers,
         counts,
     })?;
     begin(encoder.header()).map_err(SnapshotWriteError::Output)?;
@@ -154,17 +151,9 @@ pub fn write<E>(
     for (table, column) in columns {
         record(SnapshotRecord::Column(SyncedColumn { table, column }))?;
     }
-    coven_database_domains::history::snapshot_view::rows(db, call, schema, &audience, |row| {
-        record(SnapshotRecord::Merge(row))
-    })?;
-    coven_database_domains::history::snapshot_view::losses(
-        db,
-        call,
-        schema,
-        &removals,
-        &audience,
-        |loss| record(SnapshotRecord::Loss(loss)),
-    )?;
+    snapshot_view::listed(db, |row| record(SnapshotRecord::Listed(row)))?;
+    snapshot_view::rows(db, call, schema, &audience, |row| record(SnapshotRecord::Merge(row)))?;
+    snapshot_view::losses(db, &audience, |loss| record(SnapshotRecord::Loss(loss)))?;
     coven_database_domains::history::past_changes::visit(db, &audience, |past| {
         record(SnapshotRecord::PastChange(past))
     })?;
@@ -188,6 +177,7 @@ pub fn write<E>(
     for migration in migrations {
         record(SnapshotRecord::Migration(migration))?;
     }
+    snapshot_view::forget_gathered(db)?;
     emit(encoder.finish()?).map_err(SnapshotWriteError::Output)?;
     Ok(Written { breaking_version: breaking, attests: evidence.attests })
 }

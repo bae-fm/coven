@@ -1,10 +1,12 @@
+use crate::test_support::library::edited;
 use crate::test_support::snapshots::{decode, frames, id, SnapshotFrames};
 use crate::test_support::{notes, sql, NOTES};
 use crate::test_support::{MadeStores, TestStore};
 use crate::{SnapshotStaging, StoreDatabase};
 use coven_database_base::snapshot_error::StagedDigest;
-use coven_database_base::DbError;
+use coven_database_base::{DbError, SnapshotError};
 use coven_database_domains::staging::snapshot_layout::staged_table_name;
+use coven_format::snapshot::{section, SnapshotRecord};
 use coven_foundation::id_source::SequentialIds;
 use coven_merge::Audience;
 use std::io::Cursor;
@@ -77,7 +79,7 @@ async fn a_load_removes_the_records_it_staged() {
     let staged = staged(&db, &snapshot).await;
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
     db.load_snapshots::<crate::test_support::pending::Record, _>(
-        reload(&db, snapshot.prefix.covers, vec![staged]),
+        reload(&db, snapshot.prefix.through, vec![staged]),
         None,
     )
     .await
@@ -208,7 +210,7 @@ async fn a_load_of_a_staging_changed_since_it_ended_fails() {
     db.damage_next_staged_read(crate::StagedDamage::Row).await.unwrap();
     assert!(matches!(
         db.load_snapshots::<crate::test_support::pending::Record, _>(
-            reload(&db, snapshot.prefix.covers, vec![staged]),
+            reload(&db, snapshot.prefix.through, vec![staged]),
             None
         )
         .await,
@@ -228,7 +230,7 @@ async fn a_failed_load_removes_the_records_it_staged() {
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
     assert!(matches!(
         db.load_snapshots::<crate::test_support::pending::Record, _>(
-            reload(&db, snapshot.prefix.covers, vec![first, second]),
+            reload(&db, snapshot.prefix.through, vec![first, second]),
             None
         )
         .await,
@@ -252,7 +254,7 @@ async fn an_unfinished_staging_does_not_load() {
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
     assert!(matches!(
         db.load_snapshots::<crate::test_support::pending::Record, _>(
-            reload(&db, snapshot.prefix.covers, vec![staging]),
+            reload(&db, snapshot.prefix.through, vec![staging]),
             None
         )
         .await,
@@ -268,16 +270,14 @@ async fn an_unfinished_staging_does_not_load() {
 #[tokio::test]
 async fn a_failed_batch_ends_its_staging() {
     let (_store, db, snapshot) = fixture().await;
-    let bytes = snapshot.concat();
-    let half = bytes.len() / 2;
+    let (first, rest) = snapshot.frames.split_at(snapshot.frames.len() / 2);
     let mut staging =
         db.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await.unwrap();
-    staging.stage(bytes[..half].to_vec()).await.unwrap();
+    staging.stage(first.concat()).await.unwrap();
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
-    let mut damaged = bytes[half..].to_vec();
-    damaged.iter_mut().for_each(|byte| *byte = !*byte);
-    assert!(staging.stage(damaged).await.is_err());
-    assert!(matches!(staging.stage(bytes[half..].to_vec()).await, Err(DbError::Invariant { .. })));
+    // A second header is no record.
+    assert!(staging.stage(first[0].clone()).await.is_err());
+    assert!(matches!(staging.stage(rest.concat()).await, Err(DbError::Invariant { .. })));
     staging.discard().await.unwrap();
     assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
     db.close().await.unwrap();
@@ -308,7 +308,7 @@ async fn another_store_cannot_load_a_staged_snapshot() {
     assert!(matches!(
         elsewhere
             .load_snapshots::<crate::test_support::pending::Record, _>(
-                reload(&elsewhere, snapshot.prefix.covers, vec![staged]),
+                reload(&elsewhere, snapshot.prefix.through, vec![staged]),
                 None
             )
             .await,
@@ -338,7 +338,7 @@ async fn a_failed_load_whose_staging_cant_be_removed_keeps_both_failures() {
     });
     let refused = elsewhere
         .load_snapshots::<crate::test_support::pending::Record, _>(
-            reload(&elsewhere, snapshot.prefix.covers, vec![staged]),
+            reload(&elsewhere, snapshot.prefix.through, vec![staged]),
             None,
         )
         .await;
@@ -349,4 +349,54 @@ async fn a_failed_load_whose_staging_cant_be_removed_keeps_both_failures() {
     assert!(matches!(*cleanup, DbError::Sqlite(_)), "{cleanup:?}");
     db.close().await.unwrap();
     elsewhere.close().await.unwrap();
+}
+
+/// A snapshot lists each row that it has a record of (D7.1). One whose list
+/// lacks a row is refused as damaged as its staging ends.
+#[tokio::test]
+async fn a_record_of_a_row_that_the_snapshot_does_not_list_is_refused() {
+    let (_store, db, snapshot) = fixture().await;
+    let unlisted = edited(&snapshot, |header, records| {
+        records.retain(|record| !matches!(record, SnapshotRecord::Listed(_)));
+        assert_eq!(header.counts[section::LISTED], 1);
+        header.counts[section::LISTED] = 0;
+    });
+    let mut staging =
+        db.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await.unwrap();
+    staging.stage(unlisted).await.unwrap();
+    let refused = staging.finish().await;
+    assert!(
+        matches!(
+            &refused,
+            Err(DbError::Snapshot(SnapshotError::Inconsistent(reason)))
+                if reason.contains("doesn't list")
+        ),
+        "{refused:?}"
+    );
+    staging.discard().await.unwrap();
+    db.close().await.unwrap();
+}
+
+/// A snapshot of the changes after a slot isn't an audience's whole state, so
+/// it is refused instead of loaded as one.
+#[tokio::test]
+async fn a_snapshot_of_the_changes_after_a_slot_is_refused() {
+    let (_store, db, snapshot) = fixture().await;
+    let mut prefix = snapshot.prefix.clone();
+    (prefix.after, prefix.through) = (1, 2);
+    let later = edited(&snapshot, |header, _| {
+        (header.after, header.through) = (1, 2);
+    });
+    let mut staging = db.stage_snapshot(id(Audience::Store), prefix).await.unwrap();
+    let staged = staging.stage(later).await;
+    assert!(
+        matches!(
+            &staged,
+            Err(DbError::Snapshot(SnapshotError::Inconsistent(reason)))
+                if reason.contains("after a slot")
+        ),
+        "{staged:?}"
+    );
+    staging.discard().await.unwrap();
+    db.close().await.unwrap();
 }

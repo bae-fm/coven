@@ -645,7 +645,7 @@ pub fn install(db: &StoreSql, audience: &Audience, pending: PendingStops) -> Res
 }
 
 /// Every entry of `audience` that the landed rows gave, in the order of a
-/// snapshot's section 4 (format D7.3). Those of this device's queue are left
+/// snapshot's section 5 (format D7.3). Those of this device's queue are left
 /// out: the landed rows show what they hide.
 pub fn visit<E: From<DbError>>(
     db: &StoreSql,
@@ -665,7 +665,7 @@ pub fn visit<E: From<DbError>>(
              UNION ALL
              SELECT {WRITE_DEVICE_SQL},w.number,p.table_name,p.key,p.ended,p.column_name,p.foreign_key,p.incarnation,p.reference
                FROM _coven_past_references p JOIN _coven_writes w ON w.id=p.write_id WHERE p.audience=?1 AND p.ended IS NOT NULL
-             ORDER BY 1,2,3,4"
+             ORDER BY 3,4,1,2"
         ),
         [audience],
         |r| {

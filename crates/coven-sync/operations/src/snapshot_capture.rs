@@ -177,7 +177,8 @@ impl Operations {
                 .send(SnapshotObjectPrefix {
                     audience: header.id.audience.clone(),
                     key: key_id,
-                    covers: header.covers,
+                    after: header.after,
+                    through: header.through,
                     purpose,
                 })
                 .map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))
@@ -270,7 +271,7 @@ async fn seal_frames(
     let (signature, digest, size) = sealer.finish(member);
     writer.append(signature.as_bytes()).await?;
     writer.finish().await?;
-    Ok((header.covers, *digest.as_bytes(), size))
+    Ok((header.through, *digest.as_bytes(), size))
 }
 
 /// A request for a snapshot of an audience.

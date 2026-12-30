@@ -3639,7 +3639,7 @@ as written, and a later replacement of the cell doesn't clear it.
   row's generation, and a change that wasn't accepted sets neither. When an
   accepted change stops holding anything, the device gives it an *entry*: its
   write, its row, and the slot at which it stopped (§16.7,
-  [format.md D7.3](format.md#d73-past-changes-section-4)). So a source counts
+  [format.md D7.3](format.md#d73-past-changes-section-5)). So a source counts
   for a write in two cases:
   - it holds something of the row;
   - it has an entry whose slot is above the write's `read_through`, or an entry
@@ -3746,7 +3746,7 @@ member who created the row, never from an app column the app could change.
 **A snapshot proves it.** A device that loads a snapshot has no writes to check,
 so the snapshot carries signed evidence of who created each row of an owner
 table and who set each of its present cells ([format.md
-D7.5](format.md#d75-write-evidence-section-6)). The snapshot's signer gets no
+D7.5](format.md#d75-write-evidence-section-7)). The snapshot's signer gets no
 exception, not even for their own rows. Dan joins the Household from Ana's
 snapshot, after the slots it covers are gone, and later writes the next snapshot
 himself. Dan can prove what Ana made only because her snapshot carried the
@@ -3801,7 +3801,7 @@ changes in its slot (§18.4), so the signer's signature on that write doesn't
 cover them. So for an owner table the raise's snapshot attests each creation and
 present cell that names one of the signer's migration writes, and a loader takes
 such a claim only from the attestation of a raise that the write's own device
-signed ([format.md D7.5](format.md#d75-write-evidence-section-6)). A signer who
+signed ([format.md D7.5](format.md#d75-write-evidence-section-7)). A signer who
 lies could put values of their own into Ana's note 42. They could also say that
 their migration created note 42, and so make themselves, or any member, its
 owner. They get that chance once for each raise that follows a breaking
@@ -3947,7 +3947,7 @@ row it is `InvalidForeignKeyEffect`.
   cell. An entry has the reference as its setter wrote it, and it is made when
   the row stops showing the reference, whether another write replaced the cell
   or a migration dropped the column or the foreign key
-  ([format.md D7.3](format.md#d73-past-changes-section-4)). The entry comes
+  ([format.md D7.3](format.md#d73-past-changes-section-5)). The entry comes
   first since the row can lose one foreign key of a column and keep the column.
   Ana's old app cascades through a foreign key that version 2 dropped: the cell
   still has the value, the entry has the parent
@@ -8680,10 +8680,10 @@ or not, or never names the change
 
 **The leaves that prove who made an owned row.** A snapshot opens the leaf of
 each listed creation and each cell that a row of an owner table shows
-([format.md D7.5](format.md#d75-write-evidence-section-6)). So a device keeps
+([format.md D7.5](format.md#d75-write-evidence-section-7)). So a device keeps
 what a cell's leaf is while its change holds something of the row, and a
 creation's leaf while the creation is listed
-([D7.4](format.md#d74-creations-section-5)). Ana creates note 42 and later
+([D7.4](format.md#d74-creations-section-6)). Ana creates note 42 and later
 deletes it: the leaves of its cells go, and the leaf of her creating it stays.
 An entry that the queue gave releases no leaf, since the shared rows still show
 the cell. A part's leaf hashes go with the last leaf kept of it, and a write's
@@ -8691,7 +8691,7 @@ signed header with its last part.
 
 **A migration write's signed header.** A migration write has no leaves, and a
 snapshot carries its header beside the attested claims that need it
-([format.md D7.5](format.md#d75-write-evidence-section-6)). A device keeps the
+([format.md D7.5](format.md#d75-write-evidence-section-7)). A device keeps the
 header:
 
 - while an attestation that it keeps, of any audience, opens a leaf that names
@@ -8757,7 +8757,7 @@ write 3, in slot 31, is the latest stamped write at or below slot 31. So
 write 7's applied-write entry and plaintext header go. A forged write naming
 Ana's change still gets a lost value naming write 7, and a snapshot carrying it
 covers write 7 by Ana's write 8 in its section 0
-([format.md D7.1](format.md#d71-writes-and-merge-records-sections-0-to-2)).
+([format.md D7.1](format.md#d71-writes-the-row-list-and-merge-records-sections-0-to-3)).
 
 **Where it runs.** In the transaction that applies a slot, after its writes are
 judged. It deletes only what no write can still name, so no state is wrong
@@ -12357,7 +12357,7 @@ old-schema write 9, already tried, arrives after the raise and creates a note.
 can show values Ben never signed. A snapshot of an owner table proves such a
 value by opening the signed leaves of the change the converter read, and its
 loader converts them again
-([format.md D7.5](format.md#d75-write-evidence-section-6)). So a released
+([format.md D7.5](format.md#d75-write-evidence-section-7)). So a released
 converter keeps giving the same result for the same change: a loader whose
 converter gives another value refuses the snapshot.
 
@@ -15022,7 +15022,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_queued_rows` | the rows each waiting write changes, named as it names them, recorded with the write, so a slot finds them without reading its record (§6.2) |
 | `_coven_queued_dismissals` | the rows each waiting write's dismissals name, recorded with the write, so a slot finds the rows each waiting write changes without reading its record (§6.2) |
 | `_coven_upload_claims` | the claim each waiting write was last sent in, whose landing removes it from `_coven_uploads` (§5.1) |
-| `_coven_past_changes` | the entry of each accepted change that holds nothing of its row any more: its write, its row as the write named it, and its end, which is the stop slot, a pending stop, or none for one that this device's queue gave (§9.5, §16.7, [format.md D7.3](format.md#d73-past-changes-section-4)) |
+| `_coven_past_changes` | the entry of each accepted change that holds nothing of its row any more: its write, its row as the write named it, and its end, which is the stop slot, a pending stop, or none for one that this device's queue gave (§9.5, §16.7, [format.md D7.3](format.md#d73-past-changes-section-5)) |
 | `_coven_past_references` | the entry of each reference that an accepted change wrote and its row no longer shows, by column and foreign key, with the value, the parent and the row's incarnation (§9.6, §16.7) |
 | `_coven_own_states` | each audience that is in this device's own state (§18.5), with the number of the write from which this device's migration writes belong to that state, and, for a circle this device made before its update (§18.3), the breaking version its app had when the circle's entry applied, at which the circle had no rows; a load of the audience's shared state removes it |
 | `_coven_own_reads` | for each migration of an own state, the last of this device's writes that the migration read, and the breaking version that the audience's rows had then (§18.5) |
@@ -15031,14 +15031,14 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_changed_rows` | for each audience, the last slot that could have changed a row's shared record, under each name that the row's table has had, for the slots since the audience's newest ordinary snapshot; a load deletes the rows of an audience that it replaces, and an ordinary announcement those that it covers (§16.1) |
 | `_coven_forgotten_entries` | the slot through which this device has looked at every applied-write entry, and the latest stamped entry at or below it, which stays; a reload or a dropped table or column clears it, since entries it passed can come back or lose what kept them (§16.7) |
 | `_coven_unnamed_writes` | the applied writes something stopped naming since the last applied slot: a merge row's cell or generation that moved to another write, a lost value that went, the counted state let go, a device's last landed write a later one replaced. The next applied slot looks at each again (§16.7) |
-| `_coven_write_evidence` | the signed header evidence of each write that has a row in `_coven_part_leaves` or `_coven_part_proofs`, this device's own member's writes included: its cleartext prefix, sealed header chunk, part roots and header signature, its schema version, and whether it is a migration write. The row goes with the last of those rows. A migration write has none of them, and its row stays while a claim of it can need it (§16.7). A snapshot this device writes proves authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
-| `_coven_part_leaves` | the leaf hashes of each part this device received whole that has a leaf in `_coven_kept_leaves`, so a later snapshot opens the leaves it needs ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
+| `_coven_write_evidence` | the signed header evidence of each write that has a row in `_coven_part_leaves` or `_coven_part_proofs`, this device's own member's writes included: its cleartext prefix, sealed header chunk, part roots and header signature, its schema version, and whether it is a migration write. The row goes with the last of those rows. A migration write has none of them, and its row stays while a claim of it can need it (§16.7). A snapshot this device writes proves authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-7)) |
+| `_coven_part_leaves` | the leaf hashes of each part this device received whole that has a leaf in `_coven_kept_leaves`, so a later snapshot opens the leaves it needs ([format.md D7.5](format.md#d75-write-evidence-section-7)) |
 | `_coven_kept_leaves` | what each leaf of such a part is that a snapshot can need: a listed creation of an owned row, or a cell of a change that holds something of one (§16.7) |
-| `_coven_part_proofs` | each opening a loaded snapshot proved, and every leaf of a received late write's part that the app's converters change, with the hashes to check them, which this device's own later snapshot prunes and carries on ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
+| `_coven_part_proofs` | each opening a loaded snapshot proved, and every leaf of a received late write's part that the app's converters change, with the hashes to check them, which this device's own later snapshot prunes and carries on ([format.md D7.5](format.md#d75-write-evidence-section-7)) |
 | `_coven_attestations` | the openings of each applied raise's attestation that this device loaded from a snapshot, with their leaf hashes, the key that hashes them and the versions the raise moved between, which its later snapshots prune and carry on (§9.6). The next loaded snapshot of the audience replaces them |
 | `_coven_attested_migrations` | the migration writes that the openings in `_coven_attestations` name, for each audience: the header of each stays in `_coven_write_evidence` (§16.7). The next loaded snapshot of the audience replaces them |
 | `_coven_migration_records` | this device's own migration write's row changes, whole, which its marker's slot applies, since the marker carries none (§18.4), until a loaded snapshot replaces them (§18.5) |
-| `_coven_slot_records` | the original signed admin, admission and key-copy slots, and each announcement slot this device accepted and still keeps, which store snapshots carry and history is rebuilt from when the store opens ([format.md D7.6](format.md#d76-original-slots-sections-7-to-9)). A refused announcement has none (§16.1), and a forgotten one's goes (§16.8) |
+| `_coven_slot_records` | the original signed admin, admission and key-copy slots, and each announcement slot this device accepted and still keeps, which store snapshots carry and history is rebuilt from when the store opens ([format.md D7.6](format.md#d76-original-slots-sections-8-to-10)). A refused announcement has none (§16.1), and a forgotten one's goes (§16.8) |
 | `_coven_absent_snapshots` | each snapshot whose body this device confirmed absent, by its deletion, by a read that found nothing or by storage's answer that there is no object, while an announcement it keeps names it: retention and file deletion skip it (§16.6, §17.10). The row goes with its last announcement (§16.8) |
 | `_coven_user_files` | a user-provided original's path, as the operating system's bytes, size, modification time and content hash, by file id, while the file's record exists on this device and doesn't put the file on another device only, or a reset may still bring such a record back (§17.11); `coven_user_files` lists all but the hash of those whose record is here (§17.3) |
 | `_coven_user_chunks` | the plaintext chunk hashes of each original in `_coven_user_files`, by file id, from the read that staged it or wrote its copy, until its file is stored and no reset can switch it back (§17.11); a move's upload checks against them (§17.3) |

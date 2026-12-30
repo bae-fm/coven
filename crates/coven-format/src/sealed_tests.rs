@@ -267,7 +267,7 @@ fn snapshot_fixture_binds_coverage_and_requires_its_plaintext_end_marker() {
     test_utils::member().signing.verify_object(SNAPSHOT_PATH, &hash.finish(), &signature).unwrap();
     encoded.extend_from_slice(signature.as_bytes());
     reader.finish().unwrap();
-    assert_eq!(reader.header().unwrap().covers, prefix.covers);
+    assert_eq!(reader.header().unwrap().through, prefix.through);
     assert_eq!(count, test_utils::snapshot_records().len());
     assert_eq!(plaintext, test_utils::chunked_snapshot_frames().concat());
     assert_eq!(encoded, bytes);
@@ -477,7 +477,7 @@ mod sequence {
             )
             .unwrap();
             assert_eq!(announcement.covers, coverage);
-            assert_eq!(announcement.covers, prefix.covers);
+            assert_eq!(announcement.covers, prefix.through);
             assert_eq!(announcement.purpose, prefix.purpose);
             let mut digest = ObjectHasher::new();
             digest.update(&snapshot);

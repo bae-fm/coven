@@ -263,6 +263,14 @@ impl StoreDatabase {
     }
 }
 
+/// Apply an admin entry in the next slot of `db`. A snapshot has at least slot
+/// 1, so a store that a test captures before its first write needs one.
+pub async fn apply_entry(db: &StoreDatabase) {
+    let state = db.store_state().await.unwrap();
+    let change = coven_format::admin::StoreChange::RenameStore { name: "Household".into() };
+    db.admin_fixture(change, state, None).await.unwrap();
+}
+
 pub fn admin_original(
     slot: Slot,
     change: &coven_format::admin::StoreChange,
@@ -354,7 +362,7 @@ pub async fn reload<R: std::io::Read, W>(
 ) -> coven_database_transactions::SnapshotReload<crate::SnapshotStaging, DownloadedWriteStream<W>> {
     let mut staged = Vec::new();
     for (id, prefix, input) in snapshots {
-        let covers = prefix.covers;
+        let covers = prefix.through;
         let snapshot =
             crate::test_utils::stage_plaintext(db, id.clone(), prefix, input).await.unwrap();
         staged.push((id, covers, snapshot));

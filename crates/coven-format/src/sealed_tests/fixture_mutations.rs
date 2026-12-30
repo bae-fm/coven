@@ -137,7 +137,7 @@ fn snapshot(
 #[test]
 fn claim_snapshot_fixtures_decode_all_truncations_and_bit_changes() {
     let mut prefix = f::snapshot_prefix(&f::snapshot_header());
-    prefix.covers = 10;
+    prefix.through = 10;
     for bytes in include_str!("../../fixtures/snapshot-claims.hex").lines().map(hex) {
         assert_eq!(snapshot(&bytes, &prefix).unwrap(), bytes);
         mutations(&bytes, |changed| {

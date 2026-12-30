@@ -1,4 +1,5 @@
-//! Snapshots stream a header, twelve ordered sections and an end marker (§16.1).
+//! A snapshot's file streams a header, thirteen ordered sections and an end
+//! marker (§16.1).
 //! The caller stages records and supplies the applied write metadata to merge.
 
 use crate::admin::SnapshotId;
@@ -19,15 +20,18 @@ pub struct SnapshotHeader {
     pub id: SnapshotId,
     /// The app schema version.
     pub schema_version: u32,
-    /// Last included slot from the signed sealed prefix.
-    pub covers: u64,
-    /// Counts: applied writes, columns, merged rows, losses, past
-    /// changes, creations, write evidence, three original-slot sections,
+    /// The slot after which its changes start, from the signed sealed prefix;
+    /// zero for a whole file.
+    pub after: u64,
+    /// Last included slot, from the signed sealed prefix.
+    pub through: u64,
+    /// Counts: applied writes, columns, listed rows, merged rows, losses,
+    /// past changes, creations, write evidence, three original-slot sections,
     /// per-device last included claims and migration writes.
     pub counts: [u64; SECTIONS],
 }
 /// The number of record sections (D7).
-pub const SECTIONS: usize = 12;
+pub const SECTIONS: usize = 13;
 
 /// Each record section's place in the stream, and its count's in the
 /// header (D7).
@@ -36,27 +40,29 @@ pub mod section {
     pub const WRITE: usize = 0;
     /// Columns.
     pub const COLUMN: usize = 1;
+    /// The rows whose records the file has.
+    pub const LISTED: usize = 2;
     /// Merged rows.
-    pub const MERGE: usize = 2;
+    pub const MERGE: usize = 3;
     /// Losses.
-    pub const LOSS: usize = 3;
+    pub const LOSS: usize = 4;
     /// What accepted changes held of their rows and hold no more.
-    pub const PAST_CHANGE: usize = 4;
+    pub const PAST_CHANGE: usize = 5;
     /// Creations.
-    pub const CREATION: usize = 5;
+    pub const CREATION: usize = 6;
     /// Write evidence.
-    pub const EVIDENCE: usize = 6;
+    pub const EVIDENCE: usize = 7;
     /// Original admin slots, the first of the three sections a history
     /// read decodes.
-    pub const ADMIN: usize = 7;
+    pub const ADMIN: usize = 8;
     /// Original key-copy slots.
-    pub const KEY_COPY: usize = 8;
+    pub const KEY_COPY: usize = 9;
     /// Original announcement slots.
-    pub const ANNOUNCEMENT: usize = 9;
+    pub const ANNOUNCEMENT: usize = 10;
     /// Each device's last included claim.
-    pub const CLAIM: usize = 10;
+    pub const CLAIM: usize = 11;
     /// Each device's migration writes.
-    pub const MIGRATION: usize = 11;
+    pub const MIGRATION: usize = 12;
 }
 impl Wire for [u64; SECTIONS] {
     fn put(&self, out: &mut Encoder) -> Result<(), Error> {
@@ -81,7 +87,7 @@ impl SnapshotHeader {
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
         positive(self.id.number)?;
-        Ok(())
+        require(self.after < self.through, "snapshot slots", Rule::Coverage)
     }
 }
 
@@ -99,6 +105,8 @@ pub enum SnapshotRecord<E = crate::authorship::Evidence> {
     Write(AppliedWrite),
     /// A synced column.
     Column(SyncedColumn),
+    /// A row whose records the file has, before any of them.
+    Listed(ListedRow),
     /// One row's generations and winning cells, which are its values; losses
     /// travel separately.
     Merge(MergeRow),
@@ -153,6 +161,7 @@ impl SnapshotRecord {
         Ok(match self {
             Self::Write(value) => SnapshotRecord::Write(value),
             Self::Column(value) => SnapshotRecord::Column(value),
+            Self::Listed(value) => SnapshotRecord::Listed(value),
             Self::Merge(value) => SnapshotRecord::Merge(value),
             Self::Loss(value) => SnapshotRecord::Loss(value),
             Self::PastChange(value) => SnapshotRecord::PastChange(value),
@@ -167,10 +176,11 @@ impl SnapshotRecord {
     }
 
     pub(crate) fn put(&self, out: &mut Encoder) -> Result<(), Error> {
-        u8::try_from(self.section()).expect("twelve sections").put(out)?;
+        u8::try_from(self.section()).expect("thirteen sections").put(out)?;
         match self {
             Self::Write(v) => v.put(out),
             Self::Column(v) => v.put(out),
+            Self::Listed(v) => v.put(out),
             Self::Merge(v) => v.put(out),
             Self::Loss(v) => v.put(out),
             Self::PastChange(v) => v.put(out),
@@ -212,6 +222,7 @@ impl SnapshotRecord {
         match usize::from(tag) {
             section::WRITE => Ok(Self::Write(Wire::get(input)?)),
             section::COLUMN => Ok(Self::Column(Wire::get(input)?)),
+            section::LISTED => Ok(Self::Listed(Wire::get(input)?)),
             section::MERGE => Ok(Self::Merge(MergeRow::get(input, oracle)?)),
             section::LOSS => Ok(Self::Loss(Wire::get(input)?)),
             section::PAST_CHANGE => Ok(Self::PastChange(Wire::get(input)?)),
@@ -232,6 +243,7 @@ impl SnapshotRecord {
                 name(&v.table)?;
                 name(&v.column)
             }
+            Self::Listed(v) => v.validate(),
             Self::Merge(v) => v.validate(),
             Self::Loss(v) => v.validate(),
             Self::PastChange(v) => v.validate(),
@@ -252,6 +264,7 @@ impl SnapshotRecord {
         match self {
             Self::Write(_) => section::WRITE,
             Self::Column(_) => section::COLUMN,
+            Self::Listed(_) => section::LISTED,
             Self::Merge(_) => section::MERGE,
             Self::Loss(_) => section::LOSS,
             Self::PastChange(_) => section::PAST_CHANGE,
@@ -269,6 +282,7 @@ impl SnapshotRecord {
         match self {
             Self::Write(v) => RecordKey::Write(v.id, 0),
             Self::Column(v) => RecordKey::Column(v.clone()),
+            Self::Listed(v) => RecordKey::Listed(v.clone()),
             Self::Merge(v) => RecordKey::Row(v.state.row().clone()),
             Self::Loss(v) => RecordKey::Loss(v.key()),
             Self::PastChange(v) => RecordKey::PastChange(v.order()),
@@ -287,9 +301,12 @@ impl SnapshotRecord {
             |r: &RowId| require(r.audience == h.id.audience, "snapshot audience", Rule::Audience);
         match self {
             Self::Write(v) => {
-                require(v.slot.get() <= h.covers, "snapshot write slot", Rule::Coverage)
+                require(v.slot.get() <= h.through, "snapshot write slot", Rule::Coverage)
             }
-            Self::Column(_) | Self::Claim(_) | Self::Evidence(Evidence::Write(_)) => Ok(()),
+            Self::Column(_)
+            | Self::Listed(_)
+            | Self::Claim(_)
+            | Self::Evidence(Evidence::Write(_)) => Ok(()),
             Self::Evidence(Evidence::Attestation(v)) => {
                 require(v.snapshot.audience == h.id.audience, "snapshot audience", Rule::Audience)
             }
@@ -301,7 +318,7 @@ impl SnapshotRecord {
                 if let LossCause::Rules(rules) = &v.cause {
                     for rule in rules {
                         if let coven_merge::Rule::DeletedCircle(entry) = rule {
-                            require(entry.get() <= h.covers, "loss cause", Rule::Coverage)?;
+                            require(entry.get() <= h.through, "loss cause", Rule::Coverage)?;
                         }
                     }
                 }
@@ -313,7 +330,7 @@ impl SnapshotRecord {
                 audience(&v.change.row)?;
                 require(
                     match v.ended {
-                        Stop::At(slot) => slot.get() <= h.covers,
+                        Stop::At(slot) => slot.get() <= h.through,
                         Stop::Pending => true,
                     },
                     "past change slot",
@@ -321,7 +338,7 @@ impl SnapshotRecord {
                 )
             }
             Self::Admin(v) | Self::KeyCopy(v) | Self::Announcement(v) => require(
-                h.id.audience == coven_merge::Audience::Store && v.slot.get() <= h.covers,
+                h.id.audience == coven_merge::Audience::Store && v.slot.get() <= h.through,
                 "snapshot historical slot",
                 Rule::Coverage,
             ),
@@ -331,7 +348,7 @@ impl SnapshotRecord {
                     "migration write audience",
                     Rule::Audience,
                 )?;
-                require(v.read_through < h.covers, "migration write read-through", Rule::Coverage)
+                require(v.read_through < h.through, "migration write read-through", Rule::Coverage)
             }
         }
     }
@@ -363,6 +380,7 @@ impl SnapshotRecord {
     fn named_writes(&self) -> (Vec<WriteId>, Vec<WriteId>) {
         match self {
             Self::Column(_)
+            | Self::Listed(_)
             | Self::Write(_)
             | Self::Admin(_)
             | Self::KeyCopy(_)
@@ -401,8 +419,9 @@ enum RecordKey {
     /// An attestation's record by its raise snapshot and first opened leaf.
     Attestation(coven_foundation::id_source::DeviceId, u64, u64),
     Column(SyncedColumn),
+    Listed(ListedRow),
     Loss((RowId, u64, LossIdentity, bool, u8, Option<WriteId>)),
-    PastChange((WriteId, RowId, Option<(String, coven_merge::ForeignKey)>)),
+    PastChange((RowId, WriteId, Option<(String, coven_merge::ForeignKey)>)),
     Slot(Slot),
     Device(coven_foundation::id_source::DeviceId),
 }
@@ -482,7 +501,7 @@ impl SnapshotEncoder {
 /// Decodes a snapshot without retaining its rows or write history. The caller
 /// stages records and commits only after `finish` succeeds. Its oracle must
 /// describe the causally closed applied writes recorded by this snapshot.
-/// Populate that oracle from section 1. Loss records add no oracle metadata;
+/// Populate that oracle from section 0. Loss records add no oracle metadata;
 /// the consumer validates active losses against merge rows. Only the header, counts and
 /// previous record identities are retained between frames. The database consumer
 /// checks cross-section completeness, SQL schema rules and app-row visibility;
@@ -535,7 +554,8 @@ impl SnapshotDecoder {
             id: Wire::get(&mut input)?,
             schema_version: Wire::get(&mut input)?,
             counts: Wire::get(&mut input)?,
-            covers: prefix.covers,
+            after: prefix.after,
+            through: prefix.through,
         };
         require(header.id.audience == prefix.audience, "snapshot prefix audience", Rule::Audience)?;
         require(
@@ -574,7 +594,7 @@ impl SnapshotDecoder {
         let record = SnapshotRecord::get(&mut input, oracle)?;
         input.finish()?;
         record.validate()?;
-        record.validate_coverage(self.0.header.covers, oracle)?;
+        record.validate_coverage(self.0.header.through, oracle)?;
         self.0.accept(&record)?;
         Ok(Some(record))
     }

@@ -5,6 +5,7 @@ use coven_database::test_support::records;
 use coven_database::test_support::sql;
 use coven_database::test_support::TestStore;
 use coven_database_base::{DbError, OldWrites, RowIdentity, SyncedTable};
+use coven_database_domains::history::snapshot_view;
 use coven_database_transactions::Migration;
 use coven_format::value::Value;
 use coven_merge::Audience;
@@ -171,19 +172,14 @@ fn counted_state(
         )
         .unwrap();
         let mut taken_out = false;
-        coven_database_domains::history::snapshot_view::losses(
-            db,
-            call,
-            schema,
-            &removals,
-            &Audience::Store,
-            |loss| {
-                taken_out |= album(&loss.row)
-                    && matches!(loss.cause, coven_format::loss::LossCause::Rules(_));
-                Ok::<_, DbError>(())
-            },
-        )
+        snapshot_view::gather(db, call, schema, &removals, &Audience::Store).unwrap();
+        snapshot_view::losses(db, &Audience::Store, |loss| {
+            taken_out |=
+                album(&loss.row) && matches!(loss.cause, coven_format::loss::LossCause::Rules(_));
+            Ok::<_, DbError>(())
+        })
         .unwrap();
+        snapshot_view::forget_gathered(db).unwrap();
         let state = state.expect("the album has merge state");
         (state.present() && !taken_out).then_some(state)
     })
@@ -341,18 +337,13 @@ fn counted_losses(database: &coven_database::StoreDatabase) -> Vec<coven_format:
         )
         .unwrap();
         let mut losses = Vec::new();
-        coven_database_domains::history::snapshot_view::losses(
-            db,
-            call,
-            schema,
-            &removals,
-            &Audience::Store,
-            |loss| {
-                losses.push(loss);
-                Ok::<_, DbError>(())
-            },
-        )
+        snapshot_view::gather(db, call, schema, &removals, &Audience::Store).unwrap();
+        snapshot_view::losses(db, &Audience::Store, |loss| {
+            losses.push(loss);
+            Ok::<_, DbError>(())
+        })
         .unwrap();
+        snapshot_view::forget_gathered(db).unwrap();
         losses
     })
 }

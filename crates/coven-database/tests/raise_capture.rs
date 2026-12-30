@@ -169,7 +169,7 @@ async fn the_capture_stops_at_the_marker_and_later_app_writes_stay_outside() {
     // Sealing names the published identity; the rows are the captured ones.
     let (header, records) = decode(&raise_frames(&db, 7, 2).await.0);
     assert_eq!(header.id.number, 7);
-    assert_eq!(header.covers, db.applied_slot().await.unwrap());
+    assert_eq!(header.through, db.applied_slot().await.unwrap());
     let titles: Vec<_> = records
         .iter()
         .filter_map(|record| match record {
@@ -277,7 +277,7 @@ async fn a_migrated_device_judges_received_writes_under_its_capture() {
     assert_eq!(again.covers, remote);
     assert_eq!(again.through, capture.through);
     let (header, records) = decode(&raise_frames(&db, 3, 2).await.0);
-    assert_eq!(header.covers, again.covers);
+    assert_eq!(header.through, again.covers);
     assert!(records.iter().any(|record| matches!(
         record,
         SnapshotRecord::Merge(row)

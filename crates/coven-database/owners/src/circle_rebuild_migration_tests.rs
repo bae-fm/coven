@@ -371,6 +371,7 @@ fn body_of(snapshot: &SnapshotFrames) -> (u64, Vec<String>) {
                 record,
                 SnapshotRecord::Write(_)
                     | SnapshotRecord::Column(_)
+                    | SnapshotRecord::Listed(_)
                     | SnapshotRecord::Merge(_)
                     | SnapshotRecord::Loss(_)
                     | SnapshotRecord::PastChange(_)
@@ -380,7 +381,7 @@ fn body_of(snapshot: &SnapshotFrames) -> (u64, Vec<String>) {
         .map(|record| format!("{record:?}"))
         .collect();
     kept.sort();
-    (header.covers, kept)
+    (header.through, kept)
 }
 
 async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_migrated(

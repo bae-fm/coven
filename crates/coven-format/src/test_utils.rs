@@ -346,13 +346,14 @@ pub fn merge_row_of(row: RowId, value: Value) -> MergeRow {
     .unwrap();
     MergeRow { state }
 }
-/// The header for the fixture's eleven snapshot sections.
+/// The header for the fixture's snapshot sections.
 pub fn snapshot_header() -> SnapshotHeader {
     SnapshotHeader {
         id: SnapshotId { device: DeviceId(1), number: 1, audience: Audience::Store },
         schema_version: 2,
-        covers: 9,
-        counts: [4, 1, 1, 4, 3, 1, 1, 1, 1, 1, 2, 1],
+        after: 0,
+        through: 9,
+        counts: [4, 1, 2, 1, 4, 3, 1, 1, 1, 1, 1, 2, 1],
     }
 }
 /// The sealed prefix carrying a snapshot's coverage, with a fixed test key.
@@ -360,7 +361,8 @@ pub fn snapshot_prefix(header: &SnapshotHeader) -> crate::sealed_snapshot::Snaps
     crate::sealed_snapshot::SnapshotObjectPrefix {
         audience: header.id.audience.clone(),
         key: KeyId(Uuid::from_bytes([1; 16])),
-        covers: header.covers,
+        after: header.after,
+        through: header.through,
         purpose: crate::sequence::Purpose::Raise(header.schema_version),
     }
 }
@@ -380,6 +382,10 @@ pub fn snapshot_records() -> Vec<SnapshotRecord> {
     );
     let mut records: Vec<_> = writes.into_values().map(SnapshotRecord::Write).collect();
     records.push(SnapshotRecord::Column(SyncedColumn { table: "t".into(), column: "x".into() }));
+    records
+        .extend(["removed", "t"].map(|table| {
+            SnapshotRecord::Listed(ListedRow { table: table.into(), key: row().key })
+        }));
     records.push(SnapshotRecord::Merge(merge_row()));
     records.extend(
         retained_losses()

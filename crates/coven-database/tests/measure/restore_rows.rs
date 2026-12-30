@@ -7,7 +7,7 @@ use coven_database::test_utils::{report_cost, stage_plaintext, TestAuthorship};
 use coven_database::{Migration, RowIdentity, SyncedTable};
 use coven_format::key::encode_key;
 use coven_format::snapshot::{section, SnapshotEncoder, SnapshotHeader, SnapshotRecord, SECTIONS};
-use coven_format::snapshot_rows::{AppliedWrite, MergeRow, SyncedColumn};
+use coven_format::snapshot_rows::{AppliedWrite, ListedRow, MergeRow, SyncedColumn};
 use coven_format::value::Value;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{
@@ -117,9 +117,10 @@ fn header(albums: u64, tracks: u64) -> SnapshotHeader {
     let writes = (albums + tracks).div_ceil(WRITE_ROWS);
     counts[section::WRITE] = writes;
     counts[section::COLUMN] = 10;
+    counts[section::LISTED] = albums + tracks;
     counts[section::MERGE] = albums + tracks;
     counts[section::CREATION] = albums + tracks;
-    SnapshotHeader { id: id(Audience::Store), schema_version: 1, covers: writes, counts }
+    SnapshotHeader { id: id(Audience::Store), schema_version: 1, after: 0, through: writes, counts }
 }
 
 fn generate(albums: u64, tracks: u64, header: SnapshotHeader, send: impl Fn(Vec<u8>)) {
@@ -150,6 +151,10 @@ fn generate(albums: u64, tracks: u64, header: SnapshotHeader, send: impl Fn(Vec<
                 column: (*column).into(),
             }));
         }
+    }
+    let rows = (0..albums).map(|n| row("albums", album(n)));
+    for RowId { table, key, .. } in rows.chain((0..tracks).map(|n| row("tracks", track(n)))) {
+        put(SnapshotRecord::Listed(ListedRow { table, key }));
     }
     // The rows of one write are spread over the keys.
     let writer = |n: u64| spread(n) % writes + 1;
@@ -235,7 +240,7 @@ pub(crate) async fn restore_rows(rows: u64) {
         stage_plaintext(&database, header.id.clone(), prefix(&header), body).await.unwrap();
     let staging = started.elapsed();
     let started = Instant::now();
-    load_staged(&database, header.id, header.covers, staged, Arc::new(TestAuthorship))
+    load_staged(&database, header.id, header.through, staged, Arc::new(TestAuthorship))
         .await
         .unwrap();
     let load = started.elapsed();

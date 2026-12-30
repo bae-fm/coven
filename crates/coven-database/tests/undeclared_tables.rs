@@ -15,6 +15,7 @@ use coven_database::StoreDatabase;
 use coven_database_base::{
     DbError, Lost, OldWrites, RemovalRule, Replacement, RowIdentity, SchemaError, SyncedTable,
 };
+use coven_database_domains::history::snapshot_view;
 use coven_database_transactions::Migration;
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_format::loss::LossValues;
@@ -330,7 +331,7 @@ async fn load(
     db: &StoreDatabase,
     snapshot: coven_database::test_support::snapshots::SnapshotFrames,
 ) -> Result<(), DbError> {
-    let covers = decode(&snapshot).0.covers;
+    let covers = decode(&snapshot).0.through;
     let mut reload = coven_database::test_support::reload::<_, std::io::Empty>(
         db,
         vec![snapshot.input()],
@@ -830,18 +831,13 @@ fn counted_losses(db: &StoreDatabase) -> Vec<coven_format::loss::Loss> {
         )
         .unwrap();
         let mut losses = Vec::new();
-        coven_database_domains::history::snapshot_view::losses(
-            db,
-            call,
-            schema,
-            &removals,
-            &Audience::Store,
-            |loss| {
-                losses.push(loss);
-                Ok::<_, coven_database_base::DbError>(())
-            },
-        )
+        snapshot_view::gather(db, call, schema, &removals, &Audience::Store).unwrap();
+        snapshot_view::losses(db, &Audience::Store, |loss| {
+            losses.push(loss);
+            Ok::<_, coven_database_base::DbError>(())
+        })
         .unwrap();
+        snapshot_view::forget_gathered(db).unwrap();
         losses
     })
 }

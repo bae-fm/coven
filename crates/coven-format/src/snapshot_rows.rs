@@ -47,6 +47,35 @@ pub struct SyncedColumn {
 }
 wire_struct!(SyncedColumn, table => crate::wire::get_name, column => crate::wire::get_name);
 
+/// A row whose records a file has, each as the audience had it at the file's
+/// last slot: a listed row with no record of a kind has none of that kind.
+/// The name is the one that the records use, so a row of a renamed table can be
+/// listed twice, under the name it has and under the one that an older write
+/// used (D7.1).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ListedRow {
+    /// The table, as the records name it.
+    pub table: String,
+    /// The row's encoded key.
+    pub key: Vec<u8>,
+}
+impl Wire for ListedRow {
+    fn put(&self, out: &mut Encoder) -> Result<(), Error> {
+        self.table.put(out)?;
+        crate::wire::put_blob(&self.key, out)
+    }
+    fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
+        Ok(Self { table: crate::wire::get_name(input)?, key: crate::wire::get_blob(input)? })
+    }
+}
+impl ListedRow {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        crate::value::name(&self.table)?;
+        crate::key::decode_key(&self.key)?;
+        Ok(())
+    }
+}
+
 /// A row's merge state, retained even while removal rules hide it from the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeRow {
@@ -142,7 +171,7 @@ impl MigrationWrite {
 }
 
 /// What an accepted change held of its row and holds no more: a record of
-/// section 4 (coven.md §9.5, D7.3). A change that holds something still has
+/// section 5 (coven.md §9.5, D7.3). A change that holds something still has
 /// none, since the merge rows show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PastChange {
@@ -161,13 +190,13 @@ impl PastChange {
         self.reference.as_ref().map_or(Ok(()), PastReference::validate)
     }
 
-    /// Its place in section 4: by its change, the row's record before those of
-    /// its references.
-    pub fn order(&self) -> (WriteId, RowId, Option<(String, coven_merge::ForeignKey)>) {
+    /// Its place in its section: by its row, then its write, the change's own
+    /// record before those of its references.
+    pub fn order(&self) -> (RowId, WriteId, Option<(String, coven_merge::ForeignKey)>) {
         let reference = self.reference.as_ref();
         (
-            self.change.write,
             self.change.row.clone(),
+            self.change.write,
             reference.map(|lost| (lost.column.clone(), lost.foreign_key.clone())),
         )
     }

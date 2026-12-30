@@ -9,6 +9,7 @@ use coven_format::authorship::{
     root_of_hashes, Attestation, AttestedLeaf, CellKind, Creation, Evidence, Leaf, Multiproof,
 };
 use coven_format::snapshot::{section, SnapshotHeader};
+use coven_format::snapshot_rows::ListedRow;
 use coven_format::write_sources::ChangeId;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{Cell, ColumnValue, RowId, RowState};
@@ -154,6 +155,10 @@ fn add_row(header: &mut SnapshotHeader, records: &mut Vec<SnapshotRecord>, write
         &oracle,
     )
     .unwrap();
+    let last_listed =
+        records.iter().rposition(|record| matches!(record, SnapshotRecord::Listed(_))).unwrap();
+    let listed = ListedRow { table: row.table.clone(), key: row.key.clone() };
+    records.insert(last_listed + 1, SnapshotRecord::Listed(listed));
     let last_row =
         records.iter().rposition(|record| matches!(record, SnapshotRecord::Merge(_))).unwrap();
     let SnapshotRecord::Merge(mut merged) = records[last_row].clone() else { unreachable!() };
@@ -163,6 +168,7 @@ fn add_row(header: &mut SnapshotHeader, records: &mut Vec<SnapshotRecord>, write
         records.iter().rposition(|record| matches!(record, SnapshotRecord::Creation(_))).unwrap();
     let creation = Creation { row: row.clone(), write, creator: ChangeId { write, row } };
     records.insert(last_creation + 1, SnapshotRecord::Creation(creation));
+    header.counts[section::LISTED] += 1;
     header.counts[section::MERGE] += 1;
     header.counts[section::CREATION] += 1;
 }

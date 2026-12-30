@@ -45,11 +45,11 @@ async fn a_snapshot_round_trips_rows_history_and_excluded_changes() {
     receiver.receive(excluded.clone().into()).await.unwrap();
     let (header, snapshot) = decode(&frames(&receiver, Audience::Store).await);
     assert_eq!(header.schema_version, 2);
-    assert_eq!(header.covers, 7);
+    assert_eq!(header.through, 7);
     // The second insert sets each cell and supplies the generation, so the
     // three changes before it have an entry each. The excluded edit has a loss
     // and no entry.
-    assert_eq!(&header.counts[..5], &[6, 3, 1, 1, 3]);
+    assert_eq!(&header.counts[..=section::PAST_CHANGE], &[6, 3, 1, 1, 1, 3]);
     let merged = snapshot
         .iter()
         .find_map(|record| match record {
@@ -117,7 +117,7 @@ async fn a_snapshot_leaves_out_this_devices_unsent_writes() {
     sql(&device, "INSERT INTO notes VALUES('unsent','written here','')").await.unwrap();
     assert_eq!(count(&device, "_coven_uploads"), 1);
     let (header, snapshot) = decode(&capture(&device, id(Audience::Store)).await);
-    assert_eq!(header.covers, 1);
+    assert_eq!(header.through, 1);
     let rows: Vec<_> = snapshot
         .iter()
         .filter_map(|record| match record {
@@ -126,6 +126,15 @@ async fn a_snapshot_leaves_out_this_devices_unsent_writes() {
         })
         .collect();
     assert_eq!(rows, [Value::Text("from the sender".into())]);
+    // Its key isn't in the list of rows either: no slot has the edit.
+    let listed: Vec<_> = snapshot
+        .iter()
+        .filter_map(|record| match record {
+            SnapshotRecord::Listed(row) => Some((row.table.as_str(), row.key.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(listed, [("notes", records(&sender)[0].parts[0].rows[0].row.key.clone())]);
     let writes: Vec<_> = snapshot
         .iter()
         .filter_map(|record| match record {
@@ -220,6 +229,7 @@ async fn circle_snapshot_has_only_its_rows_and_reference_metadata() {
                 );
             }
             SnapshotRecord::Column(column) => assert_eq!(column.table, "notes"),
+            SnapshotRecord::Listed(row) => assert_eq!(row.table, "notes"),
             SnapshotRecord::Write(_) | SnapshotRecord::Claim(_) => {}
             SnapshotRecord::PastChange(past) => assert_eq!(past.change.row.audience, circle),
             SnapshotRecord::Creation(creation) => assert_eq!(creation.row.audience, circle),
@@ -243,6 +253,8 @@ impl coven_foundation::task::CarriesBug for Refused {
 async fn output_errors_and_panics_release_the_reader_transaction() {
     let store = TestStore::new();
     let database = store.schema(notes(), NOTES).await.unwrap();
+    sql(&database, "INSERT INTO notes VALUES('m','landed','')").await.unwrap();
+    database.receive(records(&database)[0].clone().into()).await.unwrap();
     let refused_prefix = database
         .write_snapshot(
             id(Audience::Store),
@@ -267,7 +279,7 @@ async fn output_errors_and_panics_release_the_reader_transaction() {
         "{panicked:?}"
     );
     sql(&database, "INSERT INTO notes VALUES('n','still open','')").await.unwrap();
-    assert_eq!(decode(&frames(&database, Audience::Store).await).0.counts[section::MERGE], 1);
+    assert_eq!(decode(&frames(&database, Audience::Store).await).0.counts[section::MERGE], 2);
     database.close().await.unwrap();
 }
 

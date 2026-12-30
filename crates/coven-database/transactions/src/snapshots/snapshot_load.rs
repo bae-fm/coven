@@ -246,7 +246,7 @@ fn load_once<P: coven_database_base::PendingValue>(
                         .map_err(|error| refused(id.clone(), error))?;
                     installed.push(id.clone());
                     coven_database_domains::staging::staged_rows::replace(database, &id.audience)?;
-                    coverage.loaded(id.audience.clone(), header.covers)?;
+                    coverage.loaded(id.audience.clone(), header.through)?;
                     crate::migrations::raise_capture::loaded(
                         database,
                         &id.audience,
@@ -523,7 +523,7 @@ pub fn read(
             record @ (SnapshotRecord::Admin(_)
             | SnapshotRecord::KeyCopy(_)
             | SnapshotRecord::Announcement(_)
-            | SnapshotRecord::Claim(_)) => keep_history(database, &record, header.covers)?,
+            | SnapshotRecord::Claim(_)) => keep_history(database, &record, header.through)?,
             SnapshotRecord::Migration(migration) => {
                 coven_database_domains::history::shared_reads::keep(database, &migration)?
             }

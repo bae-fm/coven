@@ -140,7 +140,7 @@ async fn snapshots_of_version_one_load_into_it() {
     let (_source_store, source, circle, store_frames) = version_one().await;
     let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let state = source.store_state().await.unwrap();
-    let target = circle.prefix.covers.max(store_frames.prefix.covers);
+    let target = circle.prefix.through.max(store_frames.prefix.through);
     let mut snapshots = Vec::new();
     for snapshot in [&store_frames, &circle] {
         let (id, _, _) = snapshot.input();
@@ -363,7 +363,7 @@ async fn a_rebuild_reads_the_store_only_through_its_input_slot() {
     let store = TestStore::new();
     let app = open_app(&store).await;
     let (_source_store, source, circle, store_frames) = version_one().await;
-    let first = circle.prefix.covers.min(store_frames.prefix.covers);
+    let first = circle.prefix.through.min(store_frames.prefix.through);
     let mut writes = Vec::new();
     for (position, audience) in
         [(2, Audience::Store), (3, Audience::Store), (4, Audience::Circle(garden()))]

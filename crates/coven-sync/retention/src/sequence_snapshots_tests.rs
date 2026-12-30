@@ -161,34 +161,35 @@ async fn a_large_snapshot_is_followed_after_k_times_its_size_in_slots() {
 }
 
 /// The announcement of the snapshot the gap is measured from counts nothing
-/// toward the next one. A store whose names have one character each has a
-/// snapshot so small that k × S is below that announcement's slot, and it takes
-/// no snapshot after a snapshot while it is idle.
+/// toward the next one. The slot of a note written after the snapshot is below
+/// k × S, and the store takes no snapshot, though the two slots together reach
+/// k × S.
 #[tokio::test]
-async fn an_idle_store_takes_no_snapshot_for_the_last_ones_announcement() {
+async fn the_last_snapshots_announcement_counts_nothing_toward_the_next_one() {
     let group = RetentionGroup::new();
-    let ana = group.device(1).await;
-    ana.sequence
-        .decide_creation_through(
-            &(group.ids.clone() as coven_foundation::id_source::IdSourceRef),
-            coven_sync_operations::creation_operation,
-            "s",
-            "a",
-            vec![],
-            &group.ring,
-        )
+    let ana = group.created().await;
+    ana.database
+        .write(|sql| {
+            sql.execute("INSERT INTO notes VALUES('a',?1)", ["x".repeat(3 * 1024)])?;
+            Ok(())
+        })
         .await
         .unwrap();
-    group.create(&ana).await;
+    ana.retention.pass().await.unwrap();
     ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let taken = newest(&ana).await.unwrap();
     let (slot, covers, id) = &taken;
     let path = coven_sync_objects::snapshot_object::path(group.store, id).unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
-    let announcement = sealed(&group, *covers, slot.get()).await;
     let gap = size * super::SNAPSHOT_GAP_PERCENT / 100;
-    assert!(announcement >= gap, "the announcement is {announcement} bytes, the gap {gap}");
+    insert(&ana.database, "b", "small").await;
     ana.retention.pass().await.unwrap();
+    let announcement = sealed(&group, *covers, slot.get()).await;
+    let written = sealed(&group, slot.get(), ana.database.applied_slot().await.unwrap()).await;
+    assert!(
+        written > 0 && written < gap && written + announcement >= gap,
+        "the note's slot is {written} bytes, the announcement's {announcement}, the gap {gap}"
+    );
     ana.retention.pass().await.unwrap();
     assert_eq!(newest(&ana).await.unwrap(), taken);
     ana.database.close().await.unwrap();

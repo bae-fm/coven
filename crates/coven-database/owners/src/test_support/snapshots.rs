@@ -119,7 +119,8 @@ pub fn prefix(header: &SnapshotHeader) -> coven_format::sealed_snapshot::Snapsho
     coven_format::sealed_snapshot::SnapshotObjectPrefix {
         audience: header.id.audience.clone(),
         key: coven_foundation::id_source::KeyId(uuid::Uuid::from_u128(1)),
-        covers: header.covers,
+        after: header.after,
+        through: header.through,
         purpose: coven_format::sequence::Purpose::Ordinary,
     }
 }
@@ -223,7 +224,7 @@ pub async fn load_one_by<R: std::io::Read + Send + 'static>(
     plaintext: R,
     authorship: Arc<dyn coven_database_domains::Authorship>,
 ) -> Result<(), coven_database_base::DbError> {
-    let target = prefix.covers;
+    let target = prefix.through;
     let staged =
         crate::test_utils::stage_plaintext(database, expected.clone(), prefix, plaintext).await?;
     load_staged(database, expected, target, staged, authorship).await
@@ -311,7 +312,7 @@ pub async fn load_raised(
     snapshot: &SnapshotFrames,
 ) -> coven_database_base::Boundary {
     let header = decode(snapshot).0;
-    let entry = coven_merge::slot(header.covers + 1);
+    let entry = coven_merge::slot(header.through + 1);
     let boundary = coven_database_base::Boundary::SchemaChange(coven_database_base::StoreVersion {
         number: header.schema_version,
         snapshot: header.id.clone(),
@@ -332,7 +333,7 @@ pub async fn load_raised(
     reload.target = entry.get();
     reload.boundaries = vec![coven_database_transactions::BoundaryCoverage {
         boundary: boundary.clone(),
-        included: header.covers,
+        included: header.through,
     }];
     reload.slots = vec![coven_database_transactions::IncomingSlot {
         digest: [0x31; 32],
@@ -341,7 +342,7 @@ pub async fn load_raised(
             device: header.id.device,
             claim: 1,
             author: crate::test_support::member(1),
-            after: header.covers,
+            after: header.through,
         },
         content: coven_database_transactions::SlotContent::Admin {
             original: crate::test_support::admin_original(entry, &change),

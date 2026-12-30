@@ -176,7 +176,8 @@ impl RebuildDatabase {
                 let prefix = coven_format::sealed_snapshot::SnapshotObjectPrefix {
                     audience,
                     key,
-                    covers: header.covers,
+                    after: header.after,
+                    through: header.through,
                     purpose: coven_format::sequence::Purpose::Ordinary,
                 };
                 prefixes.send(prefix).ok().ok_or(ExportStopped)

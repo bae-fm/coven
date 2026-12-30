@@ -663,7 +663,8 @@ async fn snapshot_claim_digests_survive_loading_and_writing() {
     let prefix = SnapshotObjectPrefix {
         audience: Audience::Store,
         key: coven_foundation::id_source::KeyId(uuid::Uuid::from_u128(1)),
-        covers: 2,
+        after: 0,
+        through: 2,
         purpose: Purpose::Ordinary,
     };
     let claims = vec![
@@ -675,7 +676,8 @@ async fn snapshot_claim_digests_survive_loading_and_writing() {
     let (mut encoder, mut bytes) = SnapshotEncoder::start(SnapshotHeader {
         id: id.clone(),
         schema_version: 1,
-        covers: prefix.covers,
+        after: prefix.after,
+        through: prefix.through,
         counts,
     })
     .unwrap();
