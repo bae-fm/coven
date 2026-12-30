@@ -25,8 +25,11 @@ const ROWS: usize = 5_000;
 const EDITS: usize = 10;
 /// The edited rows of one write.
 const ROWS_PER_WRITE: usize = 500;
-/// The writes that edit one row each.
-const SINGLE_EDITS: usize = 200;
+/// The writes that edit one row each, a different row for each write. Some of
+/// them wait milliseconds for background work. Among a few hundred writes, which
+/// run in about 100 ms, the share that waits varies, and the middle time varies
+/// with it. Among this many it stays steady.
+const SINGLE_EDITS: usize = 4_000;
 
 /// The columns that an edit sets.
 #[derive(Clone, Copy)]
@@ -105,17 +108,15 @@ async fn phone_edit(mac: &CovenHandle, phone: &CovenHandle, turn: usize) {
     passed(mac).await;
 }
 
-/// How long edits take.
+/// How long the edits of `EDITS` turns take.
 struct Times {
     /// To commit one row of a write of `ROWS_PER_WRITE`.
     commit: Duration,
     /// For the other device's pass that reads the edits, for each row.
     read: Duration,
-    /// To commit a write that edits one row, as a person makes it: the median.
-    one_edit: Duration,
 }
 
-/// The Mac edits each row in `EDITS` turns, and then some rows one at a time.
+/// The Mac edits each row in `EDITS` turns.
 async fn edit_rows(
     mac: &CovenHandle,
     phone: &CovenHandle,
@@ -135,15 +136,19 @@ async fn edit_rows(
             phone_edit(mac, phone, turn).await;
         }
     }
-    let mut single = Vec::new();
-    for turn in 0..SINGLE_EDITS {
-        single.push(edit(mac, turn..turn + 1, 100 + turn, columns).await);
-    }
-    single.sort();
-    passed(mac).await;
-    passed(phone).await;
     let edits = (ROWS * EDITS) as u32;
-    Times { commit: committing / edits, read: reading / edits, one_edit: single[SINGLE_EDITS / 2] }
+    Times { commit: committing / edits, read: reading / edits }
+}
+
+/// How long the Mac takes to commit a write that edits one row, as a person
+/// makes it: the median.
+async fn one_edit(mac: &CovenHandle, columns: Columns) -> Duration {
+    let mut times = Vec::new();
+    for turn in 0..SINGLE_EDITS {
+        times.push(edit(mac, turn..turn + 1, 100 + turn, columns).await);
+    }
+    times.sort();
+    times[SINGLE_EDITS / 2]
 }
 
 async fn measure(case: Case) {
@@ -195,7 +200,7 @@ async fn measure(case: Case) {
     passed(&phone).await;
 
     let times = match case.edited {
-        Some(columns) => Some(edit_rows(&mac, &phone, columns, case.phone_writes).await),
+        Some(columns) => Some((columns, edit_rows(&mac, &phone, columns, case.phone_writes).await)),
         None => None,
     };
     if case.phone_writes {
@@ -223,7 +228,10 @@ async fn measure(case: Case) {
             println!("    {:>7.1} {name}", *bytes as f64 / ROWS as f64);
         }
     }
-    if let Some(Times { commit, read, one_edit }) = times {
+    // After the sizes: a row edited alone leaves cells that name a write of their
+    // own, whose row in `_coven_writes` stays.
+    if let Some((columns, Times { commit, read })) = times {
+        let one_edit = one_edit(&mac, columns).await;
         report_time(&format!("edited_store/{}/commit_per_row", case.name), commit);
         report_time(&format!("edited_store/{}/read_per_row", case.name), read);
         report_time(&format!("edited_store/{}/one_edit", case.name), one_edit);
