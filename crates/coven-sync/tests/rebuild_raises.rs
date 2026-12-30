@@ -515,10 +515,11 @@ enum Updates {
     InOneOpen,
 }
 
-/// Ana makes Garden on version 2 while the store is at version 1, and Ben, on
-/// version 3 when he is added to it, rebuilds it: version 2 runs over the store
-/// alone, inserting a row and renaming the table of a landed one, and version 3
-/// copies both rows' titles into Garden's pin (§18.3).
+/// Ana makes Garden on version 2 while the store is at version 1, and adds Ben,
+/// who reads that only after his update to version 3, so he rebuilds Garden:
+/// version 2 runs over the store alone, inserting a row and renaming the table
+/// of a landed one, and version 3 copies both rows' titles into Garden's pin
+/// (§18.3).
 async fn a_rebuild_after_a_migration_inserts_and_renames(updates: Updates) {
     let group = Group::new();
     let (ana, mut ben) = group.admitted().await;
