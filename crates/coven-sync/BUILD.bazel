@@ -5196,21 +5196,9 @@ rust_test(
     edition = "2021",
     version = "0.1.0",
     rustc_env = {"CARGO_PKG_NAME": "coven-sync"},
-    crate_features = select({
-        "//bazel/config:dev": [
-            "test-utils",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "test-utils",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "test-utils",
-        ],
-        "//bazel/config:android_arm64": [
-            "test-utils",
-        ],
-        "//conditions:default": [],
-    }),
+    crate_features = [
+        "test-utils",
+    ],
     deps = select({
         "//bazel/config:dev": [
             "//crates/coven-crypto:coven-crypto",
@@ -5314,20 +5302,8 @@ rust_test(
         ],
         "//conditions:default": [],
     }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [],
-        "//bazel/config:linux_x86_64": [],
-        "//bazel/config:windows_x86_64": [],
-        "//bazel/config:android_arm64": [],
-        "//conditions:default": [],
-    }),
-    aliases = select({
-        "//bazel/config:dev": {},
-        "//bazel/config:linux_x86_64": {},
-        "//bazel/config:windows_x86_64": {},
-        "//bazel/config:android_arm64": {},
-        "//conditions:default": {},
-    }),
+    proc_macro_deps = [],
+    aliases = {},
     data = [
         "//crates/coven-crypto:files",
         "//crates/coven-database:files",
