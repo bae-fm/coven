@@ -10188,7 +10188,7 @@ again.
 | a fetch's bytes fail their check, and a second fetch returns other bytes | the `Storage` category `Corrupted` | the next read or pin tries again (§19.1) |
 | authenticated bytes disagree with the record's content hash | `Refused(ContentHash)` | as above |
 | writing the local cache fails | `Failed(DiskFull)`, `Failed(DiskDenied)` or `Failed(DiskOther)`, by the operating system error behind it | |
-| the database fails | `Failed(Database)` | |
+| the database fails | `Failed(DiskFull)` when SQLite found the disk full, else `Failed(Database)` | |
 
 No failed range is marked cached or pinned. A read of a file on this device
 only with no upload records nothing: there is no work to retry, and its error,
@@ -13104,9 +13104,12 @@ read, never a refusal.
   by each other build, since only another build declares other tables.
 - A refused slot stops the device under §5.4's rule. No later floor, reset or
   admin entry can get past the refusal.
-- A failed database transaction keeps the old state and applied slot. A
-  damaged database reports `Failed(LocalFailure::Database)`, with
-  `DbError::DamagedDatabase` as the cause on the call (§19.3).
+- A failed database transaction keeps the old state and applied slot. When
+  SQLite finds the disk full, coven reports `Failed(LocalFailure::DiskFull)`,
+  the category it also gives when a file operation finds the disk full. The
+  person fixes both by making room. A damaged database reports
+  `Failed(LocalFailure::Database)`, with `DbError::DamagedDatabase` as the
+  cause on the call (§19.3).
 - A local failure says nothing about the slot being applied. Say Ben's phone
   locks while it applies Ana's write at slot 60, and the keychain refuses to
   save his keys. Slot 60 doesn't block: the pass fails, keeping the old state,
@@ -17997,8 +18000,8 @@ the constraint or foreign key (§9, §15.1, §15.2, Appendix A).
 | `Keep` (a pending subject) | a pin coven keeps for a file kept here; its failures retry under the shared backoff | §17.7, §17.8 |
 | `Original { path, failure }` | a move's original is missing, and the move waits for it, or changed, and the move failed | §17.3 |
 | `Refused(Decryption)`, `Refused(ContentHash)` | a complete chunk failed authentication; authenticated bytes disagree with the content hash | §17.7 |
-| `Failed(DiskFull)`, `Failed(DiskDenied)`, `Failed(DiskOther)`, `Failed(Database)` | writing the local cache failed; the database failed | §17.7 |
-| `Failed(LocalFailure::Database)` | a database failure, with its cause on the call: `DbError::DamagedDatabase` for a damaged database | §19.1 |
+| `Failed(DiskFull)`, `Failed(DiskDenied)`, `Failed(DiskOther)`, `Failed(Database)` | writing the local cache failed; the database failed, with `DiskFull` when SQLite found the disk full | §17.7 |
+| `Failed(LocalFailure::Database)` | a database failure other than a full disk, with its cause on the call: `DbError::DamagedDatabase` for a damaged database | §19.1 |
 | `Failed(LocalFailure::Shutdown)` | the runtime shut down and dropped the work, which the next process runs again | api.md E15 |
 | `Failed(LocalFailure::Bug)` | coven's own code broke its rule or panicked; the work retries under backoff and fails again until the bug is fixed | api.md E15 |
 | `RebuildFailed` | an app's migration can't run over an audience's landed rows, so its rebuild waits for an updated app or another device's raise | §18.3 |

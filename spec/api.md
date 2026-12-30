@@ -2149,9 +2149,16 @@ pub enum DbError {
 impl DbError {
     /// Whether the disk under the store caused this failure: its files could
     /// not be read or kept (`Disk`), or SQLite found the disk full, failing,
-    /// read-only or damaged, also under a failed rollback. Any other failure
-    /// is not the disk's.
+    /// read-only or damaged. Any other failure is not the disk's. A failure
+    /// that wraps another counts as the wrapped one: a snapshot's body
+    /// (`SnapshotError::Body`), a fill's SQL (`FillFailed`), the operation beside a failed rollback or a
+    /// failed removal of staged records, the write beside a failed removal
+    /// of released bytes, and the cause in `CheckpointFailed`,
+    /// `StatisticsFailed`, `MemoryJudgingFailed` or `StatePersistence`.
     pub fn is_disk(&self) -> bool;
+
+    /// Whether SQLite found the disk full, also inside those wrappers.
+    pub fn is_disk_full(&self) -> bool;
 }
 
 /// Whether SQLite failed because of the disk under it, from its error code:
@@ -6796,7 +6803,9 @@ pub enum SyncError {
     /// A local invariant or resource failed: the database refusing sync's
     /// own requests (`Database`), local files, directories or the store lock
     /// (`DiskFull`, `DiskDenied` or `DiskOther`, read from the operating
-    /// system error in the cause's chain), or the operation worker stopping on its journal
+    /// system error in the cause's chain), a database call of a rebuild or a
+    /// file read (`DiskFull` when SQLite found the disk full, else
+    /// `Database`), or the operation worker stopping on its journal
     /// (`Operation`). The public category is also recorded as
     /// PendingReason::Failed; the initiating call retains the native cause.
     /// Callers failed by one cause, such as a stopped worker's waiters, share it.
@@ -6978,7 +6987,8 @@ pub enum FileSourceFailure {
 /// Durable local categories; the failing call also retains its native typed cause.
 pub enum LocalFailure {
     Database,
-    /// Local file access failed because the disk is full or its quota is spent.
+    /// Local file access failed because the disk is full or its quota is
+    /// spent, or SQLite found the disk full.
     DiskFull,
     /// ...because the operating system refused this process the file or
     /// folder, or the volume is read-only.

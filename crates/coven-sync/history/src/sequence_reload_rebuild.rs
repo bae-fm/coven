@@ -158,9 +158,10 @@ fn circle_starts_empty_after(session: &Session, audience: &Audience) -> u64 {
     }
 }
 
-/// A rebuild's failure, kept with its cause as a database failure.
+/// A rebuild's failure, kept with its cause under its category.
 fn failed(error: RebuildError) -> SyncError {
-    SyncError::Failed { failure: coven_sync_base::LocalFailure::Database, source: Arc::new(error) }
+    let failure = coven_sync_base::LocalFailure::of_rebuild(&error);
+    SyncError::Failed { failure, source: Arc::new(error) }
 }
 
 fn cutoffs(history: &History) -> Vec<(coven_merge::Slot, coven_format::admin::StoreChange)> {

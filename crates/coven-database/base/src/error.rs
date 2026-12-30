@@ -826,12 +826,36 @@ impl DbError {
     /// read-only or damaged. A failure of any other kind, and one that
     /// names no disk error, is not the disk's.
     pub fn is_disk(&self) -> bool {
-        match self {
+        match self.cause() {
             Self::Disk(_) => true,
             Self::Sqlite(error) => sqlite_error_is_disk(error),
-            Self::Rollback { operation, .. } => operation.is_disk(),
-            Self::FillFailed { source, .. } => source.is_disk(),
             _ => false,
+        }
+    }
+
+    /// Whether SQLite found the disk full.
+    pub fn is_disk_full(&self) -> bool {
+        matches!(self.cause(), Self::Sqlite(error)
+            if error.sqlite_error_code() == Some(sqlive::rusqlite::ErrorCode::DiskFull))
+    }
+
+    /// The failure that this one wraps: the load's over a snapshot's body or
+    /// a fill's SQL, the operation's beside a rollback or a removal that
+    /// failed too, or the one that failed the handle. Itself when it wraps
+    /// none.
+    fn cause(&self) -> &Self {
+        match self {
+            Self::Rollback { operation, .. } | Self::StagingCleanup { operation, .. } => {
+                operation.cause()
+            }
+            Self::FileCleanup { write: Err(write), .. } => write.cause(),
+            Self::Snapshot(crate::SnapshotError::Body { error, .. }) => error.cause(),
+            Self::FillFailed { source, .. } => source.cause(),
+            Self::CheckpointFailed(cause)
+            | Self::StatisticsFailed(cause)
+            | Self::MemoryJudgingFailed(cause)
+            | Self::StatePersistence(cause) => cause.cause(),
+            error => error,
         }
     }
 }

@@ -35,6 +35,7 @@ coven-foundation = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 tempfile.workspace = true
 uuid.workspace = true
+sqlive.workspace = true
 
 [lints]
 workspace = true

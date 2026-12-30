@@ -200,13 +200,15 @@ impl<M: FilesMode> FilesInner<M> {
             (_, FileReadError::Disk(error)) => PendingReason::Failed(LocalFailure::of_disk(error)),
             (_, FileReadError::Lock(error)) => PendingReason::Failed(LocalFailure::of_disk(error)),
             (_, FileReadError::Bug(_)) => PendingReason::Failed(LocalFailure::Bug),
+            (_, FileReadError::Database(error)) => {
+                PendingReason::Failed(LocalFailure::of_database(error))
+            }
             // A file only on another device is refused before any work it
             // could record, so these name a local invariant failing, as does
             // sync's own work failing to record what a read settled.
             (
                 _,
-                FileReadError::Database(_)
-                | FileReadError::Sync(_)
+                FileReadError::Sync(_)
                 | FileReadError::RangeOutOfBounds { .. }
                 | FileReadError::DeviceOnly { .. },
             ) => PendingReason::Failed(LocalFailure::Database),

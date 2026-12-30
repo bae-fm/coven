@@ -179,6 +179,94 @@ fn a_full_disk_is_told_from_a_refused_file_and_from_any_other_disk_failure() {
     assert_eq!(crate::LocalFailure::of_disk(&cleaned), crate::LocalFailure::DiskDenied);
 }
 
+/// SQLite's full disk is a full disk, however the database call wraps it,
+/// and any other failure of the database is the database's (§19.1).
+#[test]
+fn sqlites_full_disk_is_a_full_disk() {
+    let full = || {
+        DbError::Sqlite(coven_database::SqliteError::SqliteFailure(
+            sqlive::rusqlite::ffi::Error {
+                code: sqlive::rusqlite::ErrorCode::DiskFull,
+                extended_code: 13,
+            },
+            None,
+        ))
+    };
+    let body = |error| {
+        DbError::Snapshot(coven_database::SnapshotError::Body {
+            snapshot: coven_format::admin::SnapshotId {
+                audience: coven_merge::Audience::Store,
+                device: DeviceId(1),
+                number: 1,
+            },
+            error: Box::new(error),
+            staged: None,
+        })
+    };
+    let staged = DbError::StagingCleanup { operation: Box::new(full()), cleanup: Box::new(full()) };
+    for error in [full(), body(full()), staged] {
+        assert_eq!(SyncError::from(error).local_failure(), crate::LocalFailure::DiskFull);
+    }
+    // A load of no stored object leaves its body's error as the database's.
+    let damaged = SyncError::from(body(DbError::DamagedDatabase));
+    assert!(matches!(damaged, SyncError::Database(DbError::DamagedDatabase)), "{damaged:?}");
+    assert_eq!(damaged.local_failure(), crate::LocalFailure::Database);
+}
+
+/// A rebuild's failure is the disk's when a file or a folder met the full
+/// disk, or SQLite did, at each place a rebuild can find it.
+#[test]
+fn a_rebuild_that_finds_the_disk_full_is_a_full_disk() {
+    use coven_database::{CovenSchemaError, MigrationError, OpenError, RebuildError};
+    use coven_foundation::files::{FileError, SettingsError, StoreLockError};
+    let database = || {
+        DbError::Sqlite(coven_database::SqliteError::SqliteFailure(
+            sqlive::rusqlite::ffi::Error {
+                code: sqlive::rusqlite::ErrorCode::DiskFull,
+                extended_code: 13,
+            },
+            None,
+        ))
+    };
+    let file = || FileError::Io {
+        operation: "create",
+        path: std::path::PathBuf::from("rebuild"),
+        source: Box::new(std::io::Error::from(std::io::ErrorKind::StorageFull)),
+    };
+    let source = || Box::new(database());
+    for error in [
+        RebuildError::Database(database()),
+        RebuildError::Open(OpenError::Database(database())),
+        RebuildError::Open(OpenError::CovenSchema(CovenSchemaError::Failed { source: source() })),
+        RebuildError::Open(OpenError::Migration(MigrationError::Failed {
+            version: 1,
+            name: "library",
+            source: source(),
+        })),
+        RebuildError::Export(coven_database::SnapshotWriteError::Database(database())),
+        RebuildError::Directory(SettingsError::File(file())),
+        RebuildError::Open(OpenError::Settings(SettingsError::File(file()))),
+        RebuildError::Open(OpenError::Lock(StoreLockError::File(file()))),
+        RebuildError::Folder(file()),
+        RebuildError::Cleanup {
+            operation: Box::new(RebuildError::Folder(file())),
+            cleanup: Box::new(RebuildError::Database(DbError::DamagedDatabase)),
+        },
+    ] {
+        assert_eq!(
+            crate::LocalFailure::of_rebuild(&error),
+            crate::LocalFailure::DiskFull,
+            "{error}"
+        );
+    }
+    let locked = RebuildError::Open(OpenError::Lock(StoreLockError::AlreadyOpen(
+        coven_storage::test_utils::STORE_ID,
+    )));
+    assert_eq!(crate::LocalFailure::of_rebuild(&locked), crate::LocalFailure::DiskOther);
+    let damaged = RebuildError::Database(DbError::DamagedDatabase);
+    assert_eq!(crate::LocalFailure::of_rebuild(&damaged), crate::LocalFailure::Database);
+}
+
 #[test]
 fn one_failure_shared_by_several_receivers_keeps_one_cause_and_its_category() {
     let (failure, source) = SyncError::Database(DbError::DamagedDatabase).into_shared();

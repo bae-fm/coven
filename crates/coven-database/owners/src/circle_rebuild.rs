@@ -6,7 +6,7 @@
 
 use super::builder::OpenInputs;
 use super::{DatabaseBuilder, StoreDatabase};
-use coven_database_base::{DbError, MigrationError, OpenError, SyncedTable};
+use coven_database_base::{CovenSchemaError, DbError, MigrationError, OpenError, SyncedTable};
 use coven_database_transactions::migrations::migration::MigrationKind;
 use coven_database_transactions::{Migration, SnapshotWriteError};
 use coven_foundation::clock::ClockRef;
@@ -52,6 +52,36 @@ pub enum RebuildError {
 }
 
 impl RebuildError {
+    /// The failed database call that ended the rebuild, when one did.
+    pub fn database_error(&self) -> Option<&DbError> {
+        match self {
+            Self::Database(error)
+            | Self::Open(OpenError::Database(error))
+            | Self::Export(SnapshotWriteError::Database(error)) => Some(error),
+            Self::Open(
+                OpenError::Migration(MigrationError::Failed { source, .. })
+                | OpenError::CovenSchema(CovenSchemaError::Failed { source }),
+            ) => Some(source),
+            Self::Cleanup { operation, .. } => operation.database_error(),
+            Self::NotBelow { .. }
+            | Self::Open(
+                OpenError::Migration(
+                    MigrationError::NotContiguous { .. } | MigrationError::SchemaTooNew { .. },
+                )
+                | OpenError::CovenSchema(
+                    CovenSchemaError::ReadOnly | CovenSchemaError::SchemaTooNew { .. },
+                )
+                | OpenError::Settings(_)
+                | OpenError::Lock(_)
+                | OpenError::MissingConfiguration { .. }
+                | OpenError::Bug(_),
+            )
+            | Self::Export(SnapshotWriteError::Format(_) | SnapshotWriteError::Output(_))
+            | Self::Directory(_)
+            | Self::Folder(_) => None,
+        }
+    }
+
     /// Whether the app's migration can't run over the rows the rebuild made, or its
     /// converter over a landed change. Neither the rows as of a marker's place nor
     /// the change can differ later, so the same migration fails on them each time. A full disk, a busy file or a bug is none of these (§18.3).

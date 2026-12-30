@@ -54,9 +54,28 @@ fn a_database_failure_says_whether_the_disk_caused_it() {
     assert!(DbError::Sqlite(sqlite(sqlive::rusqlite::ErrorCode::ReadOnly)).is_disk());
     assert!(!DbError::Sqlite(sqlite(sqlive::rusqlite::ErrorCode::ConstraintViolation)).is_disk());
     assert!(!DbError::StoreClosed.is_disk());
-    let rolled_back = DbError::Rollback {
-        operation: Box::new(DbError::Sqlite(sqlite(sqlive::rusqlite::ErrorCode::DiskFull))),
-        rollback: sqlite(sqlive::rusqlite::ErrorCode::DiskFull),
-    };
-    assert!(rolled_back.is_disk());
+    let full = || DbError::Sqlite(sqlite(sqlive::rusqlite::ErrorCode::DiskFull));
+    let wrapped = [
+        DbError::Rollback {
+            operation: Box::new(full()),
+            rollback: sqlite(sqlive::rusqlite::ErrorCode::DiskFull),
+        },
+        DbError::FileCleanup { write: Err(Box::new(full())), failures: vec![] },
+        DbError::StagingCleanup { operation: Box::new(full()), cleanup: Box::new(full()) },
+        DbError::Snapshot(crate::SnapshotError::Body {
+            snapshot: coven_format::admin::SnapshotId {
+                audience: coven_merge::Audience::Store,
+                device: coven_foundation::id_source::DeviceId(1),
+                number: 1,
+            },
+            error: Box::new(full()),
+            staged: None,
+        }),
+        DbError::CheckpointFailed(std::sync::Arc::new(full())),
+        DbError::FillFailed { fill: "titles".into(), source: Box::new(full()) },
+    ];
+    for error in wrapped {
+        assert!(error.is_disk() && error.is_disk_full(), "{error:?}");
+    }
+    assert!(!DbError::Sqlite(sqlite(sqlive::rusqlite::ErrorCode::ReadOnly)).is_disk_full());
 }

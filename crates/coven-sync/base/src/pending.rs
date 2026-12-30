@@ -2,8 +2,9 @@
 
 use super::pending_encoding as encoding;
 use crate::{OperationId, OperationKind, Refusal};
-use coven_database::{BuildId, PendingValue};
+use coven_database::{BuildId, OpenError, PendingValue, RebuildError};
 use coven_format::{admin::SnapshotId, path::ObjectPath};
+use coven_foundation::files::{SettingsError, StoreLockError};
 use coven_foundation::id_source::{DeviceId, FileId, KeyId, MemberId, ObjectId};
 use coven_merge::{Audience, Slot, WriteId};
 use coven_storage::{CloudProvider, RetainedAccess, StorageFailure};
@@ -187,7 +188,7 @@ pub enum LocalFailure {
     /// Database state or persistence failed.
     Database,
     /// Local file access failed because the disk is full or its quota is
-    /// spent.
+    /// spent, or SQLite found the disk full.
     DiskFull,
     /// Local file access failed because the operating system refused this
     /// process the file or folder, or the volume is read-only.
@@ -212,6 +213,42 @@ pub enum LocalFailure {
 }
 
 impl LocalFailure {
+    /// The category of a failed database call: `DiskFull` when SQLite found
+    /// the disk full (§19.1), `Database` for any other failure.
+    pub fn of_database(error: &coven_database::DbError) -> Self {
+        if error.is_disk_full() {
+            Self::DiskFull
+        } else {
+            Self::Database
+        }
+    }
+
+    /// The category of a failed rebuild (§18.3): `of_disk`'s for a failed
+    /// file operation, `DiskOther` for any other failure of its folder,
+    /// settings or lock, `of_database`'s for a database call, and `Database`
+    /// for the rest.
+    pub fn of_rebuild(error: &RebuildError) -> Self {
+        match error {
+            // Settings and locks name their file's failure without linking it
+            // as their cause, so it is taken out of them here.
+            RebuildError::Folder(file)
+            | RebuildError::Directory(SettingsError::File(file))
+            | RebuildError::Open(
+                OpenError::Settings(SettingsError::File(file))
+                | OpenError::Lock(StoreLockError::File(file)),
+            ) => Self::of_disk(file),
+            RebuildError::Directory(SettingsError::Bug(_))
+            | RebuildError::Open(
+                OpenError::Settings(SettingsError::Bug(_))
+                | OpenError::Lock(StoreLockError::Bug(_)),
+            ) => Self::Bug,
+            RebuildError::Directory(_)
+            | RebuildError::Open(OpenError::Settings(_) | OpenError::Lock(_)) => Self::DiskOther,
+            RebuildError::Cleanup { operation, .. } => Self::of_rebuild(operation),
+            error => error.database_error().map_or(Self::Database, Self::of_database),
+        }
+    }
+
     /// The disk failure `error` is, read from the operating system error
     /// first in its chain of causes: a full disk or spent quota, a refusal
     /// of access or a read-only volume, or anything else.
