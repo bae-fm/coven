@@ -649,7 +649,7 @@ table_macros = [
     "coven_file_moves_tables",
     "coven_data_reloads_tables",
     "coven_conversion_schemas_tables",
-    "coven_migration_prefix_tables",
+    "coven_own_states_tables",
     "coven_schema_definitions_tables",
     "coven_device_only_copies_tables",
     "coven_file_protection_tables",
@@ -781,6 +781,7 @@ homes = [
     "crates/coven-schema/src/authorship_schema.rs",
 ]
 tables = [
+    "_coven_attestations",
     "_coven_part_leaves",
     "_coven_part_proofs",
     "_coven_write_evidence",
@@ -961,14 +962,17 @@ tables = [
 ]
 
 [[database.domains]]
-name = "migration prefix"
+name = "own states"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/transactions/src/migrations/captured_changes.rs",
-    "crates/coven-schema/src/captured_changes_schema.rs",
+    "crates/coven-database/domains/src/history/own_states.rs",
+    "crates/coven-database/domains/src/history/shared_reads.rs",
+    "crates/coven-schema/src/own_states_schema.rs",
 ]
 tables = [
-    "_coven_migration_prefix",
+    "_coven_migration_writes",
+    "_coven_own_reads",
+    "_coven_own_states",
 ]
 
 [[database.domains]]
@@ -1276,6 +1280,7 @@ homes = [
 ]
 tables = [
     "_coven_forgotten",
+    "_coven_forgotten_entries",
     "_coven_unnamed_writes",
 ]
 
