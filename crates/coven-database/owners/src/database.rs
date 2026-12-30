@@ -191,9 +191,8 @@ pub struct DatabaseInner {
     /// again (§18.3).
     raise_operation:
         Option<Box<coven_database_transactions::migrations::migration::MigrationOperation>>,
-    /// The app's write for a member's device as its registration applies:
-    /// the transaction that first applies this device's registration runs it
-    /// (§13.2).
+    /// The app's write for a member's device as its registration applies,
+    /// which runs when it is due (§13.2, §18.3).
     joining_write: Option<Box<coven_database_transactions::local::joining_write::JoiningHook>>,
     /// The app's before-commit function, which each transaction that changes
     /// the app's rows runs last (§9.4).

@@ -2304,9 +2304,11 @@ Each write is checked against its author's view:
   bad signature or missing authority refuses the slot.
 - **Registered before writing.** A write's `read_through` is at least the slot
   that registered its device: the first device applies slot 1 when it creates
-  the store (§10.3), and a store a join published refuses a synced write until
+  the store (§10.3), a store a join published refuses a synced write until
   the state it has applied registers its device (`DbError::NotRegistered`,
-  §13.4). A write with `read_through` 0 is refused.
+  §13.4), a restore isn't open to the app until it has registered (§13.1), and
+  no device that isn't registered makes a migration write (§18.4). A write with
+  `read_through` 0 is refused.
 - **Reads never go back.** Ben's write 9 landed with `read_through` 21. If his
   write 10 then arrives with `read_through` 18, it claims not to have seen what
   his own earlier write saw. A genuine device never makes such a write: its
@@ -4073,8 +4075,8 @@ private circle from the member id coven makes for her, as the app names a
 joiner's circle from the id the invite fixes. Household's joining write reads
 both from slot 1 and inserts Ana's row in `people`, in her private circle,
 before Household is visible. Each later device of Ana's, a restored laptop or a
-pairing's new phone, runs the same write at its own registration and finds the
-row or writes it. Without the facts in slot 1, Ana's profile would be one
+pairing's new phone, runs the same write as Dan's devices do (§13.2) and finds
+the row or writes it. Without the facts in slot 1, Ana's profile would be one
 queued write on her laptop. If Ana loses the laptop before that write uploads,
 her restored phone registers with no profile, and nothing writes one
 ([`creator_profile_lost`](proofs/sequence/CovenSequence/JoiningWrite.lean)).
@@ -5186,13 +5188,22 @@ Ana types her restore code on her new laptop and signs in to her Dropbox. Then:
    uses (§14.2). Ben, whose account doesn't hold Household, can restore
    signed in with another account that reaches it; history then records that
    account as his.
-6. It finishes loading and hands the app the open store.
+6. It finishes loading and hands the app the open store, without the rows of
+   the audiences that wait for their rebuild.
 
-Applying the new device's registration runs the app's joining write on it,
-with the facts its member's admission recorded (§13.2): a laptop restored for
-Dan finds his profile, written by his phone, or writes it. Slot 1 recorded the
-store creator's facts, so a laptop restored for Ana runs the same write with
-hers (§10.3).
+**A restore with a newer app.** Ana's new laptop may run an app with a
+breaking migration that Household hasn't been raised to. Loading comes before
+registering, so Household and her circles wait for their rebuild with no
+migration marker, and the commit that applies her registration queues it
+(§18.3). The call returns the open store, and its passes rebuild them.
+
+The commit that applies the new device's registration runs the app's joining
+write there, with the facts its member's admission recorded. If audiences of
+the device wait for their rebuild then, the first commit after which none
+waits runs the write instead (§13.2). A laptop restored for Dan finds his
+profile, written by his phone, or writes it. Slot 1 recorded the store
+creator's facts, so a laptop restored for Ana runs the same write with hers
+(§10.3).
 
 Restoring always makes a fresh device. It doesn't rescue the old installation's
 unsent writes.
@@ -5731,22 +5742,25 @@ was current (§13.1): a rename after it is newer, and one before it older.
 
 Dan's profile is written as his registration applies. The app registers a
 *joining write* on the builder (api.md E1). It runs in the transaction that
-first applies a device's registration: for Dan's phone the load that applies
-his admission, or the install of a snapshot that covers it. It reads the store
-as that transaction leaves it, with the facts of its member's latest
+first applies a device's registration, unless audiences of the device wait for
+their rebuild then (*While audiences wait*, below): for Dan's phone the load
+that applies his admission, or the install of a snapshot that covers it. It
+reads the store as that transaction leaves it, with the facts of its member's
+latest
 admission, his name and his circle. Say Household's app inserts Dan's row in
 `people`, in his circle, when he has none. The row is an ordinary local write,
 queued for upload like any other, whose past is the slot that transaction
-applies through. So Dan is listed as a member in the same commit as his
-profile, and no state between lists him without one. Until the load applies
-his registration, the store refuses his synced writes (§13.4).
+applies through. So where no audience waits, Dan is listed as a member in the
+same commit as his profile, and no state between lists him without one. Until
+the load applies his registration, the store refuses his synced writes (§13.4).
 
 The facts are in history, not on his phone. His request carries the name, the
 admission records it, and every device of Dan's runs the joining write once,
-at its own registration: a second phone restored from his code, a pairing's new
-device and a reset's installation each apply an add-device entry, and the
-member's state holds the facts (§13.1, §19.3). Say Dan's phone is lost before
-his profile reaches Ana's phone. A name kept only on that phone would go with
+at its own registration or once its waits end: a second phone restored from his
+code, a pairing's new device and a reset's installation each apply an
+add-device entry, and the member's state holds the facts (§13.1, §19.3). Say
+Dan's phone is lost before his profile reaches Ana's phone. A name kept only on
+that phone would go with
 it, and his next device would register as a member with no profile, and
 nothing could write it
 ([`device_record_lost`](proofs/sequence/CovenSequence/JoiningWrite.lean)). The
@@ -5755,7 +5769,7 @@ reads the profile row it makes, and history is readable by members only.
 
 The store's creator has the same facts. Slot 1 records Ana's name and her
 private circle, her laptop runs the joining write as slot 1 applies, and each
-later device of hers runs it at its own registration (§10.3).
+later device of hers runs it as Dan's devices do (§10.3).
 
 The app writes the joining write so that running it again changes nothing: it
 inserts the profile only when Dan has none, so a device whose history already
@@ -5766,11 +5780,39 @@ the profile at the new circle when it points elsewhere.
 
 A joining write that fails fails its transaction, as a failed migration does
 (§18.4): the slot or install doesn't commit, the pass reports the error, and
-the next pass tries again. No state holds the registration without the write.
-Written after the load instead, a registered member has no profile until the
-app writes it, and for good if the app quits first
+the next pass tries again. With no audience waiting, no state holds the
+registration without the write. Written after the load instead, a registered
+member has no profile until the app writes it, and for good if the app quits first
 ([`acknowledged_profile_lags`](proofs/sequence/CovenSequence/FirstInstallation.lean)).
 With no joining write registered, nothing runs.
+
+**While audiences wait.** Dan's phone may join with an app newer than
+Household. Household and his circle then wait for their rebuild, which refuses
+writes into them (§18.3). Run with the registration, the joining write would be
+refused with `AudienceReloading`, and the registration would roll back with it
+on each try ([`refused_while_waiting`](proofs/sequence/CovenSequence/JoiningWrite.lean)).
+coven can't know which audiences the app's function writes before it runs, so
+the write stays owed. The commit that applies the registration records that,
+and the first commit after which no audience waits runs the write: a rebuild's
+install, another load, or the slot that deletes a circle or takes him out of
+it. It reads the store and his admission's facts as that commit leaves
+them. An audience that starts to wait after the registration holds the write
+back too. A write into it would be refused, and a refusal in a slot's commit
+would stop each pass at that slot, before it rebuilds the audience
+([`refused_after_a_later_wait`](proofs/sequence/CovenSequence/JoiningWrite.lean)).
+
+The write is given one circle, that of his admission, which may be deleted, or
+left by him, before the write runs. That circle would refuse the write, and
+with it the slot or load it ran in, on each try. So coven runs the joining
+write only while its member reads the circle it is given, at a registration as
+in a later commit
+([`refused_after_deletion`](proofs/sequence/CovenSequence/JoiningWrite.lean)).
+
+Between the two commits Dan is a member, listed on each device, with no
+profile. His phone shows each waiting audience as loading (`pending()`,
+§19.1) and refuses writes into it. The record that the write is owed is in the
+store's database, so an app that closes there loses nothing: the next open's
+passes rebuild the audiences and run it.
 
 From the admission on, Household is a store on Dan's phone like any other.
 Say Dan's Dropbox session is revoked before his phone has downloaded
@@ -6404,7 +6446,8 @@ everything is encrypted.
   the last slot applies reports nothing of its own.
 - **No sends before loading.** Store creation and joining by invite have their
   own special rules (§10.3, §13.2). Neither lets a device send ordinary writes
-  before it has applied the sequence.
+  before it has applied the sequence. A restore queues no write, its
+  migration write included, until its device is registered (§13.1, §18.4).
 - **Unfinished installations are hidden.** While loading, the installation is
   missing from listings and ordinary opens refuse it with `BootstrapPending`. An
   unfinished join is listed on its own, so the app can resume it (§13.2), and
@@ -6415,7 +6458,8 @@ everything is encrypted.
   credentials and make it visible, without closing or moving the database,
   except a join's, which coven commits and makes visible once the join has
   found its admission, before it loads (§13.2). So the app's first commits
-  are made against the installed membership and rows (§2.1). A joined store
+  are made against the installed membership and rows (§2.1); an audience below
+  the app's version has no rows yet and refuses writes (§18.3). A joined store
   that has not yet applied its device's registration, which its admission
   carries, refuses a write with a synced change, `DbError::NotRegistered`,
   and nothing commits or queues. Such a write would record the slot it had
@@ -6424,7 +6468,8 @@ everything is encrypted.
   it, and with it the writes slot that carries it. Writes to device-only
   tables are unaffected. The same write is made again once the load has
   applied the registration. That load's transaction runs the app's joining
-  write (§13.2), before any write the app makes after it.
+  write, before any write the app makes after it, unless audiences of the
+  device wait for their rebuild then: a later commit runs it (§13.2).
 - **The commit only goes forward.** It writes the device's custody for the
   store one value at a time: the location, the store keys, the member's keys,
   the device id and the credentials, with the person's restore code. Those go
@@ -10681,7 +10726,8 @@ store. The migration write is one the rebuild has of its own: the device
 queues it when it starts reading the circle (§18.4). The slot that makes the
 circle readable applies like any other, and in the same commit the device
 gates writes into the circle, records that the circle waits for its rebuild,
-and queues that write's marker, so no pass stops on the circle. A later
+and queues that write's marker, so no pass stops on the circle. A device that
+isn't registered yet queues none (below). A later
 breaking migration of the device captures only the audiences it held: a circle
 awaiting its rebuild was never held at any version, so the migration leaves it
 out, its rebuild runs under the new migration's write and the app's newest
@@ -10772,10 +10818,13 @@ store's rows gated, writes into the store refused with `AudienceReloading`, the
 store's rebuild recorded as waiting, and the device's marker queued, in the one
 commit. A load of the floor does the same when the floor's store snapshot is
 below the device's version: it reads that snapshot for its history and stages
-none of it, and counts the slots from its coverage. A capture of the store the
-device made when its app migrated is dropped there, since the rebuild makes the
-store's capture when it installs. Until it does, the device forgets no
-announcement, for it holds none of the store's original slots.
+none of its rows, and counts the slots from its coverage. The load keeps the
+history that the snapshot records, which is its original admin, key-copy and
+announcement slots and its claims, so the device reads its history again after
+the app closes and opens. A capture of the store the device made when its app
+migrated is dropped there, since the rebuild makes the store's capture when it
+installs. Until it does, the device forgets no announcement, since the snapshot
+that the rebuild installs would bring a forgotten one's original slot back.
 The rebuild reads only the store: it starts from the newest store snapshot at a
 version of at most the store's, which is what a load of the store reads, so
 retention keeps nothing more for it than for a load
@@ -10787,6 +10836,45 @@ prepared at the rebuild slot
 store to the device's version that lands first is loaded as any raise is, and
 ends the wait.
 
+**Before a device is registered.** A restore loads before it registers
+(§13.1), and so does a joined store between its publication and its first load.
+No device accepts a write such a device makes, since it would have read a slot
+before the one that registers it (§7.1), so it queues no marker. Each audience
+that its member reads below its app's breaking version waits for its rebuild
+from the moment the device starts to hold it, with no marker, and its parts
+pass unread. An audience starts to wait in one of these commits:
+
+- a load's;
+- an applied slot's: its member's admission, an add to a circle, a raise or a
+  reset;
+- slot 1's, in a store with no floor, since no later change names the store for
+  a reload, and reading version 1 parts as its own version's would stop on a
+  renamed table or column;
+- an open's, whose breaking migration runs on an installation that has loaded
+  the store: an app updated while a restore or a join was unfinished. Once that
+  open's checks pass, it takes the synced rows and their records out of the
+  installation. Each audience it had rows of waits, and its rebuild brings them,
+  without any row that only this device's own migration made.
+
+Ana restores on a laptop whose app has version 2, and Household is at version
+1. The laptop loads the floor, takes none of Household's rows, and registers at
+slot 14. The commit that applies slot 14 queues one marker, which has read
+through slot 14, and each audience that waits is rebuilt under it
+([`registered_rebuild`](proofs/sequence/CovenSequence/CircleRaise.lean)); a
+marker for each would give the rebuilds' captures different prefixes. A load
+that brings the registration, as an invited person's first load can, queues it
+instead, read through the slot the load applies through. A raise that lands
+first ends its audience's wait, and its snapshot gives the rows. So does the
+circle's deletion, or the member's leaving it.
+
+Ana's first laptop, which created the store, queues its marker differently: it
+applies slot 1 with the marker that its migration queued before the store
+existed, and it raises the store with no rebuild. Ana's other devices follow
+the rule above. Once a device is registered, its migrations make their markers
+and captures, even while its installation is still unpublished. The database a
+rebuild migrates is no device's own: it makes no marker, capture or wait of its
+own there.
+
 **Edge cases of a rebuild.**
 
 - **Writes into the circle.** Until the rebuild commits, they fail with
@@ -10795,7 +10883,8 @@ ends the wait.
 - **A floor load.** Loading the floor's snapshots takes none of a circle
   below the device's version: the floor holds it at that version, and the
   database is at a newer one. The circle waits for its rebuild as one a slot
-  made readable does, and the load queues the marker its rebuild runs under.
+  made readable does, and a registered device's load queues the marker its
+  rebuild runs under.
 - **A marker whose history is gone.** If retention has removed the slots after
   the snapshots the rebuild would start from while the marker was in flight,
   the device queues a new marker, read through the slot it has applied then,
@@ -10915,7 +11004,7 @@ then reloads from that snapshot changes nothing anywhere with its own migration
 write, and neither does one that adopts the raise already claimed
 ([`marker_changes_nothing`](proofs/sequence/CovenSequence/RaiseQueue.lean)).
 
-**An installation that loads its store makes no migration write.** A joining,
+**A device that isn't registered makes no migration write.** A joining,
 restoring or reset device opens its new installation before it loads the store,
 and that first open runs every migration from the start. Carol's new phone
 joins Household with the app that retitles notes in version 2: it runs versions
@@ -10928,15 +11017,20 @@ store's creator, whose state is its own, makes its migration write as any
 device does. So does a joined store opened again before its first load has
 applied its device's registration: Carol's phone, updated while Household's
 load is still refused, runs version 2 on that open and makes no migration write
-there either (§13.4).
+there either (§13.4). Where such an open finds the store already loaded below
+the new version, it takes the rows out, and they wait for their rebuild
+(§18.3). A restore
+whose registration has applied, resumed by a newer app before it was published,
+makes its migration write as any registered device does.
 
 **A rebuild makes a migration write of its own.** A device that rebuilds a
 circle (§18.3) puts what the migration changed in the circle into a migration
 write made for the rebuild. The device queues it when it starts reading the
-circle: an empty marker at its newest breaking version, read through the slot
-it has then applied, with a timestamp newer than every write it holds, whether
-or not it ran the breaking step on this open (Carol's phone, which joined with
-its app already at version 2, queues one too). The rebuild starts only once
+circle, or, if it isn't registered then, when it registers: an empty marker at
+its newest breaking version, read through the slot it has then applied, with a
+timestamp newer than every write it holds, whether or not it ran the breaking
+step on this open (Carol's phone, which joined with its app already at version
+2, queues one too). The rebuild starts only once
 that marker has a slot, runs the migration under the write's header, and reads
 on as a holder does (§18.3). A circle that waits when the device's app runs
 another breaking migration is rebuilt to that migration's version, under that
@@ -11968,7 +12062,9 @@ laptop in place from her current restore code instead (§13.1).
 - **The registration's application** runs the app's joining write in the new
   installation when its member's admission recorded facts (§13.2): the fresh
   id writes the person's profile, or finds it written, as it registers, and a
-  write it queues stays in the installation that replaces the old one.
+  write it queues stays in the installation that replaces the old one. If
+  audiences of the new installation wait for their rebuild then, it records
+  that the write is owed, and runs it once none waits.
 - **The swap.** Once the registration has applied, coven marks the record as
   swapping. It moves the old local state aside whole, including SQLite's
   journals and local file sources, and keeps it for inspection, not as live
@@ -13773,7 +13869,8 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 
 | Table | Holds |
 |---|---|
-| `_coven_store` | the store id, current name and the slot that set it, which a saved restore code's name is compared by (§13.1); before a joined store has loaded, the name its invite carried, as set by the slot the invite names (§13.2) |
+| `_coven_store` | the store id, current name and the slot that set it, which a saved restore code's name is compared by (§13.1); before a joined store has loaded, the name its invite carried, as set by the slot the invite names (§13.2); the member an installation is for until its device is registered (§18.3); and whether the joining write is owed from the registration (§13.2) |
+| `_coven_data_reloads` | each audience that waits for replacement data, which refuses writes: for a reload, until its load installs; for a rebuild, until its install, with the migration marker it is rebuilt under, or with none before the device is registered (§16.5, §18.3) |
 | `_coven_members` | each member of the applied history, removed ones too: their pair and the device that wrote the entry that bound it, role and storage access, and the facts of their latest admission, or of slot 1 for the store's creator, the person's name (none after a recovery) and the circle it made, which the joining write reads as a device of theirs registers (§10.3, §13.2); `coven_members` shows none of those facts |
 | `_coven_uploads` | each write record waiting to be sent (§4) |
 | `_coven_upload_keys` | the format and key ids a waiting write's first attempt fixed, which every retry seals with again (§6.3) |
@@ -16141,9 +16238,13 @@ Write-ups explain each model and state its assumptions:
 | *Body.* Without that refusal, a restore cancelled on a waiting join's installation removes the join's code, and a join cancelled on a registering restore's installation removes the restore's record. A pairing begun on either, and cancelled before its own record, removes the same. Without the record, a join cancelled after a restart leaves its acceptance in the joining account | `restore_strands_join`, `join_strands_restore`, `pairing_strands_join`, `pairing_strands_restore`, `cancel_strands_acceptance` | `proofs/sequence/CovenSequence/FirstInstallation.lean` | §13.2, §13.4 |
 | A join publishes the store in the step that finds its admission, and a store whose first load leaves its device never a member stops for good: a join that found its admission is a published store, listed as no join, and every such store whose first load reached the end of the sequence counts its device a member | `found_published`, `refused_stops` | `proofs/sequence/CovenSequence/FirstInstallation.lean` | §13.2, §14.1 |
 | *Body.* Publishing only once the store has loaded, a call that stops while it loads leaves the join listed with nothing left to do; without the stop, a store whose first load applied a refused admission syncs on unregistered with no step left that would end it | `loaded_first_lists_admitted`, `refused_syncs_forever` | `proofs/sequence/CovenSequence/FirstInstallation.lean` | §13.2 |
-| The joining write commits in the step that first applies the device's registration: in every reachable world whose loaded history registers the device, the person's profile is committed | `profile_with_registration` | `proofs/sequence/CovenSequence/FirstInstallation.lean` | §13.2 |
+| The joining write commits in the step that first applies the device's registration, or where audiences then wait, in one after which none waits: in every reachable world whose loaded history registers the device, with those waits ended, the person's profile is committed, in a model where the circle the write is given stays | `profile_with_registration` | `proofs/sequence/CovenSequence/FirstInstallation.lean` | §13.2 |
 | *Body.* With the profile written by the app after the load, a registered member exists without it between the load and that write, and for good if the app quits first | `acknowledged_profile_lags` | `proofs/sequence/CovenSequence/FirstInstallation.lean` | §13.2 |
-| With the join's facts in the member's state in history, recorded by an admission for a joiner or by slot 1 for the store's creator, every device of the member whose registration applied has the profile, whichever devices were lost and whether or not the first write landed | `every_device_has_profile` | `proofs/sequence/CovenSequence/JoiningWrite.lean` | §10.3, §13.1, §13.2, §19.3 |
+| With the join's facts in the member's state in history, recorded by an admission for a joiner or by slot 1 for the store's creator, every device of the member whose registration applied, and of which no audience waits, has the profile while the member reads the circle the facts name, whichever devices were lost and whether or not the first write landed | `every_device_has_profile` | `proofs/sequence/CovenSequence/JoiningWrite.lean` | §10.3, §13.1, §13.2, §19.3 |
+| *Body.* A joining write run at a registration whose audiences wait is refused, rolling the registration back on each try | `refused_while_waiting` | `proofs/sequence/CovenSequence/JoiningWrite.lean` | §13.2 |
+| The commit that ends a wait is never refused: the wait is over in the world it leaves, whether or not the commit runs the owed joining write | `ending_a_wait_commits` | `proofs/sequence/CovenSequence/JoiningWrite.lean` | §13.2 |
+| *Body.* An owed joining write run once the waits of its registration have ended is refused by an audience that started to wait since, and the slot that ended the last of them rolls back | `refused_after_a_later_wait` | `proofs/sequence/CovenSequence/JoiningWrite.lean` | §13.2 |
+| *Body.* An owed joining write run though its member no longer reads the circle it is given is refused by that circle, and the commit that ends the last wait rolls back | `refused_after_deletion` | `proofs/sequence/CovenSequence/JoiningWrite.lean` | §13.2 |
 | *Body.* With the facts kept only on the joining phone, a phone lost before its write lands leaves a device restored from the person's code registered with the member and no profile, in every extension | `device_record_lost` | `proofs/sequence/CovenSequence/JoiningWrite.lean` | §13.2 |
 | *Body.* With no facts in slot 1, the creator's profile is only a queued write on the creating laptop: a laptop lost before that write lands leaves a device restored from her code registered with her and no profile, in every extension | `creator_profile_lost` | `proofs/sequence/CovenSequence/JoiningWrite.lean` | §10.3 |
 | An approval admits its member in one slot: in every history whose admissions were each checked against the slots before them, no copy names someone who isn't a member, every member has a registered device, and a removal after an admission makes the device it registered gone for good | `admission_never_exposes`, `member_has_device`, `removal_stops_admitted_device` | `proofs/sequence/CovenSequence/Admission.lean` | §12.2, §13.2, §14.1 |
@@ -16186,6 +16287,7 @@ Write-ups explain each model and state its assumptions:
 | *Body.* Good storage keeps what the store's own rebuild reads: the floor's store snapshot with its state, the slots after it through the head, and the bodies of the store's raises and resets after it; no rule of retention names the rebuilding device's version | `store_rebuild_reads_kept` | `proofs/sequence/CovenSequence/Retention.lean` | §16.6, §18.3 |
 | *Body.* A rebuild from the kept store snapshot and the kept bodies, with a sound circle reader, migrates a view of just the circle's rows and the store's to the circle's raise body | `rebuilt_body_from_kept` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §16.6, §18.3 |
 | *Body.* A raise prepared at the rebuild slot with the rebuilt body, with no other raise, reset or larger announcement of the circle since, applies, and its rows are that body with the later parts converted | `rebuilt_raise_counted` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
+| *Body.* A rebuild under a marker queued as its device's registration applied has read the registration, and the circle and the store read through that slot give the raise body prepared there | `registered_rebuild` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.3 |
 | *Body.* A migration that reads a second circle gives a member of both circles and a rebuilder of one other bodies at the same coverage, which is why a breaking migration may read only its audience's rows and the store's | `cross_read_rebuild_differs` | `proofs/sequence/CovenSequence/CircleRaise.lean` | §18.1 |
 | *Body.* In the model, a part ahead of its audience's version doesn't count at its slot, and the same part at the audience's version counts | `ahead_part_refused` | `proofs/sequence/CovenSequence/WriteVersion.lean` | §18.5 |
 | *Body.* An audience's version never goes down, so a part sent once its audience reached its version counts on that rule wherever it lands | `step_version`, `version_mono`, `waiting_part_counts` | `proofs/sequence/CovenSequence/WriteVersion.lean` | §18.5 |
@@ -16318,6 +16420,7 @@ Write-ups explain each model and state its assumptions:
 | Taking and uploading the raise snapshot wait for confirmation, and the raise waits for the announcement; no storage or contention deadline is imposed | `preparation_waits_for_confirmation`, `activation_waits_for_announcement` | `proofs/sequence/CovenSequence/RaiseQueue.lean` | §18.5 |
 | A later breaking migration's capture includes both markers and the writes between them | `recapture_includes_waiting` | `proofs/sequence/CovenSequence/RaiseQueue.lean` | §18.5 |
 | *Body.* The migration write's record carries no part, so its slot changes no audience's ledger or rows, and rebuilding from the queue applies it as nothing | `marker_changes_nothing`, `marker_replays_nothing` | `proofs/sequence/CovenSequence/RaiseQueue.lean` | §18.4 |
+| *Body.* A migration write that had read through a slot no earlier than its device's registration read a ledger that binds the device; one that a load queued before the registration did not | `marker_reads_registration`, `marker_before_registration_unbound` | `proofs/sequence/CovenSequence/RaiseQueue.lean` | §7.1, §18.3 |
 | *Body.* An update that only adds, run while a capture's snapshot isn't taken, captures through the newest write and raises to the update's version, publishing every queued original in order; once the snapshot is taken it changes nothing, and with no capture it raises nothing | `addition_sends_newest`, `addition_raises_its_version`, `addition_keeps_taken` | `proofs/sequence/CovenSequence/RaiseQueue.lean` | §18.5 |
 | *Body.* A raise to the old version whose body was taken at the update's version is refused, and the same body raising to the update's version counts | `unmoved_raise_refused` | `proofs/sequence/CovenSequence/RaiseQueue.lean` | §18.5 |
 | Interpreting a late original from the queue converts it from its own schema version to the applied one. When the next slot carries that original's part unchanged, passes validation, and the reset filter drops nothing from it, applying the slot gives the same rows as that interpretation | `late_original_converted`, `reload_matches_receiver` | `proofs/sequence/CovenSequence/RaiseQueue.lean` | §18.5 |

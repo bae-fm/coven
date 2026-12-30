@@ -304,6 +304,7 @@ async fn read_forward(
         boundaries: vec![],
         operation: None,
         rebuilds: Vec::new(),
+        member: crate::test_support::member(1),
         authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
     }
 }
@@ -629,6 +630,7 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
             boundaries: vec![],
             operation: None,
             rebuilds: Vec::new(),
+            member: crate::test_support::member(1),
             authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
         },
         Audience::Circle(garden()),

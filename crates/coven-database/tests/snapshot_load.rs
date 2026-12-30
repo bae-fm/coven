@@ -111,6 +111,80 @@ async fn store_at_4_and_circle_at_2_replay_only_the_circles_missing_parts() {
     }
 }
 
+/// A load keeps the store, which waits for its rebuild, and reads slots past
+/// the applied one for a circle: it reads none of the store's parts (§18.3).
+#[tokio::test]
+async fn a_load_reads_no_part_of_a_waiting_audience_that_it_keeps() {
+    const SCHEMA: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,audience TEXT NOT NULL,value INTEGER NOT NULL)";
+    let tables = || {
+        vec![SyncedTable::new("notes", RowIdentity::IndependentUuid).audience_column("audience")]
+    };
+    let ids = SequentialIds::new();
+    let a_store = TestStore::with_ids(&ids);
+    let b_store = TestStore::with_ids(&ids);
+    let a = a_store.schema(tables(), SCHEMA).await.unwrap();
+    let b = b_store.schema(tables(), SCHEMA).await.unwrap();
+    let garden = CircleId(uuid::Uuid::from_u128(10));
+    a_store.join_circle(&a, garden);
+    b_store.join_circle(&b, garden);
+    for db in [&a, &b] {
+        TestStore::register(db, a_store.device(), 1);
+        TestStore::register(db, b_store.device(), 1);
+    }
+    let circle = Audience::Circle(garden);
+    sql(&a,"INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001','store',1),('00000000-0000-4000-8000-000000000002','00000000-0000-0000-0000-00000000000a',1)").await.unwrap();
+    sql(&a, "UPDATE notes SET value=value+1").await.unwrap();
+    let gifts = frames(&a, circle.clone()).await;
+    let store = frames(&a, Audience::Store).await;
+    for _ in 3..=4 {
+        sql(&a, "UPDATE notes SET value=value+1").await.unwrap();
+    }
+    let gifts_snapshot = || (id(circle.clone()), gifts.prefix.clone(), Cursor::new(gifts.concat()));
+    let both = vec![
+        (id(Audience::Store), store.prefix.clone(), Cursor::new(store.concat())),
+        gifts_snapshot(),
+    ];
+    let authorship = || std::sync::Arc::new(coven_database::test_utils::TestAuthorship);
+    let writes = records(&a);
+    b.load_snapshots::<test_support::pending::Record, _>(
+        test_support::reload::<_, std::io::Empty>(&b, both, vec![], authorship()).await,
+        None,
+    )
+    .await
+    .unwrap();
+    b.inspect_writer(|writer, call| {
+        writer.transaction(|writer| {
+            coven_database_base::reload_gate::require_rebuild::<test_support::pending::Record>(
+                writer,
+                call,
+                &Audience::Store,
+                None,
+            )
+        })
+    })
+    .unwrap();
+    let mut reload = test_support::reload(
+        &b,
+        vec![gifts_snapshot()],
+        writes[2..].iter().map(stream).collect(),
+        authorship(),
+    )
+    .await;
+    reload.snapshots.push(coven_database_transactions::SnapshotSource::Current(Audience::Store));
+    b.load_snapshots::<test_support::pending::Record, _>(reload, None).await.unwrap();
+    assert_eq!(b.applied_slot().await.unwrap(), 4);
+    let values: Vec<i64> = b
+        .read(|db| -> Result<_, DbError> {
+            Ok(db.query("SELECT value FROM notes ORDER BY id", [], |r| r.get(0))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(values, [2, 4]);
+    for db in [a, b] {
+        db.close().await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn waiting_writes_keep_their_numbers_and_merge_as_late_writes_on_every_load() {
     use coven_foundation::clock::FixedClock;

@@ -11,7 +11,9 @@ fn applied_slot(db: &Migrated) -> u64 {
     db.store.on_writer(|connection, _| coven_database_base::sequence::applied(connection).unwrap())
 }
 
-fn rebuilds_waiting(db: &Migrated) -> std::collections::BTreeMap<Audience, coven_merge::WriteId> {
+fn rebuilds_waiting(
+    db: &Migrated,
+) -> std::collections::BTreeMap<Audience, Option<coven_merge::WriteId>> {
     db.store.on_writer(|connection, _| {
         coven_database_base::reload_gate::rebuilding(connection).unwrap()
     })
@@ -94,7 +96,7 @@ fn beginning_a_wait_queues_a_marker_read_through_the_applied_slot_and_gates_the_
     assert_eq!(marker.header.position.number, before.last().unwrap().header.position.number + 1);
     let waiting = rebuilds_waiting(&db);
     assert_eq!(waiting.len(), 1);
-    assert_eq!(waiting[&garden()], marker.header.position);
+    assert_eq!(waiting[&garden()], Some(marker.header.position));
     assert_eq!(reloading_audiences(&db), [garden()].into());
     assert_eq!(pending_records(&db).len(), 1, "the circle's wait is recorded as a pending record");
     db.close();
@@ -193,7 +195,7 @@ fn a_breaking_migration_points_a_waiting_rebuild_at_its_own_marker() {
     let marker = db.records().last().unwrap().clone();
     assert_eq!(marker.header.schema_version, 3);
     let waiting = rebuilds_waiting(&db);
-    assert_eq!(waiting[&garden()], marker.header.position);
+    assert_eq!(waiting[&garden()], Some(marker.header.position));
     assert_ne!(waiting[&garden()], first);
     db.close();
 }
@@ -211,7 +213,7 @@ fn restarting_points_a_waiting_rebuild_at_a_new_marker_read_through_the_applied_
         )
         .unwrap();
     });
-    let first = rebuilds_waiting(&db)[&garden()];
+    let first = rebuilds_waiting(&db)[&garden()].unwrap();
     db.store.on_writer(|connection, call| {
         connection
             .transaction(|connection| {
@@ -223,7 +225,7 @@ fn restarting_points_a_waiting_rebuild_at_a_new_marker_read_through_the_applied_
     assert_eq!(marker.header.disposition, WriteDisposition::Migration);
     assert_eq!(marker.header.position.number, first.number + 1);
     assert_eq!(marker.header.read_through, applied_slot(&db));
-    assert_eq!(rebuilds_waiting(&db)[&garden()], marker.header.position);
+    assert_eq!(rebuilds_waiting(&db)[&garden()], Some(marker.header.position));
     assert_eq!(reloading_audiences(&db), [garden()].into());
     db.close();
 }

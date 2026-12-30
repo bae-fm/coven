@@ -98,7 +98,8 @@ impl StoreDatabase {
         .await
     }
 
-    /// Commit one complete slot, its claim number and every readable effect.
+    /// Commit one complete slot, its claim number and every readable effect,
+    /// on an installation of `member`.
     /// Authentication failure rolls back the slot and leaves its predecessor
     /// applied. `writers` are the devices that can still write once the slot
     /// is applied, this one among them, which the entries of past changes wait for (§16.7).
@@ -107,6 +108,7 @@ impl StoreDatabase {
         incoming: coven_database_transactions::IncomingSlot<
             coven_database_transactions::DownloadedWriteStream<R>,
         >,
+        member: coven_foundation::id_source::MemberId,
         writers: coven_database_domains::Writers,
         authenticate: F,
     ) -> Result<coven_database_base::ApplyOutcome, DbError>
@@ -151,6 +153,7 @@ impl StoreDatabase {
                                         reader_call,
                                         &inner.access.write_schema,
                                         incoming,
+                                        member,
                                         &writers,
                                         files,
                                         inner.raise_operation.as_deref(),
@@ -238,14 +241,17 @@ impl StoreDatabase {
         .await
     }
 
-    /// The circles waiting for their rebuild (§18.3), each with the migration
-    /// write the rebuild runs under, which this device queued when it started
-    /// reading the circle. Their parts pass unread and writes into them fail
-    /// with `AudienceReloading` until the rebuild commits.
+    /// The audiences waiting for their rebuild (§18.3), each with the
+    /// migration write the rebuild runs under, which this device queued when
+    /// it started reading the audience: none while it isn't registered. Their
+    /// parts pass unread and writes into them fail with `AudienceReloading`
+    /// until the rebuild commits.
     pub async fn rebuilds_waiting(
         &self,
-    ) -> Result<std::collections::BTreeMap<coven_merge::Audience, coven_merge::WriteId>, DbError>
-    {
+    ) -> Result<
+        std::collections::BTreeMap<coven_merge::Audience, Option<coven_merge::WriteId>>,
+        DbError,
+    > {
         self.call(move |inner| {
             inner.access.with_reader(|db, _| coven_database_base::reload_gate::rebuilding(db))
         })

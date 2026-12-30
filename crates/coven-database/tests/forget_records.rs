@@ -147,6 +147,7 @@ async fn try_land(
                 writes: vec![coven_database::test_support::stream(write.into())],
             },
         },
+        coven_database::test_support::member(1),
         Writers::new(writers.iter().map(|device| (*device, None)).collect()),
         || Ok(()),
     )
@@ -641,6 +642,7 @@ async fn reload_from_empty(db: &StoreDatabase, history: Vec<(u64, WriteRecord)>)
         boundaries: vec![],
         operation: None,
         rebuilds: Vec::new(),
+        member: coven_database::test_support::member(1),
         authorship: std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
     };
     db.load_snapshots::<coven_database::test_support::pending::Record, _>(reload, None)

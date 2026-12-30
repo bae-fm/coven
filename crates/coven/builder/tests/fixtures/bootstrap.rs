@@ -27,6 +27,20 @@ pub(super) fn migrations() -> Vec<Migration> {
     )]
 }
 
+/// The migrations of the app after a breaking update, which adds a column to
+/// notes.
+pub(super) fn newer_migrations() -> Vec<Migration> {
+    let mut changed = migrations();
+    changed.push(Migration::breaking(
+        2,
+        "extra",
+        "ALTER TABLE notes ADD COLUMN extra INTEGER NOT NULL DEFAULT 0",
+        crate::OldWrites::Drop,
+        tables(),
+    ));
+    changed
+}
+
 /// The test app's joining write: it records each run in a table of the
 /// device's own, and writes the person's profile when it has a name and the
 /// member has none, so a second run changes nothing synced.
@@ -46,6 +60,18 @@ pub(super) fn joining_write(
         )?;
     }
     Ok(())
+}
+
+/// The notes that `handle` shows.
+pub(super) async fn notes(handle: &CovenHandle) -> Vec<(String, Vec<u8>)> {
+    handle
+        .read(|sql| {
+            Ok::<_, CovenError>(sql.query("SELECT id,body FROM notes ORDER BY id", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?)
+        })
+        .await
+        .unwrap()
 }
 
 #[cfg(test)]
@@ -254,16 +280,7 @@ impl Owner {
     }
 
     pub(super) async fn rows(&self) -> Vec<(String, Vec<u8>)> {
-        self.handle
-            .read(|sql| {
-                Ok::<_, CovenError>(sql.query(
-                    "SELECT id,body FROM notes ORDER BY id",
-                    [],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )?)
-            })
-            .await
-            .unwrap()
+        notes(&self.handle).await
     }
 
     /// The last slot the owner applied.
@@ -299,6 +316,46 @@ impl Owner {
         }
     }
 
+    /// Ana's app updates to [`newer_migrations`], beside `newer`, a device of
+    /// the store that already runs it. Both devices show her notes, neither
+    /// has a lost value, and each reads what the other writes after the raise.
+    pub(super) async fn update_and_converge(&mut self, newer: &CovenHandle) {
+        let written = self.rows().await;
+        newer.start_sync().await.unwrap();
+        crate::tests::passed(newer).await;
+        crate::tests::passed(newer).await;
+        // The new device raised the store itself.
+        assert_eq!(newer.store_state().await.reached(&coven_merge::Audience::Store), 2);
+        self.network.update_app(newer_migrations());
+        self.network.update(0).await;
+        self.handle = self.network.devices[0].handle.clone();
+        for _ in 0..3 {
+            self.pass_now().await;
+            crate::tests::passed(newer).await;
+        }
+        for handle in [&self.handle, newer] {
+            assert_eq!(notes(handle).await, written);
+            assert_eq!(handle.lost_values().await.unwrap(), Vec::new());
+            let reached = handle.store_state().await;
+            assert_eq!(reached.reached(&coven_merge::Audience::Store), 2);
+        }
+        for (handle, id) in [(&self.handle, "owner"), (newer, "newer")] {
+            handle
+                .write(move |sql| {
+                    sql.execute("INSERT INTO notes(id,body) VALUES(?1,X'01')", [id])?;
+                    Ok::<_, CovenError>(())
+                })
+                .await
+                .unwrap();
+        }
+        crate::tests::passed(&self.handle).await;
+        crate::tests::passed(newer).await;
+        self.pass_now().await;
+        let both = notes(&self.handle).await;
+        assert_eq!(both.len(), written.len() + 2);
+        assert_eq!(notes(newer).await, both);
+    }
+
     pub(super) async fn close(self) {
         self.network.close().await;
     }
@@ -310,7 +367,9 @@ pub(super) struct Installation {
     pub(super) app: Coven,
     pub(super) keychain: Arc<Keychain>,
     /// Whether this installation's app registers [`joining_write`].
-    joining: bool,
+    pub(super) joining: bool,
+    /// The migrations this installation's app declares.
+    pub(super) migrations: fn() -> Vec<Migration>,
     /// Set to make that write fail, as an app's bug would.
     pub(super) joining_fails: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -320,7 +379,7 @@ impl Installation {
         let root = tempfile::tempdir().unwrap();
         let keychain = Keychain::in_memory("bootstrap-test").unwrap();
         let app = Coven::with_keychain(root.path().into(), keychain.clone());
-        Self { root, app, keychain, joining: false, joining_fails: Default::default() }
+        Self { root, app, keychain, joining: false, migrations, joining_fails: Default::default() }
     }
 
     /// An installation whose app registers [`joining_write`].
@@ -335,7 +394,7 @@ impl Installation {
             .app
             .builder()
             .synced_tables(tables())
-            .migrations(migrations())
+            .migrations((self.migrations)())
             .clock(owner.clock.clone())
             .storage_connector(storage);
         if !self.joining {

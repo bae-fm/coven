@@ -38,6 +38,7 @@ async fn apply(device: &Device, ben: &Device, write: WriteRecord) {
                     writes: vec![test_support::stream(write.into())],
                 },
             },
+            device.identity.member(),
             device.history().await.writers(),
             || Ok(()),
         )

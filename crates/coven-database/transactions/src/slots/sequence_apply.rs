@@ -6,6 +6,7 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, StoreState};
 use coven_format::{admin::StoreChange, floor::OriginalSlot, sequence::SlotHeader};
+use coven_foundation::id_source::MemberId;
 use coven_merge::Slot;
 use std::collections::BTreeSet;
 
@@ -94,7 +95,8 @@ pub fn forget_announcements(db: &StoreSql, slots: &BTreeSet<Slot>) -> Result<(),
     Ok(())
 }
 
-/// Apply `slots` in order, each with its effects.
+/// Apply `slots` in order, each with its effects, on an installation of
+/// `member`.
 pub fn apply<P: coven_database_base::PendingValue>(
     db: &mut StoreSql,
     call: &StoreCall<'_>,
@@ -102,6 +104,7 @@ pub fn apply<P: coven_database_base::PendingValue>(
     before_call: &StoreCall<'_>,
     schema: &WriteSchema,
     incoming: IncomingSlot<PreparedWrite<'_>>,
+    member: MemberId,
     writers: &coven_database_domains::Writers,
     files: &crate::local::file_write::WriteFiles<'_>,
     raises: Option<&crate::migrations::migration::MigrationOperation>,
@@ -109,8 +112,8 @@ pub fn apply<P: coven_database_base::PendingValue>(
     now: std::time::SystemTime,
     authenticate: impl FnOnce() -> Result<(), DbError>,
 ) -> Result<coven_database_base::ApplyOutcome, DbError> {
-    // The slot that registers this device runs the app's joining write in the
-    // same transaction (§13.2).
+    // A slot's transaction may register this device or end the last wait, and
+    // the app's joining write runs in it when it is due (§13.2).
     let registering = match &incoming.content {
         SlotContent::Admin { effect: Some(effect), .. } => {
             crate::local::joining_write::owed(db, call, joining, &effect.state, schema, now, files)?
@@ -130,6 +133,7 @@ pub fn apply<P: coven_database_base::PendingValue>(
                 before_call,
                 schema,
                 incoming,
+                member,
                 writers,
                 files,
                 raises,
@@ -150,6 +154,7 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
     before_call: &StoreCall<'_>,
     schema: &WriteSchema,
     incoming: IncomingSlot<PreparedWrite<'_>>,
+    member: MemberId,
     writers: &coven_database_domains::Writers,
     files: &crate::local::file_write::WriteFiles<'_>,
     raises: Option<&crate::migrations::migration::MigrationOperation>,
@@ -203,6 +208,8 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
             BTreeSet::new()
         };
         let mut reach = crate::slots::queued_writes::Reach::new();
+        // Whether the slot changed the state, which decides the rebuild waits.
+        let mut state_changed = false;
         coven_database_base::pending::clear_slot(db, incoming.slot)?;
         match incoming.content {
             SlotContent::Writes { size, writes } => stage_writes::<P>(
@@ -224,6 +231,13 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
                         && effect.state.store.is_some();
                     coven_database_base::sequence::cutoff(db, incoming.slot, &effect.change)?;
                     coven_database_domains::store::store_state_tables::replace(db, &effect.state)?;
+                    coven_database_domains::store::store_state_tables::record_installation(
+                        db,
+                        call.local_device().ok_or(DbError::Invariant {
+                            what: "a writer connection observes this device",
+                        })?,
+                        member,
+                    )?;
                     crate::migrations::rebuild_wait::release(db, call, &effect.state)?;
                     if created {
                         crate::migrations::raise_capture::capture_created(db, call, schema)?;
@@ -246,6 +260,7 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
                     if let Some(boundary) = effect.boundary {
                         crate::slots::write_boundary::record(db, &boundary)?;
                     }
+                    state_changed = true;
                 }
             }
             SlotContent::KeyCopy(original) => retain(db, "key", &original)?,
@@ -264,7 +279,7 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
             incoming.digest,
         )?;
         coven_database_base::sequence::set_applied(db, incoming.slot.get())?;
-        if !rebuilding.is_empty() {
+        if state_changed {
             crate::migrations::rebuild_wait::begin::<P>(db, call, schema, now, &rebuilding)?;
         }
         coven_database_domains::history::forget_records::forget(db, call, writers)?;

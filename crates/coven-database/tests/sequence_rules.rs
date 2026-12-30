@@ -219,6 +219,7 @@ async fn apply_claim(
                 writes: writes.into_iter().map(stream).collect(),
             },
         },
+        member(1),
         coven_database::test_utils::idle_writers(),
         || Ok(()),
     )
@@ -278,9 +279,12 @@ async fn applied_slot_and_all_effects_commit_together() {
         },
     };
     assert!(db
-        .apply_slot::<Pending, _, _>(incoming, coven_database::test_utils::idle_writers(), || Err(
-            DbError::TransactionEnded
-        ))
+        .apply_slot::<Pending, _, _>(
+            incoming,
+            member(1),
+            coven_database::test_utils::idle_writers(),
+            || Err(DbError::TransactionEnded)
+        )
         .await
         .is_err());
     assert_eq!(db.applied_slot().await.unwrap(), 0);
@@ -386,6 +390,7 @@ async fn admin(
                 }),
             },
         },
+        member(1),
         coven_database::test_utils::idle_writers(),
         || Ok(()),
     )
@@ -435,6 +440,7 @@ async fn a_cutoff_consumes_a_removed_authors_slot_without_effects(change: StoreC
                 header: SlotHeader { device: DeviceId(10), claim: 5, author: member(10), after: 4 },
                 content: SlotContent::Writes { size: 1, writes: vec![write] },
             },
+            member(1),
             coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
@@ -697,6 +703,7 @@ async fn snapshot_claim_digests_survive_loading_and_writing() {
                 boundaries: vec![],
                 operation: None,
                 rebuilds: Vec::new(),
+                member: member(1),
                 authorship: std::sync::Arc::new(NoSnapshotEvidence),
             },
             None,
@@ -752,6 +759,7 @@ async fn reload_commits_the_fixed_prefix_and_preserves_queued_originals() {
         boundaries: vec![],
         operation: None,
         rebuilds: Vec::new(),
+        member: member(1),
         authorship: std::sync::Arc::new(NoSnapshotEvidence),
     };
     assert!(db.load_snapshots::<Pending, _>(input(2), None).await.is_err());
@@ -804,6 +812,7 @@ async fn an_admin_slot_waits_until_its_required_reload_can_commit() {
     assert_eq!(
         db.apply_slot::<Pending, _, _>(
             incoming(),
+            member(1),
             coven_database::test_utils::idle_writers(),
             || Ok(())
         )
@@ -826,6 +835,7 @@ async fn an_admin_slot_waits_until_its_required_reload_can_commit() {
         boundaries: vec![],
         operation: None,
         rebuilds: Vec::new(),
+        member: member(1),
         authorship: std::sync::Arc::new(NoSnapshotEvidence),
     };
     assert!(db.load_snapshots::<Pending, _>(reload(2), None).await.is_err());
@@ -871,6 +881,7 @@ async fn preparing_an_incoming_part_leaves_the_application_writer_available() {
                     },
                     content: SlotContent::Writes { size: 1, writes: vec![write] },
                 },
+                member(1),
                 coven_database::test_utils::idle_writers(),
                 || Ok(()),
             )
@@ -923,6 +934,7 @@ async fn a_failed_slot_apply_shows_no_lost_values() {
     assert!(db
         .apply_slot::<Pending, _, _>(
             incoming(vec![losing.clone()]),
+            member(1),
             coven_database::test_utils::idle_writers(),
             || Err(DbError::TransactionEnded)
         )

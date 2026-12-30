@@ -138,7 +138,9 @@ prove SQLite's implementation.
 
 [SharedLog.lean](queue/CovenQueue/SharedLog.lean) runs devices over one shared
 log: they edit, read, send, update their app, raise audiences, announce and
-load snapshots, and join. For each audience, a device has the shared state, or
+load snapshots, join by invite and restore. An invited device's admission
+registers it before it loads; a restored one loads, or applies the slots from
+the first, and registers after. For each audience, a device has the shared state, or
 its *own state*, which its migration made from the shared one before a raise
 landed. [AudienceState.lean](queue/CovenQueue/AudienceState.lean) has the
 functions that change a state: one row's cells and generation, and a record for
@@ -176,6 +178,14 @@ gives `genuine_counts` its answer, which the proof takes from `History`.
 Each `shared_log_without_<rule>` runs a short sequence that breaks a promise
 without that rule. Some devices forge edits: they name a source that they don't
 show, or claim to have read less than they had.
+
+A device below its app's breaking version has nothing of an audience until a
+raise or its rebuild, and then what a new device that loads the audience has.
+Until it is registered it queues no marker for that rebuild, and the commit
+that applies its registration queues one. Each device refuses a write that
+read less than the slot that registered its device (§7.1), so a restore whose
+load queued the marker would stop the sync
+(`markerAwaitsRegistration`).
 
 The model has one row in each audience, no foreign keys, no owners, no resets
 and no removed devices. A migration drops or rewrites columns, and its

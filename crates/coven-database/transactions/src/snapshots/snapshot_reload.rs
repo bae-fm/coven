@@ -20,6 +20,40 @@ pub enum SnapshotSource<R> {
     /// Preserve this audience's committed prefix and apply only subsequent slots.
     Current(Audience),
 }
+/// An audience that a load leaves for its rebuild. `covers` is the slot its
+/// rows are counted through: the coverage of the snapshot the load leaves
+/// unloaded.
+pub enum Unloaded {
+    /// The store, whose floor snapshot the load doesn't stage.
+    Store {
+        /// The slot the store's rows count through.
+        covers: u64,
+        /// What the snapshot records of its history: its admin, key-copy and
+        /// announcement slots and its claims. The load keeps them as it keeps
+        /// a staged snapshot's, so that history can be read again after a
+        /// reopen (§18.3). Empty where the load keeps the store's history
+        /// already.
+        history: Vec<coven_format::snapshot::SnapshotRecord>,
+    },
+    /// A circle.
+    Circle {
+        /// The circle.
+        circle: coven_foundation::id_source::CircleId,
+        /// The slot the circle's rows count through.
+        covers: u64,
+    },
+}
+
+impl Unloaded {
+    /// The audience left unloaded.
+    pub fn audience(&self) -> Audience {
+        match self {
+            Self::Store { .. } => Audience::Store,
+            Self::Circle { circle, .. } => Audience::Circle(*circle),
+        }
+    }
+}
+
 /// Complete checked input for an atomic reload. Sync derives the administrative
 /// projection from the original signed history carried by the store snapshot
 /// and retained slots. Each readable audience reaches `target` before commit.
@@ -42,10 +76,11 @@ pub struct SnapshotReload<R, W> {
     pub operation: Option<OperationUpdate>,
     /// Audiences the slots made readable, or the floor holds, below this
     /// device's breaking version, which have no start here: each is gated and
-    /// waits for its rebuild, with the device's migration marker queued for
-    /// it (§18.3). The slot beside each is the one its rows are counted
-    /// through: the coverage of the snapshot the load leaves unloaded.
-    pub rebuilds: Vec<(Audience, u64)>,
+    /// waits for its rebuild, under the device's migration marker once it is
+    /// registered (§18.3).
+    pub rebuilds: Vec<Unloaded>,
+    /// The member the installation that loads is for.
+    pub member: coven_foundation::id_source::MemberId,
     /// Authentication of the snapshots' evidence.
     pub authorship: std::sync::Arc<dyn coven_database_domains::Authorship>,
 }

@@ -10,7 +10,9 @@ macro_rules! coven_store_state_tables {
                 name TEXT NOT NULL,
                 named_at BLOB NOT NULL CHECK(length(named_at)=8 AND named_at>x'0000000000000000'),
                 created INTEGER NOT NULL CHECK(created IN (0,1)),
-                joined INTEGER NOT NULL CHECK(joined IN (0,1))
+                joined INTEGER NOT NULL CHECK(joined IN (0,1)),
+                installation TEXT CHECK(length(installation)=36),
+                joining_owed INTEGER NOT NULL DEFAULT 0 CHECK(joining_owed IN (0,1))
             ) STRICT;
         ");
         $visit!(

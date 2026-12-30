@@ -582,3 +582,25 @@ async fn a_showing_device_removed_while_a_handover_waits_ends_the_call() {
 }
 
 const MEMBER_KEYS_MAGIC: &[u8] = b"CVMK\x01";
+
+/// Ana's laptop pairs with an app that has a breaking migration nobody has
+/// raised: it goes on syncing and reads her notes (§13.2, §18.3).
+#[tokio::test]
+async fn a_pairing_by_an_app_newer_than_the_store_goes_on() {
+    let mut scene = Scene::new(CloudProvider::S3).await;
+    scene.install = Installation { migrations: newer_migrations, ..Installation::joining() };
+    let (status, _, mut waits) = recording();
+    let joining = scene.join(true, status);
+    let responding = async {
+        let request = scene.offered(&mut waits).await;
+        scene.approve(&request).await
+    };
+    let (result, _guard) = join_with_response(joining, responding).await;
+    let handle = result.unwrap().unwrap();
+    scene.owner.pass_now().await;
+    assert!(joining_runs(&handle).await.is_empty());
+    scene.owner.update_and_converge(&handle).await;
+    assert_eq!(joining_runs(&handle).await.len(), 1);
+    handle.close().await.unwrap();
+    scene.close().await;
+}

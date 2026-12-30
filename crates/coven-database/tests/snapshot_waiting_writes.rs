@@ -552,6 +552,7 @@ async fn a_reload_keeps_no_refused_announcements_original() {
             boundaries: vec![],
             operation: None,
             rebuilds: Vec::new(),
+            member: coven_database::test_support::member(1),
             authorship: std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         },
         None,

@@ -252,6 +252,7 @@ import SequenceApply
 #print axioms CovenSequence.CircleRaise.rebuilt_body_from_kept
 #print axioms CovenSequence.CircleRaise.rebuilt_store_body
 #print axioms CovenSequence.CircleRaise.rebuilt_raise_counted
+#print axioms CovenSequence.CircleRaise.registered_rebuild
 #print axioms CovenSequence.reaches_target_kept
 #print axioms CovenSequence.CircleRaise.cross_read_rebuild_differs
 #print axioms CovenSequence.CircleLifecycle.name_is_latest_rename
@@ -341,6 +342,8 @@ import SequenceApply
 #print axioms CovenSequence.RaiseQueue.addition_keeps_taken
 #print axioms CovenSequence.RaiseQueue.marker_changes_nothing
 #print axioms CovenSequence.RaiseQueue.marker_replays_nothing
+#print axioms CovenSequence.RaiseQueue.marker_reads_registration
+#print axioms CovenSequence.RaiseQueue.marker_before_registration_unbound
 #print axioms CovenSequence.RaiseQueue.unmoved_raise_refused
 
 #print axioms CovenSequence.Reader.next_eq_some
@@ -573,6 +576,10 @@ import SequenceApply
 #print axioms CovenSequence.FirstInstallation.profile_with_registration
 #print axioms CovenSequence.FirstInstallation.acknowledged_profile_lags
 #print axioms CovenSequence.JoiningWrite.every_device_has_profile
+#print axioms CovenSequence.JoiningWrite.ending_a_wait_commits
+#print axioms CovenSequence.JoiningWrite.refused_while_waiting
+#print axioms CovenSequence.JoiningWrite.refused_after_a_later_wait
+#print axioms CovenSequence.JoiningWrite.refused_after_deletion
 #print axioms CovenSequence.JoiningWrite.device_record_lost
 #print axioms CovenSequence.JoiningWrite.creator_profile_lost
 #print axioms CovenSequence.FirstInstallation.pairing_strands_join

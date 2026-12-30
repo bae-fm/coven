@@ -4,156 +4,16 @@
 //! §18.5, §18.6).
 #![cfg(feature = "test-utils")]
 use coven_database::test_support::snapshots;
-use coven_database::{types, Migration, OldWrites};
 use coven_format::admin::StoreChange;
 use coven_format::snapshot::SnapshotRecord;
-use coven_foundation::id_source::CircleId;
 use coven_merge::Audience;
 use coven_storage::{test_utils::Faults, ObjectPath, StorageError, StorageFailure};
 use coven_sync::test_support::app_updates::{
-    self, convert, each_reads, edit, group_migration, group_tables, open, raise, read, send,
-    settle, three_updated, update_app, Installs, Raises,
+    each_reads, edit, open, raise, read, send, settle, update_app, Installs,
 };
+use coven_sync::test_support::around_migrations::*;
 use coven_sync::test_support::group::{refuse_snapshots, Device, Group};
 use coven_sync_base::SyncError;
-use coven_sync_sequence::test_support::MadeStores;
-
-/// What the breaking migration to version 3 does with the titles and colors
-/// of notes and pins.
-#[derive(Clone, Copy, PartialEq)]
-enum Breaking {
-    /// Sets the titles to upper case, as its converter does.
-    Upper,
-    /// Drops the `color` columns, which its converter takes out of a late old
-    /// write.
-    DropColor,
-    /// Keeps the rows, and its converter leaves the color out of a late old
-    /// write.
-    LeaveLateColorsOut,
-    /// Keeps the rows, and drops a late old write whole.
-    DropOldWrites,
-}
-
-/// The app a device runs. Version 2 adds the colors, version 3 is the breaking
-/// one, version 4 adds a table, and version 5, breaking too, ends each title
-/// with a full stop.
-#[derive(Clone, Copy)]
-struct App {
-    version: usize,
-    breaking: Breaking,
-    raises: Raises,
-    installs: Installs,
-}
-
-impl From<App> for app_updates::App {
-    fn from(app: App) -> Self {
-        Self {
-            tables: group_tables(),
-            migrations: app.migrations(),
-            raises: app.raises,
-            installs: app.installs,
-        }
-    }
-}
-
-impl App {
-    fn old(breaking: Breaking) -> Self {
-        Self { version: 2, breaking, raises: Raises::ByTheTest, installs: Installs::Update }
-    }
-    fn new(breaking: Breaking) -> Self {
-        Self::old(breaking).at(3)
-    }
-    fn at(self, version: usize) -> Self {
-        Self { version, ..self }
-    }
-    fn raising_in_passes(self) -> Self {
-        Self { raises: Raises::InPasses, ..self }
-    }
-
-    /// The breaking migration to version 3, over the rows it finds and over a
-    /// late old write.
-    fn third(self) -> (&'static str, OldWrites) {
-        let titles_in_upper_case = |row: &mut coven_database::RowChange| {
-            for column in row.columns.iter_mut().filter(|column| column.name == "title") {
-                if let types::Value::Text(title) = &mut column.value {
-                    *title = title.to_uppercase();
-                }
-            }
-        };
-        let without_color = |row: &mut coven_database::RowChange| {
-            row.columns.retain(|column| column.name != "color");
-        };
-        match self.breaking {
-            Breaking::Upper => (
-                "UPDATE notes SET title=upper(title); UPDATE pins SET title=upper(title)",
-                convert(titles_in_upper_case),
-            ),
-            Breaking::DropColor => (
-                "ALTER TABLE notes DROP COLUMN color; ALTER TABLE pins DROP COLUMN color",
-                convert(without_color),
-            ),
-            Breaking::LeaveLateColorsOut => {
-                ("CREATE INDEX titles ON notes(title)", convert(without_color))
-            }
-            Breaking::DropOldWrites => ("CREATE INDEX titles ON notes(title)", OldWrites::Drop),
-        }
-    }
-
-    fn migrations(self) -> Vec<Migration> {
-        let (third, old_writes) = self.third();
-        [
-            group_migration(),
-            Migration::addition(
-                2,
-                "color",
-                "ALTER TABLE notes ADD COLUMN color TEXT; ALTER TABLE pins ADD COLUMN color TEXT",
-            ),
-            Migration::breaking(3, "breaking", third, old_writes, group_tables()),
-            Migration::addition(4, "tags", "CREATE TABLE tags(id TEXT PRIMARY KEY NOT NULL)"),
-            Migration::breaking(
-                5,
-                "stops",
-                "UPDATE notes SET title=title||'.'; UPDATE pins SET title=title||'.'",
-                convert(|row| {
-                    for column in row.columns.iter_mut().filter(|column| column.name == "title") {
-                        if let types::Value::Text(title) = &mut column.value {
-                            title.push('.');
-                        }
-                    }
-                }),
-                group_tables(),
-            ),
-        ]
-        .into_iter()
-        .take(self.version)
-        .collect()
-    }
-}
-
-/// The devices of Ana, Ben and Carol, each its own admin's, in a new group. Each has read
-/// a note titled 'FIRST', and runs the app before the breaking migration. That
-/// migration leaves the title as it is, so no migration's write sets it.
-async fn three(breaking: Breaking) -> (Group, [Device; 3]) {
-    static NOTED: MadeStores = MadeStores::new();
-    let group = Group::new();
-    // What the update does to the rows is the same for every breaking migration.
-    let devices = three_updated(
-        &NOTED,
-        &group,
-        || App::old(breaking),
-        async |devices| {
-            edit(devices[0], "INSERT INTO notes(id,title) VALUES('note','FIRST')").await;
-            for device in devices {
-                device.sync.pass().await.unwrap();
-            }
-        },
-    )
-    .await;
-    (group, devices)
-}
-
-const TITLES: &str = "SELECT title FROM notes ORDER BY id";
-const COLORS: &str = "SELECT color FROM notes ORDER BY id";
 
 /// When Carol, on the old app, sends the edit that she makes over Ana's.
 #[derive(Clone, Copy, PartialEq)]
@@ -465,36 +325,6 @@ async fn refuse_a_raises_entry(group: &Group, device: &Device) {
         .set_faults(Faults { create_failures: [(path, failure)].into(), ..Faults::none() })
         .await;
 }
-
-const PIN: &str = "00000000-0000-4000-8000-000000000001";
-
-/// Ana makes a circle with a pin titled 'FIRST' in it, and adds `members`,
-/// who read it.
-async fn circle(ana: &Device, members: &[&Device]) -> CircleId {
-    let garden = ana.invites().create_circle("Garden".into()).await.unwrap();
-    edit(ana, format!("INSERT INTO pins(id,audience,title) VALUES('{PIN}','{garden}','FIRST')"))
-        .await;
-    send(ana).await;
-    for member in members {
-        add(ana, member, garden).await;
-        member.sync.pass().await.unwrap();
-    }
-    garden
-}
-
-/// Ana adds `member` to `garden`.
-async fn add(ana: &Device, member: &Device, garden: CircleId) {
-    ana.sync
-        .operations()
-        .administer(StoreChange::AddCircleMember {
-            circle: garden,
-            member: member.identity.member(),
-        })
-        .await
-        .unwrap();
-}
-
-const PINS: &str = "SELECT title FROM pins ORDER BY id";
 
 /// Ben edits a note and a pin in one write on the old app and doesn't send it.
 /// Ana's app, whose member isn't in the circle, raises the store alone. Ben's

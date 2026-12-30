@@ -1,7 +1,8 @@
 //! The app's write for a member's device as its registration applies (§13.2):
-//! the person's profile, written in the transaction that first applies the
-//! device's registration, from the facts of its member's latest admission, or
-//! of slot 1 for the store's creator (§10.3).
+//! the person's profile, from the facts of its member's latest admission, or
+//! of slot 1 for the store's creator (§10.3). It is written in the transaction
+//! that first applies the device's registration, or, where audiences then wait
+//! for their rebuild, in the one after which none waits (§18.3).
 
 use crate::local::file_write::{FileWrite, WriteFiles};
 use coven_database_base::sqlite::StoreSql;
@@ -27,8 +28,9 @@ pub struct Joining {
 
 /// App SQL inside a joining write: the statements of a local write and
 /// nothing of coven's steps, so no operation, file or journal can be reached
-/// from it. Returning an error rolls back the write and the registration it
-/// runs with.
+/// from it. Returning an error rolls back the write and the transaction it
+/// runs in: the registration's, or for an owed write the rebuild's install,
+/// load or slot after which no audience waited.
 pub struct JoiningWrite<'write> {
     files: &'write FileWrite<'write>,
 }
@@ -117,8 +119,8 @@ impl coven_database_domains::SqlRead for JoiningWrite<'_> {
 /// The app's joining write, as the database keeps it.
 pub type JoiningHook = dyn Fn(&JoiningWrite<'_>, &Joining) -> Result<(), DbError> + Send + Sync;
 
-/// A joining write owed to a transaction that registers this device: the
-/// app's write and the facts it takes, with what a local write needs.
+/// A joining write that a transaction may owe: the app's write and the facts
+/// it takes, with what a local write needs.
 pub struct Registering<'a> {
     hook: &'a JoiningHook,
     joining: Joining,
@@ -126,6 +128,27 @@ pub struct Registering<'a> {
     device: DeviceId,
     now: std::time::SystemTime,
     files: &'a WriteFiles<'a>,
+    /// Whether the transaction is the one that registers this device, not a
+    /// later one, after which no audience may wait.
+    registers: bool,
+}
+
+/// Whether `registering`'s write is made in this transaction, once it has
+/// applied what it applies: when no audience waits then, since a waiting one
+/// would refuse it. A registration with audiences that wait records the write
+/// as owed, and the commit after which none waits makes it.
+pub fn due(db: &StoreSql, registering: &Registering<'_>) -> Result<bool, DbError> {
+    let owes = |owed| coven_database_domains::store::store_state_tables::set_joining_owed(db, owed);
+    if coven_database_base::reload_gate::any_reloading(db)? {
+        if registering.registers {
+            owes(true)?;
+        }
+        return Ok(false);
+    }
+    if !registering.registers {
+        owes(false)?;
+    }
+    Ok(true)
 }
 
 impl Registering<'_> {
@@ -147,11 +170,12 @@ impl Registering<'_> {
     }
 }
 
-/// The joining write the transaction that commits `state` owes, if any: the
-/// app registered one, this device is a device of an active member, and the
-/// state the database holds doesn't register it yet. Read before the transaction begins, so the write runs in
-/// the one transaction that first applies the registration, and in none after
-/// it (§13.2).
+/// The joining write the transaction that commits `state` may owe: the app
+/// registered one, this device is a device of an active member who reads the
+/// circle the facts name, and either the state the database has doesn't
+/// register it yet or the write is owed from the registration. A write into a
+/// circle the member no longer reads would be refused. Read before the transaction begins, so the write
+/// runs in one transaction, and in none after it (§13.2).
 pub fn owed<'a>(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -164,7 +188,9 @@ pub fn owed<'a>(
     let (Some(hook), Some(device)) = (hook, call.local_device()) else {
         return Ok(None);
     };
-    if coven_database_domains::store::store_state_tables::device_member(db, device)?.is_some() {
+    let registers =
+        coven_database_domains::store::store_state_tables::device_member(db, device)?.is_none();
+    if !registers && !coven_database_domains::store::store_state_tables::joining_owed(db)? {
         return Ok(None);
     }
     let Some(registered) = state.devices.get(&device) else {
@@ -175,6 +201,9 @@ pub fn owed<'a>(
         return Ok(None);
     };
     let joined = &member.joined;
+    if !state.reads_circle(joined.circle, &registered.member) {
+        return Ok(None);
+    }
     Ok(Some(Registering {
         hook,
         joining: Joining {
@@ -186,5 +215,6 @@ pub fn owed<'a>(
         device,
         now,
         files,
+        registers,
     }))
 }

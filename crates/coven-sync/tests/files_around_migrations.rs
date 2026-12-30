@@ -89,6 +89,7 @@ async fn open(
         StoreDirectories::new(temp.path().into(), HeardBugs::shared()).store_dir(&group.store);
     let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .sync_functions(coven_sync_base::sync_functions())
+        .pending_records::<coven_sync_base::PendingRecord>()
         .synced_tables(tables())
         .namespaces(vec![Namespace::new("files", Provenance::UserProvided, 1 << 20)])
         .migrations(migrations)
@@ -518,6 +519,55 @@ async fn a_snapshot_of_a_newer_version_tells_which_files_it_names() {
         .any(|announcement| announcement.snapshot.device == ben.device_id()));
     assert!(!is_stored(&group, &photo).await);
     for device in [ana, ben] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// How many rows of this device's file protection name anything: the files its
+/// app rows name, the stored paths its records keep and their stored files.
+fn protected(device: &Device) -> i64 {
+    device.database().inspect_writer(|db, _| {
+        db.query_row(
+            "SELECT (SELECT count(*) FROM _coven_file_references)
+                  + (SELECT count(*) FROM _coven_row_file_refs)
+                  + (SELECT count(*) FROM _coven_stored_files)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    })
+}
+
+/// Ana's restore on the old app loads a row that names a photo, and stops. She
+/// deletes the row, and the app that resumes the restore has a breaking
+/// migration: the laptop takes its rows out and gets the store's back, so it
+/// protects nothing for the row that doesn't come back (§17.2, §18.3).
+#[tokio::test]
+async fn a_resumed_restore_protects_no_file_of_a_row_that_does_not_come_back() {
+    let late = Late::Dropped;
+    let (group, ana, ben) = two(late).await;
+    photo(&group, &ana, "photo").await;
+    let (temp, _) = group.directory();
+    let version_2 = migrations(late).into_iter().take(2).collect();
+    let laptop = open(&group, temp, ana.identity.clone(), version_2).await;
+    laptop.sync.pass().await.unwrap();
+    assert!(protected(&laptop) > 0);
+    edit(&ana, "DELETE FROM files WHERE id='photo'").await;
+    edit(&ana, "INSERT INTO notes(id,title) VALUES('after','after')").await;
+    ana.sync.pass().await.unwrap();
+    let laptop = update_app(&group, laptop, late, 3).await;
+    laptop
+        .sync
+        .operations()
+        .administer(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        laptop.sync.pass().await.unwrap();
+    }
+    assert!(laptop.database().rebuilds_waiting().await.unwrap().is_empty());
+    assert_eq!(protected(&laptop), 0);
+    for device in [ana, ben, laptop] {
         device.database().close().await.unwrap();
     }
 }

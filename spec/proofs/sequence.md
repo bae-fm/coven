@@ -1017,6 +1017,11 @@ landed under the existing claim protocol; it precedes the raise slot (§18.5).
   write's record, carries no part, so its slot changes no audience's ledger or
   rows and a rebuild applies it as nothing. The migration's effect on rows
   reaches other devices only in the raise's body (`preparedRows`).
+- `marker_reads_registration`, `marker_before_registration_unbound`: a write
+  is checked against the ledger as of what it read (§7.1). A marker that read
+  through a slot no earlier than the one registering its device read a ledger
+  that binds the device; one that a load queued before the registration did
+  not, and each device refuses its slot.
 - `addition_sends_newest`, `addition_raises_its_version`, `addition_keeps_taken`:
   an update that only adds appends no marker. A capture whose body isn't taken
   yet moves to the update's version, captured through the newest write, so
@@ -1046,6 +1051,10 @@ at the slot before the store's raise past `A`'s version when that comes first
   a circle at version 1, gets none of its snapshots counted until a raise to
   2 applies; then the same snapshot counts. This is the state a device that
   never raises the circle stays in.
+- `registered_rebuild`: a device below its version passes the audience's
+  parts unread. The marker that the commit applying its registration queues
+  has read the registration, and reading the circle and the store from storage
+  through that slot gives the raise body prepared there.
 - `untouched_rows`, `fresh_raise_body`: an audience no slot has touched holds
   its initial rows, so the raise body of a circle that has no parts yet is
   its initial rows, which its maker holds whatever version it runs.
@@ -1628,7 +1637,9 @@ an invite code or a restore's record, and a join one holding a restore's
 record, a join records that it is accepting before it accepts, a
 join publishes the store in the step that finds its admission, a store whose
 first load leaves its device never a member stops for good, and the joining
-write commits in the step that first applies the device's registration.
+write commits in the step that first applies the device's registration, or,
+where audiences of that step wait for their rebuild, in the step that ends the
+last of those waits.
 
 - `wrong_account_keeps_join`, `wrong_account_trace`: a join that has not
   proven the account it is signed in as is the account the invite was shared
@@ -1645,8 +1656,8 @@ write commits in the step that first applies the device's registration.
 - `refused_stops`: a store a join published whose first load reached the end
   of the sequence counts its device a member; a refused admission stopped it.
 - `profile_with_registration`: every reachable world whose loaded history
-  registers the device has the person's profile committed, since the joining
-  write commits in the step that first applies the registration.
+  registers the device, and whose registration's waits have ended, has the
+  person's profile committed.
 - `pairing_unlisted`, `pairing_refused`, `pairing_cancel_leaves_nothing`: a
   pairing has no code, record, request or registration on the device; it is
   refused an installation holding an invite code or a restore's record; and
@@ -1686,12 +1697,26 @@ member's devices, a joiner's or the store's creator's, through the admission
 or the creation, a restore or a pairing's new device, a lost first device and
 a landed write. The join's facts, the name and the circle the admission made,
 live in the member's state in history, and the app's joining write runs as
-each device's registration applies. Slot 1 records the creator's facts, her
-name and her private circle, as an admission records a joiner's.
+each device's registration applies. A device whose app is newer than the store
+registers while audiences of it wait for their rebuild, so its joining write
+stays owed until a commit after which no audience of it waits. Slot 1 records
+the creator's facts, her name and her private circle, as an admission records a
+joiner's.
 
-- `every_device_has_profile`: each device of the member whose registration
-  applied has the profile, the creator's as a joiner's, whichever devices
-  were lost and whether or not the first write landed.
+- `every_device_has_profile`: while the member reads the circle the facts
+  name, each device of theirs whose registration applied, and of which no
+  audience waits, has the profile, the creator's as a joiner's, whichever
+  devices were lost and whether or not the first write landed.
+- `ending_a_wait_commits`: the commit that ends a wait is never refused.
+- `refused_while_waiting`: with the write at the registration, a waiting
+  audience refuses it, the registration rolls back, and the device never
+  registers.
+- `refused_after_a_later_wait`: with the write run once the waits of its
+  registration have ended, an audience that started to wait since refuses it,
+  and the commit that ends the last of those waits rolls back.
+- `refused_after_deletion`: with the owed write run though the member no longer
+  reads the circle the facts name, that circle refuses it, and the commit that
+  ends the last wait rolls back.
 - `device_record_lost`: with the facts kept only on the joining phone, a
   phone lost before its write lands leaves a restored device registered with
   the member and no profile, in every extension.

@@ -384,9 +384,14 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         }
         (
             "reload_gate.rs",
-            "SELECT audience,marker FROM _coven_data_reloads WHERE marker IS NOT NULL",
+            "SELECT audience,marker FROM _coven_data_reloads WHERE rebuild=1",
             "_coven_data_reloads",
         ) => Some("applying a slot leaves unread the parts of every audience awaiting its rebuild"),
+        (
+            "reload_gate.rs",
+            "SELECT EXISTS(SELECT 1 FROM _coven_data_reloads)",
+            "_coven_data_reloads",
+        ) => Some("any row means an audience refuses writes: the first one answers"),
         (
             "sequence.rs",
             "SELECT device,number,digest FROM _coven_last_claims ORDER BY device",

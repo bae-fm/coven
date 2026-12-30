@@ -8,7 +8,8 @@ macro_rules! coven_data_reloads_tables {
             CREATE TABLE _coven_data_reloads (
                 audience TEXT PRIMARY KEY NOT NULL,
                 subject BLOB NOT NULL,
-                marker BLOB
+                rebuild INTEGER NOT NULL CHECK(rebuild IN (0,1)),
+                marker BLOB CHECK(marker IS NULL OR rebuild=1)
             ) STRICT, WITHOUT ROWID;
         "
         );

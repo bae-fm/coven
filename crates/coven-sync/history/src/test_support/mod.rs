@@ -440,7 +440,8 @@ pub async fn open_database(
     joining: bool,
 ) -> StoreDatabase {
     let mut database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
-        .sync_functions(coven_sync_base::sync_functions());
+        .sync_functions(coven_sync_base::sync_functions())
+        .pending_records::<coven_sync_base::PendingRecord>();
     if let Some(operation) = migration_operation {
         database = database.migration_operation(operation);
     }

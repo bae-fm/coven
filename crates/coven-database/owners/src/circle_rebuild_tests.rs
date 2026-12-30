@@ -161,6 +161,7 @@ async fn snapshots_of_version_one_load_into_it() {
                 boundaries: vec![],
                 operation: None,
                 rebuilds: Vec::new(),
+                member: crate::test_support::member(1),
                 authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
             },
             target,

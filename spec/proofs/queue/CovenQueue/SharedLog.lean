@@ -68,6 +68,9 @@ structure Rules where
   /-- A captured part goes through the converters up to the version that the
   rows had when the migration read it. Without it, it is read as written. -/
   capturedAsRead : Bool := true
+  /-- A device that isn't registered queues no marker: the audiences that wait
+  for their rebuild get one in the commit that applies its registration. -/
+  markerAwaitsRegistration : Bool := true
   deriving Repr, Inhabited
 
 inductive Slot where
@@ -75,7 +78,9 @@ inductive Slot where
   | raise (dev aud ver covers : Nat) (body : AState)
   | snapshot (dev aud ver covers : Nat) (body : AState)
   | delete (aud : Nat)
-  /-- A device joins the store. -/
+  /-- The registration of a device that the store didn't begin with: the
+  admission of one that joins by invite, which loads after it, or the entry that
+  a restored one claims once it has loaded. -/
   | join (dev : Nat)
   /-- The circle `aud`, made by `dev`'s member at the version `base`. -/
   | make (dev aud base : Nat)
@@ -98,6 +103,9 @@ inductive Held where
   | state (s : AState) (own : Option Own)
   /-- The audience waits for its rebuild under this marker (§18.3). -/
   | waiting (marker : Nat)
+  /-- The audience waits for its rebuild, and its device, which isn't
+  registered, has queued no marker (§18.3). -/
+  | unmarked
   deriving BEq, Hashable, Repr, Inhabited
 
 /-- What a device still has to raise. -/
@@ -121,7 +129,7 @@ structure Device where
   taken : List (Nat × Nat × Nat × AState) := []
   /-- A circle that its member prepared at this version. -/
   making : Option Nat := none
-  /-- It hasn't joined the store. -/
+  /-- It hasn't joined the store, nor begun to restore it. -/
   away : Bool := false
   /-- Its program lied about what it had read. Its own state follows no rule
   then, so no promise covers it, and it announces nothing. -/
@@ -147,6 +155,9 @@ structure Setting where
   devs : Nat := 2
   /-- How many of them, the last ones, aren't there from the start. -/
   late : Nat := 0
+  /-- Whether those also restore: load first and register after, as well as
+  join by invite. -/
+  restores : Bool := false
   auds : Nat := 1
   deriving Repr, Inhabited
 
@@ -330,15 +341,31 @@ def install (S : Setting) (log : List Slot) (dv : Device) (a ver covers k : Nat)
   let s ← replay S log (.of dv) a s none covers k (raise.getD 0)
   return { dv with held := dv.held.set a (.state s none) }
 
-/-- Queue a migration write that a rebuild runs under, read through slot `k`,
-and let the audiences wait for it. A waiting raise's prefix moves to it. -/
-def wait (dv : Device) (auds : List Nat) (k ts : Nat) : Device :=
+/-- The slot at which `d` joined, for one that wasn't there from the start. -/
+def joinedAt (log : List Slot) (k d : Nat) : Option Nat :=
+  ((slotsIn log 0 k).find? fun | (_, .join e) => e == d | _ => false).map (·.1)
+
+def joined (S : Setting) (log : List Slot) (k d : Nat) : Bool :=
+  decide (d + S.late < S.devs) || (joinedAt log k d).isSome
+
+/-- Queue one migration write, read through slot `k`, for the rebuilds of the
+audiences that have none. A waiting raise's prefix moves to it. -/
+def mark (dv : Device) (k ts : Nat) : Device :=
+  if !dv.held.contains .unmarked then dv else
   let m : Write := { id := ⟨dv.dev, dv.next⟩, ts, rt := k, ver := dv.app, marker := true, parts := [] }
   { dv with
     next := dv.next + 1, queue := dv.queue ++ [m], markers := dv.markers ++ [m]
-    held := dv.held.zipIdx.map fun (h, a) => if auds.contains a then .waiting m.id.num else h
-    captures := (dv.captures.filter fun c => !auds.contains c.aud).map ({ · with through := m.id.num })
+    held := dv.held.map fun h => if h == .unmarked then .waiting m.id.num else h
+    captures := dv.captures.map ({ · with through := m.id.num }) }
+
+/-- Let the audiences `auds` wait for their rebuild from slot `k`: under a
+marker once the device is registered, and with none before. -/
+def wait (S : Setting) (log : List Slot) (dv : Device) (auds : List Nat) (k ts : Nat) : Device :=
+  let dv := { dv with
+    held := dv.held.zipIdx.map fun (h, a) => if auds.contains a then .unmarked else h
+    captures := dv.captures.filter fun c => !auds.contains c.aud
     taken := dv.taken.filter fun t => !auds.contains t.1 }
+  if S.rules.markerAwaitsRegistration && !joined S log k dv.dev then dv else mark dv k ts
 
 /-- Apply slot `k`. A marker that it queues gets the timestamp `ts`. -/
 def applySlot (S : Setting) (log : List Slot) (dv : Device) (k ts : Nat) (slot : Slot) :
@@ -348,6 +375,9 @@ def applySlot (S : Setting) (log : List Slot) (dv : Device) (k ts : Nat) (slot :
   let breaking := breakingAt S.app dv.app
   match slot with
   | .writes ws =>
+    -- a write reads at least the slot that registered its device (§7.1)
+    if ws.any fun w => decide (w.rt < (joinedAt log k w.id.dev).getD 0) then
+      throw "a write read less than the slot that registered its device"
     let mut held := dv.held
     for a in List.range held.length do
       if let .state s own := held[a]! then
@@ -355,11 +385,11 @@ def applySlot (S : Setting) (log : List Slot) (dv : Device) (k ts : Nat) (slot :
     return { dv with held, queue := dv.queue.filter fun q => !ws.any (·.id == q.id) }
   | .raise _ a ver covers body =>
     if !reads log k d a || deleted log k a then return dv
-    if ver < breaking then return wait dv [a] k ts
+    if ver < breaking then return wait S log dv [a] k ts
     install S log dv a ver covers k body (some k)
   | .delete a => return { dv with
       captures := dv.captures.filter (·.aud != a), taken := dv.taken.filter (·.1 != a)
-      held := match dv.held[a]! with | .waiting _ => dv.held.set a .unread | _ => dv.held }
+      held := match dv.held[a]! with | .waiting _ | .unmarked => dv.held.set a .unread | _ => dv.held }
   | .make e a base =>
     if e != d then return dv
     -- a circle prepared before this device's migration applies after it: the
@@ -372,16 +402,10 @@ def applySlot (S : Setting) (log : List Slot) (dv : Device) (k ts : Nat) (slot :
     return { dv with held := dv.held.set a (.state (noRow (breakingAt S.app base)) none) }
   | .admit e a =>
     if e != d || deleted log k a then return dv
-    if breakingAt S.app (reached log a k) < breaking then return wait dv [a] k ts
+    if breakingAt S.app (reached log a k) < breaking then return wait S log dv [a] k ts
     return { dv with held := dv.held.set a (.state (← sharedAt S log a k) none) }
-  | .snapshot .. | .join _ => return dv
-
-/-- The slot at which `d` joined, for one that wasn't there from the start. -/
-def joinedAt (log : List Slot) (k d : Nat) : Option Nat :=
-  ((slotsIn log 0 k).find? fun | (_, .join e) => e == d | _ => false).map (·.1)
-
-def joined (S : Setting) (log : List Slot) (k d : Nat) : Bool :=
-  decide (d + S.late < S.devs) || (joinedAt log k d).isSome
+  | .join e => return if e == d then mark dv k ts else dv
+  | .snapshot .. => return dv
 
 /-- Forget what no write that is still to be judged can name (§16.7): each
 device's writes from now on had read at least what its last landed one had
@@ -487,7 +511,7 @@ def reload (S : Setting) (log : List Slot) (n : Nat) (dv : Device) (clock : Nat)
       else match install S log dv a ver covers k body raise with
         | .ok next => dv := next
         | .error e => return ({ dv with broken := some s!"its load: {e}" }, clock)
-  if !waits.isEmpty then dv := wait dv waits k clock
+  if !waits.isEmpty then dv := wait S log dv waits k clock
   return (forget S log n dv, clock + 1)
 
 /-! ## Events -/
@@ -506,8 +530,15 @@ inductive Event where
   | raise (d a : Nat)
   | snapshot (d a : Nat)
   | reload (d : Nat)
-  /-- A new device joins on version `ver` and loads the newest snapshots. -/
+  /-- A new device joins by invite on version `ver`: its registration lands,
+  and it loads the newest snapshots. -/
   | join (d ver : Nat)
+  /-- A new device restores on version `ver`, registered by no slot yet: it
+  loads the newest snapshots, or with no `floor` applies the slots from the
+  first. -/
+  | restore (d ver : Nat) (floor : Bool)
+  /-- A restored device reads on and registers. -/
+  | register (d : Nat)
   | delete (d a : Nat)
   /-- The member prepares a circle, whose entry `make` lands. -/
   | prepare (d : Nat)
@@ -560,6 +591,14 @@ def migrate (S : Setting) (W : World) (dv : Device) (ver : Nat) : Option World :
   if shape ≤ dv.app then
     let dv := { dv with app := ver, captures := dv.captures.map ({ · with ver, through := newest }) }
     return { W with devs := W.devs.set dv.dev dv }
+  -- an app update before the registration makes no marker: what the device
+  -- loaded below the new app waits for its rebuild
+  if S.rules.markerAwaitsRegistration && !joined S W.log dv.applied dv.dev then
+    let held := dv.held.zipIdx.map fun (h, a) => match h with
+      | .state .. =>
+        if !deleted W.log dv.applied a && reached W.log a dv.applied < shape then .unmarked else h
+      | h => h
+    return { W with devs := W.devs.set dv.dev { dv with app := ver, held } }
   let id : WId := ⟨dv.dev, dv.next⟩
   let unlanded := id :: (dv.markers.map (·.id)).filter fun m => !before W.log dv.applied [] m
   let mut parts : List Part := []
@@ -569,6 +608,7 @@ def migrate (S : Setting) (W : World) (dv : Device) (ver : Nat) : Option World :
     match held[a]! with
     | .unread => pure ()
     | .waiting _ => held := held.set a (.waiting id.num)
+    | .unmarked => pure ()
     | .state s own =>
       let now ← (shown S W.log dv a s own).toOption
       let form := rewritten S.app s.shape shape
@@ -594,7 +634,7 @@ def current (S : Setting) (W : World) (d : Nat) : Option (Device × Nat) := do
   let dv ← W.devs[d]?
   if dv.broken.isSome || dv.away then none
   let (dv, clock) := readOn S W.log W.devs.length dv W.clock
-  if dv.broken.isSome || dv.applied != W.log.length then none
+  if dv.broken.isSome || dv.applied != W.log.length || !joined S W.log dv.applied d then none
   return (dv, clock)
 
 /-- Land `slot`, which `dv` made after it had read the whole log. -/
@@ -607,11 +647,15 @@ def step (S : Setting) (W : World) (e : Event) : Option World := do
   let on (d : Nat) : Option Device := do
     let dv ← W.devs[d]?
     if dv.broken.isSome || dv.away then none else some dv
+  -- a device that isn't registered writes nothing (§13.4)
+  let registered (d : Nat) : Option Device := do
+    let dv ← on d
+    if joined S W.log dv.applied d then some dv else none
   match e with
-  | .edit d a cols => author S W (← on d) [(a, .update, cols)]
-  | .editBoth d => author S W (← on d) [(0, .update, [.title]), (1, .update, [.title])]
-  | .insert d a => author S W (← on d) [(a, .insert, [.title, .color, .note])]
-  | .remove d a => author S W (← on d) [(a, .delete, [])]
+  | .edit d a cols => author S W (← registered d) [(a, .update, cols)]
+  | .editBoth d => author S W (← registered d) [(0, .update, [.title]), (1, .update, [.title])]
+  | .insert d a => author S W (← registered d) [(a, .insert, [.title, .color, .note])]
+  | .remove d a => author S W (← registered d) [(a, .delete, [])]
   | .read d =>
     let dv ← on d
     let (next, clock) := readOn S W.log W.devs.length dv W.clock
@@ -661,12 +705,30 @@ def step (S : Setting) (W : World) (e : Event) : Option World := do
     let log := W.log ++ [.join d]
     let (dv, clock) ← reload S log W.devs.length { dv with away := false, app := ver } W.clock
     some { W with log, clock, devs := W.devs.set d dv }
+  | .restore d ver floor =>
+    let dv ← W.devs[d]?
+    if !dv.away || ver > S.app.length + 1 then none
+    let dv := { dv with away := false, app := ver }
+    if floor then
+      let (dv, clock) ← reload S W.log W.devs.length dv W.clock
+      some { W with clock, devs := W.devs.set d dv }
+    else
+      -- with no floor, it applies each slot from the first; the store begins
+      -- at version 1
+      let store := if 1 < breakingAt S.app ver then .unmarked else .state firstRow none
+      some { W with devs := W.devs.set d { dv with held := dv.held.set 0 store } }
+  | .register d =>
+    let dv ← on d
+    if joined S W.log W.log.length d then none
+    let (dv, clock) := readOn S W.log W.devs.length dv W.clock
+    if dv.broken.isSome || dv.applied != W.log.length then none
+    some (land S W dv clock (.join d))
   | .delete d a =>
     let (dv, clock) ← current S W d
     if a == 0 || reached W.log a W.log.length == 0 || !reads W.log dv.applied d a || deleted W.log dv.applied a then none
     some (land S W dv clock (.delete a))
   | .prepare d =>
-    let dv ← on d
+    let dv ← registered d
     if S.auds < 2 || S.circle.isSome || W.devs.any (·.making.isSome) then none
     some { W with devs := W.devs.set d { dv with making := some dv.app } }
   | .make d =>
@@ -680,7 +742,7 @@ def step (S : Setting) (W : World) (e : Event) : Option World := do
     if deleted W.log dv.applied a then none
     some (land S W dv clock (.admit e a))
   | .forge d a src old =>
-    let dv ← on d
+    let dv ← registered d
     let .state s own := dv.held[a]! | none
     if deleted W.log dv.applied a || !before W.log dv.applied [] src then none
     let mine := ((landedIn W.log dv.applied).map (·.2) ++ dv.queue).filter (·.id.dev == d)
@@ -704,6 +766,7 @@ def settle (S : Setting) (W : World) : World := Id.run do
   for d in List.range W.devs.length do
     W := go W (.read d)
     W := go W (.update d (S.app.length + 1))
+    W := go W (.register d)
   for _ in List.range 8 do
     for d in List.range W.devs.length do
       W := go W (.read d)

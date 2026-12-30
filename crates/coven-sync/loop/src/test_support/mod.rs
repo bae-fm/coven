@@ -2,6 +2,7 @@
 //! `SequenceSync`, and their invites.
 
 pub mod app_updates;
+pub mod around_migrations;
 pub mod group;
 pub mod group_invites;
 

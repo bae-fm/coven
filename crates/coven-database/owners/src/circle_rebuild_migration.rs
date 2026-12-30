@@ -42,7 +42,7 @@ impl RebuildDatabase {
                 Err(error) => Err(error),
                 Ok(first) => {
                     super::at_version(&self.inputs, first, &self.scratch, &self.clock, &self.ids)
-                        .loading_store()
+                        .rebuilding_store()
                         .open()
                         .await
                         .map_err(RebuildError::from)

@@ -112,6 +112,7 @@ async fn apply_checked(
                 digest: *digest.finish().as_bytes(),
                 content: SlotContent::Admin { original: OriginalSlot { slot, object }, effect },
             },
+            signer.member(),
             coven_database::test_utils::idle_writers(),
             || Ok(())
         )

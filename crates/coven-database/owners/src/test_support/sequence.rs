@@ -129,6 +129,7 @@ pub async fn publish_through(db: &StoreDatabase, through: u64) -> Result<(), DbE
                     writes: records.into_iter().map(|r| stream(r.into())).collect(),
                 },
             },
+            crate::test_support::member(1),
             crate::test_utils::idle_writers(),
             || Ok(()),
         )
@@ -206,6 +207,7 @@ impl StoreDatabase {
                     writes: vec![write],
                 },
             },
+            crate::test_support::member(1),
             writers,
             authenticate,
         )
@@ -252,6 +254,7 @@ impl StoreDatabase {
                     }),
                 },
             },
+            crate::test_support::member(1),
             crate::test_utils::idle_writers(),
             || Ok(()),
         )
@@ -421,6 +424,7 @@ pub async fn reload<R: std::io::Read, W>(
         boundaries,
         operation: None,
         rebuilds: Vec::new(),
+        member: crate::test_support::member(1),
         authorship,
     }
 }

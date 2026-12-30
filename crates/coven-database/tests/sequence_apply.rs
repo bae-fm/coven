@@ -158,6 +158,7 @@ async fn apply(
                 digest: [at as u8; 32],
                 content: SlotContent::Writes { size: 1, writes },
             },
+            coven_database::test_support::member(1),
             coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
@@ -451,6 +452,7 @@ async fn devices_that_applied_the_same_slots_hold_the_same_merge_records() {
                             .collect(),
                     },
                 },
+                coven_database::test_support::member(1),
                 coven_database::test_utils::idle_writers(),
                 || Ok(()),
             )
@@ -640,6 +642,7 @@ async fn a_write_reading_less_than_its_devices_last_landed_write_refuses_its_slo
                     writes: vec![test_support::stream(write.into())],
                 },
             },
+            coven_database::test_support::member(1),
             coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
@@ -692,6 +695,7 @@ async fn an_ordinary_announcement_forgets_the_slot_sizes_it_covers() {
                     writes: vec![test_support::stream(write.into())],
                 },
             },
+            coven_database::test_support::member(1),
             coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
@@ -723,6 +727,7 @@ async fn an_ordinary_announcement_forgets_the_slot_sizes_it_covers() {
                     }),
                 },
             },
+            coven_database::test_support::member(1),
             coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
@@ -792,6 +797,7 @@ async fn a_refused_announcements_original_is_not_kept() {
                     }),
                 },
             },
+            coven_database::test_support::member(1),
             coven_database::test_utils::idle_writers(),
             || Ok(()),
         )

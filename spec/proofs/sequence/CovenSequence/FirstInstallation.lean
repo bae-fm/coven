@@ -72,9 +72,13 @@ The join's request carries the new person's name and circle, which the
 admission records in the member's state in history (`JoiningWrite`). The app
 registers a joining write, which runs in the step that first applies the
 device's registration: the load that applies the admission, or the install of
-a snapshot that covers it. `Rules.writesAtRegistration`: the joining write
-commits with the registration. Then every world whose loaded history registers
-the device has the profile committed (`profile_with_registration`). Without it,
+a snapshot that covers it. Where the app is newer than the store, audiences of
+that step wait for their rebuild and refuse writes, so the write stays owed
+until a step after which none waits (`Act.lastWait`).
+`Rules.writesAtRegistration`: the joining write commits with the registration,
+or with that step. Then every world whose loaded history registers the device,
+with none of those waits left, has the profile committed
+(`profile_with_registration`). Without it,
 the app records the profile in a write of its own after the load, and a
 registered member can exist without it for as long as the app has not yet
 written, or never does (`acknowledged_profile_lags`).
@@ -126,6 +130,9 @@ structure World where
   stopped : Bool
   /-- The person's profile is committed in the store. -/
   profiled : Bool
+  /-- Audiences below the app's version at the registration still wait for
+  their rebuild. -/
+  waits : Bool
   /-- The join has proven the account it is signed in as is the one the
   invite was shared with. -/
   proven : Bool
@@ -133,7 +140,7 @@ structure World where
 
 def start : World :=
   ⟨.none, .none, false, false, false, false, false, false, false, false, false, false, false,
-    false⟩
+    false, false⟩
 
 structure Rules where
   /-- A restore refuses an installation holding an invite code, a pairing one
@@ -186,8 +193,11 @@ inductive Act where
   it, where it doesn't publish as it finds the admission. -/
   | approved
   /-- The published store's first load reaches the end of the sequence, its
-  history counting the admission or not. -/
-  | load (counts : Bool)
+  history counting the admission or not, with audiences below the app's
+  version when `below`. -/
+  | load (counts below : Bool)
+  /-- The last of the registration's waits ends. -/
+  | lastWait
   /-- A restore begins on the store's installation, making one if none is
   there. -/
   | beginRestore
@@ -223,7 +233,8 @@ def enabled (R : Rules) (w : World) : Act → Bool
   | .joinCancel => w.call == .join && !w.sent
   | .declined | .found => w.call == .join && w.sent && !w.found
   | .approved => w.call == .join && w.found && !R.publishesAtAdmission
-  | .load _ => w.inst == .published && w.found && !w.loaded && !w.stopped
+  | .load _ _ => w.inst == .published && w.found && !w.loaded && !w.stopped
+  | .lastWait => w.waits
   | .beginRestore => w.call == .none && w.inst != .published && (!R.exclusive || !w.code)
   | .beginPair =>
     w.call == .none && w.inst != .published && (!R.exclusive || (!w.code && !w.record))
@@ -255,10 +266,13 @@ def act (R : Rules) (w : World) : Act → World
   | .found =>
     if R.publishesAtAdmission then publish R { w with found := true } else { w with found := true }
   | .approved => publish R w
-  | .load counts =>
-    if counts then { w with loaded := true, member := true, profiled := R.writesAtRegistration }
+  | .load counts below =>
+    if counts then
+      { w with loaded := true, member := true, waits := below,
+               profiled := R.writesAtRegistration && !below }
     else if R.stopsRefused then { w with stopped := true }
     else { w with loaded := true }
+  | .lastWait => { w with waits := false, profiled := w.profiled || R.writesAtRegistration }
   | .beginRestore => { w with inst := .hidden, call := .restore }
   | .beginPair => { w with inst := .hidden, call := .pair }
   | .pairRecord => { w with call := .restore, record := true }
@@ -362,7 +376,7 @@ history its first load applies refused that admission, and the store doesn't
 stop. Its device never a member, it sends nothing, and no step is left that
 would end it: coven has none, and the app's only one records Dan's profile. -/
 theorem refused_syncs_forever :
-    ∃ w, trace ⟨true, true, true, false, true⟩ start [.beginJoin, .checkAccount true, .send, .found, .load false] =
+    ∃ w, trace ⟨true, true, true, false, true⟩ start [.beginJoin, .checkAccount true, .send, .found, .load false false] =
         some w ∧ w.loaded = true ∧ w.member = false ∧ w.stopped = false ∧
       ∀ a, a ≠ .appWrites → enabled ⟨true, true, true, false, true⟩ w a = false := by
   refine ⟨_, rfl, rfl, rfl, rfl, ?_⟩
@@ -375,7 +389,7 @@ profile in a write of its own afterwards, so between the load and that write,
 and for good if the app quits first, a registered member has no profile. -/
 theorem acknowledged_profile_lags :
     ∃ w, trace ⟨true, true, true, true, false⟩ start
-        [.beginJoin, .checkAccount true, .send, .found, .load true] = some w ∧
+        [.beginJoin, .checkAccount true, .send, .found, .load true false] = some w ∧
       w.member = true ∧ w.profiled = false := by
   exact ⟨_, rfl, rfl, rfl⟩
 
@@ -430,8 +444,10 @@ structure Inv (w : World) : Prop where
   account. -/
   proven : (w.sent = true ∨ w.accepted = true ∨ w.acceptKept = true) → w.proven = true
   /-- A store whose first load registered its device has the person's profile
-  committed. -/
-  profile : w.member = true → w.profiled = true
+  committed, or its audiences still wait. -/
+  profile : w.member = true → w.waits = false → w.profiled = true
+  /-- Only a store whose first load registered its device waits. -/
+  waiting : w.waits = true → w.member = true ∧ w.loaded = true
 
 theorem inv_start : Inv start := by
   constructor <;> simp [start]
@@ -439,7 +455,8 @@ theorem inv_start : Inv start := by
 set_option maxHeartbeats 1600000 in
 theorem inv_step (w : World) (a : Act) (inv : Inv w) (e : enabled Rules.correct w a = true) :
     Inv (act Rules.correct w a) := by
-  obtain ⟨sent, registered, one, join, restore, pair, accepted, found, loaded, proven, profile⟩ := inv
+  obtain ⟨sent, registered, one, join, restore, pair, accepted, found, loaded, proven, profile,
+    waiting⟩ := inv
   cases a <;> rcases hc : w.call <;> constructor <;>
     (try simp_all [act, enabled, Rules.correct, undo, publish]) <;>
     (try split) <;> (try simp_all)
@@ -517,11 +534,12 @@ theorem lost_access_leaves_nothing {w : World} (h : Reachable Rules.correct w)
   · simp [act, undo] at a'
 
 /-- **A member's registration comes with their profile.** In every
-reachable world whose loaded history registers the device, the joining write
-has committed: the step that applied the registration committed it. -/
+reachable world whose loaded history registers the device, and whose
+registration's waits have ended, the joining write has committed: the step that
+applied the registration committed it, or the one after which none waited. -/
 theorem profile_with_registration {w : World} (h : Reachable Rules.correct w)
-    (member : w.member = true) : w.profiled = true :=
-  (steps_keep_inv h inv_start).profile member
+    (member : w.member = true) (done : w.waits = false) : w.profiled = true :=
+  (steps_keep_inv h inv_start).profile member done
 
 /-- **A pairing keeps nothing until its record.** Nothing on the device lists
 a pairing, and so nothing of a join's or a restore's is under it: its cancel,

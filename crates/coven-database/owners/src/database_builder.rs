@@ -37,6 +37,8 @@ pub struct DatabaseBuilder {
     namespaces: Vec<coven_database_base::Namespace>,
     migrations: Option<Vec<Migration>>,
     migration_operation: Option<Box<MigrationOperation>>,
+    unregistered_waits:
+        Option<coven_database_transactions::migrations::schema_preparation::UnregisteredWaits>,
     joining_write: Option<Box<coven_database_transactions::local::joining_write::JoiningHook>>,
     before_commit: coven_database_domains::sql::before_commit::BeforeCommits,
     installation: coven_database_transactions::migrations::migration_run::Installation,
@@ -68,6 +70,7 @@ impl DatabaseBuilder {
             namespaces: Vec::new(),
             migrations: None,
             migration_operation: None,
+            unregistered_waits: None,
             joining_write: None,
             before_commit: Default::default(),
             installation: coven_database_transactions::migrations::migration_run::Installation::Own,
@@ -135,10 +138,10 @@ impl DatabaseBuilder {
         self
     }
 
-    /// Open an installation that loads its store from storage next, for a
-    /// join, restore or reset: its breaking migrations make no migration
-    /// write, since the device isn't registered yet and the load replaces
-    /// what they changed (§18.4).
+    /// Open an installation that loads its store from storage, for a join,
+    /// restore or reset: until it has applied a slot, its breaking migrations
+    /// make no migration write, since the load replaces what they changed
+    /// (§18.4).
     pub fn loading_store(mut self) -> Self {
         self.installation =
             coven_database_transactions::migrations::migration_run::Installation::Loading;
@@ -156,6 +159,26 @@ impl DatabaseBuilder {
         self
     }
 
+    /// Open a rebuild's store for the migrations that bring it to a circle's
+    /// version, which make no migration write, capture or wait (§18.3).
+    pub(crate) fn rebuilding_store(mut self) -> Self {
+        self.installation =
+            coven_database_transactions::migrations::migration_run::Installation::RebuildingStore;
+        self
+    }
+
+    /// Give sync's type of pending record. An installation that isn't
+    /// registered and has loaded its store records one as a breaking migration
+    /// starts an audience's wait (§18.3), and fails to open without it.
+    /// Standalone database users may omit this; the application composition
+    /// root supplies it.
+    pub fn pending_records<P: coven_database_base::PendingValue>(mut self) -> Self {
+        self.unregistered_waits = Some(
+            coven_database_transactions::migrations::schema_preparation::unregistered_waits::<P>,
+        );
+        self
+    }
+
     /// Let sync describe the operation that publishes a breaking migration batch.
     /// The database commits its step 1 with the schema, converted waiting writes
     /// and migration write. A factory error rolls all of them back. Standalone
@@ -169,9 +192,11 @@ impl DatabaseBuilder {
     }
 
     /// The app's write for a member's device as its registration applies
-    /// (§13.2): it runs in the transaction that first applies this device's
-    /// registration, as a local write, with the facts of its member's latest
-    /// admission. Without one, nothing runs.
+    /// (§13.2): it runs as a local write, with the facts of its member's
+    /// latest admission, in the transaction that first applies this device's
+    /// registration, or, where audiences then wait for their rebuild, in the
+    /// one after which none waits (§18.3). It runs only while the member reads
+    /// the circle it is given. Without one, nothing runs.
     pub fn joining_write<F>(mut self, write: F) -> Self
     where
         F: Fn(
@@ -420,6 +445,7 @@ impl DatabaseBuilder {
                                 self.installation.clone(),
                             ),
                             operation: self.migration_operation.as_deref(),
+                            waits: self.unregistered_waits,
                             audiences: &|live| {
                                 coven_database_transactions::migrations::audience_database::AudienceDatabase::stage(
                                     &self.directory,

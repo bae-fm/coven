@@ -43,8 +43,8 @@ pub fn load<P: coven_database_base::PendingValue>(
     now: std::time::SystemTime,
     rebuilt: Option<Rebuilt<'_>>,
 ) -> Result<(), DbError> {
-    // A load that brings the state registering this device runs the app's
-    // joining write in the same transaction (§13.2).
+    // A load's transaction may register this device or end the last wait, and
+    // the app's joining write runs in it when it is due (§13.2).
     let registering = crate::local::joining_write::owed(
         database,
         call,
@@ -66,6 +66,7 @@ pub fn load<P: coven_database_base::PendingValue>(
             boundaries,
             operation,
             rebuilds,
+            member,
             authorship: _,
         } = reload;
         let current = coven_database_base::sequence::applied(database)?;
@@ -73,7 +74,17 @@ pub fn load<P: coven_database_base::PendingValue>(
             return Err(invalid("reload target precedes committed applied slot"));
         }
         call.set_reset_change(Some(coven_database_base::store_call::ResetChange::Slot(target)));
+        // The audiences that waited before this load: their parts stay unread
+        // unless it loads them.
+        let waiting = coven_database_base::reload_gate::rebuilding(database)?;
         coven_database_domains::store::store_state_tables::replace(database, &state)?;
+        coven_database_domains::store::store_state_tables::record_installation(
+            database,
+            call.local_device()
+                .ok_or(DbError::Invariant { what: "a writer connection observes this device" })?,
+            member,
+        )?;
+        crate::migrations::rebuild_wait::release(database, call, &state)?;
         coven_database_domains::sending::provider_access::adopt::<P>(
             database,
             call,
@@ -109,7 +120,11 @@ pub fn load<P: coven_database_base::PendingValue>(
         for source in snapshots {
             match source {
                 crate::SnapshotSource::Current(audience) => {
-                    coverage.loaded(audience, current)?;
+                    if waiting.contains_key(&audience) {
+                        coverage.gated(current)?;
+                    } else {
+                        coverage.loaded(audience, current)?;
+                    }
                 }
                 crate::SnapshotSource::Stored { id, input } => {
                     if !selected.insert(id.audience.clone()) {
@@ -146,8 +161,16 @@ pub fn load<P: coven_database_base::PendingValue>(
                 }
             }
         }
-        for (_, covers) in &rebuilds {
-            coverage.gated(*covers)?;
+        for unloaded in &rebuilds {
+            match unloaded {
+                crate::Unloaded::Store { covers, history } => {
+                    coverage.gated(*covers)?;
+                    for record in history {
+                        keep_history(database, record, *covers)?;
+                    }
+                }
+                crate::Unloaded::Circle { covers, .. } => coverage.gated(*covers)?,
+            }
         }
         // A published row the reload replaces is read from its snapshot now.
         for audience in &selected {
@@ -161,8 +184,9 @@ pub fn load<P: coven_database_base::PendingValue>(
         for audience in &selected {
             coven_database_base::reload_gate::clear_reload(database, audience)?;
         }
-        if !rebuilds.is_empty() {
-            let gated: Vec<_> = rebuilds.into_iter().map(|(audience, _)| audience).collect();
+        // A rebuild's database holds no wait of its own (§18.3).
+        if !coverage.is_rebuild() {
+            let gated: Vec<_> = rebuilds.iter().map(crate::Unloaded::audience).collect();
             crate::migrations::rebuild_wait::begin::<P>(database, call, schema, now, &gated)?;
         }
         if let Some(rebuilt) = rebuilt {
@@ -251,6 +275,25 @@ fn pending_stops(
         .map_or(PendingStops::Refused, PendingStops::At))
 }
 
+/// Keep `record`, one of the history records of a store snapshot that covers
+/// the slots through `covers`.
+fn keep_history<E>(
+    database: &StoreSql,
+    record: &SnapshotRecord<E>,
+    covers: u64,
+) -> Result<(), DbError> {
+    let retain = |kind, original| crate::slots::sequence_apply::retain(database, kind, original);
+    match record {
+        SnapshotRecord::Admin(original) => retain("admin", original),
+        SnapshotRecord::KeyCopy(original) => retain("key", original),
+        SnapshotRecord::Announcement(original) => retain("announcement", original),
+        SnapshotRecord::Claim(claim) => {
+            coven_database_base::sequence::note_record(database, claim, covers)
+        }
+        _ => Err(invalid("a snapshot's history holds another record")),
+    }
+}
+
 /// Install one staged snapshot's rows, counting each table once in each
 /// pass toward the `Installing` step `progress` is on.
 pub fn read(
@@ -330,18 +373,10 @@ pub fn read(
                 )?;
                 authenticated.push(evidence);
             }
-            SnapshotRecord::Admin(original) => {
-                crate::slots::sequence_apply::retain(database, "admin", &original)?
-            }
-            SnapshotRecord::KeyCopy(original) => {
-                crate::slots::sequence_apply::retain(database, "key", &original)?
-            }
-            SnapshotRecord::Announcement(original) => {
-                crate::slots::sequence_apply::retain(database, "announcement", &original)?
-            }
-            SnapshotRecord::Claim(claim) => {
-                coven_database_base::sequence::note_record(database, &claim, header.covers)?;
-            }
+            record @ (SnapshotRecord::Admin(_)
+            | SnapshotRecord::KeyCopy(_)
+            | SnapshotRecord::Announcement(_)
+            | SnapshotRecord::Claim(_)) => keep_history(database, &record, header.covers)?,
             SnapshotRecord::Migration(migration) => {
                 coven_database_domains::history::shared_reads::keep(database, &migration)?
             }

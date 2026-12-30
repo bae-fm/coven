@@ -23,6 +23,10 @@ use std::time::SystemTime;
 pub struct MigrationRun {
     pub(crate) outcomes: Vec<MigrationOutcome>,
     pub(crate) marker: Option<coven_merge::WriteId>,
+    /// A breaking batch ran on an installation that isn't registered and has
+    /// applied slots: what it holds below the new version waits for its
+    /// rebuild (§18.3).
+    pub(crate) waits: bool,
     pub(crate) schema: Schema,
     /// The tables that sync after the run and that the last open didn't
     /// declare, each by its name before the run and after it.
@@ -34,20 +38,36 @@ pub struct MigrationRun {
 #[derive(Clone)]
 pub struct MigrationOrigin(pub DeviceId, pub SystemTime, pub Installation);
 
-/// Where an installation's state comes from, which decides whether its
-/// breaking migrations make a migration write (§18.4).
+/// Where an installation's state comes from. With whether its device is
+/// registered and has applied slots, it decides what a breaking migration
+/// does besides changing the rows (§18.3, §18.4).
 #[derive(Clone, PartialEq, Eq)]
 pub enum Installation {
     /// Its own: the store's creator, or a device whose store has loaded.
     Own,
-    /// The store it loads from storage next, for a join, restore or reset,
-    /// or a joined store whose first load has not registered its device:
-    /// the device isn't registered yet, and the load replaces its state.
+    /// The store it loads from storage, for a join, restore or reset.
     Loading,
     /// A rebuild's store (§18.3): it makes the migration write the header
     /// gives, which the device's real database queued for the rebuild, and
     /// queues only its marker in the rebuild's store.
     Rebuilding(coven_format::write::WriteHeader),
+    /// A rebuild's store on its way to a circle's version (§18.3): no
+    /// migration write, capture or wait.
+    RebuildingStore,
+}
+
+/// What a breaking run does with what it changed.
+enum Published {
+    /// Puts it in a new migration write.
+    Written,
+    /// Puts it in the migration write whose header this is, as a rebuild
+    /// does.
+    Under(coven_format::write::WriteHeader),
+    /// Makes no write: each audience that the installation has a row of waits
+    /// for its rebuild (§18.3). The stored records follow the run all the
+    /// same, so that they name the tables and columns the app has now while
+    /// the run is checked; [`clear_synced_rows`] then takes the rows out.
+    Waits,
 }
 
 /// One migration of a run, with what it needs to publish.
@@ -205,20 +225,10 @@ pub fn run<'a>(
         }
     }
     let MigrationOrigin(device, now, installation) = origin;
-    // A joined store opened again before its first load has applied this
-    // device's registration is as unregistered as the installation that
-    // published it.
-    let installation = if matches!(installation, Installation::Own)
-        && coven_database_domains::store::store_state_tables::awaiting_registration(
-            database, device,
-        )? {
-        Installation::Loading
-    } else {
-        installation
-    };
     let author = (device, now);
     *at = steps.last().expect("pending migrations").migration;
     let mut marker = None;
+    let mut waits = false;
     if let Some(first) = outcomes.iter().position(|o| o.change == MigrationChange::Breaking) {
         let mut names = renames;
         let mut baseline_names = MigrationNames::through(
@@ -241,14 +251,30 @@ pub fn run<'a>(
             &names,
         )?;
         // A write made before the device is registered is one no device, its
-        // own included, can accept, and the store this installation loads
-        // replaces what the migration changed.
-        let given = match installation {
-            Installation::Own => Some(None),
-            Installation::Rebuilding(header) => Some(Some(header)),
-            Installation::Loading => None,
+        // own included, can accept. An installation that has no store yet
+        // replaces what the migration changed as it loads; one that has
+        // rebuilds it.
+        let state = coven_database_domains::store::store_state_tables::read(database)?;
+        let registered = state.devices.contains_key(&device);
+        let published = match installation {
+            Installation::Rebuilding(header) => Some(Published::Under(header)),
+            Installation::RebuildingStore => None,
+            Installation::Own | Installation::Loading if registered => Some(Published::Written),
+            Installation::Own | Installation::Loading if state.store.is_some() => {
+                Some(Published::Waits)
+            }
+            // The creator before its store exists, whose marker raises it.
+            Installation::Own
+                if !coven_database_domains::store::store_state_tables::awaiting_registration(
+                    database, device,
+                )? =>
+            {
+                Some(Published::Written)
+            }
+            Installation::Own | Installation::Loading => None,
         };
-        if let Some(given) = given {
+        waits = matches!(published, Some(Published::Waits));
+        if let Some(published) = published {
             // The synced tables of the run's start that none of `names` comes
             // from are the ones it drops.
             let dropped =
@@ -261,7 +287,7 @@ pub fn run<'a>(
                 &dropped,
                 capture.kept(),
             )?;
-            marker = Some(finish(
+            marker = finish(
                 database,
                 call,
                 tables,
@@ -274,8 +300,8 @@ pub fn run<'a>(
                 &removed,
                 &started,
                 author,
-                given,
-            )?);
+                published,
+            )?;
         }
     }
     if marker.is_none() && !steps.is_empty() {
@@ -305,7 +331,7 @@ pub fn run<'a>(
         database,
         coven_database_domains::merge::file_protection::migrate(database, call, tables)?,
     )?;
-    Ok(MigrationRun { outcomes, marker, schema: final_schema, started })
+    Ok(MigrationRun { outcomes, marker, waits, schema: final_schema, started })
 }
 
 /// Refuse, before any statement runs, a rebuild's migration write header that
@@ -467,8 +493,9 @@ pub fn sync_starts(
     Ok(synced)
 }
 
-/// Publish what the run's migrations changed.
-pub fn finish(
+/// Publish what the run's migrations changed since version `started`, as
+/// `published` says, and give the migration write it made.
+fn finish(
     database: &StoreSql,
     call: &StoreCall<'_>,
     tables: &[SyncedTable],
@@ -481,8 +508,8 @@ pub fn finish(
     removed: &[coven_format::loss::Loss],
     restated: &BTreeMap<String, String>,
     (device, now): (DeviceId, SystemTime),
-    given: Option<coven_format::write::WriteHeader>,
-) -> Result<coven_merge::WriteId, DbError> {
+    published: Published,
+) -> Result<Option<coven_merge::WriteId>, DbError> {
     let schema =
         coven_database_base::write_schema::WriteSchema::read(database, call, tables.to_vec())?;
     coven_database_base::write_schema::with_evaluators(database, &schema, || {
@@ -553,6 +580,26 @@ pub fn finish(
             &changed,
             &crate::local::file_write::Copied::new(),
         )?;
+        let given = match published {
+            Published::Written => None,
+            Published::Under(header) => Some(header),
+            Published::Waits => {
+                // A deleted row has no app row to read its record's values
+                // from, which the refresh below and the run's check do.
+                for (row, change) in &changes {
+                    if matches!(change.change.operation, coven_merge::Operation::Delete) {
+                        coven_database_domains::merge::write_commit::forget(
+                            database,
+                            &coven_database_domains::merge::write_commit::StoredRows::Row(row),
+                        )?;
+                    }
+                }
+                crate::migrations::migration_state::refresh(database, call, &schema, &refresh)?;
+                database.batch("DROP TABLE temp._coven_migration_frozen")?;
+                snapshot.drop()?;
+                return Ok(None);
+            }
+        };
         // No device can show a row of a deleted circle, and taking it out
         // quietly would hide the app's mistake, so it fails the open (§18.4).
         // Its rows never reach `store_state_tables::check_membership`, since its
@@ -656,8 +703,52 @@ pub fn finish(
         }
         database.batch("DROP TABLE temp._coven_migration_frozen")?;
         snapshot.drop()?;
-        Ok(record.header.position)
+        Ok(Some(record.header.position))
     })
+}
+
+/// Take out the synced rows of an installation that isn't registered, with
+/// their records, once its run is checked: each audience it has a row of
+/// waits for its rebuild, which brings the rows as the raise made them,
+/// without the ones that only this run's migrations made (§18.3). Children
+/// go first. Each row's file protection goes with it, so that a row the
+/// rebuild doesn't bring back keeps no file.
+pub(crate) fn clear_synced_rows(
+    database: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &coven_database_base::write_schema::WriteSchema,
+) -> Result<(), DbError> {
+    let parents_first = crate::snapshots::snapshot_conflicts::parents_first(schema);
+    let mut cleared = Vec::new();
+    coven_database_domains::apply::removal::applying(database, |database| {
+        for name in parents_first.iter().rev() {
+            let keys =
+                database.query("SELECT key FROM _coven_rows WHERE table_name=?1", [name], |r| {
+                    r.get::<_, Vec<u8>>(0)
+                })?;
+            cleared.extend(keys.into_iter().map(|key| (name.clone(), key)));
+            let statement = format!("DELETE FROM main.{}", sqlive::sql::identifier(name));
+            coven_database_domains::apply::removal::change_app_rows(database, || {
+                Ok(database.execute(&statement, [])?)
+            })?;
+            coven_database_domains::merge::write_commit::forget(
+                database,
+                &coven_database_domains::merge::write_commit::StoredRows::InTable(name),
+            )?;
+        }
+        Ok::<_, DbError>(())
+    })?;
+    let mut released = std::collections::BTreeSet::new();
+    for key in cleared {
+        released.extend(coven_database_domains::merge::file_protection::refresh(
+            database,
+            call,
+            schema,
+            &key,
+            &coven_database_domains::merge::file_protection::Merged::new(),
+        )?);
+    }
+    coven_database_domains::merge::file_protection::await_own_write(database, released)
 }
 
 #[cfg(test)]

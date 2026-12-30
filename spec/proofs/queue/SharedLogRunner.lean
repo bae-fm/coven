@@ -34,7 +34,10 @@ def Search.kinds (c : Search) (W : World) : List (Nat × List Event) :=
      (2, devs.flatMap fun d => ((List.range (c.setting.app.length + 2)).filter (· > W.devs[d]!.app)).map (.update d)),
      (1, each fun d a => [.snapshot d a]), (1, devs.map .reload),
      (if c.setting.late > 0 then 2 else 0, (devs.drop (c.setting.devs - c.setting.late)).flatMap fun d =>
-       (List.range (c.setting.app.length + 1)).map (.join d <| · + 1))] ++
+       (List.range (c.setting.app.length + 1)).map (.join d <| · + 1)),
+     (if c.setting.restores then 2 else 0, (devs.drop (c.setting.devs - c.setting.late)).flatMap fun d =>
+       .register d :: (List.range (c.setting.app.length + 1)).flatMap fun v =>
+         [.restore d (v + 1) true, .restore d (v + 1) false])] ++
     if auds.length > 1 then
       [(1, devs.map (.delete · 1)), (4, devs.flatMap fun d => [.prepare d, .make d]),
        (2, devs.flatMap fun d => devs.map (.admit d · 1))]
@@ -130,6 +133,8 @@ def scenarios : List (String × Setting) :=
   let circle : Setting := { devs := 3, auds := 2, circle := some [1] }
   let made : Setting := { devs := 3, auds := 2 }
   let joins : Setting := { devs := 4, late := 1 }
+  let restores : Setting := { joins with restores := true }
+  let restoresCircle : Setting := { restores with devs := 3, auds := 2, circle := some [1, 2] }
   let dropped : Migration := { drops := true }
   let omitted : Migration := { omits := true }
   let adds : Migration := { breaking := false }
@@ -140,7 +145,9 @@ def scenarios : List (String × Setting) :=
    ("joins", { joins with app := [omitted] }), ("joinsDrops", { joins with app := [dropped, adds, {}] }),
    ("circle", circle), ("circleDrops", { circle with app := [dropped] }),
    ("circleTwice", { circle with app := [omitted, {}] }), ("circleAdds", { circle with app := [dropped, adds] }),
-   ("made", made), ("madeDrops", { made with app := [dropped, adds, {}] })]
+   ("made", made), ("madeDrops", { made with app := [dropped, adds, {}] }),
+   ("restores", { restores with app := [omitted] }), ("restoresDrops", { restores with app := [dropped, adds, {}] }),
+   ("restoresCircle", { restoresCircle with app := [dropped] })]
 
 /-- Each rule on, and each rule off alone. -/
 def rules : List (String × Rules) :=
@@ -149,7 +156,8 @@ def rules : List (String × Rules) :=
    ("capturedByState", { capturedByState := false }), ("landedEnds", { landedEnds := false }),
    ("sharedRead", { sharedRead := false }), ("forgetPending", { forgetPending := true }),
    ("countsItself", { countsItself := false }), ("replayAtRaise", { replayAtRaise := false }), ("rebuildCapturesMarker", { rebuildCapturesMarker := false }),
-   ("capturedAsRead", { capturedAsRead := false })]
+   ("capturedAsRead", { capturedAsRead := false }),
+   ("markerAwaitsRegistration", { markerAwaitsRegistration := false })]
 
 /-- For each rule, a short sequence that needs it: every promise is kept after
 it with each rule on, and one fails without that rule. The search found each
@@ -191,7 +199,11 @@ def examples : List (String × String × List Event) :=
      [.remove 1 0, .snapshot 0 0, .insert 1 0, .update 1 2, .reload 1, .pass 1, .take 1 0, .raise 1 0]),
   -- A captured write takes the converters that its migration gave it.
    ("capturedAsRead", "quiet",
-     [.update 1 2, .edit 0 0 [.note, .title], .pass 1, .take 1 0, .raise 1 0, .update 0 2])]
+     [.update 1 2, .edit 0 0 [.note, .title], .pass 1, .take 1 0, .raise 1 0, .update 0 2]),
+  -- A load below the app, before the registration, queues no marker: one that
+  -- had read less than the registration would be refused.
+   ("markerAwaitsRegistration", "restores",
+     [.snapshot 0 0, .restore 3 2 true, .register 3, .pass 3])]
 
 /-- Whether `rule`'s sequence keeps each promise with each rule on, and breaks
 one without `rule`. -/

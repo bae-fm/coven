@@ -446,6 +446,7 @@ impl StoreDatabase {
                     boundaries: reload.boundaries,
                     operation: reload.operation,
                     rebuilds: reload.rebuilds,
+                    member: reload.member,
                     authorship,
                 };
                 let prepared = inner.clock.elapsed();

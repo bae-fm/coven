@@ -27,6 +27,39 @@ pub fn device_member(db: &StoreSql, device: DeviceId) -> Result<Option<MemberId>
         .pop())
 }
 
+/// Record that this installation, whose device isn't registered, is
+/// `member`'s: what its loads and slots apply is judged by the audiences they
+/// read (§18.3). A registered device's member is its registration's.
+pub fn record_installation(
+    database: &StoreSql,
+    device: DeviceId,
+    member: MemberId,
+) -> Result<(), DbError> {
+    if device_member(database, device)?.is_none() {
+        database.execute("UPDATE _coven_store SET installation=?1 WHERE singleton=1", [member])?;
+    }
+    Ok(())
+}
+
+/// The member this installation is for: the one `device` is registered to, or
+/// until it is registered the one its loads and slots recorded. None before
+/// either.
+pub fn installation_member(
+    database: &StoreSql,
+    device: DeviceId,
+) -> Result<Option<MemberId>, DbError> {
+    if let Some(registered) = device_member(database, device)? {
+        return Ok(Some(registered));
+    }
+    Ok(database
+        .query(
+            "SELECT installation FROM _coven_store WHERE singleton=1 AND installation IS NOT NULL",
+            [],
+            |r| member(r, 0),
+        )?
+        .pop())
+}
+
 /// Check a write's rows, its file records among them, against the same
 /// committed membership. A deleted circle refuses every write into it, as its
 /// deletion, before any question of who is in it (§15.9). This is the
@@ -388,6 +421,22 @@ pub fn member_values<'a>(
     )
 }
 
+/// Whether this device's joining write is owed from its registration
+/// (§13.2).
+pub fn joining_owed(database: &StoreSql) -> Result<bool, DbError> {
+    Ok(database.query_row(
+        "SELECT EXISTS(SELECT 1 FROM _coven_store WHERE singleton=1 AND joining_owed=1)",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+/// Record whether this device's joining write is owed.
+pub fn set_joining_owed(database: &StoreSql, owed: bool) -> Result<(), DbError> {
+    database.execute("UPDATE _coven_store SET joining_owed=?1 WHERE singleton=1", [owed])?;
+    Ok(())
+}
+
 /// Replace the store's state with `state`.
 pub fn replace(database: &StoreSql, state: &StoreState) -> Result<(), DbError> {
     if let Some(store) = &state.store {
@@ -446,7 +495,7 @@ pub fn replace(database: &StoreSql, state: &StoreState) -> Result<(), DbError> {
 #[cfg(any(test, feature = "test-utils"))]
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
-        "INSERT INTO _coven_store VALUES(1,zeroblob(16),'fixture',x'0000000000000001',1,0);
+        "INSERT INTO _coven_store VALUES(1,zeroblob(16),'fixture',x'0000000000000001',1,0,NULL,0);
          INSERT INTO _coven_bound_keys SELECT key,key FROM fixture;
          INSERT INTO _coven_devices SELECT n,member,'device ' || i,CASE i%3 WHEN 0 THEN 'active' WHEN 1 THEN 'removed' ELSE 'replaced' END FROM fixture;
          INSERT INTO _coven_circles SELECT 'circle_' || i,'circle ' || i,i%3 FROM fixture;

@@ -120,6 +120,7 @@ pub async fn apply_write(
                 },
                 content: SlotContent::Writes { size: 1, writes: vec![stream] },
             },
+            coven_database::test_support::member(1),
             coven_database::test_utils::idle_writers(),
             || Ok(()),
         )
@@ -200,6 +201,7 @@ pub async fn apply_creation(
                     effect,
                 },
             },
+            member.member(),
             coven_database::test_utils::idle_writers(),
             || Ok(()),
         )

@@ -371,7 +371,7 @@ async fn a_circle_readable_below_the_devices_version_waits_for_its_rebuild_while
     assert!(queued[0].parts.is_empty());
     let waiting = ben.database().rebuilds_waiting().await.unwrap();
     assert_eq!(waiting.len(), 1);
-    assert_eq!(waiting[&Audience::Circle(garden)], marker.position);
+    assert_eq!(waiting[&Audience::Circle(garden)], Some(marker.position));
     assert!(ben.database().pending::<coven_sync_base::PendingRecord>().await.unwrap().iter().any(
         |record| record.reason
             == coven_sync_base::PendingReason::Waits(coven_sync_base::Prerequisite::Reload(
@@ -652,7 +652,7 @@ async fn a_second_breaking_migration_points_a_waiting_rebuild_at_its_marker() {
     let marker = &queued.last().unwrap().header;
     assert_eq!(marker.schema_version, 4);
     let waiting = ben.database().rebuilds_waiting().await.unwrap();
-    assert_eq!(waiting[&Audience::Circle(garden)], marker.position);
+    assert_eq!(waiting[&Audience::Circle(garden)], Some(marker.position));
     assert_ne!(waiting[&Audience::Circle(garden)], first);
     for device in [&ana, &ben] {
         device.database.close().await.unwrap();

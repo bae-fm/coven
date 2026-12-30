@@ -1,5 +1,7 @@
 import CovenSequence.QueueReload
 import CovenSequence.ReaderExamples
+import CovenSequence.Registration
+import CovenSequence.Cutoff
 
 /-! A migration captures originals through its marker. Publication confirms
 that prefix before the raise's snapshot is taken, uploaded and announced and
@@ -10,7 +12,14 @@ The marker is the migration write's record, and it carries no part: its slot
 changes no audience, and the migration's changes reach other devices only in
 the raise's body (§18.4). An app update that only adds tables or columns
 appends no marker; a capture whose snapshot isn't taken yet moves to the
-update's version, taken again through the newest write (§18.5). -/
+update's version, taken again through the newest write (§18.5).
+
+A write is checked against the ledger as of the slot it had read (§7.1). A
+device that isn't registered queues no marker: the commit that applies its
+registration queues one, which has read that slot
+(`marker_reads_registration`). One queued by a load before the registration
+read a ledger that doesn't bind its device
+(`marker_before_registration_unbound`). -/
 namespace CovenSequence.RaiseQueue
 
 variable {S : Sig} {Stamp : Type}
@@ -257,6 +266,39 @@ theorem conversion_agreement (R : Rules S) (A : S.Aud) (v : Nat) (a b : S.Rows)
     (same : a = b) (originals : List (Write S Stamp)) :
     originals.foldl (QueueReload.applyOriginal R A v) a =
       originals.foldl (QueueReload.applyOriginal R A v) b := by rw [same]
+
+/-- **A marker has read its registration.** A marker that had read through a
+slot no earlier than the one that applied its device's registration, as the one
+queued by the commit applying the registration and each later one have, read a
+ledger that binds its device. -/
+theorem marker_reads_registration (R : Rules S) (seq : Nat → Slot S)
+    (marker : Write S Stamp) (i : Nat) (positive : 1 ≤ i) (a : S.Dev) (e : Entry S)
+    (names : registers e = some marker.device) (slot : seq i = .admin a e)
+    (applied : Applied R seq i) (queued : i ≤ marker.readThrough) :
+    ∃ m, (ledgerAt R seq marker.readThrough).deviceOf marker.device = some m := by
+  obtain ⟨m, bound⟩ := registered_by R seq i positive a marker.device e names slot applied
+  exact ⟨m, deviceOf_stays R seq i bound _ queued⟩
+
+open ReaderExamples in
+/-- The reader examples' store before their one device is registered. -/
+def unregistered : Rules sig :=
+  { ReaderExamples.rules with ledger0 := { ReaderExamples.ledger0 with deviceOf := fun _ => none } }
+
+open ReaderExamples in
+/-- Slot 1 registers the device. -/
+def registration : Nat → Slot sig
+  | 1 => .admin () (.addDevice () () none)
+  | _ => .writes () 0 (fun _ => none)
+
+open ReaderExamples in
+/-- **Counterexample: a marker queued before the registration.** A restore
+loads through slot 0, queues its marker, and registers at slot 1. The ledger
+that the marker read doesn't bind the device, so each device refuses the
+marker's slot (§7.1), and sync stops. -/
+theorem marker_before_registration_unbound :
+    (ledgerAt unregistered registration 0).deviceOf () = none ∧
+    (ledgerAt unregistered registration 1).deviceOf () = some () := by
+  decide
 
 open ReaderExamples in
 /-- A raise to version 2 prepared with its body at version 3, and the same

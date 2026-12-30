@@ -265,6 +265,7 @@ async fn an_unread_slot_prevents_a_later_slot_from_committing() {
                     writes: vec![stream(&record)]
                 },
             },
+            coven_database::test_support::member(1),
             coven_database::test_utils::idle_writers(),
             || Ok(())
         )

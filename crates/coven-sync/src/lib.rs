@@ -64,7 +64,7 @@ pub mod test_support {
     pub use coven_sync_history::test_support as history;
     pub use coven_sync_invites::test_support as invites;
     pub use coven_sync_keys::test_support as keys;
-    pub use coven_sync_loop::test_support::{app_updates, group, group_invites};
+    pub use coven_sync_loop::test_support::{app_updates, around_migrations, group, group_invites};
     pub use coven_sync_operations::test_support as operations;
     pub use coven_sync_retention::test_support as retention;
     pub use coven_sync_sequence::test_support as sequence;

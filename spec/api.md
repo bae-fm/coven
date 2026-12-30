@@ -2895,17 +2895,22 @@ impl CovenBuilder {
     /// (§13.2). It runs in the transaction that first applies the
     /// registration of one of the member's devices: slot 1 on the device that
     /// creates the store, a join's admission or the snapshot that covers it, a
-    /// restore's, a pairing's or a reset's add-device entry. It is a local
-    /// write made right after that slot or install, reading the store as the
-    /// transaction leaves it, whose `read_through` is the slot the
-    /// transaction applies through, queued for upload as any write is. It runs once on each device of the member, so it is written
-    /// to change nothing a second time: insert the profile only when the
-    /// member has none, and for a recovery (`person: None`) point it at the
-    /// new circle only when it points elsewhere. For the store's creator it
-    /// reads the facts slot 1 recorded (§10.3). An error fails the
-    /// transaction as a failed migration does (E13): the slot or install
-    /// doesn't commit, the pass reports the error and the next pass tries
-    /// again. Without one, nothing runs.
+    /// restore's, a pairing's or a reset's add-device entry. Where audiences
+    /// of that device then wait for their rebuild and refuse writes, the
+    /// write runs instead in the transaction after which no audience waits
+    /// (§13.2, §18.3). It is a local write made right after the slot or
+    /// install of its transaction, reading the store as that transaction
+    /// leaves it, whose `read_through` is the slot the transaction applies
+    /// through, queued for upload as any write is. It runs once on each
+    /// device of the member, so it is written to change nothing a second
+    /// time: insert the profile only when the member has none, and for a
+    /// recovery (`person: None`) point it at the new circle only when it
+    /// points elsewhere. For the store's creator it reads the facts slot 1
+    /// recorded (§10.3). It runs only while the member reads
+    /// `Joining::circle`: with that circle deleted or left it doesn't run.
+    /// An error fails the transaction as a failed migration
+    /// does (E13): the slot or install doesn't commit, the pass reports the
+    /// error and the next pass tries again. Without one, nothing runs.
     pub fn joining_write<F>(self, write: F) -> Self
     where
         F: Fn(&JoiningWrite<'_>, &Joining) -> Result<(), DbError> + Send + Sync + 'static;
@@ -3988,7 +3993,9 @@ pub struct Joining {
 
 /// App SQL inside a joining write: the statements of a local write and none
 /// of coven's steps, so it reaches no operation, file or journal. Returning
-/// an error rolls back the write and the registration it runs with.
+/// an error rolls back the write and the transaction it runs in: the
+/// registration's, or, for a write that waited for audiences, the one after
+/// which none waited.
 pub struct JoiningWrite<'write> { /* private fields */ }
 
 impl JoiningWrite<'_> {

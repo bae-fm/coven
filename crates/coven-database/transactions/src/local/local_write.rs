@@ -40,12 +40,12 @@ where
 }
 
 /// A streamed transaction on `sql`, as `stream_transaction` runs one, in
-/// which `run` applies what registers this device and says whether it
-/// did. When it did, `registering`'s write follows in the same
-/// transaction, as a local write made right after `run` (§13.2): both
-/// commit, or neither. Without one, or when `run` registered nothing,
-/// `stream_registering` runs `run` as `stream_transaction` does. Either
-/// way the app's before-commit function runs last (§9.4).
+/// which `run` applies what may register this device or end a wait, and says
+/// whether it applied it. When it did and `registering`'s write is due, the
+/// write follows in the same transaction, as a local write made right after
+/// `run` (§13.2): both commit, or neither. Otherwise `stream_registering`
+/// runs `run` as `stream_transaction` does. Either way the app's
+/// before-commit function runs last (§9.4).
 pub fn stream_registering<T>(
     sql: &mut StoreSql,
     call: &StoreCall<'_>,
@@ -63,11 +63,12 @@ pub fn stream_registering<T>(
     // The joining write's host phase runs the function when the write
     // follows; otherwise the stream is the transaction's last step.
     let run = |db: &StoreSql| {
-        let (result, registered) = run(db)?;
-        if !registered {
+        let (result, applied) = run(db)?;
+        let due = applied && crate::local::joining_write::due(db, &registering)?;
+        if !due {
             crate::local::file_write::FileWrite::new(db, call, files).app_before_commit()?;
         }
-        Ok((result, registered))
+        Ok((result, due))
     };
     registering.make(|schema, device, now, files, app| {
         sql.stream_then_write(

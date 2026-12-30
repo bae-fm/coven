@@ -931,3 +931,29 @@ async fn a_resumed_join_keeps_its_circle_and_another_circle_name_is_a_changed_jo
     pending.cancel().unwrap();
     owner.close().await;
 }
+
+/// Carol joins by invite with an app that has a breaking migration nobody has
+/// raised: she goes on syncing and reads Ana's notes (§13.2, §18.3).
+#[tokio::test]
+async fn a_join_by_an_app_newer_than_the_store_goes_on() {
+    let (mut owner, invite) = Owner::inviting(CloudProvider::S3).await;
+    let install = Installation { migrations: newer_migrations, ..Installation::joining() };
+    let (_, cancel) = watch::channel(false);
+    let control = JoinControl::new();
+    let joining = install.run(
+        &owner,
+        Installation::join_request(&invite, &control),
+        owner.recipient(),
+        &cancel,
+        |_| {},
+    );
+    let (result, _) = owner.join_and_approve(joining, &control, |_| async {}).await;
+    let handle = result.unwrap().unwrap();
+    // Her store waits for its rebuild, so her joining write is owed.
+    assert!(joining_runs(&handle).await.is_empty());
+    owner.update_and_converge(&handle).await;
+    assert_eq!(joining_runs(&handle).await.len(), 1);
+    assert_eq!(profiles(&handle).await.len(), 1);
+    handle.close().await.unwrap();
+    owner.close().await;
+}

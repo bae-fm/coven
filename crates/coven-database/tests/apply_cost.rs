@@ -74,6 +74,7 @@ impl Receiver {
                         writes: vec![test_support::snapshots::stream(write)],
                     },
                 },
+                coven_database::test_support::member(1),
                 coven_database::test_utils::idle_writers(),
                 || Ok(()),
             )

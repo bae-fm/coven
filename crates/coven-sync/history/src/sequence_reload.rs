@@ -3,9 +3,12 @@
 use crate::{next_slot, SequenceHistory, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{
-    IncomingSlot, LoadStep, OperationUpdate, SlotContent, SnapshotReload, SnapshotSource,
+    IncomingSlot, LoadStep, OperationUpdate, SlotContent, SnapshotReload, SnapshotSource, Unloaded,
 };
-use coven_format::sequence::{SlotFrame, SnapshotAnnouncement};
+use coven_format::{
+    sequence::{SlotFrame, SnapshotAnnouncement},
+    snapshot::SnapshotRecord,
+};
 use coven_foundation::progress::ProgressReport;
 use coven_merge::{Audience, Slot, SlotRange};
 use coven_storage::ObjectPath;
@@ -81,6 +84,20 @@ impl ReloadInputs {
             rebuilds: Vec::new(),
             store_history: None,
         }
+    }
+}
+
+/// What a store snapshot records of the slot `incoming` read from it.
+fn history_record(
+    incoming: &IncomingSlot<coven_database::DownloadedWriteStream<PartPlaintext>>,
+) -> Option<SnapshotRecord> {
+    match &incoming.content {
+        SlotContent::Admin { original, .. } => Some(SnapshotRecord::Admin(original.clone())),
+        SlotContent::KeyCopy(original) => Some(SnapshotRecord::KeyCopy(original.clone())),
+        SlotContent::Announcement { original, .. } => {
+            Some(SnapshotRecord::Announcement(original.clone()))
+        }
+        SlotContent::Writes { .. } => None,
     }
 }
 
@@ -587,6 +604,7 @@ impl SequenceHistory {
             .min()
             .expect("reload audience");
         let mut rows = 0;
+        let mut unstaged_history = Vec::new();
         let (mut at_target, store_covers, mut removed) = match starts.iter().find_map(|start| {
             match start {
                 ReloadStart::Stored(snapshot)
@@ -600,13 +618,20 @@ impl SequenceHistory {
             Some(store_snapshot) => {
                 let body = store_snapshot.body();
                 rows = body.header.merge_rows();
-                let (history, removed) = self.restore_to_removal(&body.originals, ring, member)?;
+                let (history, removed) =
+                    self.restore_to_removal(&body.originals, ring, member, |_| ())?;
                 (history, store_snapshot.announcement().covers, removed)
             }
             None => match &store_history {
                 Some(read) => {
+                    // No row of this snapshot is staged, so the load is
+                    // given what it records of its history.
+                    let body = read.body();
                     let (history, removed) =
-                        self.restore_to_removal(&read.body().originals, ring, member)?;
+                        self.restore_to_removal(&body.originals, ring, member, |incoming| {
+                            unstaged_history.extend(history_record(incoming));
+                        })?;
+                    unstaged_history.extend(body.claims.iter().cloned().map(SnapshotRecord::Claim));
                     (history, read.announcement().covers, removed)
                 }
                 None => (session.history().clone(), session.through(), None),
@@ -727,14 +752,17 @@ impl SequenceHistory {
                     operation,
                     rebuilds: rebuilds
                         .into_iter()
-                        .map(|audience| {
-                            let covers = match (&audience, &store_history) {
-                                (Audience::Store, Some(read)) => read.announcement().covers,
-                                _ => target,
-                            };
-                            (audience, covers)
+                        .map(|audience| match audience {
+                            Audience::Store => Unloaded::Store {
+                                covers: store_history
+                                    .as_ref()
+                                    .map_or(target, |read| read.announcement().covers),
+                                history: std::mem::take(&mut unstaged_history),
+                            },
+                            Audience::Circle(circle) => Unloaded::Circle { circle, covers: target },
                         })
                         .collect(),
+                    member: member.member(),
                     authorship,
                 },
                 reporting.then(|| ProgressReport::of(&self.progress, self.clock.clone())),
@@ -766,10 +794,12 @@ impl SequenceHistory {
         originals: &[coven_format::floor::OriginalSlot],
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
+        mut each: impl FnMut(&IncomingSlot<coven_database::DownloadedWriteStream<PartPlaintext>>),
     ) -> Result<(History, Option<OwnRemoval>), SyncError> {
         let mut removed = None;
         let history =
             History::restore_while(originals, self.store(), ring, member, |history, incoming| {
+                each(incoming);
                 removed = OwnRemoval::of(history, self.device, incoming);
                 removed.is_none()
             })?;

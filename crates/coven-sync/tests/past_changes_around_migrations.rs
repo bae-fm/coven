@@ -60,6 +60,7 @@ fn app(version: usize) -> app_updates::App {
         migrations: migrations.into_iter().take(version).collect(),
         raises: Raises::ByTheTest,
         installs: Installs::Update,
+        joining: None,
     }
 }
 

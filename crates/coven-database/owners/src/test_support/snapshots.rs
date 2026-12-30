@@ -241,6 +241,7 @@ pub async fn load_one_by<R: std::io::Read + Send + 'static>(
                 boundaries: vec![],
                 operation: None,
                 rebuilds: Vec::new(),
+                member: crate::test_support::member(1),
                 authorship,
             },
             None,

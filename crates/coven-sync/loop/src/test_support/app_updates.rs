@@ -2,7 +2,8 @@
 //! (§18.3).
 use super::group::{Device, Group};
 use coven_database::{
-    DatabaseBuilder, DbError, Migration, OldWrites, RowIdentity, StoreDatabase, SyncedTable,
+    DatabaseBuilder, DbError, Joining, JoiningWrite, Migration, OldWrites, RowIdentity,
+    StoreDatabase, SyncedTable,
 };
 use coven_format::write::WriteHeader;
 use coven_foundation::{files::StoreDirectories, task::HeardBugs};
@@ -49,6 +50,9 @@ pub fn group_migration() -> Migration {
     )
 }
 
+/// An app's joining write (§13.2).
+pub type JoiningFunction = fn(&JoiningWrite<'_>, &Joining) -> Result<(), DbError>;
+
 /// The app that a device runs.
 pub struct App {
     /// The tables that it syncs.
@@ -59,6 +63,8 @@ pub struct App {
     pub raises: Raises,
     /// What it opens.
     pub installs: Installs,
+    /// The joining write it registers.
+    pub joining: Option<JoiningFunction>,
 }
 
 /// A converter that runs `change` on each row change of a late old write.
@@ -83,6 +89,7 @@ pub async fn open(
         StoreDirectories::new(temp.path().into(), HeardBugs::shared()).store_dir(&group.store);
     let mut database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .sync_functions(coven_sync_base::sync_functions())
+        .pending_records::<coven_sync_base::PendingRecord>()
         .synced_tables(app.tables)
         .migrations(app.migrations);
     if app.raises == Raises::InPasses {
@@ -90,6 +97,9 @@ pub async fn open(
     }
     if app.installs == Installs::Join {
         database = database.loading_store();
+    }
+    if let Some(joining) = app.joining {
+        database = database.joining_write(joining);
     }
     let database = database.open().await.unwrap();
     group
@@ -152,7 +162,7 @@ pub async fn raise(device: &Device) {
 }
 
 /// Run passes and raises on `devices` until each has sent its writes, raised
-/// what it had to and read the others' slots.
+/// what it had to, rebuilt what waited and read the others' slots.
 pub async fn settle(devices: &[&Device]) {
     for _ in 0..8 {
         for device in devices {
@@ -166,13 +176,15 @@ pub async fn settle(devices: &[&Device]) {
     panic!("eight rounds of passes left something to send, raise or read");
 }
 
-/// Whether no device has a write to send or an audience to raise, and each has
-/// applied the same slots.
+/// Whether no device has a write to send, an audience to raise or one to
+/// rebuild, and each has applied the same slots.
 async fn settled(devices: &[&Device]) -> bool {
     let mut slots = BTreeSet::new();
     for device in devices {
         let database = device.database();
-        if !waiting(device).await.is_empty() || !database.raise_captures().await.unwrap().is_empty()
+        if !waiting(device).await.is_empty()
+            || !database.raise_captures().await.unwrap().is_empty()
+            || !database.rebuilds_waiting().await.unwrap().is_empty()
         {
             return false;
         }

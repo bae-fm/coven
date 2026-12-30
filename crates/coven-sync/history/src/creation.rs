@@ -131,7 +131,7 @@ pub async fn decide_creation(
     let received = slot_object::open_bounded(bytes, &path, ring, &history)?;
     let incoming = history.consume(received, member.member());
     let applied = database
-        .apply_slot::<PendingRecord, _, _>(incoming, history.writers(), || Ok(()))
+        .apply_slot::<PendingRecord, _, _>(incoming, member.member(), history.writers(), || Ok(()))
         .await
         .map_err(|error| coven_sync_base::write_object::database_failure(&path, error))?;
     match applied {

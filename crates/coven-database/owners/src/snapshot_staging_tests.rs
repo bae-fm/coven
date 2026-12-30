@@ -59,6 +59,7 @@ fn reload(
         boundaries: vec![],
         operation: None,
         rebuilds: Vec::new(),
+        member: crate::test_support::member(1),
         authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
     }
 }

@@ -311,9 +311,9 @@ impl Retention {
         own_listing: bool,
     ) -> Result<(), SyncError> {
         let forgotten = session.history().forgettable(first, named);
-        // A device whose store waits for its rebuild knows the store's
-        // announcements from the floor's snapshot but holds none of their
-        // original slots: the rebuild's install brings them (§18.3).
+        // A device whose store waits for its rebuild forgets none: the
+        // snapshot that the rebuild installs would bring a forgotten one's
+        // original slot back (§18.3).
         if forgotten.is_empty()
             || self.database.rebuilds_waiting().await?.contains_key(&Audience::Store)
         {

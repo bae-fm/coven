@@ -62,6 +62,10 @@ impl SequenceHistory {
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
         for (audience, marker) in self.database.rebuilds_waiting().await? {
+            // One with no marker waits for this device's registration.
+            let Some(marker) = marker else {
+                continue;
+            };
             let Some((header, Some(_))) = self.database.write_header(marker).await? else {
                 continue;
             };
@@ -154,6 +158,7 @@ impl SequenceHistory {
                     boundaries: session.history().boundaries.clone(),
                     operation: None,
                     rebuilds: Vec::new(),
+                    member: member.member(),
                     authorship,
                 },
                 audience,
@@ -245,6 +250,7 @@ impl SequenceHistory {
             boundaries: at.boundaries.clone(),
             operation: None,
             rebuilds: Vec::new(),
+            member: member.member(),
             authorship: Arc::new(SnapshotAuthorship {
                 store: self.store(),
                 history: session.history().clone(),
@@ -313,6 +319,7 @@ impl SequenceHistory {
             boundaries: at.boundaries.clone(),
             operation: None,
             rebuilds: Vec::new(),
+            member: member.member(),
             authorship: Arc::new(SnapshotAuthorship {
                 store: self.store(),
                 history: session.history().clone(),
@@ -415,6 +422,7 @@ impl SequenceHistory {
             boundaries: at.boundaries.clone(),
             operation: None,
             rebuilds: Vec::new(),
+            member: member.member(),
             authorship: Arc::new(SnapshotAuthorship {
                 store: self.store(),
                 history: session.history().clone(),

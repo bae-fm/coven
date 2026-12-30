@@ -64,7 +64,25 @@ pub enum Preparation<'a> {
         /// The app's before-commit function, which the migration's
         /// transaction runs last (§9.4).
         before_commit: &'a coven_database_domains::sql::before_commit::BeforeCommits,
+        /// How the waits of an installation that isn't registered are
+        /// recorded, when the composition root supplied sync's records.
+        waits: Option<UnregisteredWaits>,
     },
+}
+
+/// Start the waits of an installation that isn't registered, over the state its
+/// database keeps, with the pending records of the app's sync
+/// (`rebuild_wait::unregistered`).
+pub type UnregisteredWaits =
+    fn(&StoreSql, &StoreCall<'_>, coven_foundation::id_source::DeviceId) -> Result<(), DbError>;
+
+/// [`UnregisteredWaits`] recording pending records of type `P`.
+pub fn unregistered_waits<P: coven_database_base::PendingValue>(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    device: coven_foundation::id_source::DeviceId,
+) -> Result<(), DbError> {
+    crate::migrations::rebuild_wait::unregistered::<P>(db, call, device)
 }
 
 /// Check that the store's schema is the one the app's build compiled its
@@ -129,7 +147,7 @@ pub fn prepare_schema(
         )?;
         migration.check_kind(breaking)?;
     }
-    let (author, operation, audiences, before_commit) = match preparation {
+    let (author, operation, audiences, before_commit, unregistered) = match preparation {
         Preparation::ReadOnly { before_commit } => {
             let schema = checked_schema(sql, tables)?;
             coven_database_domains::sql::before_commit::validate(sql, before_commit)?;
@@ -147,8 +165,8 @@ pub fn prepare_schema(
             sql.refresh_policy(sqlive::Refresh::Changed)?;
             return Ok((Vec::new(), schema));
         }
-        Preparation::Writable { author, operation, audiences, before_commit } => {
-            (author, operation, audiences, before_commit)
+        Preparation::Writable { author, operation, audiences, before_commit, waits } => {
+            (author, operation, audiences, before_commit, waits)
         }
     };
     let mut at = migrations.iter().find(|m| m.version > current).expect("pending migration");
@@ -178,6 +196,7 @@ pub fn prepare_schema(
             let crate::migrations::migration_run::MigrationRun {
                 outcomes,
                 marker,
+                waits,
                 schema,
                 started,
             } = crate::migrations::migration_run::run(
@@ -201,8 +220,8 @@ pub fn prepare_schema(
             let raises = if let Some(minimum) = breaking {
                 // Coven captures the raise snapshots through the marker before
                 // the app writes again. With no store, coven has no shared
-                // version to raise, and an installation that loads its store has
-                // no marker.
+                // version to raise, and a device that isn't registered has no
+                // marker.
                 let schema = coven_database_base::write_schema::WriteSchema::of(
                     db,
                     call,
@@ -218,6 +237,13 @@ pub fn prepare_schema(
                     crate::migrations::raise_capture::capture(db, &schema, marker, supported)?;
                 }
                 crate::migrations::raise_capture::require(db, minimum)?;
+                if waits {
+                    crate::migrations::migration_run::clear_synced_rows(db, call, &schema)?;
+                    let unregistered = unregistered.ok_or(DbError::Invariant {
+                        what: "an unregistered installation that migrates has sync's records",
+                    })?;
+                    unregistered(db, call, device)?;
+                }
                 true
             } else {
                 // When the migrations only add, coven moves a raise that has not

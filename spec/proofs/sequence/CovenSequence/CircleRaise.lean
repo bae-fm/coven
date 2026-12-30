@@ -1,4 +1,6 @@
 import CovenSequence.Preparations
+import CovenSequence.Registration
+import CovenSequence.Cutoff
 
 /-!
 # Which device can raise a circle below its version
@@ -31,6 +33,12 @@ raise depends on what it held:
   would give the rebuilder another body than a member who held both
   (`cross_read_rebuild_differs`). A write above the rebuild's version stays out
   of its rows, kept as a lost value.
+
+A device below its version passes the audience's parts unread until a raise or
+its rebuild. A device that isn't registered queues no marker for that rebuild:
+the commit that applies its registration queues it, so the marker has read the
+registration, and the rebuild from storage through the marker's slot has the
+raise body's rows, whatever the device passed (`registered_rebuild`).
 -/
 
 namespace CovenSequence.CircleRaise
@@ -171,6 +179,31 @@ theorem rebuilt_store_body {st : Store S} {seq : Nat → Slot S} (g : Good R st 
   apply R.migrate_reads
   · simp [storeView, raiseView, inputSlot, rows]
   · simp [storeView, raiseView, inputSlot, rows]
+
+/-- **A restored device's rebuild.** Device `d` registers at slot `i`, and the
+commit queues the marker that its waiting rebuilds run under, which reads
+through slot `c`, no earlier than `i`. The ledger that the marker read binds
+`d`, so no device refuses it (§7.1). Reading `A` and the store from storage
+through `c`, from any sound starting state, and migrating gives the raise body
+prepared at `c`. None of `A`'s parts that `d` passed unread before is in that
+view. -/
+theorem registered_rebuild {st : Store S} {seq : Nat → Slot S} (g : Good R st seq)
+    (A : S.Aud) (v c i : Nat) (p : S.Path) (head : c ≤ st.head)
+    (positive : 1 ≤ i) (registeredBy : i ≤ c) (a d : S.Dev) (e : Entry S)
+    (names : registers e = some d) (slot : seq i = .admin a e) (applied : Applied R seq i)
+    (floorA : st.floor.covers A ≤ c)
+    (floorS : st.floor.covers R.store ≤ inputSlot R seq A c R.store)
+    (dA dS : Reader S) (okA : ReaderOk R st seq A dA) (okS : ReaderOk R st seq R.store dS)
+    (startA : dA.pos ≤ c) (startS : dS.pos ≤ inputSlot R seq A c R.store) :
+    (∃ m, (ledgerAt R seq c).deviceOf d = some m) ∧
+    ∃ rA rS : Reader S,
+      ReadSteps R A true st dA rA ∧ rA.pos = c ∧
+      ReadSteps R R.store true st dS rS ∧ rS.pos = inputSlot R seq A c R.store ∧
+      R.migrate v (rebuildView R A rA.rows rS.rows) A =
+        preparedRows R (.raise v) p (raiseView R seq A c) A := by
+  obtain ⟨m, bound⟩ := registered_by R seq i positive a d e names slot applied
+  exact ⟨⟨m, deviceOf_stays R seq i bound c registeredBy⟩,
+    rebuilt_body_honest R g A v c p head floorA floorS dA dS okA okS startA startS⟩
 
 /-- **A rebuilt raise counts.** A raise of `A` to `v`, prepared at coverage `c`
 and landing at slot `k + 1` with `A` having had no other raise or reset since
