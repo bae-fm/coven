@@ -1386,6 +1386,25 @@ only while the person has not left.
 
 The two entries are one step here; their order is `SavedEntries`.
 
+## An operation's failure and the pass's
+
+[`OperationFailure`](sequence/CovenSequence/OperationFailure.lean) models a
+pass that runs journaled operations (§11.4). An operation claims the slot
+after the last one applied, and its own run then reads and applies that slot,
+whether its entry landed there or another device's did. A failure that leaves
+the slot unapplied fails the pass; any other failure of the operation stays
+with its record, and the pass goes on.
+
+- `running_applied`: a pass that has not failed has applied every slot it
+  knows is taken, so one that ends synced has none left to apply.
+- `operation_failure_goes_on`: with no taken slot left to apply, an
+  operation's failure leaves the pass running.
+- `kept_failure_leaves_slot_unapplied` is the counterexample: keeping every
+  failure with the operation's record lets the pass that claimed the slot end
+  synced with the slot unapplied.
+
+The model has one claim and its slot, and not why a step failed.
+
 ## Invites and the app's operations
 
 [`InviteLifecycle`](sequence/CovenSequence/InviteLifecycle.lean) models one

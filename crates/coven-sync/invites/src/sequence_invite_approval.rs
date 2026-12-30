@@ -37,6 +37,11 @@ impl Invites {
             }
             _ => None,
         };
+        // A claimed slot left unapplied is the pass's failure, not the
+        // invite's.
+        if result.is_err() && self.history.claimed_slot_unapplied().await? {
+            return result;
+        }
         if let Some(error) = result.as_ref().err().or(pending.as_ref()) {
             // An attempt that never read the invite's row failed reading the
             // journal: its error goes to the caller, and no step to record

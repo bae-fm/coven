@@ -1,7 +1,7 @@
 //! Operation waits use their own prerequisites and persisted retry deadlines.
 use crate::SequenceHistory;
 use coven_crypto::StoreKeyring;
-use coven_database::{Journal, OperationId, OperationRecord, RetrySubject};
+use coven_database::{ClaimSettlement, Journal, OperationId, OperationRecord, RetrySubject};
 use coven_sync_base::{PendingReason, PendingRecord, PendingSubject, Retry, SyncError};
 
 /// An operation's failed attempt, and who receives its error.
@@ -75,13 +75,31 @@ impl SequenceHistory {
             || (woken && wait.is_some() && self.waits.cooldown().is_none()))
     }
 
+    /// Whether the open claim's slot is taken, by this device's entry or
+    /// another's, and has not applied here. Reading and applying it are the
+    /// pass's work, so a failure that leaves it so is no operation's: the pass
+    /// fails with it (§11.4).
+    pub async fn claimed_slot_unapplied(&self) -> Result<bool, SyncError> {
+        let Some(claim) = self.database.current_claim().await? else { return Ok(false) };
+        match claim.settlement {
+            ClaimSettlement::Landed | ClaimSettlement::NotLanded => {
+                let slot = claim.attempts.last().expect("claim has an attempt").slot_number();
+                Ok(slot.expect("claim slot").get() > self.database.applied_slot().await?)
+            }
+            ClaimSettlement::Unknown | ClaimSettlement::Retry | ClaimSettlement::DeviceIdInUse => {
+                Ok(false)
+            }
+        }
+    }
+
     /// Close the attempt coven drove at the operation `id` while resuming
     /// it: a failure becomes the operation's pending record and wait, and
     /// the pass goes on to the next; a success ends its wait. A failure
     /// that ended the operation, such as a refused request, has no record
     /// to keep it: it is logged, and the operation's wait ends. Nobody waits
     /// for the attempt, so a bug its failure carries goes to the store's bug
-    /// sink either way (E15).
+    /// sink either way (E15). A failure that left the claimed slot unapplied
+    /// comes back as it is, for the pass to fail with.
     pub async fn settle_resumed(
         &self,
         id: OperationId,
@@ -93,6 +111,9 @@ impl SequenceHistory {
             self.waits.operation_advanced(id);
             return Ok(());
         };
+        if self.claimed_slot_unapplied().await? {
+            return Err(error);
+        }
         if self.database.operation(id).await?.is_some() {
             self.record_operation_error(id, kind, crate::OperationFailure::Held(error), ring)
                 .await?;

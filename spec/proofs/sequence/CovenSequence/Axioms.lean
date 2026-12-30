@@ -696,3 +696,8 @@ import SequenceApply
 #print axioms CovenSequence.PersonLeaves.removal_applies_only_after_deletion
 #print axioms CovenSequence.PersonLeaves.removal_applies_after_follow
 #print axioms CovenSequence.PersonLeaves.apply_first_leaves_code
+#print axioms CovenSequence.OperationFailure.step_inv
+#print axioms CovenSequence.OperationFailure.steps_inv
+#print axioms CovenSequence.OperationFailure.running_applied
+#print axioms CovenSequence.OperationFailure.operation_failure_goes_on
+#print axioms CovenSequence.OperationFailure.kept_failure_leaves_slot_unapplied

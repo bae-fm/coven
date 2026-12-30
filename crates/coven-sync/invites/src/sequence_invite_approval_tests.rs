@@ -172,6 +172,51 @@ async fn an_approval_under_way_refuses_the_apps_decisions() {
     }
 }
 
+/// Ana's approval claims the admission's slot, and applying it fails. The
+/// pass fails, since the slot it claimed has not applied, and the invite
+/// keeps no record of it: the next pass applies the slot and ends the
+/// approval (§11.4).
+#[tokio::test]
+async fn a_claimed_slot_that_fails_to_apply_fails_the_pass() {
+    let group = InvitesGroup::shared();
+    let ana = group.created().await;
+    let invite = invite(&ana).await;
+    let mut carol = join(&group, invite.shown_code(), "Carol's phone").await;
+    ana.invites.pass().await.unwrap();
+    approve(&ana, &requests(&ana).await.remove(0)).await;
+    let applied = ana.database.applied_slot().await.unwrap();
+    ana.database.inspect_writer(|db, _| {
+        db.batch(
+            "CREATE TEMP TRIGGER fail_apply BEFORE UPDATE OF applied ON main._coven_sequence
+             BEGIN SELECT RAISE(ABORT,'injected apply failure'); END;",
+        )
+        .unwrap();
+    });
+    let failed = ana.invites.pass().await;
+    assert!(failed.is_err(), "{failed:?}");
+    assert_eq!(ana.database.applied_slot().await.unwrap(), applied);
+    let operation = ana
+        .database
+        .operations()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|record| record.kind == operation_kind::INVITE)
+        .unwrap()
+        .id;
+    assert_eq!(ana.database.operation_pending::<PendingRecord>(operation).await.unwrap(), None);
+    ana.database.inspect_writer(|db, _| db.batch("DROP TRIGGER fail_apply;").unwrap());
+    ana.invites.pass().await.unwrap();
+    assert!(listed(&ana).await.is_empty());
+    assert_eq!(
+        carol.device.invites.join_outcome(&mut carol.request).await.unwrap(),
+        JoinOutcome::Admitted
+    );
+    for device in [&ana, &carol.device] {
+        device.database.close().await.unwrap();
+    }
+}
+
 /// Ana's approval posts one slot, the admission carrying Carol's copies.
 /// While that post fails, a check finds no copy and Carol's join keeps
 /// waiting; once it lands, the next check finds her copies and her admission

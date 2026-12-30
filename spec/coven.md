@@ -4342,6 +4342,15 @@ snapshot body is deleted (§16.3).
   reports a failed operation of coven's own, such as a snapshot or a raise;
   the record reports one the app's write journaled. A call of the app that runs
   journaled operations before its own work returns the failure of one.
+- **A slot that fails to apply fails the pass.** An operation claims a slot
+  and reads and applies it in the same run, but reading and applying are the
+  pass's work (§6.1). Once the device knows the claimed slot is taken, a
+  failure that leaves it unapplied fails the pass: the pass takes no later
+  step, and the operation's record keeps nothing of the failure. Ben removes
+  himself at slot 52, and his keychain refuses to delete his restore code
+  (§14.1): the pass that claimed slot 52 fails, as the retried pass would. A
+  pass that went on would end synced with slot 52 unapplied
+  ([`kept_failure_leaves_slot_unapplied`](proofs/sequence/CovenSequence/OperationFailure.lean)).
 - **Other sequence work waits for an open claim.** A device keeps one claim
   open at a time (§5.1), for an operation or for its queued writes. While one
   is open, a pass and a call of the app run one journaled operation alone, the
@@ -16429,6 +16438,8 @@ Write-ups explain each model and state its assumptions:
 | A first check that finds the join's access lost reports its wait and then done, with no loading between | `lost_access_reports_done` | `proofs/sequence/CovenSequence/JoinStatus.lean` | §13.2 |
 | *Body.* A member's removal is applied only after the person's saved restore code and S3 key are deleted and the keychain refuses to write them again, whatever passes failed before; a pass at the removal's slot that deletes them then applies it | `removal_applies_only_after_deletion`, `removal_applies_after_follow` | `proofs/sequence/CovenSequence/PersonLeaves.lean` | §13.1, §14.1 |
 | *Body.* Applying the removal before deleting leaves the code offered with nothing left to delete it | `apply_first_leaves_code` | `proofs/sequence/CovenSequence/PersonLeaves.lean` | §14.1 |
+| A pass that has not failed has applied every slot it knows is taken, and an operation's failure with no taken slot left to apply leaves the pass running | `running_applied`, `operation_failure_goes_on` | `proofs/sequence/CovenSequence/OperationFailure.lean` | §11.4, §19.1 |
+| *Body.* Keeping every failure with its operation's record lets the pass that claimed a slot end synced with the slot unapplied | `kept_failure_leaves_slot_unapplied` | `proofs/sequence/CovenSequence/OperationFailure.lean` | §11.4 |
 | Writes after a removal, a registration of another installation in the device's place, or a key replacement or recovery are refused with rows unchanged and no new unique-value or owner claim, while the claim number is recorded | `cutoff` | `proofs/sequence/CovenSequence/Cutoff.lean` | §14.1 |
 | *Body.* A device that claims slot n+1 only after applying 1 to n, and sends only while its ledger counts it, never has a write of its own refused by its own cut-off: applying the entry that removes it, replaces it, removes its member or replaces the member's key it wrote under stops it | `cut_counts_false`, `own_writes_never_refused` | `proofs/sequence/CovenSequence/Cutoff.lean` | §14.1, §19.1 |
 | Circle permission is judged at the authored applied prefix; landing still checks store membership, device removal and key generation | `write_permission_at_authored_prefix` | `proofs/sequence/CovenSequence/Authorship.lean` | §15.6, §15.8 |

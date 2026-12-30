@@ -67,3 +67,4 @@ import CovenSequence.SnapshotFiles
 import CovenSequence.SnapshotNames
 import CovenSequence.WriteQueue
 import CovenSequence.PersonLeaves
+import CovenSequence.OperationFailure
