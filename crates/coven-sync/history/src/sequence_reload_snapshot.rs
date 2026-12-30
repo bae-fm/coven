@@ -203,15 +203,15 @@ impl SequenceHistory {
         member: &MemberIdentity,
     ) -> Result<History, SyncError> {
         let restoring = self.clock.elapsed();
-        let originals = &snapshot.body().originals;
-        let applied = self.applied_originals().await?;
+        let kept = &snapshot.body().kept;
+        let applied = self.applied_slots().await?;
         let covers = snapshot.announcement().covers;
-        applied.check_snapshot(originals, covers, &floor.object().path)?;
-        let mut history = History::restore(originals, self.store(), ring, member)?;
+        applied.check_snapshot(kept, covers, &floor.object().path)?;
+        let mut history = History::restore(kept, self.store(), ring, member)?;
         let authenticating = self.clock.elapsed();
         snapshot.authenticate(&history)?;
         tracing::info!(
-            originals = originals.len(),
+            originals = kept.len(),
             restoring = ?(authenticating - restoring),
             authenticating = ?(self.clock.elapsed() - authenticating),
             "read the history in the floor's store snapshot"

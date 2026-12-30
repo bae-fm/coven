@@ -1,6 +1,7 @@
 //! Snapshot merge rows carry app values and generations; losses travel separately.
 
 use crate::error::{require, Error, Rule as FormatRule};
+use crate::floor::OriginalSlot;
 use crate::value::{positive, Slot, Value};
 use crate::wire::{wire_struct, Decoder, Encoder, Wire};
 use coven_merge::{RowId, RowState, Timestamp, WriteId, WriteOracle};
@@ -239,5 +240,59 @@ impl PastReference {
             .map(|parent| (self.foreign_key.clone(), parent.clone()))
             .collect();
         crate::merge_wire::parents(&parents)
+    }
+}
+
+/// An admin or admission slot, with the answer that the devices gave its entry
+/// (D7.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdminSlot {
+    /// The slot's signed bytes.
+    pub original: OriginalSlot,
+    /// Whether the entry took effect. A device that judged a raise or a reset
+    /// again could give another answer, once the announcements that decided it
+    /// are forgotten.
+    pub applied: bool,
+}
+impl Wire for AdminSlot {
+    fn put(&self, out: &mut Encoder) -> Result<(), Error> {
+        self.original.put(out)?;
+        u8::from(self.applied).put(out)
+    }
+    fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
+        let original = Wire::get(input)?;
+        let applied = match u8::get(input)? {
+            0 => false,
+            1 => true,
+            tag => return Err(Error::UnknownTag { field: "admin slot answer", tag }),
+        };
+        Ok(Self { original, applied })
+    }
+}
+
+/// A slot whose signed bytes a device keeps (coven.md §16.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeptSlot {
+    /// An admin or admission slot.
+    Admin(AdminSlot),
+    /// A key-copy slot.
+    KeyCopy(OriginalSlot),
+    /// An announcement slot, which the device accepted.
+    Announcement(OriginalSlot),
+}
+impl KeptSlot {
+    /// The slot's signed bytes.
+    pub fn original(&self) -> &OriginalSlot {
+        match self {
+            Self::Admin(admin) => &admin.original,
+            Self::KeyCopy(original) | Self::Announcement(original) => original,
+        }
+    }
+    /// The slot's signed bytes, without its answer.
+    pub fn into_original(self) -> OriginalSlot {
+        match self {
+            Self::Admin(admin) => admin.original,
+            Self::KeyCopy(original) | Self::Announcement(original) => original,
+        }
     }
 }

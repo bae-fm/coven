@@ -2,7 +2,7 @@
 //! other history that goes on alone, and what a refusal leaves behind.
 use coven_database::StoreState;
 use coven_format::admin::StoreChange;
-use coven_format::floor::OriginalSlot;
+use coven_format::snapshot_rows::KeptSlot;
 use coven_foundation::id_source::{CircleId, KeyId};
 use coven_merge::{slot, Audience};
 use coven_storage::{
@@ -127,7 +127,7 @@ pub(crate) struct Held {
     through: u64,
     state: StoreState,
     session: StoreState,
-    originals: Vec<OriginalSlot>,
+    kept: Vec<KeptSlot>,
     store_keys: Vec<KeyId>,
     unsent: usize,
 }
@@ -139,7 +139,7 @@ pub(crate) async fn held(device: &Device) -> Held {
         through: device.through().await,
         state: device.database().store_state().await.unwrap(),
         session: device.history().await.state,
-        originals: device.database().original_slots().await.unwrap(),
+        kept: device.database().kept_slots().await.unwrap(),
         store_keys: device.ring().store_key_ids().collect(),
         unsent: device.database().test_queued_writes().await.unwrap().len(),
     }

@@ -211,9 +211,9 @@ impl Sequence {
                 // in-memory installation. Reconstruct committed state on resume:
                 // both reads first, so a failed or cancelled one leaves the
                 // session's history and applied prefix as they were.
-                let originals = self.database.original_slots().await?;
+                let kept = self.database.kept_slots().await?;
                 let through = self.database.applied_slot().await?;
-                let history = History::restore(&originals, self.history.store(), ring, member)?;
+                let history = History::restore(&kept, self.history.store(), ring, member)?;
                 session.reloaded(history, through, None);
                 self.database.finish_operation(record.id).await?;
                 return Ok(());

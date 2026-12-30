@@ -86,9 +86,9 @@ impl Sequence {
         member: &MemberIdentity,
     ) -> Result<(), SyncError> {
         if session.locked() {
-            let originals = self.database.original_slots().await?;
+            let kept = self.database.kept_slots().await?;
             let history = coven_sync_objects::history::History::restore(
-                &originals,
+                &kept,
                 self.history.store(),
                 ring,
                 member,
@@ -109,13 +109,14 @@ impl Sequence {
             return Ok(None);
         }
         let Some(newest) =
-            database.original_slots().await?.into_iter().max_by_key(|original| original.slot)
+            database.kept_slots().await?.into_iter().max_by_key(|kept| kept.original().slot)
         else {
             return Ok(None);
         };
-        let length = coven_format::sealed_slot::SlotObjectPrefix::length(&newest.object)?;
+        let length =
+            coven_format::sealed_slot::SlotObjectPrefix::length(&newest.original().object)?;
         let prefix = coven_format::sealed_slot::SlotObjectPrefix::decode(
-            newest.object.get(..length).ok_or(coven_format::Error::Truncated)?,
+            newest.original().object.get(..length).ok_or(coven_format::Error::Truncated)?,
         )?;
         Ok(Some(prefix.key))
     }

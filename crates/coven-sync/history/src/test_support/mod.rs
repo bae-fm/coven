@@ -195,11 +195,11 @@ impl SequenceHistory {
             journal,
         )
         .await?;
-        let originals = self.database.original_slots().await?;
+        let kept = self.database.kept_slots().await?;
         let identity = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let mut ring = self.keys.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let history = coven_sync_objects::history::History::restore(
-            &originals,
+            &kept,
             self.store(),
             &mut ring,
             &identity,

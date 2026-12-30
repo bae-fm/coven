@@ -6,7 +6,7 @@
 //! fails for a reason of its own is kept back, and the others go on.
 
 use super::{newest_usable, release, retained_slot, Installed, ReloadStart, SelectedSnapshot};
-use crate::sequence_history::sequence_applied::AppliedOriginals;
+use crate::sequence_history::sequence_applied::AppliedSlots;
 use crate::{next_slot, SequenceHistory, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{
@@ -527,7 +527,7 @@ impl SequenceHistory {
         // with no snapshot has the rows from before any breaking migration.
         let store = starts.store.as_ref().map_or(0, |announcement| announcement.breaking_version);
         let behind = (*audience != Audience::Store && store < plan.version).then_some(store);
-        let applied = self.applied_originals().await.map_err(Stopped::Failed)?;
+        let applied = self.applied_slots().await.map_err(Stopped::Failed)?;
         let database = self
             .database
             .open_rebuild(audience.clone(), behind.unwrap_or(plan.version), plan.left_out.clone())
@@ -624,7 +624,7 @@ struct RebuildRun<'a> {
     history: History,
     through: u64,
     /// What the device applied, which the slots read again go on from.
-    applied: AppliedOriginals,
+    applied: AppliedSlots,
     /// The lowest slot that a read of the sequence has started at: a later
     /// load can start below an earlier one.
     read_from: Option<Slot>,
@@ -862,11 +862,11 @@ impl RebuildRun<'_> {
                 continue;
             }
             self.applied
-                .check_snapshot(&snapshot.body().originals, *covers, snapshot.path())
+                .check_snapshot(&snapshot.body().kept, *covers, snapshot.path())
                 .map_err(Stopped::Failed)?;
             if *covers > self.through {
                 self.history = History::restore(
-                    &snapshot.body().originals,
+                    &snapshot.body().kept,
                     self.sync.store(),
                     &mut self.ring,
                     self.member,

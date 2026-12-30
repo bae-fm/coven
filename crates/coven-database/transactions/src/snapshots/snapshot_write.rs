@@ -8,6 +8,7 @@ use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_database_domains::history::snapshot_evidence::Attester;
 use coven_database_domains::history::snapshot_view;
+use coven_format::snapshot_rows::KeptSlot;
 use coven_format::{
     admin::SnapshotId,
     merge_fields,
@@ -159,10 +160,20 @@ pub fn write<E>(
     }
     if audience == Audience::Store {
         for kind in ["admin", "key", "announcement"] {
-            db.for_each("SELECT slot,record FROM _coven_slot_records WHERE kind=?1 AND slot<=?2 ORDER BY slot",sqlive::rusqlite::params![kind,covers.to_be_bytes()],|r| hosted(|| {
-                let original=coven_format::floor::OriginalSlot {slot:slot_counter(r.get(0).map_err(DbError::from)?).map_err(DbError::from)?,object:r.get(1).map_err(DbError::from)?};
-                record(match kind {"admin"=>SnapshotRecord::Admin(original),"key"=>SnapshotRecord::KeyCopy(original),_=>SnapshotRecord::Announcement(original)})
-            })).map_err(Hosted::into_inner)?;
+            db.for_each(
+                "SELECT slot,kind,record,applied FROM _coven_slot_records WHERE kind=?1 AND slot<=?2 ORDER BY slot",
+                sqlive::rusqlite::params![kind, covers.to_be_bytes()],
+                |r| {
+                    hosted(|| {
+                        record(match coven_database_base::sequence::kept_slot(r).map_err(DbError::from)? {
+                            KeptSlot::Admin(admin) => SnapshotRecord::Admin(admin),
+                            KeptSlot::KeyCopy(original) => SnapshotRecord::KeyCopy(original),
+                            KeptSlot::Announcement(original) => SnapshotRecord::Announcement(original),
+                        })
+                    })
+                },
+            )
+            .map_err(Hosted::into_inner)?;
         }
     }
     for claim in claims {

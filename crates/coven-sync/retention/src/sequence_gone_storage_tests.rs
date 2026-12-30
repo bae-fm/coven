@@ -144,8 +144,15 @@ fn past_grace(group: &RetentionGroup) {
 }
 
 /// The slots of the original slots `device` keeps.
-async fn original_slots(device: &RetentionDevice) -> Vec<coven_merge::Slot> {
-    device.database().original_slots().await.unwrap().into_iter().map(|o| o.slot).collect()
+async fn kept_slots(device: &RetentionDevice) -> Vec<coven_merge::Slot> {
+    device
+        .database()
+        .kept_slots()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|kept| kept.original().slot)
+        .collect()
 }
 
 /// Ana announces store snapshots at three slots. Once the newest has passed
@@ -173,17 +180,17 @@ async fn announcements_the_floor_passed_are_forgotten() {
             [coven_format::snapshot::section::ANNOUNCEMENT]
     };
     let before = section().await;
-    let originals = original_slots(&ana).await;
-    assert!(announced.iter().all(|slot| originals.contains(slot)));
+    let kept = kept_slots(&ana).await;
+    assert!(announced.iter().all(|slot| kept.contains(slot)));
     past_grace(&group);
     ana.retention.pass().await.unwrap();
     let held: Vec<_> = ana.history.lock().await.history().announcements.keys().copied().collect();
     // The pass may announce a newer snapshot too, once its slots pass grace.
     assert!(held.contains(&announced[2]), "the newest stays: {held:?}");
     assert!(!held.contains(&announced[0]) && !held.contains(&announced[1]), "{held:?}");
-    let originals = original_slots(&ana).await;
-    assert!(!originals.contains(&announced[0]) && !originals.contains(&announced[1]));
-    assert!(originals.contains(&announced[2]));
+    let kept = kept_slots(&ana).await;
+    assert!(!kept.contains(&announced[0]) && !kept.contains(&announced[1]));
+    assert!(kept.contains(&announced[2]));
     let after = section().await;
     assert!(after < before, "the next snapshot's announcements shrink: {before} to {after}");
     let ana = group.reopen(ana).await;
@@ -237,7 +244,7 @@ async fn a_raises_announcement_stays_after_the_floor_passes_it() {
     let held: Vec<_> = ana.history.lock().await.history().announcements.keys().copied().collect();
     assert!(held.contains(&raised) && held.contains(&ordinary[1]), "{held:?}");
     assert!(!held.contains(&ordinary[0]), "the first ordinary one is forgotten: {held:?}");
-    assert!(original_slots(&ana).await.contains(&raised));
+    assert!(kept_slots(&ana).await.contains(&raised));
     let ana = group.reopen(ana).await;
     let session = ana.history.lock().await;
     assert!(session.history().announcements.contains_key(&raised));

@@ -164,3 +164,19 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     )
     .unwrap();
 }
+
+/// The kept slot that `row` has: its slot, kind, record and answer.
+pub fn kept_slot(
+    row: &sqlive::rusqlite::Row<'_>,
+) -> sqlive::rusqlite::Result<coven_format::snapshot_rows::KeptSlot> {
+    use coven_format::snapshot_rows::{AdminSlot, KeptSlot};
+    let original = coven_format::floor::OriginalSlot {
+        slot: crate::write_encoding::slot_counter(row.get(0)?)?,
+        object: row.get(2)?,
+    };
+    Ok(match row.get_ref(1)?.as_str()? {
+        "admin" => KeptSlot::Admin(AdminSlot { original, applied: row.get(3)? }),
+        "key" => KeptSlot::KeyCopy(original),
+        _ => KeptSlot::Announcement(original),
+    })
+}

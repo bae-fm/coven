@@ -120,7 +120,7 @@ pub enum SnapshotRecord<E = crate::authorship::Evidence> {
     /// what a raise's signer attested.
     Evidence(E),
     /// Original signed admin slots, including creation; store snapshots only.
-    Admin(crate::floor::OriginalSlot),
+    Admin(AdminSlot),
     /// Original signed key-copy slots; store snapshots only.
     KeyCopy(crate::floor::OriginalSlot),
     /// Original signed announcement slots; store snapshots only.
@@ -186,7 +186,8 @@ impl SnapshotRecord {
             Self::PastChange(v) => v.put(out),
             Self::Creation(v) => v.put(out),
             Self::Evidence(v) => v.put(out),
-            Self::Admin(v) | Self::KeyCopy(v) | Self::Announcement(v) => v.put(out),
+            Self::Admin(v) => v.put(out),
+            Self::KeyCopy(v) | Self::Announcement(v) => v.put(out),
             Self::Claim(v) => v.put(out),
             Self::Migration(v) => v.put(out),
         }
@@ -250,7 +251,7 @@ impl SnapshotRecord {
             Self::Creation(v) => v.validate(),
             Self::Evidence(v) => v.validate(),
             // An admission is an admin entry with its member's copies (D7.6).
-            Self::Admin(v) => v.validate_kind(&[0, 4]),
+            Self::Admin(v) => v.original.validate_kind(&[0, 4]),
             Self::KeyCopy(v) => v.validate_kind(&[2]),
             Self::Announcement(v) => v.validate_kind(&[3]),
             Self::Claim(v) => {
@@ -291,7 +292,8 @@ impl SnapshotRecord {
             Self::Evidence(Evidence::Attestation(v)) => {
                 RecordKey::Attestation(v.snapshot.device, v.snapshot.number, v.proof.first())
             }
-            Self::Admin(v) | Self::KeyCopy(v) | Self::Announcement(v) => RecordKey::Slot(v.slot),
+            Self::Admin(v) => RecordKey::Slot(v.original.slot),
+            Self::KeyCopy(v) | Self::Announcement(v) => RecordKey::Slot(v.slot),
             Self::Claim(v) => RecordKey::Device(v.device),
             Self::Migration(v) => RecordKey::Write(v.write, 0),
         }
@@ -338,7 +340,9 @@ impl SnapshotRecord {
                     Rule::Coverage,
                 )
             }
-            Self::Admin(v) | Self::KeyCopy(v) | Self::Announcement(v) => require(
+            Self::Admin(AdminSlot { original: v, .. })
+            | Self::KeyCopy(v)
+            | Self::Announcement(v) => require(
                 h.id.audience == coven_merge::Audience::Store && v.slot.get() <= h.through,
                 "snapshot historical slot",
                 Rule::Coverage,

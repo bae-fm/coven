@@ -122,7 +122,7 @@ impl SequenceHistory {
         waits: Arc<coven_sync_base::RetryWaits>,
         progress: coven_foundation::progress::ProgressChannel<LoadStep>,
     ) -> Result<Self, SyncError> {
-        let originals = database.original_slots().await?;
+        let kept = database.kept_slots().await?;
         let through = database.applied_slot().await?;
         let identity = member.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
         // A slot binding the member to a pair recorded here is one this
@@ -138,11 +138,11 @@ impl SequenceHistory {
         // copies in storage (§12.1).
         let (history, locked) = match keys.read()? {
             Some(mut ring) => {
-                let history = History::restore(&originals, directory.id(), &mut ring, &identity)?;
+                let history = History::restore(&kept, directory.id(), &mut ring, &identity)?;
                 keys.persist(&ring)?;
                 (history, false)
             }
-            None => (History::default(), !originals.is_empty()),
+            None => (History::default(), !kept.is_empty()),
         };
         let blocked = database.pending::<PendingRecord>().await?.into_iter().find(|record| {
             next_slot(through).is_ok_and(|next| record.subject == PendingSubject::Slot(next))

@@ -212,7 +212,7 @@ async fn restore_refused(
     assert!(matches!(&result, Err(SyncError::Damaged(damaged)) if refused(damaged)), "{result:?}");
     assert_eq!(laptop.database().staged_snapshot_records().await.unwrap(), 0);
     assert_eq!(laptop.database().applied_slot().await.unwrap(), 0);
-    assert!(laptop.database().original_slots().await.unwrap().is_empty());
+    assert!(laptop.database().kept_slots().await.unwrap().is_empty());
     assert!(rows(laptop.database()).await.is_empty());
     laptop.database().close().await.unwrap();
 }
@@ -244,10 +244,11 @@ async fn a_store_snapshots_original_slots_are_checked_at_their_paths_and_give_th
     // moved back to that writes slot's number: the originals keep their order.
     let originals: Vec<_> = ana
         .database()
-        .original_slots()
+        .kept_slots()
         .await
         .unwrap()
         .into_iter()
+        .map(|kept| kept.into_original())
         .filter(|original| original.slot.get() <= covers)
         .collect();
     let moved = originals
@@ -373,11 +374,11 @@ async fn a_floor_whose_signer_or_copies_fail_verification_commits_no_reload() {
     // original, so the copies keep their order.
     let originals: Vec<_> = ana
         .database()
-        .original_slots()
+        .kept_slots()
         .await
         .unwrap()
         .into_iter()
-        .map(|original| original.slot.get())
+        .map(|kept| kept.original().slot.get())
         .collect();
     // Ana's copy is a key-copy slot, Carol's her admission, whose boxes are the
     // store key's copy and her own circle's (§13.2): every box of a slot goes to

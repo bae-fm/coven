@@ -15,19 +15,14 @@ impl StoreDatabase {
         .await
     }
 
-    /// Original administrative, copy and announcement evidence retained by snapshots.
-    pub async fn original_slots(&self) -> Result<Vec<coven_format::floor::OriginalSlot>, DbError> {
+    /// The slots whose signed bytes this device keeps, by slot.
+    pub async fn kept_slots(&self) -> Result<Vec<coven_format::snapshot_rows::KeptSlot>, DbError> {
         self.call(|inner| {
             inner.access.with_committed(|db, _| {
                 Ok(db.query(
-                    "SELECT slot,record FROM _coven_slot_records ORDER BY slot",
+                    "SELECT slot,kind,record,applied FROM _coven_slot_records ORDER BY slot",
                     [],
-                    |row| {
-                        Ok(coven_format::floor::OriginalSlot {
-                            slot: coven_database_base::write_encoding::slot_counter(row.get(0)?)?,
-                            object: row.get(1)?,
-                        })
-                    },
+                    coven_database_base::sequence::kept_slot,
                 )?)
             })
         })
@@ -35,7 +30,7 @@ impl StoreDatabase {
     }
 
     /// The original object of the kept slot `slot`, one of
-    /// [`Self::original_slots`].
+    /// [`Self::kept_slots`].
     pub async fn original_slot(&self, slot: coven_merge::Slot) -> Result<Vec<u8>, DbError> {
         self.call(move |inner| {
             inner.access.with_committed(|db, _| {

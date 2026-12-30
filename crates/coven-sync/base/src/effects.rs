@@ -83,6 +83,39 @@ pub fn checked_change(
     announcements: &BTreeMap<Slot, SnapshotAnnouncement>,
     boundaries: &[coven_database::BoundaryCoverage],
 ) -> Result<Option<AdminEffect>, OperationRejection> {
+    let effect = change_effect(state, header, slot, change, announcements)?;
+    if let (
+        Some(AdminEffect { boundary: Some(boundary), .. }),
+        StoreChange::RaiseSchema { announcement, .. } | StoreChange::Reset { announcement },
+    ) = (&effect, change)
+    {
+        let (audience, covers) =
+            (&boundary.snapshot().audience, announcements[announcement].covers);
+        if announcements
+            .values()
+            .any(|prior| prior.snapshot.audience == *audience && prior.covers > covers)
+            || boundaries.iter().any(|prior| {
+                prior.boundary.snapshot().audience == *audience
+                    && prior.boundary.entry().get() > covers
+            })
+        {
+            return Err(OperationRejection::NotAllowed);
+        }
+    }
+    Ok(effect)
+}
+
+/// What `change` does where it applies. `checked_change` also compares a raise's
+/// or a reset's announcement with the others of its audience. A device that
+/// takes the stored answer of one doesn't compare them, since it may have
+/// forgotten the announcements that decided it.
+pub fn change_effect(
+    state: &StoreState,
+    header: &SlotHeader,
+    slot: Slot,
+    change: &StoreChange,
+    announcements: &BTreeMap<Slot, SnapshotAnnouncement>,
+) -> Result<Option<AdminEffect>, OperationRejection> {
     use OperationRejection::{NotAllowed, TargetGone};
     use StoreChange::*;
     let author = &header.author;
@@ -407,21 +440,6 @@ pub fn checked_change(
             let boundary = boundary.as_ref().expect("resolved activation");
             if boundary.already_in_place(state) {
                 return Ok(None);
-            }
-            let announcement = match change {
-                RaiseSchema { announcement, .. } | Reset { announcement } => {
-                    &announcements[announcement]
-                }
-                _ => unreachable!("resolved boundary"),
-            };
-            if announcements.values().any(|prior| {
-                prior.snapshot.audience == announcement.snapshot.audience
-                    && prior.covers > announcement.covers
-            }) || boundaries.iter().any(|prior| {
-                prior.boundary.snapshot().audience == announcement.snapshot.audience
-                    && prior.boundary.entry().get() > announcement.covers
-            }) {
-                return Err(NotAllowed);
             }
             boundary.apply(&mut next);
         }

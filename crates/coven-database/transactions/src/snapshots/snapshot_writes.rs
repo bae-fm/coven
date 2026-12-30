@@ -10,6 +10,7 @@ use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, LoadStep};
 use coven_database_domains::sending::claim::{self, ClaimWork};
 use coven_database_domains::sending::upload;
+use coven_format::snapshot_rows::{AdminSlot, KeptSlot};
 use coven_foundation::progress::ProgressReport;
 /// Apply a snapshot reload's `slots`, each with the members' roles just before
 /// it, which `roles` gives in slot order. The target's state is installed
@@ -78,19 +79,25 @@ pub fn apply<P: coven_database_base::PendingValue>(
                     crate::slots::sequence_apply::Staging::Reload { coverage, landing },
                 )?
             }
-            SlotContent::Admin { original, .. } => {
-                crate::slots::sequence_apply::retain(db, "admin", original)?
-            }
+            SlotContent::Admin { original, effect } => crate::slots::sequence_apply::retain(
+                db,
+                &KeptSlot::Admin(AdminSlot {
+                    original: original.clone(),
+                    applied: effect.is_some(),
+                }),
+            )?,
             SlotContent::KeyCopy(original) => {
-                crate::slots::sequence_apply::retain(db, "key", original)?
+                crate::slots::sequence_apply::retain(db, &KeptSlot::KeyCopy(original.clone()))?
             }
             SlotContent::Announcement { original, accepted: Some(announcement) } => {
-                crate::slots::sequence_apply::retain(db, "announcement", original)?;
+                crate::slots::sequence_apply::retain(
+                    db,
+                    &KeptSlot::Announcement(original.clone()),
+                )?;
                 crate::slots::sequence_apply::snapshot_announced(db, announcement)?;
             }
-            // Refused, or at or below the store snapshot's coverage, where
-            // the snapshot's originals or this device's own are the kept ones.
-            SlotContent::Announcement { accepted: None, .. } => (),
+            // No rule reads a refused announcement.
+            SlotContent::Announcement { accepted: None, .. } | SlotContent::Covered => (),
         }
         coven_database_base::sequence::note_claim(
             db,

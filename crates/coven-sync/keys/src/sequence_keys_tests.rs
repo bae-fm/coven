@@ -51,8 +51,8 @@ async fn compare_rotation(
         "through":session.through(), "after":projection.result(after, &ring, ana.identity.member())});
     let case = coven_sync_base::test_support::LeanCase::new(input, expected.clone());
 
-    let originals = ana.database.original_slots().await.unwrap();
-    for original in originals.iter().filter(|o| o.slot.get() > through) {
+    let kept = ana.database.kept_slots().await.unwrap();
+    for original in kept.iter().map(|kept| kept.original()).filter(|o| o.slot.get() > through) {
         let bounded = BoundedSlot::decode(&original.object).unwrap();
         assert_eq!(bounded.prefix.key, outer, "rotation never needs an unheld outer key");
     }
@@ -75,8 +75,7 @@ async fn compare_rotation(
     // Reconstruct from the database's retained encrypted originals, including
     // historical key copies and introductions, rather than an in-memory clone.
     let mut restored_ring = ring.clone();
-    let restored =
-        History::restore(&originals, group.store, &mut restored_ring, &ana.identity).unwrap();
+    let restored = History::restore(&kept, group.store, &mut restored_ring, &ana.identity).unwrap();
     assert_eq!(
         projection.result(&restored, &restored_ring, ana.identity.member()),
         expected["after"]

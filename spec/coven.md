@@ -7538,9 +7538,13 @@ schema raises and resets happened
 writes too, with what each had read: they tell what a later write of the device
 had read of an audience (§18.5). It holds only announcements its
 writer accepted. No rule reads a refused announcement again, so no device
-keeps one, and a loader rebuilding history from the snapshot never meets it.
+keeps one, and a loader takes each announcement in the snapshot as accepted.
 Of the accepted ones it holds those its writer still keeps: an announcement no
 rule reads any more is forgotten, and no snapshot holds it (§16.8).
+
+Beside each admin entry the snapshot has its answer: whether it took effect.
+A loader takes the answer of a raise or a reset and doesn't judge the entry
+again (§16.8).
 
 Every snapshot also records, for each device, the greatest claim number it
 includes from that device and the SHA-256 hash of that claim's slot bytes (§5.3).
@@ -7559,7 +7563,6 @@ A snapshot leaves out everything that belongs to one device: local uploads,
 journals, pending records (§19.1), file sources and caches. Reloading keeps all
 of these. A reset clears pending records only as §19.1 describes.
 
-A device snapshots only audiences it can read, and only slots it has applied.
 **Marking changed rows.** Each device records, for each audience, which rows
 changed since the audience's newest ordinary snapshot ([Appendix
 C.1](#c1-covens-tables-in-the-apps-database)). A slot marks each row that its
@@ -7573,6 +7576,7 @@ and changes nothing under another. An ordinary announcement deletes the marks
 that it covers. A load deletes each mark of an audience that it replaces, and
 the slots that it applies after the snapshot mark their rows again.
 
+A device snapshots only audiences it can read, and only slots it has applied.
 Its own local writes that have no slot yet stay outside the snapshot.
 
 #### 16.2 Taking a snapshot
@@ -8019,7 +8023,8 @@ history with what it applied. For a floor's history that is the range through
 the lower of the floor's `at` and the applied slot. In that range the history
 must have an admin slot, an admission or a key copy at a slot exactly where the
 device has one, and the two originals must be equal, byte for byte, a refused
-one included. It compares a slot from storage as it is stored, before it opens
+one included. A snapshot must also give each entry the answer that the device
+gave it (§16.8). The device compares a slot from storage as it is stored, before it opens
 it, which needs no key: a replaced slot can be under a key, or by an author,
 that the device doesn't have. Otherwise the object that differs is damaged
 (`wrong_identity`) and the device changes nothing. The refusal names the floor
@@ -8839,7 +8844,8 @@ bodies.
 **What stays.** A device keeps an announcement while any of these reads it:
 
 - **An applied raise or reset names it.** The entry stays forever, and a device
-  rebuilding its history checks the entry against the announcement again.
+  that rebuilds its history reads from the announcement which snapshot the entry
+  put in place, and what that snapshot covers.
 - **It is the newest of its audience, or newer than its audience's newest
   ordinary one.** A floor names the newest usable ordinary snapshot (§16.6), a
   snapshot request measures from the newest usable one (§16.2), and a circle
@@ -8875,12 +8881,17 @@ check. A raise or reset naming a forgotten announcement is refused either
 way: another announcement of the audience covers more. A device rebuilds its
 history from the original slots it keeps whenever the store opens, and a
 loader from a store snapshot's (§16.4). Replaying them gives the history the
-device held. The case that needs care is a raise or reset entry refused
-because another announcement covered more than the one it named. If that
-other announcement is forgotten, so is the named one: it is older, so below
-`first` and older than the same ordinary announcement. The replay refuses the
-entry again. Refused announcements are never stored (§16.1): checked again
-against fewer announcements, one could be accepted.
+device held.
+
+**The answer of a raise or a reset is stored.** Each device keeps, beside each
+admin entry, whether the entry took effect. A raise or reset entry is refused
+when another announcement covers more than the one it names. A device that has
+forgotten that other announcement and judges the entry again could apply it
+([`judging_again_differs`](proofs/sequence/CovenSequence/SnapshotNames.lean)).
+So a device that rebuilds its history takes the stored answer of each raise and
+reset, and takes each announcement that it kept as accepted. The answer of any
+other entry follows from the entries before it. The device judges that entry
+again, and a stored answer that differs is damage.
 
 **Bodies.** A reader loads only the floor's snapshots, the newest usable one of
 an audience, or the body of an applied raise or reset (§16.4, §16.5). A floor
@@ -15041,7 +15052,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_attestations` | the openings of each applied raise's attestation that this device loaded from a snapshot, with their leaf hashes, the key that hashes them and the versions the raise moved between, which its later snapshots prune and carry on (§9.6). The next loaded snapshot of the audience replaces them |
 | `_coven_attested_migrations` | the migration writes that the openings in `_coven_attestations` name, for each audience: the header of each stays in `_coven_write_evidence` (§16.7). The next loaded snapshot of the audience replaces them |
 | `_coven_migration_records` | this device's own migration write's row changes, whole, which its marker's slot applies, since the marker carries none (§18.4), until a loaded snapshot replaces them (§18.5) |
-| `_coven_slot_records` | the original signed admin, admission and key-copy slots, and each announcement slot this device accepted and still keeps, which store snapshots carry and history is rebuilt from when the store opens ([format.md D7.6](format.md#d76-original-slots-sections-8-to-10)). A refused announcement has none (§16.1), and a forgotten one's goes (§16.8) |
+| `_coven_slot_records` | the original signed admin, admission and key-copy slots, with whether each admin entry took effect, and each announcement slot this device accepted and still keeps, which store snapshots carry and history is rebuilt from when the store opens ([format.md D7.6](format.md#d76-original-slots-sections-8-to-10)). A refused announcement has none (§16.1), and a forgotten one's goes (§16.8) |
 | `_coven_absent_snapshots` | each snapshot whose body this device confirmed absent, by its deletion, by a read that found nothing or by storage's answer that there is no object, while an announcement it keeps names it: retention and file deletion skip it (§16.6, §17.10). The row goes with its last announcement (§16.8) |
 | `_coven_user_files` | a user-provided original's path, as the operating system's bytes, size, modification time and content hash, by file id, while the file's record exists on this device and doesn't put the file on another device only, or a reset may still bring such a record back (§17.11); `coven_user_files` lists all but the hash of those whose record is here (§17.3) |
 | `_coven_user_chunks` | the plaintext chunk hashes of each original in `_coven_user_files`, by file id, from the read that staged it or wrote its copy, until its file is stored and no reset can switch it back (§17.11); a move's upload checks against them (§17.3) |
@@ -17486,6 +17497,7 @@ Write-ups explain each model and state its assumptions:
 | What a reader loads is never forgettable: a floor written from a `first` at least the device's names announcements at or after it, and an audience's newest and newest usable announcements stay. A listing deletes no body a kept announcement or an open operation names, and every other body it lists | `floor_names_kept`, `newest_kept`, `listing_spares`, `listing_finds_superseded` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.6, §16.8, §17.10 |
 | *Body.* The walk over replaced announcements deletes no body an open operation names, also when a newer announcement of equal coverage has passed grace. A walk that ignored operations would delete a raise's body whose entry still applies | `open_operation_body_kept`, `replaced_open_body_strands` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.6 |
 | *Body.* The announcement a rebuild starts from, the store's newest ordinary one at or below the version of a circle that is below the store and not deleted, is never forgettable, whatever the first kept slot and the journaled captures say; the theorems about forgetting hold for any slots that rebuilds start at, so keeping it changes no answer | `rebuild_announcement_kept` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.8 |
+| *Body.* A device that has forgotten the announcement that refused a reset, and judges the entry again, would apply it, so each device takes the stored answer | `judging_again_differs` | `proofs/sequence/CovenSequence/SnapshotNames.lean` | §16.8 |
 | Settling a lost floor reply: a landed write is always confirmed, at the `first` of the floor read, which can be past its own; a write not confirmed did not land; the deletions a confirmed verdict makes are storage steps then and after any later storage steps | `landed_confirms`, `unconfirmed_not_landed`, `confirmed_deletes`, `moved_floor_confirms` | `proofs/sequence/CovenSequence/RetentionConfirm.lean` | §16.6 |
 | A running device with fixed audiences and all their keys brings every reader to the end of the sequence | `device_reaches_head` | `proofs/sequence/CovenSequence/Device.lean` | §16.5 |
 | A reload installs the queue as it stands at commit, including writes made while loading, and keeps originals that aren't eligible | `queued_originals_preserved`, `write_during_reload` | `proofs/sequence/CovenSequence/QueueReload.lean` | §16.5 |

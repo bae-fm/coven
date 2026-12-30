@@ -3,35 +3,36 @@
 use super::{History, KeyCopy};
 use crate::{
     chunk_reader::PartPlaintext,
-    slot_object::{self, ReceivedSlot, SlotBody},
+    slot_object::{self, ReceivedSlot, SlotBody, SlotEnvelope},
     snapshot_object,
 };
 use coven_crypto::{MemberIdentity, StoreKeyring};
-use coven_database::{IncomingSlot, SlotContent};
+use coven_database::{AdminEffect, IncomingSlot, SlotContent};
 use coven_format::{
-    floor::OriginalSlot,
+    admin::StoreChange,
     sealed_slot::SlotKind,
     sequence::{Purpose, SlotFrame},
+    snapshot_rows::{AdminSlot, KeptSlot},
 };
 use coven_foundation::id_source::StoreId;
 use coven_merge::{Audience, Slot};
-use coven_sync_base::SyncError;
+use coven_sync_base::{effects, write_object::damaged, OperationRejection, Refusal, SyncError};
 
 impl History {
-    /// The history the `originals` make, with the keys they route to `member` added to `ring`.
+    /// The history the `kept` slots make, with the keys they route to `member` added to `ring`.
     pub fn restore(
-        originals: &[OriginalSlot],
+        kept: &[KeptSlot],
         store: StoreId,
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
     ) -> Result<Self, SyncError> {
-        Self::restore_while(originals, store, ring, member, |_, _| true)
+        Self::restore_while(kept, store, ring, member, |_, _| true)
     }
 
-    /// `restore`, consuming the originals in order until `go_on` refuses the
+    /// `restore`, taking the slots in order until `go_on` refuses the
     /// history one has just made and the slot it consumed as.
     pub fn restore_while(
-        originals: &[OriginalSlot],
+        kept: &[KeptSlot],
         store: StoreId,
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
@@ -40,15 +41,16 @@ impl History {
             &IncomingSlot<coven_database::DownloadedWriteStream<PartPlaintext>>,
         ) -> bool,
     ) -> Result<Self, SyncError> {
-        for original in originals {
-            snapshot_object::open_routing(original, store, ring, member)?;
+        for slot in kept {
+            snapshot_object::open_routing(slot.original(), store, ring, member)?;
         }
         let mut history = Self::default();
-        for original in originals {
+        for slot in kept {
+            let original = slot.original();
             let path = original.path(store);
             let received =
                 slot_object::open_bounded(original.object.clone(), &path, ring, &history)?;
-            let incoming = history.consume(received, member.member());
+            let incoming = history.take_kept(slot, received, member.member())?;
             if !go_on(&history, &incoming) {
                 break;
             }
@@ -62,23 +64,15 @@ impl History {
     /// circle the member is added to. One change names at most one.
     fn reload_of(
         &self,
-        effect: &coven_database::AdminEffect,
+        effect: &AdminEffect,
         member: &coven_foundation::id_source::MemberId,
     ) -> Option<Audience> {
         use coven_format::admin::StoreChange::{AddCircleMember, AdmitMember, RaiseSchema, Reset};
         match &effect.change {
             AdmitMember { .. }
                 if self.state.store.is_some()
-                    && !coven_sync_base::effects::belongs(
-                        &self.state,
-                        &Audience::Store,
-                        member,
-                    )
-                    && coven_sync_base::effects::belongs(
-                        &effect.state,
-                        &Audience::Store,
-                        member,
-                    ) =>
+                    && !effects::belongs(&self.state, &Audience::Store, member)
+                    && effects::belongs(&effect.state, &Audience::Store, member) =>
             {
                 Some(Audience::Store)
             }
@@ -86,9 +80,7 @@ impl History {
                 .boundary
                 .as_ref()
                 .map(|boundary| boundary.snapshot().audience.clone())
-                .filter(|audience| {
-                    coven_sync_base::effects::belongs(&effect.state, audience, member)
-                }),
+                .filter(|audience| effects::belongs(&effect.state, audience, member)),
             AddCircleMember { circle, .. }
                 if self.state.circles.contains_key(circle)
                     && effect.state.readable_circles(member).contains(circle)
@@ -108,7 +100,7 @@ impl History {
         &mut self,
         slot: Slot,
         header: &coven_format::sequence::SlotHeader,
-        effect: &mut coven_database::AdminEffect,
+        effect: &mut AdminEffect,
         member: &coven_foundation::id_source::MemberId,
     ) {
         effect.reload = self.reload_of(effect, member);
@@ -134,31 +126,8 @@ impl History {
         let content = match body {
             SlotBody::Writes { size, writes } => SlotContent::Writes { size, writes },
             SlotBody::Bounded { frame: SlotFrame::Admin(change), original } => {
-                // An admission's copies stand in history whether or not its
-                // entry counts: a refused one still disclosed them (§12.2).
-                let validated = match &received.prefix.kind {
-                    SlotKind::Admission { copies, own } => self.validate_admission(
-                        &received.header,
-                        slot,
-                        &change,
-                        copies,
-                        own.as_ref(),
-                    ),
-                    _ => self.validate(&received.header, slot, &change),
-                };
-                self.copies.extend(KeyCopy::all(&received.path, &received.prefix));
-                let effect = match validated {
-                    Ok(mut effect) => {
-                        if let Some(effect) = &mut effect {
-                            self.take_admin(slot, &received.header, effect, &member);
-                        }
-                        effect
-                    }
-                    Err(reason) => {
-                        tracing::debug!(?slot, ?reason, "consumed refused administrative slot");
-                        None
-                    }
-                };
+                let judged = self.judge(&received, &change);
+                let effect = self.take_judged(&received, judged, &member);
                 SlotContent::Admin { original, effect }
             }
             SlotBody::Bounded { frame: SlotFrame::KeyCopy, original } => {
@@ -179,6 +148,100 @@ impl History {
         IncomingSlot { slot, header: received.header, digest: received.digest, content }
     }
 
+    /// Take `kept`, opened as `received`, into history with the answer that the
+    /// devices gave it. Which announcements a device has forgotten can change
+    /// what it would answer now for a raise, a reset or an announcement, so
+    /// those take the stored answer. Another entry's answer follows from the
+    /// entries before it, and a stored one that differs is damage.
+    fn take_kept(
+        &mut self,
+        kept: &KeptSlot,
+        received: ReceivedSlot,
+        member: coven_foundation::id_source::MemberId,
+    ) -> Result<IncomingSlot<coven_database::DownloadedWriteStream<PartPlaintext>>, SyncError> {
+        let (received, body) = received.into_parts();
+        let slot = received.slot();
+        let damage = || damaged(&received.path, Refusal::Parse { cause: None });
+        let SlotBody::Bounded { frame, original } = body else {
+            return Err(damage());
+        };
+        let content = match (kept, frame) {
+            (KeptSlot::Admin(AdminSlot { applied, .. }), SlotFrame::Admin(change)) => {
+                let judged = match &change {
+                    StoreChange::RaiseSchema { .. } | StoreChange::Reset { .. } if *applied => {
+                        effects::change_effect(
+                            &self.state,
+                            &received.header,
+                            slot,
+                            &change,
+                            &self.announcements,
+                        )
+                    }
+                    StoreChange::RaiseSchema { .. } | StoreChange::Reset { .. } => Ok(None),
+                    _ => self.judge(&received, &change),
+                };
+                if matches!(judged, Ok(Some(_))) != *applied {
+                    return Err(damage());
+                }
+                let effect = self.take_judged(&received, judged, &member);
+                SlotContent::Admin { original, effect }
+            }
+            (KeptSlot::KeyCopy(_), SlotFrame::KeyCopy) => {
+                self.copies.extend(KeyCopy::all(&received.path, &received.prefix));
+                SlotContent::KeyCopy(original)
+            }
+            (KeptSlot::Announcement(_), SlotFrame::Announcement(announcement)) => {
+                self.announcements.insert(slot, announcement.clone());
+                SlotContent::Announcement { original, accepted: Some(announcement) }
+            }
+            _ => return Err(damage()),
+        };
+        Ok(IncomingSlot { slot, header: received.header, digest: received.digest, content })
+    }
+
+    /// The effect of `received`'s entry `change` on this history.
+    fn judge(
+        &self,
+        received: &SlotEnvelope,
+        change: &StoreChange,
+    ) -> Result<Option<AdminEffect>, OperationRejection> {
+        match &received.prefix.kind {
+            SlotKind::Admission { copies, own } => self.validate_admission(
+                &received.header,
+                received.slot(),
+                change,
+                copies,
+                own.as_ref(),
+            ),
+            _ => self.validate(&received.header, received.slot(), change),
+        }
+    }
+
+    /// Take the entry of `received` with its answer, and its copies. An
+    /// admission's copies stand in history whether or not its entry counts: a
+    /// refused one still disclosed them (§12.2).
+    fn take_judged(
+        &mut self,
+        received: &SlotEnvelope,
+        judged: Result<Option<AdminEffect>, OperationRejection>,
+        member: &coven_foundation::id_source::MemberId,
+    ) -> Option<AdminEffect> {
+        let slot = received.slot();
+        self.copies.extend(KeyCopy::all(&received.path, &received.prefix));
+        match judged {
+            Ok(mut effect) => {
+                if let Some(effect) = &mut effect {
+                    self.take_admin(slot, &received.header, effect, member);
+                }
+                effect
+            }
+            Err(reason) => {
+                tracing::debug!(?slot, ?reason, "consumed refused administrative slot");
+                None
+            }
+        }
+    }
+
     /// Whether the announcement at `slot` counts.
     pub fn announcement_allowed(
         &self,
@@ -186,11 +249,8 @@ impl History {
         header: &coven_format::sequence::SlotHeader,
         announcement: &coven_format::sequence::SnapshotAnnouncement,
     ) -> bool {
-        if !coven_sync_base::effects::belongs(
-            &self.state,
-            &announcement.snapshot.audience,
-            &header.author,
-        ) || !self.state.device_acts_for(&header.device, &header.author)
+        if !effects::belongs(&self.state, &announcement.snapshot.audience, &header.author)
+            || !self.state.device_acts_for(&header.device, &header.author)
             || announcement.snapshot.device != header.device
             || announcement.covers >= slot.get()
         {

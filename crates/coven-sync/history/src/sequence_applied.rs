@@ -3,15 +3,11 @@
 //! refuses the object that differs (§16.4).
 
 use crate::SequenceHistory;
-use coven_format::{
-    floor::OriginalSlot,
-    path::ObjectPath,
-    sealed_slot::{BoundedSlot, SlotKind},
-};
+use coven_format::{path::ObjectPath, sealed_slot::SlotKind, snapshot_rows::KeptSlot};
 use coven_merge::Slot;
 use coven_sync_base::{
     object_input::{corrupted, ObjectInput},
-    write_object::{checked, wrong_identity},
+    write_object::wrong_identity,
     SyncError,
 };
 use coven_sync_objects::slot_object;
@@ -28,39 +24,44 @@ fn compared(kind: &SlotKind) -> bool {
     }
 }
 
-/// The admin entries, admissions and key copies that the device applied, each
-/// as the original it keeps.
-pub(crate) struct AppliedOriginals {
-    /// The device's applied slot.
-    through: u64,
-    /// Its compared originals through that slot, in slot order.
-    originals: Vec<OriginalSlot>,
+/// Whether histories are compared by `kept`, as [`compared`] says of its kind.
+fn compares(kept: &KeptSlot) -> bool {
+    match kept {
+        KeptSlot::Admin(_) | KeptSlot::KeyCopy(_) => true,
+        KeptSlot::Announcement(_) => false,
+    }
 }
 
-impl AppliedOriginals {
-    /// The device's originals through slot `end`.
-    fn up_to(&self, end: u64) -> &[OriginalSlot] {
-        &self.originals[..self.originals.partition_point(|original| original.slot.get() <= end)]
+/// The admin entries, admissions and key copies that the device applied, as it
+/// keeps them: the signed bytes, and whether an entry took effect.
+pub(crate) struct AppliedSlots {
+    /// The device's applied slot.
+    through: u64,
+    /// Its compared slots through that one, in slot order.
+    kept: Vec<KeptSlot>,
+}
+
+impl AppliedSlots {
+    /// The device's compared slots through slot `end`.
+    fn up_to(&self, end: u64) -> &[KeptSlot] {
+        &self.kept[..self.kept.partition_point(|kept| kept.original().slot.get() <= end)]
     }
 
-    /// Refuse the object at `path` unless `originals`, the history in a
-    /// snapshot that covers the slots through `covers`, has through the applied
-    /// slot exactly the device's originals through the lower of the two. A
+    /// Refuse the object at `path` unless `kept`, the history in a snapshot
+    /// that covers the slots through `covers`, has through the applied slot
+    /// exactly the device's slots through the lower of the two, with the same
+    /// answers. A
     /// snapshot needs no second read: its digest shows that these are the
     /// announced bytes (§19.1).
     pub(crate) fn check_snapshot(
         &self,
-        originals: &[OriginalSlot],
+        kept: &[KeptSlot],
         covers: u64,
         path: &ObjectPath,
     ) -> Result<(), SyncError> {
-        let mut theirs = Vec::new();
-        for original in originals.iter().filter(|original| original.slot.get() <= self.through) {
-            if compared(&checked(path, BoundedSlot::decode(&original.object))?.prefix.kind) {
-                theirs.push(original);
-            }
-        }
-        if !theirs.into_iter().eq(self.up_to(covers.min(self.through))) {
+        let theirs =
+            kept.iter().filter(|kept| kept.original().slot.get() <= self.through && compares(kept));
+        if !theirs.eq(self.up_to(covers.min(self.through))) {
             return Err(wrong_identity(path));
         }
         Ok(())
@@ -79,9 +80,9 @@ impl AppliedOriginals {
         if number.get() > self.through {
             return Ok(true);
         }
-        match self.originals.binary_search_by_key(&number, |original| original.slot) {
+        match self.kept.binary_search_by_key(&number, |kept| kept.original().slot) {
             Ok(at) => {
-                let ours = &self.originals[at].object;
+                let ours = &self.kept[at].original().object;
                 if input.object().size != ours.len() as u64 {
                     return Ok(false);
                 }
@@ -102,22 +103,12 @@ impl AppliedOriginals {
 
 impl SequenceHistory {
     /// What the device applied, to compare a history that it reads with.
-    #[expect(
-        clippy::map_err_ignore,
-        reason = "an original that the device kept and can't decode is DamagedDatabase"
-    )]
-    pub(crate) async fn applied_originals(&self) -> Result<AppliedOriginals, SyncError> {
+    pub(crate) async fn applied_slots(&self) -> Result<AppliedSlots, SyncError> {
         // The applied slot first: a slot applied between the two reads is past it.
         let through = self.database.applied_slot().await?;
-        let mut originals = Vec::new();
-        for original in self.database.original_slots().await? {
-            let slot = BoundedSlot::decode(&original.object)
-                .map_err(|_| coven_database::DbError::DamagedDatabase)?;
-            if original.slot.get() <= through && compared(&slot.prefix.kind) {
-                originals.push(original);
-            }
-        }
-        Ok(AppliedOriginals { through, originals })
+        let mut kept = self.database.kept_slots().await?;
+        kept.retain(|kept| kept.original().slot.get() <= through && compares(kept));
+        Ok(AppliedSlots { through, kept })
     }
 
     /// The refusal of the slot at `path`, which `input` was read from and isn't
@@ -146,3 +137,7 @@ impl SequenceHistory {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "sequence_applied_tests.rs"]
+mod tests;

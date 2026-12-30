@@ -1,6 +1,6 @@
 //! Fixed-target reloads, selected by authenticated announcements and the floor.
 
-use crate::sequence_history::sequence_applied::AppliedOriginals;
+use crate::sequence_history::sequence_applied::AppliedSlots;
 use crate::{next_slot, SequenceHistory, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{
@@ -127,12 +127,17 @@ fn history_record(
     incoming: &IncomingSlot<coven_database::DownloadedWriteStream<PartPlaintext>>,
 ) -> Option<SnapshotRecord> {
     match &incoming.content {
-        SlotContent::Admin { original, .. } => Some(SnapshotRecord::Admin(original.clone())),
+        SlotContent::Admin { original, effect } => {
+            Some(SnapshotRecord::Admin(coven_format::snapshot_rows::AdminSlot {
+                original: original.clone(),
+                applied: effect.is_some(),
+            }))
+        }
         SlotContent::KeyCopy(original) => Some(SnapshotRecord::KeyCopy(original.clone())),
         SlotContent::Announcement { original, .. } => {
             Some(SnapshotRecord::Announcement(original.clone()))
         }
-        SlotContent::Writes { .. } => None,
+        SlotContent::Writes { .. } | SlotContent::Covered => None,
     }
 }
 
@@ -253,7 +258,7 @@ impl SequenceHistory {
     async fn advance_history(
         &self,
         history: &mut History,
-        compared: Option<(&AppliedOriginals, &FloorObject)>,
+        compared: Option<(&AppliedSlots, &FloorObject)>,
         after: u64,
         through: u64,
         ring: &mut StoreKeyring,
@@ -681,7 +686,7 @@ impl SequenceHistory {
             .chain(store_history.iter().map(|read| read.announcement().covers))
             .min()
             .expect("reload audience");
-        let applied = self.applied_originals().await?;
+        let applied = self.applied_slots().await?;
         let mut rows = 0;
         let mut unstaged_history = Vec::new();
         let (mut at_target, store_covers, mut removed) = match starts.iter().find_map(|start| {
@@ -697,10 +702,10 @@ impl SequenceHistory {
             Some(store_snapshot) => {
                 let body = store_snapshot.body();
                 let covers = store_snapshot.announcement().covers;
-                applied.check_snapshot(&body.originals, covers, store_snapshot.path())?;
+                applied.check_snapshot(&body.kept, covers, store_snapshot.path())?;
                 rows = body.header.merge_rows();
                 let (history, removed) =
-                    self.restore_to_removal(&body.originals, ring, member, |_| ())?;
+                    self.restore_to_removal(&body.kept, ring, member, |_| ())?;
                 (history, store_snapshot.announcement().covers, removed)
             }
             None => match &store_history {
@@ -709,9 +714,9 @@ impl SequenceHistory {
                     // given what it records of its history.
                     let body = read.body();
                     let path = snapshot_object::path(self.store(), &read.announcement().snapshot)?;
-                    applied.check_snapshot(&body.originals, read.announcement().covers, &path)?;
+                    applied.check_snapshot(&body.kept, read.announcement().covers, &path)?;
                     let (history, removed) =
-                        self.restore_to_removal(&body.originals, ring, member, |incoming| {
+                        self.restore_to_removal(&body.kept, ring, member, |incoming| {
                             unstaged_history.extend(history_record(incoming));
                         })?;
                     unstaged_history.extend(body.claims.iter().cloned().map(SnapshotRecord::Claim));
@@ -910,18 +915,18 @@ impl SequenceHistory {
     }
 }
 impl SequenceHistory {
-    /// History from a store snapshot's `originals`, which stops at this
+    /// History from a store snapshot's `kept` slots, which stops at this
     /// device's removal, or its member's, when they hold it.
     fn restore_to_removal(
         &self,
-        originals: &[coven_format::floor::OriginalSlot],
+        kept: &[coven_format::snapshot_rows::KeptSlot],
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
         mut each: impl FnMut(&IncomingSlot<coven_database::DownloadedWriteStream<PartPlaintext>>),
     ) -> Result<(History, Option<OwnRemoval>), SyncError> {
         let mut removed = None;
         let history =
-            History::restore_while(originals, self.store(), ring, member, |history, incoming| {
+            History::restore_while(kept, self.store(), ring, member, |history, incoming| {
                 each(incoming);
                 removed = OwnRemoval::of(history, self.device, incoming);
                 removed.is_none()
@@ -954,21 +959,15 @@ impl SequenceHistory {
     }
 }
 
-/// A slot at or below the store snapshot's coverage: the snapshot, or this
-/// device when none is loaded, already holds its kept originals.
+/// A slot at or below the store snapshot's coverage, of which a reload applies
+/// only the writes.
 pub fn retained_slot(
     received: ReceivedSlot,
 ) -> IncomingSlot<coven_database::DownloadedWriteStream<PartPlaintext>> {
     let (received, body) = received.into_parts();
     let content = match body {
         SlotBody::Writes { size, writes } => SlotContent::Writes { size, writes },
-        SlotBody::Bounded { frame: SlotFrame::Admin(_), original } => {
-            SlotContent::Admin { original, effect: None }
-        }
-        SlotBody::Bounded { frame: SlotFrame::KeyCopy, original } => SlotContent::KeyCopy(original),
-        SlotBody::Bounded { frame: SlotFrame::Announcement(_), original } => {
-            SlotContent::Announcement { original, accepted: None }
-        }
+        SlotBody::Bounded { .. } => SlotContent::Covered,
     };
     IncomingSlot {
         slot: received.slot(),

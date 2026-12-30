@@ -1110,7 +1110,7 @@ as shown. Empty sections emit nothing.
 | 5 | Past change: `change:ChangeId \| reference:Option<PastReference> \| ended:Stop` | the change's row, then its write, a change's own entry before those of its references, which go by column and foreign key |
 | 6 | Creation: `row:RowId \| write:WriteId \| creator:ChangeId` | `RowId` |
 | 7 | Write evidence: `tag:u8 \| record` (D7.5) | write evidence by `WriteId`, then attestations by `device` and `number`; records of one tree by their first opened leaf |
-| 8 | Original admin or admission slot: `slot:Slot \| object:bytes` | slot |
+| 8 | Original admin or admission slot: `slot:Slot \| object:bytes \| applied:u8` | slot |
 | 9 | Original key-copy slot: `slot:Slot \| object:bytes` | slot |
 | 10 | Original announcement slot: `slot:Slot \| object:bytes` | slot |
 | 11 | Last included claim: `device:DeviceId \| number:u64 \| digest:Option<32 bytes>` | device |
@@ -1597,6 +1597,13 @@ themselves, not a summary.
   coverage, including creation, and the announcement slots their writer
   accepted and still keeps; section 8 holds admin slots and admissions. Verify
   each object using its original slot path.
+- A record of section 8 ends with a byte that says whether the entry took
+  effect: 1 when it did, and 0 when the devices refused it or it changed
+  nothing. A reader refuses any other byte. A reader takes the answer of a raise
+  or a reset from the byte. The reader works out the answer of each other entry
+  from the slots before that entry, and an answer that differs from the byte is
+  damage
+  ([§16.8](coven.md#168-forgetting-announcements)).
 - A refused announcement is in none of them. No rule reads one again
   ([§16.1](coven.md#161-what-a-snapshot-holds)). Nor is one its writer forgot:
   section 10 holds those an applied raise or reset names, each audience's

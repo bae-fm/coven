@@ -396,9 +396,9 @@ pub fn snapshot_records() -> Vec<SnapshotRecord> {
     records.extend(past_changes().into_iter().map(SnapshotRecord::PastChange));
     records.push(SnapshotRecord::Creation(creation()));
     records.push(SnapshotRecord::Evidence(crate::authorship::Evidence::Write(write_evidence())));
-    records.push(SnapshotRecord::Admin(crate::floor::OriginalSlot {
-        slot: slot(1),
-        object: creation_slot(),
+    records.push(SnapshotRecord::Admin(crate::snapshot_rows::AdminSlot {
+        original: crate::floor::OriginalSlot { slot: slot(1), object: creation_slot() },
+        applied: true,
     }));
     records.push(SnapshotRecord::KeyCopy(crate::floor::OriginalSlot {
         slot: slot(2),

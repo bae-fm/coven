@@ -10,11 +10,11 @@ use coven_crypto::{DerivedKeys, StoreKeyring, SIGNATURE_LEN};
 use coven_database::{DbError, LoadStep, SnapshotFileNames, SnapshotStaging};
 use coven_format::{
     chunks::CHUNK_SIZE,
-    floor::OriginalSlot,
     path::ObjectPath,
     sealed_stream::StreamObjectLayout,
     sequence::SnapshotAnnouncement,
     snapshot::{LastClaim, SnapshotHeader, SnapshotRecord},
+    snapshot_rows::KeptSlot,
     snapshot_stream::SnapshotChunkDecoder,
 };
 use coven_foundation::{
@@ -36,8 +36,8 @@ const STAGED_BATCH: usize = 16 * CHUNK_SIZE;
 pub struct SnapshotBody {
     /// The snapshot's header.
     pub header: SnapshotHeader,
-    /// Its original admin, key-copy and announcement slots, by slot number.
-    pub originals: Vec<OriginalSlot>,
+    /// Its admin, key-copy and announcement slots, by slot number.
+    pub kept: Vec<KeptSlot>,
     /// The last claim the snapshot records for each device.
     pub claims: Vec<LastClaim>,
     /// The digests its signature is checked against; the complete one
@@ -162,7 +162,7 @@ impl SnapshotObject {
             layout: StreamObjectLayout::new(),
             decoder: SnapshotChunkDecoder::new(self.prefix.clone()),
             opened: 0,
-            originals: Vec::new(),
+            kept: Vec::new(),
             claims: Vec::new(),
             batch: Vec::new(),
         };
@@ -221,13 +221,13 @@ impl SnapshotObject {
         }
         checked(path, opening.layout.read_signature(&signature)).map_err(judged)?;
         checked(path, opening.decoder.finish()).map_err(judged)?;
-        let Opening { decoder, mut originals, claims, .. } = opening;
+        let Opening { decoder, mut kept, claims, .. } = opening;
         let header = decoder.header().expect("finished snapshot").clone();
         if header.id != announcement.snapshot {
             return Err(judged(coven_sync_base::write_object::wrong_identity(path)));
         }
-        originals.sort_by_key(|original| original.slot);
-        Ok(SnapshotBody { header, originals, claims, digest })
+        kept.sort_by_key(|slot| slot.original().slot);
+        Ok(SnapshotBody { header, kept, claims, digest })
     }
 }
 
@@ -300,7 +300,7 @@ struct Opening<'a> {
     layout: StreamObjectLayout,
     decoder: SnapshotChunkDecoder,
     opened: u64,
-    originals: Vec<OriginalSlot>,
+    kept: Vec<KeptSlot>,
     claims: Vec<LastClaim>,
     batch: Vec<u8>,
 }
@@ -354,9 +354,11 @@ impl Opening<'_> {
         let mut bytes = chunk.as_slice();
         while let Some(record) = checked(path, self.decoder.next_history(&mut bytes))? {
             match record {
-                SnapshotRecord::Admin(original)
-                | SnapshotRecord::KeyCopy(original)
-                | SnapshotRecord::Announcement(original) => self.originals.push(original),
+                SnapshotRecord::Admin(admin) => self.kept.push(KeptSlot::Admin(admin)),
+                SnapshotRecord::KeyCopy(original) => self.kept.push(KeptSlot::KeyCopy(original)),
+                SnapshotRecord::Announcement(original) => {
+                    self.kept.push(KeptSlot::Announcement(original))
+                }
                 SnapshotRecord::Claim(claim) => self.claims.push(claim),
                 _ => unreachable!("history decoding returns only history"),
             }

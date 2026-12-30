@@ -129,7 +129,7 @@ fn later(record: &SnapshotRecord) -> SnapshotRecord {
         SnapshotRecord::Evidence(crate::authorship::Evidence::Write(evidence)) => {
             evidence.write.number += 1;
         }
-        SnapshotRecord::Admin(slot)
+        SnapshotRecord::Admin(crate::snapshot_rows::AdminSlot { original: slot, .. })
         | SnapshotRecord::KeyCopy(slot)
         | SnapshotRecord::Announcement(slot) => {
             slot.slot = coven_merge::slot(slot.slot.get() + 1);
@@ -479,7 +479,7 @@ fn original_slot_sections_refuse_other_audiences_and_future_slots() {
             SnapshotRecord::Admin(_) | SnapshotRecord::KeyCopy(_) | SnapshotRecord::Announcement(_)
         )
     }) {
-        let (SnapshotRecord::Admin(original)
+        let (SnapshotRecord::Admin(crate::snapshot_rows::AdminSlot { original, .. })
         | SnapshotRecord::KeyCopy(original)
         | SnapshotRecord::Announcement(original)) = &record
         else {

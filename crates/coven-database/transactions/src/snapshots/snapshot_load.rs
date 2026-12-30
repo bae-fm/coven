@@ -422,11 +422,12 @@ fn keep_history<E>(
     record: &SnapshotRecord<E>,
     covers: u64,
 ) -> Result<(), DbError> {
-    let retain = |kind, original| crate::slots::sequence_apply::retain(database, kind, original);
+    use coven_format::snapshot_rows::KeptSlot;
+    let retain = |slot| crate::slots::sequence_apply::retain(database, &slot);
     match record {
-        SnapshotRecord::Admin(original) => retain("admin", original),
-        SnapshotRecord::KeyCopy(original) => retain("key", original),
-        SnapshotRecord::Announcement(original) => retain("announcement", original),
+        SnapshotRecord::Admin(admin) => retain(KeptSlot::Admin(admin.clone())),
+        SnapshotRecord::KeyCopy(original) => retain(KeptSlot::KeyCopy(original.clone())),
+        SnapshotRecord::Announcement(original) => retain(KeptSlot::Announcement(original.clone())),
         SnapshotRecord::Claim(claim) => {
             coven_database_base::sequence::note_record(database, claim, covers)
         }

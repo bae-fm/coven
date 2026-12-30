@@ -567,13 +567,8 @@ async fn a_reload_keeps_no_refused_announcements_original() {
     )
     .await
     .unwrap();
-    let kept: Vec<_> = db
-        .original_slots()
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|original| original.slot.get())
-        .collect();
+    let kept: Vec<_> =
+        db.kept_slots().await.unwrap().into_iter().map(|kept| kept.original().slot.get()).collect();
     assert_eq!(kept, [2]);
     assert_eq!(db.applied_slot().await.unwrap(), 2, "the refused slot still counts as staged");
     db.close().await.unwrap();

@@ -6,7 +6,12 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, StoreState};
-use coven_format::{admin::StoreChange, floor::OriginalSlot, sequence::SlotHeader};
+use coven_format::{
+    admin::StoreChange,
+    floor::OriginalSlot,
+    sequence::SlotHeader,
+    snapshot_rows::{AdminSlot, KeptSlot},
+};
 use coven_foundation::id_source::MemberId;
 use coven_merge::Slot;
 use std::collections::BTreeSet;
@@ -47,11 +52,13 @@ pub enum SlotContent<R> {
         /// Exact signed evidence retained by store snapshots.
         original: OriginalSlot,
         /// The announcement as this device accepted it against the preceding
-        /// prefix; absent for a refused one, and for one a reload stages again
-        /// at or below its store snapshot's coverage, whose originals the
-        /// snapshot or this device already holds.
+        /// prefix; absent for a refused one.
         accepted: Option<coven_format::sequence::SnapshotAnnouncement>,
     },
+    /// An admin, key-copy or announcement slot that a reload reads at or below
+    /// its store snapshot's coverage. The snapshot, or this device when it loads
+    /// none, has the slot's signed bytes and answer where a rule still reads them.
+    Covered,
 }
 
 /// Membership and required reload work installed with an authorized admin slot.
@@ -73,10 +80,17 @@ pub struct AdminEffect {
     pub provider_access: Vec<coven_database_domains::ProviderAccessChange>,
 }
 
-/// Keep `original`, a slot of `kind` this device may need again.
-pub fn retain(db: &StoreSql, kind: &str, original: &OriginalSlot) -> Result<(), DbError> {
-    db.execute("INSERT INTO _coven_slot_records(slot,kind,record) VALUES(?1,?2,?3) ON CONFLICT(slot) DO NOTHING",
-        sqlive::rusqlite::params![original.slot.get().to_be_bytes().as_slice(),kind,original.object])?;
+/// Keep `slot`, whose signed bytes this device may need again. One kept
+/// already stays as it is, with the answer that its entry got.
+pub fn retain(db: &StoreSql, slot: &KeptSlot) -> Result<(), DbError> {
+    let (kind, applied) = match slot {
+        KeptSlot::Admin(admin) => ("admin", Some(admin.applied)),
+        KeptSlot::KeyCopy(_) => ("key", None),
+        KeptSlot::Announcement(_) => ("announcement", None),
+    };
+    let original = slot.original();
+    db.execute("INSERT INTO _coven_slot_records(slot,kind,record,applied) VALUES(?1,?2,?3,?4) ON CONFLICT(slot) DO NOTHING",
+        sqlive::rusqlite::params![original.slot.get().to_be_bytes().as_slice(),kind,original.object,applied])?;
     Ok(())
 }
 
@@ -244,7 +258,13 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
                 Staging::Next(&mut reach),
             )?,
             SlotContent::Admin { original, effect } => {
-                retain(db, "admin", original)?;
+                retain(
+                    db,
+                    &KeptSlot::Admin(AdminSlot {
+                        original: original.clone(),
+                        applied: effect.is_some(),
+                    }),
+                )?;
                 if let Some(effect) = effect {
                     let old =
                         coven_database_domains::store::store_state_tables::deleted_circles(db)?;
@@ -282,12 +302,15 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
                     }
                 }
             }
-            SlotContent::KeyCopy(original) => retain(db, "key", original)?,
+            SlotContent::KeyCopy(original) => retain(db, &KeptSlot::KeyCopy(original.clone()))?,
             SlotContent::Announcement { original, accepted } => {
                 if let Some(announcement) = accepted {
-                    retain(db, "announcement", original)?;
+                    retain(db, &KeptSlot::Announcement(original.clone()))?;
                     snapshot_announced(db, announcement)?;
                 }
+            }
+            SlotContent::Covered => {
+                return Err(DbError::Invariant { what: "the next slot to apply has its content" })
             }
         }
         authenticate()?;
@@ -563,6 +586,7 @@ impl<R: std::io::Read> IncomingSlot<crate::DownloadedWriteStream<R>> {
             SlotContent::Announcement { original, accepted } => {
                 SlotContent::Announcement { original, accepted }
             }
+            SlotContent::Covered => SlotContent::Covered,
         };
         Ok(IncomingSlot { slot: self.slot, header: self.header, digest: self.digest, content })
     }
@@ -573,7 +597,7 @@ impl<R: std::io::Read> IncomingSlot<crate::DownloadedWriteStream<R>> {
 #[cfg(any(test, feature = "test-utils"))]
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
-        "INSERT INTO _coven_slot_records SELECT n,CASE i%3 WHEN 0 THEN 'admin' WHEN 1 THEN 'key' ELSE 'announcement' END,key FROM fixture;
+        "INSERT INTO _coven_slot_records SELECT n,CASE i%3 WHEN 0 THEN 'admin' WHEN 1 THEN 'key' ELSE 'announcement' END,key,CASE i%3 WHEN 0 THEN 1 END FROM fixture;
          INSERT INTO _coven_write_slots SELECT n,i+1 FROM fixture;
          INSERT INTO _coven_write_refusals SELECT n,n FROM fixture;
          INSERT INTO _coven_write_slot_audiences SELECT audience,n FROM fixture;",

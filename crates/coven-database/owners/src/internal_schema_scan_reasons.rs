@@ -216,7 +216,7 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ),
         (
             "database_claims.rs",
-            "SELECT slot,record FROM _coven_slot_records ORDER BY slot",
+            "SELECT slot,kind,record,applied FROM _coven_slot_records ORDER BY slot",
             "_coven_slot_records",
         ) => Some(
             "opening reconstructs authenticated administrative history once, and passes retain it; a floor check, a load and a rebuild compare the history they read with every original",

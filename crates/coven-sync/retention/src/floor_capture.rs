@@ -132,10 +132,10 @@ impl Retention {
         let mut writer = self.operations.artifact_writer(&capture.name)?;
         let mut originals: BTreeMap<_, _> = self
             .database
-            .original_slots()
+            .kept_slots()
             .await?
             .into_iter()
-            .map(|original| (original.slot, original))
+            .map(|kept| (kept.original().slot, kept.into_original()))
             .collect();
         let (mut routing, mut prefix) = FloorPrefixEncoder::start(
             capture.key,

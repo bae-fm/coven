@@ -424,10 +424,11 @@ async fn a_device_that_keeps_the_store_back_loads_a_second_floor() {
 async fn kinds_after(device: &Device, after: u64) -> Vec<(u64, u8)> {
     device
         .database()
-        .original_slots()
+        .kept_slots()
         .await
         .unwrap()
         .into_iter()
+        .map(|kept| kept.into_original())
         .filter(|original| original.slot.get() > after)
         .map(|original| {
             let kind = BoundedSlot::decode(&original.object).unwrap().prefix.kind.tag();
@@ -437,8 +438,8 @@ async fn kinds_after(device: &Device, after: u64) -> Vec<(u64, u8)> {
 }
 
 async fn keeps(device: &Device, number: u64) -> bool {
-    let originals = device.database().original_slots().await.unwrap();
-    originals.iter().any(|original| original.slot.get() == number)
+    let kept = device.database().kept_slots().await.unwrap();
+    kept.iter().any(|kept| kept.original().slot.get() == number)
 }
 
 /// Ben loads a floor, applies an admission, a key copy, a refused admin entry

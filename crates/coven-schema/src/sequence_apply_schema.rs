@@ -9,7 +9,9 @@ macro_rules! coven_sequence_application_tables {
             CREATE TABLE _coven_slot_records (
                 slot BLOB PRIMARY KEY NOT NULL CHECK(length(slot)=8),
                 kind TEXT NOT NULL CHECK(kind IN ('admin','key','announcement')),
-                record BLOB NOT NULL
+                record BLOB NOT NULL,
+                applied INTEGER CHECK(applied IN (0,1)),
+                CHECK((kind='admin')=(applied IS NOT NULL))
             ) STRICT, WITHOUT ROWID;
             CREATE INDEX _coven_slot_kind ON _coven_slot_records(kind,slot);
         "
