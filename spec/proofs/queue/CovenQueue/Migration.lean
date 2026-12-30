@@ -173,6 +173,29 @@ theorem deleted_circle_rows_end {W Row Col : Type} [DecidableEq W]
     simp [restatedWrites, absent, odd] at stated
     rw [← stated]
 
+/-- The rows a synced table has after a load: the snapshot's, and each row it
+`had` that no merge record names, since a load deletes only rows that have one
+(§16.5, §18.4). -/
+def loadedRows {Row : Type} (snapshot had recorded : Row → Bool) : Row → Bool :=
+  fun row => snapshot row || (had row && !recorded row)
+
+/-- A load keeps a row that no record names, whatever its snapshot has. -/
+theorem load_keeps_unnamed_row {Row : Type} (snapshot had recorded : Row → Bool) (row : Row)
+    (present : had row = true) (unnamed : recorded row = false) :
+    loadedRows snapshot had recorded row = true := by
+  simp [loadedRows, present, unnamed]
+
+/-- Where a record names each row the table had, or it had none, as after a run
+that makes no migration write and takes its synced rows out, a load shows the
+snapshot's rows. -/
+theorem load_shows_snapshot {Row : Type} (snapshot had recorded : Row → Bool)
+    (named : ∀ row, had row = true → recorded row = true) :
+    loadedRows snapshot had recorded = snapshot := by
+  funext row
+  cases present : had row
+  · simp [loadedRows, present]
+  · simp [loadedRows, present, named row present]
+
 /-- The differences between the app's table before and after a migration don't
 give that: a row that the write leaves unstated keeps its records as they were,
 so one that the app inserted while the table was undeclared has none, and one

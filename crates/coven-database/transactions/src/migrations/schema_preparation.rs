@@ -196,7 +196,7 @@ pub fn prepare_schema(
             let crate::migrations::migration_run::MigrationRun {
                 outcomes,
                 marker,
-                waits,
+                unwritten,
                 schema,
                 started,
                 taken_out,
@@ -247,8 +247,10 @@ pub fn prepare_schema(
                     crate::migrations::raise_capture::capture(db, &schema, marker, supported)?;
                 }
                 crate::migrations::raise_capture::require(db, minimum)?;
-                if waits {
+                if unwritten.is_some() {
                     crate::migrations::migration_run::clear_synced_rows(db, call, &schema)?;
+                }
+                if let Some(crate::migrations::migration_run::Unwritten::Waits) = unwritten {
                     let unregistered = unregistered.ok_or(DbError::Invariant {
                         what: "an unregistered installation that migrates has sync's records",
                     })?;

@@ -325,6 +325,36 @@ fn pin(position: u32, audience: &Audience) -> String {
     format!("INSERT INTO pins VALUES('00000000-0000-4000-8000-00000000000{position}','{audience}','later')")
 }
 
+/// A rebuild's first open loads its store, so the rows that the migrations up
+/// to the circle's version insert go: the snapshots and slots bring the
+/// store's (§18.4).
+#[tokio::test]
+async fn a_rebuilds_first_open_takes_out_the_rows_its_migrations_insert() {
+    let store = TestStore::new();
+    let migrations = vec![
+        Migration::addition(1, "pins", PINS),
+        Migration::breaking(
+            2,
+            "fill",
+            "INSERT INTO pins VALUES('00000000-0000-4000-8000-000000000009','store','made')",
+            OldWrites::Drop,
+            tables(),
+        ),
+        Migration::breaking(
+            3,
+            "index",
+            "CREATE INDEX pins_title ON pins(title)",
+            OldWrites::Drop,
+            tables(),
+        ),
+    ];
+    let app = store.builder(tables(), migrations).open().await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 2).await.unwrap();
+    assert_eq!(pin_ids(&rebuild), Vec::<String>::new());
+    rebuild.discard().await.unwrap();
+    app.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_rebuild_reads_the_store_only_through_its_input_slot() {
     let store = TestStore::new();

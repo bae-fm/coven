@@ -28,6 +28,8 @@ import CovenQueue
 #print axioms CovenQueue.restated_rows_recorded
 #print axioms CovenQueue.unstated_row_keeps_record
 #print axioms CovenQueue.deleted_circle_rows_end
+#print axioms CovenQueue.load_keeps_unnamed_row
+#print axioms CovenQueue.load_shows_snapshot
 #print axioms CovenQueue.Kinds.local_table_needs_a_breaking_start
 #print axioms CovenQueue.Kinds.breaking_start_opens
 #print axioms CovenQueue.Kinds.renamed_table_follows_its_old_name

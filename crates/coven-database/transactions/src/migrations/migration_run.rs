@@ -23,10 +23,9 @@ use std::time::SystemTime;
 pub struct MigrationRun {
     pub(crate) outcomes: Vec<MigrationOutcome>,
     pub(crate) marker: Option<coven_merge::WriteId>,
-    /// A breaking batch ran on an installation that isn't registered and has
-    /// applied slots: what it holds below the new version waits for its
-    /// rebuild (§18.3).
-    pub(crate) waits: bool,
+    /// Why a breaking batch made no migration write on the store's own
+    /// installation, whose synced rows then come out once the run is checked.
+    pub(crate) unwritten: Option<Unwritten>,
     pub(crate) schema: Schema,
     /// The tables that sync after the run and that the last open didn't
     /// declare, each by its name before the run and after it.
@@ -34,6 +33,17 @@ pub struct MigrationRun {
     /// The rows of those tables that coven took out because their circle is
     /// deleted, by their tables' names after the run.
     pub(crate) taken_out: Vec<crate::migrations::migration_deleted_circles::TakenOut>,
+}
+
+/// An installation that isn't registered, whose breaking batch makes no
+/// migration write.
+#[derive(Clone, Copy)]
+pub(crate) enum Unwritten {
+    /// It has applied slots: what it holds below the new version waits for its
+    /// rebuild (§18.3).
+    Waits,
+    /// It has applied none, so no merge record names a synced row (§18.4).
+    NothingApplied,
 }
 
 /// The device and wall clock authoring a migration's local write, and
@@ -232,7 +242,7 @@ pub fn run<'a>(
     let author = (device, now);
     *at = steps.last().expect("pending migrations").migration;
     let mut marker = None;
-    let mut waits = false;
+    let mut unwritten = None;
     let mut taken_out = Vec::new();
     if let Some(first) = outcomes.iter().position(|o| o.change == MigrationChange::Breaking) {
         let mut names = renames;
@@ -256,11 +266,13 @@ pub fn run<'a>(
             &names,
         )?;
         // A write made before the device is registered is one no device, its
-        // own included, can accept. An installation that has no store yet
-        // replaces what the migration changed as it loads; one that has
-        // rebuilds it.
+        // own included, can accept, so such an installation makes none, and
+        // takes its synced rows out once the run is checked
+        // (`clear_synced_rows`). The load, the slots from the first or, for an
+        // installation that has a store, the rebuild then brings the store's.
         let state = coven_database_domains::store::store_state_tables::read(database)?;
         let registered = state.devices.contains_key(&device);
+        let rebuilding_store = installation == Installation::RebuildingStore;
         let published = match installation {
             Installation::Rebuilding(header) => Some(Published::Under(header)),
             Installation::RebuildingStore => None,
@@ -278,7 +290,11 @@ pub fn run<'a>(
             }
             Installation::Own | Installation::Loading => None,
         };
-        waits = matches!(published, Some(Published::Waits));
+        unwritten = match published {
+            Some(Published::Waits) => Some(Unwritten::Waits),
+            None if !rebuilding_store => Some(Unwritten::NothingApplied),
+            _ => None,
+        };
         if let Some(published) = published {
             // The synced tables of the run's start that none of `names` comes
             // from are the ones it drops.
@@ -337,7 +353,7 @@ pub fn run<'a>(
         database,
         coven_database_domains::merge::file_protection::migrate(database, call, tables)?,
     )?;
-    Ok(MigrationRun { outcomes, marker, waits, schema: final_schema, started, taken_out })
+    Ok(MigrationRun { outcomes, marker, unwritten, schema: final_schema, started, taken_out })
 }
 
 /// Refuse, before any statement runs, a rebuild's migration write header that
@@ -751,11 +767,12 @@ fn finish(
 }
 
 /// Take out the synced rows of an installation that isn't registered, with
-/// their records, once its run is checked: each audience it has a row of
-/// waits for its rebuild, which brings the rows as the raise made them,
-/// without the ones that only this run's migrations made (§18.3). Children
-/// go first. Each row's file protection goes with it, so that a row the
-/// rebuild doesn't bring back keeps no file.
+/// their records, once its run is checked: the rebuild of an audience that
+/// waits brings its rows as the raise made them, and a load or the slots from
+/// the first bring those of an installation that has applied none. So none
+/// stays that only this run's migrations made, or that no record names (§18.3,
+/// §18.4). Children go first. Each row's file protection goes with it, so that
+/// a row that doesn't come back keeps no file.
 pub(crate) fn clear_synced_rows(
     database: &StoreSql,
     call: &StoreCall<'_>,

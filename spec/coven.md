@@ -10664,8 +10664,8 @@ kinds §18.1 finds. So when the app declares a table that exists already and its
 pending migrations are additions, the open fails with this error, not with
 `DbError::MigrationKindMismatch`. An app starts syncing a table, one that was
 device-local or one it stopped declaring, with a breaking migration whose tables
-leave it out. The migration write records the rows the table already has
-(§18.4).
+leave it out. The migration write records the rows the table already has, and
+a device that makes no migration write takes them out (§18.4).
 
 An app may stop declaring a synced table without a breaking migration, and a
 later breaking migration's tables leave it out. One kind of table is closed to
@@ -11158,7 +11158,7 @@ joins Household with the app that retitles notes in version 2: it runs versions
 1 and 2, then loads Ana's raise snapshot at version 2. A migration write there
 would come from before her phone was registered, which every device refuses,
 her own included, so her first pass would stop; and the snapshot she loads
-replaces whatever the migration changed. Her phone still reads only snapshots
+brings the synced rows as Ana's migration made them. Her phone still reads only snapshots
 at version 2 or later, as any device that ran the breaking step does. The
 store's creator, whose state is its own, makes its migration write as any
 device does. So does a joined store opened again before its first load has
@@ -11169,6 +11169,25 @@ the new version, it takes the rows out, and they wait for their rebuild
 (§18.3). A restore
 whose registration has applied, resumed by a newer app before it was published,
 makes its migration write as any registered device does.
+
+**Such a run takes out its synced rows.** Carol's new phone has three drafts in
+a table that her app kept to the device, and an update that syncs it opens
+before Household has loaded. A load deletes only the rows that have a merge
+record, so it would leave her three, which no other device would get, and the
+next breaking migration would fail with `DbError::UnrecordedRow`
+([`load_keeps_unnamed_row`](proofs/queue/CovenQueue/Migration.lean)). So a run
+that makes no migration write, on the store's own database or as the first open
+of a circle's rebuild (§18.3), takes the rows out of each synced table, in its
+own transaction and after the check of what it reads:
+
+- the drafts go, as does each row that the migration's statements inserted;
+- the load then shows the snapshot's rows
+  ([`load_shows_snapshot`](proofs/queue/CovenQueue/Migration.lean)), and so do
+  the slots from the first, which a new device applies where the store has no
+  floor yet (§16.4);
+- an app that wants to keep such rows copies them to a device-local table in its
+  migration and inserts them in its joining write (§13.2), which can use their
+  old keys.
 
 **A rebuild makes a migration write of its own.** A device that rebuilds a
 circle (§18.3) puts what the migration changed in the circle into a migration
@@ -16568,6 +16587,7 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A table that existed, that the last open didn't declare and that the app declares is refused unless a breaking migration of the run starts syncing it, followed back through each migration of the run; a table the run creates and a table the last open declared are not | `local_table_needs_a_breaking_start`, `breaking_start_opens`, `renamed_table_follows_its_old_name`, `recreated_table_opens`, `declared_table_opens`, `created_table_opens`, `undeclared_table_refused` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
 | *Body.* A migration write that states each row of a table's app rows, and deletes each recorded present row the table lacks, records exactly the app's rows with each cell its own; the differences alone leave a row it doesn't state as it was recorded | `restated_rows_recorded`, `unstated_row_keeps_record` | `proofs/queue/CovenQueue/Migration.lean` | §18.4 |
 | *Body.* A migration write that states no row of a deleted circle leaves no record of one present, and its change of one is a delete or none | `deleted_circle_rows_end` | `proofs/queue/CovenQueue/Migration.lean` | §18.4 |
+| *Body.* A load keeps a row that no merge record names, and shows exactly its snapshot's rows where a record names each row the table had, or it had none | `load_keeps_unnamed_row`, `load_shows_snapshot` | `proofs/queue/CovenQueue/Migration.lean` | §18.4 |
 | *Body.* A breaking change declared as an addition, and an addition declared as breaking, are refused, and no part of the run commits; a migration that changes only local tables must be declared `addition` | `undeclared_breaking_refused`, `declared_breaking_addition_refused`, `accepted_prefix_does_not_commit_on_mismatch`, `local_only_requires_addition` | `proofs/queue/CovenQueue/ConversionChain.lean` | §18.3 |
 | Migrating keeps every queued original, tried or untried | `conversions_preserve_uploads`, `conversions_preserve_attempt`, `conversions_preserve_untried` | `proofs/queue/CovenQueue/Conversion.lean` | §18.5 |
 | *Body.* A source that a genuine write names counts exactly when the state that judges it accepted the source, for the shared state and for a device's own, given that each raise's state follows from the shared state its raiser's migration had read, with each stop since at the raise | `genuine_counts` | `proofs/queue/CovenQueue/OwnState.lean` | §9.5, §18.5 |
