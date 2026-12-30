@@ -3,7 +3,7 @@
 
 #![cfg(feature = "test-utils")]
 use coven_storage::{ObjectPath, Storage};
-use coven_sync::test_support::group::{insert, Group};
+use coven_sync::test_support::group::{insert, insert_large_note, Group};
 use coven_sync::{PendingSubject, SyncError};
 
 /// Where the lost slot lies against the floor in a read-pass comparison.
@@ -28,6 +28,8 @@ async fn compare_read_pass(
 ) -> Option<coven_sync_base::test_support::LeanCase> {
     let group = Group::new();
     let (ana, ben) = group.admitted().await;
+    insert_large_note(ana.database()).await;
+    ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     let applied = ben.database().applied_slot().await.unwrap();
     for id in &["a", "b", "c", "d"][..writes] {
