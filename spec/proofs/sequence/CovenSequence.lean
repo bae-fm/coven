@@ -65,7 +65,10 @@ import CovenSequence.ClaimJournal
 import CovenSequence.SavedName
 import CovenSequence.SavedEntries
 import CovenSequence.SnapshotFiles
+import CovenSequence.ChangedRows
 import CovenSequence.SnapshotNames
+import CovenSequence.SnapshotAppFiles
+import CovenSequence.SnapshotChoice
 import CovenSequence.WriteQueue
 import CovenSequence.PersonLeaves
 import CovenSequence.OperationFailure

@@ -2362,6 +2362,21 @@ A file covers the slots after `after` through `through` and has the record at
   may overlap and have any writers. `absent_is_start`: a key that no file has is
   as it was at the epoch's start.
 
+[`ChangedRows`](sequence/CovenSequence/ChangedRows.lean) models how a device knows
+which rows changed. It keeps a mark for a row, the last slot that could have
+changed the row's record, for the slots past the end of the newest whole file.
+
+- `from_marks_honest`: a file that lists the rows with a mark above `after` has
+  each change of its slots, when `after` is at or past that end. `names_marked`,
+  `drop_marked` and `load_marked`: applying a slot, dropping the marks at a newer
+  whole file's end, and loading a snapshot's files keep the marks right.
+- A slot marks a row under each name that its table has had, since a past change
+  or a frozen loss keeps the name its write used. `one_name_misses` is a file
+  that lacks such a record when the slot marks one name.
+- `below_base_misses` and `unmarked_load_misses`: a file that starts below the
+  whole file's end, or one by a device that marked nothing as it loaded, lacks a
+  change.
+
 [`SnapshotNames`](sequence/CovenSequence/SnapshotNames.lean) models which files an
 announcement may name. The module reuses `Announcement`, `accepts`, `activation` and
 `forgettable` unchanged and adds one rule, `fits`: the files cover each slot
@@ -2422,6 +2437,33 @@ history has the answer that each raise and reset entry got.
   of the audience's current epoch, whichever devices wrote the files and whether
   they wrote them before or after a raise. A raise's or reset's files begin the
   epoch at the preparation's coverage.
+
+[`SnapshotChoice`](sequence/CovenSequence/SnapshotChoice.lean) models which files a
+device names, and which of its own it deletes.
+
+- `choose_spans`: a new file, with those of the newest usable announcement that
+  aren't inside it, is a complete snapshot. `choose_announced`: every device
+  accepts it, also when the device chooses again after another one's announcement
+  overtook its own. `keeps_whole`: the whole file among them never ends earlier than
+  the last snapshot's, which the marks need.
+- `past_stays_unread`: a device deletes a file of its own when each announcement
+  that names it is `Past`. Another usable one has replaced it, the floor names
+  a later one if it is ordinary, the floor covers each raise or reset that names it, and no rebuild
+  reads it. After any later entries, no floor's snapshot, newest announcement,
+  rebuild, or raise or reset that one of them replays names the file.
+  `deleted_stays_unread` says less, because an announcement stays in the history
+  long after nothing loads it.
+
+[`SnapshotAppFiles`](sequence/CovenSequence/SnapshotAppFiles.lean) models which
+snapshots can still name an app's file
+([§17.10](../coven.md#1710-deleting-stored-files)).
+
+- `covered_drops`: a load of an ordinary announcement gives no record with a name
+  that the device lost at a slot it covers, when it covers the audience's last
+  raise or reset entry and the audience waits for no raise, reload or rebuild on
+  this device. An older file of the snapshot may still have the name.
+- `waiting_raise_misses`: a migrated device's own state can lack a name that the
+  shared state got back, while its raise waits.
 
 Assumed: for each accepted announcement, the device wrote its own files from its
 own tables at the slot it had applied (`Wrote`). A device names no file of its own that it deleted, and keeps each file that an

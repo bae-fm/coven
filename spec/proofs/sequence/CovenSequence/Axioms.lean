@@ -687,6 +687,14 @@ import SequenceApply
 #print axioms CovenSequence.Announcements.replaced_open_body_strands
 #print axioms CovenSequence.SnapshotFiles.load_is_state
 #print axioms CovenSequence.SnapshotFiles.absent_is_start
+#print axioms CovenSequence.ChangedRows.from_marks_honest
+#print axioms CovenSequence.ChangedRows.whole_honest
+#print axioms CovenSequence.ChangedRows.names_marked
+#print axioms CovenSequence.ChangedRows.drop_marked
+#print axioms CovenSequence.ChangedRows.load_marked
+#print axioms CovenSequence.ChangedRows.below_base_misses
+#print axioms CovenSequence.ChangedRows.one_name_misses
+#print axioms CovenSequence.ChangedRows.unmarked_load_misses
 #print axioms CovenSequence.SnapshotNames.answer_same
 #print axioms CovenSequence.SnapshotNames.reaches_keeps
 #print axioms CovenSequence.SnapshotNames.gone_later
@@ -698,6 +706,12 @@ import SequenceApply
 #print axioms CovenSequence.SnapshotNames.announce_again
 #print axioms CovenSequence.SnapshotNames.load_gives_epoch
 #print axioms CovenSequence.SnapshotNames.judging_again_differs
+#print axioms CovenSequence.SnapshotChoice.choose_spans
+#print axioms CovenSequence.SnapshotChoice.keeps_whole
+#print axioms CovenSequence.SnapshotChoice.choose_announced
+#print axioms CovenSequence.SnapshotChoice.past_stays_unread
+#print axioms CovenSequence.SnapshotAppFiles.covered_drops
+#print axioms CovenSequence.SnapshotAppFiles.waiting_raise_misses
 #print axioms CovenSequence.JoinScan.readOrDamage_undamaged
 #print axioms CovenSequence.JoinScan.damaged_not_passed
 #print axioms CovenSequence.JoinScan.stop_strands_scan
