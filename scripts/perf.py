@@ -191,6 +191,11 @@ SCENARIOS: tuple[Scenario, ...] = (
         "restoring a 39,000-track store from a floor, tables without triggers",
     ),
     Scenario(
+        "restore-fill",
+        (Measurement(DATABASE, "restore-fill"),),
+        "loading 100,000 generated tracks with three triggers, with and without a fill",
+    ),
+    Scenario(
         "restore-checked",
         (Measurement(COVEN, "restore-checked"),),
         "restoring the same store into tables whose rows the load judges",

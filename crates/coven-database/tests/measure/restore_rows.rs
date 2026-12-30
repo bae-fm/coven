@@ -4,7 +4,7 @@
 use coven_database::test_support::snapshots::{id, load_staged, prefix};
 use coven_database::test_support::TestStore;
 use coven_database::test_utils::{report_cost, stage_plaintext, TestAuthorship};
-use coven_database::{Migration, RowIdentity, SyncedTable};
+use coven_database::{Fill, Migration, RowIdentity, SyncedTable};
 use coven_format::key::encode_key;
 use coven_format::snapshot::{section, SnapshotEncoder, SnapshotHeader, SnapshotRecord, SECTIONS};
 use coven_format::snapshot_rows::{AppliedWrite, ListedRow, MergeRow, SyncedColumn};
@@ -24,6 +24,30 @@ const SCHEMA: &str = "CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY,title TEX
 CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY,album_id TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,title TEXT NOT NULL,position INTEGER NOT NULL,duration INTEGER,created TEXT NOT NULL);
 CREATE INDEX tracks_album ON tracks(album_id,position);
 CREATE INDEX tracks_title ON tracks(title);";
+
+/// A listing of the tracks, which three triggers keep.
+const LISTING: &str = "
+CREATE TABLE listing(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL,album TEXT NOT NULL);
+CREATE INDEX listing_title ON listing(title,id);
+CREATE TRIGGER listing_in AFTER INSERT ON tracks BEGIN
+  INSERT INTO listing
+    VALUES(new.id,lower(new.title),(SELECT title FROM albums WHERE id=new.album_id));
+END;
+CREATE TRIGGER listing_changed AFTER UPDATE OF title,album_id ON tracks BEGIN
+  UPDATE listing
+    SET title=lower(new.title),album=(SELECT title FROM albums WHERE id=new.album_id)
+    WHERE id=new.id;
+END;
+CREATE TRIGGER listing_out AFTER DELETE ON tracks BEGIN DELETE FROM listing WHERE id=old.id; END;";
+
+const LISTED: Fill = Fill {
+    name: "listing",
+    triggers: &["listing_in", "listing_changed", "listing_out"],
+    tables: &["listing"],
+    sql: "DELETE FROM listing;
+          INSERT INTO listing SELECT t.id,lower(t.title),a.title
+          FROM tracks AS t JOIN albums AS a ON a.id=t.album_id",
+};
 
 const DEVICE: DeviceId = DeviceId(7);
 /// How many rows each write made.
@@ -215,18 +239,32 @@ fn generate(albums: u64, tracks: u64, header: SnapshotHeader, send: impl Fn(Vec<
 /// Restore `rows` rows, one album in 20.
 pub(crate) async fn restore_rows(rows: u64) {
     let albums = rows / 20;
-    let tracks = rows - albums;
+    restore(albums, rows - albums, SCHEMA, None, &format!("restore_rows/{rows}")).await;
+}
+
+/// Restore 100,000 tracks, whose listing three triggers keep, first with the
+/// triggers running for each row and then with a fill in their place.
+pub(crate) async fn restore_fill() {
+    let schema: &'static str = Box::leak(format!("{SCHEMA}{LISTING}").into_boxed_str());
+    restore(5_000, 100_000, schema, None, "restore_fill/triggers").await;
+    restore(5_000, 100_000, schema, Some(LISTED), "restore_fill/fill").await;
+}
+
+/// Restore `albums` and `tracks` into a store of `schema` with `fill`, and
+/// report what it costs under `metrics`.
+async fn restore(
+    albums: u64,
+    tracks: u64,
+    schema: &'static str,
+    fill: Option<Fill>,
+    metrics: &str,
+) {
     let store = TestStore::new();
-    let database = store
-        .builder(
-            ["albums", "tracks"]
-                .map(|table| SyncedTable::new(table, RowIdentity::SharedKey))
-                .to_vec(),
-            vec![Migration::addition(1, "schema", SCHEMA)],
-        )
-        .open()
-        .await
-        .unwrap();
+    let builder = store.builder(
+        ["albums", "tracks"].map(|table| SyncedTable::new(table, RowIdentity::SharedKey)).to_vec(),
+        vec![Migration::addition(1, "schema", schema)],
+    );
+    let database = fill.into_iter().fold(builder, |b, fill| b.fill(fill)).open().await.unwrap();
     let header = header(albums, tracks);
     let (send, chunks) = sync_channel(8);
     let generated = header.clone();
@@ -265,7 +303,7 @@ pub(crate) async fn restore_rows(rows: u64) {
     });
     assert_eq!(shown as u64, tracks);
     let report = |metric: &str, value: f64, unit: &str| {
-        report_cost(&format!("restore_rows/{rows}/{metric}"), value, unit)
+        report_cost(&format!("{metrics}/{metric}"), value, unit)
     };
     report("staging_ms", staging.as_secs_f64() * 1e3, "ms");
     report("load_ms", load.as_secs_f64() * 1e3, "ms");
