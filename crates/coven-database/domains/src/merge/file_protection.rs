@@ -5,6 +5,7 @@
 use coven_database_base::file_location::Place;
 use coven_database_base::file_table;
 use coven_database_base::file_table::COORDINATES;
+use coven_database_base::schema::Schema;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_rows::AppKey;
@@ -578,13 +579,15 @@ pub fn elsewhere(db: &StoreSql, file: FileId) -> Result<(), DbError> {
 }
 
 /// Schema changes can rename or drop every file column. Rebuild every
-/// affected row's file references inside that migration.
+/// affected row's file references inside that migration, over `schema`, the
+/// schema the migrations left, with the file columns of `tables`.
 pub fn migrate(
     db: &StoreSql,
     call: &StoreCall<'_>,
     tables: &[coven_database_base::SyncedTable],
+    schema: &Schema,
 ) -> Result<BTreeSet<FileId>, DbError> {
-    let schema = WriteSchema::read(db, call, tables.to_vec())?;
+    let schema = WriteSchema::of(db, call, tables.to_vec(), schema.clone())?;
     let mut released = BTreeSet::new();
     let keys = db.query("SELECT DISTINCT table_name,key FROM _coven_file_references", [], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))

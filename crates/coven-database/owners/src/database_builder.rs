@@ -452,7 +452,7 @@ impl DatabaseBuilder {
                             ),
                             operation: self.migration_operation.as_deref(),
                             waits: self.unregistered_waits,
-                            audiences: &|live| {
+                            audiences: &|live, listed| {
                                 coven_database_transactions::migrations::audience_database::AudienceDatabase::stage(
                                     &self.directory,
                                     &self.sqlite,
@@ -463,6 +463,8 @@ impl DatabaseBuilder {
                                     settings.device_id,
                                     &tables,
                                     live,
+                                    listed,
+                                    &shared,
                                 )
                             },
                             before_commit: &self.before_commit,

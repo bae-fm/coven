@@ -229,7 +229,7 @@ impl Migrate<'_> {
                         waits: None,
                         author: MigrationOrigin(device, self.clock.now(), self.installation),
                         operation: self.operation.as_deref(),
-                        audiences: &|live| {
+                        audiences: &|live, listed| {
                             AudienceDatabase::stage(
                                 directory,
                                 &self.settings,
@@ -240,6 +240,8 @@ impl Migrate<'_> {
                                 device,
                                 tables,
                                 live,
+                                listed,
+                                shared,
                             )
                         },
                         before_commit: &self.before_commit,

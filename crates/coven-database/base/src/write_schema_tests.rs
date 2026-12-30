@@ -18,8 +18,11 @@ fn reading_schema_leaves_connection_evaluators_unchanged() {
     let before = temporary();
     let tables = vec![SyncedTable::new("notes", RowIdentity::SharedKey)];
     let schema =
-        crate::store_call::outside_store(|call| super::WriteSchema::read(&writer, call, tables))
-            .unwrap();
+        crate::schema::Schema::read(&writer, &crate::file_table::declared(&tables)).unwrap();
+    let schema = crate::store_call::outside_store(|call| {
+        super::WriteSchema::of(&writer, call, tables, schema)
+    })
+    .unwrap();
     assert_eq!(schema.table("notes").name, "notes");
     assert_eq!(temporary(), before);
 }

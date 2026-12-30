@@ -25,6 +25,12 @@ impl SharedTables {
     pub fn new() -> Self {
         Self { listed: Mutex::new(None) }
     }
+
+    /// Keep `listed`, made inside a transaction that has since committed, so
+    /// its cookie is a committed one.
+    pub fn keep(&self, listed: Arc<MainTables>) {
+        *lock_unpoisoned(&self.listed) = Some(listed);
+    }
 }
 
 /// The tables of `sql`'s main schema at the cookie `sql` reads, listed by the

@@ -5,7 +5,7 @@ use crate::migrations::migration_capture::MigrationCapture;
 use crate::migrations::migration_declarations;
 use crate::{Migration, MigrationContext, MigrationOutcome};
 use coven_database_base::migration_names::{MigrationEffects, MigrationMatch, MigrationNames};
-use coven_database_base::schema::Schema;
+use coven_database_base::schema::{ListedSchema, Schema};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_rows::AppView;
@@ -26,6 +26,8 @@ pub struct MigrationRun {
     /// installation, whose synced rows then come out once the run is checked.
     pub(crate) unwritten: Option<Unwritten>,
     pub(crate) schema: Schema,
+    /// The tables of that schema, as SQLite listed them.
+    pub(crate) listed: std::sync::Arc<sqlive::MainTables>,
     /// The tables that sync after the run and that the last open didn't
     /// declare, each by its name before the run and after it.
     pub(crate) started: BTreeMap<String, String>,
@@ -104,7 +106,8 @@ pub struct MigrationStep<'a> {
     effects: MigrationEffects,
 }
 
-/// Run the migrations past `current` up to `supported`.
+/// Run the migrations past `current` up to `supported` over the schema
+/// `listed`, as the database holds it before them.
 pub fn run<'a>(
     database: &StoreSql,
     call: &StoreCall<'_>,
@@ -113,6 +116,7 @@ pub fn run<'a>(
     current: u32,
     supported: u32,
     origin: MigrationOrigin,
+    mut listed: ListedSchema,
     before_run: Option<&crate::migrations::audience_database::AudienceDatabase>,
     at: &mut &'a Migration,
     progress: &mut coven_foundation::progress::ProgressReport<coven_database_base::OpenStep>,
@@ -146,7 +150,7 @@ pub fn run<'a>(
     // What this database keeps of the synced state is under the schema with
     // the file references it registered.
     let initial =
-        Schema::read(database, &coven_database_base::file_table::registered_columns(database)?)?;
+        listed.with_files(&coven_database_base::file_table::registered_columns(database)?);
     let rules =
         coven_database_domains::history::published::rules_before_migrating(database, &initial)?;
     let mut capture = MigrationCapture::new(database, call)?;
@@ -155,7 +159,7 @@ pub fn run<'a>(
     // depend on what this device recorded.
     let declared = |version| migration_declarations::at(migrations, tables, version);
     let mut before =
-        Schema::read(database, &coven_database_base::file_table::declared(declared(current)))?;
+        listed.with_files(&coven_database_base::file_table::declared(declared(current)));
     // Before any statement: which of the tables that the last open didn't
     // declare have rows, none of which has a merge record.
     let filled = filled_undeclared(database, &initial)?;
@@ -164,15 +168,12 @@ pub fn run<'a>(
     let mut stops = Vec::new();
     let mut outcomes = Vec::new();
     let mut steps = Vec::new();
-    // The schema as SQLite lists it after the last step: each step reads it
-    // once, and the run's checks read that one listing.
-    let mut listed = None;
     for (ran, migration) in migrations.iter().filter(|m| m.version > current).enumerate() {
         *at = migration;
         let declared_before = declared(migration.version - 1);
         let declared_after = declared(migration.version);
         if matches!(migration.kind, MigrationKind::Breaking(_)) {
-            check_starts_from(database, migration, current)?;
+            check_starts_from(database, &listed, migration, current)?;
             // Before its statements, which it may have none of when it
             // changes a declaration.
             capture.capture(&before)?;
@@ -181,17 +182,15 @@ pub fn run<'a>(
         }
         let context = MigrationContext::new(database, before, capture);
         database.migrating(|| migration.apply(&context))?;
-        let step_listed = Schema::listed(database, &database.main_tables()?)?;
-        let (effects, step_before, step_capture) = context.finish(&step_listed);
+        // The one reading of the schema that this step's statements left.
+        listed = ListedSchema::read(database)?;
+        let (effects, step_before, step_capture) = context.finish(listed.unreferenced());
         capture = step_capture;
         let changed = capture.take_targets();
         if ran == 0 && matches!(migration.kind, MigrationKind::Breaking(_)) {
             check_omitted(database, &migration.starts_from, declared_after, &effects.names)?;
         }
-        let after = step_listed
-            .clone()
-            .with_files(&coven_database_base::file_table::declared(declared_after));
-        listed = Some(step_listed);
+        let after = listed.with_files(&coven_database_base::file_table::declared(declared_after));
         coven_database_base::source_names::record(
             database,
             migration.version - 1,
@@ -240,14 +239,13 @@ pub fn run<'a>(
         before = after;
         progress.done(ran as u64 + 1);
     }
-    // Nothing after the last step's statements changes the main schema.
-    let final_schema = listed
-        .expect("a run has a pending migration")
-        .with_files(&coven_database_base::file_table::declared(tables));
+    // Nothing after the last step's statements changes the main schema, so
+    // the last reading serves the rest of the open.
+    let final_schema = listed.with_files(&coven_database_base::file_table::declared(tables));
     final_schema.validate(tables)?;
     coven_database_base::schema::validate_local_keys(
         database,
-        &database.main_tables()?,
+        &listed.tables,
         &final_schema,
         tables,
     )?;
@@ -409,6 +407,7 @@ pub fn run<'a>(
                 current,
                 &initial,
                 &names,
+                &final_schema,
                 &steps[first].before,
                 &baseline_names,
                 capture.into_snapshot().expect("a breaking migration captured its before state"),
@@ -446,9 +445,22 @@ pub fn run<'a>(
     // (§17.2).
     coven_database_domains::merge::file_protection::list_unreferenced(
         database,
-        coven_database_domains::merge::file_protection::migrate(database, call, tables)?,
+        coven_database_domains::merge::file_protection::migrate(
+            database,
+            call,
+            tables,
+            &final_schema,
+        )?,
     )?;
-    Ok(MigrationRun { outcomes, marker, unwritten, schema: final_schema, started, taken_out })
+    Ok(MigrationRun {
+        outcomes,
+        marker,
+        unwritten,
+        schema: final_schema,
+        listed: listed.tables,
+        started,
+        taken_out,
+    })
 }
 
 /// Refuse, before any statement runs, a rebuild's migration write header that
@@ -493,25 +505,22 @@ pub fn check_rebuild_header(
     Ok(())
 }
 
-/// A breaking migration's `starts_from` against the schema the run has reached
-/// before its statements, by the rules the final declarations meet, and, for the
+/// A breaking migration's `starts_from` against the schema `listed`, which the
+/// run has reached before its statements, by the rules the final declarations
+/// meet, and, for the
 /// first pending migration, against what this device's last open declared: each
 /// table it declared that `starts_from` names, declared as it was (§18.3, Lean
 /// `admits`).
 pub fn check_starts_from(
     database: &StoreSql,
+    listed: &ListedSchema,
     migration: &Migration,
     current: u32,
 ) -> Result<(), DbError> {
     let starts = &migration.starts_from;
-    let schema = Schema::read(database, &coven_database_base::file_table::declared(starts))?;
+    let schema = listed.with_files(&coven_database_base::file_table::declared(starts));
     schema.validate(starts)?;
-    coven_database_base::schema::validate_local_keys(
-        database,
-        &database.main_tables()?,
-        &schema,
-        starts,
-    )?;
+    coven_database_base::schema::validate_local_keys(database, &listed.tables, &schema, starts)?;
     if migration.version == current + 1 {
         if let Some(table) =
             coven_database_base::row_queries::permission_changed(database, &schema, starts)?
@@ -664,6 +673,7 @@ fn finish(
     from: u32,
     initial_schema: &Schema,
     names: &MigrationMatch,
+    final_schema: &Schema,
     baseline_schema: &Schema,
     baseline_names: &MigrationMatch,
     mut snapshot: coven_database_base::migration_snapshot::MigrationSnapshot<'_>,
@@ -676,8 +686,12 @@ fn finish(
     (Option<coven_merge::WriteId>, Vec<crate::migrations::migration_deleted_circles::TakenOut>),
     DbError,
 > {
-    let schema =
-        coven_database_base::write_schema::WriteSchema::read(database, call, tables.to_vec())?;
+    let schema = coven_database_base::write_schema::WriteSchema::of(
+        database,
+        call,
+        tables.to_vec(),
+        final_schema.clone(),
+    )?;
     coven_database_base::write_schema::with_evaluators(database, &schema, || {
         database.batch("CREATE TEMP TABLE _coven_migration_frozen(audience TEXT NOT NULL,record BLOB NOT NULL)")?;
         let counted_frozen = crate::migrations::published_migration::carry(

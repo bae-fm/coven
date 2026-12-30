@@ -8,6 +8,7 @@ use crate::schema_sql::{guarded_trigger, table_parts};
 use crate::{DbError, RowIdentity, SchemaError, SyncedTable};
 use sqlive::sql::identifier;
 use sqlive::{Affinity, MainTables, Rowid};
+use std::sync::Arc;
 
 #[path = "schema_collation.rs"]
 pub mod collation;
@@ -20,6 +21,40 @@ pub struct Schema {
     pub objects: BTreeMap<(String, String), SchemaObject>,
     /// The tables by lowercase name.
     pub tables: BTreeMap<String, TableSchema>,
+}
+
+/// The main schema at one state of an open: its tables as SQLite listed
+/// them, and the schema read over that listing, so that each part of the open
+/// that asks about that state gets this one reading.
+pub struct ListedSchema {
+    /// The listing of the tables.
+    pub tables: Arc<MainTables>,
+    /// The schema, with no file references.
+    schema: Schema,
+}
+
+impl ListedSchema {
+    /// The schema over the listing `tables`.
+    pub fn of(db: &StoreSql, tables: Arc<MainTables>) -> Result<Self, DbError> {
+        let schema = Schema::listed(db, &tables)?;
+        Ok(Self { tables, schema })
+    }
+
+    /// The schema as SQLite holds it now, over a listing of its own.
+    pub fn read(db: &StoreSql) -> Result<Self, DbError> {
+        Self::of(db, Arc::new(db.main_tables()?))
+    }
+
+    /// The schema with no file references, as a migration's step compares it.
+    pub fn unreferenced(&self) -> &Schema {
+        &self.schema
+    }
+
+    /// The schema with each of `files`, a table and column, read as a
+    /// reference to a file (§17.2).
+    pub fn with_files(&self, files: &[(String, String)]) -> Schema {
+        self.schema.clone().with_files(files)
+    }
 }
 
 /// One object of the schema.

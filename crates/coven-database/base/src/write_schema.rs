@@ -32,16 +32,6 @@ pub struct WriteSchema {
 }
 
 impl WriteSchema {
-    /// The write schema of `declarations` over the database's current schema.
-    pub fn read(
-        db: &StoreSql,
-        call: &StoreCall<'_>,
-        declarations: Vec<SyncedTable>,
-    ) -> Result<Self, DbError> {
-        let schema = Schema::read(db, &crate::file_table::declared(&declarations))?;
-        Self::of(db, call, declarations, schema)
-    }
-
     /// The write schema of `declarations` over `schema`, the schema
     /// [`Schema::read`] gives for their file columns.
     pub fn of(

@@ -3,7 +3,7 @@
 
 use crate::migrations::migration::validate_versions;
 use crate::{Migration, MigrationOutcome};
-use coven_database_base::schema::Schema;
+use coven_database_base::schema::{ListedSchema, Schema};
 use coven_database_base::sqlite::{shared_main_tables, SharedTables, StoreSql};
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::{CompiledSchema, DbError, MigrationError, OpenError, SyncedTable};
@@ -207,18 +207,24 @@ pub fn prepare_schema(
     // Coven stages each audience's copy of the current rows and checks a run
     // with a breaking migration against each copy (§18.3).
     let pending: Vec<&Migration> = migrations.iter().filter(|m| m.version > current).collect();
+    let first = pending[0];
+    let failed = |source: DbError| MigrationError::Failed {
+        version: first.version,
+        name: first.name,
+        source: Box::new(source),
+    };
+    // The schema as the run finds it. Nothing has changed it yet, so the
+    // shared listing has its tables.
+    let listed = shared_main_tables(shared, sql)
+        .map_err(DbError::from)
+        .and_then(|tables| ListedSchema::of(sql, tables))
+        .map_err(failed)?;
     let mut staged = None;
     if pending
         .iter()
         .any(|m| matches!(m.kind, crate::migrations::migration::MigrationKind::Breaking(_)))
     {
-        let first = pending[0];
-        let before = audiences(sql);
-        staged = Some(before.map_err(|source| MigrationError::Failed {
-            version: first.version,
-            name: first.name,
-            source: Box::new(source),
-        })?);
+        staged = Some(audiences(sql, &listed).map_err(failed)?);
     }
     let result = sql.with_profile(|db| {
         db.transaction(|db| {
@@ -227,6 +233,7 @@ pub fn prepare_schema(
                 marker,
                 unwritten,
                 schema,
+                listed: last_listed,
                 started,
                 taken_out,
             } = crate::migrations::migration_run::run(
@@ -237,6 +244,7 @@ pub fn prepare_schema(
                 current,
                 supported,
                 author,
+                listed,
                 staged.as_ref(),
                 &mut at,
                 progress,
@@ -248,7 +256,7 @@ pub fn prepare_schema(
             check_app_schema(db, tables, compiled_schema)?;
             if let Some(staged) = staged.as_mut() {
                 crate::migrations::audience_database::verify(
-                    staged, db, call, &pending, tables, &started, &taken_out,
+                    staged, db, call, &pending, &schema, tables, &started, &taken_out,
                 )?;
             }
             let breaking = outcomes
@@ -298,21 +306,26 @@ pub fn prepare_schema(
             coven_database_domains::merge::file_protection::settle_unreferenced(db)?;
             // The run's statements made the last change to the main schema.
             coven_database_base::row_queries::register_schema(db, &schema, tables)?;
-            db.refresh_policy(sqlive::Refresh::Listed(&db.main_tables()?))?;
+            db.refresh_policy(sqlive::Refresh::Listed(&last_listed))?;
             // The migrations changed the app's rows (§9.4).
             coven_database_domains::sql::before_commit::run(db, before_commit)?;
-            Ok((outcomes, schema))
+            Ok((outcomes, schema, last_listed))
         })
     });
-    result.map_err(|source| match source {
+    let (outcomes, schema, listed) = result.map_err(|source| match source {
         // The check refuses the store's schema, not a migration: the
         // migrations rolled back, and the store stays at its version.
         DbError::CompiledSchemaDiffers(_) => source.into(),
-        source => {
-            MigrationError::Failed { version: at.version, name: at.name, source: Box::new(source) }
-                .into()
-        }
-    })
+        source => OpenError::from(MigrationError::Failed {
+            version: at.version,
+            name: at.name,
+            source: Box::new(source),
+        }),
+    })?;
+    // The run's transaction committed, so the cookie the last listing was
+    // made at is a committed one.
+    shared.keep(listed);
+    Ok((outcomes, schema))
 }
 
 #[cfg(test)]

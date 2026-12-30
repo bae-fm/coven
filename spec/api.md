@@ -11466,17 +11466,20 @@ pub struct CircleMemberInfo {
   `SchemaError::SyncStopsWithoutMigration`, whatever the kinds of the pending
   migrations (§18.3). Reopening checks historical declarations
   against committed classifications before running new migrations.
-- An open with no migration to run lists the tables whose rows SQLite stores
-  itself, with their columns, once as it finds the store, and once more when it
-  had to create coven's tables. Its checks and its guards of the hidden rowids
-  use that listing.
+- Coven lists the tables whose rows SQLite stores itself, with their columns,
+  once as the open finds the store, once more when it had to create coven's
+  tables, and once after each migration's statements. The open's checks and its
+  guards of the hidden rowids use that listing. Between two statements of a
+  migration the guards need more: they read a table that a statement created by
+  itself before the next statement runs, and list the tables again after a
+  statement that altered one. A virtual table's columns, the runs over each
+  audience's copy, and a connection that opens after a statistics run moved the
+  schema cookie have readings of their own. A new store's first run, which makes
+  the whole schema, works the same way.
 - As a migration statement runs, coven parses it once, and finds from it both
   whether the statement breaks (§18.1) and what it renames or drops. A run
   with a breaking migration parses its statements again as it makes its
-  migration write, to match old names to new across the whole run. After a run's
-  statements, coven reads the schema SQLite lists once: the run's checks of
-  the declarations and keys, and the rest of the open, use that one reading.
-  A new store's first run, which makes the whole schema, works the same way.
+  migration write, to match old names to new across the whole run.
 - A breaking migration's changes to a circle's rows come only from that
   circle's rows and the store's, and its changes to the store's rows only from
   the store's: not from another circle, a local table, or coven's views of

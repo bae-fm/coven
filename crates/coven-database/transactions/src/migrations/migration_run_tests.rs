@@ -620,3 +620,33 @@ fn a_migration_writing_an_indexs_own_table_fails() {
         error => panic!("expected SQLite to refuse, received {error:?}"),
     }
 }
+
+/// A run lists the schema once after each migration's statements, and the
+/// run's checks and the rest of the open read no table's columns again.
+#[test]
+fn a_run_lists_each_state_of_the_schema_once() {
+    let fixture = MigrationStore::new();
+    let db = fixture.migrate(notes(), sequence(vec![])).open().unwrap();
+    db.sql("INSERT INTO notes VALUES('n','Title','body')").unwrap();
+    db.close();
+    let migrations = sequence(vec![
+        Migration::addition(2, "more", "CREATE TABLE more(id TEXT NOT NULL PRIMARY KEY)"),
+        Migration::breaking(
+            3,
+            "retitle",
+            "UPDATE notes SET title=upper(title)",
+            coven_database_base::OldWrites::Drop,
+            notes(),
+        ),
+    ]);
+    let db = fixture.migrate(notes(), migrations).open().unwrap();
+    let reads = db
+        .store
+        .on_writer(|writer, _| writer.profiled_statements())
+        .into_iter()
+        .filter(|statement| statement.sql.contains("table_xinfo='notes'"))
+        .map(|statement| statement.sql)
+        .collect::<Vec<_>>();
+    assert_eq!(reads.len(), 2, "one after each migration: {reads:#?}");
+    db.close();
+}

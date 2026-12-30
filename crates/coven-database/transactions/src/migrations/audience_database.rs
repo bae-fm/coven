@@ -13,8 +13,8 @@ use crate::migrations::migration_deleted_circles::{self, TakenOut};
 use crate::{Migration, MigrationContext};
 use coven_database_base::app_policy::CovenPolicy;
 use coven_database_base::migration_snapshot::key_sql;
-use coven_database_base::schema::{Schema, TableSchema};
-use coven_database_base::sqlite::StoreSql;
+use coven_database_base::schema::{ListedSchema, Schema, TableSchema};
+use coven_database_base::sqlite::{SharedTables, StoreSql};
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{audience, value};
 use coven_database_base::write_rows::{
@@ -29,10 +29,11 @@ use sqlive::rusqlite::types::Value as SqlValue;
 use sqlive::sql::identifier;
 use sqlive::Setup;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-/// Stages the database for a run from the live connection, whose schema and
-/// rows it copies.
-pub type Stage<'a> = dyn Fn(&StoreSql) -> Result<AudienceDatabase, DbError> + 'a;
+/// Stages the database for a run from the live connection, whose schema, as
+/// read before the run, and rows it copies.
+pub type Stage<'a> = dyn Fn(&StoreSql, &ListedSchema) -> Result<AudienceDatabase, DbError> + 'a;
 
 /// The app's rows before a run, split by audience, in a database of their
 /// own: the store's in its tables, each circle's in staging tables until its
@@ -67,7 +68,9 @@ impl AudienceDatabase {
     /// Copy the schema `before` and its synced rows out of `live`: tables
     /// first, then the rows, then the indexes, views and triggers, so no
     /// trigger fires on a copied row. Its connection reads the app's
-    /// `host_tables`, empty, as every connection to the store does.
+    /// `host_tables`, empty, as every connection to the store does. `listed`
+    /// is the live schema, and `shared` the listing of its tables that the
+    /// live database's connections share.
     pub fn stage(
         directory: &StoreDir,
         sqlite: &coven_database_base::SqliteSettings,
@@ -78,10 +81,11 @@ impl AudienceDatabase {
         device: coven_foundation::id_source::DeviceId,
         tables: &[SyncedTable],
         live: &StoreSql,
+        listed: &ListedSchema,
+        shared: &Arc<SharedTables>,
     ) -> Result<Self, DbError> {
         directory.remove_audience_database()?;
-        let before =
-            Schema::read(live, &coven_database_base::file_table::registered_columns(live)?)?;
+        let before = listed.with_files(&coven_database_base::file_table::registered_columns(live)?);
         let facts = coven_database_domains::sql::memory_facts::ProcessFacts::new(
             observer.clone(),
             host_tables,
@@ -104,7 +108,7 @@ impl AudienceDatabase {
         let live_before = StoreSql::open(
             &directory.database_path(),
             true,
-            CovenPolicy::new(tables).reading_host_tables(host_tables),
+            CovenPolicy::sharing(tables, shared).reading_host_tables(host_tables),
             sqlite,
             &coven_database_domains::sql::connection_setup::setup(functions, None),
         )?;
@@ -134,13 +138,12 @@ impl AudienceDatabase {
             // A virtual table's shadow tables come with it, and SQLite
             // refuses to create one by name. Their rows are the virtual
             // table's own and not synced: the copy holds the table empty.
-            let shadows: BTreeSet<String> = live
-                .query(
-                    "SELECT lower(name) FROM pragma_table_list WHERE schema='main' AND type='shadow'",
-                    [],
-                    |r| r.get(0),
-                )?
-                .into_iter()
+            let shadows: BTreeSet<String> = listed
+                .tables
+                .tables()
+                .iter()
+                .filter(|table| table.shadow)
+                .map(|table| table.name.to_ascii_lowercase())
                 .collect();
             for sql in before.create_table_sql(&shadows) {
                 scratch.batch(sql)?;
@@ -212,17 +215,19 @@ impl Drop for AudienceDatabase {
 /// `MigrationReadsAcross`. `started` names, before the run and after it, the
 /// tables that sync after it and that the last open didn't declare. The rows
 /// of `taken_out`, which coven took out because their circle is deleted, are
-/// in no run, and the foreign keys that reference them act in each.
+/// in no run, and the foreign keys that reference them act in each. `schema`
+/// is the schema the real run left, with the file columns of `tables`.
 pub fn verify(
     audiences: &mut AudienceDatabase,
     live: &StoreSql,
     call: &StoreCall<'_>,
     migrations: &[&Migration],
+    schema: &Schema,
     tables: &[SyncedTable],
     started: &BTreeMap<String, String>,
     taken_out: &[TakenOut],
 ) -> Result<(), DbError> {
-    let schema = WriteSchema::read(live, call, tables.to_vec())?;
+    let schema = WriteSchema::of(live, call, tables.to_vec(), schema.clone())?;
     let view = AppView::after(live, &schema);
     // Coven's files table is the one synced table no migration changes
     // (§18.7), so there is nothing in it to compare; its rows are copied so a
