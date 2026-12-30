@@ -6,9 +6,9 @@
 
 use super::builder::OpenInputs;
 use super::{DatabaseBuilder, StoreDatabase};
-use coven_database_base::{DbError, MigrationError, OpenError};
+use coven_database_base::{DbError, MigrationError, OpenError, SyncedTable};
 use coven_database_transactions::migrations::migration::MigrationKind;
-use coven_database_transactions::SnapshotWriteError;
+use coven_database_transactions::{Migration, SnapshotWriteError};
 use coven_foundation::clock::ClockRef;
 use coven_foundation::files::{FileError, SettingsError, StoreDir, StoreDirAccess};
 use coven_foundation::id_source::IdSourceRef;
@@ -149,8 +149,11 @@ impl StoreDatabase {
             Ok(scratch) => scratch,
             Err(operation) => return Err(removed_after(self, operation.into()).await),
         };
-        let opened =
-            at_version(&inputs, first, &scratch, &clock, &ids).loading_store().open().await;
+        let (migrations, tables) = before(&inputs, first);
+        let opened = opener(&inputs, migrations, tables, &scratch, &clock, &ids)
+            .loading_store()
+            .open()
+            .await;
         let database = match opened {
             Ok(database) => database,
             Err(operation) => return Err(removed_after(self, operation.into()).await),
@@ -271,19 +274,48 @@ fn next_past(inputs: &OpenInputs, version: u32) -> Option<usize> {
         .position(|m| m.version > version && matches!(m.kind, MigrationKind::Breaking(_)))
 }
 
-/// The builder of a store of the rebuild's folder that runs the app's
-/// migrations before its migration number `first`, declaring the tables that
-/// one starts from.
-fn at_version(
+/// The app's migrations before its migration number `first`, and the synced
+/// tables that one starts from.
+fn before(inputs: &OpenInputs, first: usize) -> (&[Migration], &[SyncedTable]) {
+    (&inputs.migrations[..first], &inputs.migrations[first].starts_from)
+}
+
+/// The builder of the store in the rebuild's folder `scratch`, which runs
+/// `migrations` and declares `tables`. Each step of a rebuild opens its store
+/// with it, and adds the step's installation.
+///
+/// The app's host tables are declared, and empty. Each handle opens with no
+/// rows in them (coven.md §4.1), and a migration runs inside the open, before
+/// the app can put one, so the device's ordinary open reads them empty too. A
+/// rebuild must give the rows that each holder's migration gives, so this store
+/// gets no rows of the app's own handle.
+///
+/// The store leaves out these settings of the app's ordinary open:
+///
+/// - `compiled_schema` describes the newest version alone, and the app runs no
+///   compiled statement on this store.
+/// - `before_commit`: its functions write local tables alone, which the
+///   exported snapshot lacks, and at an earlier version a table that one
+///   follows may not exist yet.
+/// - `joining_write` and `migration_operation`: this store sends nothing and is
+///   no device's own.
+/// - `pending_records` is sync's type for the record that a breaking migration
+///   makes of each audience's wait for its rebuild (§18.3). Only an `Own` or
+///   `Loading` installation that has a store and isn't registered makes one.
+///   `open_rebuild` opens as `Loading` on a new, empty database that has no
+///   store yet, and a rebuild's steps open as `Rebuilding`, so neither makes
+///   one.
+fn opener(
     inputs: &OpenInputs,
-    first: usize,
+    migrations: &[Migration],
+    tables: &[SyncedTable],
     scratch: &StoreDir,
     clock: &ClockRef,
     ids: &IdSourceRef,
 ) -> DatabaseBuilder {
     DatabaseBuilder::new(scratch.clone(), inputs.build)
-        .synced_tables(inputs.migrations[first].starts_from.clone())
-        .migrations(inputs.migrations[..first].to_vec())
+        .synced_tables(tables.to_vec())
+        .migrations(migrations.to_vec())
         .namespaces(inputs.namespaces.clone())
         .sqlite_settings(inputs.sqlite.clone())
         .sql_functions(inputs.functions.clone())

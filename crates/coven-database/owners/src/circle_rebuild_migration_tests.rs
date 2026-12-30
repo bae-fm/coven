@@ -238,9 +238,9 @@ async fn hold_garden(store: &TestStore) -> (StoreDatabase, Saw) {
     (db, Saw { store_snapshot, circle_snapshot, counted, late, applied })
 }
 
-/// The holder opened at the newest app, whose migration write is the last of
-/// its queue.
-async fn holder(migrations: Vec<Migration>) -> (Holder, WriteRecord) {
+/// The holder opened at the newest app, which declares `host_tables`, and whose
+/// migration write is the last of its queue.
+async fn holder(migrations: Vec<Migration>, host_tables: &[&'static str]) -> (Holder, WriteRecord) {
     static MADE: MadeStores<1, Saw> = MadeStores::new();
     let ([store], saw) = MADE
         .copy(&SequentialIds::new(), async |[store]| {
@@ -248,7 +248,8 @@ async fn holder(migrations: Vec<Migration>) -> (Holder, WriteRecord) {
             ([db], saw)
         })
         .await;
-    let db = store.builder(filled_tables(), migrations).open().await.unwrap();
+    let db =
+        store.builder(filled_tables(), migrations).host_tables(host_tables).open().await.unwrap();
     let marker = records_of(&db).pop().unwrap();
     assert_eq!(marker.header.disposition, WriteDisposition::Migration);
     assert_eq!(marker.header.read_through, saw.applied);
@@ -384,7 +385,7 @@ async fn a_rebuilt_circle_is_the_circle_of_a_device_that_held_it_and_migrated(
     old_writes: OldWrites,
     drops: bool,
 ) {
-    let (holder, marker) = holder(filled_migrations(FILL, old_writes.clone())).await;
+    let (holder, marker) = holder(filled_migrations(FILL, old_writes.clone()), &[]).await;
     // The slots after the holder's: late writes of version 1 around its
     // marker.
     let [first, second, third] = holder.saw.late.clone();
@@ -453,24 +454,31 @@ async fn rebuilding_app(
     statement: &'static str,
     old_writes: OldWrites,
 ) -> (TestStore, StoreDatabase) {
-    rebuilding_app_with(holder, filled_migrations(statement, old_writes)).await
+    rebuilding_app_with(holder, filled_migrations(statement, old_writes), &[]).await
 }
 
 async fn rebuilding_app_with(
     holder: &Holder,
     migrations: Vec<Migration>,
+    host_tables: &[&'static str],
 ) -> (TestStore, StoreDatabase) {
     let store = TestStore::with_ids(&SequentialIds::new());
     assert_eq!(store.device(), holder.store.device());
     // Its store loads from storage next, so it queues no migration write of
     // its own beside the holder's.
-    let app = store.builder(filled_tables(), migrations).loading_store().open().await.unwrap();
+    let app = store
+        .builder(filled_tables(), migrations)
+        .host_tables(host_tables)
+        .loading_store()
+        .open()
+        .await
+        .unwrap();
     (store, app)
 }
 
 #[tokio::test]
 async fn a_header_the_rebuilds_store_cannot_make_is_refused_before_any_statement() {
-    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop)).await;
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop), &[]).await;
     let (store, app) = rebuilding_app(&holder, FILL, OldWrites::Drop).await;
     let good = marker.header.clone();
     let device = good.position.device;
@@ -524,7 +532,7 @@ async fn a_header_the_rebuilds_store_cannot_make_is_refused_before_any_statement
 #[tokio::test]
 async fn a_migration_that_answers_differently_per_audience_fails_the_rebuild_and_leaves_no_folder()
 {
-    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop)).await;
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop), &[]).await;
     let random = "ALTER TABLE pins RENAME COLUMN title TO name; ALTER TABLE pins ADD COLUMN note_title TEXT; UPDATE pins SET note_title=CAST(random() AS TEXT)";
     let (store, app) = rebuilding_app(&holder, random, OldWrites::Drop).await;
     let mut rebuild = rebuild_through_applied(&app, &holder).await;
@@ -566,7 +574,7 @@ fn circle_snapshot_id(holder: &Holder) -> coven_format::admin::SnapshotId {
 
 #[tokio::test]
 async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is_gone() {
-    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop)).await;
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop), &[]).await;
     let [first, second, third] = holder.saw.late.clone();
     let next = [first, second, marker.clone(), third];
     for write in &next {
@@ -633,7 +641,7 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
 
 #[tokio::test]
 async fn a_failed_export_leaves_no_folder_and_no_staged_records() {
-    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop)).await;
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop), &[]).await;
     let [first, second, third] = holder.saw.late.clone();
     let next = [first, second, marker.clone(), third];
     for write in &next {
@@ -661,7 +669,7 @@ async fn a_failed_export_leaves_no_folder_and_no_staged_records() {
 
 #[tokio::test]
 async fn a_marker_queued_before_a_later_addition_serves_the_rebuild() {
-    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop)).await;
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop), &[]).await;
     assert_eq!(marker.header.schema_version, 2);
     let mut migrations = filled_migrations(FILL, OldWrites::Drop);
     migrations.push(Migration::addition(
@@ -669,7 +677,7 @@ async fn a_marker_queued_before_a_later_addition_serves_the_rebuild() {
         "extra",
         "CREATE TABLE extra(id TEXT NOT NULL PRIMARY KEY)",
     ));
-    let (_store, app) = rebuilding_app_with(&holder, migrations).await;
+    let (_store, app) = rebuilding_app_with(&holder, migrations, &[]).await;
     let mut rebuild = rebuild_through_applied(&app, &holder).await;
     rebuild.migrate(marker.header, 2).await.unwrap();
     let scratch = rebuild.database.as_ref().unwrap();
@@ -677,4 +685,64 @@ async fn a_marker_queued_before_a_later_addition_serves_the_rebuild() {
     rebuild.discard().await.unwrap();
     holder.db.close().await.unwrap();
     app.close().await.unwrap();
+}
+
+/// The app's host table of what each of its players plays now, by the row it
+/// plays.
+const PLAYING: &str =
+    "CREATE TABLE now_playing(player TEXT NOT NULL PRIMARY KEY, note TEXT NOT NULL)";
+
+/// The rebuild runs the app's newest migration, the last of `after_initial`,
+/// with the app's host table declared and empty, as the holder's open ran it: a
+/// row the app put in that table stays out.
+async fn a_rebuild_runs_the_newest_migration_with_the_apps_host_table(
+    after_initial: Vec<Migration>,
+) {
+    let mut migrations = vec![Migration::addition(1, "initial", FILLED_V1)];
+    migrations.extend(after_initial);
+    let (holder, marker) = holder(migrations.clone(), &[PLAYING]).await;
+    let (_store, app) = rebuilding_app_with(&holder, migrations, &[PLAYING]).await;
+    app.change_host_tables(|rows| {
+        let text = |value: &str| sqlive::rusqlite::types::Value::Text(value.into());
+        rows.put("now_playing", vec![text("main"), text("n1")])
+    })
+    .await
+    .unwrap();
+    let mut rebuild = rebuild_through_applied(&app, &holder).await;
+    let newest = marker.header.schema_version;
+    rebuild.migrate(marker.header, newest).await.unwrap();
+    let scratch = rebuild.database.as_ref().unwrap();
+    assert_eq!(
+        crate::test_support::contents(scratch)["pins"],
+        crate::test_support::contents(&holder.db)["pins"]
+    );
+    rebuild.discard().await.unwrap();
+    holder.db.close().await.unwrap();
+    app.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_rebuild_runs_the_newest_migration_with_the_apps_host_table;
+    a_rebuilds_newest_migration_reads_the_apps_host_table_empty(vec![Migration::breaking(
+        2,
+        "count",
+        "ALTER TABLE pins RENAME COLUMN title TO name; ALTER TABLE pins ADD COLUMN playing INTEGER; UPDATE pins SET playing=(SELECT count(*) FROM now_playing)",
+        OldWrites::Drop,
+        filled_tables(),
+    )]);
+    a_rebuilds_newest_migration_drops_a_column_beside_a_view_of_the_apps_host_table(vec![
+        Migration::addition(
+            2,
+            "view",
+            "CREATE VIEW playing_pins AS SELECT pins.title, now_playing.player FROM pins JOIN now_playing ON now_playing.note=pins.id",
+        ),
+        Migration::breaking(
+            3,
+            "drop",
+            "ALTER TABLE pins DROP COLUMN note",
+            OldWrites::Drop,
+            filled_tables(),
+        ),
+    ]);
 }

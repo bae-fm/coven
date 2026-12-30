@@ -2,7 +2,7 @@
 //! turn the circle loaded at its version into the circle at the app's.
 
 use super::{removed_after, RebuildDatabase, RebuildError};
-use crate::database::{DatabaseBuilder, StoreDatabase};
+use crate::database::StoreDatabase;
 use crate::SnapshotStaging;
 use coven_database_base::DbError;
 use coven_database_transactions::migrations::migration_run::RebuildWrite;
@@ -86,24 +86,24 @@ impl RebuildDatabase {
         let closed = database.close().await;
         let result = match closed {
             Err(error) => Err(RebuildError::from(error)),
-            Ok(()) => match super::next_past(&self.inputs, breaking) {
-                Some(next) => {
-                    super::at_version(&self.inputs, next, &self.scratch, &self.clock, &self.ids)
-                }
-                None => DatabaseBuilder::new(self.scratch.clone(), self.inputs.build)
-                    .synced_tables(self.inputs.tables.clone())
-                    .migrations(self.inputs.migrations.clone())
-                    .namespaces(self.inputs.namespaces.clone())
-                    .sqlite_settings(self.inputs.sqlite.clone())
-                    .sql_functions(self.inputs.functions.clone())
-                    .sync_functions_as_opened(self.inputs.sync_functions.clone())
-                    .clock(self.clock.clone())
-                    .id_source(self.ids.clone()),
+            Ok(()) => {
+                let (migrations, tables) = match super::next_past(&self.inputs, breaking) {
+                    Some(next) => super::before(&self.inputs, next),
+                    None => (&self.inputs.migrations[..], &self.inputs.tables[..]),
+                };
+                super::opener(
+                    &self.inputs,
+                    migrations,
+                    tables,
+                    &self.scratch,
+                    &self.clock,
+                    &self.ids,
+                )
+                .rebuilding(write)
+                .open()
+                .await
+                .map_err(RebuildError::from)
             }
-            .rebuilding(write)
-            .open()
-            .await
-            .map_err(RebuildError::from),
         };
         match result {
             Ok(database) => self.reopened(database).await,
