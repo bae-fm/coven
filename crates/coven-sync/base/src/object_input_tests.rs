@@ -213,9 +213,10 @@ async fn open(directory: StoreDir) -> StoreDatabase {
 }
 
 pub(crate) struct Fixture {
-    _temp: tempfile::TempDir,
-    directory: StoreDir,
+    // Fields drop in this order: the store closes before its folder goes.
     pub(crate) db: StoreDatabase,
+    directory: StoreDir,
+    _temp: tempfile::TempDir,
 }
 impl Fixture {
     /// A copy of the store this test process made, open.
