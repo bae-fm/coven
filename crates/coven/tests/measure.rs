@@ -14,11 +14,17 @@ use coven_database::test_utils::run_measurement;
 
 fn main() {
     run_measurement(&[
+        ("restore-checked", restore_checked),
         ("restore-plain", restore_plain),
         ("restore-projections", restore_projections),
         ("snapshot-cost", snapshot_cost),
         ("snapshot-growth", growth),
     ]);
+}
+
+#[tokio::main]
+async fn restore_checked() {
+    restore::restore_checked().await;
 }
 
 #[tokio::main]

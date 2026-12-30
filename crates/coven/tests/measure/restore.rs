@@ -7,8 +7,10 @@
 //! a sync pass after each, then 200 small edits. One run gives the tables
 //! triggers that keep a listing and an FTS5 search index, as an app's
 //! device-local projections do; another has none, so the difference is
-//! the triggers' cost. Each restores from a floor, as on a store whose
-//! snapshots are a week old.
+//! the triggers' cost. A third gives each table a CHECK and a STORED
+//! generated column, so the loading device judges each row by its table's
+//! schema (§9.3). Each restores from a floor, as on a store whose snapshots
+//! are a week old.
 //!
 //! `snapshot_cost` measures the two costs that the snapshot gap's k trades
 //! (§16.2): installing a snapshot, and replaying slots, per byte, on the
@@ -43,6 +45,26 @@ CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY, track_id TEXT NOT NULL, path TE
     };
 }
 
+/// The tables with a CHECK that reads two columns and a STORED generated
+/// column each.
+macro_rules! checked_tables {
+    () => {
+        "
+CREATE TABLE releases(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, artist TEXT NOT NULL,
+  year INTEGER, label TEXT, catalog TEXT, created_at INTEGER NOT NULL,
+  sort_name TEXT AS (lower(artist || ' ' || title)) STORED,
+  CHECK(length(title) > 0 AND length(artist) > 0));
+CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY, release_id TEXT NOT NULL, title TEXT NOT NULL,
+  position INTEGER NOT NULL, duration_ms INTEGER NOT NULL, created_at INTEGER NOT NULL,
+  seconds INTEGER AS (duration_ms / 1000) STORED,
+  CHECK(position > 0 AND duration_ms > 0));
+CREATE TABLE files(id TEXT NOT NULL PRIMARY KEY, track_id TEXT NOT NULL, path TEXT NOT NULL,
+  size INTEGER NOT NULL, format TEXT NOT NULL, created_at INTEGER NOT NULL,
+  name TEXT AS (lower(path || '.' || format)) STORED,
+  CHECK(size > 0 AND length(format) > 0));"
+    };
+}
+
 /// The app's tables in each measured library.
 #[derive(Clone, Copy, Debug)]
 enum Library {
@@ -50,6 +72,8 @@ enum Library {
     Plain,
     /// The tables with triggers keeping a listing and a search index.
     Projections,
+    /// The tables with a CHECK and a generated column each.
+    Checked,
 }
 
 /// Device-local projections kept by triggers on every row, as a library's
@@ -90,6 +114,7 @@ fn configured(builder: CovenBuilder, library: Library) -> CovenBuilder {
     let sql = match library {
         Library::Plain => tables!(),
         Library::Projections => concat!(tables!(), projections!()),
+        Library::Checked => checked_tables!(),
     };
     builder.synced_tables(tables).migrations(vec![Migration::addition(1, "library", sql)])
 }
@@ -383,6 +408,12 @@ pub(crate) async fn restore_projections() {
 pub(crate) async fn restore_plain() {
     logs();
     restore_cost(Library::Plain).await;
+}
+
+/// Restoring the store into tables whose rows the load judges.
+pub(crate) async fn restore_checked() {
+    logs();
+    restore_cost(Library::Checked).await;
 }
 
 /// The two costs that the snapshot gap's k trades, on 1,000 releases.
