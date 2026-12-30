@@ -63,16 +63,18 @@ pub enum LossTable {
 }
 
 /// A loss table's statements: its name, the lookup of a frozen loss equal to
-/// the one being stored, and the store of one record by id.
+/// the one being stored, and the store and delete of one record by id.
 pub struct LossStatements {
     name: &'static str,
     frozen_id: &'static str,
     put: &'static str,
+    delete: &'static str,
 }
 
 /// The statements over the kept losses.
 pub const STORED: LossStatements = LossStatements {
     name: "_coven_lost",
+    delete: "DELETE FROM _coven_lost WHERE id=?1",
     frozen_id: "SELECT (SELECT id FROM _coven_lost WHERE table_name=?1 AND key=?2 AND audience=?3 AND generation=?4 AND column_id IS ?5 AND set_by=?6 AND replacement_kind=?7 AND replaced_by=?8 AND frozen=1)",
     put: "INSERT INTO _coven_lost(id,table_name,key,audience,generation,column_id,value,set_by,replacement_kind,replaced_by,frozen) VALUES(?11,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET table_name=excluded.table_name,key=excluded.key,audience=excluded.audience,generation=excluded.generation,column_id=excluded.column_id,value=excluded.value,set_by=excluded.set_by,replacement_kind=excluded.replacement_kind,replaced_by=excluded.replaced_by,frozen=excluded.frozen",
 };
@@ -80,6 +82,7 @@ pub const STORED: LossStatements = LossStatements {
 /// The statements over a snapshot view's losses.
 pub const SNAPSHOT_VIEW: LossStatements = LossStatements {
     name: "temp._coven_snapshot_losses",
+    delete: "DELETE FROM temp._coven_snapshot_losses WHERE id=?1",
     frozen_id: "SELECT (SELECT id FROM temp._coven_snapshot_losses WHERE table_name=?1 AND key=?2 AND audience=?3 AND generation=?4 AND column_id IS ?5 AND set_by=?6 AND replacement_kind=?7 AND replaced_by=?8 AND frozen=1)",
     put: "INSERT INTO temp._coven_snapshot_losses(id,table_name,key,audience,generation,column_id,value,set_by,replacement_kind,replaced_by,frozen) VALUES(?11,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET table_name=excluded.table_name,key=excluded.key,audience=excluded.audience,generation=excluded.generation,column_id=excluded.column_id,value=excluded.value,set_by=excluded.set_by,replacement_kind=excluded.replacement_kind,replaced_by=excluded.replaced_by,frozen=excluded.frozen",
 };
@@ -289,7 +292,7 @@ pub fn put_table(
 
 /// Delete the stored loss `id`.
 pub fn delete(database: &StoreSql, id: i64) -> Result<(), DbError> {
-    database.execute("DELETE FROM _coven_lost WHERE id=?1", [id])?;
+    database.execute(STORED.delete, [id])?;
     Ok(())
 }
 
@@ -346,15 +349,13 @@ pub fn put_rules_loss(
     Ok(())
 }
 
-/// Whether `loss` is the queue's: a frozen one that keeps the change of a
-/// write that hasn't landed. The counted state has none of these, so no kept
-/// state records one and no snapshot carries one (§6.2).
+/// Whether `loss` is the queue's: it keeps the change of a write that hasn't
+/// landed. The counted state has none of these, so no kept state records one
+/// and no snapshot carries one (§6.2).
 pub fn queued(database: &StoreSql, loss: &Loss) -> Result<bool, DbError> {
     match loss.cause.change_write() {
-        Some(write) if loss.frozen => {
-            Ok(!coven_database_base::write_metadata::landed(database, write)?)
-        }
-        _ => Ok(false),
+        Some(write) => Ok(!coven_database_base::write_metadata::landed(database, write)?),
+        None => Ok(false),
     }
 }
 
@@ -381,14 +382,19 @@ pub fn forget_queued_at(
     Ok(found)
 }
 
-/// Delete every loss of the queue, before the whole queue folds again.
-pub fn forget_queued(database: &StoreSql) -> Result<(), DbError> {
-    for (id, loss) in database.query(&format!("{SELECT} WHERE l.frozen=1"), [], read_with_id)? {
+/// Delete every loss of the queue from `table`. Returns the rows they were
+/// filed under.
+pub fn forget_queued(database: &StoreSql, table: LossTable) -> Result<BTreeSet<RowId>, DbError> {
+    let statements = table.statements();
+    let select = SELECT.replace("_coven_lost", statements.name);
+    let mut rows = BTreeSet::new();
+    for (id, loss) in database.query(&format!("{select} WHERE l.frozen=1"), [], read_with_id)? {
         if queued(database, &loss)? {
-            delete(database, id)?;
+            database.execute(statements.delete, [id])?;
+            rows.insert(loss.row);
         }
     }
-    Ok(())
+    Ok(rows)
 }
 
 /// Delete every loss of `row`, frozen ones too.

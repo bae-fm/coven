@@ -4,13 +4,16 @@
 #![cfg(feature = "test-utils")]
 use coven_database::test_support::snapshots;
 use coven_database::{
-    DatabaseBuilder, DbError, LostValue, Migration, OldWrites, RowIdentity, StoreDatabase,
-    SyncedTable,
+    DatabaseBuilder, DbError, FileColumn, LostValue, Migration, Namespace, OldWrites, Place,
+    Provenance, RowIdentity, StoreDatabase, SyncedTable,
 };
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_format::loss::Loss;
 use coven_format::snapshot::SnapshotRecord;
-use coven_foundation::{files::StoreDirectories, task::HeardBugs};
+use coven_foundation::{
+    files::{FileLease, StoreDirectories},
+    task::HeardBugs,
+};
 use coven_merge::Audience;
 use coven_sync::test_support::group::{Device, Group};
 use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
@@ -29,6 +32,11 @@ enum Breaking {
     NotesTakeDrafts,
     /// Gives `notes` and `drafts` each other's name.
     Swap,
+    /// Renames `notes`, and gives its name to a local table with a row `x`.
+    LocalTakesNotes,
+    /// Gives `clips` and `scraps` each other's name, and with that of `clips`
+    /// the admins' rule.
+    SwapClips,
 }
 
 impl Breaking {
@@ -42,6 +50,15 @@ impl Breaking {
                 "ALTER TABLE notes RENAME TO held; ALTER TABLE drafts RENAME TO notes;
                  ALTER TABLE held RENAME TO drafts"
             }
+            Self::LocalTakesNotes => {
+                "ALTER TABLE notes RENAME TO entries;
+                 CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
+                 INSERT INTO notes VALUES('x','local')"
+            }
+            Self::SwapClips => {
+                "ALTER TABLE clips RENAME TO held; ALTER TABLE scraps RENAME TO clips;
+                 ALTER TABLE held RENAME TO scraps"
+            }
         }
     }
 
@@ -51,9 +68,20 @@ impl Breaking {
                 row.table = "plans".into();
                 Ok(())
             })),
-            Self::RenameNotes | Self::DropDrafts | Self::NotesTakeDrafts | Self::Swap => {
-                OldWrites::Drop
-            }
+            Self::SwapClips => OldWrites::Convert(Arc::new(|row| {
+                let other = match row.table.as_str() {
+                    "clips" => "scraps",
+                    "scraps" => "clips",
+                    _ => return Ok(()),
+                };
+                row.table = other.into();
+                Ok(())
+            })),
+            Self::RenameNotes
+            | Self::DropDrafts
+            | Self::NotesTakeDrafts
+            | Self::Swap
+            | Self::LocalTakesNotes => OldWrites::Drop,
         }
     }
 
@@ -65,20 +93,34 @@ impl Breaking {
             Self::DropDrafts => &["notes", "pins", "boards"],
             Self::NotesTakeDrafts => &["drafts", "pins", "boards"],
             Self::Swap => &["notes", "pins", "boards", "drafts"],
+            Self::LocalTakesNotes => &["entries", "pins", "boards", "drafts"],
+            Self::SwapClips => return tables(&["notes", "pins", "boards", "drafts"], "scraps"),
         };
-        tables(names)
+        tables(names, "clips")
     }
 }
 
-fn tables(names: &[&str]) -> Vec<SyncedTable> {
+/// The synced tables `names`, then `clips` and `scraps`, which have a file
+/// column. `boards` or `plans` is the admins', and so is `admins`, one of the
+/// two with files.
+fn tables(names: &[&str], admins: &str) -> Vec<SyncedTable> {
     names
         .iter()
-        .map(|name| match *name {
-            "pins" => {
-                SyncedTable::new(*name, RowIdentity::IndependentUuid).audience_column("audience")
+        .chain(&["clips", "scraps"])
+        .map(|&name| {
+            let mut table = match name {
+                "pins" => {
+                    SyncedTable::new(name, RowIdentity::IndependentUuid).audience_column("audience")
+                }
+                _ => SyncedTable::new(name, RowIdentity::SharedKey),
+            };
+            if name == "boards" || name == "plans" || name == admins {
+                table = table.admin_only();
             }
-            "boards" | "plans" => SyncedTable::new(*name, RowIdentity::SharedKey).admin_only(),
-            _ => SyncedTable::new(*name, RowIdentity::SharedKey),
+            if name == "clips" || name == "scraps" {
+                table = table.file_column(FileColumn::new("file"));
+            }
+            table
         })
         .collect()
 }
@@ -109,10 +151,13 @@ async fn open(
             "boards",
             "CREATE TABLE boards(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
              CREATE TABLE drafts(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
+             CREATE TABLE clips(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,file TEXT,
+               pinned TEXT);
+             CREATE TABLE scraps(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,file TEXT);
              ALTER TABLE notes ADD COLUMN color TEXT",
         ),
     ];
-    let mut synced = tables(&before);
+    let mut synced = tables(&before, "clips");
     if let Some(breaking) = breaking {
         // The last argument is what synced before the migration.
         migrations.push(Migration::breaking(
@@ -127,6 +172,7 @@ async fn open(
     let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .sync_functions(coven_sync_base::sync_functions())
         .synced_tables(synced)
+        .namespaces(vec![Namespace::new("photos", Provenance::UserProvided, 1 << 20)])
         .migrations(migrations)
         .open()
         .await
@@ -275,9 +321,7 @@ async fn close(devices: [Device; 2]) {
 
 /// Ben edits and doesn't send, and his app renames the table. Ana's raise,
 /// which drops old writes, lands first and excludes his edit.
-#[tokio::test]
-async fn an_excluded_unsent_edit_of_a_renamed_table_stays_on_its_device() {
-    let breaking = Breaking::RenameNotes;
+async fn an_excluded_unsent_edit_of_a_renamed_table(breaking: Breaking) {
     let (group, [ana, ben]) = two().await;
     edit(&ben, "UPDATE notes SET title='ben'").await;
     let ana = raised_by(&group, ana, breaking).await;
@@ -291,7 +335,17 @@ async fn an_excluded_unsent_edit_of_a_renamed_table_stays_on_its_device() {
         assert_eq!(lost(device).await.len(), 1);
         assert_eq!(snapshot_losses(device).await.len(), 1);
     }
+    if breaking == Breaking::LocalTakesNotes {
+        assert_eq!(titles(ben.database(), "notes").await, ["local"]);
+    }
     close([ana, ben]).await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_excluded_unsent_edit_of_a_renamed_table;
+    an_excluded_unsent_edit_of_a_renamed_table_stays_on_its_device(Breaking::RenameNotes);
+    an_excluded_unsent_edit_stays_when_a_local_table_takes_the_name(Breaking::LocalTakesNotes);
 }
 
 /// The same edit, dismissed before it lands: the dismissal goes after it.
@@ -367,6 +421,48 @@ coven_foundation::test_cases! {
     a_refused_unsent_edit_of_a_renamed_table_counts_again;
     an_edit_refused_after_its_table_is_renamed_counts_again(First::Rename);
     an_edit_refused_before_its_table_is_renamed_counts_again(First::Refusal);
+}
+
+/// Ben adds a row with a file to an admins' table and doesn't send. His row is
+/// refused while he is no admin, and his app gives the table's name to
+/// `scraps`, which has no such row. Once the row counts, it alone names the
+/// file: clearing its column deletes the file's record.
+#[tokio::test]
+async fn a_counted_edit_leaves_no_file_reference_under_its_old_name() {
+    let breaking = Breaking::SwapClips;
+    let (group, [ana, ben]) = two().await;
+    let originals = tempfile::tempdir().unwrap();
+    let path = originals.path().join("photo");
+    std::fs::write(&path, b"photo").unwrap();
+    let prepared = coven_database::prepare_user_file(&path, &FileLease::for_test().await, |_| {})
+        .await
+        .unwrap();
+    ben.database()
+        .write_as::<_, _, DbError>(move |sql| {
+            let file = sql.put_user_file("photos", prepared, Place::DeviceOnly)?;
+            sql.execute("INSERT INTO clips(id,title,file) VALUES('y','ben',?1)", [file])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    ben_is(&ana, &ben, MemberRole::Member).await;
+    ben.read_forward().await;
+    let ben = update_app(&group, ben, Some(breaking)).await;
+    ben_is(&ana, &ben, MemberRole::Admin).await;
+    ben.read_forward().await;
+    assert_eq!(titles(ben.database(), "scraps").await, ["ben"]);
+    assert_eq!(lost(&ben).await, []);
+
+    edit(&ben, "UPDATE scraps SET file=NULL WHERE id='y'").await;
+    let files: i64 = ben
+        .database()
+        .read(|db| -> Result<_, DbError> {
+            Ok(db.query_row("SELECT count(*) FROM coven_files", [], |row| row.get(0))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(files, 0);
+    close([ana, ben]).await;
 }
 
 /// Another table takes the name of `drafts`, which Ben has edited without

@@ -47,6 +47,10 @@ pub fn losses<E: From<DbError>>(
     )
     .map_err(DbError::from)?;
     db.execute("INSERT INTO temp._coven_snapshot_losses SELECT * FROM _coven_lost l WHERE l.audience=?1 AND NOT EXISTS(SELECT 1 FROM _coven_published_rows p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience) AND NOT EXISTS(SELECT 1 FROM _coven_published_losses p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience) AND NOT EXISTS(SELECT 1 FROM _coven_published_dropped p WHERE p.table_name=l.table_name AND p.key=l.key AND p.audience=l.audience)",[audience]).map_err(DbError::from)?;
+    crate::merge::loss_record::forget_queued(
+        db,
+        crate::merge::loss_record::LossTable::SnapshotView,
+    )?;
     for row in removals.region.iter().filter(|row| row.audience == *audience) {
         db.execute(
             "DELETE FROM temp._coven_snapshot_losses WHERE table_name=?1 AND key=?2 AND replacement_kind='rules' AND frozen=0",
@@ -85,12 +89,7 @@ pub fn losses<E: From<DbError>>(
         db,
         audience,
         crate::merge::loss_record::LossTable::SnapshotView,
-        |loss| -> Result<(), E> {
-            if !crate::merge::loss_record::queued(db, &loss)? {
-                visit(loss)?;
-            }
-            Ok(())
-        },
+        &mut visit,
     )?;
     db.batch("DROP TABLE temp._coven_snapshot_losses").map_err(DbError::from)?;
     Ok(())

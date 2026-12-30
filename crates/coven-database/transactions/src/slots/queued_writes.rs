@@ -112,13 +112,12 @@ pub fn folded(db: &StoreSql, header: &WriteHeader) -> Result<bool, DbError> {
     Ok(!replaced)
 }
 
-/// The rows one write changes, by whether the current schema has a table of
-/// their name.
+/// The rows one write changes, by whether a synced table has their name.
 pub struct WriteRows {
-    /// Rows of the current schema's tables.
+    /// Rows of the synced tables.
     pub(crate) present: Vec<RowId>,
-    /// Rows under names a migration took from the schema, whose losses the
-    /// write changes.
+    /// Rows under names a migration took from the synced tables, whose losses
+    /// the write changes.
     pub(crate) dropped: Vec<RowId>,
 }
 
@@ -156,9 +155,7 @@ pub fn rows(
     }
     rows.extend(dismissed);
     rows.extend(crate::migrations::captured_changes::loss_rows(db, header)?);
-    let (present, dropped) = rows
-        .into_iter()
-        .partition(|row| schema.schema.tables.contains_key(&row.table.to_ascii_lowercase()));
+    let (present, dropped) = rows.into_iter().partition(|row| schema.syncs(&row.table));
     Ok(WriteRows { present, dropped })
 }
 
@@ -171,7 +168,7 @@ pub fn rows(
 /// fold it holds.
 pub struct Reach {
     rows: BTreeSet<RowId>,
-    /// The rows put back so far, whose table the current schema has.
+    /// The rows put back so far, whose table syncs.
     restored: BTreeSet<RowId>,
     /// The queue, read once a write of the slot changes a row.
     queue: Option<Queue>,
@@ -229,7 +226,7 @@ impl Reach {
         self.queue.as_ref().is_some_and(|queue| queue.reached.contains(&write))
     }
 
-    /// The rows put back, whose table the current schema has.
+    /// The rows put back, whose table syncs.
     pub fn restored(&self) -> &BTreeSet<RowId> {
         &self.restored
     }

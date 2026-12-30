@@ -349,8 +349,8 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ("loss_record.rs", "{SELECT} ORDER BY l.id", "l") => {
             Some("the public losses reader returns all losses")
         }
-        ("loss_record.rs", "{SELECT} WHERE l.frozen=1", "l") => Some(
-            "putting back every kept row looks at each frozen loss for one of an unsent write",
+        ("loss_record.rs", "{select} WHERE l.frozen=1", "l") => Some(
+            "putting back every kept row, and a snapshot, look at each frozen loss for one of an unsent write",
         ),
         (
             "upload.rs",

@@ -88,6 +88,12 @@ impl WriteSchema {
         }
     }
 
+    /// Whether a table of this name syncs. A name a migration took from the
+    /// synced tables doesn't, though a local table may have it now.
+    pub fn syncs(&self, table: &str) -> bool {
+        self.declarations.iter().any(|d| d.name.eq_ignore_ascii_case(table))
+    }
+
     /// The table's file reference columns, as the schema spells them.
     pub fn file_columns(&self, table: &str) -> Vec<&str> {
         self.declarations

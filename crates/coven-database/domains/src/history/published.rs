@@ -230,9 +230,9 @@ fn keep_losses(db: &StoreSql, rows: &[&RowId]) -> Result<(), DbError> {
 }
 
 /// Preserve once, before a queued write changes them, the losses of `rows`
-/// whose table name the schema has no more, since a migration dropped or
-/// renamed their table: the counted state holds nothing else under that name
-/// (§6.2, §18.7).
+/// under names no synced table has, since a migration dropped or renamed their
+/// table: the counted state holds nothing else under those names (§6.2,
+/// §18.7).
 pub fn capture_dropped<'a>(
     db: &StoreSql,
     rows: impl IntoIterator<Item = &'a RowId>,
@@ -480,8 +480,9 @@ pub fn restore(
         return Ok(BTreeSet::new());
     }
     let rows=db.query("SELECT table_name,key,audience FROM _coven_published_rows UNION SELECT table_name,key,audience FROM _coven_published_losses UNION SELECT table_name,key,audience FROM _coven_published_dropped",[],coven_database_base::row_queries::read_identity)?;
-    crate::merge::loss_record::forget_queued(db)?;
-    let mut touched = BTreeSet::new();
+    let mut touched =
+        crate::merge::loss_record::forget_queued(db, crate::merge::loss_record::LossTable::Stored)?;
+    touched.retain(|row| schema.syncs(&row.table));
     for row in rows {
         if put_back(db, call, schema, &row)? {
             touched.insert(row);
@@ -497,7 +498,7 @@ pub fn restore(
 /// state already, but for the queue's losses, which each of `rows` loses: a
 /// migration that renames a table keeps nothing under its old name, where the
 /// losses of the writes made before it are filed. Returns the rows changed
-/// whose table the current schema has.
+/// whose table syncs.
 pub fn restore_rows<'a>(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -508,7 +509,7 @@ pub fn restore_rows<'a>(
     let mut touched = BTreeSet::new();
     for row in rows {
         if crate::merge::loss_record::forget_queued_at(db, row, landing)?
-            && schema.schema.tables.contains_key(&row.table.to_ascii_lowercase())
+            && schema.syncs(&row.table)
         {
             touched.insert(row.clone());
         }
@@ -548,7 +549,7 @@ pub fn restore_rows<'a>(
 /// in place of its current ones; the previously visible app row remains
 /// untouched until the final materialization, which works out the row's
 /// removal under the current schema and records its removal loss. Returns
-/// whether the current schema has the row's table.
+/// whether the row's table syncs.
 pub fn put_back(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -560,7 +561,7 @@ pub fn put_back(
     crate::merge::write_commit::forget(db, &crate::merge::write_commit::StoredRows::Row(row))?;
     crate::merge::loss_record::forget_row(db, row)?;
     crate::store::ownership::forget_row(db, row)?;
-    let present = schema.schema.tables.contains_key(&row.table.to_ascii_lowercase());
+    let present = schema.syncs(&row.table);
     if present {
         if let Some(state) = kept_state(db, row)? {
             crate::staging::staged_rows::put_values(db, row, &state)?;
