@@ -112,18 +112,22 @@ pub fn folded(db: &StoreSql, header: &WriteHeader) -> Result<bool, DbError> {
     Ok(!replaced)
 }
 
-/// The rows one write changes, by whether the current schema has their table.
+/// The rows one write changes, by whether the current schema has a table of
+/// their name.
 pub struct WriteRows {
     /// Rows of the current schema's tables.
     pub(crate) present: Vec<RowId>,
-    /// Rows of tables a migration dropped, whose losses the write changes.
+    /// Rows under names a migration took from the schema, whose losses the
+    /// write changes.
     pub(crate) dropped: Vec<RowId>,
 }
 
-/// The rows the write `header` changes: its retained records' rows under the
-/// current schema's names, the rows its dismissals name, `dismissed`, and
-/// the rows whose losses a captured migration write puts or replaces, those
-/// of a row it doesn't change or whose table it dropped among them.
+/// The rows the write `header` changes (Lean `QueueFold.Write.rows`): its
+/// retained records' rows, both under the names it wrote them, where its
+/// frozen losses are filed, and under the current schema's names, where it
+/// merges; the rows its dismissals name, `dismissed`; and the rows whose
+/// losses a captured migration write puts or replaces, those of a row it
+/// doesn't change or whose table it dropped among them.
 pub fn rows(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -132,7 +136,7 @@ pub fn rows(
     dismissed: Vec<RowId>,
 ) -> Result<WriteRows, DbError> {
     let current = coven_database_base::transaction_constants::schema_version(db, call)?;
-    let mut present = Vec::new();
+    let mut rows = Vec::new();
     for row in db.query(
         "SELECT table_name,key,audience FROM _coven_authored_changes WHERE write_id=?1",
         [coven_format::merge_fields::encode_write_id(&header.position)?],
@@ -144,19 +148,17 @@ pub fn rows(
             &row.table,
             current,
         )? {
-            present.push(RowId { table, ..row });
+            if table != row.table {
+                rows.push(RowId { table, ..row.clone() });
+            }
         }
+        rows.push(row);
     }
-    let mut dropped = Vec::new();
-    for row in
-        dismissed.into_iter().chain(crate::migrations::captured_changes::loss_rows(db, header)?)
-    {
-        if schema.schema.tables.contains_key(&row.table.to_ascii_lowercase()) {
-            present.push(row);
-        } else {
-            dropped.push(row);
-        }
-    }
+    rows.extend(dismissed);
+    rows.extend(crate::migrations::captured_changes::loss_rows(db, header)?);
+    let (present, dropped) = rows
+        .into_iter()
+        .partition(|row| schema.schema.tables.contains_key(&row.table.to_ascii_lowercase()));
     Ok(WriteRows { present, dropped })
 }
 
@@ -169,7 +171,7 @@ pub fn rows(
 /// fold it holds.
 pub struct Reach {
     rows: BTreeSet<RowId>,
-    /// The kept rows put back so far, whose table the current schema has.
+    /// The rows put back so far, whose table the current schema has.
     restored: BTreeSet<RowId>,
     /// The queue, read once a write of the slot changes a row.
     queue: Option<Queue>,
@@ -227,7 +229,7 @@ impl Reach {
         self.queue.as_ref().is_some_and(|queue| queue.reached.contains(&write))
     }
 
-    /// The kept rows put back, whose table the current schema has.
+    /// The rows put back, whose table the current schema has.
     pub fn restored(&self) -> &BTreeSet<RowId> {
         &self.restored
     }
@@ -275,7 +277,11 @@ pub fn put_back(
         }
     }
     reach.restored.extend(coven_database_domains::history::published::restore_rows(
-        db, call, schema, &reached,
+        db,
+        call,
+        schema,
+        &reached,
+        header.position,
     )?);
     Ok(())
 }

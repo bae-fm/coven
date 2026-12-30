@@ -28,7 +28,8 @@ pub fn rows<E: From<DbError>>(
 
 /// Each counted loss of `audience`: the stored ones, but for the rows that
 /// `removals` judges (`published::removals`), whose removal losses are its
-/// own, and for the kept rows, whose losses are the kept ones.
+/// own, for the kept rows, whose losses are the kept ones, and for the queue's
+/// (`loss_record::queued`), under whatever name their tables had.
 pub fn losses<E: From<DbError>>(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -84,7 +85,12 @@ pub fn losses<E: From<DbError>>(
         db,
         audience,
         crate::merge::loss_record::LossTable::SnapshotView,
-        &mut visit,
+        |loss| -> Result<(), E> {
+            if !crate::merge::loss_record::queued(db, &loss)? {
+                visit(loss)?;
+            }
+            Ok(())
+        },
     )?;
     db.batch("DROP TABLE temp._coven_snapshot_losses").map_err(DbError::from)?;
     Ok(())

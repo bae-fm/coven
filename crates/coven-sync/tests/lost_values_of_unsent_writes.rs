@@ -1,0 +1,459 @@
+//! A lost value that only an unsent write causes stays on its own device: no
+//! snapshot the device writes contains it, and it goes once the write counts
+//! again, whatever name its table had when the write was made (§6.2, §18.7).
+#![cfg(feature = "test-utils")]
+use coven_database::test_support::snapshots;
+use coven_database::{
+    DatabaseBuilder, DbError, LostValue, Migration, OldWrites, RowIdentity, StoreDatabase,
+    SyncedTable,
+};
+use coven_format::admin::{MemberRole, StoreChange};
+use coven_format::loss::Loss;
+use coven_format::snapshot::SnapshotRecord;
+use coven_foundation::{files::StoreDirectories, task::HeardBugs};
+use coven_merge::Audience;
+use coven_sync::test_support::group::{Device, Group};
+use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
+use std::sync::Arc;
+
+/// What the breaking migration to version 3 does.
+#[derive(Clone, Copy, PartialEq)]
+enum Breaking {
+    /// Renames `notes`, and drops a late old write whole.
+    RenameNotes,
+    /// Renames `boards`, the admins' table.
+    RenameBoards,
+    /// Drops `drafts`.
+    DropDrafts,
+    /// Drops `drafts`, and gives its name to `notes`.
+    NotesTakeDrafts,
+    /// Gives `notes` and `drafts` each other's name.
+    Swap,
+}
+
+impl Breaking {
+    fn sql(self) -> &'static str {
+        match self {
+            Self::RenameNotes => "ALTER TABLE notes RENAME TO entries",
+            Self::RenameBoards => "ALTER TABLE boards RENAME TO plans",
+            Self::DropDrafts => "DROP TABLE drafts",
+            Self::NotesTakeDrafts => "DROP TABLE drafts; ALTER TABLE notes RENAME TO drafts",
+            Self::Swap => {
+                "ALTER TABLE notes RENAME TO held; ALTER TABLE drafts RENAME TO notes;
+                 ALTER TABLE held RENAME TO drafts"
+            }
+        }
+    }
+
+    fn old_writes(self) -> OldWrites {
+        match self {
+            Self::RenameBoards => OldWrites::Convert(Arc::new(|row| {
+                row.table = "plans".into();
+                Ok(())
+            })),
+            Self::RenameNotes | Self::DropDrafts | Self::NotesTakeDrafts | Self::Swap => {
+                OldWrites::Drop
+            }
+        }
+    }
+
+    /// The synced tables once the migration has run.
+    fn tables(self) -> Vec<SyncedTable> {
+        let names: &[&str] = match self {
+            Self::RenameNotes => &["entries", "pins", "boards", "drafts"],
+            Self::RenameBoards => &["notes", "pins", "plans", "drafts"],
+            Self::DropDrafts => &["notes", "pins", "boards"],
+            Self::NotesTakeDrafts => &["drafts", "pins", "boards"],
+            Self::Swap => &["notes", "pins", "boards", "drafts"],
+        };
+        tables(names)
+    }
+}
+
+fn tables(names: &[&str]) -> Vec<SyncedTable> {
+    names
+        .iter()
+        .map(|name| match *name {
+            "pins" => {
+                SyncedTable::new(*name, RowIdentity::IndependentUuid).audience_column("audience")
+            }
+            "boards" | "plans" => SyncedTable::new(*name, RowIdentity::SharedKey).admin_only(),
+            _ => SyncedTable::new(*name, RowIdentity::SharedKey),
+        })
+        .collect()
+}
+
+/// Open the installation in `temp` with the app of version 2, or with that of
+/// version 3, whose migration is `breaking`.
+async fn open(
+    group: &Group,
+    temp: tempfile::TempDir,
+    identity: coven_crypto::MemberIdentity,
+    breaking: Option<Breaking>,
+) -> Device {
+    let directory =
+        StoreDirectories::new(temp.path().into(), HeardBugs::shared()).store_dir(&group.store);
+    let before = ["notes", "pins", "boards", "drafts"];
+    let mut migrations = vec![
+        Migration::addition(
+            1,
+            "notes",
+            "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
+             CREATE TABLE pins(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
+               title TEXT NOT NULL);
+             CREATE TABLE deeds(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
+               title TEXT NOT NULL)",
+        ),
+        Migration::addition(
+            2,
+            "boards",
+            "CREATE TABLE boards(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
+             CREATE TABLE drafts(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
+             ALTER TABLE notes ADD COLUMN color TEXT",
+        ),
+    ];
+    let mut synced = tables(&before);
+    if let Some(breaking) = breaking {
+        // The last argument is what synced before the migration.
+        migrations.push(Migration::breaking(
+            3,
+            "breaking",
+            breaking.sql(),
+            breaking.old_writes(),
+            synced,
+        ));
+        synced = breaking.tables();
+    }
+    let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
+        .sync_functions(coven_sync_base::sync_functions())
+        .synced_tables(synced)
+        .migrations(migrations)
+        .open()
+        .await
+        .unwrap();
+    group
+        .attach(temp, identity, Some(group.ring.clone()), group.storage.for_device(), database)
+        .await
+}
+
+/// Close `device` and open it again with the app whose migration is
+/// `breaking`.
+async fn update_app(group: &Group, device: Device, breaking: Option<Breaking>) -> Device {
+    device.database().close().await.unwrap();
+    open(group, device._temp, device.identity, breaking).await
+}
+
+/// Ana's and Ben's devices, both admins, in a new group. Each has read a row
+/// `x` of `notes`, `boards` and `drafts`, titled 'first'.
+async fn two() -> (Group, [Device; 2]) {
+    static MADE: MadeStores = MadeStores::new();
+    let group = Group::new();
+    let (made, ()) = MADE
+        .copy_into(&group, |storage| async move {
+            let group = Group::on(storage);
+            let (ana, ben) = (group.device(1).await, group.device(2).await);
+            group.create(&ana).await;
+            group.admit(&ana, &ben).await;
+            let ana = update_app(&group, ana, None).await;
+            let ben = update_app(&group, ben, None).await;
+            for table in ["notes", "boards", "drafts"] {
+                edit(&ana, format!("INSERT INTO {table}(id,title) VALUES('x','first')")).await;
+            }
+            for device in [&ana, &ben] {
+                device.sync.pass().await.unwrap();
+            }
+            group.made([&ana, &ben], ()).await
+        })
+        .await;
+    let open_copy =
+        async |copied: CopiedInstallation| open(&group, copied.temp, copied.identity, None).await;
+    let [ana, ben] = made;
+    let devices = [open_copy(ana).await, open_copy(ben).await];
+    (group, devices)
+}
+
+/// Run `sql` as one write of `device`'s app.
+async fn edit(device: &Device, sql: impl Into<String>) {
+    let sql = sql.into();
+    device
+        .database()
+        .write(move |db| {
+            db.execute(&sql, [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+/// Run passes on `devices`, and raise each audience that a device's migration
+/// write has landed for, until each has sent its writes and read the others'.
+async fn settle(devices: &[&Device]) {
+    for _ in 0..4 {
+        for device in devices {
+            device.sync.pass().await.unwrap();
+            raise(device).await;
+        }
+    }
+    for device in devices {
+        assert!(device.database().waiting_snapshot_headers().await.unwrap().is_empty());
+        assert!(device.database().raise_captures().await.unwrap().is_empty());
+    }
+}
+
+/// Raise each audience that `device` still has to raise and has sent the
+/// migration's write for.
+async fn raise(device: &Device) {
+    if !device.database().operations().await.unwrap().is_empty() {
+        return;
+    }
+    for capture in device.database().raise_captures().await.unwrap() {
+        let left = device.database().raise_captures().await.unwrap();
+        let unsent = device.database().waiting_snapshot_headers().await.unwrap();
+        if left.iter().any(|left| left.audience == capture.audience)
+            && unsent.iter().all(|frame| frame.header.position > capture.through)
+        {
+            let operations = device.sync.operations();
+            operations.raise_schema(capture.audience, capture.version).await.unwrap();
+        }
+    }
+}
+
+/// Ana's app updates to `breaking` and raises the store.
+async fn raised_by(group: &Group, ana: Device, breaking: Breaking) -> Device {
+    let ana = update_app(group, ana, Some(breaking)).await;
+    ana.sync.pass().await.unwrap();
+    raise(&ana).await;
+    ana
+}
+
+/// Ana gives Ben the role `role`.
+async fn ben_is(ana: &Device, ben: &Device, role: MemberRole) {
+    ana.sync
+        .operations()
+        .administer(StoreChange::ChangeRole { member: ben.identity.member(), role })
+        .await
+        .unwrap();
+}
+
+async fn lost(device: &Device) -> Vec<LostValue> {
+    device.database().lost_values().await.unwrap()
+}
+
+/// The records of the store's snapshot that `device` writes.
+async fn snapshot(device: &Device) -> Vec<SnapshotRecord> {
+    let id = snapshots::id(Audience::Store);
+    snapshots::decode(&snapshots::capture(device.database(), id).await).1
+}
+
+/// The lost values in the store's snapshot that `device` writes.
+async fn snapshot_losses(device: &Device) -> Vec<Loss> {
+    snapshot(device)
+        .await
+        .into_iter()
+        .filter_map(|record| match record {
+            SnapshotRecord::Loss(loss) => Some(loss),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn titles(database: &StoreDatabase, table: &str) -> Vec<String> {
+    let sql = format!("SELECT title FROM {table} ORDER BY id");
+    database
+        .read(move |db| -> Result<_, DbError> {
+            Ok(db.query(&sql, [], |row| row.get::<_, String>(0))?)
+        })
+        .await
+        .unwrap()
+}
+
+async fn close(devices: [Device; 2]) {
+    for device in devices {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// Ben edits and doesn't send, and his app renames the table. Ana's raise,
+/// which drops old writes, lands first and excludes his edit.
+#[tokio::test]
+async fn an_excluded_unsent_edit_of_a_renamed_table_stays_on_its_device() {
+    let breaking = Breaking::RenameNotes;
+    let (group, [ana, ben]) = two().await;
+    edit(&ben, "UPDATE notes SET title='ben'").await;
+    let ana = raised_by(&group, ana, breaking).await;
+    let ben = update_app(&group, ben, Some(breaking)).await;
+    ben.read_forward().await;
+    assert_eq!(lost(&ben).await.len(), 1);
+    assert_eq!(snapshot_losses(&ben).await, []);
+
+    settle(&[&ben, &ana]).await;
+    for device in [&ana, &ben] {
+        assert_eq!(lost(device).await.len(), 1);
+        assert_eq!(snapshot_losses(device).await.len(), 1);
+    }
+    close([ana, ben]).await;
+}
+
+/// The same edit, dismissed before it lands: the dismissal goes after it.
+#[tokio::test]
+async fn an_unsent_dismissal_of_an_unsent_lost_value_lands_after_it() {
+    let breaking = Breaking::RenameNotes;
+    let (group, [ana, ben]) = two().await;
+    edit(&ben, "UPDATE notes SET title='ben'").await;
+    let ana = raised_by(&group, ana, breaking).await;
+    let ben = update_app(&group, ben, Some(breaking)).await;
+    ben.read_forward().await;
+    let values = lost(&ben).await;
+    ben.database().dismiss_lost_values(&values).await.unwrap();
+    assert_eq!(lost(&ben).await, []);
+    assert_eq!(snapshot_losses(&ben).await, []);
+
+    settle(&[&ben, &ana]).await;
+    for device in [&ana, &ben] {
+        assert_eq!(lost(device).await, []);
+        assert_eq!(snapshot_losses(device).await, []);
+    }
+    close([ana, ben]).await;
+}
+
+/// Which Ben finds out first: that his app renames the admins' table, or that
+/// he is no admin.
+#[derive(Clone, Copy, PartialEq)]
+enum First {
+    Rename,
+    Refusal,
+}
+
+/// Ben edits the admins' table and doesn't send. His edit is refused while he
+/// is no admin, and his app renames the table. Once he is an admin again, the
+/// edit counts and leaves no lost value.
+async fn a_refused_unsent_edit_of_a_renamed_table_counts_again(first: First) {
+    let breaking = Breaking::RenameBoards;
+    let (group, [ana, ben]) = two().await;
+    edit(&ben, "UPDATE boards SET title='ben'").await;
+    let ben = match first {
+        First::Rename => {
+            let ben = update_app(&group, ben, Some(breaking)).await;
+            ben_is(&ana, &ben, MemberRole::Member).await;
+            ben.read_forward().await;
+            ben
+        }
+        First::Refusal => {
+            ben_is(&ana, &ben, MemberRole::Member).await;
+            ben.read_forward().await;
+            assert_eq!(lost(&ben).await.len(), 1);
+            assert_eq!(snapshot_losses(&ben).await, []);
+            update_app(&group, ben, Some(breaking)).await
+        }
+    };
+    assert_eq!(lost(&ben).await.len(), 1);
+    assert_eq!(titles(ben.database(), "plans").await, ["first"]);
+
+    ben_is(&ana, &ben, MemberRole::Admin).await;
+    ben.read_forward().await;
+    assert_eq!(titles(ben.database(), "plans").await, ["ben"]);
+    assert_eq!(lost(&ben).await, []);
+    let ana = update_app(&group, ana, Some(breaking)).await;
+    settle(&[&ben, &ana]).await;
+    for device in [&ana, &ben] {
+        assert_eq!(lost(device).await, []);
+        assert_eq!(snapshot_losses(device).await, []);
+    }
+    close([ana, ben]).await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_refused_unsent_edit_of_a_renamed_table_counts_again;
+    an_edit_refused_after_its_table_is_renamed_counts_again(First::Rename);
+    an_edit_refused_before_its_table_is_renamed_counts_again(First::Refusal);
+}
+
+/// Another table takes the name of `drafts`, which Ben has edited without
+/// sending, and Ana's raise excludes his edit. The row `x` of the table that
+/// has the name now keeps its merge record and its lost value.
+async fn a_table_that_takes_an_old_name_keeps_its_rows(breaking: Breaking) {
+    let (group, [ana, ben]) = two().await;
+    edit(&ana, "UPDATE notes SET title='ana'").await;
+    edit(&ben, "UPDATE notes SET title='ben'").await;
+    settle(&[&ana, &ben]).await;
+    let shown = titles(ana.database(), "notes").await;
+    assert_eq!(lost(&ben).await.len(), 1);
+
+    edit(&ben, "UPDATE drafts SET title='queued'").await;
+    let ana = raised_by(&group, ana, breaking).await;
+    let ben = update_app(&group, ben, Some(breaking)).await;
+    ben.read_forward().await;
+    let kept = |records: &[SnapshotRecord]| {
+        let row = records.iter().any(|record| {
+            matches!(record, SnapshotRecord::Merge(merged)
+                if merged.state.row().table == "drafts" && merged.state.present())
+        });
+        let losses: Vec<_> = records
+            .iter()
+            .filter_map(|record| match record {
+                SnapshotRecord::Loss(loss) => Some((loss.row.table.clone(), loss.frozen)),
+                _ => None,
+            })
+            .collect();
+        (row, losses)
+    };
+    let counted = (true, vec![("drafts".to_owned(), false)]);
+    assert_eq!(lost(&ben).await.len(), 2);
+    assert_eq!(kept(&snapshot(&ben).await), counted);
+    assert_eq!(titles(ben.database(), "drafts").await, shown);
+
+    // A slot reaches the row of that name and key beside the unsent edit. It
+    // leaves the title, so the row keeps its lost one.
+    edit(&ana, "UPDATE drafts SET color='red'").await;
+    ana.sync.pass().await.unwrap();
+    ben.read_forward().await;
+    assert_eq!(lost(&ben).await.len(), 2);
+    assert_eq!(kept(&snapshot(&ben).await), counted);
+    assert_eq!(titles(ben.database(), "drafts").await, shown);
+
+    settle(&[&ben, &ana]).await;
+    for device in [&ana, &ben] {
+        assert_eq!(lost(device).await.len(), 2);
+        assert_eq!(snapshot_losses(device).await.len(), 2);
+        assert_eq!(titles(device.database(), "drafts").await, shown);
+    }
+    close([ana, ben]).await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_table_that_takes_an_old_name_keeps_its_rows;
+    a_table_that_takes_a_dropped_tables_name_keeps_its_rows(Breaking::NotesTakeDrafts);
+    two_tables_that_swap_names_keep_their_rows(Breaking::Swap);
+}
+
+/// Ana's raise drops the table that Ben has edited without sending. Once the
+/// edit lands, each device keeps its lost value, and keeps it in its snapshots
+/// while a dismissal of it waits to be sent.
+#[tokio::test]
+async fn an_excluded_unsent_edit_of_a_dropped_table_stays_on_its_device() {
+    let breaking = Breaking::DropDrafts;
+    let (group, [ana, ben]) = two().await;
+    edit(&ben, "UPDATE drafts SET title='ben'").await;
+    let ana = raised_by(&group, ana, breaking).await;
+    let ben = update_app(&group, ben, Some(breaking)).await;
+    ben.read_forward().await;
+    assert_eq!(lost(&ben).await.len(), 1);
+    assert_eq!(snapshot_losses(&ben).await, []);
+
+    settle(&[&ben, &ana]).await;
+    for device in [&ana, &ben] {
+        assert_eq!(lost(device).await.len(), 1);
+        assert_eq!(snapshot_losses(device).await.len(), 1);
+    }
+    let values = lost(&ben).await;
+    ben.database().dismiss_lost_values(&values).await.unwrap();
+    assert_eq!(lost(&ben).await, []);
+    assert_eq!(snapshot_losses(&ben).await.len(), 1);
+    settle(&[&ben, &ana]).await;
+    for device in [&ana, &ben] {
+        assert_eq!(snapshot_losses(device).await, []);
+    }
+    close([ana, ben]).await;
+}

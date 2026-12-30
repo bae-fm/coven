@@ -1763,12 +1763,30 @@ the queue. It keeps aside only those rows, the rows an unsent write's
 dismissals name among them. Every other row already holds the state the slots
 give.
 
+**Lost values of unsent writes.** A change that coven refuses, excludes or drops
+is kept as a frozen lost value that names its write (§9.5), under the table name
+the write used. While that write hasn't landed, the slots give no such lost
+value. So the device never keeps one aside as their state, its snapshots leave
+it out, and the device deletes it before it applies the write again, which
+records it anew if the change still doesn't count. Coven tells these lost values
+apart by the write they name, not by the table's name. Ana's unsent edit of a
+`boards` row is refused because she is no longer an admin, and her app then
+renames the table to `plans`. The lost value stays under `boards`, where no row
+is now. Her snapshot leaves it out, and once she is an admin again it goes, as
+the edit counts. A snapshot that carried it would name a write that no slot
+contains, and every device would refuse it.
+
 A slot of writes puts back only the kept rows it reaches, each just before the
-write in it that reaches the row applies, and then applies over the result
-again only the unsent writes that change those rows. The rows a slot reaches
-are those its writes change, closed over the queue: an unsent write that changes
-one of them adds all of its rows. Every other row keeps what the unsent writes
-made of it, which is what they would make of it again
+write in it that reaches the row applies, and then applies over the result again
+only the unsent writes that change those rows. The rows a slot reaches are those
+its writes change, closed over the queue: an unsent write that changes one of
+them adds all of its rows. A row here is a table name, key and audience, and a
+write's rows include each one where its lost values are filed: after a rename,
+the old name beside the new. Otherwise a slot that let the write count would
+leave its lost value under the old name
+([`filed_row_left_out_keeps_its_value`](proofs/sequence/CovenSequence/QueueFold.lean)).
+Every other row keeps what the unsent writes made of it, which is what they
+would make of it again
 ([`refold_reached`](proofs/sequence/CovenSequence/QueueFold.lean)). Ben's slot
 holding his last import write reaches that write's rows, and the next import
 write's only if the two share a row; the rest of his library stays as it is.
@@ -1782,11 +1800,11 @@ never touched the album
 ([`staged_rows_alone_too_small`](proofs/sequence/CovenSequence/QueueFold.lean)).
 
 A slot that changes membership, cut-offs or boundaries changes how every unsent
-write applies: the device puts back every kept row and applies the whole queue
-again. A key copy, a snapshot announcement and a refused admin entry change no
-row, and put back nothing. Once no unsent write is left, the device puts back
-every row still kept: no slot reached it, so what it kept is the state the
-slots give.
+write applies: the device puts back every kept row, deletes the lost values of
+unsent writes and applies the whole queue again. A key copy, a snapshot
+announcement and a refused admin entry change no row, and put back nothing. Once
+no unsent write is left, the device puts back every row still kept: no slot
+reached it, so what it kept is the state the slots give.
 
 The device counts again only the rows the slot and the rows put back reach.
 Counting can reach, through a removal rule, a row no write of the slot reached,
@@ -1803,10 +1821,11 @@ row, which coven derives from those records again whenever a slot reaches the
 row.
 
 A kept row holds only what no removal rule decides: its merge records, its
-creation, its frozen lost values and the cells concurrent writes displaced.
-Whether it shows, and the taken-out record that holds it out, are worked out
-again from those records under the schema the device has now, whenever a
-snapshot reads the kept rows or a slot puts them back.
+creation, its frozen lost values, none of an unsent write's, and the cells
+concurrent writes displaced. Whether it shows, and the taken-out record that
+holds it out, are worked out again from those records under the schema the
+device has now, whenever a snapshot reads the kept rows or a slot puts them
+back.
 
 A row that isn't kept can show under the unsent writes and be taken out without
 them, or the reverse. Ana's unsent write moves release `r` from album `a` to
@@ -11163,6 +11182,13 @@ discard it.
   over Ben's concurrent one, leaves her title as a lost value; the slots
   alone leave none. Dropping `albums` freezes her title for the app, and the
   kept state still holds no lost value of the album.
+- A rename moves a kept row to the new name and leaves each frozen lost value
+  under the old one. Coven still tells those of unsent writes apart by the write
+  they name (§6.2). The migration write's lost value of a row that was taken out
+  names the migration write, so it stays on this device until the marker lands.
+  Its other lost values keep no write's change. The migration makes them in the
+  device's own state (§18.5), which writes no snapshot while its raise waits
+  (§16.2).
 - Freezing the kept state covers the slots counted so far, and the migration
   write freezes the same rows as the app had them, over every write before its
   marker. Its lost values replace the kept state's wherever they're put: in
@@ -15820,7 +15846,7 @@ Write-ups explain each model and state its assumptions:
 | *Body.* Checked first against the slots before a gap, an honest floor is reported as damaged instead of the gap | `checkFirst_blames_honest_floor` | `proofs/sequence/CovenSequence/ReadPass.lean` | §6.1 |
 | On storage whose slots after the search's start are present exactly up to some slot, no more than 2^64 past it, the end search returns that slot | `locateEnd_finds_end`, `climb_exact`, `narrow_exact` | `proofs/sequence/CovenSequence/ReadPass.lean` | §6.1 |
 | *Body.* The end search answers the same on storage that ends at its answer, so a missing slot its checks land on reads as the end until a later slot is known to exist; one they pass over is found | `end_search_sees_an_end`, `checked_gap_reads_as_end` | `proofs/sequence/CovenSequence/ReadPass.lean` | §6.1 |
-| *Body.* A slot of writes applied beside the queue changes only the rows its writes change; closed over the queue, those are the only rows to put back, and folding there only the unsent writes that reach them gives what folding the whole queue over the state after the slot gives. The rows the slot's writes change, without the closure, are too few | `untouched_rows_keep_their_fold`, `reached_rows_refold_alone`, `refold_reached`, `staged_rows_alone_too_small` | `proofs/sequence/CovenSequence/QueueFold.lean` | §6.2 |
+| *Body.* A slot of writes applied beside the queue changes only the rows its writes change; closed over the queue, those are the only rows to put back, and folding there only the unsent writes that reach them gives what folding the whole queue over the state after the slot gives. The rows the slot's writes change, without the closure, are too few, and so are a write's rows without one where it files a lost value | `untouched_rows_keep_their_fold`, `reached_rows_refold_alone`, `refold_reached`, `staged_rows_alone_too_small`, `filed_row_left_out_keeps_its_value` | `proofs/sequence/CovenSequence/QueueFold.lean` | §6.2 |
 | Bookkeeping requests no pass, and no write is lost even when passes race | `write_never_lost`, `racing_passes`, `bookkeeping_retains_none` | `proofs/io/CovenIO/Wakes.lean` | §6.7 |
 | A wait is due when its delay passes or a commit changes the prerequisite it names; a commit changing another prerequisite leaves it waiting, and being woken doesn't reset the backoff. Every start after the first is paid for by a full delay or by such a commit, so a wait nothing changes starts at most 1 + ⌊t / d⌋ times in t seconds, and n of them at most n times that | `evidence_rate`, `unrelated_commit_ignored`, `evidence_keeps_backoff`, `unchanged_rate`, `unchanged_waits_rate` | `proofs/io/CovenIO/WaitingEvidence.lean` | §6.7, §21.2 |
 | A reopened wait keeps its backoff and is due within its full wait under any wall clock; without a forward wall-clock jump, each reopen adds at most one start, and a forward jump can end a wait early | `reopen_within_wait`, `reopened_due`, `reopen_rate`, `reopen_unchanged_rate`, `forward_jump_ends_wait` | `proofs/io/CovenIO/WaitingReopen.lean` | §6.7, §21.2 |

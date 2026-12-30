@@ -15,7 +15,12 @@ use sqlive::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The SELECT of lost values that [`read`] reads.
-pub const SELECT: &str = "SELECT l.table_name,l.key,l.audience,l.generation,c.column_name,l.value,l.set_by,l.replacement_kind,l.replaced_by,l.frozen,l.column_id,c.table_name FROM _coven_lost l LEFT JOIN _coven_columns c ON c.id=l.column_id";
+pub const SELECT: &str = "SELECT l.table_name,l.key,l.audience,l.generation,c.column_name,l.value,l.set_by,l.replacement_kind,l.replaced_by,l.frozen,l.column_id,c.table_name,l.id FROM _coven_lost l LEFT JOIN _coven_columns c ON c.id=l.column_id";
+
+/// The lost value a row of [`SELECT`] holds, and its id.
+fn read_with_id(r: &sqlive::rusqlite::Row<'_>) -> sqlive::rusqlite::Result<(i64, Loss)> {
+    Ok((r.get(12)?, read(r)?))
+}
 
 /// `SELECT` over only the losses of the rows a `k(t,k,a)` list names, which the
 /// statement's own `WITH` gives: each listed row is looked up through the row
@@ -338,6 +343,51 @@ pub fn put_rules_loss(
         Some(id) => database.execute("UPDATE _coven_lost SET value=?1,set_by=?2,replaced_by=?3 WHERE id=?4 AND (value<>?1 OR set_by<>?2 OR replaced_by<>?3)",params![values,setters,rules,id])?,
         None => database.execute("INSERT INTO _coven_lost(table_name,key,audience,generation,column_id,value,set_by,replacement_kind,replaced_by) VALUES(?1,?2,?3,?4,NULL,?5,?6,'rules',?7)",params![row.table,row.key,&row.audience,generation.to_be_bytes().as_slice(),values,setters,rules])?,
     };
+    Ok(())
+}
+
+/// Whether `loss` is the queue's: a frozen one that keeps the change of a
+/// write that hasn't landed. The counted state has none of these, so no kept
+/// state records one and no snapshot carries one (§6.2).
+pub fn queued(database: &StoreSql, loss: &Loss) -> Result<bool, DbError> {
+    match loss.cause.change_write() {
+        Some(write) if loss.frozen => {
+            Ok(!coven_database_base::write_metadata::landed(database, write)?)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Delete the queue's losses of `row`, and those that keep the change of
+/// `landing`, the write about to apply: folding the queue again, or applying
+/// `landing`, records again each that still holds. Returns whether there was
+/// one.
+pub fn forget_queued_at(
+    database: &StoreSql,
+    row: &RowId,
+    landing: WriteId,
+) -> Result<bool, DbError> {
+    let mut found = false;
+    for (id, loss) in database.query(
+        &format!("{SELECT} WHERE l.table_name=?1 AND l.key=?2 AND l.audience=?3 AND l.frozen=1"),
+        params![row.table, row.key, &row.audience],
+        read_with_id,
+    )? {
+        if loss.cause.change_write() == Some(landing) || queued(database, &loss)? {
+            delete(database, id)?;
+            found = true;
+        }
+    }
+    Ok(found)
+}
+
+/// Delete every loss of the queue, before the whole queue folds again.
+pub fn forget_queued(database: &StoreSql) -> Result<(), DbError> {
+    for (id, loss) in database.query(&format!("{SELECT} WHERE l.frozen=1"), [], read_with_id)? {
+        if queued(database, &loss)? {
+            delete(database, id)?;
+        }
+    }
     Ok(())
 }
 

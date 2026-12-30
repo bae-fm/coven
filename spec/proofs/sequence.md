@@ -970,11 +970,13 @@ installation, including local commits made while loading.
   into the affected audience. `during_preserves_queue` proves admitted commits
   only extend the queue and preserve the previously visible applied slot.
 
-[`QueueFold`](sequence/CovenSequence/QueueFold.lean) folds the queue again
-after a slot of writes only where the slot reaches. A queued write changes only
-its own rows, and what it leaves in them depends only on what they held. A slot
-of writes changes only the rows it stages. The rows it reaches are those, closed
-over the queue: a queued write that changes one of them adds all of its rows.
+[`QueueFold`](sequence/CovenSequence/QueueFold.lean) folds the queue again after
+a slot of writes only where the slot reaches. A row there is a table name, key
+and audience, with the lost values filed under it. A queued write changes only
+its own rows, each row it files a lost value in among them, and what it leaves
+in them depends only on what they held. A slot of writes changes only the rows
+it stages. The rows it reaches are those, closed over the queue: a queued write
+that changes one of them adds all of its rows.
 
 - `untouched_rows_keep_their_fold`: outside the closure, the queue's fold over
   the state after the slot is the fold the state already holds.
@@ -984,6 +986,10 @@ over the queue: a queued write that changes one of them adds all of its rows.
 - `staged_rows_alone_too_small`: the staged rows without the closure are too
   few. A queued write that changes a staged row and another can carry the
   staged row's new value into the other.
+- `filed_row_left_out_keeps_its_value`: a row where a write files a lost value
+  is one of its rows. Coven files it under the name the write used, which a
+  rename leaves different from the name of the row it merges into. Left out,
+  the device keeps the lost value after the write counts.
 
 A slot that changes membership, cut-offs or boundaries changes how every queued
 write applies; the model leaves it out, and the device folds the whole queue

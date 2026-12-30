@@ -206,7 +206,8 @@ fn name_writes(
 /// the removal loss that holds it out, are the current rules' outcome:
 /// `removals` works them out again under whatever schema reads them. Only
 /// what no rule decides is kept: frozen losses, and
-/// the cells concurrent writes displaced.
+/// the cells concurrent writes displaced. A loss of the queue is no part of
+/// the counted state (`loss_record::queued`).
 fn keep_losses(db: &StoreSql, rows: &[&RowId]) -> Result<(), DbError> {
     for chunk in rows.chunks(CAPTURE_CHUNK) {
         db.for_each(
@@ -216,15 +217,22 @@ fn keep_losses(db: &StoreSql, rows: &[&RowId]) -> Result<(), DbError> {
                 crate::merge::loss_record::select_listed()
             ),
             sqlive::rusqlite::params_from_iter(identity_parameters(chunk)),
-            |r| put_loss(db, &crate::merge::loss_record::read(r)?),
+            |r| {
+                let loss = crate::merge::loss_record::read(r)?;
+                if !crate::merge::loss_record::queued(db, &loss)? {
+                    put_loss(db, &loss)?;
+                }
+                Ok::<_, DbError>(())
+            },
         )?;
     }
     Ok(())
 }
 
-/// Preserve once, before a queued migration write's losses reach them, the
-/// losses of `rows` whose table that migration dropped: the counted state
-/// holds nothing else of them (§18.7).
+/// Preserve once, before a queued write changes them, the losses of `rows`
+/// whose table name the schema has no more, since a migration dropped or
+/// renamed their table: the counted state holds nothing else under that name
+/// (§6.2, §18.7).
 pub fn capture_dropped<'a>(
     db: &StoreSql,
     rows: impl IntoIterator<Item = &'a RowId>,
@@ -458,10 +466,11 @@ pub fn clear(db: &StoreSql) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Put back every kept row (`put_back`) and release the kept state: a slot
-/// that changes membership, cut-offs or boundaries changes how every queued
-/// write applies, a reload replaces the state beneath them all, and once no
-/// queued write is left nothing waits to be folded over the counted state.
+/// Put back every kept row (`put_back`), delete the queue's losses and release
+/// the kept state: a slot that changes membership, cut-offs or boundaries
+/// changes how every queued write applies, a reload replaces the state beneath
+/// them all, and once no queued write is left nothing waits to be folded over
+/// the counted state.
 pub fn restore(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -471,6 +480,7 @@ pub fn restore(
         return Ok(BTreeSet::new());
     }
     let rows=db.query("SELECT table_name,key,audience FROM _coven_published_rows UNION SELECT table_name,key,audience FROM _coven_published_losses UNION SELECT table_name,key,audience FROM _coven_published_dropped",[],coven_database_base::row_queries::read_identity)?;
+    crate::merge::loss_record::forget_queued(db)?;
     let mut touched = BTreeSet::new();
     for row in rows {
         if put_back(db, call, schema, &row)? {
@@ -481,18 +491,27 @@ pub fn restore(
     Ok(touched)
 }
 
-/// Put back those of `rows` the counted projection keeps, and release what
-/// it kept of them: a slot of writes reaches only these (§6.2). A row with
-/// nothing kept holds the counted state already. Returns the rows put back
+/// Before the slot's write `landing` applies, put back those of `rows` the
+/// counted projection keeps, and release what it kept of them: a slot of
+/// writes reaches only these (§6.2). A row with nothing kept holds the counted
+/// state already, but for the queue's losses, which each of `rows` loses: a
+/// migration that renames a table keeps nothing under its old name, where the
+/// losses of the writes made before it are filed. Returns the rows changed
 /// whose table the current schema has.
 pub fn restore_rows<'a>(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
     rows: impl IntoIterator<Item = &'a RowId>,
+    landing: coven_merge::WriteId,
 ) -> Result<BTreeSet<RowId>, DbError> {
     let mut touched = BTreeSet::new();
     for row in rows {
+        if crate::merge::loss_record::forget_queued_at(db, row, landing)?
+            && schema.schema.tables.contains_key(&row.table.to_ascii_lowercase())
+        {
+            touched.insert(row.clone());
+        }
         let audience = &row.audience;
         let kept: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM _coven_published_rows WHERE table_name=?1 AND key=?2 AND audience=?3)
