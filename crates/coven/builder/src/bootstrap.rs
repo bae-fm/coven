@@ -77,7 +77,12 @@ pub use status::BootstrapStatus;
 use status::{loading, open_installation};
 
 /// Accept provider access, retain one signed request across restarts, and wait
-/// for approval. Returns the open store, or None when declined or expired.
+/// for approval. Returns the open store, or None when the join ends without
+/// it: the request is declined, the invite is cancelled or expires, the
+/// join's access to the shared location is gone before it finds its
+/// admission, or an approval of this device was followed by one that gave its
+/// member another pair and storage no longer carries a key copy for this
+/// device's (§13.2).
 /// `name` is the name the new person typed when the invite admits a new
 /// person, and `None` when it admits a member's new keys, as the invite's
 /// `InviteInfo::admits` says; the other fails with `CodeError::WrongJoiner`

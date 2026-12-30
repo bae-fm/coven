@@ -5574,15 +5574,17 @@ though a later check starts past the slots an earlier one read. A join that
 read such a copy as its replacement would fail while Ana's approval was still
 to come
 ([`other_pair_copy_is_no_replacement`](proofs/sequence/CovenSequence/JoinScan.lean)).
-A restore or an unlock reads it the other way (§13.1): history may have bound
-its pair before, so with no copy of its own, a copy for another pair is its
-replacement.
+A restoring or unlocking device does conclude something from such a copy
+(§13.1). History may already have bound that device's pair, so when it finds a
+copy for another pair of its member and none for its own, it reports that the
+other pair replaced its own.
 
-Declined means that the invite ended without letting this device in, and one
-rare case is among them. Ana approves Carol's phone while it is closed, then a
-second new phone of Carol's, which replaces the first one's pair. The pass
-after the replacement rotates the store key (§12.3), and retention moves the
-floor's `first` past both admissions before the first phone looks. The floor's
+Declined tells the person that the invite ended and this device did not get
+in. In one rare case a join ends this way after Ana approved it. She approves
+Carol's phone while it is closed, then approves a second new phone of
+Carol's, which replaces the first one's pair. The pass after the replacement
+rotates the store key (§12.3), and retention moves the floor's `first` past
+both admissions before the first phone looks. The floor's
 sealing key is now one that pair has no copy of. The first phone finds its
 request gone and no key, and its join ends as declined: Carol's next step is a
 new invite, as after a decline. Recording the approval in the marker would
@@ -5590,7 +5592,7 @@ tell this case apart, at the price of a format change for it alone. While the
 first admission's slot is kept, the first phone opens its copy from it,
 publishes the store, and the store stops with `MemberKeysReplaced` (below).
 
-Once his copies arrive, in the admission or in the floor, Dan's phone opens
+Once Dan's copies arrive, in the admission or in the floor, his phone opens
 them, the circle's key from the admission's own box among them, and the join is
 done. If history he had scanned has since been
 deleted, the copies the floor carries supply his keys (§16.4). The admission

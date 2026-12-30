@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{approve, device_invite, landed, Network};
+use crate::tests::{approve, device_invite, landed, MadeNetwork, Network};
 use coven_foundation::clock::within;
 use coven_merge::Slot;
 use coven_sync::JoiningIdentity;
@@ -1044,17 +1044,25 @@ async fn a_members_new_device_joins_after_their_other_device_wrote_a_snapshot() 
     network.close().await;
 }
 
-/// The rotation while Carol's new phone waits puts a copy for the pair her
-/// laptop holds in a slot after the invite: the phone waits on, and Ana's
-/// approval admits it.
-#[tokio::test]
-async fn a_rotation_while_a_members_new_device_waits_leaves_it_waiting() {
-    let network = Network::new(3).await;
+/// Ana's network with Carol and Ben, where Carol's new phone sent its
+/// request and closed, and Ana then removed Ben, which rotated the store key.
+async fn rotated_while_waiting() -> (Network, NewPhone, Invite, coven_sync::JoinRequest) {
+    static THREE: MadeNetwork = MadeNetwork::new();
+    let (network, ()) = THREE.copy(|| async { (Network::new(3).await, ()) }).await;
     let carol = own_member(&network.devices[1].handle).await;
     let invite = phone_invite(&network, carol, "phone-key").await;
     let phone = NewPhone::new(&network);
     let request = phone.asks(&network, &invite).await;
     remove_ben(&network).await;
+    (network, phone, invite, request)
+}
+
+/// The rotation while Carol's new phone waits puts a copy for the pair her
+/// laptop holds in a slot after the invite: the phone waits on, and Ana's
+/// approval admits it.
+#[tokio::test]
+async fn a_rotation_while_a_members_new_device_waits_leaves_it_waiting() {
+    let (network, phone, _, request) = rotated_while_waiting().await;
     let control = JoinControl::new();
     let mut joining = Box::pin(phone.builder(&network).resume_join(phone.store, |_| {}, &control));
     checks(&mut joining, &control).await;
@@ -1070,12 +1078,7 @@ async fn a_rotation_while_a_members_new_device_waits_leaves_it_waiting() {
 /// copy: its next check ends the join as declined, the same after the app
 /// restarted.
 async fn a_declined_join_after_a_rotation_ends_declined(restart: bool) {
-    let network = Network::new(3).await;
-    let carol = own_member(&network.devices[1].handle).await;
-    let invite = phone_invite(&network, carol, "phone-key").await;
-    let phone = NewPhone::new(&network);
-    let request = phone.asks(&network, &invite).await;
-    remove_ben(&network).await;
+    let (network, phone, invite, request) = rotated_while_waiting().await;
     let control = JoinControl::new();
     let mut joining = Box::pin(phone.builder(&network).resume_join(phone.store, |_| {}, &control));
     checks(&mut joining, &control).await;

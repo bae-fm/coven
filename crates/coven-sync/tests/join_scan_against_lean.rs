@@ -329,17 +329,19 @@ coven_foundation::test_cases! {
     a_replaced_join_past_the_floor_ends_declined(true);
 }
 
-#[tokio::test]
-#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
-async fn join_scan_other_pairs_matches_lean() {
-    let mut cases = Vec::new();
-    for declined in [false, true] {
-        cases.push(a_rotation_while_another_device_waits(declined).await);
-    }
-    for past_the_floor in [false, true] {
-        cases.push(replaced_before_it_looks(past_the_floor).await);
-    }
-    assert_lean_agrees(cases);
+async fn rotation_matches_lean(declined: bool) {
+    assert_lean_agrees(vec![a_rotation_while_another_device_waits(declined).await]);
+}
+
+async fn replaced_matches_lean(past_the_floor: bool) {
+    assert_lean_agrees(vec![replaced_before_it_looks(past_the_floor).await]);
+}
+
+coven_sync_base::lean_test_cases! {
+    async join_scan_waiting_past_a_rotation_matches_lean(false) => rotation_matches_lean;
+    join_scan_declined_past_a_rotation_matches_lean(true) => rotation_matches_lean;
+    join_scan_kept_admission_matches_lean(false) => replaced_matches_lean;
+    join_scan_replaced_past_the_floor_matches_lean(true) => replaced_matches_lean;
 }
 
 #[tokio::test]

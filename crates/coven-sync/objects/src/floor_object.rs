@@ -37,8 +37,9 @@ pub struct FloorObject {
 }
 
 /// What a floor routes to this member, read before any store key is held
-/// (§13). The scan position, the keys and the evidence of a replacement all
-/// remain unauthenticated until the floor and its history authenticate.
+/// (§13). The scan position, the keys and whether a copy names another pair
+/// of the member all remain unauthenticated until the floor and its history
+/// authenticate.
 pub struct FloorRouting {
     /// The floor's sealing key.
     pub key: coven_foundation::id_source::KeyId,

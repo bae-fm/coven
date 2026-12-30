@@ -10471,14 +10471,15 @@ pub async fn restore_from_saved_code(
 /// than the one the invite shared the folder with (`InviteInfo::shared_with`)
 /// fails the call with `BootstrapError::WrongAccount`, keeping nothing of it
 /// and leaving the join listed. Returns `None` when the request is declined,
-/// the invite expires, another of the member's pairs replaced this device's
-/// and no kept slot or floor carries a copy for it, or the join's access to the shared location is gone
+/// the invite expires, or the join's access to the shared location is gone
 /// before it finds its admission (a permission refusal or a missing location
 /// at the acceptance, the request's creation or resend, or any read of the
 /// request, the inviting device's marker or the slots; on S3 also a refused
 /// key), the invited account's first acceptance of the share being refused
 /// among them, including when it expired before the request was
-/// sent, which then isn't. Dropping the call keeps the unfinished join for
+/// sent, which then isn't. It also returns `None` when an admin approved this
+/// device, a later approval gave the same member another pair, and storage no
+/// longer carries a key copy for this device's pair (§13.2). Dropping the call keeps the unfinished join for
 /// `resume_join`. Cancelling through `control` before the request may have
 /// been sent unmounts a Dropbox folder the join may have mounted, then
 /// removes the unfinished installation; an unmount that fails ends the call
@@ -10572,9 +10573,8 @@ impl CovenBuilder {
     /// the kept one staying). With neither, or a
     /// kept one the provider refuses even after its one refresh, it fails with
     /// `OAuthError::Reauthorize` and the join stays unfinished. Returns `None`
-    /// when the request was declined, the invite expired or the join's access
-    /// to the location is gone before its admission (`join_with_invite`),
-    /// after deleting the kept sign-in and the saved code. A store with no saved code fails with
+    /// for the reasons `join_with_invite` gives, after deleting the kept
+    /// sign-in and the saved code. A store with no saved code fails with
     /// `BootstrapError::NoUnfinishedJoin`.
     pub async fn resume_join(
         self,

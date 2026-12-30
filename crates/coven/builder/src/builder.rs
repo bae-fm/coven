@@ -482,9 +482,9 @@ impl CovenBuilder {
     /// the location's access. With neither, or with a kept sign-in the
     /// provider refuses even after its one refresh, it fails with
     /// `OAuthError::Reauthorize` and the join stays unfinished (§13.2).
-    /// Returns `None` when the request was declined or the invite expired,
-    /// after deleting the kept sign-in and the saved code. A store with no
-    /// saved code fails with `BootstrapError::NoUnfinishedJoin`.
+    /// Returns `None` for the reasons [`crate::join_with_invite`] gives, after
+    /// deleting the kept sign-in and the saved code. A store with no saved
+    /// code fails with `BootstrapError::NoUnfinishedJoin`.
     pub async fn resume_join(
         self,
         store: StoreId,

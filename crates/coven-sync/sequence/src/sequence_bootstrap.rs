@@ -14,25 +14,11 @@ use coven_storage::{ObjectPath, StorageFailure};
 use coven_sync_base::SyncError;
 use coven_sync_objects::{floor_object, snapshot_object::RoutedKey};
 
-/// What a restore or an unlock read from storage while it holds no store key.
-enum Bootstrap {
-    /// Copies routed to this member opened these keys. They stay tentative
-    /// until the history introducing them authenticates.
-    Keys(StoreKeyring),
-    /// The sequence exists, but no copy for this member was found; reading
-    /// it needs this key.
-    Missing(KeyId),
-    /// No copy this member's pair opens was found, but one for the member
-    /// sealed to another pair was: its replacement's, which this pair can't
-    /// follow (§12.3).
-    Replaced,
-    /// Neither a floor nor a first slot exists.
-    Empty,
-}
-
 /// What one scan for this member's copies read.
 struct CopyScan {
     /// The keyring, once copies this member's pair opens include a store key.
+    /// Its keys stay tentative until the history introducing them
+    /// authenticates.
     ring: Option<StoreKeyring>,
     /// The sealing key of the floor, or else of the first slot read.
     sealed_with: Option<KeyId>,
@@ -81,23 +67,9 @@ impl Sequence {
     ) -> Result<StoreKeyring, SyncError> {
         let mut ring = match self.keys.read()? {
             Some(ring) => ring,
-            None => match self
-                .bootstrap_keys(session, member, progress.map(KeyScan::new).as_mut())
-                .await?
-            {
-                Bootstrap::Keys(ring) => ring,
-                Bootstrap::Missing(key) => {
-                    return Err(SyncError::KeyUnavailable { audience: Audience::Store, key })
-                }
-                Bootstrap::Replaced => {
-                    return Err(SyncError::MemberKeysReplaced { member: member.member(), by: None })
-                }
-                Bootstrap::Empty => {
-                    return Err(StorageFailure::NotFound
-                        .with_source("the store has neither a floor nor a first slot")
-                        .into())
-                }
-            },
+            None => {
+                self.bootstrap_keys(session, member, progress.map(KeyScan::new).as_mut()).await?
+            }
         };
         self.restore_history(session, &mut ring, member).await?;
         Ok(ring)
@@ -212,13 +184,22 @@ impl Sequence {
         session: &mut Session,
         member: &MemberIdentity,
         scan: Option<&mut KeyScan<'_>>,
-    ) -> Result<Bootstrap, SyncError> {
+    ) -> Result<StoreKeyring, SyncError> {
         let read = self.scan_copies(session, member, scan).await?;
-        Ok(match (read.ring, read.sealed_with) {
-            (Some(ring), _) => Bootstrap::Keys(ring),
-            (None, _) if read.routed_past => Bootstrap::Replaced,
-            (None, Some(key)) => Bootstrap::Missing(key),
-            (None, None) => Bootstrap::Empty,
+        if let Some(ring) = read.ring {
+            return Ok(ring);
+        }
+        // The copy for another pair is the replacement's, which this pair
+        // can't follow (§12.3).
+        if read.routed_past {
+            return Err(SyncError::MemberKeysReplaced { member: member.member(), by: None });
+        }
+        Err(match read.sealed_with {
+            // The sequence exists, but no copy for this member was found.
+            Some(key) => SyncError::KeyUnavailable { audience: Audience::Store, key },
+            None => StorageFailure::NotFound
+                .with_source("the store has neither a floor nor a first slot")
+                .into(),
         })
     }
 

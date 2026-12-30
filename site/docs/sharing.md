@@ -295,8 +295,10 @@ back when the inviting device stops for good, unless a member or another
 open invite still uses the account. Dan's phone keeps its new keys and
 request across restarts, and picks up where it left off; `join_with_invite`
 returns `None` when the request is declined, the invite is cancelled, or it
-expires. It sends no first request after the invite's expiry, which
-`InviteInfo.expires_at` shows.
+expires. It also returns `None` for a member's new device that was approved
+while closed, if a later approval replaced its keys and storage no longer
+carries its key copy. It sends no first request after the invite's expiry,
+which `InviteInfo.expires_at` shows.
 
 While a join is under way, Dan's phone also keeps the invite code in its own
 keychain, never synced, and beside it his Dropbox sign-in. If Dan closes the app

@@ -75,11 +75,10 @@ async fn a_restore_scan_releases_each_slot_it_reads() {
         ana.sequence.pass().await.unwrap();
     }
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
-    let found = {
+    {
         let mut session = laptop.history.lock().await;
-        laptop.sequence.bootstrap_keys(&mut session, &laptop.identity, None).await.unwrap()
-    };
-    assert!(matches!(found, super::Bootstrap::Keys(_)));
+        laptop.sequence.bootstrap_keys(&mut session, &laptop.identity, None).await.unwrap();
+    }
     assert!(laptop.database.input_budget().await.unwrap().retained > 0);
     let budget = laptop.database.set_input_budget(0).await.unwrap();
     assert_eq!(budget.retained, 0);
