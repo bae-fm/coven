@@ -546,7 +546,7 @@ the next read applies it (`announced_fault_recovers`).
 The cases of `files::tests::cache::a_byte_changed_on_the_way_is_fetched_again`
 change a byte of a file's header and of its chunk on the way, for a read and a
 pin, and those of
-`sequence_sync::sequence_snapshots::tests::a_byte_changed_on_the_way_is_read_again`
+`retention_facet::sequence_snapshots::tests::published_snapshots::a_byte_changed_on_the_way_is_read_again`
 one of a snapshot's prefix and of its body: each read fails with `Corrupted`
 and records no refusal, and the next one succeeds.
 
