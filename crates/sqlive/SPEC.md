@@ -131,9 +131,9 @@ rest on. A host that needs a different setting asks for it in `Options`
 A policy that keeps facts about a connection's schema reads them when sqlive
 asks, through `Policy::refresh`. sqlive asks as the connection opens, with
 `Refresh::Opening`, and before each app statement, with `Refresh::Changed`, so
-a statement that follows a schema change in a migration is judged by the schema
-it runs on. A host that has listed the main schema's tables
-(`HostSql::main_tables`) asks through `HostSql::refresh_policy` with
+the policy judges a statement that follows a schema change in a migration by
+the schema that statement runs on. A host that has listed the main schema's
+tables (`HostSql::main_tables`) asks through `HostSql::refresh_policy` with
 `Refresh::Listed` and hands the policy that listing, so the policy doesn't ask
 SQLite for the tables again.
 
@@ -241,8 +241,8 @@ they were before the write first changed the row and after it last did. A column
 whose values sqlive doesn't keep counts as changed once a statement changes it.
 No key names a row of a table with no primary key, so sqlive refuses a schema
 that has one, with an error that names the table, wherever it captures changes
-or runs a live read. A host can have such a table refused as it opens the
-database, before anything captures or reads: it asks for the main schema's
+or runs a live read. sqlive can also refuse such a table as the host opens the
+database, before any capture or live read: the host asks for the main schema's
 tables as SQLite lists them (`HostSql::main_tables`) and passes them to
 `refuse_tables_without_primary_key`.
 

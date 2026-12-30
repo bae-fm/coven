@@ -11468,14 +11468,14 @@ pub struct CircleMemberInfo {
   against committed classifications before running new migrations.
 - Coven lists the tables whose rows SQLite stores itself, with their columns,
   once as the open finds the store, once more when it had to create coven's
-  tables, and once after each migration's statements. The open's checks and its
-  guards of the hidden rowids use that listing. Between two statements of a
-  migration the guards need more: they read a table that a statement created by
-  itself before the next statement runs, and list the tables again after a
-  statement that altered one. A virtual table's columns, the runs over each
-  audience's copy, and a connection that opens after a statistics run moved the
-  schema cookie have readings of their own. A new store's first run, which makes
-  the whole schema, works the same way.
+  tables, and once after each migration's statements. Coven uses that listing
+  for the open's checks and for the temporary triggers that stop app SQL from
+  changing a hidden rowid. Between two statements of a migration, coven also
+  reads each table that the last statement created, and lists the tables again
+  after a statement that altered one. Coven reads a virtual table's columns
+  separately, and lists the tables again for each audience's copy and for a
+  connection that opens after a statistics run changed SQLite's schema cookie.
+  A new store's first run, which makes the whole schema, works the same way.
 - As a migration statement runs, coven parses it once, and finds from it both
   whether the statement breaks (§18.1) and what it renames or drops. A run
   with a breaking migration parses its statements again as it makes its
