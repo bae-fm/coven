@@ -7,9 +7,9 @@ use coven_format::admin::StoreChange;
 use coven_foundation::clock::Clock;
 use coven_foundation::id_source::CircleId;
 use coven_merge::Audience;
-use coven_storage::test_utils::Faults;
+use coven_storage::{test_utils::Faults, StorageFailure};
 use coven_sync::test_support::{group::*, operations::admit_as_admin, sequence::MadeStores};
-use coven_sync_base::PendingRecord;
+use coven_sync_base::{PendingReason, PendingRecord};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering::SeqCst;
 
@@ -86,13 +86,20 @@ async fn make_below_the_store(group: &Group) -> (Device, Device, CircleId) {
     ben.sync.pass().await.unwrap();
     ben.storage.set_faults(Faults { refuse_writes: true, ..Faults::none() }).await;
     let steps = ben.invites().operation_steps();
-    let (garden, _) = ben
+    let (garden, creation) = ben
         .database()
         .write_as(move |sql| steps.create_circle(&sql, "Garden".into()))
         .await
         .unwrap();
-    // The pass prepares the entry at version 1 and can't claim its slot.
-    assert!(ben.sync.pass().await.is_err());
+    // The pass prepares the entry at version 1 and can't claim its slot, which
+    // the creation's record keeps.
+    ben.sync.pass().await.unwrap();
+    let refused =
+        ben.database().operation_pending::<PendingRecord>(creation).await.unwrap().unwrap();
+    assert!(
+        matches!(refused.reason, PendingReason::Storage { failure: StorageFailure::Network, .. }),
+        "{refused:?}"
+    );
     ben.storage.set_faults(Faults::none()).await;
     let ana = delete_version_1(group, ana).await;
     let applied = ben.database().applied_slot().await.unwrap();
