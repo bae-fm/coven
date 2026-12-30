@@ -195,6 +195,10 @@ name = "written_values"
 required-features = ["test-utils"]
 
 [[test]]
+name = "column_writers"
+required-features = ["test-utils"]
+
+[[test]]
 name = "loss_record"
 required-features = ["test-utils"]
 
@@ -280,6 +284,10 @@ required-features = ["test-utils"]
 
 [[test]]
 name = "file_reference_deletion"
+required-features = ["test-utils"]
+
+[[test]]
+name = "settled_files"
 required-features = ["test-utils"]
 
 [[test]]
