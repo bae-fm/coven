@@ -11,7 +11,8 @@ use tokio::sync::watch;
 
 /// Watch the account `container_id`'s container reads: the count of its
 /// changes, and the registration that counts them while it lives. None where
-/// this OS version can't use CloudKit.
+/// this program can't use CloudKit: its OS version has no zone sharing, or on
+/// macOS it lacks the iCloud entitlement.
 pub(crate) fn watch_account(
     container_id: &str,
     bugs: BugSinkRef,

@@ -151,6 +151,8 @@ identifier and the iCloud entitlement for it, and calls
 `setup_cloudkit_storage(container, on_progress)`. The store is a zone in the
 owner's private database, shared with members through a CloudKit share. Other
 platforms refuse CloudKit at setup with `StorageFailure::ProviderUnavailable`.
+A Mac program without the entitlement gets
+`StorageFailure::InvalidConfiguration`.
 
 ## S3 services
 

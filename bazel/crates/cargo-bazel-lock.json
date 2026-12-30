@@ -1,5 +1,5 @@
 {
-  "checksum": "67729bf77b31310f909c33e09b7c6a725ac27fccff1076080e3070a18012f68d",
+  "checksum": "34af7a4178e48f35c8b6499f1b16bcf2bd33a7759e111f71cdd37b910950db79",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -3020,6 +3020,11 @@
                 "target": "objc2_cloud_kit"
               },
               {
+                "alias": "objc2_core_foundation_0_3_2",
+                "id": "objc2-core-foundation 0.3.2",
+                "target": "objc2_core_foundation"
+              },
+              {
                 "alias": "objc2_encode_4_1_0",
                 "id": "objc2-encode 4.1.0",
                 "target": "objc2_encode"
@@ -3028,6 +3033,11 @@
                 "alias": "objc2_foundation_0_3_2",
                 "id": "objc2-foundation 0.3.2",
                 "target": "objc2_foundation"
+              },
+              {
+                "alias": "objc2_security_0_3_2",
+                "id": "objc2-security 0.3.2",
+                "target": "objc2_security"
               },
               {
                 "alias": "once_cell_1_21_4",
@@ -12279,6 +12289,50 @@
       ],
       "version": "0.3.2"
     },
+    "objc2-core-foundation 0.3.2": {
+      "common_attrs": {
+        "crate_features": [
+          "CFArray",
+          "CFDictionary",
+          "CFError",
+          "CFString",
+          "alloc",
+          "bitflags",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "bitflags 2.13.2",
+            "target": "bitflags"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "objc2_core_foundation",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ],
+      "name": "objc2-core-foundation",
+      "package_url": "https://github.com/madsmtm/objc2",
+      "repository": {
+        "Http": {
+          "sha256": "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536",
+          "url": "https://static.crates.io/crates/objc2-core-foundation/0.3.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "objc2_core_foundation",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.2"
+    },
     "objc2-encode 4.1.0": {
       "common_attrs": {
         "crate_features": [
@@ -12368,6 +12422,46 @@
         {
           "Library": {
             "crate_name": "objc2_foundation",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.2"
+    },
+    "objc2-security 0.3.2": {
+      "common_attrs": {
+        "crate_features": [
+          "SecTask",
+          "alloc",
+          "std"
+        ],
+        "deps": [
+          {
+            "id": "objc2-core-foundation 0.3.2",
+            "target": "objc2_core_foundation"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "objc2_security",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ],
+      "name": "objc2-security",
+      "package_url": "https://github.com/madsmtm/objc2",
+      "repository": {
+        "Http": {
+          "sha256": "709fe137109bd1e8b5a99390f77a7d8b2961dafc1a1c5db8f2e60329ad6d895a",
+          "url": "https://static.crates.io/crates/objc2-security/0.3.2/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "objc2_security",
             "crate_root": "src/lib.rs"
           }
         }
@@ -21469,8 +21563,10 @@
     "oauth2 5.0.0",
     "objc2 0.6.5",
     "objc2-cloud-kit 0.3.2",
+    "objc2-core-foundation 0.3.2",
     "objc2-encode 4.1.0",
     "objc2-foundation 0.3.2",
+    "objc2-security 0.3.2",
     "once_cell 1.21.4",
     "open 5.4.4",
     "openssl-probe 0.2.1",

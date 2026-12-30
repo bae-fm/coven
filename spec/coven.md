@@ -11813,9 +11813,19 @@ waiting request continue.
 **iCloud (CloudKit)** is built into coven on Apple platforms. The app supplies its
 container identifier and the iCloud entitlement for it. The store is a zone in the
 owner's private database, shared with members through a CloudKit share. Other
-platforms refuse CloudKit at setup with `StorageFailure::ProviderUnavailable`;
-they never crash and never ask the app to implement provider calls. Appendix E.1
-gives CloudKit's native mapping.
+platforms, and Apple OS versions without zone sharing, refuse CloudKit at setup
+with `StorageFailure::ProviderUnavailable`; they never crash and never ask the app
+to implement provider calls. Appendix E.1 gives CloudKit's native mapping.
+
+A developer can build a Mac program without the entitlement, and CloudKit ends
+such a process at its first `CKContainer`, with nothing for coven to catch. So on
+macOS coven reads the program's own entitlements before that call. Unless coven
+reads `com.apple.developer.icloud-services` as an array that lists `CloudKit`,
+setup and connecting fail with `StorageFailure::InvalidConfiguration`, whose cause
+names the entitlement. Coven refuses a profile's wildcard string `*` in that
+place, as it refuses an absent value. Coven doesn't check which containers the
+entitlements list. iOS has no public API that reads a program's entitlements, so
+there coven makes no such check.
 
 **S3** services each implement the requirements a little differently. §20.7
 explains how coven tells them apart and checks them.
@@ -13677,8 +13687,9 @@ is read through `CKPartialErrorsByItemIDKey`, never taken as success.
 with a `CKContainer` of its own for the recorded container, which the
 notification needs. Each change makes a new connection (§6.7): a refused sign-in
 holds no longer, and the new connection chooses the private or the shared
-database by the account it then finds. An OS version that can't use CloudKit
-gets no observer, and its connection reports why.
+database by the account it then finds. An OS version that can't use CloudKit,
+and a Mac program without the iCloud entitlement (§20.2), get no observer, and
+their connection reports why.
 
 ### E.2 Dropbox and OneDrive
 
@@ -16017,10 +16028,10 @@ pass's failure, kept for its retry.
 | `BootstrapError::WrongAccount` | a join's sign-in is to another Dropbox or OneDrive account than the one its invite shared the folder with; nothing is kept, accepted or sent | §13.2 |
 | `StorageSetupError::Cancelled` | the app cancelled setup before its point of no return, and setup undid what it wrote | §11.6, §20.8 |
 | `StorageSetupError::SetupRunning` | another setup call is running on this device, or a setup past its point of no return is still finishing | §20.8 |
-| `StorageFailure::ProviderUnavailable` | CloudKit on a platform other than Apple's | §20.2, E.1 |
+| `StorageFailure::ProviderUnavailable` | CloudKit on a platform other than Apple's, or on an Apple OS version without zone sharing | §20.2, E.1 |
 | `ContainerNotFound` | CloudKit's zone is missing | E.1 |
 | `StorageFailure::OwnLocationRequired` | at first setup, the location of a store that needs its own (a Dropbox shared folder, a OneDrive folder, or an S3 bucket) holds anything besides the store's own folder and the location marker, or the marker `coven-location` names another store; on reconnecting, restoring or joining, the marker is missing, malformed or names another store | §20.3 |
-| `InvalidConfiguration` | an S3 location contradicts its host, or has an unknown host outside setup | §20.7, E.3 |
+| `InvalidConfiguration` | an S3 location contradicts its host, or has an unknown host outside setup; CloudKit in a Mac program without the iCloud entitlement | §20.2, §20.7, E.3 |
 | `StorageCheckError::S3VersioningUnsupported` | a versioned bucket without a versioned certification | §20.7, E.9 |
 | `S3VersioningUnknown` | an uncertified profile can't read the bucket's versioning state | E.9 |
 | `Unavailable` | R2's documented lack of versioning, at R2's known host | E.9 |

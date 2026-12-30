@@ -4,6 +4,9 @@
 mod access;
 #[path = "cloudkit_account.rs"]
 mod account;
+#[cfg(target_os = "macos")]
+#[path = "cloudkit_entitlement.rs"]
+mod entitlement;
 #[path = "cloudkit_native.rs"]
 mod native;
 #[path = "cloudkit_query.rs"]

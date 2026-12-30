@@ -534,7 +534,8 @@ pub enum Audience {
   the container identifier and its iCloud entitlement; coven-storage calls
   Apple's CloudKit framework through `objc2-cloud-kit`. Native failures retain
   their cause in `StorageError::Provider`. On other platforms, setup returns
-  `StorageFailure::ProviderUnavailable`.
+  `StorageFailure::ProviderUnavailable`; in a Mac program without the entitlement,
+  setup returns `StorageFailure::InvalidConfiguration` (§20.2).
 - Dropbox, OneDrive and S3 are reached over HTTPS through clients built one
   way, which check each server's certificate with the platform's own verifier
   (`rustls-platform-verifier`). So coven trusts what the device trusts, the
@@ -7031,7 +7032,8 @@ impl CovenHandle {
         on_progress: impl Fn(Progress<StorageSetupStep>),
     ) -> Result<StorageSetup, StorageSetupError>;
 
-    /// Sets up iCloud through the built-in adapter; other platforms return ProviderUnavailable.
+    /// Sets up iCloud through the built-in adapter; other platforms return ProviderUnavailable,
+    /// and a Mac program without the iCloud entitlement gets InvalidConfiguration.
     /// Coven obtains the current owner and creates the store's custom zone.
     /// `on_progress` is called on this task with each step (E5).
     pub async fn setup_cloudkit_storage(

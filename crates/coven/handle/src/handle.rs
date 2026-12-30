@@ -252,7 +252,9 @@ impl CovenHandle {
     }
     /// Set up native iCloud storage in the entitled container. Coven obtains the
     /// owner and creates a custom zone; reconnects retain the recorded location.
-    /// Unsupported platforms return `StorageFailure::ProviderUnavailable`.
+    /// Unsupported platforms return `StorageFailure::ProviderUnavailable`, and
+    /// a Mac program without the iCloud entitlement gets
+    /// `StorageFailure::InvalidConfiguration`.
     /// `on_progress` is called on this task with each step as it runs (E1).
     pub async fn setup_cloudkit_storage(
         &self,

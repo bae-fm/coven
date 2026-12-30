@@ -195,9 +195,11 @@ does not implement provider HTTP or substitute for the provider suites.
 - CloudKit calls Apple's framework through `objc2-cloud-kit` and `block2`, awaiting
   completion handlers through oneshot channels. Setup takes the entitled container
   identifier, obtains the owner and creates a store-specific custom zone. Other
-  platforms return `ProviderUnavailable`. Query completeness uses the common
-  one-hour listing margin; this is coven's assumption, not an Apple indexing
-  deadline. The native operations and account sharing require the ignored
+  platforms return `ProviderUnavailable`. A Mac program without the iCloud
+  entitlement gets `InvalidConfiguration`: the adapter reads the program's
+  entitlement through `objc2-security` before the first `CKContainer` call. Query
+  completeness uses the common one-hour listing margin; this is coven's assumption,
+  not an Apple indexing deadline. The native operations and account sharing require the ignored
   [live tests](cloudkit-live.md); those have not been run.
 
 The opt-in OneDrive live suite checks a personal account: conditional copy above

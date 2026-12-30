@@ -451,13 +451,20 @@ pub(super) fn query<T: Send + 'static>(
     CloudKitRequest { operation, result }
 }
 
+/// Whether this program can use CloudKit, asked before each call of
+/// `CKContainer`: the OS version has zone sharing, and on macOS the program
+/// has the iCloud entitlement.
 pub(super) fn check_available() -> Result<(), StorageError> {
-    if objc2::available!(macos = 12.0, ios = 15.0, tvos = 15.0, watchos = 8.0, visionos = 1.0) {
-        Ok(())
-    } else {
-        Err(StorageFailure::ProviderUnavailable
-            .with_source("CloudKit zone sharing is unavailable on this OS version"))
+    if !objc2::available!(macos = 12.0, ios = 15.0, tvos = 15.0, watchos = 8.0, visionos = 1.0) {
+        return Err(StorageFailure::ProviderUnavailable
+            .with_source("CloudKit zone sharing is unavailable on this OS version"));
     }
+    // The SDKs of Apple's other platforms have no public API that reads a
+    // program's entitlements, so there coven calls CloudKit without this
+    // check, and the app has to have the entitlement.
+    #[cfg(target_os = "macos")]
+    super::entitlement::check()?;
+    Ok(())
 }
 
 #[cfg(test)]

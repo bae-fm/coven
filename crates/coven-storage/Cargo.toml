@@ -53,6 +53,12 @@ block2.workspace = true
 objc2-foundation = { workspace = true, features = ["std", "block2", "NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSNotification", "NSObject", "NSOperation", "NSPredicate", "NSString", "NSURL", "NSDate", "NSValue"] }
 objc2-cloud-kit = { workspace = true, features = ["std", "block2", "CKAcceptSharesOperation", "CKAsset", "CKContainer", "CKDatabase", "CKDatabaseOperation", "CKError", "CKFetchRecordsOperation", "CKFetchRecordZonesOperation", "CKFetchShareMetadataOperation", "CKFetchShareParticipantsOperation", "CKModifyRecordsOperation", "CKModifyRecordZonesOperation", "CKOperation", "CKQuery", "CKQueryOperation", "CKRecord", "CKRecordID", "CKRecordZone", "CKRecordZoneID", "CKReference", "CKShare", "CKShareMetadata", "CKShareParticipant", "CKUserIdentity", "CKUserIdentityLookupInfo"] }
 
+# The read of the program's iCloud entitlement, which only macOS has a public
+# API for.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { workspace = true, features = ["std", "CFArray", "CFError", "CFString"] }
+objc2-security = { workspace = true, features = ["std", "SecTask"] }
+
 [dev-dependencies]
 coven-format = { workspace = true, features = ["test-utils"] }
 coven-foundation = { workspace = true, features = ["test-utils"] }
