@@ -835,6 +835,45 @@ async fn a_failed_export_leaves_no_folder_and_no_staged_records() {
     app.close().await.unwrap();
 }
 
+/// A staging that fails while the rebuild's store still writes frames stops
+/// that writer, and the export fails with the staging's own failure.
+#[tokio::test]
+async fn an_export_whose_staging_finds_the_disk_full_ends_with_the_full_disk() {
+    let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop), &[]).await;
+    let [first, second, third] = holder.saw.late.clone();
+    let next = [first, second, marker.clone(), third];
+    for write in &next {
+        holder.db.receive(write.clone().into()).await.unwrap();
+    }
+    let (store, app) = rebuilding_app(&holder, FILL, OldWrites::Drop).await;
+    let rebuild = rebuilt_to_the_end(&app, &holder, &marker, &next).await;
+    // No room for the staging's temporary tables.
+    app.inspect_connections(|connection| {
+        let file: String = connection
+            .query_row("SELECT file FROM pragma_database_list WHERE name='main'", [], |r| r.get(0))
+            .unwrap();
+        if file.ends_with("inputs.db") {
+            connection.batch("PRAGMA temp.max_page_count=1").unwrap();
+        }
+    });
+    let export = rebuild.export(
+        circle_snapshot_id(&holder),
+        KeyId(uuid::Uuid::from_u128(7)),
+        crate::test_utils::TestAuthorship::key().derive().authorship_hasher(),
+        &app,
+    );
+    let error = tokio::time::timeout(coven_foundation::clock::HANG_GUARD, export)
+        .await
+        .expect("the export ends")
+        .err()
+        .expect("nothing has room to stage");
+    assert!(error.database_error().is_some_and(|error| error.is_disk_full()), "{error:?}");
+    assert!(!rebuild_folder(&store).exists());
+    assert_eq!(app.staged_snapshot_records().await.unwrap(), 0);
+    holder.db.close().await.unwrap();
+    app.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_marker_queued_before_a_later_addition_serves_the_rebuild() {
     let (holder, marker) = holder(filled_migrations(FILL, OldWrites::Drop), &[]).await;

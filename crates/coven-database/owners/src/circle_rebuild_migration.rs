@@ -6,6 +6,7 @@ use crate::database::StoreDatabase;
 use crate::SnapshotStaging;
 use coven_database_base::DbError;
 use coven_database_transactions::migrations::migration_run::RebuildWrite;
+use coven_database_transactions::SnapshotWriteError;
 use coven_foundation::id_source::KeyId;
 
 /// The staging a rebuild's circle is exported into stopped taking frames.
@@ -167,7 +168,7 @@ impl RebuildDatabase {
         }
         let audience = id.audience.clone();
         let (prefixes, prefix) = tokio::sync::oneshot::channel();
-        let (frames, mut received) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
+        let (frames, received) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
         let writing = database.write_counted_snapshot(
             id.clone(),
             key,
@@ -185,6 +186,9 @@ impl RebuildDatabase {
             move |frame| frames.blocking_send(frame).ok().ok_or(ExportStopped),
         );
         let staging = async {
+            // This block's own, so it drops however the block ends: a writer
+            // that waits to send a frame then stops.
+            let mut received = received;
             let Ok(prefix) = prefix.await else {
                 return Ok(None);
             };
@@ -218,7 +222,11 @@ impl RebuildDatabase {
                 what: "a snapshot's writer names its prefix before its first frame",
             }
             .into()),
-            (Ok(_), Err(error)) => Err(error.into()),
+            // The staging failed, and the writer with it where it still had
+            // frames to send: the staging's failure says why.
+            (Ok(_) | Err(SnapshotWriteError::Output(ExportStopped)), Err(error)) => {
+                Err(error.into())
+            }
             (Err(error), Ok(staging)) => {
                 let error = RebuildError::from(error);
                 match staging {
