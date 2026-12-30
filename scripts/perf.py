@@ -201,6 +201,11 @@ SCENARIOS: tuple[Scenario, ...] = (
         "restoring the same store into tables with listing and search triggers",
     ),
     Scenario(
+        "restore-rows",
+        (Measurement(DATABASE, "restore-rows"),),
+        "staging and loading a generated snapshot of 1,000,000 rows",
+    ),
+    Scenario(
         "snapshot-cost",
         (Measurement(COVEN, "snapshot-cost"),),
         "installing a snapshot and replaying slots, per byte (for the snapshot gap's k)",

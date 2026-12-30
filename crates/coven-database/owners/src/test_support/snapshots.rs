@@ -226,6 +226,18 @@ pub async fn load_one_by<R: std::io::Read + Send + 'static>(
     let target = prefix.covers;
     let staged =
         crate::test_utils::stage_plaintext(database, expected.clone(), prefix, plaintext).await?;
+    load_staged(database, expected, target, staged, authorship).await
+}
+
+/// Load the one staged snapshot `expected`, which covers the slots through
+/// `target`.
+pub async fn load_staged(
+    database: &StoreDatabase,
+    expected: SnapshotId,
+    target: u64,
+    staged: crate::SnapshotStaging,
+    authorship: Arc<dyn coven_database_domains::Authorship>,
+) -> Result<(), coven_database_base::DbError> {
     database
         .load_snapshots::<crate::test_support::pending::Record, std::io::Empty>(
             coven_database_transactions::SnapshotReload {

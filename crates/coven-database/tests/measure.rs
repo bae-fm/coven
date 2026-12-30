@@ -9,6 +9,8 @@ mod bulk_write;
 mod inserts;
 #[path = "measure/local_writes.rs"]
 mod local_writes;
+#[path = "measure/restore_rows.rs"]
+mod restore_rows;
 #[path = "measure/sending_state.rs"]
 mod sending_state;
 #[path = "measure/write_per_row.rs"]
@@ -28,6 +30,9 @@ fn main() {
         ("joined-query-runs", joined_query_runs),
         ("synced-insert", synced_insert),
         ("write-cost-per-row", write_cost_per_row),
+        ("restore-rows", restore_rows),
+        // No scenario of perf.py: it takes minutes and tens of gigabytes.
+        ("restore-20m-rows", restore_20m_rows),
         ("sending-state", sending_state),
     ]);
 }
@@ -85,4 +90,14 @@ async fn write_cost_per_row() {
 #[tokio::main(flavor = "current_thread")]
 async fn sending_state() {
     sending_state::reading_what_is_being_sent().await;
+}
+
+#[tokio::main]
+async fn restore_rows() {
+    restore_rows::restore_rows(1_000_000).await;
+}
+
+#[tokio::main]
+async fn restore_20m_rows() {
+    restore_rows::restore_rows(20_000_000).await;
 }
