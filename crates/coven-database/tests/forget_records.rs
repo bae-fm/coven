@@ -440,7 +440,7 @@ async fn a_past_change_keeps_its_writes_entry() {
     land(&db, 3, insert(id(CLEO, 1), 3, 2, 2), writers).await;
     land(&db, 4, insert(id(BEN, 3), 4, 3, 3), writers).await;
     land(&db, 5, update(id(CLEO, 2), 5, 4, id(BEN, 1), id(BEN, 2)), writers).await;
-    assert_eq!(entry(&db, id(BEN, 2)).0, true);
+    assert!(entry(&db, id(BEN, 2)).0);
     assert_eq!(past(&db, id(BEN, 2)), 1);
     assert!(snapshot_writes(&db).await.contains(&id(BEN, 2)));
     let snapshot = coven_database::test_support::snapshots::capture(
