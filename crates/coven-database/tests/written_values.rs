@@ -268,7 +268,7 @@ async fn migrations_freeze_deleted_rows_and_preserve_surviving_written_reference
     for write in records(&snapshot_target) {
         a.receive(write.into()).await.unwrap();
     }
-    coven_database::test_support::snapshots::assert_loaded_losses(&a, &snapshot_target).await;
+    coven_database::test_support::snapshots::assert_raised_losses(&a, &snapshot_target).await;
     snapshot_target.close().await.unwrap();
     for db in [a, b] {
         db.close().await.unwrap();

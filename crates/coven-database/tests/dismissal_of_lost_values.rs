@@ -376,7 +376,9 @@ async fn an_empty_frozen_delete_can_be_dismissed_after_receipt_and_snapshot() {
         )
         .unwrap()
         .clone();
-    coven_database::test_support::snapshots::assert_loaded_losses(&a, &b).await;
+    let raise = coven_database::test_support::snapshots::assert_raised_losses(&a, &b).await;
+    // `b`'s dismissal reads through the raise's slot, so `a` receives the raise there first.
+    a.check_boundary_fixture(raise).await.unwrap();
     let original_count = count(&b, "_coven_authored_changes");
     let queued = records(&b).len();
     b.dismiss_lost_values(std::slice::from_ref(&empty)).await.unwrap();

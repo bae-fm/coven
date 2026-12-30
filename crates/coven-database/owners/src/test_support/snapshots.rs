@@ -293,9 +293,12 @@ pub async fn assert_loaded_losses(source: &StoreDatabase, target: &StoreDatabase
 }
 
 /// Load `snapshot`, which a device that migrated the store wrote, into
-/// `target` as its raise's, and give the raise's slot, which the stops that
-/// wait for a raise take (§18.5).
-pub async fn load_raised(target: &StoreDatabase, snapshot: &SnapshotFrames) -> coven_merge::Slot {
+/// `target` as its raise's, and give the raise, whose slot the stops that wait
+/// for a raise take (§18.5).
+pub async fn load_raised(
+    target: &StoreDatabase,
+    snapshot: &SnapshotFrames,
+) -> coven_database_base::Boundary {
     let header = decode(snapshot).0;
     let entry = coven_merge::slot(header.covers + 1);
     let boundary = coven_database_base::Boundary::SchemaChange(coven_database_base::StoreVersion {
@@ -316,8 +319,10 @@ pub async fn load_raised(target: &StoreDatabase, snapshot: &SnapshotFrames) -> c
         announcement: entry,
     };
     reload.target = entry.get();
-    reload.boundaries =
-        vec![coven_database_transactions::BoundaryCoverage { boundary, included: header.covers }];
+    reload.boundaries = vec![coven_database_transactions::BoundaryCoverage {
+        boundary: boundary.clone(),
+        included: header.covers,
+    }];
     reload.slots = vec![coven_database_transactions::IncomingSlot {
         digest: [0x31; 32],
         slot: entry,
@@ -333,20 +338,23 @@ pub async fn load_raised(target: &StoreDatabase, snapshot: &SnapshotFrames) -> c
         },
     }];
     target.load_snapshots::<crate::test_support::pending::Record, _>(reload, None).await.unwrap();
-    entry
+    boundary
 }
 
 /// Load the store of `source`, which migrated, into `target` from its raise,
-/// and check that both have the same records but for the store's admin slots,
-/// the raise's among them.
-pub async fn assert_raised_losses(source: &StoreDatabase, target: &StoreDatabase) {
+/// check that both have the same records but for the store's admin slots, the
+/// raise's among them, and give the raise.
+pub async fn assert_raised_losses(
+    source: &StoreDatabase,
+    target: &StoreDatabase,
+) -> coven_database_base::Boundary {
     let snapshot = frames(source, Audience::Store).await;
-    let entry = load_raised(target, &snapshot).await;
+    let raise = load_raised(target, &snapshot).await;
     let (header, mut expected) = decode(&snapshot);
     for record in &mut expected {
         if let SnapshotRecord::Authored(AuthoredRecord::Change(change)) = record {
             if change.stop == Some(Stop::Pending) {
-                change.stop = Some(Stop::At(entry));
+                change.stop = Some(Stop::At(raise.entry()));
             }
         }
     }
@@ -360,6 +368,7 @@ pub async fn assert_raised_losses(source: &StoreDatabase, target: &StoreDatabase
     }
     assert_eq!(loaded, expected);
     assert_same_losses(source, target).await;
+    raise
 }
 
 async fn assert_same_losses(source: &StoreDatabase, target: &StoreDatabase) {
