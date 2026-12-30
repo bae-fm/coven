@@ -53,13 +53,13 @@ impl SnapshotArtifact {
     }
 }
 
-impl crate::operations_facet::sequence_operations::SequenceOperation {
+impl crate::journaled_operation::SequenceOperation {
     /// The snapshot body this operation owns: the one it is capturing,
     /// uploading, announcing, activating or finishing, or whose upload its
     /// undo deletes. Its journal still owns the references the capture
     /// holds (§17.10), and a listing of its folder leaves it (§16.8).
     pub fn snapshot(&self) -> Option<&SnapshotId> {
-        use crate::operations_facet::sequence_operations::{OperationProgress, OperationStep};
+        use crate::journaled_operation::{OperationProgress, OperationStep};
         let (OperationProgress::Running(step) | OperationProgress::Undo { step, .. }) =
             &self.progress;
         match step {

@@ -2,9 +2,7 @@
 //! journal names it, and custody holds it only once the history accepts the
 //! entry that introduces it (§12.4).
 use crate::{
-    operations_facet::sequence_operations::{
-        OperationProgress, OperationStep, Request, SequenceOperation,
-    },
+    journaled_operation::{OperationProgress, OperationStep, Request, SequenceOperation},
     Operations,
 };
 use coven_crypto::{MemberIdentity, StoreKeyring};

@@ -1,6 +1,4 @@
-use crate::operations_facet::sequence_operations::{
-    OperationProgress, OperationStep, SequenceOperation,
-};
+use crate::journaled_operation::{OperationProgress, OperationStep, SequenceOperation};
 use crate::test_support::captured_bytes;
 use crate::test_support::OperationsGroup;
 use coven_storage::{test_utils::Faults, ObjectPath, StorageFailure};

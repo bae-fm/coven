@@ -228,7 +228,7 @@ stands, and the effect `coven_retry_effect` shows, with the runner's
 requests and the row against these rules, `internal_schema::retry_effect::tests`
 that the row computes the effect and a live query follows it; the retry tests
 in `storage::tests::control` and
-`sequence_sync::sync_loop::tests::a_removed_device_never_retries_on_a_new_connection` check
+`sequence_sync::sync_loop::tests::ending::a_removed_device_never_retries_on_a_new_connection` check
 the connection's first attempt and its loop, and that the row each writes is
 how its retries are answered.
 

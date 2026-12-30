@@ -1,5 +1,5 @@
 //! Whether a journaled S3 key was ever taken by this connection (§14.3).
-use crate::operations_facet::sequence_operations::Request;
+use crate::journaled_operation::Request;
 use crate::Operations;
 use coven_crypto::MemberIdentity;
 use coven_format::{admin::StoreChange, MemberAccess};

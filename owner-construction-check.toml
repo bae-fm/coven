@@ -191,7 +191,7 @@ non_owner_types = [
     "coven_base::error::StoreCreationError",
     "coven_crypto::custody::CustodyChoice",
     "coven_sync_loop::sequence_sync::sync_loop::Command",
-    "coven_sync_operations::operations_facet::sequence_operations::Request",
+    "coven_sync_operations::journaled_operation::Request",
     # An approved join request's admission as its operation journals it: the
     # entry and the joiner's own copy, kept as written.
     "coven_sync_operations::sequence_copies::ApprovedAdmission",

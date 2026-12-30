@@ -1,8 +1,10 @@
 //! Claiming the slot an operation's step needs, settling the claim, and
 //! undoing a step's artifacts (§11.4, §6.3).
 
-use super::{OperationProgress, OperationStep, Request, SequenceOperation};
-use crate::Operations;
+use crate::{
+    journaled_operation::{OperationProgress, OperationStep, Request, SequenceOperation},
+    Operations,
+};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{ClaimAttempt, ClaimSettlement, ClaimWork, OperationId, OperationRecord};
 use coven_format::{

@@ -1,9 +1,7 @@
 //! Fixed snapshot bytes and each provider-confirmed upload session share a journal.
 
 use crate::{
-    operations_facet::sequence_operations::{
-        OperationProgress, OperationStep, Request, SequenceOperation,
-    },
+    journaled_operation::{OperationProgress, OperationStep, Request, SequenceOperation},
     operations_facet::snapshot_capture::{Capture, SnapshotArtifact},
     Operations,
 };
