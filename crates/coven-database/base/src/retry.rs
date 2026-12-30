@@ -301,6 +301,12 @@ pub fn clear(db: &StoreSql, subject: RetrySubject) -> Result<(), DbError> {
     Ok(())
 }
 
+/// Delete every audience's retry deadline.
+pub(crate) fn clear_audiences(db: &StoreSql) -> Result<(), DbError> {
+    db.execute("DELETE FROM _coven_retries WHERE audience IS NOT NULL", [])?;
+    Ok(())
+}
+
 /// Fill this domain's tables from the rows of the plan audit's `fixture`
 /// table, inside its transaction (the store's plan audit).
 #[cfg(any(test, feature = "test-utils"))]

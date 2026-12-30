@@ -408,11 +408,11 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
             "SELECT audience,id,attempted FROM _coven_data_reloads WHERE rebuild=1",
             "_coven_data_reloads",
         ) => Some("a pass looks at every audience awaiting its rebuild"),
-        (
-            "reload_gate.rs",
-            "UPDATE _coven_data_reloads SET attempted=NULL WHERE attempted IS NOT NULL",
-            "_coven_data_reloads",
-        ) => Some("a reset forgets every audience's failed attempt, once"),
+        ("reload_gate.rs", _, "_coven_data_reloads")
+            if sql.contains("WHERE attempted IS NOT NULL") =>
+        {
+            Some("a reset forgets every audience's failed attempt, once")
+        }
         ("reload_gate.rs", _, "_coven_data_reloads") if sql.contains("failed") => {
             Some("opening the store tries each audience's failed rebuild again")
         }

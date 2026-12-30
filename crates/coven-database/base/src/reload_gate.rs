@@ -120,7 +120,7 @@ pub fn kept_audiences(
 /// with its backoff, so each audience that still waits is attempted again
 /// (§19.4).
 pub fn forget_failures(db: &StoreSql) -> Result<(), DbError> {
-    db.execute("DELETE FROM _coven_retries WHERE audience IS NOT NULL", [])?;
+    crate::retry::clear_audiences(db)?;
     db.execute("UPDATE _coven_data_reloads SET attempted=NULL WHERE attempted IS NOT NULL", [])?;
     Ok(())
 }
