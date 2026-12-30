@@ -5,6 +5,7 @@
 use super::HostSql;
 use crate::authorization::Policy;
 use crate::authorization::PolicyError;
+use rusqlite::Row;
 
 /// The tables of the main schema but SQLite's own, as SQLite listed them at
 /// one moment.
@@ -154,14 +155,7 @@ impl<P: Policy> HostSql<P> {
             if r.get::<_, Option<bool>>(9)? == Some(false) {
                 table.rowid = Rowid::Key;
             }
-            table.columns.push(ListedColumn {
-                name: r.get(3)?,
-                declared_type: r.get(4)?,
-                not_null: r.get(5)?,
-                default: r.get(6)?,
-                primary_key: r.get(7)?,
-                hidden: r.get(8)?,
-            });
+            table.columns.push(listed_column(r, 3)?);
             Ok(())
         })?;
         Ok(tables)
@@ -175,19 +169,23 @@ impl<P: Policy> HostSql<P> {
                 "SELECT name, type, \"notnull\", dflt_value, pk, hidden <> 0
                  FROM pragma_table_xinfo(?1, 'main') ORDER BY cid",
                 [name],
-                |r| {
-                    Ok(ListedColumn {
-                        name: r.get(0)?,
-                        declared_type: r.get(1)?,
-                        not_null: r.get(2)?,
-                        default: r.get(3)?,
-                        primary_key: r.get(4)?,
-                        hidden: r.get(5)?,
-                    })
-                },
+                |r| listed_column(r, 0),
             )
         })
     }
+}
+
+/// The column that `row` gives in the six values from `first`: its name, type,
+/// NOT NULL, default, place in the key and whether it is hidden.
+fn listed_column(row: &Row<'_>, first: usize) -> rusqlite::Result<ListedColumn> {
+    Ok(ListedColumn {
+        name: row.get(first)?,
+        declared_type: row.get(first + 1)?,
+        not_null: row.get(first + 2)?,
+        default: row.get(first + 3)?,
+        primary_key: row.get(first + 4)?,
+        hidden: row.get(first + 5)?,
+    })
 }
 
 #[cfg(test)]
