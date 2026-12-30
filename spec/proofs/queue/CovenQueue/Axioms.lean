@@ -135,6 +135,7 @@ import CovenQueue
 #print axioms CovenQueue.SharedLog.Follows.well
 #print axioms CovenQueue.SharedLog.applyPart_follows
 #print axioms CovenQueue.SharedLog.convertRow_follows
+#print axioms CovenQueue.SharedLog.migrateRow_follows
 #print axioms CovenQueue.SharedLog.History.common
 #print axioms CovenQueue.SharedLog.names_count
 #print axioms CovenQueue.SharedLog.genuine_counts

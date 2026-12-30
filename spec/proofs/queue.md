@@ -120,9 +120,10 @@ cryptography of the resulting ciphertext.
 ## Availability and commit refusals
 
 `reloading_refused` in [Verdicts.lean](queue/CovenQueue/Verdicts.lean)
-characterizes the three reloads that refuse writes: resets, breaking raises
-and newly readable circles. `reloading_blocks_commit` excludes these from a
-commit's touched audiences. `ordinary_reload_accepts` lets ordinary reloads
+characterizes three of the reloads that refuse writes: resets, breaking raises
+and newly readable circles. It doesn't model the fourth, a rebuild after the log
+judged a write otherwise than a migration had. `reloading_blocks_commit` excludes
+the three from a commit's touched audiences. `ordinary_reload_accepts` lets ordinary reloads
 accept writes against the adopted view, including after the floor passes the
 next slot. A failed reload preserves that view and its gate; successful
 installation adopts the target view and its complete materialized state.
@@ -138,9 +139,12 @@ prove SQLite's implementation.
 
 [SharedLog.lean](queue/CovenQueue/SharedLog.lean) runs devices over one shared
 log: they edit, read, send, update their app, raise audiences, announce and
-load snapshots, join by invite and restore. An invited device's admission
-registers it before it loads; a restored one loads, or applies the slots from
-the first, and registers after. For each audience, a device has the shared state, or
+load snapshots, join by invite, restore, and make each other admins or plain
+members. An invited device's admission registers it before it loads; a restored
+one loads, or applies the slots from the first, and registers after.
+[LogReading.lean](queue/CovenQueue/LogReading.lean) has what a device reads from
+the slots, and [DeviceSteps.lean](queue/CovenQueue/DeviceSteps.lean) how it loads,
+waits, rebuilds and forgets. For each audience, a device has the shared state, or
 its *own state*, which its migration made from the shared one before a raise
 landed. [AudienceState.lean](queue/CovenQueue/AudienceState.lean) has the
 functions that change a state: one row's cells and generation, and a record for
@@ -151,6 +155,39 @@ its own state. The edit replaces the title there, so the change that had set it
 stops. That stop is *pending*: no device has read the slot where the laptop's
 state becomes the shared one, which is the raise's. A load gives each pending
 stop the raise's slot.
+
+Ben's app migrates over an edit of his that waits in his queue. Ana makes him a
+plain member before it lands, so the log refuses it, and what his migration did
+is wrong. The audience then waits for a rebuild (`keepOrWait`), which runs his
+migration again over the rows that had landed before its marker (`rebuilt`).
+The search found these things about that rebuild:
+
+- An edit in the marker's own slot, before the marker, is among those rows.
+- The audience waits too when the log *accepts* an edit that the migration had
+  seen refused. The marker counts as having read it, so it would be gone with no
+  lost value.
+- A circle's migration may have read the store. What the store accepts in a
+  device's own state is certain once the store is raised, so the store is raised
+  first, and a circle's rebuild leaves out what the store refused.
+- The migration may leave a row as it was this time, where the first run had made
+  or deleted it. A later edit names a generation of it that the row doesn't have.
+  Such an edit is dropped when it names a migration write as the source of that
+  generation. The merge would refuse the slot.
+- An edit of the store that a migration captured and that the store then doesn't
+  count makes the circles' rebuilds wait until the store is shared
+  (`capturedFirst`). A rebuilt circle has no record of what its migration read
+  there, so a later verdict couldn't make it wait again.
+- A device that loads an older version again, after a raise to it or from a
+  snapshot, keeps its markers (`waitAt`). A new marker would come after its later
+  edits, which are in the new form, and the rebuild would lose them.
+- A circle can be ahead of the store. Its rebuild first takes the store's rows
+  through the device's own markers up to the circle's version, each at its place
+  (`storeSteps`). Otherwise the circle's migration would not read an edit of the
+  store that the device made between two markers.
+- A device that updates again ends the raise that it had prepared at the older
+  version (`migrationEndsRaise`). Landing after another device's newer marker, that
+  raise would have rows that a rebuild under the marker doesn't start from, and a
+  genuine edit would stop a device.
 
 [OwnState.lean](queue/CovenQueue/OwnState.lean) proves, over the same functions:
 
@@ -168,12 +205,20 @@ stop the raise's slot.
 - **The slots below a raise count the same** whether the raise's snapshot
   covers them or a loading device reads them after it, when their stops are at
   the raise (`dated_applyPart`).
+- **Each kind of migration is covered**: a rewrite, a delete, a new row and a
+  value from another row (`migrateRow_follows`).
 
 `shared_log_search.sh` runs [SharedLogRunner.lean](queue/SharedLogRunner.lean),
 which searches random sequences for one after which a promise fails. The
 promises are that devices show the same rows and the same lost edits, that no
-device stops, that each sends its writes, and that a device that starts from
-any usable snapshot ends the same. The search also checks that the running log
+device stops, that each sends its writes, that a device that starts from
+any usable snapshot ends the same, that no migration behind a raise had read an
+edit that the log refused, and that no accepted edit is gone without a record. A
+forged edit is left out of the promise on refused edits: a device's own state may
+accept one that the shared state refuses, and its author could have written that
+value openly. An
+audience may wait for good while the app's migration can't run over its landed
+rows. The search also checks that the running log
 gives `genuine_counts` its answer, which the proof takes from `History`.
 Each `shared_log_without_<rule>` runs a short sequence that breaks a promise
 without that rule. Some devices forge edits: they name a source that they don't
@@ -188,10 +233,10 @@ load queued the marker would stop the sync
 (`markerAwaitsRegistration`).
 
 The model has one row in each audience, no foreign keys, no owners, no resets
-and no removed devices. A migration drops or rewrites columns, and its
-converters accept or drop an old part. The model never refuses a
-migration's own changes. It doesn't model an app CHECK that refuses a converted
-edit.
+and no removed devices. A migration drops or rewrites columns, sets a value from
+the row or from the store's, deletes a row by its value, makes one, or can't run
+over some rows. Its converters accept or drop an old part. The model has no app
+CHECK that refuses a converted edit.
 
 ## Checking and Rust comparison
 

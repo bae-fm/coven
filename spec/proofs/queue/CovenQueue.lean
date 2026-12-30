@@ -13,5 +13,7 @@ import CovenQueue.Examples
 import CovenQueue.DataExamples
 import CovenQueue.AtomicReceive
 import CovenQueue.AudienceState
+import CovenQueue.LogReading
+import CovenQueue.DeviceSteps
 import CovenQueue.SharedLog
 import CovenQueue.OwnState

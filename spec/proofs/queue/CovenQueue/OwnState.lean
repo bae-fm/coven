@@ -19,6 +19,8 @@ that the search runs, that the devices still agree on which sources count:
   no verdict changes, before a raise lands too;
 * `dated_applyPart`: a device that loads a raise's snapshot has the verdicts of
   its writer.
+* `migrateRow_follows`: whatever a migration does to the row, its device's state
+  still follows from the shared one, which `History` asks of each raise.
 -/
 
 namespace CovenQueue.SharedLog
@@ -190,6 +192,9 @@ inductive Follows (r : Nat) : AState → AState → Prop
   /-- A migration of a row with no title, or that doesn't rewrite titles. -/
   | columns {s t} (shape : Nat) (u : List WId) : Follows r s t →
       Follows r s ({ t with shape, color := none }.close .pending u)
+  /-- What a migration read and did is noted. -/
+  | noted {s t v} : Follows r s t → v.kept = t.kept → v.accepted = t.accepted → v.holders = t.holders →
+      Follows r s v
   | dated {s t} (slot : Nat) : Follows r s t → r < slot → Follows r s (t.dated slot)
   | forget {s t} (through : Nat) : Follows r s t → through ≤ r → Follows r s (t.forget through)
 
@@ -276,6 +281,8 @@ theorem Follows.keeps {r : Nat} {s t : AState} (h : Follows r s t) :
     · exact .inr (.inl h)
     · cases h
     · exact .inr (.inr (.inr h))
+  | noted _ kept accepted holders ih =>
+    simp only [AState.counts, kept, accepted, holders] at ih ⊢; exact ih
   | dated slot _ lt ih =>
     simp only [dated_counts_mono lt]; exact ih
   | forget through _ below ih =>
@@ -350,6 +357,8 @@ theorem Follows.well {r : Nat} {s t : AState} (h : Follows r s t) (well : Well s
       unfold closing; rw [ite_eq_right]
       rw [close_holders] at h
       simp [same, h]
+  | noted _ kept accepted holders ih =>
+    exact ⟨by rw [kept, accepted]; exact ih.sound, by unfold Holding; rw [kept, holders]; exact ih.holding⟩
   | @dated t slot _ _ ih =>
     constructor
     · intro k mem yes
@@ -392,6 +401,7 @@ theorem Follows.trans {r : Nat} {s t v : AState} (a : Follows r s t) (b : Follow
   | refl => exact a
   | change _ c late un new ih => exact .change ih c late un fun old => new (a.keeps.2.2.2 _ old)
   | columns shape u _ ih => exact .columns shape u ih
+  | noted _ kept accepted holders ih => exact .noted ih kept accepted holders
   | dated slot _ lt ih => exact .dated slot ih lt
   | forget through _ below ih => exact .forget through ih below
 
@@ -416,6 +426,74 @@ theorem convertRow_follows {r : Nat} {s t : AState} (h : Follows r s t) (shape :
     · cases h
     · exact .inl (.inr (.inr (.inr h)))
   · exact .columns shape u h
+
+theorem close_unended {s : AState} {w : WId} {u : List WId} (e : Stop) (mine : w ∈ u) (un : Unended s w) :
+    Unended (s.close e u) w := by
+  intro k mem same
+  rw [close_kept] at mem
+  obtain ⟨j, inside, rfl⟩ := List.mem_map.mp mem
+  have name : j.w = w := (closing_same ..).1.symm.trans same
+  have stays : closing s e u j = j := by unfold closing; rw [ite_eq_right]; simp [name, mine]
+  rw [stays]; exact un j inside name
+
+theorem record_unended {s : AState} {w : WId} (un : Unended s w) : Unended (s.record w true) w := by
+  intro k mem same
+  rw [record_kept] at mem
+  split at mem
+  · exact un k mem same
+  · rcases List.mem_append.mp mem with old | here
+    · exact un k old same
+    · simp only [List.mem_singleton] at here; subst here; exact ⟨rfl, rfl⟩
+
+theorem convertRow_unended {s : AState} {w : WId} {u : List WId} (shape : Nat) (form : Option Nat) (ts : Nat)
+    (mine : w ∈ u) (un : Unended s w) : Unended (s.convertRow shape form w ts u) w := by
+  unfold AState.convertRow
+  split
+  · exact close_unended _ mine (record_unended (s := { s with shape, color := none, title := _ }) un)
+  · exact close_unended _ mine (s := { s with shape, color := none }) un
+
+/-- **Whatever a migration does to the row**, a rewrite, a delete, a new row or a
+value from another row, is such a step. `u` has the migration write, which has no
+slot yet. -/
+theorem migrateRow_follows {r : Nat} {s t : AState} (h : Follows r s t) (a shape : Nat) (e : Effect)
+    (store : Option AState) (first w : WId) (ts : Nat) {u : List WId} (mine : w ∈ u) (un : Unended t w)
+    (new : w ∉ s.accepted) : Follows r s (t.migrateRow a shape e store first w ts u) := by
+  have whole : ∀ m v : AState, Follows r s m → Unended m w → v.kept = m.kept → v.accepted = m.accepted →
+      (∀ x ∈ v.holders, x ∈ m.holders ∨ x = w) → Follows r s ((v.record w true).close .pending u) :=
+    fun m v follows un kept accepted holders =>
+      .change follows (changed_of _ _ kept accepted fun x h => (holders x h).imp id (⟨·, rfl⟩)) rfl un new
+  unfold AState.migrateRow
+  extract_lets from_ t'
+  have h' : Follows r s t' := .noted h rfl rfl rfl
+  have un' : Unended t' w := un
+  split
+  · rename_i deletes gone titled c d label present
+    split
+    · refine whole t' _ h' un' rfl rfl fun x h => ?_
+      have here : x ∈ [w] := h
+      exact .inr (by simpa using here)
+    · have hc : Follows r s c := convertRow_follows h' shape e.form w ts u un' new
+      have hd : Follows r s d ∧ Unended d w := by
+        have uc : Unended c w := convertRow_unended shape e.form ts mine un'
+        show Follows r s (if titled = true then _ else _) ∧ Unended (if titled = true then _ else _) w
+        split
+        · exact ⟨.noted hc rfl rfl rfl, uc⟩
+        · exact ⟨hc, uc⟩
+      cases label with
+      | some v =>
+        refine whole d _ hd.1 hd.2 rfl rfl fun x h => ?_
+        rw [mem_holders] at h ⊢
+        rcases h with h | h | h | ⟨y, eq, set⟩
+        · exact .inl (.inl h)
+        · exact .inl (.inr (.inl h))
+        · exact .inl (.inr (.inr (.inl h)))
+        · cases eq; exact .inr set.symm
+      | none => exact hd.1
+  · split
+    · refine whole t' _ h' un' rfl rfl fun x h => ?_
+      have here : x ∈ [w, w] := h
+      exact .inr (by simpa using here)
+    · exact convertRow_follows h' shape none w ts u un' new
 
 /-- **One audience's shared state at each slot.** `left k` is none at a slot
 that every device reads on through, and at a raise it is the slot where the

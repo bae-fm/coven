@@ -31,8 +31,9 @@ def Search.kinds (c : Search) (W : World) : List (Nat × List Event) :=
     else []
   writes ++
     [(2, devs.map .read), (4, devs.map .pass), (4, each fun d a => [.take d a, .raise d a]),
-     (2, devs.flatMap fun d => ((List.range (c.setting.app.length + 2)).filter (· > W.devs[d]!.app)).map (.update d)),
+     (2, devs.flatMap fun d => ((List.range (c.setting.app.length + 2)).filter fun v => v > W.devs[d]!.app && !c.setting.old.contains d).map (.update d)),
      (1, each fun d a => [.snapshot d a]), (1, devs.map .reload),
+     (if c.setting.limited then 3 else 0, devs.flatMap fun d => devs.flatMap fun e => [.role d e false, .role d e true]),
      (if c.setting.late > 0 then 2 else 0, (devs.drop (c.setting.devs - c.setting.late)).flatMap fun d =>
        (List.range (c.setting.app.length + 1)).map (.join d <| · + 1)),
      (if c.setting.restores then 2 else 0, (devs.drop (c.setting.devs - c.setting.late)).flatMap fun d =>
@@ -45,7 +46,7 @@ def Search.kinds (c : Search) (W : World) : List (Nat × List Event) :=
 
 /-- What kind of failure a message is. -/
 def kind (s : String) : String :=
-  let known := ["counts", "is refused", "judged otherwise", "hasn't landed", "pending end", "its rebuild", "never sends",
+  let known := ["had", "is ahead", "which nothing refused", "its migration read", "counts", "is refused", "judged otherwise", "hasn't landed", "pending end", "its rebuild", "which the store lost", "never sends",
     "stays at", "still waits", "own state", "new device stops", "from a snapshot", "has the form", "lost edits", "shows"]
   (known.find? fun k => (s.splitOn k).length > 1).getD s
 
@@ -147,7 +148,26 @@ def scenarios : List (String × Setting) :=
    ("circleTwice", { circle with app := [omitted, {}] }), ("circleAdds", { circle with app := [dropped, adds] }),
    ("made", made), ("madeDrops", { made with app := [dropped, adds, {}] }),
    ("restores", { restores with app := [omitted] }), ("restoresDrops", { restores with app := [dropped, adds, {}] }),
-   ("restoresCircle", { restoresCircle with app := [dropped] })]
+   ("restoresCircle", { restoresCircle with app := [dropped] })] ++
+  -- each with an admins' row in the store
+  let roles : Setting := { devs := 3, limited := true }
+  let both : Setting := { circle with limited := true }
+  let labels : Migration := { labels := true }
+  let fills : Migration := { fills := true }
+  [("roles", roles), ("rolesTwice", { roles with app := [labels, {}] }), ("rolesDrops", { roles with app := [dropped, adds, labels] }),
+   ("labels", { roles with app := [labels] }), ("labelsQuiet", { roles with app := [{ labels := true, rewrites := false }] }),
+   ("deletesFirst", { roles with app := [{ deletes := some true }] }),
+   ("deletesOther", { roles with app := [{ deletes := some false }] }),
+   ("creates", { roles with app := [{ creates := true }] }),
+   ("createsLabels", { roles with app := [{ creates := true, labels := true }] }),
+   ("deletesLabels", { roles with app := [{ deletes := some true, labels := true }] }),
+   ("fills", { both with app := [fills] }), ("fillsTwice", { both with app := [fills, fills] }),
+   ("fillsMade", { made with limited := true, app := [fills, fills] }),
+   ("fillsDrops", { both with app := [{ fills := true, drops := true }] }),
+   ("fillsTwiceDrops", { both with app := [{ fills := true, drops := true }, fills] }),
+   ("fails", { roles with app := [{ fails := true }] }), ("failsTwice", { roles with app := [{ fails := true }, labels] }),
+   ("failsAlone", { roles with old := [1, 2], app := [{ fails := true }] }),
+   ("failsFills", { both with app := [{ fails := true, fills := true }] })]
 
 /-- Each rule on, and each rule off alone. -/
 def rules : List (String × Rules) :=
@@ -155,17 +175,28 @@ def rules : List (String × Rules) :=
    ("pendingEnds", { pendingEnds := false }), ("replaceKept", { replaceKept := false }),
    ("capturedByState", { capturedByState := false }), ("landedEnds", { landedEnds := false }),
    ("sharedRead", { sharedRead := false }), ("forgetPending", { forgetPending := true }),
-   ("countsItself", { countsItself := false }), ("replayAtRaise", { replayAtRaise := false }), ("rebuildCapturesMarker", { rebuildCapturesMarker := false }),
+   ("countsItself", { countsItself := false }), ("replayAtRaise", { replayAtRaise := false }),
    ("capturedAsRead", { capturedAsRead := false }),
+   ("rebuildAtMarker", { rebuildAtMarker := false }), ("rebuildInSlot", { rebuildInSlot := false }),
+   ("refusalWaits", { refusalWaits := false }), ("acceptanceWaits", { acceptanceWaits := false }),
+   ("storeCounts", { storeCounts := false }), ("storeFirst", { storeFirst := false }), ("capturedFirst", { capturedFirst := false }), ("storeVerdicts", { storeVerdicts := false }),
+   ("missingGeneration", { missingGeneration := false }), ("madeBase", { madeBase := false }),
+   ("storeSteps", { storeSteps := false }), ("migrationEndsRaise", { migrationEndsRaise := false }),
+   ("markersStay", { markersStay := false }),
    ("markerAwaitsRegistration", { markerAwaitsRegistration := false })]
 
 /-- For each rule, a short sequence that needs it: every promise is kept after
 it with each rule on, and one fails without that rule. The search found each
 and made it short. -/
 def examples : List (String × String × List Event) :=
+  -- A device updates again before its older raise lands. A device that has the
+  -- newer marker then rebuilds under it, and stops at a genuine edit.
+  [("migrationEndsRaise", "madeDrops",
+     [.update 2 2, .remove 0 0, .update 0 2, .pass 2, .pass 0, .take 2 0, .update 2 4, .update 0 4, .pass 0,
+      .raise 2 0, .pass 2, .edit 2 0 [.note]]),
   -- A change that stopped in an own state stops where the raise lands, which no
   -- write of that state had read.
-  [("pendingEnds", "converts",
+   ("pendingEnds", "converts",
      [.edit 0 0 [.color, .title], .pass 0]),
   -- A load takes the records of the snapshot whole, and none of its own state.
    ("replaceKept", "converts",
@@ -179,8 +210,8 @@ def examples : List (String × String × List Event) :=
      [.remove 1 0, .insert 1 0, .update 1 2, .pass 1, .update 2 2, .take 1 0, .raise 1 0, .pass 2,
       .edit 2 0 [.color, .title]]),
   -- A write made in an own state had read the shared one where that state left it.
-   ("sharedRead", "drops",
-     [.remove 2 0, .update 1 2, .pass 2, .pass 1, .edit 1 0 [.title]]),
+   ("sharedRead", "twiceDrops",
+     [.remove 0 0, .pass 0, .update 1 3, .read 1, .edit 1 0 [.note]]),
   -- A device keeps the changes whose stop has no slot yet.
    ("forgetPending", "converts",
      [.remove 1 0, .remove 0 0, .snapshot 1 0, .pass 0, .update 1 2, .read 2, .update 2 2, .pass 2,
@@ -194,9 +225,48 @@ def examples : List (String × String × List Event) :=
    ("replayAtRaise", "joins",
      [.snapshot 0 0, .edit 2 0 [.note], .update 1 2, .pass 1, .take 1 0, .update 2 2, .pass 2, .join 3 2,
       .pass 3, .edit 3 0 [.note], .raise 1 0, .pass 3]),
-  -- A state that a load rebuilt captures its migration alone.
-   ("rebuildCapturesMarker", "quiet",
-     [.remove 1 0, .snapshot 0 0, .insert 1 0, .update 1 2, .reload 1, .pass 1, .take 1 0, .raise 1 0]),
+  -- A rebuild migrates what landed before its marker, and not what the marker had
+  -- read, or the device's own unsent edit is gone.
+   ("rebuildAtMarker", "twice",
+     [.update 1 2, .edit 2 0 [.color, .title], .pass 1, .take 1 0, .raise 1 0, .update 2 3, .pass 2]),
+  -- The edit and the marker land in one slot.
+   ("rebuildInSlot", "roles",
+     [.snapshot 0 0, .edit 1 0 [.title], .update 1 2, .reload 1, .pass 1]),
+  -- The log refuses an edit that the migration had read.
+   ("refusalWaits", "roles",
+     [.remove 2 0, .update 2 2, .role 0 2 false, .pass 2, .take 2 0, .raise 2 0]),
+  -- It accepts one that the migration had seen refused.
+   ("acceptanceWaits", "roles",
+     [.edit 1 0 [.color, .title], .role 0 1 false, .read 1, .role 2 1 true, .update 1 2, .pass 1]),
+  -- A circle's rows took a value that the store then refuses.
+   ("storeCounts", "fills",
+     [.update 1 2, .update 2 2, .pass 2, .edit 0 0 [.color, .title], .role 1 0 false]),
+  -- Another device's raise of the store refuses it after the circle's raise.
+   ("storeFirst", "fillsMade",
+     [.prepare 0, .make 0, .admit 0 1 1, .update 1 2, .pass 1, .edit 1 0 [.title], .update 1 3, .pass 1,
+      .take 1 1, .raise 1 1]),
+  -- A circle's migration read an edit of the store that a `Drop` migration leaves
+  -- out once the store is raised.
+   ("capturedFirst", "fillsTwiceDrops",
+     [.edit 1 0 [.color, .title], .update 1 3, .update 0 3, .pass 1, .pass 0, .take 0 0, .raise 0 0, .take 1 1]),
+  -- The circle's rebuild reads the store's rows, without what the store refused.
+   ("storeVerdicts", "fillsTwice",
+     [.read 0, .update 0 2, .edit 0 0 [.note, .title], .update 0 3, .update 1 3, .pass 1, .pass 0, .take 1 0,
+      .raise 1 0]),
+  -- The rebuilt migration doesn't make the row that a later edit changes.
+   ("missingGeneration", "creates",
+     [.remove 0 0, .update 0 2, .edit 0 0 [.note, .title], .update 1 2, .role 2 0 false, .pass 0, .role 1 0 true]),
+  -- A circle ahead of the store: the device's edit of the store came after its
+  -- marker of the circle's version.
+   ("storeSteps", "fillsMade",
+     [.update 1 2, .edit 1 0 [.note], .update 2 2, .update 1 3, .prepare 2, .update 2 3, .pass 1, .make 2,
+      .admit 2 1 1]),
+  -- A row that the device made in its own new circle.
+   ("madeBase", "fillsMade",
+     [.prepare 1, .update 1 2, .make 1, .edit 1 0 [.title], .insert 1 1]),
+  -- An edit made after the marker, when a load at the older version follows.
+   ("markersStay", "rolesTwice",
+     [.remove 1 0, .update 1 3, .snapshot 2 0, .insert 1 0, .reload 1, .pass 1]),
   -- A captured write takes the converters that its migration gave it.
    ("capturedAsRead", "quiet",
      [.update 1 2, .edit 0 0 [.note, .title], .pass 1, .take 1 0, .raise 1 0, .update 0 2]),

@@ -45,6 +45,8 @@ structure Part where
   gen : Nat
   sets : List (Col × Val)
   srcs : List WId
+  /-- The one of them that supplied the row's generation. -/
+  made : Option WId := none
   deriving BEq, Hashable, Repr, Inhabited
 
 structure Write where
@@ -98,6 +100,14 @@ structure AState where
   kept : List Kept := []
   /-- The changes that didn't count. -/
   lost : List WId := []
+  /-- Those of them that the log refused: a role or a dropped source did, and no
+  `Drop` migration (§9.5). -/
+  refused : List WId := []
+  /-- Not a fact that a device has: the migration writes that changed the row. -/
+  did : List WId := []
+  /-- Not a fact that a device has: the writes, with their audience, whose
+  values or changes a migration of the row read. -/
+  read : List (Nat × WId) := []
   /-- Not a fact that a device has: each change this history accepted, whether
   its record is kept or forgotten. The promises are stated with it. -/
   accepted : List WId := []
@@ -198,6 +208,64 @@ def AState.convertRow (s : AState) (shape : Nat) (form : Option Nat) (w : WId) (
     ({ s with shape, color := none, title := some ⟨{ t.val with form }, w, ts⟩ }.record w true).close
       .pending unlanded
   | _, _ => { s with shape, color := none }.close .pending unlanded
+
+/-- What a breaking migration does to the row besides dropping `color`. -/
+structure Effect where
+  /-- It rewrites the title to the form of this version. -/
+  form : Option Nat := none
+  /-- It sets `note` to the title. -/
+  labels : Bool := false
+  /-- It sets `note` to the title of the store's row. -/
+  fills : Bool := false
+  /-- It deletes the row whose title is the first one (`true`), or whose title is
+  another one (`false`). -/
+  deletes : Option Bool := none
+  /-- It makes the row when there is none. -/
+  creates : Option Nat := none
+  deriving BEq, Hashable, Repr, Inhabited
+
+/-- Whether the migration reads or changes any row. -/
+def Effect.idle (e : Effect) : Bool :=
+  e.form.isNone && !e.labels && !e.fills && e.deletes.isNone && e.creates.isNone
+
+/-- What the row of audience `a` shows, as a migration reads it: the write that
+typed its title, or the write that ended the row. -/
+def AState.shows (s : AState) (a : Nat) : List (Nat × WId) :=
+  match s.title with
+  | some t => [(a, t.val.typed)]
+  | none => ((s.supply.map (·.1)).toList).map (a, ·)
+
+/-- **A breaking migration's whole effect** on the row of audience `a`, under the
+migration write `w`. `store` is the store's row, for a circle's. -/
+def AState.migrateRow (s : AState) (a shape : Nat) (e : Effect) (store : Option AState) (first w : WId)
+    (ts : Nat) (unlanded : List WId) : AState :=
+  let from_ := if e.idle then [] else s.shows a ++ if e.fills then (store.map (·.shows 0)).getD [] else []
+  let s := { s with read := s.read ++ from_.filter (!s.read.contains ·) }
+  if s.present then
+    let deletes := match e.deletes, s.title with
+      | some b, some t => (t.val.typed == first) == b
+      | _, _ => false
+    if deletes then
+      let s := { s with shape, gen := s.gen + 1, supply := some (w, ts), title := none, color := none, note := none,
+                        did := s.did ++ [w] }
+      (s.record w true).close .pending unlanded
+    else
+      let titled := e.form.isSome && s.title.isSome
+      let s := s.convertRow shape e.form w ts unlanded
+      let s := if titled then { s with did := s.did ++ [w] } else s
+      let label := if e.labels then s.title.map (·.val)
+        else if e.fills then (store.bind (·.title)).map (·.val) else none
+      match label with
+      | some v => ({ s with note := some ⟨{ v with form := shape }, w, ts⟩, did := s.did ++ [w] }.record
+          w true).close .pending unlanded
+      | none => s
+  else match e.creates with
+    | some form =>
+      let s := { s with shape, gen := s.gen + 1, supply := some (w, ts), color := none, note := none,
+                        title := some ⟨⟨w, form⟩, w, ts⟩,
+                        did := s.did ++ [w] }
+      (s.record w true).close .pending unlanded
+    | none => s.convertRow shape none w ts unlanded
 
 /-- **A load of a raise's snapshot** gives each pending end the raise's slot. -/
 def AState.dated (s : AState) (slot : Nat) : AState :=
