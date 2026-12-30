@@ -248,7 +248,7 @@ async fn newly_readable() -> (Value, Value) {
         .await
         .unwrap();
     let snapshot =
-        coven_format::test_utils::only_file(&ana.history().await.announcements[&snapshot]);
+        coven_format::test_utils::newest_file(&ana.history().await.announcements[&snapshot]);
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     during_load(&ben, path, async {
         let during = ben

@@ -671,6 +671,7 @@ async fn waiting_for_a_snapshot_reader_keeps_the_writer_available() {
             reader
                 .write_snapshot(
                     id(Audience::Store),
+                    None,
                     |_| Ok(()),
                     move |_| {
                         if let Some(started) = started.take() {

@@ -3,15 +3,14 @@
 use crate::test_support::records;
 use crate::StoreDatabase;
 use coven_format::admin::SnapshotId;
-use coven_format::authorship::{AttestedLeaf, Evidence, Leaf};
 use coven_format::snapshot::SnapshotDecoder;
-use coven_format::snapshot::{section, SnapshotHeader, SnapshotRecord};
+use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
 use coven_format::snapshot_rows::{AppliedWrite, Stop};
 use coven_format::value::Value;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{Audience, WriteId};
 use coven_merge::{MergeError, Timestamp, WriteOracle};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -139,6 +138,15 @@ pub async fn frames_for(database: &StoreDatabase, id: SnapshotId) -> SnapshotFra
 
 /// The snapshot of the database as it stands, without applying its queue.
 pub async fn capture(database: &StoreDatabase, id: SnapshotId) -> SnapshotFrames {
+    capture_after(database, id, None).await
+}
+
+/// The file `id` of the database as it stands, that it adds to `earlier`.
+async fn capture_after(
+    database: &StoreDatabase,
+    id: SnapshotId,
+    earlier: Option<coven_format::next_file::EarlierSnapshot>,
+) -> SnapshotFrames {
     let frames = Arc::new(Mutex::new(Vec::new()));
     let metadata = Arc::new(Mutex::new(None));
     let output = frames.clone();
@@ -146,6 +154,7 @@ pub async fn capture(database: &StoreDatabase, id: SnapshotId) -> SnapshotFrames
     database
         .write_snapshot(
             id,
+            earlier,
             move |header| {
                 *start.lock().unwrap() = Some(prefix(header));
                 Ok(())
@@ -294,126 +303,31 @@ async fn load_source(
 }
 
 /// The file numbered `number` that `database` writes of the store's slots
-/// after `after`: the records of the rows that it marked past that slot, of
-/// all those that its whole snapshot has, and the writes, columns and evidence
-/// that these records need. An evidence record stays whole when it opens a leaf
-/// of a marked row.
+/// after `after`, beside one of the slots before that lists far more rows.
 pub async fn file_after(database: &StoreDatabase, after: u64, number: u64) -> SnapshotFrames {
-    let marked: BTreeSet<(String, Vec<u8>)> = database.inspect_writer(|db, _| {
-        db.query(
-            "SELECT table_name,key FROM _coven_changed_rows WHERE audience=?1 AND slot>?2",
-            sqlive::rusqlite::params![Audience::Store, after.to_be_bytes()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap()
-        .into_iter()
-        .collect()
-    });
-    let id = SnapshotId { number, ..id(Audience::Store) };
-    let (mut header, mut records) = decode(&capture(database, id).await);
-    if after > 0 {
-        let row = |row: &coven_merge::RowId| marked.contains(&(row.table.clone(), row.key.clone()));
-        records.retain(|record| match record {
-            SnapshotRecord::Listed(_) => false,
-            SnapshotRecord::Merge(merged) => row(merged.state.row()),
-            SnapshotRecord::Loss(loss) => row(&loss.row),
-            SnapshotRecord::PastChange(past) => row(&past.change.row),
-            SnapshotRecord::Creation(creation) => row(&creation.row),
-            SnapshotRecord::Admin(admin) => admin.original.slot.get() > after,
-            SnapshotRecord::KeyCopy(slot) | SnapshotRecord::Announcement(slot) => {
-                slot.slot.get() > after
-            }
-            SnapshotRecord::Column(column) => {
-                marked.iter().any(|(table, _)| *table == column.table)
-            }
-            SnapshotRecord::Evidence(evidence) => opened_rows(evidence).iter().any(row),
-            SnapshotRecord::Write(_) | SnapshotRecord::Claim(_) | SnapshotRecord::Migration(_) => {
-                true
-            }
-        });
-        keep_needed_writes(&mut records, after);
-        let listed = records
-            .iter()
-            .position(|record| record.section() > section::LISTED)
-            .unwrap_or(records.len());
-        records.splice(
-            listed..listed,
-            marked.iter().map(|(table, key)| {
-                SnapshotRecord::Listed(coven_format::snapshot_rows::ListedRow {
-                    table: table.clone(),
-                    key: key.clone(),
-                })
-            }),
-        );
-    }
-    header.after = after;
-    encode(header, records)
-}
-
-/// The rows whose creation or cells `evidence` opens.
-fn opened_rows(evidence: &Evidence) -> Vec<coven_merge::RowId> {
-    match evidence {
-        Evidence::Write(write) => {
-            let leaves = write.proof.revealed.iter().map(|(_, leaf)| Leaf::decode(leaf).unwrap());
-            leaves.map(|leaf| leaf.row().clone()).collect()
-        }
-        Evidence::Attestation(attestation) => {
-            let leaves = attestation.proof.revealed.iter();
-            leaves.map(|(_, leaf)| AttestedLeaf::decode(leaf).unwrap().leaf.row().clone()).collect()
-        }
-    }
-}
-
-/// Take from `records` the applied writes that a file of the slots after
-/// `after` doesn't need: those in an earlier slot that no other record names,
-/// but for the last one of each device and the one with the latest timestamp.
-fn keep_needed_writes(records: &mut Vec<SnapshotRecord>, after: u64) {
-    let named = Named::default();
-    for record in records.iter() {
-        record.validate_coverage(u64::MAX, &named).unwrap();
-    }
-    let named = named.0.into_inner();
-    let writes = || {
-        records.iter().filter_map(|record| match record {
-            SnapshotRecord::Write(write) => Some(write),
-            _ => None,
-        })
+    let file = if after == 0 {
+        capture_after(database, SnapshotId { number, ..id(Audience::Store) }, None).await
+    } else {
+        file_beside(database, after, 1_000, number).await
     };
-    let last: BTreeMap<DeviceId, u64> =
-        writes().map(|write| (write.id.device, write.id.number)).collect();
-    let latest = writes().map(|write| write.timestamp).max();
-    records.retain(|record| match record {
-        SnapshotRecord::Write(write) => {
-            write.slot.get() > after
-                || named.contains(&write.id)
-                || last[&write.id.device] == write.id.number
-                || latest == Some(write.timestamp)
-        }
-        _ => true,
-    });
+    assert_eq!(file.prefix.after, after);
+    file
 }
 
-/// The writes that a record's check asks for.
-#[derive(Default)]
-struct Named(std::cell::RefCell<BTreeSet<WriteId>>);
-impl WriteOracle for Named {
-    type Error = coven_format::Error;
-    fn timestamp(&self, _: WriteId) -> Result<Option<Timestamp>, coven_format::Error> {
-        unreachable!("a check of coverage reads no timestamp")
-    }
-    fn had_read(&self, _: WriteId, _: WriteId) -> Result<bool, coven_format::Error> {
-        unreachable!("a check of coverage compares no writes")
-    }
-}
-impl coven_format::snapshot::WriteSlots for Named {
-    fn slot(&self, id: WriteId) -> Result<Option<coven_merge::Slot>, coven_format::Error> {
-        self.0.borrow_mut().insert(id);
-        Ok(Some(coven_merge::slot(1)))
-    }
-    fn landed(&self, id: WriteId) -> Result<bool, coven_format::Error> {
-        self.0.borrow_mut().insert(id);
-        Ok(true)
-    }
+/// The file numbered `number` that `database` writes of the store beside a whole
+/// one of the slots through `through` that lists `rows` rows.
+pub async fn file_beside(
+    database: &StoreDatabase,
+    through: u64,
+    rows: u64,
+    number: u64,
+) -> SnapshotFrames {
+    let mut whole = coven_format::test_utils::announcement().files()[0].clone();
+    (whole.after, whole.through, whole.rows) = (0, through, rows);
+    let barred = Default::default();
+    let earlier =
+        coven_format::next_file::EarlierSnapshot { covers: through, files: vec![whole], barred };
+    capture_after(database, SnapshotId { number, ..id(Audience::Store) }, Some(earlier)).await
 }
 
 /// The snapshot file with `header`, but for its counts, and `records`.

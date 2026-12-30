@@ -52,7 +52,7 @@ async fn snapshotted() -> Snapshotted {
     let announcement = ana.history().await.announcements[&slot].clone();
     let path = coven_sync_objects::snapshot_object::path(
         group.store,
-        &coven_format::test_utils::only_file(&announcement),
+        &coven_format::test_utils::newest_file(&announcement),
     )
     .unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
@@ -153,7 +153,7 @@ async fn damaged_bytes_as_announced_are_refused(damage: Damage) {
     hash.update(&stored);
     let digest = *hash.finish().as_bytes();
     let announcement =
-        coven_format::test_utils::with_only_file(snapshotted.announcement.clone(), |file| {
+        coven_format::test_utils::with_newest_file(snapshotted.announcement.clone(), |file| {
             (file.size, file.digest) = (stored.len() as u64, digest)
         });
     let before = rows(snapshotted.ben.database()).await;

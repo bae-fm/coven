@@ -379,6 +379,12 @@ impl SnapshotRecord {
         Ok(())
     }
 
+    /// Each write that this record names.
+    pub fn writes(&self) -> impl Iterator<Item = WriteId> {
+        let (timed, identities) = self.named_writes();
+        timed.into_iter().chain(identities)
+    }
+
     /// The writes this record names, each of which the snapshot must cover:
     /// those whose timestamp or slot a loader and later merges read, and
     /// those it names only as identities.

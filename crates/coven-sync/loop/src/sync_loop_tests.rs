@@ -716,7 +716,9 @@ async fn a_pass_whose_install_fails_signs_nothing_with_the_retired_pair(captured
     assert!(ana.storage.status(&floor).await.unwrap().is_none());
 
     let bound = ana.database().applied_slot().await.unwrap();
-    group.clock.set(std::time::UNIX_EPOCH + GRACE * 2);
+    // The floor waits for a store snapshot under the store's new key, which
+    // slots older than grace ask for.
+    group.clock.advance(GRACE + std::time::Duration::from_secs(1));
     for _ in 0..4 {
         ana.sync.pass().await.unwrap();
     }
@@ -744,6 +746,9 @@ async fn a_floor_captured_before_a_replacement_is_proposed_again() {
 
     ana.sync.keys().replace_member_keys().await.unwrap();
     let bound = ana.database().applied_slot().await.unwrap();
+    // The entry replaced the store's key too, and the floor waits for a store
+    // snapshot under the new one, which slots older than grace ask for.
+    group.clock.advance(GRACE + std::time::Duration::from_secs(1));
     for _ in 0..3 {
         ana.sync.pass().await.unwrap();
     }

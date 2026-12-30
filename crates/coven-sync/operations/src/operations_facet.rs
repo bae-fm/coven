@@ -15,6 +15,8 @@ pub(crate) mod access_key_wait;
 pub(crate) mod key_preparation;
 #[path = "sequence_operations.rs"]
 pub(crate) mod sequence_operations;
+#[path = "snapshot_announcing.rs"]
+pub(crate) mod snapshot_announcing;
 #[path = "snapshot_capture.rs"]
 pub(crate) mod snapshot_capture;
 #[path = "snapshot_metadata.rs"]
@@ -48,6 +50,8 @@ pub struct Operations {
     device: coven_foundation::id_source::DeviceId,
     /// The retry schedule of this installation.
     waits: Arc<coven_sync_base::RetryWaits>,
+    /// The clock that the age of a stored snapshot file is read by.
+    clock: coven_foundation::clock::ClockRef,
 }
 
 impl Operations {
@@ -62,8 +66,9 @@ impl Operations {
         directory: coven_foundation::files::StoreDir,
         device: coven_foundation::id_source::DeviceId,
         waits: Arc<coven_sync_base::RetryWaits>,
+        clock: coven_foundation::clock::ClockRef,
     ) -> Self {
-        Self { history, sequence, database, storage, keys, member, directory, device, waits }
+        Self { history, sequence, database, storage, keys, member, directory, device, waits, clock }
     }
 
     /// The front of every pass: the sequence's reads and send, then the

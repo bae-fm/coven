@@ -737,16 +737,16 @@ async fn an_ordinary_announcement_forgets_the_slot_sizes_it_covers() {
             })
         })
     };
-    assert_eq!(db.snapshot_slot_bytes(Audience::Store, 0, None).await.unwrap(), 300);
+    assert_eq!(db.snapshot_slot_bytes(Audience::Store, 0).await.unwrap(), 300);
 
     announce(4, 3, coven_format::sequence::Purpose::Raise(1)).await.unwrap();
     assert_eq!(counted(), [3, 3]);
     announce(5, 2, coven_format::sequence::Purpose::Ordinary).await.unwrap();
     assert_eq!(counted(), [1, 1]);
     // Slot 3's writes and the two announcement slots, of 10 bytes each.
-    assert_eq!(db.snapshot_slot_bytes(Audience::Store, 2, None).await.unwrap(), 120);
+    assert_eq!(db.snapshot_slot_bytes(Audience::Store, 2).await.unwrap(), 120);
     assert_eq!(
-        db.snapshot_slot_bytes(Audience::Store, 0, None).await.unwrap(),
+        db.snapshot_slot_bytes(Audience::Store, 0).await.unwrap(),
         120,
         "the slots the snapshot covers count nothing"
     );

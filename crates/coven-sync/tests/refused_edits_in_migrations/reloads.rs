@@ -84,7 +84,7 @@ async fn a_reload_from_before_the_migration_ends() {
     let new = App::new(UPPER);
     let slot = ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     ben.sync.pass().await.unwrap();
-    let id = coven_format::test_utils::only_file(&ben.history().await.announcements[&slot]);
+    let id = coven_format::test_utils::newest_file(&ben.history().await.announcements[&slot]);
     let path = coven_sync_objects::snapshot_object::path(group.store, &id).unwrap();
     let read_failures = [(path, StorageFailure::PermissionDenied)].into();
     ben.storage.set_faults(Faults { read_failures, ..Faults::none() }).await;

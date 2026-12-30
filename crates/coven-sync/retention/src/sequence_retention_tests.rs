@@ -310,16 +310,16 @@ async fn superseded_snapshots_wait_for_replacement_grace_and_floor_release() {
     let group = RetentionGroup::new();
     let ana = group.created().await;
     let first = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
-    let old = coven_format::test_utils::only_file(
+    let old = coven_format::test_utils::newest_file(
         &ana.history.lock().await.history().announcements[&first],
     );
     let path = coven_sync_objects::snapshot_object::path(group.store, &old).unwrap();
+    // The next file is whole, and takes the place of the first.
+    group.age_snapshot_files();
     ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     ana.retention.pass().await.unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_some());
-    group
-        .clock
-        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+    group.clock.advance(coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.retention.pass().await.unwrap();
     ana.retention.pass().await.unwrap();
     assert!(
@@ -338,14 +338,14 @@ async fn a_failed_snapshot_deletion_resumes_its_recorded_body_after_reopening() 
     let group = RetentionGroup::new();
     let ana = group.created().await;
     let first = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
-    let old = coven_format::test_utils::only_file(
+    let old = coven_format::test_utils::newest_file(
         &ana.history.lock().await.history().announcements[&first],
     );
     let path = coven_sync_objects::snapshot_object::path(group.store, &old).unwrap();
+    // The next file is whole, and takes the place of the first.
+    group.age_snapshot_files();
     ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
-    group
-        .clock
-        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+    group.clock.advance(coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.storage
         .set_faults(Faults {
             delete_failures: [(path.clone(), coven_storage::StorageFailure::PermissionDenied)]
@@ -669,7 +669,7 @@ async fn daily_snapshots(compare: bool) -> Vec<coven_sync_base::test_support::Le
         published.push((
             slot,
             announcement.covers,
-            coven_format::test_utils::only_file(&announcement),
+            coven_format::test_utils::newest_file(&announcement),
         ));
         let current = session.floor().map_or(1, |floor| floor.header.first.get());
         let proposal = ana.retention.propose_floor(&session, &group.ring).await.unwrap();
@@ -719,8 +719,9 @@ async fn daily_snapshots(compare: bool) -> Vec<coven_sync_base::test_support::Le
             let body = coven_sync_objects::snapshot_object::path(group.store, snapshot).unwrap();
             assert_eq!(
                 group.storage.status(&body).await.unwrap().is_some(),
-                index + 7 >= day,
-                "day {day}, snapshot {index}: keep bodies until a replacement passes grace"
+                index == 0 || index + 7 >= day,
+                "day {day}, snapshot {index}: keep the whole file, and each other one until a \
+                 replacement passes grace"
             );
         }
     }
@@ -766,15 +767,15 @@ async fn a_gone_devices_snapshot_the_floor_names_stays_until_the_floor_moves_on(
     .unwrap()
     .expect("the phone's pass writes a floor");
     assert_eq!(floor.header.snapshots, [announced]);
-    let id = coven_format::test_utils::only_file(
+    let id = coven_format::test_utils::newest_file(
         &phone.history.lock().await.history().announcements[&announced],
     );
     let body = coven_sync_objects::snapshot_object::path(group.store, &id).unwrap();
     ben.retention.pass().await.unwrap();
+    // Ben's file is whole, and takes the place of the phone's.
+    group.age_snapshot_files();
     ben.operations.snapshot(Audience::Store).await.unwrap();
-    group
-        .clock
-        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+    group.clock.advance(coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     laptop
         .operations
         .administer(coven_format::admin::StoreChange::RemoveDevice { device: phone.device })
@@ -817,7 +818,7 @@ async fn a_gone_devices_unannounced_snapshot_is_deleted_by_the_device_responsibl
     let laptop = group.laptop(&phone).await;
     let announced = phone.operations.snapshot(Audience::Store).await.unwrap();
     phone.retention.pass().await.unwrap();
-    let id = coven_format::test_utils::only_file(
+    let id = coven_format::test_utils::newest_file(
         &phone.history.lock().await.history().announcements[&announced],
     );
     let named = coven_sync_objects::snapshot_object::path(group.store, &id).unwrap();

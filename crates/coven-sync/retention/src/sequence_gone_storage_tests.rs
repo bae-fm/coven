@@ -106,8 +106,10 @@ async fn a_gone_devices_body_only_a_forgotten_announcement_named_goes() {
     for (id, title) in [("one", "first"), ("two", "second")] {
         insert(phone.database(), id, title).await;
         phone.retention.pass().await.unwrap();
+        // The second file is whole, and takes the place of the first.
+        group.age_snapshot_files();
         let slot = phone.operations.snapshot(Audience::Store).await.unwrap();
-        let id = coven_format::test_utils::only_file(
+        let id = coven_format::test_utils::newest_file(
             &phone.history.lock().await.history().announcements[&slot],
         );
         bodies.push(coven_sync_objects::snapshot_object::path(group.store, &id).unwrap());
@@ -126,9 +128,7 @@ async fn a_gone_devices_body_only_a_forgotten_announcement_named_goes() {
     };
     assert_eq!(listings(), 1);
     assert!(group.storage.status(&bodies[0]).await.unwrap().is_some(), "not replaced yet");
-    group
-        .clock
-        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+    past_grace(&group);
     laptop.retention.pass().await.unwrap();
     assert_eq!(listings(), 2, "forgetting the announcement lists the folder again");
     assert!(group.storage.status(&bodies[0]).await.unwrap().is_none());
@@ -140,9 +140,7 @@ async fn a_gone_devices_body_only_a_forgotten_announcement_named_goes() {
 
 /// Past grace, so every announcement made before it is mature.
 fn past_grace(group: &RetentionGroup) {
-    group
-        .clock
-        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+    group.clock.advance(coven_sync_base::GRACE + std::time::Duration::from_secs(1));
 }
 
 /// The slots of the original slots `device` keeps.
@@ -267,6 +265,8 @@ async fn a_forgotten_announcements_body_goes_with_the_listing_of_its_folder() {
     for (id, title) in [("one", "first"), ("two", "second")] {
         insert(ana.database(), id, title).await;
         ana.retention.pass().await.unwrap();
+        // The second file is whole, and takes the place of the first.
+        group.age_snapshot_files();
         let slot = ana.operations.snapshot(Audience::Store).await.unwrap();
         bodies.push(announced_body(&group, &ana, slot).await);
     }
@@ -303,6 +303,8 @@ async fn a_listing_leaves_a_body_its_operation_has_yet_to_announce() {
     for (id, title) in [("one", "first"), ("two", "second")] {
         insert(ana.database(), id, title).await;
         ana.retention.pass().await.unwrap();
+        // The second file is whole, and takes the place of the first.
+        group.age_snapshot_files();
         let slot = ana.operations.snapshot(Audience::Store).await.unwrap();
         bodies.push(announced_body(&group, &ana, slot).await);
     }
@@ -370,7 +372,7 @@ async fn announced_body(
     device: &RetentionDevice,
     slot: coven_merge::Slot,
 ) -> ObjectPath {
-    let id = coven_format::test_utils::only_file(
+    let id = coven_format::test_utils::newest_file(
         &device.history.lock().await.history().announcements[&slot],
     );
     coven_sync_objects::snapshot_object::path(group.store, &id).unwrap()

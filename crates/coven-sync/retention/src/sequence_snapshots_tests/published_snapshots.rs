@@ -17,7 +17,7 @@ async fn a_counted_announcement_names_a_stored_body_and_the_covered_slot() {
     assert_eq!(announcement.covers, covered);
     let path = coven_sync_objects::snapshot_object::path(
         group.store,
-        &coven_format::test_utils::only_file(announcement),
+        &coven_format::test_utils::newest_file(announcement),
     )
     .unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_some());
@@ -48,7 +48,8 @@ async fn a_snapshot_whose_path_holds_another_copys_body_takes_the_next_number() 
 
     let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let session = ana.history.lock().await;
-    let named = &coven_format::test_utils::only_file(&session.history().announcements[&announced]);
+    let named =
+        &coven_format::test_utils::newest_file(&session.history().announcements[&announced]);
     assert_eq!(named.number, burned + 1);
     let path = coven_sync_objects::snapshot_object::path(group.store, named).unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_some());
@@ -142,10 +143,37 @@ async fn ben_with_an_unannounced_snapshot(
 ) -> (RetentionGroup, RetentionDevice, RetentionDevice, u64, coven_database::OperationId) {
     let group = RetentionGroup::new();
     let (ana, ben) = group.admitted().await;
+    let (covers, operation) = leave_unannounced(&group, &ana, &ben).await;
+    (group, ana, ben, covers, operation)
+}
+
+/// [`ben_with_an_unannounced_snapshot`], where Ana had announced a snapshot
+/// before. By Ben's clock its file was old enough for a whole one to take its
+/// place, and the clock went back once he had uploaded that.
+async fn ben_with_an_unannounced_whole_file(
+) -> (RetentionGroup, RetentionDevice, RetentionDevice, u64, coven_database::OperationId) {
+    let group = RetentionGroup::new();
+    let (ana, ben) = group.admitted().await;
+    ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
+    let before = coven_foundation::clock::Clock::now(&*group.clock);
+    group.age_snapshot_files();
+    let (covers, operation) = leave_unannounced(&group, &ana, &ben).await;
+    group.clock.set(before);
+    (group, ana, ben, covers, operation)
+}
+
+/// Ana writes, and Ben uploads a file whose announcement can't land. Returns
+/// the slot he read through and his operation.
+async fn leave_unannounced(
+    group: &RetentionGroup,
+    ana: &RetentionDevice,
+    ben: &RetentionDevice,
+) -> (u64, coven_database::OperationId) {
     insert_large_note(&ana.database, "large").await;
     insert(&ana.database, "a", "before the snapshot").await;
-    ana.retention.pass().await.unwrap();
-    ben.retention.pass().await.unwrap();
+    // Without retention, which takes snapshots of its own.
+    ana.operations.pass().await.unwrap();
+    ben.operations.pass().await.unwrap();
     let covers = ben.database.applied_slot().await.unwrap();
     let claimed = ObjectPath::slot(group.store, (covers + 1).try_into().unwrap());
     group
@@ -158,7 +186,7 @@ async fn ben_with_an_unannounced_snapshot(
     assert!(ben.operations.snapshot(coven_merge::Audience::Store).await.is_err());
     group.storage.set_faults(Faults::none()).await;
     let operation = ben.database.operations().await.unwrap()[0].id;
-    (group, ana, ben, covers, operation)
+    (covers, operation)
 }
 
 /// The announcement `ben` could send for the store, covering `covers`, of a
@@ -225,8 +253,9 @@ async fn an_announcement_counts_only_at_or_above_the_coverage_and_the_latest_res
 /// reload uses (§16.2).
 #[tokio::test]
 async fn of_two_announcements_with_equal_coverage_a_reload_uses_the_later() {
-    let (group, ana, ben, covers, operation) = ben_with_an_unannounced_snapshot().await;
-    // Ana snapshots the same slot Ben did, and her announcement lands first.
+    // Ben's file is whole, and Ana's has the slots after the last snapshot's.
+    // She announces hers first.
+    let (group, ana, ben, covers, operation) = ben_with_an_unannounced_whole_file().await;
     let first = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     ben.retention.retry_pending_operation(operation).await.unwrap();
     ben.retention.pass().await.unwrap();
@@ -238,9 +267,9 @@ async fn of_two_announcements_with_equal_coverage_a_reload_uses_the_later() {
             .iter()
             .map(|(slot, announcement)| (*slot, announcement.covers))
             .collect();
-        assert_eq!(counted.len(), 2, "{counted:?}");
-        assert_eq!(counted[0], (first, covers));
-        assert_eq!(counted[1].1, covers);
+        assert_eq!(counted.len(), 3, "{counted:?}");
+        assert_eq!(counted[1], (first, covers));
+        assert_eq!(counted[2].1, covers);
         let paths: Vec<_> = session
             .history()
             .announcements
@@ -248,12 +277,12 @@ async fn of_two_announcements_with_equal_coverage_a_reload_uses_the_later() {
             .map(|announcement| {
                 coven_sync_objects::snapshot_object::path(
                     group.store,
-                    &coven_format::test_utils::only_file(announcement),
+                    &coven_format::test_utils::newest_file(announcement),
                 )
                 .unwrap()
             })
             .collect();
-        (counted[1].0, paths)
+        (counted[2].0, paths)
     };
     assert!(later > first);
     let before = ben.storage.request_trace().len();
@@ -270,7 +299,7 @@ async fn of_two_announcements_with_equal_coverage_a_reload_uses_the_later() {
         })
         .collect();
     assert!(!read.is_empty());
-    assert!(read.iter().all(|path| *path == bodies[1]), "{read:?}");
+    assert!(read.iter().all(|path| *path == bodies[2]), "{read:?}");
     for device in [&ana, &ben] {
         device.database.close().await.unwrap();
     }
@@ -317,7 +346,7 @@ async fn a_waiting_reset_keeps_its_body_past_a_newer_announcement_of_equal_cover
             .collect();
         assert_eq!(counted, [(covers + 1, covers, ana.device), (covers + 2, covers, ben.device)]);
         let waiting =
-            coven_format::test_utils::only_file(&announced[&coven_merge::slot(covers + 1)]);
+            coven_format::test_utils::newest_file(&announced[&coven_merge::slot(covers + 1)]);
         coven_sync_objects::snapshot_object::path(group.store, &waiting).unwrap()
     };
 
@@ -339,10 +368,10 @@ async fn a_waiting_reset_keeps_its_body_past_a_newer_announcement_of_equal_cover
         assert!(device.database.applied_slot().await.unwrap() >= entry.get());
     }
 
+    // Her file is whole, and takes the place of the reset's.
+    group.age_snapshot_files();
     ana.operations.snapshot(Audience::Store).await.unwrap();
-    group.clock.set(
-        std::time::UNIX_EPOCH + 2 * coven_sync_base::GRACE + std::time::Duration::from_secs(2),
-    );
+    group.clock.advance(coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     for _ in 0..2 {
         ana.retention.pass().await.unwrap();
     }
@@ -385,7 +414,7 @@ async fn a_snapshot_past_the_single_request_limit_goes_up_in_parts() {
         let session = ana.history.lock().await;
         coven_sync_objects::snapshot_object::path(
             group.store,
-            &coven_format::test_utils::only_file(&session.history().announcements[&announced]),
+            &coven_format::test_utils::newest_file(&session.history().announcements[&announced]),
         )
         .unwrap()
     };
@@ -496,7 +525,7 @@ async fn a_byte_changed_on_the_way_is_read_again(prefix: bool) {
     ana.retention.pass().await.unwrap();
     let slot = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     ben.retention.pass().await.unwrap();
-    let snapshot = coven_format::test_utils::only_file(
+    let snapshot = coven_format::test_utils::newest_file(
         &ben.history.lock().await.history().announcements[&slot],
     );
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();

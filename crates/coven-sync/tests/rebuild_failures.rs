@@ -93,7 +93,7 @@ async fn snapshot_path(group: &Group, device: &Device, audience: Audience) -> Ob
         .expect("a snapshot of the audience");
     coven_sync_objects::snapshot_object::path(
         group.store,
-        &coven_format::test_utils::only_file(announcement),
+        &coven_format::test_utils::newest_file(announcement),
     )
     .unwrap()
 }

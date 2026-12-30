@@ -824,7 +824,7 @@ async fn a_migration_that_stops_a_table_leaves_no_row_of_it_kept_aside() {
 fn counted_losses(db: &StoreDatabase) -> Vec<coven_format::loss::Loss> {
     db.inspect_writer(|db, call| {
         let mut losses = Vec::new();
-        snapshot_view::gather(db, call, &Audience::Store).unwrap();
+        snapshot_view::gather(db, call, &Audience::Store, None).unwrap();
         snapshot_view::losses(db, &Audience::Store, |loss| {
             losses.push(loss);
             Ok::<_, coven_database_base::DbError>(())

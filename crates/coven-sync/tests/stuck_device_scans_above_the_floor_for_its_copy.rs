@@ -8,9 +8,9 @@ use coven_sync::test_support::group::*;
 use coven_sync::{PendingReason, PendingRecord, PendingSubject, SyncError};
 
 /// §6.1, §12.1, §16.4: Carol snapshots Gifts and the store after her Gifts
-/// write. The floor write of Ana's pass that replaces Ben's keys loses an
-/// upload part and waits, journaled and listed in `coven_pending` with its
-/// cause, so the floor names no snapshot covering Carol's write, and Ben's
+/// write. Ana replaces Ben's keys and snapshots the store under its new key. The
+/// floor write of her next pass loses an upload part and waits, journaled and
+/// listed in `coven_pending` with its cause, so the floor names no snapshot covering Carol's write, and Ben's
 /// new phone reads up to that write and stops there. Ana's next
 /// pass, past grace, writes the floor and deletes that slot while Carol is
 /// away, so Carol's copy for Ben lands above the floor. The phone scans the
@@ -38,13 +38,6 @@ async fn a_device_stuck_on_a_circle_key_scans_above_the_floor_for_its_copy() {
     carol.sync.operations().snapshot(Audience::Circle(gifts)).await.unwrap();
     carol.sync.operations().snapshot(Audience::Store).await.unwrap();
     let floor = coven_storage::ObjectPath::floor(group.store);
-    let before = group.storage.status(&floor).await.unwrap();
-    ana.storage
-        .set_faults(coven_storage::test_utils::Faults {
-            drop_part: true,
-            ..coven_storage::test_utils::Faults::none()
-        })
-        .await;
     let replacement = coven_crypto::MemberIdentity::new(
         ben.identity.member(),
         coven_format::test_utils::keys_from_seed(12),
@@ -53,6 +46,15 @@ async fn a_device_stuck_on_a_circle_key_scans_above_the_floor_for_its_copy() {
         .replace_member_keys_for(ben.identity.member(), replacement.keys().public_keys())
         .await
         .unwrap();
+    ana.sync.pass().await.unwrap();
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    ana.storage
+        .set_faults(coven_storage::test_utils::Faults {
+            drop_part: true,
+            ..coven_storage::test_utils::Faults::none()
+        })
+        .await;
+    let before = group.storage.status(&floor).await.unwrap();
     ana.sync.pass().await.unwrap();
     assert_eq!(group.storage.status(&floor).await.unwrap(), before, "the floor write failed");
     // The app sees the waiting floor write as its operation's record, with

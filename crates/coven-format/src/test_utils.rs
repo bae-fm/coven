@@ -38,21 +38,22 @@ pub fn position() -> WriteId {
 pub fn timestamp() -> Timestamp {
     Timestamp::new(6, 3, DeviceId(1)).unwrap()
 }
-/// The id of the one file of the snapshot that `announcement` names.
-pub fn only_file(announcement: &SnapshotAnnouncement) -> SnapshotId {
-    let [file] = announcement.files() else { panic!("the snapshot has one file") };
-    announcement.id(file)
+/// The id of the file with the newest slots of the snapshot that `announcement`
+/// names.
+pub fn newest_file(announcement: &SnapshotAnnouncement) -> SnapshotId {
+    let newest = announcement.files().iter().max_by_key(|file| file.through);
+    announcement.id(newest.expect("a snapshot has a file"))
 }
-/// `announcement`, with the one file it names changed by `change`.
-pub fn with_only_file(
+/// `announcement`, with the file it names that has the newest slots changed by
+/// `change`.
+pub fn with_newest_file(
     mut announcement: SnapshotAnnouncement,
     change: impl FnOnce(&mut SnapshotFile),
 ) -> SnapshotAnnouncement {
     change(match &mut announcement.content {
-        SnapshotContent::Ordinary(files) => match &mut files[..] {
-            [file] => file,
-            _ => panic!("the snapshot has one file"),
-        },
+        SnapshotContent::Ordinary(files) => {
+            files.iter_mut().max_by_key(|file| file.through).expect("a snapshot has a file")
+        }
         SnapshotContent::Raise { file, .. } | SnapshotContent::Reset(file) => file,
     });
     announcement

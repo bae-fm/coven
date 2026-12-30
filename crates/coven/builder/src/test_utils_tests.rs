@@ -503,8 +503,10 @@ async fn growth_snapshots_let_retention_delete_covered_slots_and_superseded_snap
     }
     let first = ObjectPath::slot(store, 1.try_into().unwrap());
     assert_eq!(f.storage.read(&first).await.unwrap_err().failure(), StorageFailure::NotFound);
-    // Slots past k times the first snapshot's size (§16.2) request a newer
-    // one, which supersedes it once past grace and outside the floor.
+    // Slots past the step (§16.2) request a newer one. It is a whole file, as the
+    // first is older than 90 days, so it supersedes the first once past grace and
+    // outside the floor.
+    f.clock.set(f.clock.now() + Duration::from_secs(91 * 86400));
     grow_and_retain(&f, &handle, "y".repeat(4 * 1024 * 1024 + 1)).await;
     let new = crate::tests::snapshots(&f.storage, store).await;
     assert!(!new.is_empty());

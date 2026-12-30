@@ -507,7 +507,8 @@ async fn a_snapshot_of_a_newer_version_tells_which_files_it_names() {
         .await
         .announcements
         .values()
-        .any(|announcement| announcement.files()[0].device == ben.device_id()));
+        .flat_map(|announcement| announcement.files())
+        .any(|file| file.device == ben.device_id()));
     assert!(!is_stored(&group, &photo).await);
     for device in [ana, ben] {
         device.database().close().await.unwrap();

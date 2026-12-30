@@ -150,6 +150,7 @@ fn counted_state(
     let key = coven_database::test_support::text_key(id);
     database.inspect_writer_schema(|db, call, schema| {
         let mut state = None;
+        snapshot_view::gather(db, call, &Audience::Store, None).unwrap();
         snapshot_view::rows(db, call, schema, &Audience::Store, |row| {
             let id = row.state.row();
             if id.table == "albums" && id.key == key {
@@ -158,6 +159,7 @@ fn counted_state(
             Ok::<_, DbError>(())
         })
         .unwrap();
+        snapshot_view::forget_gathered(db).unwrap();
         state.filter(|state: &coven_merge::RowState<Value>| state.present())
     })
 }
@@ -180,6 +182,7 @@ async fn loaded(
             call,
             schema,
             snapshot.clone(),
+            None,
             None,
             |header| {
                 prefix = Some(snapshots::prefix(header));
@@ -363,7 +366,7 @@ async fn a_kept_row_shows_under_the_rules_a_migration_leaves() {
 fn counted_losses(database: &coven_database::StoreDatabase) -> Vec<coven_format::loss::Loss> {
     database.inspect_writer(|db, call| {
         let mut losses = Vec::new();
-        snapshot_view::gather(db, call, &Audience::Store).unwrap();
+        snapshot_view::gather(db, call, &Audience::Store, None).unwrap();
         snapshot_view::losses(db, &Audience::Store, |loss| {
             losses.push(loss);
             Ok::<_, DbError>(())

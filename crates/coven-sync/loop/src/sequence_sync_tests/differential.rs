@@ -39,7 +39,7 @@ async fn compare(
         ben.sync.pass().await.unwrap();
     }
     let applied = ben.database.applied_slot().await.unwrap();
-    let snapshot = coven_format::test_utils::only_file(
+    let snapshot = coven_format::test_utils::newest_file(
         &ana.history.lock().await.history().announcements[&announcement],
     );
     let snapshot_path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();

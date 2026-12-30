@@ -2413,18 +2413,15 @@ state checks, the provider or the order in which a pass runs its steps.
 
 ## Snapshots made of files
 
-This section models an approved storage design, which coven implements in part.
 Each device marks the rows that changed (`ChangedRows`). An announcement names
 the files of a complete snapshot (`SnapshotNames`,
 [§16.2](../coven.md#162-taking-a-snapshot)), and a load reads them together
 (`SnapshotFiles`, [§16.5](../coven.md#165-coming-back-after-a-long-absence)). A
-device deletes its own files one by one (`SnapshotChoice`,
-[§16.6](../coven.md#166-deleting-history)), and passes over the snapshots that
+device uploads a file of what changed and names it beside the files that are
+already stored, and deletes its own files one by one (`SnapshotChoice`,
+[§16.6](../coven.md#166-deleting-history)). The device passes over the snapshots that
 can't name an uploaded file (`SnapshotAppFiles`,
-[§17.10](../coven.md#1710-deleting-stored-files)). Coven has no choice of the
-files to write and name (`choose`): a device writes one whole file for each
-snapshot, and names it alone. In the design a device uploads a file of what
-changed and names it beside the files that are already stored.
+[§17.10](../coven.md#1710-deleting-stored-files)).
 
 [`SnapshotFiles`](sequence/CovenSequence/SnapshotFiles.lean) models what a load gives.
 A file covers the slots after `after` through `through` and has the record at
@@ -2553,15 +2550,16 @@ are outside this model, as they are for today's bodies.
 
 [`SnapshotRunner`](sequence/SnapshotRunner.lean) searches short sequences of one
 audience, with raises that stand for resets too, and with no circle beside it:
-three devices write rows, upload, announce, raise, abandon, forget,
+three devices write rows, some with an edit that each device refuses, mark the
+rows, upload the files that the marks give, announce, raise, abandon, forget,
 delete, move the floor, load and read, with each step apart from the next. After
 each step a new device has to load the floor's snapshot and reach the state of a
 device that read the whole log, no loadable announcement may name a deleted
-file, each device has to answer as one that forgot nothing, and a device that has
-read the whole log has to be able to announce each file it uploaded that reaches
-the last raise's entry. The targets `snapshot_search_<part>` run it.
+file, each device has to answer as one that forgot nothing, and a device that
+has read the whole log has to be able to announce each file it uploaded that
+reaches the last raise's entry. The targets `snapshot_search_<part>` run it.
 Some search random sequences with the rules as proved, and one searches each
-sequence of two devices through 14 steps. Each other target turns one rule off
+sequence of two devices through 13 steps. Each other target turns one rule off
 and passes when the search finds a failure.
 
 ## JSON runner

@@ -542,7 +542,7 @@ async fn file_deletion_reads_no_snapshot_that_covers_it_and_lists_no_snapshot_fo
         let (_, announcement) = session.history().announcements.last_key_value().unwrap();
         coven_sync_objects::snapshot_object::path(
             group.store,
-            &coven_format::test_utils::only_file(announcement),
+            &coven_format::test_utils::newest_file(announcement),
         )
         .unwrap()
     };
@@ -625,7 +625,7 @@ async fn unreadable_evidence_keeps_a_file_and_an_unchanged_pass_reads_it_no_more
         let session = ana.history.lock().await;
         coven_sync_objects::snapshot_object::path(
             group.store,
-            &coven_format::test_utils::only_file(&session.history().announcements[&announced]),
+            &coven_format::test_utils::newest_file(&session.history().announcements[&announced]),
         )
         .unwrap()
     };
@@ -860,11 +860,11 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
         .await
         .unwrap();
     ana.retention.pass().await.unwrap();
+    // The second file is whole, so nothing names the first one's any more.
+    group.age_snapshot_files();
     let announced = ana.operations.snapshot(coven_merge::Audience::Store).await.unwrap();
     let kept = announced_body(&group, &ana, announced).await;
-    group
-        .clock
-        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+    group.clock.advance(coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.storage
         .set_faults(Faults {
             delete_failures: [(forgotten.clone(), StorageFailure::PermissionDenied)].into(),
@@ -920,7 +920,7 @@ async fn a_snapshot_whose_body_is_gone_past_a_kept_prefix_names_nothing() {
     assert_eq!(evidence.unwrap(), FileEvidence::Complete(Default::default()));
     assert!(ana
         .database()
-        .snapshot_absent(coven_format::test_utils::only_file(&announcement))
+        .snapshot_absent(coven_format::test_utils::newest_file(&announcement))
         .await
         .unwrap());
     assert!(retained().await.unwrap().is_none());
@@ -929,6 +929,8 @@ async fn a_snapshot_whose_body_is_gone_past_a_kept_prefix_names_nothing() {
 
 #[path = "sequence_files_tests/deleted_snapshot_bodies.rs"]
 mod deleted_snapshot_bodies;
+#[path = "sequence_files_tests/files_of_a_snapshot.rs"]
+mod files_of_a_snapshot;
 
 /// The path of the body the announcement at `slot` names.
 async fn announced_body(
@@ -936,7 +938,7 @@ async fn announced_body(
     device: &RetentionDevice,
     slot: coven_merge::Slot,
 ) -> ObjectPath {
-    let id = coven_format::test_utils::only_file(
+    let id = coven_format::test_utils::newest_file(
         &device.history.lock().await.history().announcements[&slot],
     );
     coven_sync_objects::snapshot_object::path(group.store, &id).unwrap()

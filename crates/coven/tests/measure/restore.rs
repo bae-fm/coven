@@ -11,18 +11,13 @@
 //! generated column, so the loading device judges each row by its table's
 //! schema (§9.3). Each restores from a floor, as on a store whose snapshots
 //! are a week old.
-//!
-//! `snapshot_cost` measures the two costs that the snapshot gap's k trades
-//! (§16.2): installing a snapshot, and replaying slots, per byte, on the
-//! plain schema.
 
 use crate::grace_clock::GraceClock;
 use coven::{
     Clock, Coven, CovenBuilder, CovenHandle, CovenResult, CovenWrite, MemoryStorage, Migration,
-    ObjectPath, ObjectPrefix, RetryOutcome, RowIdentity, S3Credentials, SecretText, Storage,
-    SyncedTable,
+    RetryOutcome, RowIdentity, S3Credentials, SecretText, Storage, SyncedTable,
 };
-use coven_database::test_utils::{report_cost, report_time};
+use coven_database::test_utils::report_time;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -288,105 +283,6 @@ async fn track_count(handle: &CovenHandle) -> i64 {
         .unwrap()
 }
 
-/// The sealed bytes of every slot in storage, and how many there are.
-async fn slot_bytes(storage: &MemoryStorage, store: coven::StoreId) -> (u64, u64) {
-    let (mut bytes, mut slots) = (0, 0);
-    for object in storage.list(&ObjectPrefix::all(store)).await.unwrap() {
-        if object.path.slot_number().is_some() {
-            bytes += object.size;
-            slots += 1;
-        }
-    }
-    (bytes, slots)
-}
-
-/// The newest snapshot's size: the one the floor names after a pass that
-/// covered every slot.
-async fn newest_snapshot_bytes(storage: &MemoryStorage, store: coven::StoreId) -> u64 {
-    storage
-        .list(&ObjectPrefix::all(store))
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|object| object.path.snapshot_id().is_some())
-        .max_by_key(|object| object.stored_at)
-        .expect("a snapshot")
-        .size
-}
-
-/// a / b, a measurement's suggestion for the snapshot gap's k (§16.2): a,
-/// what installing a snapshot costs per byte, and b, what replaying slots
-/// costs per byte, each on a restore with the fixed work of an empty store's
-/// restore taken out.
-///
-/// The same 1,000-release store is restored twice. First by replay: its
-/// floor is removed from storage, so the new device reads every slot from
-/// slot 1, as before any snapshot. That device then passes the week of
-/// grace, snapshots every slot and writes the floor naming it, and a second
-/// new device restores from that snapshot and the few slots after it.
-async fn snapshot_and_replay_cost(releases: usize) {
-    let clock = GraceClock::new();
-    let memory = || Arc::new(MemoryStorage::builder().clock(clock.clone()).build().unwrap());
-
-    // The fixed work of a restore: an empty store's.
-    let empty = memory();
-    let root = tempfile::tempdir().unwrap();
-    let handle = create(&empty, &clock, root.path(), Library::Plain).await;
-    pass(&handle, &clock).await;
-    let code = handle.restore_code().await.unwrap();
-    handle.close().await.unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let (restored, fixed) = restore(&empty, &clock, root.path(), Library::Plain, &code).await;
-    restored.close().await.unwrap();
-
-    let storage = memory();
-    let owner = tempfile::tempdir().unwrap();
-    let handle = create(&storage, &clock, owner.path(), Library::Plain).await;
-    let store = handle.store_id();
-    import(&handle, &clock, releases).await;
-    let code = handle.restore_code().await.unwrap();
-    handle.close().await.unwrap();
-
-    storage.delete(&ObjectPath::floor(store)).await.unwrap();
-    let (slots_bytes, slots) = slot_bytes(&storage, store).await;
-    let replayer = tempfile::tempdir().unwrap();
-    let (replayed, replay) =
-        restore(&storage, &clock, replayer.path(), Library::Plain, &code).await;
-    assert_eq!(track_count(&replayed).await, (releases * TRACKS_PER_RELEASE) as i64);
-
-    replayed.start_sync().await.unwrap();
-    clock.pass_grace();
-    pass(&replayed, &clock).await;
-    pass(&replayed, &clock).await;
-    let code = replayed.restore_code().await.unwrap();
-    println!("snapshot sections: {:?}", replayed.test_snapshot_section_bytes().await.unwrap());
-    replayed.close().await.unwrap();
-    let snapshot_bytes = newest_snapshot_bytes(&storage, store).await;
-    let (after_bytes, after) = slot_bytes(&storage, store).await;
-    let loader = tempfile::tempdir().unwrap();
-    let (loaded, load) = restore(&storage, &clock, loader.path(), Library::Plain, &code).await;
-    assert_eq!(track_count(&loaded).await, (releases * TRACKS_PER_RELEASE) as i64);
-    loaded.close().await.unwrap();
-
-    let per_mb = |time: Duration, bytes: u64| {
-        time.saturating_sub(fixed).as_secs_f64() / (bytes as f64 / 1_000_000.0)
-    };
-    println!("an empty store restores in {fixed:?}");
-    println!(
-        "replay: {slots} slots, {slots_bytes} bytes, in {replay:?}: b = {:.3} s per MB",
-        per_mb(replay, slots_bytes)
-    );
-    println!(
-        "snapshot: {snapshot_bytes} bytes, with {after} slots of {after_bytes} bytes still \
-         kept, in {load:?}: a = {:.3} s per MB",
-        per_mb(load, snapshot_bytes)
-    );
-    let (a, b) = (per_mb(load, snapshot_bytes), per_mb(replay, slots_bytes));
-    report_cost("snapshot_cost/install_ms_per_mb", a * 1000.0, "ms");
-    report_cost("snapshot_cost/replay_ms_per_mb", b * 1000.0, "ms");
-    println!("a / b = {:.3}", a / b);
-}
-
 /// Print coven's info lines, or what `RUST_LOG` asks for.
 fn logs() {
     tracing_subscriber::fmt()
@@ -414,10 +310,4 @@ pub(crate) async fn restore_plain() {
 pub(crate) async fn restore_checked() {
     logs();
     restore_cost(Library::Checked).await;
-}
-
-/// The two costs that the snapshot gap's k trades, on 1,000 releases.
-pub(crate) async fn snapshot_cost() {
-    logs();
-    snapshot_and_replay_cost(1_000).await;
 }

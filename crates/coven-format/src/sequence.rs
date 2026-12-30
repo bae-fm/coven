@@ -133,7 +133,7 @@ impl SnapshotFile {
         require(self.after < self.through, "snapshot file slots", Rule::Coverage)
     }
     /// The order of an announcement's files.
-    fn place(&self) -> (u64, u64, DeviceId, u64) {
+    pub(crate) fn place(&self) -> (u64, u64, DeviceId, u64) {
         (self.through, self.after, self.device, self.number)
     }
 }

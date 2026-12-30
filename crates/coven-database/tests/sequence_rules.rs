@@ -720,6 +720,7 @@ async fn snapshot_claim_digests_survive_loading_and_writing() {
         let captured = output.clone();
         db.write_snapshot(
             id.clone(),
+            None,
             |_| Ok::<_, std::convert::Infallible>(()),
             move |frame| {
                 captured.lock().unwrap().extend(frame);

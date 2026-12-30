@@ -27,7 +27,7 @@ async fn other_audiences_take_writes_while_a_newly_readable_circle_loads() {
         .await
         .unwrap();
     let snapshot =
-        coven_format::test_utils::only_file(&ana.history().await.announcements[&snapshot]);
+        coven_format::test_utils::newest_file(&ana.history().await.announcements[&snapshot]);
     let path = coven_sync_objects::snapshot_object::path(group.store, &snapshot).unwrap();
     during_load(&ben, path, async {
         insert(ben.database(), "during", "store write").await;
@@ -68,7 +68,7 @@ async fn publishing_waits_for_a_retained_reload() {
     let announcement = ben.history().await.announcements[&slot].clone();
     let path = coven_sync_objects::snapshot_object::path(
         group.store,
-        &coven_format::test_utils::only_file(&announcement),
+        &coven_format::test_utils::newest_file(&announcement),
     )
     .unwrap();
     ben.storage

@@ -3,10 +3,7 @@
 use crate::Operations;
 use coven_crypto::{DerivedKeys, MemberIdentity, StoreKeyring};
 use coven_format::{
-    admin::SnapshotId,
-    sealed_snapshot::SnapshotObjectPrefix,
-    sequence::{Purpose, SnapshotAnnouncement, SnapshotContent, SnapshotFile},
-    snapshot::section,
+    admin::SnapshotId, sealed_snapshot::SnapshotObjectPrefix, sequence::Purpose, snapshot::section,
 };
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::{
@@ -52,32 +49,10 @@ pub(crate) struct SealedFile {
     pub(crate) digest: [u8; 32],
 }
 
-impl SnapshotArtifact {
-    /// The announcement of a snapshot of this file alone.
-    pub(crate) fn announcement(&self) -> SnapshotAnnouncement {
-        let SnapshotId { audience, device, number } = self.capture.id.clone();
-        let SealedFile { after, through, rows, size, digest } = self.sealed;
-        let key = self.capture.key;
-        let file = SnapshotFile { device, number, after, through, key, size, rows, digest };
-        SnapshotAnnouncement {
-            audience,
-            covers: through,
-            breaking_version: self.breaking_version,
-            content: match self.capture.purpose {
-                Purpose::Ordinary => SnapshotContent::Ordinary(vec![file]),
-                Purpose::Raise(version) => {
-                    SnapshotContent::Raise { version, file, attests: self.attests }
-                }
-                Purpose::Reset => SnapshotContent::Reset(file),
-            },
-        }
-    }
-}
-
 impl crate::journaled_operation::SequenceOperation {
     /// The snapshot body this operation owns: the one it is capturing,
-    /// uploading, announcing, activating or finishing, or whose upload its
-    /// undo deletes. Its journal still owns the references the capture
+    /// uploading, announcing, activating or finishing, or whose upload it
+    /// deletes. Its journal still owns the references the capture
     /// holds (§17.10), and a listing of its folder leaves it (§16.8).
     pub fn snapshot(&self) -> Option<&SnapshotId> {
         use crate::journaled_operation::{OperationProgress, OperationStep};
@@ -88,6 +63,7 @@ impl crate::journaled_operation::SequenceOperation {
             OperationStep::Uploading(artifact)
             | OperationStep::Announcing(artifact)
             | OperationStep::Activating { artifact, .. }
+            | OperationStep::GivingUp { artifact, .. }
             | OperationStep::SnapshotApplied { artifact, .. } => Some(&artifact.capture.id),
             OperationStep::Preparing
             | OperationStep::Copy(_)
@@ -171,6 +147,7 @@ impl Operations {
     )]
     pub(crate) async fn capture_snapshot(
         &self,
+        history: &coven_sync_objects::history::History,
         capture: &Capture,
         ring: &StoreKeyring,
         member: &MemberIdentity,
@@ -184,6 +161,7 @@ impl Operations {
                 return Ok(None);
             }
         }
+        let earlier = self.earlier_snapshot(history, ring, capture).await?;
         let writer = self.artifact_writer(&capture.name)?;
         let path = coven_sync_objects::snapshot_object::path(self.history.store(), &capture.id)?;
         let key = coven_sync_base::write_seal::derive(ring, &capture.id.audience, capture.key)?;
@@ -221,7 +199,7 @@ impl Operations {
                 }
                 _ => self
                     .database
-                    .write_snapshot(capture.id.clone(), begin, emit)
+                    .write_snapshot(capture.id.clone(), earlier, begin, emit)
                     .await
                     .map(|breaking_version| (breaking_version, None)),
             }

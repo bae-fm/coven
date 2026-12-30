@@ -164,6 +164,7 @@ async fn snapshot_frames_keep_one_committed_state_while_the_writer_commits() {
         clone
             .write_snapshot(
                 id(Audience::Store),
+                None,
                 move |header| {
                     *metadata_output.lock().unwrap() = Some(prefix(header));
                     started.send(()).unwrap();
@@ -258,18 +259,20 @@ async fn output_errors_and_panics_release_the_reader_transaction() {
     let refused_prefix = database
         .write_snapshot(
             id(Audience::Store),
+            None,
             |_| Err(Refused("prefix refused")),
             |_| -> Result<(), Refused> { panic!("no frames after prefix failure") },
         )
         .await;
     assert!(matches!(refused_prefix, Err(SnapshotWriteError::Output(Refused("prefix refused")))));
     let result = database
-        .write_snapshot(id(Audience::Store), |_| Ok(()), |_| Err(Refused("consumer refused")))
+        .write_snapshot(id(Audience::Store), None, |_| Ok(()), |_| Err(Refused("consumer refused")))
         .await;
     assert!(matches!(result, Err(SnapshotWriteError::Output(Refused("consumer refused")))));
     let panicked = database
         .write_snapshot(
             id(Audience::Store),
+            None,
             |_| Ok(()),
             |_| -> Result<(), Refused> { panic!("consumer panic") },
         )

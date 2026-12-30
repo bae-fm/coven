@@ -42,7 +42,7 @@ async fn retention_never_reads_an_announcement_slot_below_the_floor() {
     ben.retention.pass().await.unwrap();
     ben.operations.snapshot(Audience::Store).await.unwrap();
     let his = ben.database.applied_slot().await.unwrap();
-    let id = coven_format::test_utils::only_file(
+    let id = coven_format::test_utils::newest_file(
         &ben.history.lock().await.history().announcements[&slot(his)],
     );
     let body = coven_sync_objects::snapshot_object::path(group.store, &id).unwrap();
@@ -50,12 +50,14 @@ async fn retention_never_reads_an_announcement_slot_below_the_floor() {
     ana.retention.pass().await.unwrap();
     insert(&ana.database, "a", "before her older snapshot").await;
     ana.retention.pass().await.unwrap();
+    // Her file is whole, and takes the place of his.
+    group.age_snapshot_files();
     ana.operations.snapshot(Audience::Store).await.unwrap();
     let older = ana.database.applied_slot().await.unwrap();
     insert(&ana.database, "b", "before her newer snapshot").await;
     ana.retention.pass().await.unwrap();
     ana.operations.snapshot(Audience::Store).await.unwrap();
-    group.clock.set(UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+    group.clock.advance(coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.retention.pass().await.unwrap();
     let floor = ana.stored_floor().await;
     assert!(older < floor.header.first.get(), "{:?}", floor.header);
@@ -130,7 +132,7 @@ async fn a_circle_below_the_store_keeps_the_stores_snapshot_at_its_version() {
     // Every circle raised: nothing rebuilds from the old snapshot.
     {
         let mut session = ana.history.lock().await;
-        let announced = coven_format::test_utils::only_file(
+        let announced = coven_format::test_utils::newest_file(
             session.history().announcements.values().last().unwrap(),
         );
         let entry = coven_merge::slot(session.through());
@@ -221,7 +223,7 @@ async fn the_bodies_a_rebuild_reads_survive_the_deletion_walk() {
             coven_sync_objects::snapshot_object::path(group.store, id).unwrap()
         };
         (
-            path(&coven_format::test_utils::only_file(&session.history().announcements[&slot])),
+            path(&coven_format::test_utils::newest_file(&session.history().announcements[&slot])),
             path(&reads[0].replay[0]),
         )
     };

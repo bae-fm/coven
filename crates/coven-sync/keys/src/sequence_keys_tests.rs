@@ -399,7 +399,7 @@ async fn after_a_removal_the_next_write_and_snapshot_open_only_with_the_replacem
     let file = &announced.files()[0];
     let snapshot_path = coven_sync_objects::snapshot_object::path(
         group.store,
-        &coven_format::test_utils::only_file(&announced),
+        &coven_format::test_utils::newest_file(&announced),
     )
     .unwrap();
     let snapshot = coven_sync_objects::snapshot_object::SnapshotObject::read_prefix(

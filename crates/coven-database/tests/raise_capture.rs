@@ -499,6 +499,7 @@ async fn unpublished_frames(db: &StoreDatabase, audience: Audience) -> SnapshotF
     let (output, start) = (frames.clone(), metadata.clone());
     db.write_snapshot(
         coven_database::test_support::snapshots::id(audience),
+        None,
         move |header| {
             *start.lock().unwrap() = Some(prefix(header));
             Ok::<_, std::convert::Infallible>(())

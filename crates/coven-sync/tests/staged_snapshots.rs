@@ -140,7 +140,7 @@ async fn a_refusal_a_second_read_confirmed_is_not_staged_again() {
     let announced = history.announcements.values().find(|a| a.audience == Audience::Store);
     let path = coven_sync_objects::snapshot_object::path(
         group.store,
-        &coven_format::test_utils::only_file(announced.unwrap()),
+        &coven_format::test_utils::newest_file(announced.unwrap()),
     )
     .unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
@@ -180,7 +180,7 @@ async fn a_refusal_of_announced_bytes_is_not_staged_again() {
         history.announcements.values().find(|a| a.audience == Audience::Store).unwrap().clone();
     let path = coven_sync_objects::snapshot_object::path(
         group.store,
-        &coven_format::test_utils::only_file(&announcement),
+        &coven_format::test_utils::newest_file(&announcement),
     )
     .unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
@@ -191,7 +191,7 @@ async fn a_refusal_of_announced_bytes_is_not_staged_again() {
     hash.update(&stored);
     let digest = *hash.finish().as_bytes();
     let announcement =
-        coven_format::test_utils::with_only_file(announcement, |file| file.digest = digest);
+        coven_format::test_utils::with_newest_file(announcement, |file| file.digest = digest);
     let before = ben.storage.request_trace().len();
     let result = ben.select_snapshot(announcement).await.err();
     assert!(

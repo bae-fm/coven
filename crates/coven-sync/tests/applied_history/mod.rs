@@ -167,7 +167,7 @@ pub(crate) async fn store_snapshot(group: &Group, device: &Device) -> (ObjectPat
         .find(|(_, announcement)| announcement.audience == Audience::Store)
         .expect("a store snapshot");
     let path =
-        snapshot_object::path(group.store, &coven_format::test_utils::only_file(announcement))
+        snapshot_object::path(group.store, &coven_format::test_utils::newest_file(announcement))
             .unwrap();
     (path, at.get(), announcement.covers)
 }

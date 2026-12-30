@@ -9,11 +9,12 @@ use coven_format::{
     authorship::Creation,
     loss::Loss,
     merge_fields,
+    next_file::EarlierSnapshot,
     snapshot_rows::{ListedRow, MergeRow},
 };
 use coven_merge::{Audience, RowId};
 
-/// Each counted row of `audience`.
+/// Each counted row of `audience` that [`gather`] listed.
 pub fn rows<E: From<DbError>>(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -23,7 +24,10 @@ pub fn rows<E: From<DbError>>(
 ) -> Result<(), E> {
     let store = crate::merge::merge_store::MergeStore::from_schema(db, call, &schema.schema)
         .without_row_cache();
-    db.for_each("SELECT table_name,key FROM _coven_rows WHERE audience=?1 UNION SELECT table_name,key FROM _coven_published_rows WHERE audience=?1 ORDER BY table_name,key",[audience],|r| hosted(|| {
+    db.for_each("SELECT table_name,key FROM temp._coven_snapshot_listed l
+         WHERE EXISTS(SELECT 1 FROM _coven_rows r WHERE r.audience=?1 AND r.table_name=l.table_name AND r.key=l.key)
+            OR EXISTS(SELECT 1 FROM _coven_published_rows p WHERE p.audience=?1 AND p.table_name=l.table_name AND p.key=l.key)
+         ORDER BY table_name,key",[audience],|r| hosted(|| {
         let id=RowId {table:r.get(0).map_err(DbError::from)?,key:r.get(1).map_err(DbError::from)?,audience:audience.clone()};
         let state=crate::history::published::counted_state(db,&store,&id)?;
         if state.generations().is_empty() {return Ok(());}
@@ -31,17 +35,72 @@ pub fn rows<E: From<DbError>>(
     })).map_err(Hosted::into_inner)
 }
 
-/// Gather what a snapshot's writer works out before it writes a record, in
-/// temporary tables that [`forget_gathered`] drops.
+/// Gather what the writer of a snapshot file works out before it writes a
+/// record, in temporary tables that [`forget_gathered`] drops. Returns the slot
+/// that the file starts after: 0 for a whole one, which is each file without an
+/// `earlier` snapshot (§16.2).
 ///
 /// The first has each counted loss of `audience` that a load can't work out:
 /// the stored ones, but for the kept rows, whose losses are the kept ones, for
 /// the queue's (`loss_record::queued`), under whatever name their tables had,
 /// and for the rows that removal rules take out now, which a load judges
-/// itself (coven.md §16.5). The second lists each row that has a record.
-pub fn gather(db: &StoreSql, call: &StoreCall<'_>, audience: &Audience) -> Result<(), DbError> {
+/// itself (coven.md §16.5). The second lists the file's rows: each one that has a
+/// record in a whole file, or else each one that a slot after `after` could have
+/// changed. The first has the losses of those rows alone.
+pub fn gather(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    audience: &Audience,
+    earlier: Option<&EarlierSnapshot>,
+) -> Result<u64, DbError> {
+    db.batch(
+        "CREATE TEMP TABLE _coven_snapshot_listed (
+        table_name TEXT NOT NULL,key BLOB NOT NULL,PRIMARY KEY(table_name,key)) WITHOUT ROWID;",
+    )?;
     gather_losses(db, call, audience)?;
-    list_rows(db, audience)
+    let after = match earlier {
+        Some(earlier) => earlier.next_after(
+            count_changed(db, audience, earlier.covers)?,
+            count_made(db, audience, earlier.whole().through)?,
+        ),
+        None => 0,
+    };
+    if after == 0 {
+        list_rows(db, audience)?;
+        return Ok(0);
+    }
+    db.execute(
+        "INSERT INTO temp._coven_snapshot_listed
+             SELECT table_name,key FROM _coven_changed_rows WHERE audience=?1 AND slot>?2",
+        sqlive::rusqlite::params![audience, after.to_be_bytes()],
+    )?;
+    db.execute(
+        "DELETE FROM temp._coven_snapshot_losses AS lost WHERE NOT EXISTS(SELECT 1 FROM temp._coven_snapshot_listed l WHERE l.table_name=lost.table_name AND l.key=lost.key)",
+        [],
+    )?;
+    Ok(after)
+}
+
+/// How many rows of `audience` a slot after `after` could have changed.
+fn count_changed(db: &StoreSql, audience: &Audience, after: u64) -> Result<u64, DbError> {
+    Ok(db.query_row(
+        "SELECT count(*) FROM _coven_changed_rows WHERE audience=?1 AND slot>?2",
+        sqlive::rusqlite::params![audience, after.to_be_bytes()],
+        |r| r.get::<_, i64>(0),
+    )? as u64)
+}
+
+/// How many rows of `audience` the slots after `after` made. It reads the rows
+/// that those slots could have changed, and none of the others.
+fn count_made(db: &StoreSql, audience: &Audience, after: u64) -> Result<u64, DbError> {
+    Ok(db.query_row(
+        "SELECT count(*) FROM _coven_changed_rows m WHERE m.audience=?1 AND m.slot>?2
+             AND EXISTS(SELECT 1 FROM _coven_rows r WHERE r.audience=m.audience AND r.table_name=m.table_name AND r.key=m.key)
+             AND NOT EXISTS(SELECT 1 FROM _coven_rows r CROSS JOIN _coven_writes w ON w.id=r.write_id
+                 WHERE r.audience=m.audience AND r.table_name=m.table_name AND r.key=m.key AND w.slot<=?2)",
+        sqlive::rusqlite::params![audience, after.to_be_bytes()],
+        |r| r.get::<_, i64>(0),
+    )? as u64)
 }
 
 /// Pass each loss that [`gather`] found to `visit`.
@@ -96,10 +155,6 @@ pub fn forget_gathered(db: &StoreSql) -> Result<(), DbError> {
 /// queue made has none, and it isn't listed: its key would tell the audience of
 /// an edit that no slot has.
 fn list_rows(db: &StoreSql, audience: &Audience) -> Result<(), DbError> {
-    db.batch(
-        "CREATE TEMP TABLE _coven_snapshot_listed (
-        table_name TEXT NOT NULL,key BLOB NOT NULL,PRIMARY KEY(table_name,key)) WITHOUT ROWID;",
-    )?;
     db.execute(
         "INSERT OR IGNORE INTO temp._coven_snapshot_listed
              SELECT table_name,key FROM _coven_rows r WHERE r.audience=?1 AND NOT EXISTS(SELECT 1 FROM _coven_published_rows p WHERE p.table_name=r.table_name AND p.key=r.key AND p.audience=r.audience)
@@ -158,13 +213,14 @@ fn gather_losses(db: &StoreSql, call: &StoreCall<'_>, audience: &Audience) -> Re
     Ok(())
 }
 
-/// Pass each row creation of `audience` to `visit`.
+/// Pass the creation of each row of `audience` that [`gather`] listed to
+/// `visit`.
 pub fn creations<E: From<DbError>>(
     db: &StoreSql,
     audience: &Audience,
     mut visit: impl FnMut(Creation) -> Result<(), E>,
 ) -> Result<(), E> {
-    db.for_each("SELECT c.table_name,c.key,c.write_id,c.creator FROM _coven_creations c WHERE c.audience=?1 AND NOT EXISTS(SELECT 1 FROM _coven_published_rows p WHERE p.table_name=c.table_name AND p.key=c.key AND p.audience=c.audience) UNION ALL SELECT table_name,key,write_id,creator FROM _coven_published_creations WHERE audience=?1 ORDER BY table_name,key", [audience], |r| {
+    db.for_each("SELECT l.table_name,l.key,c.write_id,c.creator FROM temp._coven_snapshot_listed l CROSS JOIN _coven_creations c ON c.audience=?1 AND c.table_name=l.table_name AND c.key=l.key WHERE NOT EXISTS(SELECT 1 FROM _coven_published_rows p WHERE p.table_name=c.table_name AND p.key=c.key AND p.audience=c.audience) UNION ALL SELECT l.table_name,l.key,p.write_id,p.creator FROM temp._coven_snapshot_listed l CROSS JOIN _coven_published_creations p ON p.audience=?1 AND p.table_name=l.table_name AND p.key=l.key ORDER BY 1,2", [audience], |r| {
         hosted(|| {
             let row = RowId {
                 table: r.get(0).map_err(DbError::from)?,

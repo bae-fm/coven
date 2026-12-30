@@ -6,7 +6,6 @@ use coven_merge::Slot;
 use coven_storage::StoredObject;
 use coven_sync_base::SyncError;
 use coven_sync_base::GRACE;
-use std::time::UNIX_EPOCH;
 
 impl Retention {
     /// The publication of the announcement at the kept slot `slot`, at or
@@ -23,15 +22,7 @@ impl Retention {
     }
 
     pub(crate) fn past_grace(&self, object: &StoredObject) -> bool {
-        let Ok(now) = self.clock.now().duration_since(UNIX_EPOCH) else {
-            return false;
-        };
-        object
-            .stored_at
-            .elapsed_since_epoch()
-            .checked_add(object.time_resolution)
-            .and_then(|at| at.checked_add(GRACE))
-            .is_some_and(|deadline| deadline <= now)
+        coven_sync_base::published_before(object, GRACE, &*self.clock)
     }
 
     /// Candidates are in descending announcement-slot order. An immature

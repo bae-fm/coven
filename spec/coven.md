@@ -4426,6 +4426,16 @@ snapshot body is deleted (§16.3).
 - **Some calls can't be cancelled.** A provider call that can't be cancelled keeps
   its cleanup duty in the journal until it ends.
 - **Deleting what's already gone succeeds,** so retrying an undo is safe.
+- **An operation journals what follows a deletion before it deletes.** An
+  operation can delete the snapshot file that it uploaded and go on: the operation
+  takes the snapshot again, or ends satisfied (§16.2). The operation journals
+  which of the two it does, and goes on from there after a restart. Ana's phone
+  uploads a file of slots 51 to 80 while the announcement of a raise's snapshot
+  covers slot 90, so the phone can't announce its file. The phone deletes the
+  file, and stops before it takes the snapshot again. Ben's laptop then announces
+  an ordinary snapshot that covers slot 95, beside which the phone could announce
+  a file of slots 51 to 80. A phone that judged again after its restart would
+  announce a file that is gone.
 - **A failed undo stays.** It keeps both causes, the rejection and the undo
   failure, in the call's error and the app's pending list, and retries. The undo
   failure determines what permits a retry; the rejected action is never tried
@@ -7726,8 +7736,7 @@ names one whole file, which the announcing device wrote.
 
 E.g. Ana's phone announced a whole file of slots 1 to 500. Every device accepts
 an announcement from Ben's laptop that names that file with one of its own of
-slots 501 to 560. A device itself writes one whole file for each snapshot, and
-names that file alone.
+slots 501 to 560.
 
 **When.** A new device starts from the newest snapshot and replays the slots
 after it (§16.4), so how often snapshots are taken decides what a restore costs.
@@ -7737,13 +7746,10 @@ newest snapshot that a new device replays for it: every writes slot carrying one
 of its parts and, for the store, every admin, key-copy and accepted
 announcement slot too. A refused announcement counts nothing: the device keeps
 nothing of it (§16.1), and one is rare and small. It asks for an audience's
-first snapshot once those slots reach 1 MiB. After that, with S the last
-snapshot's size, it asks for the next one once the slots since it reach k × S,
-with k = 0.17. The gap grows with the library, with no cap. No size trigger
-waits for grace. The count after a snapshot leaves out that snapshot's own
-announcement slot. A store's snapshot can be so small that k × S is below the
-size of that slot, and an idle store would then take another snapshot for the
-last one's announcement alone.
+first snapshot once those slots reach 1 MiB. After that, it asks for the next
+one once the slots since the newest snapshot reach a *step*: 1 MiB, or 0.25% of
+the size of that snapshot's files together when that is more. No size trigger
+waits for grace.
 
 Counting the parts alone would leave a young store of small writes without a
 snapshot. Ana's note of 1,000 characters is a part of about 1.1 KB but a slot of
@@ -7767,62 +7773,98 @@ A circle that holds no part and has no snapshot asks for none, however old
 its slots: its body is empty, and no floor names it (§16.4). It asks for its
 first once a write carries a part for it.
 
-**Why the gap grows with the snapshot.** Each snapshot is uploaded whole, and a
-restore loads one and replays the slots after it. With a gap of k × S, snapshot
-uploads cost about 1/k of the bytes written, however large the library grows,
-and a restore replays at most k × S of slots after loading S bytes of snapshot.
-A fixed gap instead uploads a large library's snapshot ever more often for the
-same writes: with a gap of 8 MiB, bae's 3,000-album snapshot, about 100 MB,
-would be uploaded again for every 8 MiB written, more than ten times the bytes
-written.
+**Which slots a file covers.** Ana's library has 100,000 notes, and its newest
+snapshot is one whole file of slots 1 to 500. By slot 560, 300 notes have changed.
+Her phone's next file covers slots 501 to 560 and lists the 300 rows that the
+phone marked since slot 500 (§16.1). The phone announces the file beside the whole
+one. So a snapshot uploads what changed, and not the library again.
 
-**What k = 0.17 costs.** A snapshot is a whole copy of the audience's rows, and
-a device uploads the whole copy each time, so snapshot uploads come to about
-1/k, or 6 times, the bytes of the changes. A week of edits that seal to 60 MB of
-slots, and leave a library with a 70 MB snapshot the size it was, uploads about
-five snapshots, 350 MB. Each active device that finds the gap reached in its
-sync pass takes the snapshot, a phone included, and coven takes it on a metered
-network as on any other: the app's setting for unmetered networks covers files
-alone (§17.9). A superseded snapshot stays in storage until the protections of
-§16.6 end, usually seven days, so a week of heavy writing keeps several copies.
+A new device reads each file that the announcement names, so a snapshot can't
+gather files without end. As the device captures the snapshot, it looks at the
+newest snapshot's files, the latest first. The new file takes the place of one
+that isn't whole, when that one lists no more rows than the new file does, and
+the two together list at most 1% of the audience's records. The new file then
+covers that one's slots too and lists the rows marked in them. The device
+compares the file before it with this larger one, and stops at the first file
+that stays. The audience's records are the rows that the newest whole file
+lists, deleted ones included, and the rows made since. The device counts the
+second kind among the rows that it marked, so it reads what changed and not the
+library. E.g. Ana's phone takes its next snapshot at slot 640, after 500 more
+notes changed. The file of 300 rows lists no more than 500, and 800 rows are
+within 1% of 100,000. So the phone writes one file of slots 501 to 640, and
+announces it beside the whole file alone.
 
-**Choosing k.** With a the cost per byte of installing a snapshot and b the cost
-per byte of replaying slots, the replay after a snapshot costs at most k × S × b
-and loading the snapshot costs S × a. The two are equal at k = a / b: a larger k
-makes restores replay more, a smaller one uploads snapshots more often.
+The device writes a whole file instead, and names it alone, in each of these
+cases:
 
-k is 0.17, which bae's owner chose for their library, whose snapshot is 71.3 MB.
-A new device that loads it replays about 12 MB of changes at most, a few seconds
-of work, and snapshot uploads come to about 6 times the bytes of the changes.
-a / b, measured below, only suggests a value: a new measurement of a and b does
-not change k by itself.
+- **The audience has no usable snapshot,** or the new one is for a raise or a
+  reset.
+- **The files would list too many rows.** Those that stay and the new one would
+  list more than two rows for each of the audience's records. This limit bounds
+  what a new device reads.
+- **The device may not name a file that stays.** A store file has to have the key
+  that the device seals its own store file with (below). A circle's file has to
+  have a key that the device has, because the device that announces a snapshot
+  sends its keys to members who lack them (§12.1).
+- **The whole file is older than 90 days.** Adding a file reads no older one, so
+  without the limit a file that one device wrote wrong would stay in each later
+  snapshot.
+- **Storage lost a file that stays.** No new device can load a snapshot that names
+  a lost file. The device asks storage for the whole file's metadata each time,
+  and doesn't use what it recorded of the file earlier. It asks nothing about the
+  later files, and bars one that the file check found missing (§17.10).
 
-coven's `snapshot-cost` scenario measures a and b on coven's own plain schema,
-without an app's triggers. It restores a 1,000-release library on storage held
-in memory, and takes an empty store's restore out of each time:
+The new file, with those that aren't inside its slots, is a complete snapshot
+([`choose_spans`](proofs/sequence/CovenSequence/SnapshotChoice.lean)).
 
-| Cost | Measured |
-|---|---|
-| a, installing | 0.047 s per MB of snapshot (22.5 MB) |
-| b, replaying | 0.35 s per MB of slots (104 slots, 7.6 MB) |
-| a / b | 0.13 |
+**When another device announces first.** Ana's phone uploads a file of slots 501
+to 560, and Ben's laptop announces one of slots 501 to 555 before the phone claims
+its slot. Before each claim, the phone looks at the audience's newest snapshot
+again:
 
-On a Mac, a restore of that bae library streamed its 71.3 MB snapshot in 2.25 s
-and installed it in 2.5 s, so a is about 0.07 s per MB. It then replayed 28.9 MB
-of slots in 38 s, so b was about 1.3 s per MB.
+1. **The phone can't announce its file any more.** A preparation covers more than
+   the phone's announcement would, a raise or a reset entry landed after the file's last slot,
+   another device replaced the store's key, or the phone may not name a file that
+   stays. The phone ends its claim, deletes its file and takes the snapshot again.
+   A claim that stayed open would keep the phone from claiming a slot for other
+   work, such as the key that the next snapshot waits for.
+2. **The file adds nothing.** One file of the newest snapshot, an ordinary one,
+   covers each of its slots. The phone deletes its file, and the request ends
+   satisfied.
+3. **Otherwise the phone announces its file,** with the files of the newest
+   snapshot that aren't inside it. Each device accepts that announcement
+   ([`choose_announced`](proofs/sequence/CovenSequence/SnapshotChoice.lean)). Here
+   the phone names the whole file and its own. Ben's slots are among the phone's,
+   so the phone doesn't name Ben's file.
 
-The coven that ran that replay did two kinds of extra work. To find each next
-record of a write, it read the write's earlier records again. For each slot, it
-also repeated setup work that grows with the app's schema. Without that work, the
-same slots take an estimated 8 to 11 s: 6 to 9 s for the 766 ordinary slots, and
-about 2 s for one slot of 14,961 rows. So b is about 0.3 to 0.4 s per MB, a / b
-about 0.2, and the 12 MB of a full gap replay in about 4 to 5 s. The figures in
-this paragraph are an estimate, not a measurement.
+The phone journals which of the first two cases it met before it deletes the file
+(§11.3).
 
-Each slot read is also a request. At 100 ms a request, each slot adds 0.1 s, so
-a smaller gap also shortens a restore on a slow network.
+**What the step costs.** The step grows with the library, with no cap. A 100 MB
+snapshot gets its next file after 1 MiB of slots, and one of 4 GB after 10 MB. A
+new device replays at most a step of slots after it loads the snapshot. A smaller
+step would make that replay shorter, and would write more announcements and
+smaller files, each with its own requests. Each active device that finds the
+step reached in its sync pass takes the snapshot, a phone included, and coven
+takes it on a metered network as on any other: the app's setting for unmetered
+networks covers files alone (§17.9). A replaced file stays in storage until the
+protections of §16.6 end, usually seven days, so a week of heavy writing keeps
+the files that it replaced.
 
-A byte threshold doesn't bound how many slots a restore reads. A store of small
+coven's `snapshot-files` scenario fills a store with 20,000 short notes and then
+changes 60,000 rows, 100 to a write, with a sync after each write. The scenario
+counts what the snapshots after the filling upload:
+
+| Changes | Rows uploaded for each changed row | Snapshot bytes for each byte of slots |
+|---|---|---|
+| edits of random notes | 1.44 | 1.9 |
+| new notes | 0.99 | 1.8 |
+| both, by turns | 0.96 | 1.5 |
+
+A changed row can count below one, because two edits of a note between two
+snapshots upload it once, and the last changes wait for the next snapshot.
+
+The step doesn't bound how many slots a restore reads. A store of small
 edits, such as bae's 300 album renames of about 1.2 KB each, never reaches 1 MiB
 of slots; a new device reads all its slots.
 
@@ -7865,7 +7907,8 @@ store snapshot, and Ben replaces the store's key before the laptop announces it.
 The announcement's slot would get the new key, and so would the floor that names
 it (§16.4), while the snapshot has the old one. So the laptop deletes what it
 uploaded and takes the snapshot again under the new key
-([`old_body_strands`](proofs/sequence/CovenSequence/FloorKey.lean)).
+([`old_body_strands`](proofs/sequence/CovenSequence/FloorKey.lean)). The new file
+is whole, since the files before it have the old key.
 
 **A device takes no store snapshot while a removed member has the newest store
 key.** Carol replaces the store's key while Ana removes Ben. Carol's copy to Ben
@@ -9070,12 +9113,11 @@ above read
 #### 16.8 Forgetting announcements
 
 Every announcement a device accepts would stay in its history, and in every
-store snapshot it writes, forever: about 265 bytes each. A small store being
-edited announces a snapshot at nearly every pass that writes (§16.2), so a
-store edited daily for a year would carry hundreds. Rules read only a few of
-them. Once none reads an announcement, the device forgets it: its original
-slot goes from the device's records, so the store snapshots it writes next
-leave it out, and its place in the device's history goes with it.
+store snapshot it writes, forever. An announcement takes more bytes the more
+files it names. Rules read only a few announcements. Once none reads an
+announcement, the device forgets it: its original slot goes from the device's
+records, so the store snapshots it writes next leave it out, and its place in
+the device's history goes with it.
 
 Ana's laptop announces store snapshots at slots 30, 40 and 60, covering 29, 39
 and 59. Once the one at 60 has passed grace, her floor moves `first` to 60
@@ -14636,7 +14678,7 @@ Each kind of work adds its own requests:
 | a claim | its create, and a floor read after it lands |
 | losing a race | the occupied slot's read, and each further attempt; there is no bound on how often a device can lose |
 | admin preparation | its actual requests: key copies, access changes, snapshot uploads |
-| a snapshot | its upload, its announcement claim, the floor write naming it (§16.6), and the pass that wrote that floor reading forward once more: the next slot, and the floor's bytes |
+| a snapshot | for an ordinary one of an audience that has a usable one, a status lookup of that one's whole file (§16.2); its upload, its announcement claim, the floor write naming it (§16.6), and the pass that wrote that floor reading forward once more: the next slot, and the floor's bytes |
 | a reload | the floor's named snapshots, and the slots after them it needs |
 | deleting history | the floor body's upload (its parts, or one request), one conditional pointer replacement, the next slot and the floor read back (the pointer, then its body), the body's cleanup, the deletes, and one listing of the sessions left at applied slots (§17.10); later, the delete of the superseded body |
 | files | their own reads, upload parts and deletes, outside the pass; a bound upload's requests are the same as a trailing one's, sent in its own lane (§17.4) |
@@ -14714,6 +14756,10 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   call, decoding, a timer or file IO, so the app's own writes never wait on the
   network. A snapshot's records are decoded as its body streams; loading takes
   the writer only to install them.
+- **Taking a snapshot reads what changed.** To choose the slots of its file and to
+  write it, a device reads the rows that it marked, the audience's lost values and
+  past changes, and what it kept of the file's slots, but no other row. For a
+  whole file it reads each row.
 - **Loading a snapshot holds one chunk and one batch.** While each of its files
   streams, a device keeps one chunk of sealed bytes, one batch of opened
   plaintext (1 MiB) and one decoded record in memory. The staged records wait in
@@ -14728,6 +14774,10 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   entries in memory, about 2 MB, and writes the rest to a temporary file. Only a
   store snapshot's original slots and claims, and the write evidence a snapshot
   carries, are held whole (§16.2).
+- **A snapshot's files don't grow without end.** A device whose next file would
+  take them past two rows for each of the audience's records writes a whole file
+  instead (§16.2). Two devices that announce at once can pass that until one of
+  them takes the next snapshot.
 - **A file check keeps the names and the applied writes.** While a snapshot's
   file streams past, the check holds one chunk and one record, that file's
   applied writes, which decoding its rows needs, and the file names it has found
@@ -17729,6 +17779,7 @@ Write-ups explain each model and state its assumptions:
 | Among candidates already checked for applicability, explicit reload selects one with no later candidate, independently of the floor | `newest_mem`, `newest_latest` | `proofs/sequence/CovenSequence/Reload.lean` | §16.2 |
 | *Body.* A reader loads no snapshot but the one the floor names for its audience, its newest applicable, and only with the audience's key and that body in storage; without either it waits, moving at most to its next slot, and loads no older snapshot instead | `loads_only_floor_snapshot`, `unloadable_floor_snapshot_waits` | `proofs/sequence/CovenSequence/Reader.lean` | §16.2, §16.4 |
 | *Body.* A load that takes each row's record from the file that reaches furthest of those that list it gives the record at the snapshot's coverage, when the files together cover each slot through it and each has what its writer's tables had; a row that no file lists is as it was at the start | `load_is_state`, `absent_is_start` | `proofs/sequence/CovenSequence/SnapshotFiles.lean` | §16.5 |
+| *Body.* In snapshots made of files, a new file with those of the newest usable announcement that aren't inside it is a complete snapshot, which every device accepts, and its whole file never ends earlier than the last one's | `choose_spans`, `choose_announced`, `keeps_whole` | `proofs/sequence/CovenSequence/SnapshotChoice.lean` | §16.2 |
 | *Body.* No later load reads a file that its writer deleted once each announcement that names it was replaced, was older than the floor's, and was read by no raise, reset or rebuild to come | `past_stays_unread` | `proofs/sequence/CovenSequence/SnapshotChoice.lean` | §16.6 |
 | *Body.* No load of an ordinary announcement gives a name that this device lost at a slot it covers, when it covers the audience's last raise or reset entry and the audience waits for nothing on this device; without the last condition a waiting raise hides a name that came back | `covered_drops`, `waiting_raise_misses` | `proofs/sequence/CovenSequence/SnapshotAppFiles.lean` | §17.10 |
 | *Body.* No later load starts from an announcement that was replaced, was older than the floor's, and was read by no raise, reset or rebuild to come, also when a later announcement names its files | `past_stays_unloaded` | `proofs/sequence/CovenSequence/SnapshotChoice.lean` | §16.6, §17.10 |

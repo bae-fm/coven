@@ -113,7 +113,7 @@ async fn abandoned_preparation_deletion_preserves_reader_progress() {
     assert!(announced.get() > before);
     let announced = *announced;
     let path =
-        snapshot_object::path(group.store, &coven_format::test_utils::only_file(announcement))
+        snapshot_object::path(group.store, &coven_format::test_utils::newest_file(announcement))
             .unwrap();
     assert!(group.storage.status(&path).await.unwrap().is_none(), "undo must delete its artifact");
     assert!(group.storage.status(&ObjectPath::floor(group.store)).await.unwrap().is_none());
@@ -554,7 +554,7 @@ async fn a_preparation_covered_by_a_later_announcement_is_recaptured() {
         .announcements
         .values()
         .find(|announcement| {
-            coven_format::test_utils::only_file(announcement) == *boundary.boundary.snapshot()
+            coven_format::test_utils::newest_file(announcement) == *boundary.boundary.snapshot()
         })
         .unwrap();
     assert!(activated.covers >= covered);
@@ -740,7 +740,7 @@ async fn a_losing_raise_deletes_its_announced_body_and_publishes_no_entry() {
     assert!(history
         .announcements
         .values()
-        .any(|announcement| coven_format::test_utils::only_file(announcement) == announced));
+        .any(|announcement| coven_format::test_utils::newest_file(announcement) == announced));
     let state = ben.database().store_state().await.unwrap();
     assert_eq!(state.schema[&Audience::Store].number, 2);
     assert_ne!(state.schema[&Audience::Store].snapshot, announced);

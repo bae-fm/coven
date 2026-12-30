@@ -264,11 +264,12 @@ async fn a_store_snapshots_original_slots_are_checked_at_their_paths_and_give_th
 
     let ring = ana.ring();
     let announced = history.announcements[&slot].clone();
-    let path = coven_sync_objects::snapshot_object::path(
-        group.store,
-        &coven_format::test_utils::only_file(&announced),
-    )
-    .unwrap();
+    // The file of the snapshot that has the moved slot.
+    let has_moved = |file: &coven_format::sequence::SnapshotFile| {
+        file.after < moved.slot.get() && moved.slot.get() <= file.through
+    };
+    let file = announced.files().iter().find(|file| has_moved(file)).unwrap();
+    let path = coven_sync_objects::snapshot_object::path(group.store, &announced.id(file)).unwrap();
     let bytes = group.storage.read_object(&path, None).await.unwrap().bytes.to_vec();
     let signed =
         coven_format::sealed_snapshot::SnapshotObjectPrefix::signed_length(&bytes).unwrap();
@@ -299,17 +300,19 @@ async fn a_store_snapshots_original_slots_are_checked_at_their_paths_and_give_th
 
     let slot_path = ObjectPath::slot(group.store, slot.get().try_into().unwrap());
     let original = group.storage.read_object(&slot_path, None).await.unwrap().bytes.to_vec();
-    let (header, SlotFrame::Announcement(announcement)) =
+    let (header, SlotFrame::Announcement(mut announcement)) =
         slot_object::bounded_plaintext(&original, &slot_path, &ring).unwrap()
     else {
         panic!("an announcement slot");
     };
+    let coven_format::sequence::SnapshotContent::Ordinary(files) = &mut announcement.content else {
+        panic!("an ordinary announcement");
+    };
+    files.iter_mut().find(|file| has_moved(file)).unwrap().digest = digest;
     let announcement = slot_object::seal_bounded(
         &slot_path,
         &header,
-        &SlotFrame::Announcement(coven_format::test_utils::with_only_file(announcement, |file| {
-            file.digest = digest
-        })),
+        &SlotFrame::Announcement(announcement),
         coven_format::sealed_slot::BoundedSlot::decode(&original).unwrap().prefix,
         &ring,
         &ana.identity,
@@ -543,7 +546,7 @@ async fn rebuild_while<F: std::future::Future<Output = ()>>(
     let first = history.announcements.values().next().expect("the store's snapshot");
     let start = coven_sync_objects::snapshot_object::path(
         below.group.store,
-        &coven_format::test_utils::only_file(first),
+        &coven_format::test_utils::newest_file(first),
     )
     .unwrap();
     let (entered, entering) = tokio::sync::oneshot::channel();

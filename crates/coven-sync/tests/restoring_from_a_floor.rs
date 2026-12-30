@@ -119,8 +119,9 @@ async fn floor_snapshot_of_large_notes(group: &Group) -> Device {
             let group = Group::on(storage);
             let ana = group.created().await;
             large_notes(ana.database()).await;
+            // The slots of the notes reach the step, so this pass writes the
+            // snapshot.
             ana.sync.pass().await.unwrap();
-            ana.sync.operations().snapshot(Audience::Store).await.unwrap();
             group.clock.set(past_grace);
             ana.sync.pass().await.unwrap();
             group.made([&ana], ()).await
@@ -136,14 +137,13 @@ async fn floor_snapshot_of_large_notes(group: &Group) -> Device {
     group.open_copy(ana).await
 }
 
-/// The store snapshot the floor names, and its size.
+/// The whole file of the store snapshot the floor names, and its size.
 async fn floor_store_snapshot(group: &Group, ana: &Device) -> (ObjectPath, u64) {
     let floor = ana.stored_floor().await;
     let history = ana.history().await;
     let announcement = &history.announcements[&floor.header.snapshots[0]];
-    let path =
-        snapshot_object::path(group.store, &coven_format::test_utils::only_file(announcement))
-            .unwrap();
+    let whole = announcement.files().iter().find(|file| file.after == 0).unwrap();
+    let path = snapshot_object::path(group.store, &announcement.id(whole)).unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
     (path, size)
 }

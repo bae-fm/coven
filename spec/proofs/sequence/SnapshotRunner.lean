@@ -49,11 +49,13 @@ def Note.slot : Note → Nat
   | .accepted a => a.slot
   | .entry s _ _ => s
 
-/-- A row's record: the epoch it belongs to (the file that began it) and the
-slot of its last change. -/
+/-- A row's record: the epoch it belongs to (the file that began it), the slot of
+its last change, and the slot of the last edit of it that was refused, which left
+a lost value alone. -/
 structure Rec where
-  epoch : Option Name
-  slot : Nat
+  epoch : Option Name := none
+  slot : Nat := 0
+  refused : Nat := 0
   deriving BEq, Hashable, Repr
 
 abbrev Rows := List (Nat × Rec)
@@ -71,6 +73,8 @@ structure File where
 
 inductive Entry where
   | write (key : Nat)
+  /-- A write whose edit of the row each device refuses. -/
+  | refused (key : Nat)
   | announce (author covers : Nat) (prep : Bool) (names : List Name)
   | raise (named : Nat)
   | remove (device : Nat)
@@ -101,6 +105,8 @@ structure Rules where
   spareOpen : Bool := true
   /-- An ordinary announcement's new files are no preparation's. -/
   apart : Bool := true
+  /-- A refused edit marks its row, as an applied one does. -/
+  markRefused : Bool := true
 
 /-- An operation that writes files and announces them. `own` is the files it
 uploaded. -/
@@ -128,6 +134,11 @@ structure Device where
   /-- The coverage of the snapshot the device last loaded. -/
   loaded : Nat := 0
   rows : Rows := []
+  /-- The slot of the last change of each row past `base`
+  (`CovenSequence.ChangedRows`). -/
+  marks : List (Nat × Nat) := []
+  /-- The end of the newest whole file, below which no mark is kept. -/
+  base : Nat := 0
   anns : List Ann := []
   bounds : List Bound := []
   notes : List Note := []
@@ -201,6 +212,18 @@ def setRow (rows : Rows) (key : Nat) (r : Rec) : Rows :=
   let rest := rows.filter (·.1 != key)
   rest.takeWhile (·.1 < key) ++ (key, r) :: rest.dropWhile (·.1 < key)
 
+def recordOf (rows : Rows) (key : Nat) : Rec :=
+  ((rows.find? (·.1 == key)).map (·.2)).getD {}
+
+def setMark (marks : List (Nat × Nat)) (key slot : Nat) : List (Nat × Nat) :=
+  let rest := marks.filter (·.1 != key)
+  rest.takeWhile (·.1 < key) ++ (key, slot) :: rest.dropWhile (·.1 < key)
+
+/-- Forgets the marks through the end of a newer whole file. -/
+def dropMarks (d : Device) (base : Nat) : Device :=
+  let base := max d.base base
+  { d with base, marks := d.marks.filter (base < ·.2) }
+
 def epochOf (d : Device) : Option Name := (lastBound d).bind (·.named.names.head?)
 
 /-- The rows a raise gives: its file's, and the writes after its coverage. -/
@@ -209,7 +232,9 @@ def raised (W : World) (r : Ann) (entry : Nat) : Rows :=
   (List.range entry).foldl (init := base) fun rows i =>
     if r.covers < i + 1 then
       match W.log[i]? with
-      | some (.write key) => setRow rows key ⟨r.names.head?, i + 1⟩
+      | some (.write key) =>
+        setRow rows key { recordOf rows key with epoch := r.names.head?, slot := i + 1 }
+      | some (.refused key) => setRow rows key { recordOf rows key with refused := i + 1 }
       | _ => rows
     else rows
 
@@ -228,7 +253,12 @@ def apply (R : Rules) (W : World) (me : Option Nat) (d : Device) (e : Entry) : D
   let s := d.applied + 1
   let d := { d with applied := s }
   match e with
-  | .write key => { d with rows := setRow d.rows key ⟨epochOf d, s⟩ }
+  | .write key =>
+    { d with rows := setRow d.rows key { recordOf d.rows key with epoch := epochOf d, slot := s }
+             marks := setMark d.marks key s }
+  | .refused key =>
+    { d with rows := setRow d.rows key { recordOf d.rows key with refused := s }
+             marks := if R.markRefused then setMark d.marks key s else d.marks }
   | .remove who => { d with removed := who :: d.removed }
   | .announce author covers prep names =>
     let a : Ann := ⟨s, author, covers, prep, names⟩
@@ -247,13 +277,15 @@ def apply (R : Rules) (W : World) (me : Option Nat) (d : Device) (e : Entry) : D
           { d with part := if ok && part != d.part then none else part }
       else d
     if ok then
-      { d with anns := a :: d.anns, notes := .accepted a :: d.notes, last := noteLast d names }
+      let d := { d with anns := a :: d.anns, notes := .accepted a :: d.notes, last := noteLast d names }
+      let ends := (names.filterMap W.file).filterMap fun f => if f.a == 0 then some f.b else none
+      if prep then d else dropMarks d (ends.foldl max 0)
     else d
   | .raise named =>
     match applies d.anns d.bounds named with
     | some r =>
-      { d with bounds := ⟨s, r⟩ :: d.bounds, rows := raised W r s,
-               notes := .entry s named (some r) :: d.notes }
+      dropMarks { d with bounds := ⟨s, r⟩ :: d.bounds, rows := raised W r s,
+                         notes := .entry s named (some r) :: d.notes } r.covers
     | none => { d with notes := .entry s named none :: d.notes }
 
 /-! ## Loading -/
@@ -306,18 +338,23 @@ def load (R : Rules) (W : World) (who : Nat) (old : Device) : Except String Devi
       fs := f :: fs
     if !spans W a.names a.covers then throw "The floor's snapshot has no file for some slot."
     let mut rows : Rows := []
+    let mut marks : List (Nat × Nat) := []
     for f in fs do
       for (key, _) in f.rows do
         let reach := fs.filter fun g => g.rows.any (·.1 == key)
         let best := reach.foldl (init := f) fun g h => if g.b < h.b then h else g
-        if let some (_, r) := best.rows.find? (·.1 == key) then rows := setRow rows key r
+        if let some (_, r) := best.rows.find? (·.1 == key) then
+          rows := setRow rows key r
+          if best.a != 0 then marks := setMark marks key best.b
     let notes := fs.foldl (init := []) fun ns f => f.notes.foldl (init := ns) fun ns n => insertNote n ns
     let (anns, bounds) := history R notes
     let last := fs.foldl (init := []) fun l f => noteLast { last := l } f.last
     let removed := (W.log.take a.covers).filterMap fun
       | Entry.remove who => some who
       | _ => none
-    return kept { applied := a.covers, loaded := a.covers, rows, anns, bounds, notes, last, removed }
+    let base := fs.foldl (init := 0) fun n f => if f.a == 0 then max n f.b else n
+    return kept { applied := a.covers, loaded := a.covers, rows, marks, base, anns, bounds, notes
+                  last, removed }
 
 /-- Reads every kept slot after `d.applied`, through `through`. -/
 def readOn (R : Rules) (W : World) (d : Device) (through : Nat) : Except String Device := do
@@ -335,12 +372,12 @@ def readOn (R : Rules) (W : World) (d : Device) (through : Nat) : Except String 
 
 /-! ## Files -/
 
-/-- The file a device can write from its own rows: what changed after slot `a`. -/
+/-- The file a device writes from its own rows. One that starts at slot 1 has
+each row, and any other has the rows with a mark after slot `a`. -/
 def cut (d : Device) (who a : Nat) (whole : Bool) : File :=
   let name := (who, d.next + 1)
-  let start := ((lastBound d).map (·.named.covers)).getD 0
   let rows := if whole then d.rows.map fun (k, r) => (k, { r with epoch := some name })
-    else d.rows.filter fun (_, r) => a < start || a < r.slot
+    else d.rows.filter fun (k, _) => a == 0 || d.marks.any fun (key, slot) => key == k && a < slot
   { name, whole, a, b := d.applied, rows, notes := d.notes.filter (a < ·.slot), last := d.last }
 
 def forgettable (first : Nat) (d : Device) (r : Ann) : Bool :=
@@ -360,6 +397,7 @@ def listed (R : Rules) (W : World) (d : Device) (whose : Nat) : List Name :=
 
 inductive Event where
   | write (key : Nat)
+  | refused (key : Nat)
   | read (d : Nat)
   /-- Write and upload a file that starts at the `from_`-th possible slot. -/
   | cut (d from_ : Nat)
@@ -381,11 +419,12 @@ inductive Event where
 
 def World.set (W : World) (d : Nat) (x : Device) : World := { W with devices := W.devices.set d x }
 
-/-- The slots an ordinary file may start after. -/
+/-- The slots an ordinary file may start after: none, or the end of a file that
+stays named, which the marks reach back to. -/
 def starts (R : Rules) (W : World) (d : Device) : List Nat :=
   let now := newest R d
   let fs := ((now.map (·.names)).getD []).filterMap W.file
-  (0 :: (now.map (·.covers)).toList ++ fs.map (·.a)).eraseDups
+  (0 :: ((now.map (·.covers)).toList ++ fs.map (·.b)).filter (d.base ≤ ·)).eraseDups
 
 /-- The names a device announces with the files it uploaded: the newest
 announcement's files that these don't replace. -/
@@ -408,6 +447,7 @@ def step (R : Rules) (W : World) (e : Event) : Option World := do
   let gone (d : Nat) : Bool := W.log.contains (.remove d)
   match e with
   | .write key => some (append W (.write key))
+  | .refused key => some (append W (.refused key))
   | .remove d => if gone d then none else some (append W (.remove d))
   | .read d =>
     let x ← W.devices[d]?
@@ -564,7 +604,7 @@ structure Config where
 
 def Config.events (c : Config) (W : World) : List Event :=
   let more := W.log.length < c.slots
-  (if more then (List.range c.keys).map .write else []) ++
+  (if more then (List.range c.keys).map .write ++ (List.range c.keys).map .refused else []) ++
   (if c.removes && more then [.remove (c.devs - 1)] else []) ++
   (List.range c.devs).flatMap fun d =>
     [.read d, .read d, .read d, .cut d 0, .cut d 1, .cut d 2, .choose d false, .choose d false,
@@ -578,6 +618,7 @@ def Config.events (c : Config) (W : World) : List Event :=
 
 def words : Event → String
   | .write key => s!"a device writes row {key}"
+  | .refused key => s!"an edit of row {key} is refused"
   | .read d => s!"device {d} reads"
   | .cut d i => s!"device {d} uploads a file (start {i})"
   | .prepare d => s!"device {d} uploads a raise's snapshot"
@@ -621,6 +662,7 @@ def walks (R : Rules) (c : Config) (count len seed : Nat) : IO Nat := do
   let mut raised := 0
   let mut floors := 0
   let mut deleted := 0
+  let mut several := 0
   for _ in List.range count do
     let mut W := start c
     let mut path := []
@@ -628,10 +670,14 @@ def walks (R : Rules) (c : Config) (count len seed : Nat) : IO Nat := do
     for _ in List.range len do
       if failed then break
       let es := c.events W
-      x := (x * 6364136223846793005 + 1442695040888963407) % (2 ^ 64)
-      -- The picked event, or the first after it that can happen.
-      let from_ := (x / 2 ^ 33) % es.length
-      let picked := (es.drop from_ ++ es.take from_).findSome? fun e => (step R W e).map (e, ·)
+      -- Draws until an event can happen, so that each one that can is as likely.
+      let mut picked := none
+      for _ in List.range 200 do
+        x := (x * 6364136223846793005 + 1442695040888963407) % (2 ^ 64)
+        if let some e := es[(x / 2 ^ 33) % es.length]? then
+          if let some X := step R W e then
+            picked := some (e, X)
+            break
       if let some (e, X) := picked then
         W := X
         path := e :: path
@@ -646,7 +692,8 @@ def walks (R : Rules) (c : Config) (count len seed : Nat) : IO Nat := do
     if W.devices.any (!·.bounds.isEmpty) then raised := raised + 1
     if 1 < W.floor.first then floors := floors + 1
     if !W.deleted.isEmpty then deleted := deleted + 1
-  IO.println s!"  {count} sequences ({raised} with an applied raise, {floors} with deleted slots, {deleted} with deleted files): {bad} fail"
+    if W.floor.name.any (1 < ·.names.length) then several := several + 1
+  IO.println s!"  {count} sequences ({raised} with an applied raise, {floors} with deleted slots, {deleted} with deleted files, {several} with a floor of several files): {bad} fail"
   (← IO.getStdout).flush
   return bad
 
@@ -707,6 +754,7 @@ def main (args : List String) : IO UInt32 := do
   | "judgeAgain" => fails { answers := false } (refused 1)
   | "listOpen" => fails { spareOpen := false } all
   | "mixed" => fails { apart := false } all
+  | "unmarked" => fails { markRefused := false } { few 1 with raises := false }
   | other => IO.println s!"no part {other}"; return 1
 
 end SnapshotSearch

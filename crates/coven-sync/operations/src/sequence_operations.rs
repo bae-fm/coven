@@ -2,7 +2,10 @@
 
 use crate::{
     journaled_operation::{OperationProgress, OperationStep, Request, SequenceOperation},
-    operations_facet::snapshot_capture::{Capture, SnapshotArtifact, SnapshotRequest},
+    operations_facet::{
+        snapshot_announcing::{AfterGivingUp, UploadedFile},
+        snapshot_capture::{Capture, SnapshotRequest},
+    },
     Operations,
 };
 use coven_crypto::{MemberIdentity, StoreKeyring};
@@ -107,11 +110,14 @@ impl Operations {
         self.submit(Request::Change(StoreChange::AddDevice { name, replaces })).await.map(drop)
     }
 
-    /// Capture the counted audience prefix, upload it, then claim its announcement.
+    /// Write a file of what changed in `audience` since its newest snapshot,
+    /// upload it, then claim the slot that announces it. Returns the slot of the
+    /// newest usable announcement: this one, or another device's that landed
+    /// first and has the file's slots (§16.2).
     pub async fn snapshot(&self, audience: Audience) -> Result<Slot, SyncError> {
         self.submit(Request::Snapshot(SnapshotRequest { audience, purpose: Purpose::Ordinary }))
             .await
-            .map(|slot| slot.expect("snapshot completion has a counted announcement"))
+            .map(|slot| slot.expect("a snapshot ends with a usable announcement"))
     }
 
     /// Publish a prepared reset and activate it through the same operation journal.
@@ -157,6 +163,12 @@ impl Operations {
                 }
             }
             let creation = matches!(request, Request::Change(StoreChange::CreateStore { .. }));
+            let snapshotted = match &request {
+                Request::Snapshot(SnapshotRequest { audience, purpose: Purpose::Ordinary }) => {
+                    Some(audience.clone())
+                }
+                _ => None,
+            };
             // Work the journal already holds runs now, even while it waits
             // for the app to ask again: a second operation for it would meet
             // the first's open claim, and a claimed entry is final (§11.4).
@@ -172,6 +184,12 @@ impl Operations {
                 }
             };
             match ran.and_then(EntryOutcome::into_slot) {
+                Ok(None) if snapshotted.is_some() => {
+                    let newest = snapshotted.as_ref().and_then(|audience| {
+                        session.history().newest_usable(audience).map(|(slot, _)| slot)
+                    });
+                    Ok(newest)
+                }
                 // Another creation claimed slot 1 first (§10).
                 Err(SyncError::Rejected(_)) if creation => {
                     Err(coven_storage::StorageFailure::StoreExists.into())
@@ -648,6 +666,22 @@ impl Operations {
                     self.remove_artifact(&artifact.capture.name).await?;
                     return self.finish(&record, kind, EntryOutcome::Landed(*slot)).await;
                 }
+                OperationStep::GivingUp { then, .. } => {
+                    // The claim lost its slot. While it stays open, this device
+                    // sends nothing else, such as the replacement of a key that
+                    // the next snapshot waits for (§16.2).
+                    self.abandon_settled_claim(id).await?;
+                    self.undo_step(&step).await?;
+                    let next = match then {
+                        AfterGivingUp::StartOver => OperationStep::Preparing,
+                        AfterGivingUp::End => OperationStep::Satisfied,
+                    };
+                    let progress = OperationProgress::Running(next);
+                    self.database
+                        .advance_operation(SequenceOperation { request, progress }.update(&record)?)
+                        .await?;
+                    continue;
+                }
                 _ => (),
             }
             if let Request::Key(target) = request {
@@ -826,11 +860,31 @@ impl Operations {
                     .await?;
                 continue;
             }
+            step = match step {
+                OperationStep::Announcing(artifact) => {
+                    match artifact.uploaded(session.history(), ring)? {
+                        UploadedFile::Announce => OperationStep::Announcing(artifact),
+                        UploadedFile::GiveUp(then) => OperationStep::GivingUp { artifact, then },
+                    }
+                }
+                OperationStep::Activating { artifact, announcement } => {
+                    match artifact.uploaded(session.history(), ring)? {
+                        UploadedFile::Announce => {
+                            OperationStep::Activating { artifact, announcement }
+                        }
+                        UploadedFile::GiveUp(then) => OperationStep::GivingUp { artifact, then },
+                    }
+                }
+                step => step,
+            };
             match step {
                 OperationStep::Capturing(capture) => {
                     // No snapshot is taken at a version the history doesn't
                     // hold while this device's raise waits (§16.2).
-                    let progress = match self.capture_snapshot(&capture, ring, member).await {
+                    let progress = match self
+                        .capture_snapshot(session.history(), &capture, ring, member)
+                        .await
+                    {
                         Err(SyncError::Database(coven_database::DbError::RaiseWaiting)) => {
                             OperationProgress::Undo {
                                 step: OperationStep::Capturing(capture),
@@ -865,19 +919,12 @@ impl Operations {
                 OperationStep::Uploading(artifact) => {
                     self.upload_snapshot(record, request, artifact).await?;
                 }
-                OperationStep::Announcing(ref artifact)
-                | OperationStep::Activating { ref artifact, .. }
-                    if !session.history().preparation_current(&artifact.announcement())
-                        || Self::has_older_store_key(session, ring, artifact)? =>
-                {
-                    // No activation has landed. Its counted announcement
-                    // remains history while its unusable body is reclaimed.
-                    self.undo_step(&step).await?;
+                OperationStep::GivingUp { .. } => {
                     self.database
                         .advance_operation(
                             SequenceOperation {
                                 request,
-                                progress: OperationProgress::Running(OperationStep::Preparing),
+                                progress: OperationProgress::Running(step),
                             }
                             .update(&record)?,
                         )
@@ -886,20 +933,6 @@ impl Operations {
                 _ => self.claim_step(session, ring, member, &record, &request, &step).await?,
             }
         }
-    }
-
-    /// Whether `artifact` is an ordinary store snapshot sealed before the store's
-    /// key was replaced. Its announcement would have the new key, and a floor
-    /// that names it copies of the new key alone (§16.2, §16.4).
-    fn has_older_store_key(
-        session: &Session,
-        ring: &StoreKeyring,
-        artifact: &SnapshotArtifact,
-    ) -> Result<bool, SyncError> {
-        let capture = &artifact.capture;
-        Ok(capture.id.audience == Audience::Store
-            && capture.purpose == Purpose::Ordinary
-            && capture.key != session.history().metadata_key(ring)?)
     }
 
     /// End the operation's journal row with its outcome, which the app's

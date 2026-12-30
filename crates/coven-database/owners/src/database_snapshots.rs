@@ -9,16 +9,13 @@ impl StoreDatabase {
     /// The sealed bytes a new device replays for `audience` after a
     /// snapshot's coverage (§16.2): each applied writes slot carrying one of
     /// its parts, and for the store every admin, key-copy and announcement
-    /// slot too, except `announced`: the announcement of the snapshot that
-    /// coverage is from, which alone can reach a small snapshot's gap and
-    /// request another of an idle store. Local originals without a slot do not request a snapshot of
+    /// slot too. Local originals without a slot do not request a snapshot of
     /// unpublished data, and slots this installation loaded inside a
     /// snapshot instead of reading count nothing.
     pub async fn snapshot_slot_bytes(
         &self,
         audience: coven_merge::Audience,
         after: u64,
-        announced: Option<coven_merge::Slot>,
     ) -> Result<u64, DbError> {
         self.call(move |inner| {
             inner.access.with_committed(|db, _| {
@@ -30,8 +27,8 @@ impl StoreDatabase {
                         Ok::<_, DbError>(())
                     })?;
                 if audience == coven_merge::Audience::Store {
-                    let records: i64 = db.query_row("SELECT coalesce(sum(length(record)),0) FROM _coven_slot_records WHERE slot>?1 AND slot IS NOT ?2",
-                        sqlive::rusqlite::params![after.to_be_bytes(), announced.map(|slot| slot.get().to_be_bytes())], |row| row.get(0))?;
+                    let records: i64 = db.query_row("SELECT coalesce(sum(length(record)),0) FROM _coven_slot_records WHERE slot>?1",
+                        sqlive::rusqlite::params![after.to_be_bytes()], |row| row.get(0))?;
                     let records = u64::try_from(records).map_err(|_negative| DbError::DamagedDatabase)?;
                     bytes = coven_database_base::sqlite::add_total("snapshot slot bytes", bytes, records)?;
                 }
@@ -80,7 +77,9 @@ impl StoreDatabase {
     /// Stream an audience's plaintext snapshot frames from one committed reader
     /// transaction. `begin` receives metadata before any frame, so the consumer
     /// can write the sealed prefix and seal each subsequent frame as it arrives;
-    /// commits on the writer connection continue throughout this call. While
+    /// commits on the writer connection continue throughout this call. With
+    /// `earlier`, the audience's newest snapshot, the file may have the rows
+    /// alone that changed since one of its slots (§16.2). While
     /// this device's raise of the audience waits, it refuses with
     /// [`DbError::RaiseWaiting`]: the snapshot would be written at a schema
     /// version the history doesn't hold yet (§16.2). Returns the snapshot's
@@ -88,6 +87,7 @@ impl StoreDatabase {
     pub async fn write_snapshot<B, F, E>(
         &self,
         id: coven_format::admin::SnapshotId,
+        earlier: Option<coven_format::next_file::EarlierSnapshot>,
         begin: B,
         emit: F,
     ) -> Result<u32, coven_database_transactions::SnapshotWriteError<E>>
@@ -111,6 +111,7 @@ impl StoreDatabase {
                     call,
                     &inner.access.write_schema,
                     id,
+                    earlier.as_ref(),
                     None,
                     begin,
                     emit,
@@ -156,6 +157,7 @@ impl StoreDatabase {
                     call,
                     &inner.access.write_schema,
                     id,
+                    None,
                     Some(&Attester { after, key, hasher }),
                     begin,
                     emit,
@@ -287,6 +289,7 @@ impl StoreDatabase {
                     call,
                     &inner.access.write_schema,
                     id,
+                    None,
                     Some(&Attester { after, key, hasher }),
                     begin,
                     emit,

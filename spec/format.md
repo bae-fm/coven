@@ -1146,8 +1146,10 @@ The sections:
   replacer, and the write of each past change (section 5), whose
   `schema_version` says what its names mean. They also name
   each device's last write through coverage, whose `read_through` and number
-  later writes are checked against, and the latest stamped write its writer
-  keeps ([coven.md §16.7](coven.md#167-forgetting-past-changes)). Their
+  later writes are checked against, and each write that the writer keeps of the
+  slots that the file covers. So a snapshot's files together have the latest
+  stamped write that
+  [coven.md §16.7](coven.md#167-forgetting-past-changes) keeps. Their
   timestamps name their devices. `read_through` is below the containing slot,
   with own earlier writes implicit. `schema_version` is the one in the write's
   header: the write's names for tables and columns are those of that version.
@@ -2153,10 +2155,12 @@ rest (§6.5). So snapshots carry a second signature, over the prefix alone.
 - Check it before using the coverage. Verify the final signature before loading.
 - The snapshot holds the changes of the slots from `after + 1` to `through`, its
   coverage. `after` is below `through`.
-- A snapshot whose `after` is zero is a whole file, and devices write no other.
-  A load of a file with a later `after` also needs files that cover the slots
-  from 1 through `after`, and refuses the snapshot when one of those slots is
-  missing ([coven.md §16.5](coven.md#165-coming-back-after-a-long-absence)).
+- A snapshot whose `after` is zero is a whole file. A file with a later `after`
+  has the rows that changed in its slots alone
+  ([coven.md §16.2](coven.md#162-taking-a-snapshot)). A load of such a file also
+  needs files that cover the slots from 1 through `after`, and refuses the
+  snapshot when one of those slots is missing
+  ([coven.md §16.5](coven.md#165-coming-back-after-a-long-absence)).
 - Resolve the snapshot device's key at `through`. A store snapshot's author comes
   from its own original slots (D7.6); any other snapshot's comes from the
   reader's history through the slot that announced it. Either one holds every

@@ -7,7 +7,7 @@ use coven_format::{
     sealed_slot::{SlotKind, SlotObjectPrefix},
     sequence::{Purpose, SlotFrame, SlotHeader, SnapshotAnnouncement, SnapshotContent},
     snapshot_rows::{AdminSlot, KeptSlot},
-    test_utils::{announced, with_only_file},
+    test_utils::{announced, with_newest_file},
 };
 use coven_merge::Audience;
 use coven_sync::test_support::group::*;
@@ -43,7 +43,7 @@ coven_foundation::test_cases! {
     tokio::test;
     a_prefix_that_differs_is_refused;
     a_file_of_other_slots_than_announced_is_refused(
-        |announced| with_only_file(announced, |file| file.through -= 1)
+        |announced| with_newest_file(announced, |file| file.through -= 1)
     );
     a_file_for_another_purpose_than_announced_is_refused(|announced| SnapshotAnnouncement {
         content: SnapshotContent::Reset(announced.files()[0].clone()),

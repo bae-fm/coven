@@ -177,9 +177,7 @@ async fn the_devices_landed_raise_is_counted_from(due: Due) {
     assert_eq!(ordinary_store_snapshots(&ana).await, 0);
 
     match due {
-        // The raise's snapshot, which holds the large note before it, is far
-        // below 1.4 MiB, so this note's slot is past its threshold.
-        Due::Growth => insert_large_note(&ana.database, "after").await,
+        Due::Growth => write_note(&ana, "after", FIRST_SNAPSHOT_BYTES as usize).await,
         Due::Grace => pass_grace(&group),
     }
     for _ in 0..3 {

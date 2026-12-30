@@ -162,6 +162,7 @@ impl SequenceSync {
             directory.clone(),
             device,
             waits.clone(),
+            clock.clone(),
         );
         let keys = Keys::new(
             history.clone(),

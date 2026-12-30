@@ -298,6 +298,7 @@ impl StoreDatabase {
         let counted = sections.clone();
         self.write_snapshot(
             id,
+            None,
             |_| Ok(()),
             move |frame| {
                 if let Some(section) = coven_format::snapshot::frame_section(&frame) {

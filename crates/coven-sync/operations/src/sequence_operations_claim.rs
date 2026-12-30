@@ -106,9 +106,10 @@ impl Operations {
                     }
                 }
             }
-            OperationStep::Announcing(artifact) => {
-                (SlotFrame::Announcement(artifact.announcement()), SlotKind::Announcement)
-            }
+            OperationStep::Announcing(artifact) => (
+                SlotFrame::Announcement(artifact.announcement(session.history())),
+                SlotKind::Announcement,
+            ),
             OperationStep::Activating { artifact, announcement } => {
                 let change = match artifact.capture.purpose {
                     Purpose::Raise(version) => {
@@ -162,7 +163,8 @@ impl Operations {
             }
             OperationStep::Uploading(artifact)
             | OperationStep::Announcing(artifact)
-            | OperationStep::Activating { artifact, .. } => artifact,
+            | OperationStep::Activating { artifact, .. }
+            | OperationStep::GivingUp { artifact, .. } => artifact,
             _ => return Ok(()),
         };
         if let Some(session) = &artifact.session {

@@ -39,6 +39,8 @@ async fn unreadable_metadata(
             )
             .unwrap();
         coven_database_domains::history::published::capture_rows(db, call, &store, &rows).unwrap();
+        coven_database_domains::history::snapshot_view::gather(db, call, &Audience::Store, None)
+            .unwrap();
         db.batch("ALTER TABLE _coven_writes RENAME TO _coven_writes_moved").unwrap();
         check(db, call, schema);
         db.batch("ROLLBACK TO unreadable; RELEASE unreadable").unwrap();

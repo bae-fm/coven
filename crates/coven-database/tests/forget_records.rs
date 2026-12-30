@@ -161,8 +161,10 @@ fn past(db: &StoreDatabase, write: WriteId) -> usize {
 
 /// The entries that a snapshot of the store carries.
 fn entries(db: &StoreDatabase) -> Vec<PastChange> {
-    db.inspect_writer(|c, _| {
+    db.inspect_writer(|c, call| {
+        use coven_database_domains::history::snapshot_view;
         let mut entries = Vec::new();
+        snapshot_view::gather(c, call, &Audience::Store, None).unwrap();
         coven_database_domains::history::past_changes::visit::<DbError>(
             c,
             &Audience::Store,
@@ -172,6 +174,7 @@ fn entries(db: &StoreDatabase) -> Vec<PastChange> {
             },
         )
         .unwrap();
+        snapshot_view::forget_gathered(c).unwrap();
         entries
     })
 }
@@ -384,7 +387,7 @@ async fn check_the_entry_of_bens_edit(writers: StillWriting, stays: bool) {
     for write in [id(BEN, 1), id(CLEO, 1), id(BEN, 3), id(CLEO, 2)] {
         assert_eq!(entry(&db, write), (true, true), "{write:?}");
     }
-    assert_eq!(db.snapshot_slot_bytes(Audience::Store, 0, None).await.unwrap(), 5);
+    assert_eq!(db.snapshot_slot_bytes(Audience::Store, 0).await.unwrap(), 5);
     db.close().await.unwrap();
 }
 

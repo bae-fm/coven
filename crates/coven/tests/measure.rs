@@ -21,7 +21,6 @@ fn main() {
         ("restore-checked", restore_checked),
         ("restore-plain", restore_plain),
         ("restore-projections", restore_projections),
-        ("snapshot-cost", snapshot_cost),
         ("snapshot-growth", growth),
         ("snapshot-files", files),
         ("edited-store", edited),
@@ -41,11 +40,6 @@ async fn restore_plain() {
 #[tokio::main]
 async fn restore_projections() {
     restore::restore_projections().await;
-}
-
-#[tokio::main]
-async fn snapshot_cost() {
-    restore::snapshot_cost().await;
 }
 
 #[tokio::main]

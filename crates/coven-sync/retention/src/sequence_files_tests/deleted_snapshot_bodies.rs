@@ -29,6 +29,23 @@ fn reads(device: &RetentionDevice, body: &ObjectPath) -> usize {
         .count()
 }
 
+/// How many ordinary snapshots `device` wrote, by the announcements it keeps.
+async fn announced_by(device: &RetentionDevice) -> usize {
+    let session = device.history.lock().await;
+    let newest = |announcement: &coven_format::sequence::SnapshotAnnouncement| {
+        coven_format::test_utils::newest_file(announcement).device
+    };
+    session
+        .history()
+        .announcements
+        .values()
+        .filter(|announcement| {
+            announcement.purpose() == coven_format::sequence::Purpose::Ordinary
+                && newest(announcement) == device.device
+        })
+        .count()
+}
+
 async fn stored(group: &RetentionGroup, object: &ObjectPath) -> bool {
     group.storage.status(object).await.unwrap().is_some()
 }
@@ -43,7 +60,7 @@ async fn announced_bodies(group: &RetentionGroup, device: &RetentionDevice) -> V
     let bodies = history.announcements.values().map(|announcement| {
         coven_sync_objects::snapshot_object::path(
             group.store,
-            &coven_format::test_utils::only_file(announcement),
+            &coven_format::test_utils::newest_file(announcement),
         )
         .unwrap()
     });
@@ -81,7 +98,7 @@ async fn naming(
 /// `device` makes `file` device-only and publishes that switch, which names
 /// none of the stored location it leaves (§17.10). Returns the folder that
 /// holds the copy.
-async fn made_device_only(device: &RetentionDevice, file: FileId) -> tempfile::TempDir {
+pub(super) async fn made_device_only(device: &RetentionDevice, file: FileId) -> tempfile::TempDir {
     let folder = tempfile::tempdir().unwrap();
     let prepared = device
         .files()
@@ -207,9 +224,11 @@ async fn named_by_snapshots_alone(raised: bool) -> NamedBySnapshotsAlone {
             ana.operations.snapshot(circle).await.unwrap();
         }
     }
+    // Her file is whole, so it names the file in place of the raise's.
+    group.age_snapshot_files();
     let ordinary = ana.operations.snapshot(Audience::Store).await.unwrap();
     let ordinary = announced_body(&group, &ana, ordinary).await;
-    group.clock.set(UNIX_EPOCH + coven_sync_base::GRACE + Duration::from_secs(1));
+    group.clock.advance(coven_sync_base::GRACE + Duration::from_secs(1));
     for _ in 0..3 {
         ana.retention.pass().await.unwrap();
         uploader.retention.pass().await.unwrap();
@@ -232,6 +251,7 @@ async fn a_replaced_snapshot_lets_its_file_go(raised: bool) {
     assert!(stored(&group, &object).await, "the snapshot names it");
     assert!(naming(&uploader, &bodies, &object).await.contains(&ordinary));
 
+    group.age_snapshot_files();
     ana.operations.snapshot(Audience::Store).await.unwrap();
     for _ in 0..3 {
         uploader.retention.pass().await.unwrap();
@@ -243,9 +263,11 @@ async fn a_replaced_snapshot_lets_its_file_go(raised: bool) {
         uploader.retention.pass().await.unwrap();
     }
     assert!(!stored(&group, &object).await, "nothing that a load can read names it");
-    for body in &bodies {
-        assert_eq!(lookups(&uploader, body), 0);
-    }
+    // A device that writes a snapshot of its own asks how old the audience's
+    // whole file is, once.
+    let own = announced_by(&uploader).await;
+    let asked: usize = bodies.iter().map(|body| lookups(&uploader, body)).sum();
+    assert!(asked <= own, "{asked} lookups for {own} snapshots");
     if raised {
         let raise = raise_body(&group, &uploader).await;
         assert!(stored(&group, &raise).await);

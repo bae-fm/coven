@@ -424,11 +424,15 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ("snapshot_view.rs", _, "temp._coven_snapshot_losses") => {
             Some("a snapshot lists the row of each loss that it gathered for its writing")
         }
-        (
-            "snapshot_write.rs",
-            "SELECT timestamp,number,read_through,slot,schema_version FROM _coven_writes WHERE slot<=?1 ORDER BY {WRITE_DEVICE_SQL},number",
-            "_coven_writes",
-        ) => Some("the snapshot emits the counted write history in canonical identity order"),
+        ("snapshot_view.rs", _, "l") if sql.contains("temp._coven_snapshot_listed l") => {
+            Some("a snapshot file has the records of each row that it lists")
+        }
+        ("snapshot_write.rs", _, "c") if sql.contains("FROM _coven_last_claims c") => {
+            Some("a snapshot file lists the last write of each device")
+        }
+        ("snapshot_write.rs", _, "n") if sql.contains("FROM temp._coven_snapshot_writes n") => {
+            Some("a snapshot file has each write that it gathered")
+        }
         (
             "write_boundary.rs",
             "SELECT slot FROM _coven_boundaries WHERE kind='schema' AND audience=?1 AND snapshot_device=?2 AND snapshot_number=?3",

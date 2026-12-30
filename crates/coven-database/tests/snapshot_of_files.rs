@@ -4,8 +4,8 @@
 use coven_database::test_support::lean::{insert, SCHEMA};
 use coven_database::test_support::library::{app_rows, assert_installed, open, publish};
 use coven_database::test_support::snapshots::{
-    capture, decode, edit_cells, encode, file_after, frames, id, load_files, load_raised_files,
-    stream, SnapshotFrames,
+    capture, decode, edit_cells, encode, file_after, file_beside, frames, id, load_files,
+    load_raised_files, stream, SnapshotFrames,
 };
 use coven_database::test_support::{notes, records, sql, TestStore, NOTES};
 use coven_database::test_utils::stage_plaintext;
@@ -101,6 +101,42 @@ async fn a_device_that_loaded_files_writes_the_next_one() {
         assert_installed(&a, loaded, &[Audience::Store]).await;
     }
     for db in [a, b, c, d] {
+        db.close().await.unwrap();
+    }
+}
+
+/// A file after slot 4 has the rows that changed since, and of the applied
+/// writes those that a load reads: the one that made track t1, whose other cells
+/// it still sets, device b's last one, and the one of the file's own slot. It
+/// has neither the write that made the release nor the one that made t2.
+#[tokio::test]
+async fn a_file_has_the_rows_that_changed_and_the_writes_they_need() {
+    let ids = SequentialIds::new();
+    let stores: Vec<_> = (0..2).map(|_| TestStore::with_ids(&ids)).collect();
+    let (a, b) = (open(&stores[0]).await, open(&stores[1]).await);
+    for (writer, change) in [
+        (&a, "INSERT INTO releases VALUES('r1','One',NULL,NULL)"),
+        (&a, "INSERT INTO tracks(id,release_id,position,title) VALUES('t1','r1',1,'a')"),
+        (&a, "INSERT INTO tracks(id,release_id,position,title) VALUES('t2','r1',2,'b')"),
+        (&b, "INSERT INTO releases VALUES('r2','Two',NULL,NULL)"),
+        (&a, "UPDATE tracks SET title='edited' WHERE id='t1'"),
+    ] {
+        sql(writer, change).await.unwrap();
+        publish(writer, &[&a, &b]).await;
+    }
+    let (_, records) = decode(&file_after(&a, 4, 1).await);
+    let (mut rows, mut slots) = (Vec::new(), Vec::new());
+    for record in &records {
+        match record {
+            SnapshotRecord::Listed(row) => rows.push(row.clone()),
+            SnapshotRecord::Write(write) => slots.push(write.slot.get()),
+            _ => {}
+        }
+    }
+    slots.sort();
+    assert_eq!(slots, [2, 4, 5]);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    for db in [a, b] {
         db.close().await.unwrap();
     }
 }
@@ -337,6 +373,120 @@ async fn a_load_names_the_file_with_an_unproven_row() {
     }
 }
 
+/// The app whose version 2 renames `notes`.
+fn memos() -> Vec<SyncedTable> {
+    vec![SyncedTable::new("memos", RowIdentity::SharedKey)]
+}
+
+fn migrations() -> Vec<Migration> {
+    vec![
+        Migration::addition(1, "notes", NOTES),
+        Migration::breaking(
+            2,
+            "rename",
+            "ALTER TABLE notes RENAME TO memos",
+            OldWrites::Convert(Arc::new(|row| {
+                row.table = "memos".into();
+                Ok(())
+            })),
+            notes(),
+        ),
+    ]
+}
+
+/// How many rows `file` lists.
+fn listed(file: &SnapshotFrames) -> u64 {
+    let (_, records) = decode(file);
+    records.iter().filter(|record| matches!(record, SnapshotRecord::Listed(_))).count() as u64
+}
+
+/// Beside `whole`, `db`'s next file has its changes alone.
+async fn the_next_file_is_partial(db: &StoreDatabase, whole: &SnapshotFrames) {
+    let through = whole.prefix.through;
+    let next = file_beside(db, through, listed(whole), 2).await;
+    assert_eq!(next.prefix.after, through);
+    assert_eq!(listed(&next), 1);
+}
+
+/// `change` changes three rows after a whole file that lists `rows` rows. The
+/// next file is `partial`, beside that one, or whole.
+async fn beside_a_file_of(rows: u64, change: &'static str, partial: bool) {
+    let store = TestStore::with_ids(&SequentialIds::new());
+    let db = store.schema(notes(), NOTES).await.unwrap();
+    sql(&db, "INSERT INTO notes(id,title,body) VALUES('a','a',''),('b','b',''),('c','c','')")
+        .await
+        .unwrap();
+    publish(&db, &[&db]).await;
+    let through = db.applied_slot().await.unwrap();
+    sql(&db, change).await.unwrap();
+    publish(&db, &[&db]).await;
+    let next = file_beside(&db, through, rows, 2).await;
+    assert_eq!(next.prefix.after, if partial { through } else { 0 });
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    beside_a_file_of;
+    new_rows_count_among_the_records(
+        1, "INSERT INTO notes(id,title,body) VALUES('d','d',''),('e','e',''),('f','f','')", true);
+    edited_rows_add_no_record(1, "UPDATE notes SET title='x'", false);
+    edited_rows_go_beside_as_many(3, "UPDATE notes SET title='x'", true);
+}
+
+/// A whole file lists the deleted rows too, so they count among the audience's
+/// records. Otherwise the whole file of a library that deleted most of its rows
+/// would list too many, and each file after it would be whole.
+#[tokio::test]
+async fn deleted_rows_make_no_later_file_whole() {
+    let store = TestStore::with_ids(&SequentialIds::new());
+    let db = store.schema(notes(), NOTES).await.unwrap();
+    sql(&db, "INSERT INTO notes(id,title,body) VALUES('a','a',''),('b','b',''),('c','c',''),('d','d',''),('e','e','')")
+        .await
+        .unwrap();
+    publish(&db, &[&db]).await;
+    sql(&db, "DELETE FROM notes WHERE id<>'a'").await.unwrap();
+    publish(&db, &[&db]).await;
+    let whole = file_after(&db, 0, 1).await;
+    assert_eq!(listed(&whole), 5);
+    sql(&db, "UPDATE notes SET title='edited' WHERE id='a'").await.unwrap();
+    publish(&db, &[&db]).await;
+    the_next_file_is_partial(&db, &whole).await;
+    db.close().await.unwrap();
+}
+
+/// After a raise that renames `notes`, the past changes that a write of the old
+/// device could still name keep the old name. The raise's file lists each row
+/// under both names, which count among the audience's records, so the next file
+/// has its changes alone.
+#[tokio::test]
+async fn records_under_an_old_name_make_no_later_file_whole() {
+    let ids = SequentialIds::new();
+    let stores: Vec<_> = (0..3).map(|_| TestStore::with_ids(&ids)).collect();
+    let old = stores[0].schema(notes(), NOTES).await.unwrap();
+    let raising = stores[1].schema(notes(), NOTES).await.unwrap();
+    sql(&old, "INSERT INTO notes(id,title,body) VALUES('a','a',''),('b','b','')").await.unwrap();
+    publish(&old, &[&old, &raising]).await;
+    for edit in ["UPDATE notes SET title='once'", "UPDATE notes SET title='twice'"] {
+        sql(&raising, edit).await.unwrap();
+        publish(&raising, &[&raising]).await;
+    }
+    raising.close().await.unwrap();
+    let raising = stores[1].builder(memos(), migrations()).open().await.unwrap();
+    let raise = frames(&raising, Audience::Store).await;
+    assert_eq!(listed(&raise), 4);
+    let read = stores[2].builder(memos(), migrations()).open().await.unwrap();
+    load_raised_files(&read, &raise, &[]).await;
+    sql(&read, "UPDATE memos SET title='new' WHERE id='a'").await.unwrap();
+    publish(&read, &[&read]).await;
+    let through = raise.prefix.through;
+    let next = file_beside(&read, through, listed(&raise), 2).await;
+    assert_eq!(next.prefix.after, through);
+    for db in [old, raising, read] {
+        db.close().await.unwrap();
+    }
+}
+
 /// After a raise that renames `notes`, a write in the old shape and an edit in
 /// the new one change a row that has records under both names, and a dismissal
 /// ends a lost value from before the raise. A later file has them, and a device
@@ -356,22 +506,6 @@ async fn files_after_a_rename_have_a_rows_records_under_both_names() {
     publish(&raising, &[&raising, &old]).await;
     publish(&old, &[&old, &raising]).await;
     raising.close().await.unwrap();
-    let memos = || vec![SyncedTable::new("memos", RowIdentity::SharedKey)];
-    let migrations = || {
-        vec![
-            Migration::addition(1, "notes", NOTES),
-            Migration::breaking(
-                2,
-                "rename",
-                "ALTER TABLE notes RENAME TO memos",
-                OldWrites::Convert(Arc::new(|row| {
-                    row.table = "memos".into();
-                    Ok(())
-                })),
-                notes(),
-            ),
-        ]
-    };
     let raising = stores[1].builder(memos(), migrations()).open().await.unwrap();
     let read = stores[2].builder(memos(), migrations()).open().await.unwrap();
     let loaded = stores[3].builder(memos(), migrations()).open().await.unwrap();

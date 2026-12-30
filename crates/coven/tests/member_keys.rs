@@ -466,7 +466,10 @@ async fn a_member_raises_another_members_rows_to_owned() {
         network.sync(1).await;
         network.sync(0).await;
     }
-    // The floor names the newest snapshot, so Ana writes one after Dan's.
+    // The floor names the newest snapshot. Dan's device syncs no more, and his
+    // files are older than 90 days, so Ana writes a whole one (§16.2).
+    network.devices[1].handle.stop_sync().await.unwrap();
+    network.move_clock(std::time::Duration::from_secs(91 * 24 * 3600));
     insert_note(&network.devices[0].handle, "last", "z".repeat(2 * 1024 * 1024)).await;
     network.sync(0).await;
     network.sync(0).await;

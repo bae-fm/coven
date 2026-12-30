@@ -3,6 +3,7 @@
 
 use crate::operations_facet::{
     key_preparation::KeyPreparation,
+    snapshot_announcing::AfterGivingUp,
     snapshot_capture::{Capture, SnapshotArtifact, SnapshotRequest},
 };
 use crate::sequence_copies::{change, route, ApprovedAdmission};
@@ -84,6 +85,16 @@ pub enum OperationStep {
         /// The announcement slot.
         #[serde(with = "coven_database::slot_json")]
         announcement: Slot,
+    },
+    /// Deleting an uploaded snapshot file that the operation doesn't announce.
+    /// It is journaled before the deletion, so an operation that starts again
+    /// after a restart deletes the file, whatever other devices announced in
+    /// between (§11.3).
+    GivingUp {
+        /// The captured snapshot.
+        artifact: SnapshotArtifact,
+        /// What follows the deletion.
+        then: AfterGivingUp,
     },
     /// The operation's slot applied.
     Applied(#[serde(with = "coven_database::slot_json")] Slot),

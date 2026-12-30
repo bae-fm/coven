@@ -306,6 +306,7 @@ pub fn operations(
         dependencies.directory.clone(),
         dependencies.device,
         dependencies.waits.clone(),
+        dependencies.clock.clone(),
     )
 }
 

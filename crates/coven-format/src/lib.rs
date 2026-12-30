@@ -25,6 +25,7 @@ mod kinds;
 pub mod loss;
 pub mod merge_fields;
 mod merge_wire;
+pub mod next_file;
 pub mod objects;
 pub mod path;
 mod sealed;

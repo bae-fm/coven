@@ -49,7 +49,7 @@ async fn retained_reload(older_circle_coverage: bool, departure: bool) {
     let old = ben.history().await.announcements[&selected].clone();
     let path = coven_sync_objects::snapshot_object::path(
         group.store,
-        &coven_format::test_utils::only_file(&old),
+        &coven_format::test_utils::newest_file(&old),
     )
     .unwrap();
     ben.storage
@@ -63,6 +63,8 @@ async fn retained_reload(older_circle_coverage: bool, departure: bool) {
     ben.storage.set_faults(Faults::none()).await;
     insert(ana.database(), "b", "covered by the newer floor").await;
     ana.sync.pass().await.unwrap();
+    // The next files are whole, and take the place of the selected one.
+    group.age_snapshot_files();
     ana.sync.operations().snapshot(Audience::Store).await.unwrap();
     let departed_at = if departure {
         ana.sync.operations().snapshot(Audience::Circle(circle.unwrap().0)).await.unwrap();
@@ -76,10 +78,9 @@ async fn retained_reload(older_circle_coverage: bool, departure: bool) {
         None
     };
     insert(ana.database(), "suffix", "after the replacement snapshot").await;
-    ana.sync.pass().await.unwrap();
-    group
-        .clock
-        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+    // Retention would take a new snapshot of each audience at this age.
+    ana.sync.operations().pass().await.unwrap();
+    group.clock.advance(coven_sync_base::GRACE + std::time::Duration::from_secs(1));
     ana.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();
     assert!(ana.storage.status(&path).await.unwrap().is_none());

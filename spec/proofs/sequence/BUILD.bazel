@@ -43,7 +43,7 @@ build_test(
         "two": "two 80000 137",
         "refused": "refused 80000 147",
         "removed": "removed 80000 27",
-        "each": "each 14",
+        "each": "each 13",
         "any_file": "anyFile 80000 37",
         "unseen": "unseen 80000 47",
         "numbered": "numbered 80000 57",
@@ -52,6 +52,7 @@ build_test(
         "judge_again": "judgeAgain 80000 87",
         "list_open": "listOpen 80000 97",
         "mixed": "mixed 80000 107",
+        "unmarked": "unmarked 80000 117",
     }.items()
 ]
 

@@ -630,9 +630,11 @@ pub fn visit<E: From<DbError>>(
         &format!(
             "SELECT {WRITE_DEVICE_SQL} AS device,w.number,p.table_name,p.key,p.ended,NULL,NULL,NULL,NULL
                FROM _coven_past_changes p JOIN _coven_writes w ON w.id=p.write_id WHERE p.audience=?1 AND p.ended IS NOT NULL
+                AND EXISTS(SELECT 1 FROM temp._coven_snapshot_listed l WHERE l.table_name=p.table_name AND l.key=p.key)
              UNION ALL
              SELECT {WRITE_DEVICE_SQL},w.number,p.table_name,p.key,p.ended,p.column_name,p.foreign_key,p.incarnation,p.reference
                FROM _coven_past_references p JOIN _coven_writes w ON w.id=p.write_id WHERE p.audience=?1 AND p.ended IS NOT NULL
+                AND EXISTS(SELECT 1 FROM temp._coven_snapshot_listed l WHERE l.table_name=p.table_name AND l.key=p.key)
              ORDER BY 3,4,1,2"
         ),
         [audience],

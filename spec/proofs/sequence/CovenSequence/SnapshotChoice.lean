@@ -3,9 +3,6 @@ import CovenSequence.SnapshotNames
 /-!
 # Which files a device names, and which it deletes
 
-An approved storage design, whose rule of deletion coven implements. Coven
-writes one whole file for each snapshot, and doesn't choose files.
-
 A device that takes a snapshot writes one file. It announces that file together
 with those of the newest announcement whose slots aren't inside it (`choose`).
 `choose_announced` shows that the announcement is accepted, `keeps_whole` that the

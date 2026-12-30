@@ -56,7 +56,7 @@ pub use coven_format::codes::InviteAdmits;
 pub use detection_record::DetectionRecord;
 pub use dropbox_folder_journal::{DropboxFolderJournal, DropboxFolderStep};
 pub use error::{CutOffRefusal, DamagedObject, SyncError, SyncFailure};
-pub use grace::GRACE;
+pub use grace::{published_before, GRACE, WHOLE_FILE_LIFE};
 pub use identity::DeviceIdEvidence;
 pub use joiner::Joiner;
 #[cfg(any(test, feature = "test-utils"))]

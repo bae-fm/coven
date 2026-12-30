@@ -316,6 +316,12 @@ impl GroupState {
         }
     }
 
+    /// Let the files that snapshots have so far reach the age at which the next
+    /// snapshot of an audience is one whole file (§16.2).
+    pub fn age_snapshot_files(&self) {
+        self.clock.advance(coven_sync_base::WHOLE_FILE_LIFE + std::time::Duration::from_secs(1));
+    }
+
     /// A new installation's unpublished directory.
     pub fn directory(&self) -> (tempfile::TempDir, StoreDir) {
         let temp = tempfile::tempdir().unwrap();
