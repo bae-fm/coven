@@ -2522,6 +2522,12 @@ device names, and which of its own it deletes.
   rebuild, or raise or reset that one of them replays names the file.
   `deleted_stays_unread` says less, because an announcement stays in the history
   long after nothing loads it.
+- `past_stays_unloaded`: after any later entries, no load starts from an
+  announcement that is `Past`, also when a later one names its files. A raise's
+  file can name a photo that Ben deleted since. The later snapshots name the
+  raise's file, and `covered_drops` shows that a load of those gives no record
+  with the photo. The raise's own announcement would still give one, and no
+  load starts from it once it is past.
 
 [`SnapshotAppFiles`](sequence/CovenSequence/SnapshotAppFiles.lean) models which
 snapshots can still name an app's file

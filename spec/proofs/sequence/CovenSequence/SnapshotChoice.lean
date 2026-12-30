@@ -149,20 +149,29 @@ theorem past_not_newest {F : Aud → Announcement Aud} {live : List Nat} {h : Hi
   · obtain ⟨b, hb, same⟩ := (usable_iff.mp ok.2).2.resolve_left prep
     exact unnamed b hb same
 
-theorem past_step {F : Aud → Announcement Aud} {live live' : List Nat} {h : History Aud}
+/-- No entry of `es` activates `r`: no open operation of its writer names it. -/
+def Unactivated (C : Checks Aud) (r : Announcement Aud) (es : List (Announcements.Entry Aud)) :
+    Prop :=
+  ∀ x, Announcements.Entry.activate x ∈ es → r.slot = x.named → ∀ bounds, C.permitted bounds x r = false
+
+omit [DecidableEq Aud] in
+theorem Closed.unactivated {f : FileName} {es : List (Announcements.Entry Aud)}
+    (closed : Closed N C f es) {r : Announcement Aud} (has : f ∈ N.files r) : Unactivated C r es :=
+  fun x mem same => closed.inactive x mem r has same
+
+/-- **A past announcement stays past**, whatever the next entry is. -/
+theorem past_stays {F : Aud → Announcement Aud} {live live' : List Nat} {h : History Aud}
     {e : Announcements.Entry Aud} (good : SnapshotNames.Good h e.slot)
     (arise : ∀ v ∈ live', v ∈ live ∨ ∀ a ∈ h.anns, a.aud = R.store → a.purpose = .ordinary →
       R.version a ≤ v)
-    {f : FileName} (past : AllPast N F R live h f) (closed : Closed N C f [e]) :
-    AllPast N F R live' (SnapshotNames.step N C h e) f := by
+    {r : Announcement Aud} (old : r ∈ h.anns) (p : Past F R live h r)
+    (unactivated : Unactivated C r [e]) : Past F R live' (SnapshotNames.step N C h e) r := by
   have mono := step_anns_mono (N := N) (C := C) h e
   -- What holds of the circles stays with the entry, given the raises and resets that name `r`.
-  have circles : ∀ r ∈ h.anns, Past F R live h r →
-      (∀ v ∈ live', starts R v r = true →
+  have circles : (∀ v ∈ live', starts R v r = true →
         ∃ o ∈ (SnapshotNames.step N C h e).anns, starts R v o = true ∧ r.slot < o.slot) ∧
       ∀ v ∈ live', r.aud = R.store → ∀ b ∈ h.bounds, b.named.slot = r.slot →
         ∃ q ∈ (SnapshotNames.step N C h e).anns, starts R v q = true ∧ b.entry ≤ q.covers := by
-    intro r _ p
     have floorStarts : ∀ v, (∀ a ∈ h.anns, a.aud = R.store → a.purpose = .ordinary →
         R.version a ≤ v) → r.aud = R.store → starts R v (F r.aud) = true := by
       intro v low ra
@@ -182,62 +191,69 @@ theorem past_step {F : Aud → Announcement Aud} {live live' : List Nat} {h : Hi
       · obtain ⟨q, hq, x⟩ := p.rebuilt v old ra b hb same
         exact ⟨q, mono q hq, x⟩
       · exact ⟨F r.aud, mono _ p.named.1, floorStarts v low ra, p.replayed b hb same⟩
+  obtain ⟨un, re⟩ := circles
+  rcases step_cases (N := N) (C := C) h e with eq | eq
+  · rw [eq] at un re ⊢
+    exact ⟨p.replaced, p.floor, p.named, p.replayed, un, re⟩
+  cases e with
+  | announce a =>
+    have bounds : (SnapshotNames.step N C h (.announce a)).bounds = h.bounds := by
+      rw [eq]; simp only [Announcements.step]; split <;> rfl
+    refine ⟨?_, p.floor, p.named.imp_left (mono _), bounds ▸ p.replayed, un, bounds ▸ re⟩
+    rw [bounds]
+    exact p.replaced.imp_left fun ⟨o, ho, x⟩ => ⟨o, mono o ho, x⟩
+  | activate x =>
+    rw [eq] at un re ⊢
+    simp only [Announcements.step] at un re ⊢
+    split at un
+    · rename_i b act
+      simp only [act] at re ⊢
+      obtain ⟨r', find, act', rfl⟩ := activation_spec act
+      have at_ := (named_spec find).2
+      have rows := (named_spec find).1
+      -- The entry names another announcement than `r`.
+      have other : r'.slot ≠ r.slot := by
+        intro same
+        have is := slot_inj good.sound.ordered rows old same
+        subst is
+        have no := unactivated x (by simp) at_ h.bounds
+        simp [activates, no] at act'
+      have bound : ∀ b ∈ (⟨x.slot, r'⟩ : Announcements.Boundary Aud) :: h.bounds,
+          b.named.slot = r.slot → b ∈ h.bounds := by
+        intro b hb same
+        rcases List.mem_cons.mp hb with rfl | hb
+        · exact absurd same other
+        · exact hb
+      refine ⟨?_, p.floor, p.named, fun b hb same => p.replayed b (bound b hb same) same, un,
+        fun v hv ra b hb same => re v hv ra b (bound b hb same) same⟩
+      by_cases aud : r'.aud = r.aud
+      · refine .inr (.inl ⟨_, List.mem_cons_self, aud, ?_, other⟩)
+        have := good.sound.below r old
+        have : r.slot < x.slot := good.below.1 r old
+        show r.covers < x.slot
+        omega
+      · refine p.replaced.imp (fun ⟨o, ho, oa, os, use⟩ => ⟨o, ho, oa, os, ?_⟩)
+          (Or.imp (fun ⟨b, hb, x⟩ => ⟨b, List.mem_cons_of_mem _ hb, x⟩)
+            fun ⟨prep, un⟩ => ⟨prep, fun b hb same => un b (bound b hb same) same⟩)
+        obtain ⟨within, named⟩ := usable_iff.mp use
+        refine usable_iff.mpr ⟨fun b hb ba => ?_, named.imp_right fun ⟨b, hb, x⟩ =>
+          ⟨b, List.mem_cons_of_mem _ hb, x⟩⟩
+        rcases List.mem_cons.mp hb with rfl | hb
+        · exact absurd (ba.trans oa) aud
+        · exact within b hb ba
+    · rename_i act
+      simp only [act] at re ⊢
+      exact ⟨p.replaced, p.floor, p.named, p.replayed, un, re⟩
+
+theorem past_step {F : Aud → Announcement Aud} {live live' : List Nat} {h : History Aud}
+    {e : Announcements.Entry Aud} (good : SnapshotNames.Good h e.slot)
+    (arise : ∀ v ∈ live', v ∈ live ∨ ∀ a ∈ h.anns, a.aud = R.store → a.purpose = .ordinary →
+      R.version a ≤ v)
+    {f : FileName} (past : AllPast N F R live h f) (closed : Closed N C f [e]) :
+    AllPast N F R live' (SnapshotNames.step N C h e) f := by
   intro r hr has
   by_cases old : r ∈ h.anns
-  · have p := past r old has
-    obtain ⟨un, re⟩ := circles r old p
-    rcases step_cases (N := N) (C := C) h e with eq | eq
-    · rw [eq] at un re ⊢
-      exact ⟨p.replaced, p.floor, p.named, p.replayed, un, re⟩
-    cases e with
-    | announce a =>
-      have bounds : (SnapshotNames.step N C h (.announce a)).bounds = h.bounds := by
-        rw [eq]; simp only [Announcements.step]; split <;> rfl
-      refine ⟨?_, p.floor, p.named.imp_left (mono _), bounds ▸ p.replayed, un, bounds ▸ re⟩
-      rw [bounds]
-      exact p.replaced.imp_left fun ⟨o, ho, x⟩ => ⟨o, mono o ho, x⟩
-    | activate x =>
-      rw [eq] at un re ⊢
-      simp only [Announcements.step] at un re ⊢
-      split at un
-      · rename_i b act
-        simp only [act] at re ⊢
-        obtain ⟨r', find, act', rfl⟩ := activation_spec act
-        have at_ := (named_spec find).2
-        have rows := (named_spec find).1
-        -- The entry names another announcement than `r`.
-        have other : r'.slot ≠ r.slot := by
-          intro same
-          have is := slot_inj good.sound.ordered rows old same
-          subst is
-          have no := closed.inactive x (by simp) r' has at_ h.bounds
-          simp [activates, no] at act'
-        have bound : ∀ b ∈ (⟨x.slot, r'⟩ : Announcements.Boundary Aud) :: h.bounds,
-            b.named.slot = r.slot → b ∈ h.bounds := by
-          intro b hb same
-          rcases List.mem_cons.mp hb with rfl | hb
-          · exact absurd same other
-          · exact hb
-        refine ⟨?_, p.floor, p.named, fun b hb same => p.replayed b (bound b hb same) same, un,
-          fun v hv ra b hb same => re v hv ra b (bound b hb same) same⟩
-        by_cases aud : r'.aud = r.aud
-        · refine .inr (.inl ⟨_, List.mem_cons_self, aud, ?_, other⟩)
-          have := good.sound.below r old
-          have : r.slot < x.slot := good.below.1 r old
-          show r.covers < x.slot
-          omega
-        · refine p.replaced.imp (fun ⟨o, ho, oa, os, use⟩ => ⟨o, ho, oa, os, ?_⟩)
-            (Or.imp (fun ⟨b, hb, x⟩ => ⟨b, List.mem_cons_of_mem _ hb, x⟩)
-              fun ⟨prep, un⟩ => ⟨prep, fun b hb same => un b (bound b hb same) same⟩)
-          obtain ⟨within, named⟩ := usable_iff.mp use
-          refine usable_iff.mpr ⟨fun b hb ba => ?_, named.imp_right fun ⟨b, hb, x⟩ =>
-            ⟨b, List.mem_cons_of_mem _ hb, x⟩⟩
-          rcases List.mem_cons.mp hb with rfl | hb
-          · exact absurd (ba.trans oa) aud
-          · exact within b hb ba
-      · rename_i act
-        simp only [act] at re ⊢
-        exact ⟨p.replaced, p.floor, p.named, p.replayed, un, re⟩
+  · exact past_stays good arise old (past r old has) (closed.unactivated has)
   · -- A new announcement names no such file.
     exfalso
     cases e with
@@ -263,6 +279,20 @@ theorem past_step {F : Aud → Announcement Aud} {live live' : List Nat} {h : Hi
         · exact old hr
       · exact old hr
 
+/-- A device's own history and the one that has everything say the same of an
+announcement that the device has. -/
+theorem past_keeps {F : Aud → Announcement Aud} {live : List Nat} {first : Nat}
+    {h g : History Aud} (keeps : Keeps first R live h g) {r : Announcement Aud}
+    (p : Past F R live h r) : Past F R live g r := by
+  refine ⟨?_, p.floor, p.named.imp_left (keeps.sub.subset ·), keeps.bounds ▸ p.replayed,
+    fun v hv is => ?_, fun v hv ra b hb same => ?_⟩
+  · rw [← keeps.bounds]
+    exact p.replaced.imp_left fun ⟨o, ho, x⟩ => ⟨o, keeps.sub.subset ho, x⟩
+  · obtain ⟨o, ho, x⟩ := p.unbuilt v hv is
+    exact ⟨o, keeps.sub.subset ho, x⟩
+  · obtain ⟨q, hq, x⟩ := p.rebuilt v hv ra b (keeps.bounds ▸ hb) same
+    exact ⟨q, keeps.sub.subset hq, x⟩
+
 /-- What the device sees of its own history says the same of the history that
 has everything: an announcement that it forgot, or never got, is past too. -/
 theorem past_full {F : Aud → Announcement Aud} {live : List Nat} {first s : Nat}
@@ -273,15 +303,7 @@ theorem past_full {F : Aud → Announcement Aud} {live : List Nat} {first s : Na
         first ≤ (F r.aud).slot) : AllPast N F R live g f := by
   intro r hr has
   by_cases mem : r ∈ h.anns
-  · have p := past r mem has
-    refine ⟨?_, p.floor, p.named.imp_left (keeps.sub.subset ·), keeps.bounds ▸ p.replayed,
-      fun v hv is => ?_, fun v hv ra b hb same => ?_⟩
-    · rw [← keeps.bounds]
-      exact p.replaced.imp_left fun ⟨o, ho, x⟩ => ⟨o, keeps.sub.subset ho, x⟩
-    · obtain ⟨o, ho, x⟩ := p.unbuilt v hv is
-      exact ⟨o, keeps.sub.subset ho, x⟩
-    · obtain ⟨q, hq, x⟩ := p.rebuilt v hv ra b (keeps.bounds ▸ hb) same
-      exact ⟨q, keeps.sub.subset hq, x⟩
+  · exact past_keeps keeps (past r mem has)
   · have gone := keeps.gone r hr mem
     obtain ⟨fm, fa, fo, le⟩ := floor r hr gone.below
     refine ⟨?_, fun _ => Nat.lt_of_lt_of_le gone.below le, ⟨keeps.sub.subset fm, fa, fo⟩,
@@ -298,6 +320,85 @@ theorem past_full {F : Aud → Announcement Aud} {live : List Nat} {first s : Na
       · by_cases le : b.entry ≤ o.covers
         · exact .inl le
         · exact absurd ⟨b, hb, ba.trans oa, by omega, gone.unnamed b hb⟩ none'
+
+/-- No load that starts from the history `g` reads `r`: it is
+- no newest usable announcement;
+- none that a floor names which names `F`'s announcements or later ones, nor that
+  of a raise or reset past what such a floor covers, which a load of the floor's
+  snapshot reads next;
+- none that a circle is rebuilt from, nor that of a raise or reset of the store
+  past its coverage. -/
+def Unloaded (F : Aud → Announcement Aud) (R : Circles Aud) (live : List Nat) (g : History Aud)
+    (r : Announcement Aud) : Prop :=
+  (∀ A, newest g A ≠ some r) ∧
+    (∀ n ∈ g.anns, n.purpose = .ordinary → (F n.aud).slot ≤ n.slot → n ≠ r ∧
+      ∀ b ∈ g.bounds, b.named.aud = n.aud → n.covers < b.entry → b.named ≠ r) ∧
+    ∀ v ∈ live, ∀ q, g.anns.find? (starts R v) = some q → q ≠ r ∧
+      ∀ b ∈ g.bounds, b.named.aud = R.store → q.covers < b.entry → b.named ≠ r
+
+theorem past_unloaded {F : Aud → Announcement Aud} {live : List Nat} {g : History Aud} {s : Nat}
+    (good : SnapshotNames.Good g s) {r : Announcement Aud} (p : Past F R live g r) :
+    Unloaded F R live g r := by
+  refine ⟨fun A found => past_not_newest good found p,
+    fun n hn ord le => ⟨?_, fun b hb ba lt => ?_⟩, fun v hv q found => ⟨?_, fun b hb ba lt => ?_⟩⟩
+  · rintro rfl
+    have := p.floor ord
+    omega
+  · rintro rfl
+    have := p.replayed b hb rfl
+    obtain ⟨m, fa, _⟩ := p.named
+    rw [ba] at this m fa
+    by_cases same : (F n.aud).slot = n.slot
+    · rw [slot_inj good.sound.ordered m hn same] at this; omega
+    · have := good.sound.monotone n hn _ m fa (by omega)
+      omega
+  · rintro rfl
+    obtain ⟨o, ho, is, os⟩ := p.unbuilt v hv (List.find?_some found)
+    have := find_newest good.sound.ordered found o ho is
+    omega
+  · rintro rfl
+    obtain ⟨o, ho, is, le⟩ := p.rebuilt v hv ba b hb rfl
+    have hq := List.mem_of_find?_eq_some found
+    have after := find_newest good.sound.ordered found o ho is
+    have oa : o.aud = q.aud := by
+      have iq := List.find?_some found
+      simp only [starts, Bool.and_eq_true, beq_iff_eq] at is iq
+      exact is.1.1.trans iq.1.1.symm
+    by_cases same : o.slot = q.slot
+    · rw [slot_inj good.sound.ordered ho hq same] at le; omega
+    · have := good.sound.monotone q hq o ho oa (by omega)
+      omega
+
+/-- **No later load starts from an announcement that is past**, also when a later
+one names its files. So the names in its files hold back no app file that
+nothing else names (§17.10). `h` is the device's history when it finds `r` past,
+and `F` are the current floor's announcements. -/
+theorem past_stays_unloaded {live : List (Announcements.Entry Aud) → List Nat} {first : Nat}
+    {read rest : List (Announcements.Entry Aud)} {h : History Aud} {F : Aud → Announcement Aud}
+    (reaches : Reaches N C R first read h) (inc : Increasing (read ++ rest))
+    (reached : Reached N C R live (read ++ rest)) {r : Announcement Aud} (mem : r ∈ h.anns)
+    (past : Past F R (live read) h r) (unactivated : Unactivated C r rest) :
+    Unloaded F R (live (read ++ rest)) (full N C (read ++ rest)) r := by
+  have keeps := reaches_keeps reaches (increasing_prefix inc rfl) reached.prefix
+  have all : r ∈ (full N C (read ++ rest)).anns ∧
+      Past F R (live (read ++ rest)) (full N C (read ++ rest)) r :=
+    (later (es := read ++ rest)
+      (P := fun es => (∃ more, es = read ++ more) ∧ r ∈ (full N C es).anns ∧
+        Past F R (live es) (full N C es) r)
+      (by
+        rintro done e tail eq ⟨⟨more, rfl⟩, m, p⟩
+        refine ⟨⟨more ++ [e], by simp⟩, ?_⟩
+        rw [full_snoc]
+        have mem : e ∈ rest := by
+          rw [List.append_assoc] at eq
+          rw [List.append_cancel_left eq]
+          simp
+        refine ⟨step_anns_mono _ e r m, past_stays (good_at inc eq) (reached.enter _ e tail eq) m p
+          fun x mx => unactivated x ?_⟩
+        rwa [List.mem_singleton.mp mx])
+      rest read rfl ⟨⟨[], by simp⟩, keeps.sub.subset mem, past_keeps keeps past⟩).2
+  obtain ⟨t, below⟩ := bounded (read ++ rest)
+  exact past_unloaded (good_full inc below) all.2
 
 /-- **No later load reads a file that a device deleted.** `h` is the device's
 history when it deletes `f`, and `first` and `F` are the current floor's. After
@@ -347,34 +448,15 @@ theorem past_stays_unread {live : List (Announcements.Entry Aud) → List Nat} {
       rest read rfl ⟨⟨[], by simp⟩, here⟩).2
   obtain ⟨t, below⟩ := bounded (read ++ rest)
   have good : SnapshotNames.Good g t := good_full inc below
-  refine ⟨fun A r found has => ?_, fun n hn ord le => ⟨fun has => ?_, fun b hb ba lt has => ?_⟩,
-    fun v hv q found => ⟨fun has => ?_, fun b hb ba lt has => ?_⟩⟩
-  · exact past_not_newest good found (all r (List.mem_of_find?_eq_some found) has)
-  · have := (all n hn has).floor ord
-    omega
-  · have p := all b.named (good.sound.named b hb).1 has
-    have := p.replayed b hb rfl
-    obtain ⟨m, fa, _⟩ := p.named
-    rw [ba] at this m fa
-    by_cases same : (F n.aud).slot = n.slot
-    · rw [slot_inj good.sound.ordered m hn same] at this; omega
-    · have := good.sound.monotone n hn _ m fa (by omega)
-      omega
-  · have hq := List.mem_of_find?_eq_some found
-    obtain ⟨o, ho, is, os⟩ := (all q hq has).unbuilt v hv (List.find?_some found)
-    have := find_newest good.sound.ordered found o ho is
-    omega
-  · have p := all b.named (good.sound.named b hb).1 has
-    obtain ⟨o, ho, is, le⟩ := p.rebuilt v hv ba b hb rfl
-    have hq := List.mem_of_find?_eq_some found
-    have after := find_newest good.sound.ordered found o ho is
-    have oa : o.aud = q.aud := by
-      have iq := List.find?_some found
-      simp only [starts, Bool.and_eq_true, beq_iff_eq] at is iq
-      exact is.1.1.trans iq.1.1.symm
-    by_cases same : o.slot = q.slot
-    · rw [slot_inj good.sound.ordered ho hq same] at le; omega
-    · have := good.sound.monotone q hq o ho oa (by omega)
-      omega
+  have none' : ∀ r ∈ g.anns, f ∈ N.files r → Unloaded F R (live (read ++ rest)) g r :=
+    fun r hr has => past_unloaded good (all r hr has)
+  refine ⟨fun A r found has => (none' r (List.mem_of_find?_eq_some found) has).1 A found,
+    fun n hn ord le => ⟨fun has => ((none' n hn has).2.1 n hn ord le).1 rfl,
+      fun b hb ba lt has =>
+        ((none' b.named (good.sound.named b hb).1 has).2.1 n hn ord le).2 b hb ba lt rfl⟩,
+    fun v hv q found => ⟨fun has =>
+        ((none' q (List.mem_of_find?_eq_some found) has).2.2 v hv q found).1 rfl,
+      fun b hb ba lt has =>
+        ((none' b.named (good.sound.named b hb).1 has).2.2 v hv q found).2 b hb ba lt rfl⟩⟩
 
 end CovenSequence.SnapshotChoice

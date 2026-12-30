@@ -739,6 +739,7 @@ import SequenceApply
 #print axioms CovenSequence.SnapshotChoice.keeps_whole
 #print axioms CovenSequence.SnapshotChoice.choose_announced
 #print axioms CovenSequence.SnapshotChoice.past_stays_unread
+#print axioms CovenSequence.SnapshotChoice.past_stays_unloaded
 #print axioms CovenSequence.SnapshotAppFiles.covered_drops
 #print axioms CovenSequence.SnapshotAppFiles.waiting_raise_misses
 #print axioms CovenSequence.JoinScan.readOrDamage_undamaged
