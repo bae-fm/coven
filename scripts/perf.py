@@ -213,7 +213,7 @@ SCENARIOS: tuple[Scenario, ...] = (
     Scenario(
         "edited-store",
         (Measurement(COVEN, "edited-store"),),
-        "bytes a row and time an edit, unedited and edited, with another device writing or idle",
+        "the bytes coven keeps for each row (unit count) and an edit's time, as another device writes or idles",
     ),
     Scenario(
         "bulk-write-cost",

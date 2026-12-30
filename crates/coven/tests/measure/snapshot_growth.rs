@@ -48,7 +48,7 @@ fn file_bytes(root: &std::path::Path, name: &str) -> u64 {
 
 /// The store database's pages by table or index, largest first, as SQLite's
 /// `dbstat` counts them: the bytes each one's pages take in the store file.
-async fn store_pages(handle: &CovenHandle) -> Vec<(String, i64)> {
+pub(crate) async fn store_pages(handle: &CovenHandle) -> Vec<(String, i64)> {
     handle
         .read(|sql| {
             Ok::<_, coven::CovenError>(sql.query(

@@ -3,14 +3,15 @@
 //! edit and to read another device's.
 //!
 //! A store has two devices of one member. Ana's Mac writes the rows and edits
-//! them; her phone reads each slot. In one case the phone lands a note after
-//! each turn of edits, so no device can still name what an edit replaced. In
-//! the other it lands nothing after the rows, so the Mac keeps what a late
-//! write of the phone could name. The phone itself forgets as usual, since the
-//! Mac's landed writes have read past the replaced changes and the phone's
-//! queue is empty (coven.md §16.7).
+//! them in the edited cases; her phone reads each slot. In the cases where the
+//! phone writes, it lands an edit of the first note after each turn of edits,
+//! so no device can still name what an earlier edit replaced. In the
+//! `_idle_device` cases it lands nothing after the rows, so the Mac keeps what
+//! a late write of the phone could name. The phone itself forgets as usual,
+//! since the Mac's landed writes have read past the replaced changes and the
+//! phone's queue is empty (coven.md §16.7).
 
-use crate::notes::owner_key;
+use crate::{notes::owner_key, snapshot_growth::store_pages};
 use coven::{
     Coven, CovenBuilder, CovenHandle, MemoryStorage, Migration, RowIdentity, SecretText, Storage,
     SyncedTable,
@@ -26,15 +27,25 @@ const ROWS: usize = 5_000;
 const EDITS: usize = 10;
 /// The edited rows of one write.
 const ROWS_PER_WRITE: usize = 500;
+/// The writes that edit one row each.
+const SINGLE_EDITS: usize = 200;
 
-/// How a store's rows are edited.
+/// The columns that an edit sets.
+#[derive(Clone, Copy)]
+enum Columns {
+    Title,
+    /// Each column but the key.
+    Each,
+}
+
+/// One store: what its rows go through, and what the other device does.
 #[derive(Clone, Copy)]
 struct Case {
     name: &'static str,
-    edits: usize,
-    /// Whether an edit sets each column but the key, or `title` alone.
-    every_column: bool,
-    /// Whether the other device lands a write after each turn of edits.
+    /// What each of the `EDITS` turns sets, or none when no turn edits the rows.
+    edited: Option<Columns>,
+    /// Whether the other device lands an edit after each turn, and one at the
+    /// end.
     phone_writes: bool,
 }
 
@@ -58,14 +69,14 @@ async fn edit(
     handle: &CovenHandle,
     rows: std::ops::Range<usize>,
     turn: usize,
-    every_column: bool,
+    columns: Columns,
 ) -> Duration {
     let started = Instant::now();
     handle
         .write(move |sql| {
             for row in rows {
-                if every_column {
-                    sql.execute(
+                match columns {
+                    Columns::Each => sql.execute(
                         "UPDATE notes SET title=?1, body=?2, kind=?3, place=?4, seen=?5 WHERE id=?6",
                         (
                             format!("Note {row} at {turn}"),
@@ -75,13 +86,12 @@ async fn edit(
                             turn as i64 + 1,
                             id(row),
                         ),
-                    )?;
-                } else {
-                    sql.execute(
+                    )?,
+                    Columns::Title => sql.execute(
                         "UPDATE notes SET title=?1 WHERE id=?2",
                         (format!("Note {row} at {turn}"), id(row)),
-                    )?;
-                }
+                    )?,
+                };
             }
             Ok::<_, coven::CovenError>(())
         })
@@ -92,23 +102,50 @@ async fn edit(
 
 /// The phone lands an edit that read each slot so far, and the Mac reads it.
 async fn phone_edit(mac: &CovenHandle, phone: &CovenHandle, turn: usize) {
-    edit(phone, 0..1, 1_000 + turn, false).await;
+    edit(phone, 0..1, 1_000 + turn, Columns::Title).await;
     passed(phone).await;
     passed(mac).await;
 }
 
-/// The bytes of the store database's pages, by table or index, largest first.
-async fn pages(handle: &CovenHandle) -> Vec<(String, i64)> {
-    handle
-        .read(|sql| {
-            Ok::<_, coven::CovenError>(sql.query(
-                "SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name ORDER BY bytes DESC",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?)
-        })
-        .await
-        .unwrap()
+/// How long edits take.
+struct Times {
+    /// To commit one row of a write of `ROWS_PER_WRITE`.
+    commit: Duration,
+    /// For the other device's pass that reads the edits, for each row.
+    read: Duration,
+    /// To commit a write that edits one row, as a person makes it: the median.
+    one_edit: Duration,
+}
+
+/// The Mac edits each row in `EDITS` turns, and then some rows one at a time.
+async fn edit_rows(
+    mac: &CovenHandle,
+    phone: &CovenHandle,
+    columns: Columns,
+    phone_writes: bool,
+) -> Times {
+    let (mut committing, mut reading) = (Duration::ZERO, Duration::ZERO);
+    for turn in 0..EDITS {
+        for first in (0..ROWS).step_by(ROWS_PER_WRITE) {
+            committing += edit(mac, first..first + ROWS_PER_WRITE, turn, columns).await;
+        }
+        passed(mac).await;
+        let started = Instant::now();
+        passed(phone).await;
+        reading += started.elapsed();
+        if phone_writes {
+            phone_edit(mac, phone, turn).await;
+        }
+    }
+    let mut single = Vec::new();
+    for turn in 0..SINGLE_EDITS {
+        single.push(edit(mac, turn..turn + 1, 100 + turn, columns).await);
+    }
+    single.sort();
+    passed(mac).await;
+    passed(phone).await;
+    let edits = (ROWS * EDITS) as u32;
+    Times { commit: committing / edits, read: reading / edits, one_edit: single[SINGLE_EDITS / 2] }
 }
 
 async fn measure(case: Case) {
@@ -159,27 +196,10 @@ async fn measure(case: Case) {
     passed(&mac).await;
     passed(&phone).await;
 
-    let (mut committing, mut reading) = (Duration::ZERO, Duration::ZERO);
-    for turn in 0..case.edits {
-        for first in (0..ROWS).step_by(ROWS_PER_WRITE) {
-            committing += edit(&mac, first..first + ROWS_PER_WRITE, turn, case.every_column).await;
-        }
-        passed(&mac).await;
-        let started = Instant::now();
-        passed(&phone).await;
-        reading += started.elapsed();
-        if case.phone_writes {
-            phone_edit(&mac, &phone, turn).await;
-        }
-    }
-    // One edit in a write of its own, as a person makes it.
-    let mut single = Vec::new();
-    for turn in 0..if case.edits == 0 { 0 } else { 200 } {
-        single.push(edit(&mac, turn..turn + 1, 100 + turn, case.every_column).await);
-    }
-    single.sort();
-    passed(&mac).await;
-    passed(&phone).await;
+    let times = match case.edited {
+        Some(columns) => Some(edit_rows(&mac, &phone, columns, case.phone_writes).await),
+        None => None,
+    };
     if case.phone_writes {
         phone_edit(&mac, &phone, EDITS).await;
         passed(&phone).await;
@@ -187,7 +207,7 @@ async fn measure(case: Case) {
 
     println!("{}:", case.name);
     for (device, handle) in [("mac", &mac), ("phone", &phone)] {
-        let pages = pages(handle).await;
+        let pages = store_pages(handle).await;
         let total: i64 = pages.iter().map(|(_, bytes)| bytes).sum();
         let app: i64 =
             pages.iter().filter(|(name, _)| name.contains("notes")).map(|(_, bytes)| bytes).sum();
@@ -205,17 +225,12 @@ async fn measure(case: Case) {
             println!("    {:>7.1} {name}", *bytes as f64 / ROWS as f64);
         }
     }
-    if case.edits > 0 {
-        let edits = (ROWS * case.edits) as u32;
-        report_time(&format!("edited_store/{}/commit_per_row", case.name), committing / edits);
-        report_time(&format!("edited_store/{}/read_per_row", case.name), reading / edits);
-        report_time(&format!("edited_store/{}/one_edit", case.name), single[single.len() / 2]);
-        println!(
-            "  an edited row: {:?} to commit, {:?} for a pass that reads it; one edit alone {:?}",
-            committing / edits,
-            reading / edits,
-            single[single.len() / 2]
-        );
+    if let Some(Times { commit, read, one_edit }) = times {
+        report_time(&format!("edited_store/{}/commit_per_row", case.name), commit);
+        report_time(&format!("edited_store/{}/read_per_row", case.name), read);
+        report_time(&format!("edited_store/{}/one_edit", case.name), one_edit);
+        println!("  an edited row: {commit:?} to commit, {read:?} for a pass that reads it");
+        println!("  one edit alone: {one_edit:?}");
     }
     mac.close().await.unwrap();
     phone.close().await.unwrap();
@@ -223,15 +238,13 @@ async fn measure(case: Case) {
 
 /// The bytes and times of each case.
 pub(crate) async fn edited_store() {
-    let case =
-        |name, edits, every_column, phone_writes| Case { name, edits, every_column, phone_writes };
-    for case in [
-        case("unedited", 0, false, true),
-        case("one_column", EDITS, false, true),
-        case("each_column", EDITS, true, true),
-        case("one_column_idle_device", EDITS, false, false),
-        case("each_column_idle_device", EDITS, true, false),
+    for (name, edited, phone_writes) in [
+        ("unedited", None, true),
+        ("one_column", Some(Columns::Title), true),
+        ("each_column", Some(Columns::Each), true),
+        ("one_column_idle_device", Some(Columns::Title), false),
+        ("each_column_idle_device", Some(Columns::Each), false),
     ] {
-        measure(case).await;
+        measure(Case { name, edited, phone_writes }).await;
     }
 }
