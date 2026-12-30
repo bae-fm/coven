@@ -10479,10 +10479,10 @@ pub async fn restore_from_saved_code(
 /// among them, including when it expired before the request was
 /// sent, which then isn't. It also returns `None` when an admin approved this
 /// device, a later approval gave the same member another pair, and storage no
-/// longer carries a key copy for this device's pair (§13.2). Dropping the call keeps the unfinished join for
-/// `resume_join`. Cancelling through `control` before the request may have
-/// been sent unmounts a Dropbox folder the join may have mounted, then
-/// removes the unfinished installation; an unmount that fails ends the call
+/// longer carries a key copy for this device's pair (§13.2). Dropping the
+/// call keeps the unfinished join for `resume_join`. Cancelling through
+/// `control` before the request may have been sent unmounts a Dropbox folder
+/// the join may have mounted, then removes the unfinished installation; an unmount that fails ends the call
 /// with `BootstrapError::Cleanup`, `Cancelled` with the unmount's failure as
 /// its `cleanup`, and keeps the join listed for another cancel. Cancelling once the request may have
 /// been sent ends the call with `BootstrapError::JoinRequestSent`, keeping the
