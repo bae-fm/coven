@@ -116,3 +116,18 @@ import CovenQueue
 #print axioms CovenQueue.Chain.undeclared_breaking_refused
 #print axioms CovenQueue.Chain.declared_breaking_addition_refused
 #print axioms CovenQueue.Chain.accepted_prefix_does_not_commit_on_mismatch
+
+#print axioms CovenQueue.SharedLog.applyPart_changed
+#print axioms CovenQueue.SharedLog.merge_holders
+#print axioms CovenQueue.SharedLog.Follows.keeps
+#print axioms CovenQueue.SharedLog.Follows.well
+#print axioms CovenQueue.SharedLog.applyPart_follows
+#print axioms CovenQueue.SharedLog.convertRow_follows
+#print axioms CovenQueue.SharedLog.History.common
+#print axioms CovenQueue.SharedLog.names_count
+#print axioms CovenQueue.SharedLog.genuine_counts
+#print axioms CovenQueue.SharedLog.forget_applyPart
+#print axioms CovenQueue.SharedLog.dated_applyPart
+#print axioms CovenQueue.SharedLog.sharedRead_le
+#print axioms CovenQueue.SharedLog.sharedRead_le_branch
+#print axioms CovenQueue.SharedLog.sharedRead_mono

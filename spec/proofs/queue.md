@@ -116,6 +116,55 @@ the complete committed result. `crash_discards_transaction` discards only
 uncommitted work. These theorems assume transaction semantics; they do not
 prove SQLite's implementation.
 
+## One shared log with migrations
+
+[SharedLog.lean](queue/CovenQueue/SharedLog.lean) runs devices over one shared
+log: they edit, read, send, update their app, raise audiences, announce and
+load snapshots, and join. For each audience, a device has the shared state, or
+its *own state*, which its migration made from the shared one before a raise
+landed. [AudienceState.lean](queue/CovenQueue/AudienceState.lean) has the
+functions that change a state: one row's cells and generation, and a record for
+each change with its verdict and stop slot.
+
+Ana's laptop migrates note 42 while her raise waits, then reads Ben's edit in
+its own state. The edit replaces the title there, so the change that had set it
+stops. That stop is *pending*: no device has read the slot where the laptop's
+state becomes the shared one, which is the raise's. A load gives each pending
+stop the raise's slot.
+
+[OwnState.lean](queue/CovenQueue/OwnState.lean) proves, over the same functions:
+
+- **A genuine edit's source counts exactly when it was accepted**, on each
+  device, in the shared state or in its own (`genuine_counts`). `History` states
+  what this assumes of the log: a raise's state follows from the shared state
+  that its raiser's migration write had read, no other raise is between the two,
+  and each stop that it adds is at the raise.
+- **What a write had read** of the shared state is worked out from the log
+  (`Facts.sharedRead`). The slot is never past what the author's own
+  state had read before it left the shared one (`sharedRead_le_branch`), and a device's later
+  write had read no less (`sharedRead_mono`).
+- **Forgetting changes no verdict and no row** for a write that had read past
+  what was forgotten (`forget_applyPart`).
+- **The slots below a raise count the same** whether the raise's snapshot
+  covers them or a loading device reads them after it, when their stops are at
+  the raise (`dated_applyPart`).
+
+`shared_log_search.sh` runs [SharedLogRunner.lean](queue/SharedLogRunner.lean),
+which searches random sequences for one after which a promise fails. The
+promises are that devices show the same rows and the same lost edits, that no
+device stops, that each sends its writes, and that a device that starts from
+any usable snapshot ends the same. The search also checks that the running log
+gives `genuine_counts` its answer, which the proof takes from `History`.
+Each `shared_log_without_<rule>` runs a short sequence that breaks a promise
+without that rule. Some devices forge edits: they name a source that they don't
+show, or claim to have read less than they had.
+
+The model has one row in each audience, no foreign keys, no owners, no resets
+and no removed devices. A migration drops or rewrites columns, and its
+converters accept or drop an old part. The model never refuses a
+migration's own changes. It doesn't model an app CHECK that refuses a converted
+edit.
+
 ## Checking and Rust comparison
 
 Run `lake build` in `spec/proofs/queue`. Every retained module is imported by

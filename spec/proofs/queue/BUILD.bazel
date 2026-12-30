@@ -1,6 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("//bazel:check_srcs.bzl", "check_srcs")
 load("//bazel:lean.bzl", "lake_package", "lean_differential_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 check_srcs()
 
@@ -10,6 +11,7 @@ lake_package(
     exes = {
         "authoredRunner": "AuthoredRunner",
         "conversionRunner": "ConversionRunner",
+        "sharedLogRunner": "SharedLogRunner",
     },
     lib = "CovenQueue",
     visibility = ["//visibility:public"],
@@ -44,3 +46,59 @@ lean_differential_test(
     tests = "//crates/coven-database:test_migration_receipt",
     variable = "COVEN_CONVERSION_LEAN",
 )
+
+# Runs the model of one shared log (SharedLog.lean) over the sequence that needs
+# each rule.
+[
+    sh_test(
+        name = "shared_log_without_" + rule,
+        size = "small",
+        srcs = ["shared_log_search.sh"],
+        args = [
+            "$(rootpath :sharedLogRunner)",
+            "example",
+            rule,
+        ],
+        data = [":sharedLogRunner"],
+    )
+    for rule in [
+        "pendingEnds",
+        "replaceKept",
+        "capturedByState",
+        "landedEnds",
+        "sharedRead",
+        "forgetPending",
+        "countsItself",
+        "replayAtRaise",
+        "rebuildCapturesMarker",
+        "capturedAsRead",
+    ]
+]
+
+# Searches random sequences of each scenario for one that breaks a promise.
+[
+    sh_test(
+        name = "shared_log_" + scenario,
+        size = "medium",
+        srcs = ["shared_log_search.sh"],
+        args = [
+            "$(rootpath :sharedLogRunner)",
+            scenario,
+            "on",
+            "walks",
+            "1000",
+            "21",
+        ],
+        data = [":sharedLogRunner"],
+    )
+    for scenario in [
+        "converts",
+        "omits",
+        "twiceDrops",
+        "addsDrops",
+        "quietDrops",
+        "joins",
+        "circleTwice",
+        "madeDrops",
+    ]
+]

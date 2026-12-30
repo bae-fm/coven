@@ -11,3 +11,6 @@ import CovenQueue.Migration
 import CovenQueue.Examples
 import CovenQueue.DataExamples
 import CovenQueue.AtomicReceive
+import CovenQueue.AudienceState
+import CovenQueue.SharedLog
+import CovenQueue.OwnState

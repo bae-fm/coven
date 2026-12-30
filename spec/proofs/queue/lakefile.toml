@@ -15,3 +15,7 @@ root = "AuthoredRunner"
 [[lean_exe]]
 name = "conversionRunner"
 root = "ConversionRunner"
+
+[[lean_exe]]
+name = "sharedLogRunner"
+root = "SharedLogRunner"
