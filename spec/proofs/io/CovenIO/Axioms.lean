@@ -239,6 +239,9 @@ import CovenIO
 #print axioms CovenIO.Reread.intact_load_reads_staged
 #print axioms CovenIO.Reread.unchecked_load_installs_damage
 #print axioms CovenIO.Reread.checked_load_fails_damage
+#print axioms CovenIO.Reread.waited_forget_reads_afresh
+#print axioms CovenIO.Reread.refused_read_stays_refused
+#print axioms CovenIO.Reread.early_forget_strands
 #print axioms CovenIO.Budget.within_budget
 #print axioms CovenIO.Budget.pinned_kept
 #print axioms CovenIO.Budget.other_namespace_kept

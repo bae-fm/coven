@@ -312,4 +312,56 @@ theorem unchecked_load_installs_damage :
 theorem checked_load_fails_damage : loadStaged damagedStaging = none := by
   decide
 
+/-! A refusal also forgets what the device saw of the slot: a slot object
+never changes, so a read that sees another size or publication time than the
+recorded one fails, and records nothing (`accepts`, `record`). The reads that a
+load sends ahead record what they saw, and one that the load dropped can still
+be doing so as the refusal comes (`Sights.underWay`).
+
+Proved here: forgetting once those reads have recorded leaves no record, so the
+next read takes whatever storage holds (`waited_forget_reads_afresh`).
+Forgetting at once, a read under way records the replaced object afterwards,
+and the right object is refused (`early_forget_strands`), by that read and
+every later one (`refused_read_stays_refused`). -/
+
+/-- One slot on a device: the sight it recorded, and those that reads under
+way are about to record. -/
+structure Sights (Sight : Type) where
+  kept : Option Sight
+  underWay : List Sight
+
+variable {Sight : Type} [DecidableEq Sight]
+
+/-- A read records what it saw when there is no record; a record stands. -/
+def record (kept : Option Sight) (seen : Sight) : Option Sight := kept.or (some seen)
+
+/-- Whether a read that sees `seen` goes on. -/
+def accepts (kept : Option Sight) (seen : Sight) : Bool := kept.all (· == seen)
+
+/-- Every read under way records. -/
+def settle (s : Sights Sight) : Sights Sight := ⟨s.underWay.foldl record s.kept, []⟩
+
+/-- Forget once the reads under way have recorded. -/
+def forgetWaited (s : Sights Sight) : Sights Sight := { settle s with kept := none }
+
+/-- Forget with reads still under way. -/
+def forgetAtOnce (s : Sights Sight) : Sights Sight := { s with kept := none }
+
+theorem waited_forget_reads_afresh (s : Sights Sight) (stored : Sight) :
+    accepts (settle (forgetWaited s)).kept stored = true := by
+  simp [settle, forgetWaited, accepts]
+
+theorem refused_read_stays_refused (kept : Option Sight) (seen : Sight)
+    (refused : accepts kept seen = false) : accepts (record kept seen) seen = false := by
+  cases kept with
+  | none => simp [accepts] at refused
+  | some held => simpa [record, accepts] using refused
+
+/-- The replaced object `1`, which a read under way has yet to record, and the
+right object `0`. -/
+def readAhead : Sights Nat := ⟨some 1, [1]⟩
+
+theorem early_forget_strands : accepts (settle (forgetAtOnce readAhead)).kept 0 = false := by
+  decide
+
 end CovenIO.Reread

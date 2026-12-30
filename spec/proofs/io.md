@@ -532,6 +532,17 @@ garbles a read on its way: the pass fails as a read and the next applies the
 slot, and a garbled copy an earlier build refused is applied after another build rechecks
 it.
 
+A refusal also forgets what the device saw of the slot. A slot object never
+changes, so a read that sees another size or publication time than the recorded
+one fails, and records nothing. A read that a load sent ahead and dropped can
+still be recording as the refusal comes. Forgetting once it has recorded leaves
+no record, so the next read takes what storage holds
+(`waited_forget_reads_afresh`); forgetting at once, it records the replaced
+object afterwards, and the right object is refused (`early_forget_strands`), by
+that read and every later one (`refused_read_stays_refused`).
+`database::input_database::tests::forgetting_slots_waits_for_an_observation_its_caller_dropped`
+forgets while a dropped observation still waits to record.
+
 A snapshot is kept nowhere whole: its body streams once, and its announcement
 names its digest. The model's announced objects judge a read whose bytes are the
 announced ones at once, and read any other again, keeping only the first read's

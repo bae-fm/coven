@@ -408,11 +408,14 @@ impl StoreDatabase {
     /// The records that a live handle has go too: a caller that refuses what it
     /// read can be inside a read that has handles of the slots after it, and it
     /// drops them unread. A record's id isn't given again, so a handle that did
-    /// read would fail.
+    /// read would fail. It first waits for the slot observations under way: one
+    /// whose caller stopped waiting records all the same, and would otherwise
+    /// record after this.
     pub async fn forget_slot_inputs_from(
         &self,
         first: coven_format::value::Slot,
     ) -> Result<(), DbError> {
+        self.writer.slot_observations.closed().await;
         self.call(move |inner| inner.inputs.forget_slots_from(first.get())).await
     }
 
@@ -480,7 +483,11 @@ impl StoreDatabase {
             .slot_number()
             .map(|slot| sql_offset(slot.get()))
             .transpose()?;
+        // The call records even when this caller stops waiting, so the receiver
+        // goes with it.
+        let observing = slot.map(|_| self.writer.slot_observations.subscribe());
         let id = self.call(move |inner| {
+            let _observing = observing;
             let previous = inner.inputs.read(|db, _| observation(db, &path))?;
             match previous {
                 Some((id, saved)) if saved == identity => return Ok(Some(id)),

@@ -170,6 +170,9 @@ impl<M: Mode> Clone for StoreDatabase<M> {
 #[derive(Clone)]
 pub struct WriterParts {
     file_tasks: Arc<tokio::sync::RwLock<()>>,
+    /// A receiver for each slot observation whose call hasn't ended, which
+    /// forgetting the slots' records waits for.
+    slot_observations: Arc<tokio::sync::watch::Sender<()>>,
     /// Told when a close finds a call holding the open store and waits for
     /// it to end.
     #[cfg(any(test, feature = "test-utils"))]

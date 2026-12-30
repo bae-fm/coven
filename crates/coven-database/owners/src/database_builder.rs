@@ -599,6 +599,7 @@ impl DatabaseBuilder {
             facts: facts.clone(),
             writer: WriterParts {
                 file_tasks: Arc::new(tokio::sync::RwLock::new(())),
+                slot_observations: Arc::new(tokio::sync::watch::Sender::new(())),
                 #[cfg(any(test, feature = "test-utils"))]
                 close_waits: Arc::new(Mutex::new(None)),
                 #[cfg(any(test, feature = "test-utils"))]
