@@ -1,5 +1,5 @@
-//! Queue a write for upload: check that its author may write it, keep its
-//! authored sources, put its plaintext on the upload queue, record the files
+//! Queue a write for upload: check that its author may write it, put its
+//! plaintext on the upload queue, record the files
 //! it queues, offer its creations and judge it.
 
 use coven_database_base::sqlite::StoreSql;
@@ -45,7 +45,7 @@ pub fn queue(
         }
         encoded.push(frames);
     }
-    retain_queue(database, call, schema, record, &encoded, replaced)?;
+    retain_queue(database, record, &encoded, replaced)?;
     for part in &record.parts {
         coven_database_domains::store::ownership::offer_part(database, call, &record.header, part)?;
     }
@@ -64,33 +64,17 @@ pub fn queue(
 /// is published (§17.10).
 pub fn retain_queue(
     database: &StoreSql,
-    call: &StoreCall<'_>,
-    schema: &coven_database_base::write_schema::WriteSchema,
     record: &WriteRecord,
     frames: &[Vec<Vec<u8>>],
     replaced: BTreeSet<(DeviceId, ObjectId)>,
 ) -> Result<(), DbError> {
-    let form = coven_database_domains::history::write_sources::KeptForm::new(
-        schema,
-        record.header.schema_version,
-    );
-    for part in &record.parts {
-        for row in part.records() {
-            coven_database_domains::history::write_sources::retain_authored(
-                database,
-                call,
-                &form,
-                &record.header,
-                row,
-            )?;
-        }
-    }
     let encoder = encoded(WriteEncoder::with_records(record, frames))?;
     let bytes = plaintext(database, encoder)?;
     coven_database_domains::sending::upload::queue(
         database,
         record.header.position,
         &bytes,
+        record.parts.iter().flat_map(|part| part.records().map(|row| row.row())),
         record.parts.iter().flat_map(|part| part.dismissals.iter().map(|d| &d.row)),
     )?;
     coven_database_domains::merge::file_protection::queued(database, record, replaced)

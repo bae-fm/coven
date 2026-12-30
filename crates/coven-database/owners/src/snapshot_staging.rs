@@ -1,6 +1,6 @@
 //! A snapshot's checked records, staged on the input connection while its
 //! body streams, until one load reads them (§16.2, §21.2).
-//! Rows, cells, references, source records and creations are staged as
+//! Rows, cells, references, past changes and creations are staged as
 //! columns of tables of their own, so installing reads fields rather than
 //! decoding records again; the few other records keep their frames.
 
@@ -21,12 +21,12 @@ use coven_format::{
     merge_fields,
     sealed_snapshot::SnapshotObjectPrefix,
     snapshot::{section, SnapshotHeader, SnapshotRecord},
-    snapshot_rows::{AuthoredRecord, MergeRow},
+    snapshot_rows::{MergeRow, PastChange},
     snapshot_stream::SnapshotChunkDecoder,
     value::Value,
-    write::WriteHeader,
 };
 use coven_foundation::locks::read_unpoisoned;
+use coven_merge::WriteId;
 use sqlive::rusqlite::{params, params_from_iter};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -68,18 +68,16 @@ fn create_staged(
     db.batch(&format!(
         "CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,generation BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL);
          CREATE TEMP TABLE {}(table_name TEXT NOT NULL,column_name TEXT NOT NULL,PRIMARY KEY(table_name,column_name)) WITHOUT ROWID;
-         CREATE TEMP TABLE {}(write_id BLOB NOT NULL,audience TEXT NOT NULL,header BLOB NOT NULL,PRIMARY KEY(write_id,audience)) WITHOUT ROWID;
-         CREATE TEMP TABLE {}(write_id BLOB NOT NULL,audience TEXT NOT NULL,table_name TEXT NOT NULL,key BLOB NOT NULL,record BLOB NOT NULL,admission BLOB,stop BLOB);
+         CREATE TEMP TABLE {}(device BLOB NOT NULL,number BLOB NOT NULL,table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,ended BLOB NOT NULL,column_name TEXT,foreign_key BLOB,incarnation BLOB,reference BLOB);
          CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,write_id BLOB NOT NULL,creator BLOB NOT NULL);
          CREATE TEMP TABLE {}(section INTEGER NOT NULL,evidence INTEGER NOT NULL CHECK(evidence IN (0,1)),record BLOB NOT NULL);",
         name("generations"),
         name("columns"),
-        name("parts"),
-        name("authored"),
+        name("past"),
         name("creations"),
         name("records"),
     ))?;
-    for name in ["generations", "columns", "parts", "authored", "creations", "records"] {
+    for name in ["generations", "columns", "past", "creations", "records"] {
         tables.push(staged_table_name(staging, name));
     }
     Ok(tables)
@@ -110,8 +108,7 @@ struct Inserts {
     rows: Vec<String>,
     generations: String,
     columns: String,
-    parts: String,
-    authored: String,
+    past: String,
     creations: String,
     records: String,
 }
@@ -143,8 +140,10 @@ impl Inserts {
             rows,
             generations: insert("generations", "table_name,key,audience,generation,device,number"),
             columns: insert("columns", "table_name,column_name"),
-            parts: insert("parts", "write_id,audience,header"),
-            authored: insert("authored", "write_id,audience,table_name,key,record,admission,stop"),
+            past: insert(
+                "past",
+                "device,number,table_name,key,audience,ended,column_name,foreign_key,incarnation,reference",
+            ),
             creations: insert("creations", "table_name,key,audience,write_id,creator"),
             records: insert("records", "section,evidence,record"),
         }
@@ -276,23 +275,13 @@ enum Phase {
 
 /// What staging keeps between batches beside its tables: the decoder, the
 /// statements that stage records, the records staged so far, the columns the
-/// snapshot names, the source part whose changes are arriving, and the first
-/// record the loader's checks refuse.
+/// snapshot names, and the first record the loader's checks refuse.
 struct StagingState {
     decoder: SnapshotChunkDecoder,
     inserts: Inserts,
     records: i64,
     columns: BTreeSet<(String, String)>,
-    part: Option<StagedPart>,
     refusal: Option<(usize, DbError)>,
-}
-
-/// The part of section 4 whose changes follow it (D7.3). Its row is staged
-/// with its first change, which names its audience.
-struct StagedPart {
-    write: Vec<u8>,
-    header: WriteHeader,
-    staged: bool,
 }
 
 impl Drop for SnapshotStaging {
@@ -358,7 +347,6 @@ impl StoreDatabase {
                 inserts,
                 records: 0,
                 columns: BTreeSet::new(),
-                part: None,
                 refusal: None,
             })),
             batches: 0,
@@ -604,7 +592,7 @@ fn stage(
         call.record_work(|work| work.snapshot_reads += 1);
     }
     let metadata = SnapshotMetadata::staged(db, staging);
-    let StagingState { decoder, inserts, records, columns, part, refusal } = state;
+    let StagingState { decoder, inserts, records, columns, refusal } = state;
     loop {
         let headed = decoder.header().is_some();
         let record =
@@ -628,7 +616,7 @@ fn stage(
         }
         let staged = RecordStaging { db, schema, inserts };
         let section = record.section();
-        if let Err(refused) = staged.record(record, decoder.frame(), columns, part)? {
+        if let Err(refused) = staged.record(record, decoder.frame(), columns)? {
             *refusal = Some((section, refused));
         }
     }
@@ -652,7 +640,6 @@ impl RecordStaging<'_> {
         record: SnapshotRecord,
         frame: &[u8],
         columns: &mut BTreeSet<(String, String)>,
-        part: &mut Option<StagedPart>,
     ) -> Result<Checked, DbError> {
         match &record {
             SnapshotRecord::Write(_) => return Ok(Ok(())),
@@ -662,7 +649,10 @@ impl RecordStaging<'_> {
                 return Ok(Ok(()));
             }
             SnapshotRecord::Merge(row) => return self.merged(row, columns),
-            SnapshotRecord::Authored(authored) => return self.authored(authored, part),
+            SnapshotRecord::PastChange(past) => {
+                self.past_change(past)?;
+                return Ok(Ok(()));
+            }
             SnapshotRecord::Creation(creation) => {
                 if let Err(refused) = self.schema.row_table(&creation.row) {
                     return Ok(Err(refused));
@@ -745,61 +735,37 @@ impl RecordStaging<'_> {
         Ok(Ok(()))
     }
 
-    /// A source part, or a kept change of the part before it. A change
-    /// holds in full exactly the columns that were references under its
-    /// write's schema, as this device would keep it (D7.3).
-    fn authored(
-        &self,
-        authored: &AuthoredRecord,
-        part: &mut Option<StagedPart>,
-    ) -> Result<Checked, DbError> {
-        let change = match authored {
-            AuthoredRecord::Part(new) => {
-                *part = Some(StagedPart {
-                    write: encoded(merge_fields::encode_write_id(&new.header.position))?,
-                    header: new.header.clone(),
-                    staged: false,
-                });
-                return Ok(Ok(()));
-            }
-            AuthoredRecord::Change(change) => change,
-        };
-        let part = part.as_mut().ok_or(DbError::Invariant {
-            what: "the snapshot decoder gives a kept change after its part",
-        })?;
-        let row = change.record.row();
-        let audience = &row.audience;
-        if !part.staged {
-            self.db.execute(
-                &self.inserts.parts,
-                params![
-                    part.write,
-                    audience,
-                    encoded(merge_fields::encode_write_header(&part.header))?
-                ],
-            )?;
-            part.staged = true;
-        }
-        let form = coven_database_domains::history::write_sources::KeptForm::new(
-            self.schema,
-            part.header.schema_version,
-        );
-        if !form.conforms(&change.record) {
-            return Ok(Err(invalid("kept change holds its columns unlike its schema")));
-        }
+    /// An entry of a past change, or of one reference of it.
+    fn past_change(&self, past: &PastChange) -> Result<(), DbError> {
+        let WriteId { device, number } = past.change.write;
+        let row = &past.change.row;
+        let reference = past
+            .reference
+            .as_ref()
+            .map(|lost| {
+                Ok::<_, DbError>((
+                    encoded(merge_fields::encode_foreign_key(&lost.foreign_key))?,
+                    encoded(merge_fields::encode_reference(&lost.written))?,
+                ))
+            })
+            .transpose()?;
+        let (foreign_key, written) = reference.unzip();
         self.db.execute(
-            &self.inserts.authored,
+            &self.inserts.past,
             params![
-                part.write,
-                audience,
+                device,
+                number.to_be_bytes().as_slice(),
                 row.table,
                 row.key,
-                change.record.encode()?,
-                coven_database_domains::history::write_sources::stored_verdict(&change.verdict)?,
-                change.stop.map(coven_database_domains::history::forget_records::stop_bytes)
+                &row.audience,
+                coven_database_domains::history::forget_records::stop_bytes(past.ended),
+                past.reference.as_ref().map(|lost| &lost.column),
+                foreign_key,
+                past.reference.as_ref().map(|lost| lost.incarnation.to_be_bytes().to_vec()),
+                written
             ],
         )?;
-        Ok(Ok(()))
+        Ok(())
     }
 }
 

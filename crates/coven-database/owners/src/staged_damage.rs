@@ -137,13 +137,10 @@ pub(super) fn damage(db: &StoreSql, staging: i64, damage: StagedDamage) -> Resul
             [staging],
         )?,
         StagedDamage::Row => {
-            let others: Vec<String> =
-                ["generations", "columns", "parts", "authored", "creations", "records"]
-                    .iter()
-                    .map(|name| {
-                        staged_table_name(staging, name).trim_start_matches("temp.").to_owned()
-                    })
-                    .collect();
+            let others: Vec<String> = ["generations", "columns", "past", "creations", "records"]
+                .iter()
+                .map(|name| staged_table_name(staging, name).trim_start_matches("temp.").to_owned())
+                .collect();
             let rows = db.query(
                 "SELECT name FROM temp.sqlite_schema WHERE type='table' AND name GLOB ?1
                  ORDER BY rootpage",

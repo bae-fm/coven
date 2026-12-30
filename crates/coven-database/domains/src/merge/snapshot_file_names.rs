@@ -80,11 +80,11 @@ impl SnapshotFileNames {
                     )?;
                 }
                 SnapshotRecord::Loss(loss) => file_protection::loss(&loss, &mut self.files),
-                // A kept change holds a digest of coordinates, which are no
-                // reference column (format.md D7.3), and no other record
+                // A past change has the values of foreign-key columns alone
+                // (format.md D7.3), and coordinates are none. No other record
                 // carries a value of a file record.
                 SnapshotRecord::Column(_)
-                | SnapshotRecord::Authored(_)
+                | SnapshotRecord::PastChange(_)
                 | SnapshotRecord::Creation(_)
                 | SnapshotRecord::Evidence(_)
                 | SnapshotRecord::Admin(_)

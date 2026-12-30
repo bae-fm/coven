@@ -489,6 +489,7 @@ pub fn restore(
         }
     }
     clear(db)?;
+    crate::history::past_changes::put_back(db, call, None)?;
     Ok(touched)
 }
 
@@ -527,6 +528,7 @@ pub fn restore_rows<'a>(
         if put_back(db, call, schema, row)? {
             touched.insert(row.clone());
         }
+        crate::history::past_changes::put_back(db, call, Some(row))?;
         crate::history::forget_entries::unnamed_by_published(db, Some(row))?;
         for table in [
             "_coven_published_writes",

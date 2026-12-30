@@ -694,6 +694,8 @@ async fn a_write_reuses_the_statements_earlier_writes_prepared() {
         .unwrap();
     sql(&db, "INSERT INTO notes VALUES('42','Groceries','')").await.unwrap();
     sql(&db, "UPDATE notes SET body='milk' WHERE id='42'").await.unwrap();
+    // This one takes a cell from another edit, whose end the queue keeps.
+    sql(&db, "UPDATE notes SET body='bread' WHERE id='42'").await.unwrap();
     sql(&db, "UPDATE notes SET body='eggs' WHERE id='42'").await.unwrap();
     // A statement run for the first time was parsed for this write. Only the
     // app's statement and SQLite's own transaction control and session

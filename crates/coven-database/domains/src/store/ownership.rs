@@ -41,6 +41,24 @@ pub fn creation(db: &StoreSql, row: &RowId) -> Result<Option<Creation>, DbError>
     .map(|mut rows| rows.pop())?)
 }
 
+/// Whether the write of `header`'s change of `row`, named as it names it, is the
+/// row's selected creation.
+pub fn lists(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    header: &coven_format::write::WriteHeader,
+    row: &RowId,
+) -> Result<bool, DbError> {
+    let current = coven_database_base::transaction_constants::schema_version(db, call)?;
+    let table =
+        coven_database_base::source_names::table(db, header.schema_version, &row.table, current)?;
+    let Some(table) = table else {
+        return Ok(false);
+    };
+    Ok(creation(db, &RowId { table, ..row.clone() })?
+        .is_some_and(|creation| creation.write == header.position))
+}
+
 /// Offer a part's generation-zero inserts as creations, before any check
 /// decides about them (§9.6).
 pub fn offer_part(

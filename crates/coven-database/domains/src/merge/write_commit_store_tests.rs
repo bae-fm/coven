@@ -13,7 +13,7 @@ fn stored_generations_tell_inserted_from_found() {
             .transaction(|writer| {
                 let write = |n: u8| {
                     writer.query_row(
-                        "INSERT INTO _coven_writes(timestamp,number,read_through,slot) VALUES(?1,?2,zeroblob(8),NULL) RETURNING id",
+                        "INSERT INTO _coven_writes(timestamp,number,read_through,slot,schema_version) VALUES(?1,?2,zeroblob(8),NULL,1) RETURNING id",
                         sqlive::rusqlite::params![vec![n; 16], vec![0, 0, 0, 0, 0, 0, 0, n]],
                         |r| r.get::<_, i64>(0),
                     )

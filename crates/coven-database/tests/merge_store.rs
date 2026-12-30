@@ -50,7 +50,7 @@ async fn a_lost_composite_key_cell_keeps_the_parent_its_own_write_named() {
             let app = coven_database_base::write_rows::AppView::after(db,schema);
             let store = coven_database_domains::merge::merge_store::MergeStore::new(db, call,&app);
             let updates = store.apply(&incoming)?;
-            coven_database_domains::merge::write_commit::commit(db, call,&incoming,&store,&updates)?;
+            coven_database_domains::merge::write_commit::commit(db, call,schema,&incoming,&incoming.parts[0].rows,&store,&updates,coven_database_domains::history::past_changes::End::Queued(incoming.header.position.number))?;
             db.execute("UPDATE children SET a='c',b='0'",[])?;
             Ok::<_, coven_database_base::DbError>(())
         }).unwrap();

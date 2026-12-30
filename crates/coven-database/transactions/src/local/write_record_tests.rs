@@ -61,7 +61,7 @@ fn an_inserted_row_is_read_once() {
     // operations, its record and its merge share.
     let generations = statements
         .iter()
-        .filter(|s| s.sql.starts_with("SELECT r.id,r.generation,w.id,w.timestamp,w.number,w.read_through,w.slot FROM _coven_rows r"))
+        .filter(|s| s.sql.starts_with("SELECT r.id,r.generation,w.id,w.timestamp,w.number,w.read_through,w.slot,w.schema_version FROM _coven_rows r"))
         .count();
     assert_eq!(generations, 21);
     // And the audiences its keys are stored in, once for every key the write

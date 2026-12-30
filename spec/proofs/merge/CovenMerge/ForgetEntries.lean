@@ -2,7 +2,7 @@
 # Forgetting applied-write entries no check reads
 
 A device keeps an entry for each applied write: its device, number, slot,
-timestamp and `read_through` (Appendix B.1). Once a write's kept records are
+timestamp and `read_through` (Appendix B.1). Once the entries of a write's past changes are
 forgotten (`ForgetEdits`), the entry is read only by checks a later write
 meets, and most entries no check needs. A device forgets an entry once
 nothing reads its slot or timestamp, keeping three kinds (§16.7): every entry

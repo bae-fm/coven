@@ -8,7 +8,7 @@ use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, LoadStep};
 use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
 use coven_database_domains::history::snapshot_metadata::STAGED_WRITES;
-use coven_database_domains::history::write_sources::PendingStops;
+use coven_database_domains::history::past_changes::PendingStops;
 use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
 use coven_format::snapshot::{section, SnapshotHeader, SnapshotRecord};
 use coven_foundation::progress::ProgressReport;
@@ -140,9 +140,6 @@ pub fn load<P: coven_database_base::PendingValue>(
                     coven_database_domains::store::ownership::clear_audience(database, &audience)?;
                     coven_database_domains::history::authorship::clear_attestations(
                         database, &audience,
-                    )?;
-                    coven_database_domains::history::write_sources::forget_audience(
-                        database, call, &audience,
                     )?;
                     coven_database_domains::staging::staged_rows::replace(database, &audience)?;
                     coverage.loaded(audience, covers)?;
@@ -314,8 +311,8 @@ pub fn read(
         ),
         _ => Err(invalid("staged loss section holds another record")),
     })?;
-    prepared.refuse(section::AUTHORED)?;
-    crate::snapshots::snapshot_install::sources(database, call, &prepared, audience, pending)?;
+    prepared.refuse(section::PAST_CHANGE)?;
+    crate::snapshots::snapshot_install::past_changes(database, &prepared, audience, pending)?;
     prepared.refuse(section::CREATION)?;
     crate::snapshots::snapshot_install::creations(database, &prepared)?;
     let mut authenticated = Vec::new();
@@ -325,6 +322,8 @@ pub fn read(
             SnapshotRecord::Evidence(evidence) => {
                 coven_database_domains::history::authorship::load(
                     database,
+                    call,
+                    schema,
                     audience,
                     &evidence,
                     &mut replaced,

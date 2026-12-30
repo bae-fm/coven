@@ -103,8 +103,8 @@ pub fn write<E>(
         )
         .map_err(DbError::from)?;
     counts[section::COLUMN] = columns.len() as u64;
-    coven_database_domains::history::write_sources::visit_evidence(db, &audience, |_| {
-        counts[section::AUTHORED] += 1;
+    coven_database_domains::history::past_changes::visit(db, &audience, |_| {
+        counts[section::PAST_CHANGE] += 1;
         Ok::<_, DbError>(())
     })?;
     coven_database_domains::history::snapshot_view::creations(db, &audience, |_| {
@@ -148,7 +148,7 @@ pub fn write<E>(
     begin(encoder.header()).map_err(SnapshotWriteError::Output)?;
     emit(header).map_err(SnapshotWriteError::Output)?;
     let mut record = |record| emit(encoder.record(record)?).map_err(SnapshotWriteError::Output);
-    db.for_each(&format!("SELECT timestamp,number,read_through,slot FROM _coven_writes WHERE slot<=?1 ORDER BY {WRITE_DEVICE_SQL},number"),[covers.to_be_bytes()],|r|hosted(|| record(SnapshotRecord::Write(read_write(r).map_err(DbError::from)?)))).map_err(Hosted::into_inner)?;
+    db.for_each(&format!("SELECT timestamp,number,read_through,slot,schema_version FROM _coven_writes WHERE slot<=?1 ORDER BY {WRITE_DEVICE_SQL},number"),[covers.to_be_bytes()],|r|hosted(|| record(SnapshotRecord::Write(read_write(r).map_err(DbError::from)?)))).map_err(Hosted::into_inner)?;
     for (table, column) in columns {
         record(SnapshotRecord::Column(SyncedColumn { table, column }))?;
     }
@@ -163,8 +163,8 @@ pub fn write<E>(
         &audience,
         |loss| record(SnapshotRecord::Loss(loss)),
     )?;
-    coven_database_domains::history::write_sources::visit_evidence(db, &audience, |authored| {
-        record(SnapshotRecord::Authored(authored))
+    coven_database_domains::history::past_changes::visit(db, &audience, |past| {
+        record(SnapshotRecord::PastChange(past))
     })?;
     coven_database_domains::history::snapshot_view::creations(db, &audience, |creation| {
         record(SnapshotRecord::Creation(creation))
@@ -198,5 +198,6 @@ pub fn read_write(r: &sqlive::rusqlite::Row<'_>) -> sqlive::rusqlite::Result<App
         timestamp,
         read_through: counter(r.get(2)?)?,
         slot: slot_counter(r.get(3)?)?,
+        schema_version: r.get(4)?,
     })
 }

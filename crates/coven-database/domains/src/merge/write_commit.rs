@@ -1,25 +1,45 @@
 //! Persist exactly the row updates produced by coven-merge, with their record.
+use crate::history::past_changes::End;
 use crate::merge::merge_store::MergeStore;
 use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::encoded;
+use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
-use coven_format::{merge_fields, value::Value, write::WriteRecord};
+use coven_format::{
+    merge_fields,
+    value::Value,
+    write::{RowChange, WriteRecord},
+};
 use coven_merge::{Audience, LostChange, RowId, RowUpdate, WriteId};
 use sqlive::rusqlite::params;
 use std::collections::BTreeMap;
 
 /// Store a write and the row updates merging it produced. Returns each
 /// present row's current generation, as `persist` does.
-pub fn commit(
+pub fn commit<'c>(
     database: &StoreSql,
     call: &StoreCall<'_>,
+    schema: &WriteSchema,
     record: &WriteRecord,
+    accepted: impl IntoIterator<Item = &'c RowChange>,
     store: &MergeStore<'_>,
     updates: &BTreeMap<RowId, RowUpdate<Value>>,
+    end: End,
 ) -> Result<BTreeMap<RowId, StoredGeneration>, DbError> {
     let write_id = retain_original(database, &record.header, None)?;
+    crate::history::past_changes::merged(
+        database,
+        call,
+        schema,
+        store,
+        &record.header,
+        write_id,
+        accepted,
+        updates,
+        end,
+    )?;
     persist(
         database,
         call,
@@ -34,7 +54,14 @@ pub fn retain_metadata(
     database: &StoreSql,
     write: &coven_format::snapshot_rows::AppliedWrite,
 ) -> Result<i64, DbError> {
-    retain(database, write.id, write.timestamp, write.read_through, Some(write.slot))
+    retain(
+        database,
+        write.id,
+        write.timestamp,
+        write.read_through,
+        write.schema_version,
+        Some(write.slot),
+    )
 }
 
 /// Keep the header and slot of a write, and what a migration write tells of
@@ -45,12 +72,19 @@ pub fn retain_original(
     slot: Option<coven_merge::Slot>,
 ) -> Result<i64, DbError> {
     crate::history::shared_reads::note(database, header)?;
-    retain(database, header.position, header.timestamp, header.read_through, slot)
+    retain(
+        database,
+        header.position,
+        header.timestamp,
+        header.read_through,
+        header.schema_version,
+        slot,
+    )
 }
 
 /// Refuse a landing write that read less than its device's earlier landed
 /// writes (§7.1): a genuine device's applied slot never goes back, and
-/// forgetting kept records relies on it (§16.7).
+/// forgetting past changes relies on it (§16.7).
 pub fn check_reads(
     database: &StoreSql,
     header: &coven_format::write::WriteHeader,
@@ -65,18 +99,20 @@ pub fn check_reads(
     Ok(())
 }
 
-/// Keep the write `id`'s timestamp, read position and slot.
+/// Keep the write `id`'s timestamp, read position, schema version and slot.
 pub fn retain(
     database: &StoreSql,
     id: WriteId,
     timestamp: coven_merge::Timestamp,
     read_through: u64,
+    schema_version: u32,
     slot: Option<coven_merge::Slot>,
 ) -> Result<i64, DbError> {
     let stamp = encoded(merge_fields::encode_timestamp(&timestamp))?;
     if let Some(known) = coven_database_base::write_metadata::stored_write(database, id)? {
         if known.timestamp != timestamp
             || known.read_through != read_through
+            || known.schema_version != schema_version
             || slot.zip(known.slot).is_some_and(|(slot, old)| slot != old)
         {
             return Err(DbError::InvalidWrite {
@@ -103,8 +139,8 @@ pub fn retain(
         }
     }
     Ok(database.query_row(
-        "INSERT INTO _coven_writes(timestamp,number,read_through,slot) VALUES(?1,?2,?3,?4) RETURNING id",
-        params![stamp, id.number.to_be_bytes().as_slice(), read_through.to_be_bytes().as_slice(), slot.map(|s|s.get().to_be_bytes().to_vec())],
+        "INSERT INTO _coven_writes(timestamp,number,read_through,slot,schema_version) VALUES(?1,?2,?3,?4,?5) RETURNING id",
+        params![stamp, id.number.to_be_bytes().as_slice(), read_through.to_be_bytes().as_slice(), slot.map(|s|s.get().to_be_bytes().to_vec()), schema_version],
         |r| r.get(0))?)
 }
 
@@ -440,7 +476,7 @@ pub fn plant_unrecorded_rows(
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
         "INSERT INTO _coven_writes
-           SELECT i,CAST(n || device AS BLOB),n,counter(0),n FROM fixture;
+           SELECT i,CAST(n || device AS BLOB),n,counter(0),n,1 FROM fixture;
          INSERT INTO _coven_rows SELECT i,tab,key,audience,counter(1),i FROM fixture;
          INSERT INTO _coven_cells
            SELECT (i-1)%1024+1+offset,i,i FROM fixture
@@ -451,9 +487,9 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     .unwrap();
 }
 
-/// Record a write as coven-merge's commit would, with only its counters:
-/// its timestamp, its number, the slot it read through and the slot it
-/// landed in, if it has.
+/// Record a write made at schema version 1 as coven-merge's commit would, with
+/// only its counters: its timestamp, its number, the slot it read through and
+/// the slot it landed in, if it has.
 #[cfg(any(test, feature = "test-utils"))]
 pub fn record_write(
     db: &StoreSql,
@@ -463,7 +499,7 @@ pub fn record_write(
     slot: Option<u64>,
 ) {
     db.execute(
-        "INSERT INTO _coven_writes(timestamp,number,read_through,slot) VALUES(?1,?2,?3,?4)",
+        "INSERT INTO _coven_writes(timestamp,number,read_through,slot,schema_version) VALUES(?1,?2,?3,?4,1)",
         coven_database_base::params![
             timestamp,
             number.to_be_bytes(),

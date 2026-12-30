@@ -361,6 +361,7 @@ pub fn queue<'a>(
     database: &StoreSql,
     write: WriteId,
     record: &[u8],
+    changed: impl IntoIterator<Item = &'a coven_merge::RowId>,
     dismissed: impl IntoIterator<Item = &'a coven_merge::RowId>,
 ) -> Result<(), DbError> {
     let number = write.number.to_be_bytes();
@@ -368,6 +369,12 @@ pub fn queue<'a>(
         "INSERT INTO _coven_uploads(device,number,record) VALUES(?1,?2,?3)",
         params![write.device, number.as_slice(), record],
     )?;
+    for row in changed {
+        database.execute(
+            "INSERT INTO _coven_queued_rows(device,number,table_name,key,audience) VALUES(?1,?2,?3,?4,?5)",
+            params![write.device, number.as_slice(), row.table, row.key, &row.audience],
+        )?;
+    }
     for row in dismissed {
         database.execute(
             "INSERT INTO _coven_queued_dismissals(device,number,table_name,key,audience) VALUES(?1,?2,?3,?4,?5) ON CONFLICT DO NOTHING",
@@ -375,6 +382,15 @@ pub fn queue<'a>(
         )?;
     }
     Ok(())
+}
+
+/// The rows that this device's queued write `write` changes, as it names them.
+pub fn changed(database: &StoreSql, write: WriteId) -> Result<Vec<coven_merge::RowId>, DbError> {
+    Ok(database.query(
+        "SELECT table_name,key,audience FROM _coven_queued_rows WHERE device=?1 AND number=?2",
+        params![write.device, write.number.to_be_bytes().as_slice()],
+        coven_database_base::row_queries::read_identity,
+    )?)
 }
 
 /// The rows the dismissals of this device's queued write `write` name.
@@ -492,7 +508,8 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
         "INSERT INTO _coven_uploads SELECT device,n,zeroblob(256) FROM fixture;
          INSERT INTO _coven_upload_keys SELECT device,n,zeroblob(32) FROM fixture;
-         INSERT INTO _coven_queued_dismissals SELECT device,n,tab,key,audience FROM fixture;",
+         INSERT INTO _coven_queued_dismissals SELECT device,n,tab,key,audience FROM fixture;
+         INSERT INTO _coven_queued_rows SELECT device,n,tab,key,audience FROM fixture;",
     )
     .unwrap();
 }

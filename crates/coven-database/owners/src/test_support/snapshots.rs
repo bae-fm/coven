@@ -5,7 +5,7 @@ use crate::StoreDatabase;
 use coven_format::admin::SnapshotId;
 use coven_format::snapshot::SnapshotDecoder;
 use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
-use coven_format::snapshot_rows::{AppliedWrite, AuthoredRecord, Stop};
+use coven_format::snapshot_rows::{AppliedWrite, Stop};
 use coven_format::value::Value;
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{Audience, WriteId};
@@ -339,9 +339,9 @@ pub async fn assert_raised_losses(
     let raise = load_raised(target, &snapshot).await;
     let (header, mut expected) = decode(&snapshot);
     for record in &mut expected {
-        if let SnapshotRecord::Authored(AuthoredRecord::Change(change)) = record {
-            if change.stop == Some(Stop::Pending) {
-                change.stop = Some(Stop::At(raise.entry()));
+        if let SnapshotRecord::PastChange(past) = record {
+            if past.ended == Stop::Pending {
+                past.ended = Stop::At(raise.entry());
             }
         }
     }

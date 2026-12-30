@@ -10,12 +10,17 @@
 //! write's converter made shows a value nobody signed, so the snapshot opens
 //! the leaves of the change it converted, and a loader converts them again. A
 //! migration write's changes have no leaves; its authenticated header shows it
-//! is one. Openings need only leaf hashes: a device that received a part whole
-//! keeps them and can open any leaf again without the audience key.
+//! is one.
+//!
+//! A device that received a part whole keeps the hashes of its leaves, and
+//! what each leaf is that a snapshot can need: a listed creation, or a cell of
+//! a change that still holds something of its row (`past_changes`). With the
+//! row's value it can open such a leaf again without the audience key.
 
 use coven_crypto::AuthorshipHasher;
 use coven_database_base::received_migration;
-use coven_database_base::sqlite::StoreSql;
+use coven_database_base::schema::Schema;
+use coven_database_base::sqlite::{integer, unsigned, StoreSql};
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{counter, decoded, encoded};
 use coven_database_base::write_schema::WriteSchema;
@@ -25,7 +30,7 @@ use coven_format::authorship::{
     Attestation, AttestedLeaf, CellKind, Evidence, KeptLeaf, Leaf, Multiproof, WriteEvidence,
 };
 use coven_format::merge_fields;
-use coven_format::write::{PartRecord, RowChange, WriteDisposition, WritePart};
+use coven_format::write::{PartRecord, RowChange, WriteDisposition, WriteHeader, WritePart};
 use coven_format::write_sources::ChangeId;
 use coven_format::write_stream::WriteHeaderFrame;
 use coven_foundation::id_source::{DeviceId, KeyId};
@@ -92,29 +97,35 @@ pub fn hash_list(bytes: &[u8]) -> Result<Vec<[u8; 32]>, DbError> {
     Ok(hashes.to_vec())
 }
 
-/// Keep what `evidence` shows of the write `write`'s header.
+/// Keep what `evidence` shows of the write that `header` heads.
 pub fn retain_header(
     db: &StoreSql,
-    write: WriteId,
+    header: &WriteHeader,
     evidence: &HeaderEvidence,
 ) -> Result<(), DbError> {
     let roots = hash_bytes(&evidence.roots);
     db.execute(
-        "INSERT INTO _coven_write_evidence(write_id,prefix,header,roots,signature) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(write_id) DO NOTHING",
+        "INSERT INTO _coven_write_evidence(write_id,prefix,header,roots,signature,schema_version,migration) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(write_id) DO NOTHING",
         params![
-            encoded(merge_fields::encode_write_id(&write))?,
+            encoded(merge_fields::encode_write_id(&header.position))?,
             evidence.prefix,
             evidence.header,
             roots,
-            evidence.signature.as_slice()
+            evidence.signature.as_slice(),
+            header.schema_version,
+            header.disposition == WriteDisposition::Migration
         ],
     )?;
     Ok(())
 }
 
-/// A write's stored header evidence. Roots that aren't whole hashes, or a
+/// A write's stored header evidence, its schema version, and whether it is a
+/// migration write. Roots that aren't whole hashes, or a
 /// signature of the wrong width, are `DamagedDatabase` (§19.3).
-pub fn header(db: &StoreSql, write: WriteId) -> Result<Option<HeaderEvidence>, DbError> {
+pub fn header(
+    db: &StoreSql,
+    write: WriteId,
+) -> Result<Option<(HeaderEvidence, u32, bool)>, DbError> {
     let damaged = |column| {
         coven_database_base::write_encoding::decode_failure(
             column,
@@ -124,17 +135,18 @@ pub fn header(db: &StoreSql, write: WriteId) -> Result<Option<HeaderEvidence>, D
     };
     Ok(db
         .query(
-            "SELECT prefix,header,roots,signature FROM _coven_write_evidence WHERE write_id=?1",
+            "SELECT prefix,header,roots,signature,schema_version,migration FROM _coven_write_evidence WHERE write_id=?1",
             [encoded(merge_fields::encode_write_id(&write))?],
             |r| {
                 let roots: Vec<u8> = r.get(2)?;
                 let signature: Vec<u8> = r.get(3)?;
-                Ok(HeaderEvidence {
+                let evidence = HeaderEvidence {
                     prefix: r.get(0)?,
                     header: r.get(1)?,
                     roots: hash_list(&roots).map_err(|_damaged| damaged(2))?,
                     signature: signature.try_into().map_err(|_wrong_width| damaged(3))?,
-                })
+                };
+                Ok((evidence, r.get(4)?, r.get(5)?))
             },
         )?
         .pop())
@@ -215,34 +227,188 @@ fn forget_openings(db: &StoreSql, write: WriteId, audience: &Audience) -> Result
     Ok(())
 }
 
-/// Whether this device keeps the leaf hashes of `write`'s part in
-/// `audience`, having received it whole.
-pub fn holds_leaves(db: &StoreSql, write: WriteId, audience: &Audience) -> Result<bool, DbError> {
+/// Keep what each leaf in `leaves` of `write`'s part in `audience` is, by its
+/// position in the part's tree. `authored` is the schema that the write was
+/// made with, which says which cells were references.
+fn retain_kinds(
+    db: &StoreSql,
+    write: &[u8],
+    audience: &Audience,
+    authored: &Schema,
+    leaves: impl IntoIterator<Item = (u64, Leaf)>,
+) -> Result<(), DbError> {
+    for (at, leaf) in leaves {
+        let (row, kept) = match leaf {
+            // A snapshot lists a row's first creation alone.
+            Leaf::Creation { row, generation: 0, creator } => (row, KeptLeaf::Creation(creator)),
+            Leaf::Cell { row, generation, kind, column, value } => {
+                let reference = authored
+                    .tables
+                    .get(&row.table.to_ascii_lowercase())
+                    .is_some_and(|table| table.foreign_keys_of(&column).next().is_some());
+                let reference = reference.then_some(value);
+                (row, KeptLeaf::Cell { generation, kind, column, reference })
+            }
+            Leaf::Creation { .. } | Leaf::Deletion { .. } | Leaf::Step { .. } => continue,
+        };
+        db.execute(
+            "INSERT INTO _coven_kept_leaves(write_id,audience,table_name,key,position,creation,leaf) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT DO NOTHING",
+            params![
+                write,
+                audience,
+                row.table,
+                row.key,
+                integer("leaf position", at)?,
+                matches!(kept, KeptLeaf::Creation(_)),
+                encoded(merge_fields::encode_kept_leaf(&kept))?
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether a snapshot can need `leaf`: it lists a row's first creation alone,
+/// and the cells of its row.
+fn can_be_kept(leaf: &Leaf) -> bool {
+    matches!(leaf, Leaf::Creation { generation: 0, .. } | Leaf::Cell { .. })
+}
+
+/// The leaves of a part as it is received, which a snapshot can need, of the
+/// rows of tables with owners.
+#[derive(Default)]
+pub struct PartLeaves {
+    /// How many leaves came so far.
+    count: u64,
+    kept: Vec<(u64, Leaf)>,
+}
+
+/// Add one record's leaves to `part`, in stream order. `schema` is the database's
+/// and `version` the write's.
+pub fn collect_leaves(
+    db: &StoreSql,
+    part: &mut PartLeaves,
+    schema: &WriteSchema,
+    version: u32,
+    record: PartRecord<'_>,
+) -> Result<(), DbError> {
+    let leaves = coven_format::authorship::record_leaves(record);
+    let current = *schema.versions.end();
+    let table = &record.row().table;
+    let table = coven_database_base::source_names::table(db, version, table, current)?;
+    let owned = table.is_some_and(|table| crate::store::ownership::owner_table(schema, &table));
+    for leaf in leaves {
+        if owned && can_be_kept(&leaf) {
+            part.kept.push((part.count, leaf));
+        }
+        part.count += 1;
+    }
+    Ok(())
+}
+
+/// Keep the leaves of `part` until each row's change is decided ([`settle`]).
+/// Returns whether there were any.
+pub fn retain_part(
+    db: &StoreSql,
+    part: PartLeaves,
+    schema: &WriteSchema,
+    header: &WriteHeader,
+    audience: &Audience,
+) -> Result<bool, DbError> {
+    if part.kept.is_empty() {
+        return Ok(false);
+    }
+    let version = header.schema_version;
+    let authored = schema.retained_before(version).unwrap_or(&schema.schema);
+    let write = encoded(merge_fields::encode_write_id(&header.position))?;
+    retain_kinds(db, &write, audience, authored, part.kept)?;
+    Ok(true)
+}
+
+/// Whether this device keeps any leaf of `write`'s part in `audience`.
+pub fn keeps_leaves(db: &StoreSql, write: WriteId, audience: &Audience) -> Result<bool, DbError> {
     Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM _coven_part_leaves WHERE write_id=?1 AND audience=?2)",
+        "SELECT EXISTS(SELECT 1 FROM _coven_kept_leaves WHERE write_id=?1 AND audience=?2)",
         params![encoded(merge_fields::encode_write_id(&write))?, audience],
         |r| r.get(0),
     )?)
 }
 
-/// The kept records of `write`'s part in `audience` are forgotten (§16.7):
-/// its leaf hashes and openings go, and the write's header evidence once none
-/// of its parts has a kept record. A migration write's changes have no leaves,
-/// and its header proves those that other audiences still show.
-pub fn forget_part(db: &StoreSql, write: WriteId, audience: &Audience) -> Result<(), DbError> {
+/// The change of `row`, named as its write named it, is decided. Its cells'
+/// leaves stay while it `holds` something of the row, and its creation's
+/// leaf, when the row's listed creation is this write's, as long as the
+/// listing (`listed`).
+pub fn settle(
+    db: &StoreSql,
+    write: WriteId,
+    row: &RowId,
+    holds: bool,
+    listed: bool,
+) -> Result<(), DbError> {
     let id = encoded(merge_fields::encode_write_id(&write))?;
-    db.execute(
-        "DELETE FROM _coven_part_leaves WHERE write_id=?1 AND audience=?2",
-        params![id, audience],
-    )?;
-    forget_openings(db, write, audience)?;
-    db.execute(
-        "DELETE FROM _coven_write_evidence WHERE write_id=?1
-         AND NOT EXISTS(SELECT 1 FROM _coven_authored_parts WHERE write_id=?1)
-         AND NOT EXISTS(SELECT 1 FROM _coven_part_leaves WHERE write_id=?1)
-         AND NOT EXISTS(SELECT 1 FROM _coven_part_proofs WHERE write_id=?1)",
-        [id],
-    )?;
+    let mut released = 0;
+    for creation in [(!listed).then_some(true), (!holds).then_some(false)].into_iter().flatten() {
+        released += db.execute(
+            "DELETE FROM _coven_kept_leaves WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4 AND creation=?5",
+            params![id, &row.audience, row.table, row.key, creation],
+        )?;
+    }
+    if released == 0 {
+        return Ok(());
+    }
+    forget_part(db, &id, &row.audience)
+}
+
+/// The leaf hashes and openings of the part of `write` in `audience` go once
+/// no leaf of it is kept, and then the write's header evidence once no part
+/// has either. A migration write has no leaves, so its evidence stays: to tell
+/// that no row of a table with owners names it any more would take a read of
+/// each such row.
+fn forget_part(db: &StoreSql, write: &[u8], audience: &Audience) -> Result<(), DbError> {
+    let mut gone = 0;
+    for table in ["_coven_part_leaves", "_coven_part_proofs"] {
+        gone += db.execute(
+            &format!(
+                "DELETE FROM {table} WHERE write_id=?1 AND audience=?2
+                 AND NOT EXISTS(SELECT 1 FROM _coven_kept_leaves WHERE write_id=?1 AND audience=?2)"
+            ),
+            params![write, audience],
+        )?;
+    }
+    if gone > 0 {
+        db.execute(
+            "DELETE FROM _coven_write_evidence WHERE write_id=?1 AND migration=0
+             AND NOT EXISTS(SELECT 1 FROM _coven_part_leaves WHERE write_id=?1)
+             AND NOT EXISTS(SELECT 1 FROM _coven_part_proofs WHERE write_id=?1)",
+            [write],
+        )?;
+    }
+    Ok(())
+}
+
+/// A migration from version `from` dropped `table`: no snapshot has a row of
+/// it, so the leaves of its rows go.
+pub fn forget_table(db: &StoreSql, from: u32, table: &str) -> Result<(), DbError> {
+    for version in
+        db.query("SELECT DISTINCT schema_version FROM _coven_write_evidence", [], |r| {
+            r.get::<_, u32>(0)
+        })?
+    {
+        let Some(authored) = coven_database_base::source_names::table(db, from, table, version)?
+        else {
+            continue;
+        };
+        let parts: BTreeSet<(Vec<u8>, Audience)> = db
+            .query(
+                "DELETE FROM _coven_kept_leaves WHERE table_name=?1 AND (SELECT schema_version FROM _coven_write_evidence e WHERE e.write_id=_coven_kept_leaves.write_id)=?2 RETURNING write_id,audience",
+                params![authored, version],
+                |r| Ok((r.get(0)?, coven_database_base::write_encoding::audience(r, 1)?)),
+            )?
+            .into_iter()
+            .collect();
+        for (write, audience) in parts {
+            forget_part(db, &write, &audience)?;
+        }
+    }
     Ok(())
 }
 
@@ -437,7 +603,7 @@ fn support(
 ) -> Result<Option<Vec<u64>>, DbError> {
     let &Signed { schema, audience, version, current } = signed;
     for &at in opened.values.get(&claim.row.key).into_iter().flatten() {
-        if proves(db, version, current, &opened.leaves[&at], claim)? {
+        if proves(db, &schema.schema, version, current, &opened.leaves[&at], claim)? {
             return Ok(Some(vec![at]));
         }
     }
@@ -461,7 +627,7 @@ fn support(
                 }
             };
             for leaf in leaves {
-                if proves(db, to, current, &leaf, claim)? {
+                if proves(db, &schema.schema, to, current, &leaf, claim)? {
                     let around = start.saturating_sub(1)..=end + 1;
                     return Ok(Some(around.filter(|at| opened.leaves.contains_key(at)).collect()));
                 }
@@ -485,24 +651,6 @@ fn missing(write: WriteId) -> DbError {
     DbError::Invariant { what: "a write that set an owned row keeps its evidence" }
 }
 
-/// A retained write's plaintext header.
-fn written(
-    db: &StoreSql,
-    write: WriteId,
-) -> Result<Option<coven_format::write::WriteHeader>, DbError> {
-    if let Some(frame) = coven_database_base::write_headers::read(db, write)? {
-        return Ok(Some(frame.header));
-    }
-    let header: Option<Vec<u8>> = db
-        .query(
-            "SELECT header FROM _coven_authored_parts WHERE write_id=?1 LIMIT 1",
-            [encoded(merge_fields::encode_write_id(&write))?],
-            |r| r.get(0),
-        )?
-        .pop();
-    header.map(|bytes| Ok(merge_fields::decode_write_header(&bytes)?)).transpose()
-}
-
 /// Whether a leaf names this row, read through the write's schema version.
 fn same_row(
     db: &StoreSql,
@@ -521,6 +669,7 @@ fn same_row(
 /// were written, before any later rename.
 fn proves(
     db: &StoreSql,
+    schema: &Schema,
     version: u32,
     current: u32,
     leaf: &Leaf,
@@ -543,6 +692,7 @@ fn proves(
             }
             let renamed = coven_database_base::source_names::value(
                 db,
+                schema,
                 version,
                 current,
                 &row.table,
@@ -682,7 +832,14 @@ pub fn evidence(
             for &(at, position) in candidates {
                 let raise = &mut kept[at];
                 if gave(since, raise.after, raise.version)
-                    && proves(db, raise.version, current, &leaves[at][position].leaf, &claim)?
+                    && proves(
+                        db,
+                        &schema.schema,
+                        raise.version,
+                        current,
+                        &leaves[at][position].leaf,
+                        &claim,
+                    )?
                 {
                     raise.keep[position] = true;
                     continue 'claims;
@@ -693,12 +850,10 @@ pub fn evidence(
     }
     let mut records = Vec::new();
     for (write, claims) in writes {
-        let original = header(db, write)?.ok_or_else(|| missing(write))?;
-        let plain = written(db, write)?.ok_or_else(|| missing(write))?;
-        let proofs = if plain.disposition == WriteDisposition::Migration {
+        let (original, version, migration) = header(db, write)?.ok_or_else(|| missing(write))?;
+        let proofs = if migration {
             vec![Multiproof { leaves: 0, revealed: Vec::new(), hidden: Vec::new() }]
         } else {
-            let version = plain.schema_version;
             open(db, &Signed { schema, audience, version, current }, write, &claims)?
         };
         records.extend(proofs.into_iter().map(|proof| {
@@ -740,8 +895,7 @@ pub fn evidence(
 }
 
 /// Open the needed leaves of one part. A part kept as leaf hashes opens the
-/// leaf of each claim from its kept records, a cell kept as a digest as the
-/// claimed cell whose value it digests (D7.3). A part kept as openings, one a
+/// leaf of each claim from what it keeps of the leaf and the claimed value. A part kept as openings, one a
 /// loaded snapshot proved or whose late write converts, prunes those.
 fn open(
     db: &StoreSql,
@@ -749,7 +903,7 @@ fn open(
     write: WriteId,
     claims: &Claims,
 ) -> Result<Vec<Multiproof>, DbError> {
-    let &Signed { schema, audience, version, current } = signed;
+    let &Signed { schema, audience, version, .. } = signed;
     let id = encoded(merge_fields::encode_write_id(&write))?;
     let hashes: Option<Vec<u8>> = db.query_row(
         "SELECT (SELECT hashes FROM _coven_part_leaves WHERE write_id=?1 AND audience=?2)",
@@ -761,32 +915,19 @@ fn open(
         params![id, audience],
         |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
     )?;
-    // A converting write's kept records digest the values it wrote, which
-    // the converter needs whole, so its openings serve it.
+    // The rows of a converting write show its converter's values, and the
+    // converter needs those it wrote, so its openings serve it.
     let converts = received_migration::converts(&schema.conversions, version);
     if let Some(hashes) = hashes.filter(|_| !converts || kept.is_empty()) {
         let hashes = hash_list(&hashes)?;
-        let mut leaves = Vec::new();
-        db.for_each::<_, DbError>(
-            "SELECT record FROM _coven_authored_changes WHERE write_id=?1 AND audience=?2 ORDER BY table_name,key",
-            params![id, audience],
-            |r| {
-                let record = coven_format::snapshot_rows::KeptRecord::decode(
-                    &r.get::<_, Vec<u8>>(0)?,
-                )?;
-                leaves.extend(coven_format::authorship::kept_leaves(&record));
-                Ok(())
-            },
-        )?;
-        if leaves.len() != hashes.len() {
-            return Err(DbError::DamagedDatabase);
-        }
         let mut opened = Openings { total: hashes.len() as u64, ..Openings::default() };
         let mut bytes = vec![None; hashes.len()];
-        for (at, leaf) in leaves.iter().enumerate() {
-            if let Some(leaf) = opening(db, version, current, leaf, claims)? {
-                bytes[at] = Some(leaf.encode()?);
-                opened.add(at as u64, leaf);
+        for (row, at, leaf) in kept_leaves(db, &id, audience)? {
+            let slot = usize::try_from(at).ok().and_then(|at| bytes.get_mut(at));
+            let slot = slot.ok_or(DbError::DamagedDatabase)?;
+            if let Some(leaf) = opening(db, signed, &row, &leaf, claims)? {
+                *slot = Some(leaf.encode()?);
+                opened.add(at, leaf);
             }
         }
         for claim in claims.0.values().flatten() {
@@ -821,31 +962,44 @@ fn open(
         .collect())
 }
 
-/// The opening of one kept leaf, if it names a claim: a leaf kept whole as it
-/// is, a cell kept as a digest as each claimed cell its value matches.
+/// What this device keeps of the leaves of the part of the write `write` in
+/// `audience`: each one's row, position in the part's tree, and kind.
+fn kept_leaves(
+    db: &StoreSql,
+    write: &[u8],
+    audience: &Audience,
+) -> Result<Vec<(RowId, u64, KeptLeaf)>, DbError> {
+    db.query(
+        "SELECT table_name,key,position,leaf FROM _coven_kept_leaves WHERE write_id=?1 AND audience=?2 ORDER BY table_name,key,position",
+        params![write, audience],
+        |r| {
+            let row = RowId { table: r.get(0)?, key: r.get(1)?, audience: audience.clone() };
+            let leaf = decoded(merge_fields::decode_kept_leaf(&r.get::<_, Vec<u8>>(3)?))?;
+            Ok((row, r.get(2)?, leaf))
+        },
+    )?
+    .into_iter()
+    .map(|(row, at, leaf)| Ok((row, unsigned(at)?, leaf)))
+    .collect()
+}
+
+/// The opening of one kept leaf of `row`, if it proves a claim. A cell's value
+/// is the claimed one.
 fn opening(
     db: &StoreSql,
-    version: u32,
-    current: u32,
+    signed: &Signed<'_>,
+    row: &RowId,
     leaf: &KeptLeaf,
     claims: &Claims,
 ) -> Result<Option<Leaf>, DbError> {
-    let candidates = match leaf {
-        KeptLeaf::Known(leaf) => vec![leaf.clone()],
-        KeptLeaf::Digest { row, .. } => {
-            let mut candidates = Vec::new();
-            for claim in claims.of_row(&row.key) {
-                if let Made::Cell { value, .. } = &claim.made {
-                    candidates.extend(leaf.with_value(value)?);
-                }
-            }
-            candidates
-        }
-        KeptLeaf::Step => Vec::new(),
-    };
-    for candidate in candidates {
-        for claim in claims.of_row(&candidate.row().key) {
-            if proves(db, version, current, &candidate, claim)? {
+    let &Signed { schema, version, current, .. } = signed;
+    for claim in claims.of_row(&row.key) {
+        let candidate = match &claim.made {
+            Made::Creation(_) => leaf.open(row, None),
+            Made::Cell { value, .. } => leaf.open(row, Some(value)),
+        };
+        if let Some(candidate) = candidate {
+            if proves(db, &schema.schema, version, current, &candidate, claim)? {
                 return Ok(Some(candidate));
             }
         }
@@ -944,16 +1098,16 @@ pub fn authenticate(
     Ok(Authenticated::Write { evidence, verified })
 }
 
-/// The kept records of every part of `audience` are forgotten, as a load
-/// replaces them: their leaf hashes and openings go, and the header evidence
-/// of each write that no audience keeps a record of. The loaded snapshot
-/// supplies those its rows need.
+/// Every leaf of `audience` is forgotten, as a load replaces its rows: the
+/// leaf hashes and openings go, and the header evidence of each write no part
+/// of which keeps either. The loaded snapshot supplies those its rows need. A
+/// migration write has neither, and its evidence stays (`forget_part`).
 pub fn forget_audience(db: &StoreSql, audience: &Audience) -> Result<(), DbError> {
+    db.execute("DELETE FROM _coven_kept_leaves WHERE audience=?1", [audience])?;
     db.execute("DELETE FROM _coven_part_leaves WHERE audience=?1", [audience])?;
     db.execute("DELETE FROM _coven_part_proofs WHERE audience=?1", [audience])?;
     db.execute(
-        "DELETE FROM _coven_write_evidence
-         WHERE NOT EXISTS(SELECT 1 FROM _coven_authored_parts a WHERE a.write_id=_coven_write_evidence.write_id)
+        "DELETE FROM _coven_write_evidence WHERE migration=0
          AND NOT EXISTS(SELECT 1 FROM _coven_part_leaves l WHERE l.write_id=_coven_write_evidence.write_id)
          AND NOT EXISTS(SELECT 1 FROM _coven_part_proofs p WHERE p.write_id=_coven_write_evidence.write_id)",
         [],
@@ -1002,6 +1156,8 @@ fn retain_attestation(
 /// that follows attests again.
 pub fn load(
     db: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &WriteSchema,
     audience: &Audience,
     evidence: &Authenticated,
     replaced: &mut BTreeSet<WriteId>,
@@ -1018,7 +1174,7 @@ pub fn load(
     coven_database_base::write_headers::retain(db, &verified.opened)?;
     retain_header(
         db,
-        evidence.write,
+        &verified.opened.header,
         &HeaderEvidence {
             prefix: evidence.prefix.clone(),
             header: evidence.header.clone(),
@@ -1031,8 +1187,46 @@ pub fn load(
             forget_openings(db, evidence.write, audience)?;
         }
         retain_opening(db, evidence.write, audience, &evidence.proof, &verified.hashes)?;
+        retain_loaded(db, call, schema, audience, evidence, verified)?;
     }
     Ok(())
+}
+
+/// Keep what the opened leaves of a loaded snapshot's `evidence` are, of the
+/// changes that the loaded rows show or list as creations.
+fn retain_loaded(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    audience: &Audience,
+    evidence: &WriteEvidence,
+    verified: &AuthenticatedWrite,
+) -> Result<(), DbError> {
+    let header = &verified.opened.header;
+    let stored = coven_database_base::write_metadata::stored_write(db, evidence.write)?;
+    let mut decided = BTreeMap::<&RowId, (bool, bool)>::new();
+    let mut kept = Vec::new();
+    for ((at, _), leaf) in evidence.proof.revealed.iter().zip(&verified.leaves) {
+        let row = leaf.row();
+        let (holds, listed) = match decided.get(row) {
+            Some(decided) => *decided,
+            None => {
+                let holds = match &stored {
+                    Some(stored) => crate::history::past_changes::holds(db, call, stored, row)?,
+                    None => false,
+                };
+                let listed = crate::store::ownership::lists(db, call, header, row)?;
+                decided.insert(row, (holds, listed));
+                (holds, listed)
+            }
+        };
+        if if matches!(leaf, Leaf::Creation { .. }) { listed } else { holds } {
+            kept.push((*at, leaf.clone()));
+        }
+    }
+    let authored = schema.retained_before(header.schema_version).unwrap_or(&schema.schema);
+    let write = encoded(merge_fields::encode_write_id(&evidence.write))?;
+    retain_kinds(db, &write, audience, authored, kept)
 }
 
 /// Refuse a loaded snapshot of `audience`, written at schema
@@ -1095,7 +1289,9 @@ pub fn check(
     let prove = |write: WriteId, since: u32, claim: &Claim| -> Result<(), DbError> {
         let key = claim.row.key.as_slice();
         for &(leaf, version, after) in attested.get(&(write, key)).into_iter().flatten() {
-            if gave(since, after, version) && proves(db, version, current, leaf, claim)? {
+            if gave(since, after, version)
+                && proves(db, &schema.schema, version, current, leaf, claim)?
+            {
                 return Ok(());
             }
         }
@@ -1187,7 +1383,7 @@ impl PartRoot {
 #[cfg(any(test, feature = "test-utils"))]
 pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
     match (file, relation) {
-        ("authorship.rs", "_coven_part_leaves" | "_coven_part_proofs")
+        ("authorship.rs", "_coven_kept_leaves" | "_coven_part_leaves" | "_coven_part_proofs")
             if template.ends_with("WHERE audience=?1") =>
         {
             Some("a load replaces every part of its audience once")
@@ -1196,6 +1392,11 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
             if template.starts_with("DELETE FROM _coven_write_evidence") =>
         {
             Some("a load looks once at the header evidence of every write whose part it replaced")
+        }
+        ("authorship.rs", "_coven_write_evidence" | "_coven_kept_leaves")
+            if template.contains("DISTINCT schema_version") || template.contains("RETURNING") =>
+        {
+            Some("a migration that drops a table looks once at every kept leaf")
         }
         _ => None,
     }
@@ -1207,7 +1408,8 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
         "INSERT INTO _coven_attestations SELECT audience,device,n,0,2,1,zeroblob(16),x'00',zeroblob(32) FROM fixture;
-         INSERT INTO _coven_write_evidence SELECT CAST(device || n AS BLOB),x'00',x'00',x'',zeroblob(64) FROM fixture;
+         INSERT INTO _coven_write_evidence SELECT CAST(device || n AS BLOB),x'00',x'00',x'',zeroblob(64),1,0 FROM fixture;
+         INSERT INTO _coven_kept_leaves SELECT CAST(device || n AS BLOB),audience,tab,key,i,i%2,x'00' FROM fixture;
          INSERT INTO _coven_part_leaves SELECT CAST(device || n AS BLOB),audience,zeroblob(32) FROM fixture;
          INSERT INTO _coven_part_proofs SELECT CAST(device || n AS BLOB),audience,0,x'00',zeroblob(32) FROM fixture;",
     )

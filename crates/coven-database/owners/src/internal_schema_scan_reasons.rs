@@ -43,7 +43,7 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
         .or_else(|| coven_database_base::file_moves::scan_reason(file, template, sql, relation))
         .or_else(|| coven_database_base::row_queries::scan_reason(file, template, sql, relation))
         .or_else(|| {
-            coven_database_domains::history::write_sources::scan_reason(
+            coven_database_domains::history::past_changes::scan_reason(
                 file, template, sql, relation,
             )
         })
@@ -69,16 +69,6 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
         .or_else(|| coven_database_base::pending::scan_reason(file, template, sql, relation))
         .or_else(|| {
             coven_database_transactions::migrations::raise_capture::scan_reason(
-                file, template, sql, relation,
-            )
-        })
-        .or_else(|| {
-            coven_database_transactions::migrations::captured_changes::scan_reason(
-                file, template, sql, relation,
-            )
-        })
-        .or_else(|| {
-            coven_database_transactions::migrations::dropped_sources::scan_reason(
                 file, template, sql, relation,
             )
         })
@@ -411,7 +401,7 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ),
         (
             "snapshot_write.rs",
-            "SELECT timestamp,number,read_through,slot FROM _coven_writes WHERE slot<=?1 ORDER BY {WRITE_DEVICE_SQL},number",
+            "SELECT timestamp,number,read_through,slot,schema_version FROM _coven_writes WHERE slot<=?1 ORDER BY {WRITE_DEVICE_SQL},number",
             "_coven_writes",
         ) => Some("the snapshot emits the counted write history in canonical identity order"),
         (

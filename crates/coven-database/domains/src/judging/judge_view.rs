@@ -2,20 +2,19 @@
 //! action the write's schema derives on it (§9.1, §9.6, D5).
 //!
 //! A child's cell at a step is what an earlier step of the write set in the
-//! row's current incarnation, or else the value its replaced setter's kept
-//! record holds: in full for a column that was a reference when the setter
-//! wrote it, which every column read here is, and as a digest otherwise
-//! (D7.3). A missing record waits, unless the setter doesn't count as a
-//! source for the write (§9.5): then the cell has no known value, and the
-//! change is lost anyway. A reference
-//! names the row its values key where the write's earlier steps leave that
+//! row's current incarnation, or else the reference its replaced setter
+//! wrote, which the setter's entry has or, while it still sets the cell, the
+//! row (`past_changes::written`). A setter that doesn't count for the write
+//! (§9.5) gives no value, and the change is lost anyway. A reference names the row its values key where the write's earlier steps leave that
 //! key, moves included, or, when no step touched it, the parent its setter
 //! recorded ([`StepIndex::place`]). The references a step's row holds
 //! and the step an action through each records are Lean's `Held` and
 //! `heldConsequence`, which `tests::classification_matches_the_model`
 //! compares.
 
+use crate::history::past_changes;
 use crate::judging::judge::{Indexed, Place, StepIndex};
+use crate::merge::merge_store::MergeStore;
 use coven_database_base::removal_schema::TableRules;
 use coven_database_base::schema::{Schema, SchemaForeignKey, TableSchema};
 use coven_database_base::sqlite::StoreSql;
@@ -23,7 +22,6 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_rows::{column_name, key_columns, target_columns};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
-use coven_format::snapshot_rows::KeptValue;
 use coven_format::value::Value;
 use coven_format::write::{Half, OriginalRow, Step, WriteHeader};
 use coven_merge::{Change, ColumnValue, ForeignKey, Operation, Parent, RowId};
@@ -36,22 +34,31 @@ pub struct Authoring<'a> {
     database: &'a StoreSql,
     call: &'a StoreCall<'a>,
     schema: &'a Schema,
+    /// The current schema, and the rows' merge state under it.
+    now: &'a WriteSchema,
+    store: MergeStore<'a>,
     /// SQLite's column affinities of the current schema.
     current: Option<&'a BTreeMap<String, TableRules>>,
 }
 
 impl<'a> Authoring<'a> {
-    /// The rows as the author of a write at `version` had them.
+    /// The rows of `store` as the author of a write at `version` had them.
     pub fn new(
         db: &'a StoreSql,
         call: &'a StoreCall<'a>,
         schema: &'a WriteSchema,
         version: u32,
+        store: MergeStore<'a>,
     ) -> Result<Self, DbError> {
-        if let Some(before) = schema.retained_before(version) {
-            return Ok(Self { database: db, call, schema: before, current: None });
-        }
-        Ok(Self { database: db, call, schema: &schema.schema, current: Some(&schema.rules) })
+        let before = schema.retained_before(version);
+        Ok(Self {
+            database: db,
+            call,
+            schema: before.unwrap_or(&schema.schema),
+            now: schema,
+            store: store.with_recent_rows(),
+            current: before.is_none().then_some(&schema.rules),
+        })
     }
 
     /// The table `name` as the author had it.
@@ -110,15 +117,14 @@ impl<'a> ChildView<'a> {
         }
     }
 
-    /// The cell's value at this moment, as far as it is kept, or none when
-    /// it was never set.
-    pub fn value(&self, column: &str) -> Result<Option<ColumnValue<KeptValue>>, DbError> {
-        let (db, call) = (self.authoring.database, self.authoring.call);
+    /// The value of a reference's column at this moment and the parent of each
+    /// of its foreign keys, as they were written. None when the cell was never
+    /// set, or when its setter doesn't count for this write or set it in an
+    /// earlier incarnation: the change replacing it is lost with that setter
+    /// on every device alike (§9.5).
+    pub fn reference(&self, column: &str) -> Result<Option<ColumnValue<Value>>, DbError> {
         if let Some(cell) = self.cells.get(column) {
-            return Ok(Some(ColumnValue {
-                value: KeptValue::Value(cell.value.clone()),
-                parents: cell.parents.clone(),
-            }));
+            return Ok(Some(cell.clone()));
         }
         if self.fresh {
             return Ok(None);
@@ -131,69 +137,36 @@ impl<'a> ChildView<'a> {
         let Some(setter) = net.or_else(|| execution.sources.setters.get(column)) else {
             return Ok(None);
         };
-        // A setter that doesn't count for this write has no value this
-        // device may read; the change replacing it is lost with that setter
-        // on every device alike (§9.5).
-        let Some(evidence) =
-            crate::history::write_sources::counting(db, call, self.header, &setter.change)?
+        let (Some(table), Some(first)) =
+            (self.authoring.table(&self.row.table), execution.steps.first())
         else {
             return Ok(None);
         };
-        let mut cell = match &evidence.original.change.operation {
-            Operation::Insert(columns) | Operation::Update(columns) => {
-                columns.get(&setter.column).cloned()
-            }
-            Operation::Delete => return Err(DbError::DamagedDatabase),
-        };
-        // A setter authored before a rename names its parents as it saw them.
-        if let Some(cell) = &mut cell {
-            if evidence.header.schema_version != self.header.schema_version {
-                for parent in cell.parents.values_mut() {
-                    if let Some(table) = coven_database_base::source_names::table(
-                        db,
-                        evidence.header.schema_version,
-                        &parent.row.table,
-                        self.header.schema_version,
-                    )? {
-                        parent.row.table = table;
-                    }
-                }
-            }
+        let mut cell: Option<ColumnValue<Value>> = None;
+        for key in table.foreign_keys_of(column) {
+            let key = self.authoring.schema.foreign_key(table, key);
+            let Some(written) = past_changes::written(
+                self.authoring.database,
+                self.authoring.call,
+                self.authoring.now,
+                &self.authoring.store,
+                self.header,
+                &self.row.table,
+                setter,
+                &key,
+                first.change.generation,
+            )?
+            else {
+                continue;
+            };
+            cell.get_or_insert_with(|| ColumnValue {
+                value: written.value,
+                parents: BTreeMap::new(),
+            })
+            .parents
+            .extend(written.parent.map(|parent| (key, parent)));
         }
         Ok(cell)
-    }
-
-    /// The value of a reference's column at this moment, whole. Its setter
-    /// wrote it as a reference, so its kept record holds it in full (D7.3).
-    pub fn reference(&self, column: &str) -> Result<Option<ColumnValue<Value>>, DbError> {
-        match self.value(column)? {
-            None => Ok(None),
-            Some(ColumnValue { value: KeptValue::Value(value), parents }) => {
-                Ok(Some(ColumnValue { value, parents }))
-            }
-            Some(ColumnValue { value: KeptValue::Digest(_), .. }) => Err(DbError::Invariant {
-                what: "a column read as a reference was one when its setter wrote it",
-            }),
-        }
-    }
-
-    /// Whether `old` holds exactly the cells this row held when the write
-    /// began: every cell its replaced setters wrote, with the value each
-    /// wrote (D5). Asked before any step applies.
-    pub fn began_with(&self, old: &BTreeMap<String, Value>) -> Result<bool, DbError> {
-        let OriginalRow::Change(change) = self.record else {
-            return Ok(true);
-        };
-        if old.len() != change.sources.setters.len() {
-            return Ok(false);
-        }
-        for column in change.sources.setters.keys() {
-            match (old.get(column), self.value(column)?) {
-                (Some(value), Some(cell)) if cell.value.matches(value)? => {}
-                _ => return Ok(false),
-            }
-        }
-        Ok(true)
     }
 
     /// The parent step this step is exactly the schema's action of, if any:
@@ -257,11 +230,7 @@ impl<'a> ChildView<'a> {
             }
             let name = self.authoring.schema.foreign_key(table, key);
             let targets = target_columns(parent_table, key);
-            let link = values.iter().find_map(|cell| {
-                cell.parents.get(&name).or_else(|| {
-                    cell.parents.values().find(|parent| parent.row.table == parent_table.name)
-                })
-            });
+            let link = values.iter().find_map(|cell| cell.parents.get(&name));
             let raw: Vec<Value> = values.iter().map(|cell| cell.value.clone()).collect();
             let stored = self.authoring.stored(parent_table, &targets, &raw)?;
             let written = parent_key(parent_table, &targets, &stored)?;

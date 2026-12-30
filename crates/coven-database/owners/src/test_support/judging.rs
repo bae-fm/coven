@@ -4,11 +4,10 @@
 use crate::test_support::snapshots::stream;
 use crate::test_support::{count, records, sql, store_row, MadeStores, TestStore};
 use crate::StoreDatabase;
+use coven_database_base::judgement::ChangeVerdict;
 use coven_database_base::{LostValue, RowIdentity, SyncedTable};
-use coven_database_domains::judging::judge::*;
 use coven_database_domains::test_support::Classified;
 use coven_format::loss::AuthorizationFailure;
-use coven_format::snapshot_rows::ChangeVerdict;
 use coven_format::value::Value;
 use coven_format::write::{RowChange, WriteRecord};
 use coven_format::write_sources::ChangeId;
@@ -288,9 +287,10 @@ pub async fn receive(
     to.receive_stream(stream(record), || Ok(())).await.unwrap()
 }
 
-/// The verdict a device recorded for one original change.
+/// What a device decided of one original change.
 pub fn verdict(db: &StoreDatabase, record: &WriteRecord, row: &RowId) -> ChangeVerdict {
-    db.inspect_writer(|c, _| stored(c, &record.header, row).unwrap())
+    let change = ChangeId { write: record.header.position, row: row.clone() };
+    db.inspect_writer(|_, call| call.verdict(&change)).expect("the device judged the change")
 }
 
 pub fn causes(record: &WriteRecord, rows: &[(&str, &str)]) -> Vec<ChangeId> {
@@ -680,7 +680,7 @@ pub async fn cascade_deletions(
     use crate::test_support::judging::deliver;
     use crate::test_support::judging::{causes, verdict};
     use crate::test_support::store_row;
-    use coven_format::snapshot_rows::ChangeVerdict;
+    use coven_database_base::judgement::ChangeVerdict;
     use coven_merge::Operation;
 
     let ids = SequentialIds::new();

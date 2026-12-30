@@ -52,12 +52,14 @@ and handling a failed transaction are outside this conversion model.
 
 [ConversionChecks.lean](queue/CovenQueue/ConversionChecks.lean) gives
 conversion the merge package's admission guard as its per-change losses: the
-owner check under the current declaration and kept creators, the foreign-key
-check against the write's original schema, then the sources the change
-depends on. `guard_none_iff` states when the guard keeps a change.
-`failed_check_frozen` proves a change failing its owner or foreign-key check
-stays frozen with that cause, and `converted_passed_checks` that a change the
-converter reaches passed every check. The owner policy, the reconstructed
+change's sources in other writes, the owner check under the current declaration
+and kept creators, the foreign-key check against the write's original schema, then
+the changes of its own write that it depends on. `guard_none_iff` states when the
+guard keeps a change. `failed_check_frozen` proves that a change failing its owner
+or foreign-key check stays frozen. Its loss names the change's dropped sources when
+another write supplied one of them, and the failed check otherwise.
+`converted_passed_checks` proves that a change the converter reaches passed each
+check. The owner policy, the reconstructed
 execution and the dependency edges are inputs, as in the merge package. The
 merge package's `receipts_against_the_model::receipt_matches_the_model` compares Rust's
 verdicts with the guard; Rust's received interpretation converts only the
@@ -189,8 +191,12 @@ the root and [Axioms.lean](queue/CovenQueue/Axioms.lean) audits the results.
 
 `authoredRunner` calls [Checked.lean](queue/CovenQueue/Checked.lean) and the
 merge package's authored-source validation.
-`write_sources::authored_sources_differential` compares Rust's actual
-source checks using `COVEN_AUTHORED_LEAN`.
+`write_sources::authored_sources_differential` uses `COVEN_AUTHORED_LEAN` to compare
+the sources that Rust's capture names with the ones that the merge model expects of
+the author's state, and requires both to refuse a write that names itself as a
+source. The runner also checks the generation and the cell that each source
+supports. Rust's receiver doesn't, so the test compares those for captured sources
+alone.
 `migration_receipt::conversion_chain_matches_lean` uses
 `COVEN_CONVERSION_LEAN` to compare `conversionRunner` with actual database
 receipt and migration refusal: additions after a breaking raise, explicit

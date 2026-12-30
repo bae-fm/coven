@@ -219,17 +219,14 @@ private def readAction (j : Json) (name : String) : Except String Action := do
   | _ => throw "unknown foreign-key action"
 
 open Ownership.ForeignKey in
-private def readCells (j : Json) (name : String) : Except String (List (Nat × Option Nat)) := do
-  (← j.getObjValAs? (List Json) name).mapM fun cell => do
-    pure (← natField cell "column", ← cell.getObjValAs? (Option Nat) "value")
-
-open Ownership.ForeignKey in
 private def readReference (j : Json) : Except String (Reference Nat Nat Nat) := do
   pure ⟨← natField j "parent", ← natField j "parentGeneration", ← natField j "child",
     ← natField j "childGeneration", (← j.getObjValAs? (Array Nat) "columns").toList,
     (← j.getObjValAs? (Array (Option Nat)) "oldKey").toList, ← readAction j "onDelete",
-    ← readAction j "onUpdate", (← j.getObjValAs? (Array Nat) "parentColumns").toList, ← readCells j "childValues"⟩
+    ← readAction j "onUpdate", (← j.getObjValAs? (Array Nat) "parentColumns").toList⟩
 
+-- A delete has an empty `cells`: `verifies` compares whole effects, and the
+-- model's delete has none.
 open Ownership.ForeignKey in
 private def readEffect (j : Json) : Except String (Effect Nat Nat Nat) := do
   let kind ← match ← natField j "kind" with

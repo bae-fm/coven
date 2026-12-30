@@ -310,14 +310,15 @@ writes or is removed (§17.10). A device that has run a breaking migration
 holds them until each audience its member is in is raised, as its own state may
 still name them (§18.5).
 
-The records of past changes are bounded the same way. A change's record goes
-once every active device has landed a write that read past the slot where the
-change stopped being current, so history holds about one record per current
-value, not one per edit; an idle device holds back the records of changes
-that stopped being current after its last write (§16.7). So does a device that
-has run a breaking migration, in each audience that nobody has raised yet, a
-circle its member isn't in included (§18.5). A change that a migration replaced
-has no such slot until the raise, and its record stays until then.
+The entries of past changes are bounded the same way. A change that a row still
+shows needs no record besides the row. One that the row shows no more has a short
+entry, which goes once every active device has landed a write that read past the
+slot where the change stopped being current; an idle device holds back the
+entries of changes that stopped being current after its last write (§16.7). So
+does a device that has run a breaking migration, in each audience that nobody
+has raised yet, a circle its member isn't in included (§18.5). A change that a
+migration replaced has no such slot until the raise, and its entry stays until
+then.
 
 #### 2.8 Visible failures
 
@@ -2311,7 +2312,7 @@ Each write is checked against its author's view:
   his own earlier write saw. A genuine device never makes such a write: its
   applied slot never goes back, and it numbers its writes as it makes them. So
   a write whose `read_through` is below that of its device's last landed write
-  is invalid, and the slot is refused. Forgetting kept records depends on it
+  is invalid, and the slot is refused. Forgetting past changes depends on it
   (§16.7): once a device has landed a write that read past a slot, every write
   it lands after has read past that slot too
   ([`later_reads_past`](proofs/merge/CovenMerge/ForgetEdits.lean)). A copy of
@@ -3591,15 +3592,12 @@ as written, and a later replacement of the cell doesn't clear it.
 
 **Edge cases.**
 
-- **Sources outlive dismissal.** Coven keeps each change's verdict, and what
-  later changes read of it, separately from the lost values the app can
-  dismiss, through schema conversion and snapshots. The list of sources a
-  change named serves only its own judgement, so once it is judged coven
-  keeps its verdict and not the list
-  ([format.md D7.3](format.md#d73-authored-changes-section-4)). Dismissing a
-  lost value can't change a source's verdict. A snapshot's coverage records
-  which slots were consumed; it can't turn a dropped source into data that
-  counts. The original cause survives later schema raises.
+- **Sources outlive dismissal.** Whether a change counts doesn't depend on the
+  lost values the app can dismiss, through schema conversion and snapshots
+  too. The list of sources a change named serves its own judgement alone, so
+  coven doesn't keep it. A snapshot's coverage records which slots were
+  consumed; it can't turn a dropped source into data that counts. The original
+  cause survives later schema raises.
 - **Checking sources.** Sources are checked against the original authored
   history. Invalid evidence is refused, and so is a source whose write hasn't
   landed when the write naming it is judged: a genuine write names only
@@ -3610,39 +3608,52 @@ as written, and a later replacement of the cell doesn't clear it.
   damaged (§19.1). None of these establishes a source: a read position, an
   old value that happens to be equal, or the write that currently holds the
   generation.
-- **Sources no genuine write names.** A device forgets a change's record once
-  no write still to be judged can genuinely name it, and one device can hold
-  a record that another has forgotten (§16.7). A forged write can still name
-  the change. Two rules make every device judge it alike, whether it still
-  holds the record or not. Each counts the source as dropped:
-  - **A source that had stopped being current within the write's past.** A
-    kept record carries the slot at which its change stopped being current
-    (§16.7). A source that stopped at or below the write's `read_through`
-    counts as dropped: the write claims to build on a value its author had
-    already seen replaced. A write that its device made after a migration, and
-    before the audience was raised, had read the shared slots only through its
-    migration (§18.5), so a source counts as dropped for it at or below that
-    slot. A stop that has no slot yet drops no source.
-  - **A source whose write landed, but whose record this device doesn't
-    hold.** A device's writes land in number order, so the source's write
-    landed before the write being judged when another write of its device
-    numbered at or above it has landed. Such a source never waits and is
-    never invalid. One whose write hasn't landed is refused (above). A
-    migration write whose raise lost to another device's is one case: no
-    history holds its changes (§18.8). A device that loaded a snapshot
-    covering that write knows it only as a covered write, with no part and no
-    header, and treats it the same.
+- **Which sources count.** The row answers for most of them. A change *holds*
+  something of its row while it sets one of the row's cells or supplies the
+  row's generation, and a change that wasn't accepted sets neither. When an
+  accepted change stops holding anything, the device gives it an *entry*: its
+  write, its row, and the slot at which it stopped (§16.7,
+  [format.md D7.3](format.md#d73-past-changes-section-4)). So a source counts
+  for a write in two cases:
+  - it holds something of the row;
+  - it has an entry whose slot is above the write's `read_through`, or an entry
+    that has no slot yet.
 
-  Neither rule reads the source's record further: not its role, timestamp or
-  values. A device that forgot the record couldn't, so one that holds it
-  doesn't either. A source's write that this device has forgotten entirely
-  was read: it is forgotten only once every write still to be judged has read
-  past its slot (§16.7). A genuine write names only
-  changes current in its author's state, so neither rule changes its verdict
-  ([`stopped_rule_spares_genuine`](proofs/merge/CovenMerge/ForgetEdits.lean)).
-  With the record gone, a write still to be judged gets the verdict it would
-  have had with the record kept
-  ([`forget_preserves_judgement`](proofs/merge/CovenMerge/ForgetEdits.lean)).
+  Any other source whose write landed counts as dropped: its change was refused,
+  dropped or excluded, or this device forgot its entry, or it stopped within the
+  write's past. In the last case the write claims to build on a value that its
+  author had already seen replaced.
+
+  *Example.* Ana retitles note 42 in slot 30, and Ben retitles it in slot 31.
+  Ana's change holds nothing now, and has an entry that ends at 31. Carol, who
+  had read slot 30 alone, retitles it too and names Ana's change: 31 is above
+  30, so it counts, and Carol's title applies. A forged write that names Ana's
+  change and claims to have read slot 31 is dropped.
+- **Reading a source as each device does.** A device forgets an entry once no
+  write still to be judged can genuinely name it, and one device can have an
+  entry that another has forgotten (§16.7). So a device reads nothing of a
+  source that doesn't count: not its role, its timestamp or its values.
+  - A write that its device made after a migration, and before the audience was
+    raised, had read the shared slots only through its migration (§18.5). So an
+    entry counts for it when the entry ends above that slot.
+  - A device's writes land in number order, so a source's write landed before
+    the write being judged when another write of its device numbered at or above
+    it has landed. One whose write hasn't landed is refused (above). A migration
+    write whose raise lost to another device's is one case of a landed write
+    with nothing in the rows: no history holds its changes (§18.8).
+  - Of a source that counts, a device checks that its table is the row's and
+    that a setter's column is the one it is named for, through later renames.
+    It doesn't check which role the source had. A forged write can name an
+    accepted change for a role it didn't have, and each device accepts that
+    alike.
+
+  A genuine write names only changes current in its author's state, so each of
+  its sources counts exactly when it was accepted
+  ([`genuine_counts`](proofs/merge/CovenMerge/RowRecord.lean)), and whatever
+  counts was accepted, for a forged write too
+  ([`counts_accepted`](proofs/merge/CovenMerge/RowRecord.lean)). Forgetting an
+  entry changes no verdict of a write still to be judged
+  ([`forget_run`](proofs/merge/CovenMerge/RowRecord.lean)).
 - **Other drop rules.** Removal of a device or member and member-key replacement
   (§14.1), exclusion by a schema change (§18.6) and a reset (§19.4) each have
   their own rule for whether a write counts. A write refused directly by the
@@ -3777,7 +3788,9 @@ the row that fired it.
   leaving its rows and upload queue unchanged.
 - **On receipt,** an unauthorized row change becomes a frozen lost value (§9.5)
   naming the owner, or saying that only an admin may change the row; the
-  write's other changes still apply. Changes that used its
+  write's other changes still apply. When it also names a change of another
+  write that doesn't count, its lost value names that source instead: what the
+  check would read of such a source is gone. Changes that used its
   data are dropped by §9.5's rule. This is separate from the whole-write checks of
   signature and membership (§7.1, §14.1).
 
@@ -3860,11 +3873,10 @@ row it is `InvalidForeignKeyEffect`.
   own cascade.
 - **Exact match.** The recomputed action must match the exact row, generation,
   operation and every changed column and value, including all components of a
-  composite key. An action's delete shows the values its replaced setters wrote
-  ([format.md D5](format.md#d5-writes)). A receiver compares each with what the
-  setter's kept record holds: the value itself for a reference, its digest for
-  any other column
-  ([format.md D7.3](format.md#d73-authored-changes-section-4)). Several
+  composite key. An action's delete also shows the values its replaced setters
+  wrote ([format.md D5](format.md#d5-writes)). A receiver doesn't compare those:
+  a delete with other old values deletes the same row, and the app sees them
+  only in the lost value of a delete that didn't count. Several
   actions on one row must match their full combined effect in the original
   execution order; matching one part isn't enough.
 - **Generated columns don't take part.** Ana's notes have `album` with
@@ -3878,25 +3890,33 @@ row it is `InvalidForeignKeyEffect`.
   cycle with no direct cause proves nothing. A proposed change to another member's
   row without this exact derivation is an unauthorized lost value. Missing
   evidence waits; it never grants permission.
-- **What is kept.** Coven keeps the verified derivation and all contributing
-  causes, and the change's kept record, separately from lost values the app
-  can dismiss. A direct change's record is kept even when its own row ends with
-  no net change, because its foreign-key effects can remain. An accepted
-  cascade is recorded as a derived delete even when it knowingly replaced the
-  old values and the cell rules call for no lost value.
-- **A column read in full was a reference when its setter wrote it.** Judging
-  a write reads, through the setters of the cells it replaced, the values and
-  parents of the columns that are references under the write's schema, and
-  nothing else of them in full. So a kept record holds in full only the columns
-  that were references when its write was made, and a digest of every other
-  value. That is enough because every schema change keeps the rule: an addition
-  adds no reference to a column that exists; a breaking migration that makes a
-  column a reference, or changes its references, sets it in every row it holds
-  (§18.4); and a converter may make a column a reference only from one that
-  was ([api.md E13](api.md#e13-migrations)). Ana's migration adds a foreign
-  key from `notes.folder` to `folders`. Every note's `folder` is then set by
-  her migration write, as a reference, so a later cascade from a deleted
-  folder reads a full value, never a digest an older write kept.
+- **What is kept.** Coven keeps no derivation: once a write is judged, an
+  accepted action's change is a change of its row as any other, and a later
+  write reads whether it counts (§9.5).
+- **What the row referenced.** Recomputing an action reads, through the setters
+  of the cells it replaced, the values and parents of the columns that are
+  references under the write's schema. A receiver looks for the setter's entry
+  for that reference first, and then in the row while the setter still sets the
+  cell. An entry has the reference as its setter wrote it, and it is made when
+  the row stops showing the reference, whether another write replaced the cell
+  or a migration dropped the column or the foreign key
+  ([format.md D7.3](format.md#d73-past-changes-section-4)). The entry comes
+  first since the row can lose one foreign key of a column and keep the column.
+  Ana's old app cascades through a foreign key that version 2 dropped: the cell
+  still has the value, the entry has the parent
+  ([`read_iff_counts`](proofs/merge/CovenMerge/RowReferences.lean)). A reference
+  is read only in the incarnation of the row that the step changes.
+
+  Entries for the columns that were references under their write's own schema
+  are enough, because every schema change keeps one rule: an addition adds no
+  reference to a column that exists; a breaking migration that makes a column a
+  reference, or changes its references, sets it in every row it holds (§18.4);
+  and a converter may make a column a reference only from one that was
+  ([api.md E13](api.md#e13-migrations)). Ana's migration adds a foreign key from
+  `notes.folder` to `folders`. Every note's `folder` is then set by her
+  migration write, as a reference, so a later cascade from a deleted folder
+  names a setter that wrote one
+  ([`named_reference_read`](proofs/merge/CovenMerge/RowReferences.lean)).
 - **When a cause drops,** its derived row changes drop by §9.5's rule. The
   surviving changes are replayed: the row's earlier generation and values return,
   unless an independent surviving change or a removal rule keeps them out. A
@@ -7174,16 +7194,14 @@ consumed without effect, such as refused writes. A snapshot holds:
   write named only by identity is covered by a later write of its device
   (§16.7);
 - the evidence old writes still need: each deleted row's generations (§8.3), and
-  each row change's *source verdict*, the record of whether the data it built on
-  was kept or dropped (§9.5), with its kept record: who made it, which row,
-  generation and columns, the values of its reference columns and a digest of
-  every other value it wrote, and the slot at which it stopped being current,
-  or that it stopped in a state no slot had given yet (§18.5).
-  Without them, an old edit arriving late could bring a deleted generation
-  back, or refused data could become an accepted source. The values a change
-  replaced, and the sources it named, are not kept: only judging it read them.
-  A record no write can still name is forgotten, and no snapshot holds it
-  (§16.7);
+  an entry for each accepted change that its row shows no more (§9.5): its
+  write, its row, and the slot at which it stopped being current, or that it
+  stopped in a state no slot had given yet (§18.5). A reference that the row
+  shows no more has an entry with what was written. Without them, an old edit
+  arriving late could bring a deleted generation back, or a genuine edit could
+  be dropped. The values a change replaced or wrote, and the sources it named,
+  are not kept. An entry that no write can still name is forgotten, and no
+  snapshot has it (§16.7);
 - for owner tables, the evidence of who created each row and set each present
   cell, whoever signs the snapshot (§9.6).
 
@@ -7388,7 +7406,7 @@ of up to 8 MiB, held whole in its record, up to three times its size.
 Each record is staged as the fields loading needs, so loading never decodes it
 again. A row's merge record becomes one row of a table for the row's table,
 with a column for each of its values, its cells' setters and their references'
-parents; its source records and its creation
+parents. The entries of past changes and of past references, and the creations,
 have tables of their own. Only the few records loading handles one at a time
 keep their frames: lost values, write evidence, history and claims. Checks that
 need nothing but the schema run as each record stages; the first record that
@@ -7643,16 +7661,16 @@ closes his laptop before loading. A week later a floor at 104 names Gifts
 coverage 60, with `first` at 61. Slots 41 to 60 are gone, so Ben's reload fails,
 naming them. Tried again, it selects the newest snapshots and loads.
 
-**A reload commits all at once:** rows, merge records, lost values, source
-verdicts and the applied slot, in one transaction. A failed reload leaves the old
+**A reload commits all at once:** rows, merge records, lost values, the entries
+of past changes and the applied slot, in one transaction. A failed reload leaves the old
 state visible.
 
-**A loaded audience is replaced whole.** Its kept records and stop slots (§16.7)
+**A loaded audience is replaced whole.** Its entries of past changes (§16.7)
 become the snapshot's, with those of the slots applied after it. The device
-keeps none of the records it had, except those of its own queued writes. A
-device that had migrated the audience held stops and verdicts of its own there,
-which no other device has (§18.5); one of them left beside the snapshot's would
-make it judge a later write as no other device does.
+keeps none of the entries it had. A device that had migrated the audience had
+entries of its own there, which no other device has (§18.5); one of them left
+beside the snapshot's would make it judge a later write as no other device does.
+Applying its queued writes again (§6.2) then makes the entries that they give.
 
 **A reload past the device's own removal stops there.** When the history a
 reload reads up to its target removes this device, or its member, the reload
@@ -7970,14 +7988,15 @@ Ana's own would.
   then it stays in storage, and no announcement can name it, so it never
   counts.
 
-#### 16.7 Forgetting kept records
+#### 16.7 Forgetting past changes
 
-Every device keeps a record of each accepted change, and every snapshot
-carries them (§16.1), so that a late write naming the change as a source can
-still be judged (§9.5). Kept forever, they would make history grow with every
-edit: Ana's hundred edits of note 42's title would keep a hundred records of
-about 150 bytes each on every device. Most of them no write can ever name
-again. Once that is certain for a change, every device forgets its record.
+A late write can name a change that its row shows no more, and has to be judged as
+a write that came in time (§9.5). So a device keeps an *entry* of each accepted
+change that holds nothing of its row any more, and a snapshot carries them
+(§16.1). Kept forever, they would make history grow with every edit: Ana's
+hundred edits of note 42's title would keep 99 entries on every device. Most of
+them no write can ever name again. Once that is certain for a change, every
+device forgets its entry. A change that the row still shows needs none.
 
 Ana retitles note 42 in her write 7, which lands in slot 30. Ben's phone
 retitles it again in write 3, landing in slot 31. Ana's value no longer shows
@@ -7986,31 +8005,43 @@ changes current in its author's state (§9.5), so no write that read slot 31
 can name Ana's change. Ana's laptop then lands write 8 with `read_through`
 31, and Ben's phone lands write 4 with `read_through` 31. No device that can
 still write has a write left that read less, so every device forgets the
-record of Ana's change.
+entry of Ana's change.
 
 **Current.** A change is current while it sets one of its row's present cells,
 or supplies its row's generation: a delete supplies it until the row is
 created again. A change stops being current at the slot whose writes replace
-its last present cell or move its row to a new generation: its *stop slot*. A
-change that never became current stops at its own slot: one that lost to a
-concurrent write on arrival, was refused, dropped or excluded, or had no net
-change. A change that stopped being current never becomes current again,
+its last present cell or move its row to a new generation: its *stop slot*. An
+accepted change that never became current, as one that lost to a concurrent
+write on arrival, stops at its own slot. One that was refused, dropped or
+excluded gets no entry, and neither does a row with no net change: a source
+that names either doesn't count. A change that stopped being current never becomes current again,
 since a cell only moves to a write applied later and each write applies once
 ([`stopped_stays`](proofs/merge/CovenMerge/ForgetEdits.lean)). Every device
 applies the same slots in the same order, so every device finds the same stop
-slot. A kept record carries it once its change has one.
+slot, and the change's entry has it.
+
+**An unsent write hides, and ends nothing for others.** Ana's laptop is offline.
+Her unsent write 8 replaces the title that her write 7, which landed, had set.
+The shared rows still show write 7's title, so on her laptop write 7 gets an
+entry with no slot, marked as her queue's. It goes when the rows under the queue
+are put back (§6.2), and applying the queue again makes it anew. No snapshot has
+it. When write 8 lands, write 7 stops at that slot, as it does on every other
+device
+([`queue_lands`](proofs/merge/CovenMerge/RowRecord.lean)).
 
 A device that has migrated an audience holds a state of its own there until it
 loads the audience's shared state (§18.5). A change that stops in that state has
-a *pending stop*, with no slot: other devices may still show it. A change whose
-last cell goes when the migration drops its table or column stops that way too.
-The load of the raise's snapshot gives the stop the raise's slot.
+a *pending stop*, with no slot: other devices may still show it. A migration that
+deletes a row, or drops a table or a column, stops changes that way too. The load
+of the raise's snapshot gives the stop the raise's slot.
 
-A change that a reset ends by replacing its audience (§19.4) has no stop slot.
-Its record stays.
+**References.** A row can stop showing one reference that a change wrote while the
+change still holds another cell. So each foreign key of a column that a change
+set has an entry of its own, made and forgotten by the same rules, with the
+reference as it was written (§9.6).
 
-**When a record goes.** A device forgets a change's record once the change
-has a stop slot, say 31, and:
+**When an entry goes.** A device forgets an entry once it has a stop slot, say
+31, and:
 
 - every device not gone for good (§14.1), this one among them, has a landed
   write, applied here, whose `read_through` is at least 31, or was added after
@@ -8021,13 +8052,7 @@ has a stop slot, say 31, and:
 - every write in this device's own queue has `read_through` at least 31. While
   the device can still write, its last landed write read no further than those,
   so the queue adds nothing. A device gone for good isn't counted and keeps its
-  queue, whose edits it still shows over the shared rows (§14.1);
-- the change isn't the creation of a row of an owner table that section 5 lists
-  ([format.md D7.4](format.md#d74-creations-section-5)): a snapshot proves
-  who made an owned row from it
-  ([D7.5](format.md#d75-write-evidence-section-6)). Ana creates note 42 and
-  later deletes it: once every device has written past the delete, the records
-  of her edits go, and the record of her creating it stays.
+  queue, whose edits it still shows over the shared rows (§14.1).
 
 The reason: a device's writes land in the order it numbered them, and reads
 never go back (§7.1). Once Ben's phone has landed a write that read through
@@ -8035,37 +8060,48 @@ slot 31, each of its earlier writes has landed and been judged, and each
 later one reads past slot 31, where Ana's change is no longer current. A
 device added after slot 31 can write nothing that read less than the slot
 that added it (§7.1). A device gone for good has its later writes cut off.
-A change with a pending stop has no stop slot, so its record stays.
+An entry with a pending stop, or one that the queue gave, has no stop slot and
+stays.
 
 **Each audience is tested apart.** What a write had read of an audience is its
 `read_through`, or less where its device had migrated and no raise had reached
 the audience (§18.5). So the test above takes, for each audience, the slot that
 each device's last landed write and this device's queued ones had read *there*.
 Ben's phone has migrated and holds Garden, which nobody has raised: his phone
-holds back Garden's records that stopped after his migration, and none of the
+holds back Garden's entries that stopped after his migration, and none of the
 store's once the store is raised. A migrated phone whose person isn't in Garden
 holds them back too: that person may join Garden before it is raised, and each
 device then judges the phone's edits there by that migration. No other device's
-write to a deleted circle is judged (§15.9), so there a record waits for this
+write to a deleted circle is judged (§15.9), so there an entry waits for this
 device's own queued writes alone.
 
 So every write still to be judged here either reads past the stop slot, and
-§9.5 drops a source that stopped within its past whether the record is held
+§9.5 drops a source that stopped within its past whether the entry is there
 or not, or never names the change
-([`forget_preserves_judgement`](proofs/merge/CovenMerge/ForgetEdits.lean),
+([`forget_run`](proofs/merge/CovenMerge/RowRecord.lean),
 [`genuine_names_no_stopped`](proofs/merge/CovenMerge/ForgetEdits.lean)).
 
-**What goes with it.** The change's verdict goes with its record. A write's
-part header goes once its last kept record in that audience has gone, and a
-write loses its signed header once no part of it is held.
+**The leaves that prove who made an owned row.** A snapshot opens the leaf of
+each listed creation and each cell that a row of an owner table shows
+([format.md D7.5](format.md#d75-write-evidence-section-6)). So a device keeps
+what a cell's leaf is while its change holds something of the row, and a
+creation's leaf while the creation is listed
+([D7.4](format.md#d74-creations-section-5)). Ana creates note 42 and later
+deletes it: the leaves of its cells go, and the leaf of her creating it stays.
+An entry that the queue gave releases no leaf, since the shared rows still show
+the cell. A part's leaf hashes go with the last leaf kept of it, and a write's
+signed header with its last part. A migration write has no leaves, and a device
+with a table that has owners keeps its signed header. To learn that no row names
+the write any more, the device would read each row of those tables, and a device
+makes one such write for each breaking version.
 
 A write's applied-write entry, which holds its timestamp, slot and
 `read_through`, and its plaintext header go on their own test. Most things
-that name a write need only know that it landed: a creation, a part, a
-copy's creator, a verdict's source, a frozen lost value. A device's writes
+that name a write need only know that it landed: a creation, a
+copy's creator, a lost value's failed source, a frozen lost value. A device's writes
 land in the order it numbered them, so a later landed write of the same
 device shows it ([`landed_by_number`](proofs/merge/CovenMerge/ForgetEntries.lean)).
-Only a few things read the entry itself:
+Only a few things read the applied-write entry itself:
 
 - a merge row, for the write that moved it to each generation and the write
   that set each cell: a later write is checked against their timestamps and
@@ -8073,10 +8109,12 @@ Only a few things read the entry itself:
 - an active lost value, for the write that set it and the one that replaced
   it, which later merges compare the same way;
 - the counted state kept aside beside this device's queue (§6.2), which puts
-  its rows back with those writes.
+  its rows back with those writes;
+- the entry of a past change, whose table, column and foreign key are named as
+  the write's schema version names them.
 
-An entry goes once none of these names its write and the test above passes
-for the write's own slot. Two entries stay all the same:
+An applied-write entry goes once none of these names its write and the test above
+passes for the write's own slot. Two stay all the same:
 
 - each device's last landed write. The test reads its `read_through`, and a
   write's `read_through` is checked against it (§7.1,
@@ -8096,33 +8134,27 @@ A landed write whose entry this device forgot was read by every write still
 to be judged, since its slot is at or below the slot they all read past
 ([`read_kept_iff`](proofs/merge/CovenMerge/ForgetEntries.lean)).
 
-*Example.* Once the record of Ana's write 7 has gone, nothing reads its
-entry: no merge row names it, since Ben's write 3 set the title, and no
+*Example.* Once the entry of Ana's change in write 7 has gone, nothing reads the
+write's applied-write entry: no merge row names it, since Ben's write 3 set the title, and no
 active lost value does. Ana's write 8 is her last landed write, and Ben's
 write 3, in slot 31, is the latest stamped write at or below slot 31. So
-write 7's entry and plaintext header go. A forged write naming Ana's change
-still gets a verdict naming write 7, and a snapshot carrying that verdict
+write 7's applied-write entry and plaintext header go. A forged write naming
+Ana's change still gets a lost value naming write 7, and a snapshot carrying it
 covers write 7 by Ana's write 8 in its section 0
 ([format.md D7.1](format.md#d71-writes-and-merge-records-sections-0-to-2)).
-
-A part that this device received whole keeps its leaf hashes, and a snapshot
-opens a leaf by its place among the part's records
-([format.md D7.5](format.md#d75-write-evidence-section-6)). So that part's
-records go together, once every one of them can, and its leaf hashes with
-them.
 
 **Where it runs.** In the transaction that applies a slot, after its writes are
 judged. It deletes only what no write can still name, so no state is wrong
 before it runs: it only frees space. A snapshot holds what its writer keeps
-at its coverage, with each record's stop slot, so a device that loads it
+at its coverage, with each entry's stop slot, so a device that loads it
 forgets what its writer forgot.
 
-No slot reads every record and entry. A record is looked at once the slot
-every write still to be judged has read past reaches its stop slot. An entry
-is looked at once that slot reaches its own, and again when something stops
+No slot reads every entry. A past change's entry is found by its stop slot once
+the slot every write still to be judged has read past reaches it. An
+applied-write entry is looked at once that slot reaches its own, and again when something stops
 naming it, when its device lands a later write, and when a later stamped
 entry takes the newest one's place. Loading a snapshot, and a migration that
-drops a table or column, change what names records and entries all at once,
+drops a table or column, change what names applied-write entries all at once,
 so the next slot looks at every one again.
 
 Each slot keeps the latest stamped entry from the one it kept before and the
@@ -8136,37 +8168,37 @@ above read
 
 **Edge cases.**
 
-- **An idle device holds records back.** Ben's phone in a drawer holds back, on
-  every device and on itself, every record that stopped after its last landed
+- **An idle device holds entries back.** Ben's phone in a drawer holds back, on
+  every device and on itself, every entry that stopped after its last landed
   write, as it holds stored files (§17.10). Removing the phone lets them go.
-- **A device alone in the store** forgets a record once a write that it made
+- **A device alone in the store** forgets an entry once a write that it made
   after it had applied the stop slot has landed.
-- **A device that reads and never writes** holds back every record that stopped
+- **A device that reads and never writes** holds back every entry that stopped
   since it was added, on itself as on the others.
 - **The device that forgets could itself be the forger.** Ben's edit x was
   replaced at slot 40, and his last landed write read through slot 20. Were
   Ben's phone to leave itself out and forget x once the others had read past 40,
-  a changed app on it could announce a snapshot without x's record and then land
+  a changed app on it could announce a snapshot without x's entry and then land
   an edit that names x and claims to have read through 30. §7.1 allows it, since
-  30 isn't below 20. A device holding x's record would keep the edit, and one
+  30 isn't below 20. A device that has x's entry would keep the edit, and one
   that loaded the snapshot would drop it. Ben's phone waits for its own write
   past slot 40, after which §7.1 refuses that edit's slot.
-- **Devices can hold different records at one slot.** Devices that can still
-  write find the same slot through which records may go, since they count the
-  same landed writes. Two things still make their records differ. A device that
-  received a part whole forgets its records together (above), and one that
-  loaded the part from a snapshot forgets each on its own. A reload keeps what
-  the device held (below). While one device holds a record that another forgot,
-  §9.5's two rules make them judge a forged write naming it alike.
+- **Devices can have different entries at one slot.** Devices that can still
+  write find the same slot through which entries may go, since they count the
+  same landed writes. A device's unsent writes still give it entries that no
+  other device has, and so does its own migration until it loads a raise
+  (§18.5). A device gone for good keeps entries that its queue names. While one
+  device has an entry that another forgot, §9.5's two rules make them judge a
+  forged write naming the change alike.
 - **Deleting history is separate.** `first` (§16.6) deletes slots snapshots
-  cover, so devices can start from a snapshot; forgetting deletes records no
-  write can name. A device that loads a snapshot judges only writes that land
-  after its coverage, and every device whose writes could still name a
-  record the snapshot's writer forgot held it back there.
-- **Reloading replaces the records.** A record that this device holds and the
-  loaded snapshot doesn't goes with the state the load replaces (§16.5), unless
-  a queued write of this device made it. A write still to be judged that names
-  it gets the same verdict without it.
+  cover, so devices can start from a snapshot; forgetting deletes entries of
+  changes that no write can name. A device that loads a snapshot judges only
+  writes that land after its coverage. The snapshot's writer had kept the entry
+  of each change that such a write of any device could still name.
+- **Reloading replaces the entries.** A load removes each entry that this device
+  has of the audience (§16.5), and applying its queued writes again gives the
+  queue's entries. A write still to be judged that names a change whose entry
+  went gets the same verdict without it.
 
 #### 16.8 Forgetting announcements
 
@@ -9987,7 +10019,7 @@ before reading slot 40, his copy among them, is published by then, and the
 evidence above sees it. A write he makes after reading slot 40 can name A's
 bytes only through a record still naming them, which keeps them anyway. Ben's
 next write after reading slot 40 lets Ana's laptop delete the bytes, if his
-copy no longer names them. A device forgets the kept records of changes no
+copy no longer names them. A device forgets the entries of changes no
 longer current by the same test, with its own landed writes counted too
 (§16.7).
 
@@ -11067,7 +11099,8 @@ had captured goes through the converters then too. Otherwise his late "carol"
 would show as "carol" on his phone and "CAROL" on every other device.
 
 **What the raise's snapshot supplies.** It supplies the effects of every write it
-covers, with the consumed slots and the source verdicts (§16.1) kept separately.
+covers, with the consumed slots, and the entries of the accepted changes that
+hold nothing of their rows any more (§16.1).
 Each old-schema write it doesn't cover is converted by the converters of the
 breaking migrations after the write's version, up to the raise's, applied in
 version order. Writes are taken in version order and causal order. Whether the
@@ -11086,15 +11119,18 @@ couldn't count anyway. For each row change, in order:
 
 1. decide whether the change can be admitted at its schema version, without
    changing any values;
-2. check owner permission (§9.6), using the current table declaration and the
+2. resolve the data sources that other writes supplied (§9.5): a change that names
+   one that doesn't count is dropped with that cause;
+3. check owner permission (§9.6), using the current table declaration and the
    original creators coven kept;
-3. check its foreign-key effects against the write's original schema (§9.1);
-4. resolve the change's original data sources (§9.5).
+4. check its foreign-key effects against the write's original schema (§9.1);
+5. drop a change whose source or cause in the same write was dropped (§9.5).
 
-Only a change that passes all four reaches the converter. A change whose sources
-were dropped stays frozen in its original shape, with the dropped sources as its
-cause, and one that fails its owner or foreign-key check stays frozen with that
-failure as its cause
+Sources come before the checks because a check can read what a source wrote, and
+nothing is left to read of one that doesn't count. Only a change that passes all
+five reaches the converter. A change whose sources were dropped stays frozen in
+its original shape, with the dropped sources as its cause, and one that fails its
+owner or foreign-key check otherwise stays frozen with that failure as its cause
 ([`failed_check_frozen`](proofs/queue/CovenQueue/ConversionChecks.lean),
 [`converted_passed_checks`](proofs/queue/CovenQueue/ConversionChecks.lean)).
 Unrelated changes in the same write, even in the same part, can convert and
@@ -11113,17 +11149,18 @@ upload, tried or untried.
 its own device's earlier writes, decide the order it's received in, not whether
 it's excluded. So there is no list of excluded writes to keep. Coven does keep,
 for its schema and reset checks, the selected raise or reset, the snapshot's
-coverage and each write's `read_through`. It keeps each change's source verdict
-apart from its lost values, which the app may dismiss. A later snapshot covering
-an excluded write's slot doesn't turn its dropped data into a source.
+coverage and each write's `read_through`. A dropped change holds nothing of its
+row and gets no entry (§16.1), so a later write that names it finds nothing,
+whether or not the app dismissed its lost value. A later snapshot covering an
+excluded write's slot doesn't turn its dropped data into a source.
 
 **Resets come first.** A part a reset ignored (§19.4) follows the reset's rule
 before schema exclusion. Ignored parts, and migration markers a later capture
 replaced, create no schema lost values. A change that would otherwise be
 eligible but builds on an ignored part follows §9.5.
 
-**Committing.** Converted changes, frozen originals, source verdicts, merged rows
-and consumed slots commit together. A failed conversion or reload keeps the state
+**Committing.** Converted changes, frozen originals, entries of past changes,
+merged rows and consumed slots commit together. A failed conversion or reload keeps the state
 committed before it and reports the failure.
 
 **An example.** Ana's announced snapshot covers a slot holding Ben's write 8. His
@@ -11268,10 +11305,9 @@ stop her phone and every receiver for evidence no device has.
 
 Carol's new phone can join from a snapshot taken after Ana's marker landed and
 before her edit did. It holds neither the marker's header nor its changes: the
-snapshot names the marker only among the writes it covers. A snapshot carries
-every change of the writes it covers that its author held, so a covered write
-whose change it lacks is one no device holds, and the source counts as dropped
-on Carol's phone too. Her phone records the same lost value instead of waiting
+snapshot names the marker only among the writes it covers. So the marker landed,
+it holds nothing of the note's row, and it has no entry there: the source counts
+as dropped on Carol's phone too (§9.5). Her phone records the same lost value instead of waiting
 for the marker forever.
 
 Raises and resets are always checked against the actual state just before their
@@ -11800,7 +11836,7 @@ bare spinner.
   through, and the fresh id registers after that slot, so they would refuse it
   (§7.1). Raising what the edit read through would change a record that never
   changes, and stamping it later would let the phone's edit beat the tablet's
-  newer one. Leaving it as it is fails another way: devices forget a kept record
+  newer one. Leaving it as it is fails another way: devices forget a past change
   only when every write still to be judged reads past it (§16.7), and a write
   that reads less could be dropped by a device that forgot the tablet's
   retitling and applied by one that kept it, so their stores would differ. So
@@ -13401,7 +13437,8 @@ the app can't read or write them. §8 and §9 explain what each record is for.
   write, and the latest stamped one at or below the slot every write still
   to be judged has read past (§16.7). Each names the write's timestamp (which includes its
   device), the write's number, the slot that holds it, and its original
-  `read_through`. The device's own earlier writes are implicit reads.
+  `read_through` and schema version. The device's own earlier writes are
+  implicit reads.
 - **`_coven_columns`:** one row per synced column, naming its table and column,
   and one per dropped column a frozen lost value still names, marked as no
   longer synced (§18.7).
@@ -13534,9 +13571,8 @@ in one section. Each record names:
   no old values.
 
 A taken-out row's record is not frozen: later edits to the row update its values.
-The original change's kept record and verdict (§9.5, §9.6) are kept
-separately. Dismissing the display record cannot erase that evidence or change
-a source's verdict.
+Whether the change counts as a source is read from its row and its entry (§9.5),
+never from this record, so dismissing the record can't change it.
 
 ### B.4 How lost-value records follow the writes
 
@@ -13660,8 +13696,8 @@ device consistent with the database.
 - What changes about a row after coven writes it lives in rows of its own
   beside it, never in the row: SQLite writes a row's whole record again on
   any update, so a verdict or key choice kept beside a write's plaintext
-  would write all of it again. A write's plaintext, its changes' kept records
-  and its row are each written once. A received write's whole records are held
+  would write all of it again. A write's plaintext and its row are each written
+  once. A received write's whole records are held
   only in the transaction that judges and applies it.
 - Opening for writing creates coven's tables, in one transaction, on a database
   that holds none, before running the app's migrations. Coven has no migration for
@@ -13677,19 +13713,19 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_members` | each member of the applied history, removed ones too: their pair and the device that wrote the entry that bound it, role and storage access, and the facts of their latest admission, or of slot 1 for the store's creator, the person's name (none after a recovery) and the circle it made, which the joining write reads as a device of theirs registers (§10.3, §13.2); `coven_members` shows none of those facts |
 | `_coven_uploads` | each write record waiting to be sent (§4) |
 | `_coven_upload_keys` | the format and key ids a waiting write's first attempt fixed, which every retry seals with again (§6.3) |
+| `_coven_queued_rows` | the rows each waiting write changes, named as it names them, recorded with the write, so a slot finds them without reading its record (§6.2) |
 | `_coven_queued_dismissals` | the rows each waiting write's dismissals name, recorded with the write, so a slot finds the rows each waiting write changes without reading its record (§6.2) |
 | `_coven_upload_claims` | the claim each waiting write was last sent in, whose landing removes it from `_coven_uploads` (§5.1) |
-| `_coven_authored_parts` | the header of each write part whose changes this device keeps (§9.5) |
-| `_coven_authored_changes` | each change's kept record: its row, generation, operation and columns, a reference column's value and parents in full and any other column's digest, its copy's creator and its count of operations ([format.md D7.3](format.md#d73-authored-changes-section-4)); and its stop once it isn't current any more: the slot at which it stopped, or a pending stop (§16.7) |
-| `_coven_authored_admissions` | this device's verdict on each original change it keeps as source evidence, once it has judged it (§9.5) |
+| `_coven_past_changes` | the entry of each accepted change that holds nothing of its row any more: its write, its row as the write named it, and its end, which is the stop slot, a pending stop, or none for one that this device's queue gave (§9.5, §16.7, [format.md D7.3](format.md#d73-past-changes-section-4)) |
+| `_coven_past_references` | the entry of each reference that an accepted change wrote and its row no longer shows, by column and foreign key, with the value, the parent and the row's incarnation (§9.6, §16.7) |
 | `_coven_own_states` | each audience that is in this device's own state (§18.5), with the number of the write from which this device's migration writes belong to that state; a load of the audience's shared state removes it |
 | `_coven_own_reads` | for each migration of an own state, the last of this device's writes that the migration read, and the breaking version that the audience's rows had then (§18.5) |
 | `_coven_migration_writes` | each migration write that landed or waits in this device's queue, with its `read_through` and its app's schema version: they tell what a write had read of an audience (§18.5) |
-| `_coven_forgotten` | for each audience, the slot through which this device has looked at its kept records that stopped being current, so each slot looks only at those past it; a load of the audience or a dropped table or column clears it, since records it passed can come back (§16.7) |
 | `_coven_forgotten_entries` | the slot through which this device has looked at every applied-write entry, and the latest stamped entry at or below it, which stays; a reload or a dropped table or column clears it, since entries it passed can come back or lose what kept them (§16.7) |
 | `_coven_unnamed_writes` | the applied writes something stopped naming since the last applied slot: a merge row's cell or generation that moved to another write, a lost value that went, the counted state let go, a device's last landed write a later one replaced. The next applied slot looks at each again (§16.7) |
-| `_coven_write_evidence` | each write's signed header evidence, its cleartext prefix, sealed header chunk, part roots and header signature, this device's own member's writes included: a snapshot this device writes proves authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
-| `_coven_part_leaves` | the leaf hashes of each part this device received whole, so a later snapshot opens the leaves it needs ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
+| `_coven_write_evidence` | the signed header evidence of each write that has a row in `_coven_part_leaves` or `_coven_part_proofs`, this device's own member's writes included: its cleartext prefix, sealed header chunk, part roots and header signature, its schema version, and whether it is a migration write. The row goes with the last of those rows. A device with a table that has owners also keeps the row of each migration write (§16.7). A snapshot this device writes proves authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
+| `_coven_part_leaves` | the leaf hashes of each part this device received whole that has a leaf in `_coven_kept_leaves`, so a later snapshot opens the leaves it needs ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
+| `_coven_kept_leaves` | what each leaf of such a part is that a snapshot can need: a listed creation of an owned row, or a cell of a change that holds something of one (§16.7) |
 | `_coven_part_proofs` | each opening a loaded snapshot proved, and every leaf of a received late write's part that the app's converters change, with the hashes to check them, which this device's own later snapshot prunes and carries on ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
 | `_coven_attestations` | the openings of each applied raise's attestation that this device loaded from a snapshot, with their leaf hashes, the key that hashes them and the versions the raise moved between, which its later snapshots prune and carry on (§9.6). The next loaded snapshot of the audience replaces them |
 | `_coven_migration_records` | this device's own migration write's row changes, whole, which its marker's slot applies, since the marker carries none (§18.4), until a loaded snapshot replaces them (§18.5) |
@@ -15930,7 +15966,8 @@ Write-ups explain each model and state its assumptions:
 | Within its row, a change is kept exactly when its write makes it, it passes its own checks, and the writes that supplied its generation and set the cells it replaced are all kept; a change whose foreign-key cause in the same write was dropped has no effect | `retained_iff`, `dropped_cause_no_effect` | `proofs/merge/CovenMerge/DataDependency.lean`; `proofs/merge/CovenMerge/OwnerAdmission.lean` | §9.5 |
 | *Body.* A genuine write, authored over the slots it read and its own queued writes, never names a change that stopped being current within those slots; so counting such a source as dropped gives every genuine write the verdict it had before, given stop slots kept faithfully | `genuine_names_no_stopped`, `stopped_rule_spares_genuine` | `proofs/merge/CovenMerge/ForgetEdits.lean` | §9.5, §16.7 |
 | *Body.* A genuine write, authored over the slots it read and its own queued writes, names only changes of writes that landed before it, so a source that has not landed when its write is judged was named by a write that is not genuine | `current_run`, `sources_present` | `proofs/merge/CovenMerge/Sources.lean` | §9.5 |
-| *Body.* With the two source rules, a write that lands after its device passed each forgotten change's stop slot, or that read past it itself, gets the same decision with the forgotten records removed as with them kept. The decision is modelled in the shape of `retained_iff`, as admission and every source counting, not wired into `DataDependency.retained` | `forget_preserves_judgement` | `proofs/merge/CovenMerge/ForgetEdits.lean` | §9.5, §16.7 |
+| *Body.* A source counts, by what the row shows and the entries say, exactly when its change was accepted, for a genuine write; and whatever counts was accepted, for a forged write too. A write with an entry holds nothing of the row again. This holds across merges and migrations, whichever slot a raise gives later to the entries of a migrated device, and with entries that no write still to be judged can name forgotten. An author's verdicts on its unsent writes are those they get when they land one after another | `genuine_counts`, `counts_accepted`, `ended_stays`, `one_entry`, `redated_counts`, `forget_run`, `queue_lands`, `tracks_counts`; write-up B22 | `proofs/merge/CovenMerge/RowRecord.lean`; [`proofs/merge.md`](proofs/merge.md#b22-judging-a-source-from-its-row) | §9.5, §16.7, §18.5 |
+| *Body.* A receiver reads a reference only as an accepted change of the named write wrote it, in the row's incarnation being changed. It finds one exactly when its setter counts, reading the setter's entry before the row, and one whose foreign key a migration dropped among them | `read_was_written`, `dropped_was_written`, `read_iff_counts`, `dropped_key_counts`, `cell_first_loses` | `proofs/merge/CovenMerge/RowReferences.lean` | §9.6, §16.7 |
 | The data rule and value accounting: receive order, progress, and dropping by data | write-up B17 | [`proofs/merge.md`](proofs/merge.md#b17-receive-order-progress-and-dropping-by-data) | §9.5 |
 | The owner is the creation with the lowest slot, then the lower write number | `selected_creation`, `lower_write_number_wins` | `proofs/sequence/CovenSequence/Owners.lean` | §9.6 |
 | Later claims, updates, deletion, re-adding and audience moves keep the creator | `later_claim_preserves_creator`, `move_preserves_owner`, `retained_creator` | `proofs/sequence/CovenSequence/Owners.lean` | §9.6 |
@@ -15939,8 +15976,7 @@ Write-ups explain each model and state its assumptions:
 | A kept direct change of an admin table's row that a slot brought was written by a member who was an admin just before the write's slot, whoever created the row. A member demoted before the slot has the change refused with that cause, while the write's other changes apply; a member promoted before it has the change kept | `statement_admin`, `every_applied_statement_admin`, `demoted_loss`, `demoted_keeps_unrelated`, `promoted_applies` | `proofs/merge/CovenMerge/OwnerAdmission.lean`; `proofs/merge/CovenMerge/OwnerFilterExamples.lean` | §9.6 |
 | *Body.* What a device's own migration changed needs no permission on that device, and is lost when it used a dropped source. A write that another device made gets no such exemption, whatever it says of itself, and neither does this device's own once a shared state replaced the migration's rows | `own_migration_kept`, `own_migration_source_dropped`, `received_needs_permission`, `replaced_needs_permission` | `proofs/merge/CovenMerge/OwnerAdmission.lean`; `proofs/merge/CovenMerge/Ownership.lean` | §9.6, §18.4 |
 | An accepted effect is one the schema actually implies | `no_forged_effect` | `proofs/merge/CovenMerge/ForeignKeyActions.lean` | §9.6 |
-| An action's delete carries exactly the values its replaced setters wrote: a delete with any other old values is refused | `delete_old_mismatch_refused` | `proofs/merge/CovenMerge/ForeignKeyActions.lean` | §9.6 |
-| A column read in full was a reference when its setter wrote it: every cell of a state, in a column the state's schema reads as a reference, was set by a write that wrote it as one. Counting a write keeps this when each reference column it sets was one under its own version (its own version, additions since, or a converter that keeps references); an addition keeps it; a breaking migration's write keeps it at the new version, since it sets every column whose references change in every present row; dropping tables and columns keeps it | `write_keeps`, `addition_fits`, `addition_keeps`, `migration_keeps`, `drop_keeps` | `proofs/merge/CovenMerge/ReferenceSetters.lean` | §9.6, §18.4 |
+| *Body.* Entries for the columns that were references under their write's own schema are enough for each reference that a genuine write names: every cell of a state, in a column the state's schema reads as a reference, was set by a write that wrote it as one. Counting a write keeps this when each reference column it sets was one under its own version (its own version, additions since, or a converter that keeps references); an addition keeps it; a breaking migration's write keeps it at the new version, since it sets every column whose references change in every present row; dropping tables and columns keeps it | `named_reference_read`, `write_keeps`, `addition_fits`, `addition_keeps`, `migration_keeps`, `drop_keeps` | `proofs/merge/CovenMerge/RowReferences.lean`; `proofs/merge/CovenMerge/ReferenceSetters.lean` | §9.6, §18.4 |
 | Owner and admin authorization and loss recording, at the stated SQL extraction boundary, and the definition of a foreign-key action step | write-up B18 | [`proofs/merge.md`](proofs/merge.md#b18-owner-tables-and-row-authenticity) | §9.6 |
 | Why a step that depends on rows of the author's view that no step carries must be refused: two author views with the same write make different steps, and a receiver reading only the write accepts at most one of them. An action that keeps the shared reference's values, or points it at a row an earlier step made, is classified from the write alone | `one_view_misjudged`, `Untouched.views_differ`, `Stale.views_differ`, `Overlap.kept_classified`, `Retargeted.retargeted_classified`; write-up B18 | `proofs/merge/CovenMerge/ForeignKeyOverlap.lean`; [`proofs/merge.md`](proofs/merge.md#b18-owner-tables-and-row-authenticity) | §9.6 |
 | A shared reference's parent is the row its values key where the write's earlier steps leave that key, a move's two steps included, whether the row's own update or an ancestor's move made them: every author view consistent with the steps holds it there, at that incarnation, or nowhere after a delete, so the parent the receiver records is the one the author's capture names. A row of the key the write changed at no step of its own leaves that parent standing unless it is the row the last step names, the setter's parent, or, where the reference would name none, a row the reference could name: a removed row a move carries beside the shown one leaves it placed. Where no step touched the key and the action changes the reference, or such a row could have moved the key where the reference looks, two such views capture different parents, and the receiver refuses | `Place.place_settles`, `Place.place_sound`, `Place.resolve_sound`, `Place.recorded_sound`, `Place.aside_placed`, `Place.untouched_views_differ`, `Place.unstepped_views_differ`; write-up B18 | `proofs/merge/CovenMerge/ForeignKeyPlace.lean`; [`proofs/merge.md`](proofs/merge.md#b18-owner-tables-and-row-authenticity) | §9.6 |
@@ -16223,7 +16259,7 @@ Write-ups explain each model and state its assumptions:
 | Receiving a write has one result: its verdict is the evaluation of the received history, and two receipts of it under the same conversion, schema view and history, each made after the write's recorded reads were received and not refused, agree. Receipt takes the write's record, never whether its upload was tried | `receive_matches_evaluation`, `receive_agreement` | `proofs/queue/CovenQueue/Conversion.lean` | §18.6 |
 | The model defines the converters a write takes as those of the breaking migrations after its version through the raise's, composed in the order of the app's migration list, which it takes to be version order. For a single breaking migration that is the raise itself, this is exactly the conversion the receipt theorems use | `one_step_is_conversion` | `proofs/queue/CovenQueue/ConversionChain.lean` | §18.6 |
 | Dependent changes stay frozen; independent ones convert and match receivers | `dependent_change_not_converted`, `independent_change_converted`, `converted_change_matches_receiver` | `proofs/queue/CovenQueue/Conversion.lean` | §18.6 |
-| *Body.* Under the receiver's admission guard, a change that fails its owner or foreign-key check stays frozen with that cause, and a change the converter reaches passed both checks, had no earlier verdict and depends on no dropped source | `guard_none_iff`, `failed_check_frozen`, `converted_passed_checks` | `proofs/queue/CovenQueue/ConversionChecks.lean` | §9.1, §9.6, §18.6 |
+| *Body.* Under the receiver's admission guard, a change that fails its owner or foreign-key check stays frozen with that cause, or with its dropped sources when another write supplied one, and a change the converter reaches passed both checks, had no earlier verdict and depends on no dropped source | `guard_none_iff`, `failed_check_frozen`, `converted_passed_checks` | `proofs/queue/CovenQueue/ConversionChecks.lean` | §9.1, §9.6, §18.6 |
 | With `Drop`, values are kept; frozen stays frozen; a lost value is never converted again | `explicit_drop_preserves_values`, `conversions_preserve_frozen`, `lost_never_reconverted` | `proofs/queue/CovenQueue/Conversion.lean` | §18.6 |
 | *Body.* With no breaking migration in a write's range, no converter is needed; older writes still need the conversions they cross | `newest_breaking_write_admitted`, `retained_step_required` | `proofs/queue/CovenQueue/ConversionChain.lean` | §18.6 |
 | Recorded reads don't exclude a write | `recorded_reads_do_not_exclude` | `proofs/queue/CovenQueue/Model.lean` | §18.6 |

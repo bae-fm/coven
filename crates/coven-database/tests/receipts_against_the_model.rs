@@ -9,6 +9,7 @@
 
 use coven_database::test_support::judging::{member, receipts, verdict, ANA, BEN, CAROL};
 use coven_database::StoreDatabase;
+use coven_database_base::judgement::ChangeVerdict;
 use coven_database_base::judgement::Judgement;
 use coven_database_base::lean_test_utils::run_lean;
 use coven_database_base::sqlite::StoreSql;
@@ -17,7 +18,6 @@ use coven_database_base::write_rows::{column_name, key_columns, target_columns};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_domains::judging::judge::{consistent, judge};
 use coven_format::loss::AuthorizationFailure;
-use coven_format::snapshot_rows::{ChangeVerdict, KeptValue};
 use coven_format::value::Value;
 use coven_format::write::{Half, Step, WriteRecord};
 use coven_format::write_sources::ChangeId;
@@ -31,7 +31,6 @@ struct Ids {
     rows: BTreeMap<RowId, usize>,
     columns: BTreeMap<(String, String), usize>,
     values: Vec<Value>,
-    digests: Vec<[u8; 32]>,
     external: BTreeMap<ChangeId, usize>,
 }
 
@@ -55,23 +54,6 @@ impl Ids {
                 self.values.len() - 1
             }
         })
-    }
-    /// A kept value: in full as [`Ids::value`] numbers it, a digest
-    /// numbered apart, so equal digests share a number.
-    fn kept(&mut self, value: &KeptValue) -> Option<usize> {
-        match value {
-            KeptValue::Value(value) => self.value(value),
-            KeptValue::Digest(digest) => Some(
-                500_000
-                    + match self.digests.iter().position(|d| d == digest) {
-                        Some(index) => index,
-                        None => {
-                            self.digests.push(*digest);
-                            self.digests.len() - 1
-                        }
-                    },
-            ),
-        }
     }
     /// Other writes' changes are numbered apart from this write's rows.
     fn external(&mut self, source: &ChangeId) -> usize {
@@ -155,60 +137,6 @@ fn effect(
     json!({"row": id, "generation": step.change.generation, "kind": kind, "cells": cells})
 }
 
-/// The old map is compared in original column order, independently of the
-/// receiver's displayed substitutions and the proposed delete's values.
-fn old_cells(ids: &mut Ids, row: &RowId, values: &BTreeMap<String, KeptValue>) -> Vec<Json> {
-    values.iter().map(|(column, value)| {
-        json!({"column": ids.column(&row.table, column), "value": ids.kept(value)})
-    }).collect()
-}
-
-/// A delete's old values as its replaced setters' kept records hold theirs:
-/// a value its setter keeps as a digest is compared by its digest (D7.3).
-fn kept_old(
-    old: &BTreeMap<String, Value>,
-    setters: &BTreeMap<String, KeptValue>,
-) -> BTreeMap<String, KeptValue> {
-    old.iter()
-        .map(|(column, value)| {
-            let kept = match setters.get(column) {
-                Some(KeptValue::Digest(_)) => KeptValue::Digest(KeptValue::digest(value).unwrap()),
-                _ => KeptValue::Value(value.clone()),
-            };
-            (column.clone(), kept)
-        })
-        .collect()
-}
-
-fn setter_values(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    header: &coven_format::write::WriteHeader,
-    change: &coven_format::write::RowChange,
-) -> BTreeMap<String, KeptValue> {
-    change
-        .sources
-        .setters
-        .iter()
-        .map(|(column, setter)| {
-            let source = coven_database_domains::history::write_sources::counting(
-                db,
-                call,
-                header,
-                &setter.change,
-            )
-            .unwrap()
-            .unwrap();
-            let columns = match &source.original.change.operation {
-                coven_merge::Operation::Insert(columns)
-                | coven_merge::Operation::Update(columns) => columns,
-                coven_merge::Operation::Delete => panic!("a delete cannot supply a setter"),
-            };
-            (column.clone(), columns[&setter.column].value.clone())
-        })
-        .collect()
-}
-
 /// The runner input for one received write, and the ids it used.
 fn input(
     db: &StoreSql,
@@ -231,14 +159,6 @@ fn input(
     let mut derived = Vec::new();
     let mut store = Vec::new();
     for (row, checked) in &judgement.rows {
-        let net = record.parts.iter().flat_map(|part| &part.rows).find(|change| change.row == *row);
-        let setters = match net {
-            Some(change) if matches!(change.change.operation, coven_merge::Operation::Delete) => {
-                setter_values(db, call, &record.header, change)
-            }
-            _ => BTreeMap::new(),
-        };
-        let child_values = old_cells(&mut ids, row, &setters);
         let mut order: Vec<String> = Vec::new();
         let mut paths = Vec::new();
         for (sequence, chain) in &checked.actions {
@@ -297,7 +217,6 @@ fn input(
                     "columns": columns.iter().map(|c| ids.column(&row.table, c)).collect::<Vec<_>>(),
                     "oldKey": targets.iter().map(|t| ids.value(&old[t])).collect::<Vec<_>>(),
                     "onDelete": action(&fk.on_delete), "onUpdate": action(&fk.on_update),
-                    "childValues": child_values,
                     "parentColumns": targets.iter().map(|t| ids.column(&parent.table, t)).collect::<Vec<_>>(),
                 }));
             }
@@ -322,9 +241,7 @@ fn input(
             continue;
         };
         let (kind, cells) = match &net.change.operation {
-            coven_merge::Operation::Delete => {
-                (2, old_cells(&mut ids, row, &kept_old(&net.old, &setters)))
-            }
+            coven_merge::Operation::Delete => (2, Vec::new()),
             coven_merge::Operation::Insert(columns) | coven_merge::Operation::Update(columns) => {
                 for name in columns.keys() {
                     if !order.contains(name) {
@@ -389,8 +306,9 @@ fn input(
             sources.extend(original.execution().sources.changes().cloned());
             let numbered: Vec<usize> = sources.iter().map(|s| ids.external(s)).collect();
             for (source, id) in sources.iter().zip(&numbered) {
-                if !coven_database_domains::history::write_sources::retained(
+                if !coven_database_domains::history::past_changes::counts(
                     db,
+                    call,
                     &record.header,
                     source,
                 )
@@ -536,7 +454,7 @@ fn classify(runner: &std::ffi::OsStr, db: &StoreDatabase, record: &WriteRecord) 
     let originals = Originals::Held(record);
     db.inspect_writer_schema(|c, call, schema| {
         let header = &record.header;
-        let authoring = Authoring::new(c, call, schema, header.schema_version).unwrap();
+        let authoring = Authoring::new(c, call, schema, header.schema_version, coven_database_domains::judging::judge::judged_over(c, call, &schema.schema, &originals)).unwrap();
         let index = StepIndex::of(&originals).unwrap();
         let judgement = judge(c, call, schema, Originals::Held(record)).unwrap();
         let mut all: Vec<(RowId, Step, Vec<HeldReference>)> = Vec::new();
@@ -647,7 +565,6 @@ fn classify(runner: &std::ffi::OsStr, db: &StoreDatabase, record: &WriteRecord) 
                         "columns": columns.iter().map(|c| ids.column(&row.table, c)).collect::<Vec<_>>(),
                         "oldKey": old.iter().map(|v| ids.value(v)).collect::<Vec<_>>(),
                         "onDelete": action(&key.on_delete), "onUpdate": action(&key.on_update),
-                        "childValues": [],
                         "parentColumns": targets.iter().map(|t| ids.column(&parent_table.name, t)).collect::<Vec<_>>(),
                     },
                     "name": name(&schema.foreign_key(table, key)),
@@ -710,9 +627,9 @@ async fn classification_matches_the_model() {
     assert!(compared >= 30 && actions >= 10, "{compared} steps, {actions} actions");
 }
 
-/// A delete records the cells it replaces as their setters wrote them, and
-/// a receiver refuses a cascade's delete whose old values say otherwise
-/// (D5). Ana's review points at Ben's track and at a pin Carol deleted
+/// A delete records the cells it replaces as their setters wrote them, which
+/// a device shows of a delete it refuses. A receiver judges the delete without
+/// them (D5), so a forged one deletes the same row. Ana's review points at Ben's track and at a pin Carol deleted
 /// concurrently, so Ben's device shows the pin reference NULL; its cell keeps
 /// what Ana wrote, and so do the delete's old values. The generated `loud`
 /// has no cell, so they don't name it.
@@ -791,7 +708,7 @@ CREATE TABLE reviews(id TEXT NOT NULL PRIMARY KEY, track TEXT REFERENCES tracks(
     coven_database::test_support::judging::receive(dan, &forged).await;
     assert_eq!(
         coven_database::test_support::judging::verdict(dan, &forged, &review),
-        ChangeVerdict::NotAuthorized(AuthorizationFailure::InvalidForeignKeyEffect)
+        coven_database::test_support::judging::verdict(ben, &genuine, &review)
     );
     observed(dan, &forged);
     deliver(ana, carol).await;

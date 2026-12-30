@@ -379,13 +379,11 @@ async fn an_empty_frozen_delete_can_be_dismissed_after_receipt_and_snapshot() {
     let raise = coven_database::test_support::snapshots::assert_raised_losses(&a, &b).await;
     // `b`'s dismissal reads through the raise's slot, so `a` receives the raise there first.
     a.check_boundary_fixture(raise).await.unwrap();
-    let original_count = count(&b, "_coven_authored_changes");
     let queued = records(&b).len();
     b.dismiss_lost_values(std::slice::from_ref(&empty)).await.unwrap();
     let remaining: Vec<_> = losses.into_iter().filter(|loss| loss != &empty).collect();
     assert_eq!(remaining.len(), 2);
     assert_eq!(b.lost_values().await.unwrap(), remaining, "the empty loss must be acknowledged");
-    assert_eq!(count(&b, "_coven_authored_changes"), original_count);
     assert_eq!(records(&b).len(), queued + 1);
     let dismissal = records(&b).pop().unwrap();
     assert!(dismissal.parts[0].rows.is_empty());
@@ -398,7 +396,6 @@ async fn an_empty_frozen_delete_can_be_dismissed_after_receipt_and_snapshot() {
     b.close().await.unwrap();
     let b = coven_database::test_support::boundary::version_two(&b_store, false).await;
     assert_eq!(b.lost_values().await.unwrap(), remaining);
-    assert_eq!(count(&b, "_coven_authored_changes"), original_count);
     b.close().await.unwrap();
     a.close().await.unwrap();
     source.close().await.unwrap();

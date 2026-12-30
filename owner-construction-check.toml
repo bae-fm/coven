@@ -669,7 +669,7 @@ table_macros = [
     "coven_cache_tables",
     "coven_local_bytes_tables",
     "coven_creations_tables",
-    "coven_authored_sources_tables",
+    "coven_past_changes_tables",
     "coven_forgetting_tables",
     "coven_losses_tables",
 ]
@@ -782,6 +782,7 @@ homes = [
 ]
 tables = [
     "_coven_attestations",
+    "_coven_kept_leaves",
     "_coven_part_leaves",
     "_coven_part_proofs",
     "_coven_write_evidence",
@@ -889,6 +890,7 @@ homes = [
 ]
 tables = [
     "_coven_queued_dismissals",
+    "_coven_queued_rows",
     "_coven_upload_keys",
     "_coven_uploads",
 ]
@@ -1257,17 +1259,15 @@ tables = [
 ]
 
 [[database.domains]]
-name = "authored sources"
+name = "past changes"
 owner = "coven_database_owners::database::StoreDatabase"
 homes = [
-    "crates/coven-database/domains/src/history/forget_records.rs",
-    "crates/coven-database/domains/src/history/write_sources.rs",
-    "crates/coven-schema/src/write_sources_schema.rs",
+    "crates/coven-database/domains/src/history/past_changes.rs",
+    "crates/coven-schema/src/past_changes_schema.rs",
 ]
 tables = [
-    "_coven_authored_admissions",
-    "_coven_authored_changes",
-    "_coven_authored_parts",
+    "_coven_past_changes",
+    "_coven_past_references",
 ]
 
 [[database.domains]]
@@ -1279,7 +1279,6 @@ homes = [
     "crates/coven-schema/src/forget_records_schema.rs",
 ]
 tables = [
-    "_coven_forgotten",
     "_coven_forgotten_entries",
     "_coven_unnamed_writes",
 ]

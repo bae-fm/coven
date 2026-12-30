@@ -6,12 +6,13 @@ use coven_database::{
     },
     *,
 };
+use coven_database_base::judgement::ChangeVerdict;
 use coven_format::{
     authorship::{Evidence, Leaf},
     merge_fields,
     sequence::SlotHeader,
     snapshot::SnapshotRecord,
-    snapshot_rows::{AuthoredRecord, ChangeVerdict},
+    snapshot_rows::{PastChange, Stop},
     value::Value as Scalar,
     write::WriteRecord,
     write_sources::{CellSource, ChangeId, WriteSources},
@@ -152,46 +153,39 @@ async fn try_land(
     .await
 }
 
-/// What this device keeps of `write`'s part in the store: its kept records,
-/// their verdicts, its part header and leaf hashes, and the write's header
-/// evidence.
-fn kept(db: &StoreDatabase, write: WriteId) -> [i64; 5] {
+/// The entries this device has of `write`'s changes.
+fn past(db: &StoreDatabase, write: WriteId) -> usize {
+    entries(db).into_iter().filter(|past| past.change.write == write).count()
+}
+
+/// The entries that a snapshot of the store carries.
+fn entries(db: &StoreDatabase) -> Vec<PastChange> {
+    db.inspect_writer(|c, _| {
+        let mut entries = Vec::new();
+        coven_database_domains::history::past_changes::visit::<DbError>(
+            c,
+            &Audience::Store,
+            |past| {
+                entries.push(past);
+                Ok(())
+            },
+        )
+        .unwrap();
+        entries
+    })
+}
+
+/// What this device keeps to prove what `write` did to owned rows: the leaves
+/// a snapshot can open, its part's leaf hashes, and its header evidence.
+fn proof(db: &StoreDatabase, write: WriteId) -> [i64; 3] {
     let id = merge_fields::encode_write_id(&write).unwrap();
     db.inspect_writer(|c, _| {
-        [
-            "_coven_authored_changes",
-            "_coven_authored_admissions",
-            "_coven_authored_parts",
-            "_coven_part_leaves",
-            "_coven_write_evidence",
-        ]
-        .map(|table| {
+        ["_coven_kept_leaves", "_coven_part_leaves", "_coven_write_evidence"].map(|table| {
             c.query_row(&format!("SELECT count(*) FROM {table} WHERE write_id=?1"), [&id], |r| {
                 r.get(0)
             })
             .unwrap()
         })
-    })
-}
-
-/// The writes whose kept changes a snapshot of the store carries.
-fn snapshot_changes(db: &StoreDatabase) -> Vec<WriteId> {
-    db.inspect_writer(|c, _| {
-        let mut writes = Vec::new();
-        let mut part = None;
-        coven_database_domains::history::write_sources::visit_evidence::<DbError>(
-            c,
-            &Audience::Store,
-            |record| {
-                match record {
-                    AuthoredRecord::Part(header) => part = Some(header.header.position),
-                    AuthoredRecord::Change(_) => writes.push(part.unwrap()),
-                }
-                Ok(())
-            },
-        )
-        .unwrap();
-        writes
     })
 }
 
@@ -245,59 +239,54 @@ async fn written_past(writers: StillWriting) -> (TestStore, StoreDatabase) {
 
 /// Ben's edit stopped being current in slot 3. Once Ben has landed a write
 /// that read slot 3 and Cleo one that read slot 4, no write either can still
-/// land names it: its record, verdict, part header and leaf hashes go, and
-/// the write's header evidence with them, and a snapshot no longer carries
-/// it. His insert and Cleo's edit are current and stay.
+/// land names it: its entry goes, and a snapshot no longer carries it. His
+/// insert and Cleo's edit are current and have none.
 #[tokio::test]
 async fn an_edit_every_writer_wrote_past_is_forgotten() {
     let (_store, db) = store().await;
     overwritten(&db, &[BEN, CLEO]).await;
     // Cleo's last write read only slot 2: she could still name Ben's edit.
-    assert_eq!(kept(&db, id(BEN, 2)), [1, 1, 1, 1, 1]);
-    assert!(snapshot_changes(&db).contains(&id(BEN, 2)));
+    let [ended] = &entries(&db)[..] else { panic!("one edit was replaced") };
+    assert_eq!((ended.change.write, ended.ended), (id(BEN, 2), Stop::At(coven_merge::slot(3))));
+    // No snapshot proves who changed a row of a table without owners.
+    assert_eq!(proof(&db, id(BEN, 2)), [0; 3]);
 
     land(&db, 5, insert(id(CLEO, 2), 5, 4, 3), &[BEN, CLEO]).await;
-    assert_eq!(kept(&db, id(BEN, 2)), [0; 5]);
-    assert!(!snapshot_changes(&db).contains(&id(BEN, 2)));
-    assert_eq!(kept(&db, id(BEN, 1))[0], 1);
-    assert_eq!(kept(&db, id(CLEO, 1))[0], 1);
+    assert_eq!(entries(&db), []);
 }
 
-/// The verdict this device gave the change of `write`.
-fn verdict(db: &StoreDatabase, write: WriteId) -> ChangeVerdict {
-    let id = merge_fields::encode_write_id(&write).unwrap();
-    db.inspect_writer(|c, _| {
-        let admission: Vec<u8> = c
-            .query_row(
-                "SELECT admission FROM _coven_authored_admissions WHERE write_id=?1",
-                [&id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        merge_fields::decode_change_verdict(&admission).unwrap()
-    })
+/// The verdict this device gave the one change of `write`.
+fn verdict(db: &StoreDatabase, write: &WriteRecord) -> ChangeVerdict {
+    let row = &write.parts[0].rows[0].row;
+    coven_database::test_support::judging::verdict(db, write, row)
 }
 
 /// A forged write of Ben's or Cleo's, reading through slot 5, names Ben's
 /// edit that stopped being current in slot 3. A device that still holds the
-/// edit's record, since Dan's idle phone holds it back, drops the source as
-/// one that stopped within the write's past; a device that forgot it, and
-/// its write's entry, drops it as a landed source it holds no record of,
-/// which the forged write read. Both give the forged change the same
-/// verdict: as an update it depends on the dropped source, and as a delete
-/// it didn't begin with the cells it claims to replace.
+/// edit's entry, since Dan's idle phone holds it back, drops the source as
+/// one that ended within the write's past; a device that forgot it, and its
+/// write, drops it as a landed source that has nothing in its row, which the
+/// forged write read. Both give the forged change, an update or a delete, the
+/// same verdict: it depends on the dropped source.
 async fn a_forged_write_is_judged_alike_by_a_device_that_forgot_its_source(forged: WriteRecord) {
     let mut verdicts = Vec::new();
     for writers in [StillWriting::WithIdleDan, StillWriting::BenAndCleo] {
         let (_store, db) = written_past(writers).await;
         let idle = writers == StillWriting::WithIdleDan;
-        assert_eq!(kept(&db, id(BEN, 2))[0], i64::from(idle));
+        assert_eq!(past(&db, id(BEN, 2)), usize::from(idle));
         land(&db, 6, forged.clone(), writers.devices()).await;
-        let verdict = verdict(&db, forged.header.position);
-        assert!(!verdict.retained(), "{verdict:?}");
+        let verdict = verdict(&db, &forged);
+        assert!(matches!(verdict, ChangeVerdict::Dependent(_)), "{verdict:?}");
         verdicts.push(verdict);
     }
     assert_eq!(verdicts[0], verdicts[1]);
+}
+
+/// `forged`, whose source for `b` it says set `column`.
+fn naming_the_column(column: &str, mut forged: WriteRecord) -> WriteRecord {
+    let setters = &mut forged.parts[0].rows[0].sources.setters;
+    setters.get_mut("b").unwrap().column = column.into();
+    forged
 }
 
 coven_foundation::test_cases! {
@@ -315,6 +304,9 @@ coven_foundation::test_cases! {
     another_devices_forged_delete_naming_a_forgotten_edit_is_judged_alike(
         delete(id(CLEO, 3), 6, 5, id(BEN, 1), id(BEN, 2))
     );
+    a_forged_update_naming_a_forgotten_edit_for_another_column_is_judged_alike(
+        naming_the_column("a", update(id(CLEO, 3), 6, 5, id(BEN, 1), id(BEN, 2)))
+    );
 }
 
 /// With Ben's device alone in the store, a change that stopped being current
@@ -328,13 +320,11 @@ async fn a_device_alone_forgets_what_its_own_landed_write_read_past() {
     land(&db, 1, insert(id(BEN, 1), 1, 0, 1), &[BEN]).await;
     land(&db, 2, edited(2, 1), &[BEN]).await;
     land(&db, 3, edited(3, 2), &[BEN]).await;
-    assert_eq!(kept(&db, id(BEN, 2))[0], 1);
+    assert_eq!(past(&db, id(BEN, 2)), 1);
     land(&db, 4, edited(4, 3), &[BEN]).await;
-    assert_eq!(kept(&db, id(BEN, 2)), [0; 5]);
-    assert_eq!(kept(&db, id(BEN, 3))[0], 1);
+    assert_eq!((past(&db, id(BEN, 2)), past(&db, id(BEN, 3))), (0, 1));
     land(&db, 5, edited(5, 4), &[BEN]).await;
-    assert_eq!(kept(&db, id(BEN, 3)), [0; 5]);
-    assert_eq!(kept(&db, id(BEN, 1))[0], 1);
+    assert_eq!((past(&db, id(BEN, 3)), past(&db, id(BEN, 4))), (0, 1));
 }
 
 /// Whether this device keeps `write`'s applied-write entry, and its
@@ -365,7 +355,7 @@ async fn snapshot_writes(db: &StoreDatabase) -> Vec<WriteId> {
         .collect()
 }
 
-/// Once its record is forgotten, nothing names Ben's write 2 by its entry:
+/// Once its change is forgotten, nothing names Ben's write 2 by its entry:
 /// no merge row, lost value or kept counted state. Ben's write 3 is his last
 /// landed write, and Cleo's write 1 in slot 3 is the latest stamped one at or
 /// below the slot both have read past. So Ben's write 2's applied-write entry
@@ -405,9 +395,10 @@ async fn check_the_entry_of_bens_edit(writers: StillWriting, stays: bool) {
 #[tokio::test]
 async fn a_forgotten_write_is_still_known_by_number() {
     let (_store, db) = written_past(StillWriting::BenAndCleo).await;
-    land(&db, 6, update(id(BEN, 4), 6, 5, id(BEN, 1), id(BEN, 2)), &[BEN, CLEO]).await;
+    let forged = update(id(BEN, 4), 6, 5, id(BEN, 1), id(BEN, 2));
+    land(&db, 6, forged.clone(), &[BEN, CLEO]).await;
     assert_eq!(entry(&db, id(BEN, 2)), (false, false));
-    let named = verdict(&db, id(BEN, 4));
+    let named = verdict(&db, &forged);
     assert!(
         matches!(&named, ChangeVerdict::Dependent(sources) if sources.iter().any(|source| source.write == id(BEN, 2))),
         "{named:?}"
@@ -419,9 +410,7 @@ async fn a_forgotten_write_is_still_known_by_number() {
     .await;
     let (_target_store, target) = store().await;
     let (expected, prefix, plaintext) = snapshot.input();
-    coven_database::test_support::snapshots::load_one(&target, expected, prefix, plaintext)
-        .await
-        .unwrap();
+    load_one(&target, expected, prefix, plaintext).await.unwrap();
     target.close().await.unwrap();
 
     let repeated = try_land(&db, 7, update(id(BEN, 2), 2, 1, id(BEN, 1), id(BEN, 1)), &[BEN, CLEO])
@@ -439,12 +428,11 @@ async fn a_forgotten_write_is_still_known_by_number() {
 }
 
 /// Ben's edit, write 2, stops being current in slot 5, when only slot 3 has
-/// been read past by every writer: its record stays, but nothing names write
-/// 2 by its entry any more, and Ben's write 3 is his last. The entry goes
-/// and the record stays: a snapshot still carries the record, with its stop
-/// slot, under its part's header, and loads.
+/// been read past by every writer: its change's entry stays, and names write
+/// 2 by its own applied-write entry, so that stays too. A snapshot carries
+/// both, and loads.
 #[tokio::test]
-async fn a_record_outlives_its_writes_entry() {
+async fn a_past_change_keeps_its_writes_entry() {
     let (_store, db) = store().await;
     let writers = &[BEN, CLEO];
     land(&db, 1, insert(id(BEN, 1), 1, 0, 1), writers).await;
@@ -452,9 +440,9 @@ async fn a_record_outlives_its_writes_entry() {
     land(&db, 3, insert(id(CLEO, 1), 3, 2, 2), writers).await;
     land(&db, 4, insert(id(BEN, 3), 4, 3, 3), writers).await;
     land(&db, 5, update(id(CLEO, 2), 5, 4, id(BEN, 1), id(BEN, 2)), writers).await;
-    assert_eq!(entry(&db, id(BEN, 2)), (false, false));
-    assert_eq!(kept(&db, id(BEN, 2))[0], 1);
-    assert!(snapshot_changes(&db).contains(&id(BEN, 2)));
+    assert_eq!(entry(&db, id(BEN, 2)).0, true);
+    assert_eq!(past(&db, id(BEN, 2)), 1);
+    assert!(snapshot_writes(&db).await.contains(&id(BEN, 2)));
     let snapshot = coven_database::test_support::snapshots::capture(
         &db,
         coven_database::test_support::snapshots::id(Audience::Store),
@@ -462,10 +450,8 @@ async fn a_record_outlives_its_writes_entry() {
     .await;
     let (_target_store, target) = store().await;
     let (expected, prefix, plaintext) = snapshot.input();
-    coven_database::test_support::snapshots::load_one(&target, expected, prefix, plaintext)
-        .await
-        .unwrap();
-    assert_eq!(kept(&target, id(BEN, 2))[0], 1);
+    load_one(&target, expected, prefix, plaintext).await.unwrap();
+    assert_eq!(entries(&target), entries(&db));
     target.close().await.unwrap();
     db.close().await.unwrap();
 }
@@ -482,23 +468,23 @@ async fn created_and_deleted(db: &StoreDatabase) {
     land(db, 5, insert(id(CLEO, 1), 5, 4, 3), writers).await;
 }
 
-/// In a table with no owners no snapshot proves who made a row, so the record
-/// of a deleted row's creation goes with the rest (§16.7).
+/// In a table with no owners no snapshot proves who made a row, so what the
+/// write of a deleted row's creation did is forgotten with the rest (§16.7).
 #[tokio::test]
 async fn a_deleted_rows_creation_is_forgotten_in_a_table_without_owners() {
     let (_store, db) = store().await;
     created_and_deleted(&db).await;
-    assert_eq!(kept(&db, id(BEN, 1)), [0; 5]);
+    assert_eq!((past(&db, id(BEN, 1)), proof(&db, id(BEN, 1))), (0, [0; 3]));
     db.close().await.unwrap();
 }
 
 /// This device is Ben's member's too. Ben's device makes row 1 in an owner
 /// table, edits it and deletes it, and both writers write past the delete. No
-/// write is current in the first insert any more, but its record proves who
-/// made the row, so it stays, and the next snapshot this device writes shows
-/// the creation (format D7.5).
+/// cell of the first insert is current any more, but its creation's leaf
+/// proves who made the row, so it stays, and the next snapshot this device
+/// writes shows the creation (format D7.5).
 #[tokio::test]
-async fn an_own_creation_keeps_its_record_after_its_cells_are_gone() {
+async fn an_own_creation_keeps_its_leaf_after_its_cells_are_gone() {
     let store = TestStore::new();
     let owned = || vec![SyncedTable::new("rows", RowIdentity::SharedKey).owner_only()];
     let db = store.schema(owned(), SCHEMA).await.unwrap();
@@ -506,9 +492,10 @@ async fn an_own_creation_keeps_its_record_after_its_cells_are_gone() {
     TestStore::register(&db, store.device(), 2);
     let created = id(BEN, 1);
     created_and_deleted(&db).await;
-    // The edit's record goes; the creating write's stays with its evidence.
-    assert_eq!(kept(&db, id(BEN, 2)), [0; 5]);
-    assert_eq!(kept(&db, created), [1; 5]);
+    assert_eq!((past(&db, id(BEN, 2)), proof(&db, id(BEN, 2))), (0, [0; 3]));
+    assert_eq!((past(&db, created), proof(&db, created)), (0, [1; 3]));
+    // Ben's delete has no leaf that a snapshot can need.
+    assert_eq!(proof(&db, id(BEN, 3)), [0; 3]);
     let snapshot = coven_database::test_support::snapshots::capture(
         &db,
         coven_database::test_support::snapshots::id(Audience::Store),
@@ -535,12 +522,29 @@ async fn an_own_creation_keeps_its_record_after_its_cells_are_gone() {
     let target = target_store.schema(owned(), SCHEMA).await.unwrap();
     register(&target);
     let (expected, prefix, plaintext) = snapshot.input();
-    coven_database::test_support::snapshots::load_one(&target, expected, prefix, plaintext)
-        .await
-        .unwrap();
+    load_one(&target, expected, prefix, plaintext).await.unwrap();
     for db in [db, target] {
         db.close().await.unwrap();
     }
+}
+
+/// Cleo's forged edit of Ben's row in an owner table is refused. This device
+/// keeps nothing that would prove it to a snapshot's loader, and no entry.
+#[tokio::test]
+async fn a_refused_edit_of_an_owned_row_leaves_nothing() {
+    let store = TestStore::new();
+    let owned = vec![SyncedTable::new("rows", RowIdentity::SharedKey).owner_only()];
+    let db = store.schema(owned, SCHEMA).await.unwrap();
+    register(&db);
+    let writers = &[BEN, CLEO];
+    land(&db, 1, insert(id(BEN, 1), 1, 0, 1), writers).await;
+    let forged = update(id(CLEO, 1), 2, 1, id(BEN, 1), id(BEN, 1));
+    land(&db, 2, forged.clone(), writers).await;
+    assert!(matches!(verdict(&db, &forged), ChangeVerdict::NotAuthorized(_)));
+    assert_eq!((past(&db, id(CLEO, 1)), proof(&db, id(CLEO, 1))), (0, [0; 3]));
+    // The insert's creation and its three cells still show.
+    assert_eq!(proof(&db, id(BEN, 1)), [4, 1, 1]);
+    db.close().await.unwrap();
 }
 
 /// `first` with the change of `second` in the same part.
@@ -549,14 +553,14 @@ fn with_change_of(mut first: WriteRecord, second: WriteRecord) -> WriteRecord {
     first
 }
 
-/// Ben makes rows 1 and 2, edits both in write 2, replaces that edit of row 1
-/// and writes past it. A device that received write 2 whole keeps the records
-/// of both edits, with the hashes that open them. A device that loaded write 2
-/// from a snapshot forgets row 1's edit alone, and its snapshot lists row 2's.
-/// Once the first device loads that snapshot, it lists the one edit and the
-/// snapshot's opening of it too, and its own next snapshot proves row 2.
+/// Ben makes rows 1 and 2, edits both in write 2 and replaces that edit of row
+/// 1. A device that received write 2 whole keeps the leaf of its edit of row 2,
+/// with the hashes that open it. A device that loaded write 2 from a snapshot
+/// keeps the snapshot's opening of that leaf. Once the first device loads the
+/// second's snapshot, it keeps that opening alone, and its own next snapshot
+/// proves row 2.
 #[tokio::test]
-async fn a_load_that_lists_one_record_of_a_part_replaces_the_parts_hashes() {
+async fn a_load_that_opens_one_leaf_of_a_part_replaces_the_parts_hashes() {
     let owned = || vec![SyncedTable::new("rows", RowIdentity::SharedKey).owner_only()];
     let stores: Vec<_> = (0..3).map(|_| TestStore::new()).collect();
     let mut devices = Vec::new();
@@ -576,11 +580,11 @@ async fn a_load_that_lists_one_record_of_a_part_replaces_the_parts_hashes() {
         land(db, 3, update(id(BEN, 3), 3, 2, created, edited), &[BEN]).await;
         land(db, 4, insert(id(BEN, 4), 4, 3, 3), &[BEN]).await;
     }
-    assert_eq!(kept(whole, edited), [2, 2, 1, 1, 1]);
-    assert_eq!(kept(loaded, edited), [1, 1, 1, 0, 1]);
+    assert_eq!(proof(whole, edited), [1, 1, 1]);
+    assert_eq!(proof(loaded, edited), [1, 0, 1]);
 
     load(whole, &frames(loaded, Audience::Store).await).await;
-    assert_eq!(kept(whole, edited), [1, 1, 1, 0, 1]);
+    assert_eq!(proof(whole, edited), [1, 0, 1]);
     load(joined, &frames(whole, Audience::Store).await).await;
     for db in devices {
         db.close().await.unwrap();
@@ -662,6 +666,10 @@ async fn a_reload_stages_a_write_whose_entry_was_forgotten_again() {
     reload_from_empty(&db, history()).await;
     assert_eq!(entry(&db, id(BEN, 2)), (true, true));
     assert_eq!(coven_database::test_support::data(&db, Audience::Store), rows);
+    // The replay makes the edit's entry once, where a device that starts here
+    // would: at the slot whose write replaced it.
+    let [ended] = &entries(&db)[..] else { panic!("one edit was replaced") };
+    assert_eq!((ended.change.write, ended.ended), (id(BEN, 2), Stop::At(coven_merge::slot(3))));
 
     land(&db, 6, insert(id(BEN, 4), 6, 5, 4), writers).await;
     assert_eq!(entry(&db, id(BEN, 2)), (false, false));

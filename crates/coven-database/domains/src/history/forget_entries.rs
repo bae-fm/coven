@@ -22,13 +22,11 @@ use coven_merge::{RowId, RowState, WriteId};
 use sqlive::rusqlite::params;
 use std::collections::BTreeSet;
 
-/// Records and entries at or below the slot looked at through may have
-/// become forgettable, or come back: a loaded snapshot brings the records and
-/// entries its writer still held, a dropped table's creations no longer
-/// protect their records, and merge rows a reload or a migration deletes no
-/// longer name their writes. The next slot looks at every one again.
+/// Entries at or below the slot looked at through may have become forgettable,
+/// or come back: a loaded snapshot brings the entries its writer still held, and
+/// merge rows a reload or a migration deletes no longer name their writes. The
+/// next slot looks at each one again.
 pub fn look_again_all(db: &StoreSql) -> Result<(), DbError> {
-    db.execute("DELETE FROM _coven_forgotten", [])?;
     db.execute("DELETE FROM _coven_forgotten_entries", [])?;
     Ok(())
 }
@@ -213,6 +211,9 @@ pub fn last(db: &StoreSql, write: WriteId) -> Result<bool, DbError> {
 /// lost value's setter or replacer.
 pub fn named(db: &StoreSql, ordinal: i64, write: WriteId) -> Result<bool, DbError> {
     let id = encoded(merge_fields::encode_write_id(&write))?;
+    if crate::history::past_changes::names(db, ordinal)? {
+        return Ok(true);
+    }
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM _coven_rows WHERE write_id=?1)
              OR EXISTS(SELECT 1 FROM _coven_cells WHERE write_id=?1)

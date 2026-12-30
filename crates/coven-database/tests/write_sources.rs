@@ -1,4 +1,4 @@
-//! The sources each cell of a write names, and how a store stores and reads them.
+//! The sources each cell of a write names, and how a store judges them.
 use coven_database::test_support::records;
 use coven_database::test_support::MadeStores;
 use coven_database::test_support::TestStore;
@@ -7,24 +7,20 @@ use coven_database_base::sqlite::StoreSql;
 
 use coven_database_base::store_call::StoreCall;
 
+use coven_database_base::judgement::ChangeVerdict;
 use coven_database_base::ApplyOutcome;
 use coven_database_base::DbError;
 use coven_database_domains::history::write_sources::*;
 use coven_database_domains::merge::merge_store::MergeStore;
-use coven_format::merge_fields;
-use coven_format::snapshot_rows::{ChangeVerdict, KeptChange, KeptRecord};
-use coven_format::value::Value;
 use coven_format::write::WriteRecord;
-use coven_format::write::{PartRecord, RowChange, WriteDisposition, WriteHeader};
+use coven_format::write::{PartRecord, WriteDisposition, WriteHeader};
 use coven_format::write_sources::ChangeId;
 use coven_merge::{Operation, RowId, WriteId};
 use serde_json::json;
-use sqlive::rusqlite::params;
 use std::collections::BTreeSet;
 
-/// The kept net change `id` names, as a write that read nothing yet would
-/// find it: held, and counting as its source.
-fn evidence(db: &StoreSql, call: &StoreCall<'_>, id: &ChangeId) -> Result<Evidence, DbError> {
+/// Whether the change `id` names counts for a write that read nothing yet.
+fn counts(db: &StoreSql, call: &StoreCall<'_>, id: &ChangeId) -> bool {
     let reader = WriteHeader {
         position: WriteId { device: coven_foundation::id_source::DeviceId(u64::MAX), number: 1 },
         timestamp: coven_merge::Timestamp::new(
@@ -37,22 +33,7 @@ fn evidence(db: &StoreSql, call: &StoreCall<'_>, id: &ChangeId) -> Result<Eviden
         schema_version: 1,
         disposition: WriteDisposition::Apply,
     };
-    Ok(counting(db, call, &reader, id)?
-        .expect("a held source counts for a write that read nothing"))
-}
-
-/// The kept record this device keeps for `change`, a row of a write at
-/// schema `version` (D7.3).
-pub(crate) fn kept_change(
-    schema: &coven_database_base::write_schema::WriteSchema,
-    version: u32,
-    change: &RowChange,
-) -> KeptChange {
-    let form = KeptForm::new(schema, version);
-    match KeptRecord::decode(&form.keep(PartRecord::Change(change)).unwrap()).unwrap() {
-        KeptRecord::Change(change) => change,
-        KeptRecord::Execution { .. } => unreachable!("a net change keeps a net change"),
-    }
+    coven_database_domains::history::past_changes::counts(db, call, &reader, id).unwrap()
 }
 
 #[tokio::test]
@@ -65,18 +46,10 @@ async fn captures_each_actual_setter_and_keeps_empty_delete_sources() {
     sql(&db, "DELETE FROM notes").await.unwrap();
     let records = records(&db);
     let first = &records[0];
-    db.inspect_writer(|db, _| {
-        let judgments = db
-            .query("SELECT a.admission FROM _coven_authored_changes c LEFT JOIN _coven_authored_admissions a USING(write_id,audience,table_name,key)", [], |r| {
-                r.get::<_, Option<Vec<u8>>>(0)
-            })
-            .unwrap();
-        let applied = merge_fields::encode_change_verdict(
-            &coven_format::snapshot_rows::ChangeVerdict::Applied,
-        )
-        .unwrap();
-        assert!(judgments.iter().all(|a| a.as_deref() == Some(&applied[..])));
-    });
+    for record in &records {
+        let row = &record.parts[0].rows[0].row;
+        assert_eq!(verdict(&db, record.header.position, row), ChangeVerdict::Applied);
+    }
     assert!(first.parts[0].rows[0].sources.changes().next().is_none());
     let third = &records[2].parts[0].rows[0];
     assert_eq!(third.sources.generation.as_ref().unwrap().write, first.header.position);
@@ -92,16 +65,10 @@ async fn captures_each_actual_setter_and_keeps_empty_delete_sources() {
     let mut deletion = records[3].clone();
     deletion.parts[0].rows[0].old.clear();
     assert_eq!(receiver.receive(deletion.clone().into()).await.unwrap(), ApplyOutcome::Applied);
-    receiver.inspect_writer_schema(|db, call, schema| {
-        let id = ChangeId {
-            write: deletion.header.position,
-            row: deletion.parts[0].rows[0].row.clone(),
-        };
-        // An accepted delete keeps its identity and generation, not the
-        // values it replaced or the sources it named (D7.3).
-        let retained = evidence(db, call, &id).unwrap();
-        assert_eq!(retained.original, kept_change(schema, 1, &deletion.parts[0].rows[0]));
-        assert_eq!(retained.original.change.operation, Operation::Delete);
+    // The delete supplies the row's generation, so a later insert can name it.
+    receiver.inspect_writer(|db, call| {
+        let row = deletion.parts[0].rows[0].row.clone();
+        assert!(counts(db, call, &ChangeId { write: deletion.header.position, row }));
     });
     receiver.close().await.unwrap();
     db.close().await.unwrap();
@@ -143,10 +110,9 @@ async fn author_source_survives_a_different_canonical_generation_winner() {
         let state = MergeStore::new(db, call, &app).row(&source.row).unwrap().state;
         assert_eq!(state.generations()[&1], early.header.position);
         assert_eq!(state.cells()["title"].write, later[1].header.position);
-        assert_eq!(
-            evidence(db, call, source).unwrap().original,
-            kept_change(schema, 1, &later[0].parts[0].rows[0])
-        );
+        // The later insert supplies no generation and sets no title any more,
+        // and still counts: its body stands.
+        assert!(counts(db, call, source));
     });
     for db in [a, b, c] {
         db.close().await.unwrap();
@@ -176,24 +142,16 @@ fn verdict(
     write: WriteId,
     row: &coven_merge::RowId,
 ) -> ChangeVerdict {
-    db.inspect_writer(|c, _| {
-        let admission: Vec<u8> = c
-            .query_row(
-                "SELECT admission FROM _coven_authored_admissions WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
-                params![merge_fields::encode_write_id(&write).unwrap(), &row.audience, row.table, row.key],
-                |r| r.get(0),
-            )
-            .unwrap();
-        merge_fields::decode_change_verdict(&admission).unwrap()
-    })
+    let change = ChangeId { write, row: row.clone() };
+    db.inspect_writer(|_, call| call.verdict(&change)).expect("the device judged the change")
 }
 
-/// The receiver couldn't open the insert's part, so holds no record of it,
-/// and its write landed: the update built on it counts the insert as a
-/// dropped source, as a device that forgot the insert's record would, and is
-/// lost instead of waiting (§9.5).
+/// The receiver couldn't open the insert's part, so has nothing of it, and its
+/// write landed: the update built on it counts the insert as a dropped
+/// source, as a device that forgot the insert would, and is lost instead of
+/// waiting (§9.5).
 #[tokio::test]
-async fn a_landed_source_with_no_record_held_counts_as_dropped() {
+async fn a_landed_source_this_device_has_nothing_of_counts_as_dropped() {
     let author_store = TestStore::new();
     let receiver_store = TestStore::new();
     let author = author_store.schema(notes(), NOTES).await.unwrap();
@@ -248,7 +206,7 @@ async fn receiver_of_two_writes() -> (TestStore, coven_database::StoreDatabase, 
     (store, db, history)
 }
 
-/// A source naming a row the receiver holds no record of, in a write that
+/// A source naming a row the receiver has nothing of, in a write that
 /// landed, doesn't count instead of proving the write invalid: the change is
 /// lost (§9.5).
 #[tokio::test]
@@ -258,7 +216,7 @@ async fn a_source_naming_an_absent_row_loses_its_change() {
     record.parts[0].rows[0].sources.generation.as_mut().unwrap().row.table = "absent".into();
     assert_eq!(receiver.receive(record.clone().into()).await.unwrap(), ApplyOutcome::Applied);
     let row = &record.parts[0].rows[0].row;
-    assert!(!verdict(&receiver, record.header.position, row).retained());
+    assert!(!verdict(&receiver, record.header.position, row).accepted());
     receiver.close().await.unwrap();
 }
 
@@ -266,7 +224,6 @@ async fn a_source_naming_an_absent_row_loses_its_change() {
 #[derive(Clone, Copy, Debug)]
 enum Forgery {
     NoGenerationSource,
-    GenerationFromTheFirstUpdate,
     SetterOfAnotherColumn,
     SetterFromItsOwnWrite,
     TimestampOfTheInsert,
@@ -279,9 +236,6 @@ async fn a_forged_write_is_refused(forgery: Forgery) {
     let row = &mut record.parts[0].rows[0];
     match forgery {
         Forgery::NoGenerationSource => row.sources.generation = None,
-        Forgery::GenerationFromTheFirstUpdate => {
-            row.sources.generation.as_mut().unwrap().write = history[1].header.position
-        }
         Forgery::SetterOfAnotherColumn => {
             row.sources.setters.get_mut("title").unwrap().column = "body".into()
         }
@@ -300,14 +254,37 @@ coven_foundation::test_cases! {
     tokio::test;
     a_forged_write_is_refused;
     a_write_with_no_generation_source_is_refused(Forgery::NoGenerationSource);
-    a_generation_sourced_from_an_update_is_refused(Forgery::GenerationFromTheFirstUpdate);
     a_setter_source_naming_another_column_is_refused(Forgery::SetterOfAnotherColumn);
     a_setter_source_naming_its_own_write_is_refused(Forgery::SetterFromItsOwnWrite);
     a_write_stamped_as_early_as_its_source_is_refused(Forgery::TimestampOfTheInsert);
 }
 
+/// A forged write can name an accepted change of the row for a role it didn't
+/// have. Each device judges the write by whether the change counts, so each
+/// accepts it, whatever else it has of that change.
 #[tokio::test]
-async fn schema_renames_preserve_original_sources_and_authored_records() {
+async fn a_generation_sourced_from_an_update_is_accepted_alike() {
+    let (_store, receiver, history) = receiver_of_two_writes().await;
+    let loaded_store = TestStore::new();
+    let loaded = loaded_store.schema(notes(), NOTES).await.unwrap();
+    let snapshot =
+        coven_database::test_support::snapshots::frames(&receiver, coven_merge::Audience::Store)
+            .await;
+    let (id, prefix, input) = snapshot.input();
+    coven_database::test_support::snapshots::load_one(&loaded, id, prefix, input).await.unwrap();
+    let mut record = history[2].clone();
+    let row = &mut record.parts[0].rows[0];
+    row.sources.generation.as_mut().unwrap().write = history[1].header.position;
+    let named = row.row.clone();
+    for db in [receiver, loaded] {
+        assert_eq!(db.receive(record.clone().into()).await.unwrap(), ApplyOutcome::Applied);
+        assert_eq!(verdict(&db, record.header.position, &named), ChangeVerdict::Applied);
+        db.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn schema_renames_preserve_original_sources() {
     let ids = coven_foundation::id_source::SequentialIds::new();
     let store = TestStore::with_ids(&ids);
     let receiver_store = TestStore::with_ids(&ids);
@@ -344,11 +321,8 @@ async fn schema_renames_preserve_original_sources_and_authored_records() {
     assert_eq!(setter.column, "title");
     assert_eq!(setter.change.write, original[1].header.position);
     assert_eq!(setter.change.row, original[1].parts[0].rows[0].row);
-    db.inspect_writer_schema(|db, call, schema| {
-        assert_eq!(
-            evidence(db, call, &setter.change).unwrap().original,
-            kept_change(schema, 1, &original[1].parts[0].rows[0])
-        );
+    db.inspect_writer(|db, call| {
+        assert!(counts(db, call, &setter.change));
         let uploads = db
             .query("SELECT record FROM _coven_uploads ORDER BY number", [], |r| {
                 r.get::<_, Vec<u8>>(0)
@@ -386,8 +360,19 @@ async fn schema_renames_preserve_original_sources_and_authored_records() {
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn old_incarnation_setters_and_nonexistent_rows_refuse_before_consumption() {
+/// The setter a write names for the title it replaced.
+#[derive(Clone, Copy, Debug)]
+enum NamedSetter {
+    TheInsertBeforeTheDelete,
+    TheDelete,
+    AnotherRow,
+}
+
+/// A forged write can name a setter from before the row was deleted and
+/// created again. Its author says it had read no slot, so the change counts
+/// and the edit applies. A setter of another row is no source of the row, so
+/// its write is refused.
+async fn a_setter_of_an_earlier_incarnation(named: NamedSetter) {
     let ids = coven_foundation::id_source::SequentialIds::new();
     let store = TestStore::with_ids(&ids);
     let target_store = TestStore::with_ids(&ids);
@@ -405,26 +390,44 @@ async fn old_incarnation_setters_and_nonexistent_rows_refuse_before_consumption(
     for record in &history[..3] {
         target.receive(record.clone().into()).await.unwrap();
     }
-    for damage in 0..3 {
-        let mut record = history[3].clone();
-        let source = record.parts[0].rows[0].sources.setters.get_mut("title").unwrap();
-        match damage {
-            0 => source.change.write = history[0].header.position,
-            1 => source.change.write = history[1].header.position,
-            2 => source.change.row.key = coven_database::test_support::text_key("absent"),
-            _ => unreachable!(),
+    let mut record = history[3].clone();
+    let row = record.parts[0].rows[0].row.clone();
+    let source = record.parts[0].rows[0].sources.setters.get_mut("title").unwrap();
+    match named {
+        NamedSetter::TheInsertBeforeTheDelete => source.change.write = history[0].header.position,
+        NamedSetter::TheDelete => source.change.write = history[1].header.position,
+        NamedSetter::AnotherRow => {
+            source.change.row.key = coven_database::test_support::text_key("absent")
         }
-        let before = coven_database::test_support::contents(&target);
-        assert!(target.receive(record.into()).await.is_err(), "damage {damage}");
-        assert_eq!(coven_database::test_support::contents(&target), before);
+    }
+    let position = record.header.position;
+    let before = coven_database::test_support::contents(&target);
+    let received = target.receive(record.into()).await;
+    match named {
+        NamedSetter::AnotherRow => {
+            assert!(received.is_err());
+            assert_eq!(coven_database::test_support::contents(&target), before);
+        }
+        _ => {
+            assert_eq!(received.unwrap(), ApplyOutcome::Applied);
+            assert_eq!(verdict(&target, position, &row), ChangeVerdict::Applied);
+        }
     }
     for db in [db, target] {
         db.close().await.unwrap();
     }
 }
 
+coven_foundation::test_cases! {
+    tokio::test;
+    a_setter_of_an_earlier_incarnation;
+    a_setter_from_before_the_row_was_deleted(NamedSetter::TheInsertBeforeTheDelete);
+    a_delete_named_as_a_setter(NamedSetter::TheDelete);
+    a_setter_of_another_row_is_refused(NamedSetter::AnotherRow);
+}
+
 #[tokio::test]
-async fn frozen_display_and_dismissal_preserve_original_parents_sources_and_admission() {
+async fn a_frozen_loss_shows_no_parents_and_its_change_counts_for_no_write() {
     let ids = coven_foundation::id_source::SequentialIds::new();
     let source_store = TestStore::with_ids(&ids);
     let target_store = TestStore::with_ids(&ids);
@@ -479,102 +482,12 @@ async fn frozen_display_and_dismissal_preserve_original_parents_sources_and_admi
             assert!(cells.values().all(|c| c.value.parents.is_empty()));
         }
     });
-    let before = target.inspect_writer(|db, _| {
-        db.query(
-            "SELECT c.record,a.admission FROM _coven_authored_changes c LEFT JOIN _coven_authored_admissions a USING(write_id,audience,table_name,key) ORDER BY c.table_name,c.key",
-            [],
-            |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
-        )
-        .unwrap()
-    });
+    assert_eq!(verdict(&target, id.write, &id.row), ChangeVerdict::Excluded(2));
+    target.inspect_writer(|db, call| assert!(!counts(db, call, &id)));
     target.dismiss_lost_values(&target.lost_values().await.unwrap()).await.unwrap();
     assert!(target.lost_values().await.unwrap().is_empty());
     assert_eq!(target.receive(write.clone().into()).await.unwrap(), ApplyOutcome::AlreadyApplied);
-    target.inspect_writer_schema(|db, call, schema| {
-        assert_eq!(evidence(db, call, &id).unwrap().original, kept_change(schema, 1, original));
-        assert_eq!(
-            db.query(
-                "SELECT c.record,a.admission FROM _coven_authored_changes c LEFT JOIN _coven_authored_admissions a USING(write_id,audience,table_name,key) ORDER BY c.table_name,c.key",
-                [],
-                |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
-            )
-            .unwrap(),
-            before
-        );
-        // Each original keeps its schema exclusion as this device's interpretation.
-        for (_, admission) in before {
-            assert_eq!(
-                merge_fields::decode_change_verdict(&admission).unwrap(),
-                coven_format::snapshot_rows::ChangeVerdict::Excluded(2)
-            );
-        }
-    });
-    for db in [source, target] {
-        db.close().await.unwrap();
-    }
-}
-
-#[tokio::test]
-async fn covered_source_streams_authenticate_atomically_and_refuse_conflicting_copies() {
-    let source_store = TestStore::new();
-    let target_store = TestStore::new();
-    let source = source_store.schema(notes(), NOTES).await.unwrap();
-    let target = target_store.schema(notes(), NOTES).await.unwrap();
-    sql(&source, "INSERT INTO notes VALUES('a','one',''),('b','two','')").await.unwrap();
-    sql(&source, "UPDATE notes SET title='changed'").await.unwrap();
-    let writes = records(&source);
-    let mut skipped = coven_database::test_support::snapshots::stream(&writes[0]);
-    skipped.parts = vec![coven_database_transactions::DownloadedPartStream::Skipped];
-    skipped.authorship.hashers = vec![None];
-    target.receive_stream(skipped, || Ok(())).await.unwrap();
-    let before = coven_database::test_support::contents(&target);
-    let stream = || coven_database::test_support::snapshots::stream(&writes[0]);
-    assert!(target.retain_write_sources(stream(), || Err(DbError::DamagedDatabase)).await.is_err());
-    assert_eq!(coven_database::test_support::contents(&target), before);
-    assert_eq!(target.retain_write_sources(stream(), || Ok(())).await.unwrap(), ());
-    assert_eq!(coven_database::test_support::count(&target, "notes"), 0);
-    target.inspect_writer(|db, _| {
-        let unknown: i64 = db
-            .query_row(
-                "SELECT count(*) FROM _coven_authored_changes c LEFT JOIN _coven_authored_admissions a USING(write_id,audience,table_name,key) WHERE a.admission IS NULL",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(unknown, 2);
-    });
-    let retained = coven_database::test_support::contents(&target);
-    // A copy naming another row of the part is kept as a further record: a
-    // part may hold fewer records than its write made, so a held part proves
-    // no row absent, and a copy's rows answer to its part's signed root.
-    for damage in [0, 2] {
-        let mut record = writes[0].clone();
-        match damage {
-            0 => {
-                record.header.timestamp = coven_merge::Timestamp::new(
-                    record.header.timestamp.milliseconds() + 1,
-                    0,
-                    record.header.position.device,
-                )
-                .unwrap()
-            }
-            2 => {
-                let Operation::Insert(columns) = &mut record.parts[0].rows[0].change.operation
-                else {
-                    unreachable!()
-                };
-                columns.get_mut("title").unwrap().value = Value::Text("forged".into());
-            }
-            _ => unreachable!(),
-        }
-        assert!(target
-            .retain_write_sources(coven_database::test_support::snapshots::stream(&record), || Ok(
-                ()
-            ))
-            .await
-            .is_err());
-        assert_eq!(coven_database::test_support::contents(&target), retained);
-    }
+    target.inspect_writer(|db, call| assert!(!counts(db, call, &id)));
     for db in [source, target] {
         db.close().await.unwrap();
     }
@@ -724,19 +637,12 @@ async fn authored_sources_differential() {
             .await
             .unwrap();
             // The committed original, as queued, names the sources its
-            // capture found; its kept record is what later writes are judged
-            // against.
+            // capture found, and each change counts as a later write's source.
             let record = records(db).pop().unwrap();
-            db.inspect_writer_schema(|db, call, schema| {
+            db.inspect_writer(|db, call| {
                 for row in record.parts.iter().flat_map(|p| &p.rows) {
-                    let retained = evidence(
-                        db,
-                        call,
-                        &ChangeId { write: record.header.position, row: row.row.clone() },
-                    )
-                    .unwrap();
-                    assert_eq!(retained.header, record.header);
-                    assert_eq!(retained.original, kept_change(schema, 1, row));
+                    let write = record.header.position;
+                    assert!(counts(db, call, &ChangeId { write, row: row.row.clone() }));
                 }
             });
             history.push(record);

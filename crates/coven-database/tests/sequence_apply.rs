@@ -609,7 +609,7 @@ async fn a_refused_queued_write_that_lands_cut_off_leaves_no_lost_value() {
 
 /// Ben's write 2 lands having read slot 1; his write 3 then arrives claiming
 /// it read nothing, less than his own earlier write. No genuine device makes
-/// such a write, and forgetting kept records relies on reads never going
+/// such a write, and forgetting past changes relies on reads never going
 /// back, so the slot is refused like any invalid write (§7.1).
 #[tokio::test]
 async fn a_write_reading_less_than_its_devices_last_landed_write_refuses_its_slot() {

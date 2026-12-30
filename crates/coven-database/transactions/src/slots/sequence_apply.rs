@@ -267,7 +267,7 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
         if !rebuilding.is_empty() {
             crate::migrations::rebuild_wait::begin::<P>(db, call, schema, now, &rebuilding)?;
         }
-        coven_database_domains::history::forget_records::forget(db, call, schema, writers)?;
+        coven_database_domains::history::forget_records::forget(db, call, writers)?;
         let refold = if whole {
             crate::slots::queued_writes::Refold::Whole
         } else {

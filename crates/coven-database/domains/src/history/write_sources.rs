@@ -1,196 +1,24 @@
-//! Original authored changes and their admission, independent of dismissible losses.
+//! The sources a write names: the changes that set the generation and the
+//! cells it builds on (§9.5). The author records them from its rows, and a
+//! receiver checks that each names a change of the same row.
 
+use crate::history::past_changes;
 use crate::merge::merge_store::MergeStore;
-use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
-use coven_database_base::write_failure::{hosted, Hosted};
-use coven_database_base::DbError;
+use coven_database_base::write_metadata::StoredWrite;
+use coven_database_base::{source_names, DbError};
 use coven_format::{
-    merge_fields,
-    snapshot_rows::{
-        AuthoredChange, AuthoredPart, AuthoredRecord, ChangeVerdict, KeptChange, KeptRecord, Stop,
-    },
     value::Value,
-    write::{PartRecord, RowChange, WriteDisposition, WriteHeader},
+    write::{PartRecord, RowChange, WriteHeader},
     write_sources::{CellSource, ChangeId, WriteSources},
 };
-use coven_merge::{Audience, Change, Operation, RowId, Slot, WriteId};
-use sqlive::rusqlite::params;
-use std::collections::BTreeMap;
-
-/// Where each cell of a row came from.
-pub struct Evidence {
-    /// The header of the write that made the change.
-    pub header: WriteHeader,
-    /// The change as kept.
-    pub original: KeptChange,
-}
-
-/// A kept record, a net change or an execution alone, and its part's header.
-pub struct Original {
-    pub(crate) header: WriteHeader,
-    pub(crate) record: KeptRecord,
-}
+use coven_merge::{Change, Operation, RowId, WriteId};
+use std::collections::{btree_map::Entry, BTreeMap};
 
 /// The error for a record whose `field` is invalid.
 pub fn invalid(field: &'static str) -> DbError {
     coven_format::Error::Invalid { field, rule: coven_format::error::Rule::Coverage }.into()
-}
-
-/// What this device holds of a source a write names, as far as it decides
-/// whether the source counts for that write (§9.5).
-pub enum Standing<T> {
-    /// Its record is held, and the source counts.
-    Counts(T),
-    /// It doesn't count: it stopped being current at or below the slot the
-    /// write had read the shared state through, or its write landed while
-    /// this device holds no record
-    /// of it. Nothing more of it is read: a device that forgot the record
-    /// couldn't, so one that holds it doesn't either.
-    Dropped,
-    /// This device holds no record of it and its write hasn't landed: the
-    /// evidence is still unavailable.
-    Unknown,
-}
-
-/// The standing of `source` for the write `header` heads, from `held`: its
-/// record's stop and what the caller read beside it, when held.
-///
-/// A held source that stopped being current within what the write had read of
-/// the shared state (`shared_reads`) counts as dropped: the write claims to
-/// build on a value its author had already seen replaced, which no genuine
-/// write does. A stop in this device's own state has no slot, so no write had
-/// read past it (§18.5). One whose write landed but
-/// whose record this device doesn't hold counts as dropped too: one device
-/// can hold a record that another has forgotten, and a holder drops the same
-/// source by the first rule (§16.7). A migration write whose raise lost to
-/// another device's is such a write: no history holds its changes (§18.8),
-/// the migrating device's own marker among them while it still waits in its
-/// queue.
-pub fn standing<T>(
-    db: &StoreSql,
-    header: &WriteHeader,
-    source: &ChangeId,
-    held: Option<(Option<Stop>, T)>,
-) -> Result<Standing<T>, DbError> {
-    let replaced = match &held {
-        // The shared read is at most the header's, so a stop past that one
-        // needs no more reading.
-        Some((Some(Stop::At(stop)), _)) if stop.get() <= header.read_through => {
-            let audience = &source.row.audience;
-            let read = crate::history::shared_reads::SharedReads::read(db)?.through(
-                audience,
-                header.position,
-                header.read_through,
-            );
-            stop.get() <= read
-        }
-        _ => false,
-    };
-    match held {
-        Some(_) if replaced => Ok(Standing::Dropped),
-        Some((_, held)) => Ok(Standing::Counts(held)),
-        None if coven_database_base::write_metadata::landed_before(
-            db,
-            source.write,
-            header.position,
-        )? =>
-        {
-            Ok(Standing::Dropped)
-        }
-        None if crate::sending::upload::queued(db, source.write)?
-            .is_some_and(|frame| frame.header.disposition == WriteDisposition::Migration) =>
-        {
-            Ok(Standing::Dropped)
-        }
-        None => Ok(Standing::Unknown),
-    }
-}
-
-/// The named original record and its part's header, for the write `header`
-/// heads: never a current winner or an equal scalar.
-pub fn source(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    header: &WriteHeader,
-    source: &ChangeId,
-) -> Result<Standing<Original>, DbError> {
-    let write = merge_fields::encode_write_id(&source.write)?;
-    let audience = &source.row.audience;
-    let held = db
-        .query(
-            "SELECT stop,record FROM _coven_authored_changes WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
-            params![write, audience, source.row.table, source.row.key],
-            |r| {
-                Ok((crate::history::forget_records::read_stop(r, 0)?, r.get::<_, Vec<u8>>(1)?))
-            },
-        )?
-        .pop();
-    Ok(match standing(db, header, source, held)? {
-        Standing::Counts(record) => {
-            let part = coven_database_base::transaction_constants::authored_part(
-                db, call, &write, audience,
-            )?
-            .ok_or(DbError::DamagedDatabase)?;
-            Standing::Counts(Original {
-                header: merge_fields::decode_write_header(&part)?,
-                record: KeptRecord::decode(&record)?,
-            })
-        }
-        Standing::Dropped => Standing::Dropped,
-        Standing::Unknown => Standing::Unknown,
-    })
-}
-
-/// The named original net change, for the write `header` heads, or none when
-/// the source doesn't count; an unknown one waits. A row with operations but
-/// no net change set no generation or cell, so it is never a source.
-pub fn counting(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    header: &WriteHeader,
-    named: &ChangeId,
-) -> Result<Option<Evidence>, DbError> {
-    match source(db, call, header, named)? {
-        Standing::Counts(Original { header, record: KeptRecord::Change(original) }) => {
-            Ok(Some(Evidence { header, original }))
-        }
-        Standing::Counts(Original { record: KeptRecord::Execution { .. }, .. }) => {
-            Err(invalid("source has no net change"))
-        }
-        Standing::Dropped => Ok(None),
-        Standing::Unknown => Err(DbError::MissingWriteSources(vec![named.clone()])),
-    }
-}
-
-/// The part header of `write`'s change at `row`, which names its table as
-/// it is now, with that table's name as the write named it, when this device
-/// holds the part. Renames resolve through the recorded schema identities.
-pub fn kept_part(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    write: WriteId,
-    row: &RowId,
-) -> Result<Option<(WriteHeader, String)>, DbError> {
-    let Some(bytes) = coven_database_base::transaction_constants::authored_part(
-        db,
-        call,
-        &merge_fields::encode_write_id(&write)?,
-        &row.audience,
-    )?
-    else {
-        return Ok(None);
-    };
-    let header = merge_fields::decode_write_header(&bytes)?;
-    let table = coven_database_base::source_names::table(
-        db,
-        coven_database_base::transaction_constants::schema_version(db, call)?,
-        &row.table,
-        header.schema_version,
-    )?
-    .ok_or(DbError::DamagedDatabase)?;
-    Ok(Some((header, table)))
 }
 
 /// The author's pre-write generation and cell setters of one row, named as
@@ -198,7 +26,6 @@ pub fn kept_part(
 /// recorded schema identities.
 pub struct PreWrite<'a> {
     db: &'a StoreSql,
-    call: &'a StoreCall<'a>,
     row: RowId,
     state: coven_merge::RowState<Value>,
     version: u32,
@@ -208,7 +35,7 @@ impl<'a> PreWrite<'a> {
     /// What the store records of `row`'s cells.
     pub fn new(
         db: &'a StoreSql,
-        call: &'a StoreCall<'a>,
+        call: &StoreCall<'_>,
         store: &MergeStore<'_>,
         row: RowId,
     ) -> Result<Self, DbError> {
@@ -218,54 +45,69 @@ impl<'a> PreWrite<'a> {
     /// The pre-write merge state `state`, of its own row.
     pub fn over(
         db: &'a StoreSql,
-        call: &'a StoreCall<'a>,
+        call: &StoreCall<'_>,
         state: coven_merge::RowState<Value>,
     ) -> Result<Self, DbError> {
         Ok(Self {
             row: state.row().clone(),
-            call,
             state,
             version: coven_database_base::transaction_constants::schema_version(db, call)?,
             db,
         })
     }
 
-    /// The change that set a cell in the write `write`, and its step.
-    pub fn source(&self, write: WriteId) -> Result<(ChangeId, u32), DbError> {
-        let Some((header, table)) = kept_part(self.db, self.call, write, &self.row)? else {
-            return Err(DbError::MissingWriteSources(vec![ChangeId {
-                write,
-                row: self.row.clone(),
-            }]));
-        };
-        Ok((ChangeId { write, row: RowId { table, ..self.row.clone() } }, header.schema_version))
+    /// The change of this row by the write `write`, under the names of the
+    /// schema version that the write was made at, and that version.
+    fn source(&self, write: WriteId) -> Result<(ChangeId, u32), DbError> {
+        let stored = coven_database_base::write_metadata::stored_write(self.db, write)?
+            .ok_or(DbError::DamagedDatabase)?;
+        let table =
+            source_names::table(self.db, self.version, &self.row.table, stored.schema_version)?
+                .ok_or(DbError::DamagedDatabase)?;
+        Ok((ChangeId { write, row: RowId { table, ..self.row.clone() } }, stored.schema_version))
     }
 
-    /// The change that established `generation`, absent at generation zero.
-    pub fn generation(&self, generation: u64) -> Result<Option<ChangeId>, DbError> {
-        if generation == 0 {
-            return Ok(None);
+    /// The change that established `generation`, if one is asked for and it
+    /// isn't zero, and the original setter of each of `columns` that was ever
+    /// set. The cells of a row often have one setter, which is looked up once.
+    pub fn sources<'c>(
+        &self,
+        generation: Option<u64>,
+        columns: impl IntoIterator<Item = &'c String>,
+    ) -> Result<WriteSources, DbError> {
+        let mut changes = BTreeMap::<WriteId, (ChangeId, u32)>::new();
+        let mut change = |write: WriteId| -> Result<(ChangeId, u32), DbError> {
+            Ok(match changes.entry(write) {
+                Entry::Occupied(known) => known.get().clone(),
+                Entry::Vacant(new) => new.insert(self.source(write)?).clone(),
+            })
+        };
+        let generation = match generation {
+            None | Some(0) => None,
+            Some(generation) => {
+                let write =
+                    *self.state.generations().get(&generation).ok_or(DbError::DamagedDatabase)?;
+                Some(change(write)?.0)
+            }
+        };
+        let mut setters = BTreeMap::new();
+        for column in columns {
+            let Some(cell) = self.state.cells().get(column) else {
+                continue;
+            };
+            let (change, version) = change(cell.write)?;
+            let original = source_names::column(
+                self.db,
+                self.version,
+                &self.row.table,
+                column,
+                version,
+                &change.row.table,
+            )?
+            .ok_or(DbError::DamagedDatabase)?;
+            setters.insert(column.clone(), CellSource { change, column: original });
         }
-        let write = *self.state.generations().get(&generation).ok_or(DbError::DamagedDatabase)?;
-        Ok(Some(self.source(write)?.0))
-    }
-
-    /// The original setter of a pre-write cell, if it was ever set.
-    pub fn setter(&self, column: &str) -> Result<Option<CellSource>, DbError> {
-        let Some(cell) = self.state.cells().get(column) else {
-            return Ok(None);
-        };
-        let (change, source_version) = self.source(cell.write)?;
-        let original = coven_database_base::source_names::column(
-            self.db,
-            self.version,
-            &self.row.table,
-            column,
-            source_version,
-            &change.row.table,
-        )?
-        .ok_or(DbError::DamagedDatabase)?;
-        Ok(Some(CellSource { change, column: original }))
+        Ok(WriteSources { generation, setters })
     }
 
     /// The columns with recorded evidence.
@@ -275,9 +117,9 @@ impl<'a> PreWrite<'a> {
 }
 
 /// Capture the actual setters in the author's pre-write merge state. A
-/// delete carries the cells it replaces, as their setters wrote them: what
-/// receivers check (D5.6), never a displayed substitution such as a stale
-/// reference's NULL. An insert or update carries no replaced value.
+/// delete carries the cells it replaces as their setters wrote them, never a
+/// displayed substitution such as a stale reference's NULL. An insert or update
+/// carries no replaced value.
 pub fn authored(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -305,20 +147,14 @@ pub fn authored_over(
         Operation::Insert(_) | Operation::Update(_) => BTreeMap::new(),
     };
     let pre = PreWrite::over(db, call, state)?;
-    let mut setters = BTreeMap::new();
-    for column in pre.cells() {
-        let replaces = match &change.operation {
-            Operation::Insert(_) => false,
-            Operation::Update(columns) => columns.contains_key(column),
-            Operation::Delete => true,
-        };
-        if replaces {
-            setters.extend(pre.setter(column)?.map(|setter| (column.clone(), setter)));
-        }
-    }
+    let replaced = pre.cells().filter(|column| match &change.operation {
+        Operation::Insert(_) => false,
+        Operation::Update(columns) => columns.contains_key(*column),
+        Operation::Delete => true,
+    });
     Ok(RowChange {
         row,
-        sources: WriteSources { generation: pre.generation(change.generation)?, setters },
+        sources: pre.sources(Some(change.generation), replaced)?,
         change,
         old,
         creator: None,
@@ -359,21 +195,17 @@ pub fn executed(
     }
     let generation = match net {
         Some(net) if net.generation.is_some() => None,
-        _ => pre.generation(first.change.generation)?,
+        _ => Some(first.change.generation),
     };
-    let mut setters = BTreeMap::new();
-    for column in replaced {
-        if net.is_some_and(|net| net.setters.contains_key(&column)) {
-            continue;
-        }
-        setters.extend(pre.setter(&column)?.map(|setter| (column, setter)));
-    }
-    Ok(coven_format::write::Execution { steps, sources: WriteSources { generation, setters } })
+    let replaced =
+        replaced.iter().filter(|column| !net.is_some_and(|net| net.setters.contains_key(*column)));
+    let sources = pre.sources(generation, replaced)?;
+    Ok(coven_format::write::Execution { steps, sources })
 }
 
-/// Checks a record's original roles in their original incarnation, and a
-/// copy's named creation. Ordinary merge losses remain source evidence:
-/// admission is retained but does not establish validity.
+/// Check the sources that a record of the write of `header` names: each is a
+/// change the write had read, of the same row, and one that counts has the
+/// table and the column it is named for.
 pub fn validate(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -381,28 +213,9 @@ pub fn validate(
     record: PartRecord<'_>,
 ) -> Result<(), DbError> {
     if let PartRecord::Change(row) = record {
-        validate_past(db, header, &row.sources)?;
-        let incarnation = row.change.incarnation().map_err(coven_format::Error::Merge)?;
-        roles(db, call, header, &row.row, row.change.generation, incarnation, &row.sources)?;
-        if let Some(creator) = &row.creator {
-            creation(db, call, header, &row.row, creator)?;
-        }
+        check_sources(db, call, header, &row.row, &row.sources)?;
     }
-    let execution = record.execution();
-    validate_past(db, header, &execution.sources)?;
-    if let Some(first) = execution.steps.first() {
-        let incarnation = first.change.incarnation().map_err(coven_format::Error::Merge)?;
-        roles(
-            db,
-            call,
-            header,
-            record.row(),
-            first.change.generation,
-            incarnation,
-            &execution.sources,
-        )?;
-    }
-    Ok(())
+    check_sources(db, call, header, record.row(), &record.execution().sources)
 }
 
 /// Whether `earlier` is in the authored past of the write `header` heads:
@@ -415,7 +228,18 @@ pub fn had_read(
     header: &WriteHeader,
     earlier: coven_merge::WriteId,
 ) -> Result<bool, DbError> {
-    let slot = match coven_database_base::write_metadata::stored_write(db, earlier)? {
+    let stored = coven_database_base::write_metadata::stored_write(db, earlier)?;
+    had_read_stored(db, header, earlier, stored.as_ref())
+}
+
+/// [`had_read`] of the write `earlier`, whose stored row is `stored`.
+fn had_read_stored(
+    db: &StoreSql,
+    header: &WriteHeader,
+    earlier: WriteId,
+    stored: Option<&StoredWrite>,
+) -> Result<bool, DbError> {
+    let slot = match stored {
         Some(stored) => stored.slot,
         None if coven_database_base::write_metadata::landed(db, earlier)? => return Ok(true),
         None => None,
@@ -438,476 +262,59 @@ pub fn encode_records(
     })
 }
 
-/// Check that `sources` name only changes the write of `header` had read.
-pub fn validate_past(
+/// Check that `sources` name only changes that the write of `header` had read,
+/// each of `row`: its key and audience, and, for one that counts, its table and
+/// the setter's column under the schema names. No more is read of a source that
+/// doesn't count, since devices forget what they kept of it at different slots.
+/// A change that several cells name is looked up once.
+fn check_sources(
     db: &StoreSql,
+    call: &StoreCall<'_>,
     header: &WriteHeader,
+    row: &RowId,
     sources: &WriteSources,
 ) -> Result<(), DbError> {
+    let mut named = BTreeMap::new();
     for source in sources.changes() {
-        if !had_read(db, header, source.write)? {
-            return Err(invalid("write source is outside authored past"));
+        if let Entry::Vacant(new) = named.entry(source) {
+            let stored = coven_database_base::write_metadata::stored_write(db, source.write)?;
+            if !had_read_stored(db, header, source.write, stored.as_ref())? {
+                return Err(invalid("write source is outside authored past"));
+            }
+            new.insert(stored);
         }
     }
-    Ok(())
-}
-/// A copy names an original generation-zero creation of the same row in
-/// another audience (§9.6, D5.7). A kept record of it proves or refutes it.
-/// A creation that doesn't count as a source would, and one in a part this
-/// device could not read, leave the authenticated claim as written.
-pub fn creation(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    header: &WriteHeader,
-    row: &RowId,
-    creator: &ChangeId,
-) -> Result<(), DbError> {
-    let Standing::Counts(Original { header: original, record }) =
-        source(db, call, header, creator)?
-    else {
-        return Ok(());
-    };
-    let KeptRecord::Change(change) = record else {
-        return Err(invalid("copied creation"));
-    };
-    let table = coven_database_base::source_names::table(
-        db,
-        original.schema_version,
-        &creator.row.table,
-        header.schema_version,
-    )?;
-    if change.change.generation != 0
-        || !matches!(change.change.operation, Operation::Insert(_))
-        || change.creator.is_some()
-        || table.as_ref() != Some(&row.table)
-        || original.timestamp >= header.timestamp
-    {
-        return Err(invalid("copied creation"));
-    }
-    Ok(())
-}
-
-/// The generation source and each replaced setter name changes at this row
-/// that established that generation, or set that cell in this incarnation.
-pub fn roles(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    header: &WriteHeader,
-    row: &RowId,
-    generation: u64,
-    incarnation: u64,
-    sources: &WriteSources,
-) -> Result<(), DbError> {
-    // A source that doesn't count has no original to check its role
-    // against: it was dropped, and the change built on it is lost (§9.5).
-    let check = |source: &ChangeId| -> Result<Option<Evidence>, DbError> {
+    // The schema version of each source that counts.
+    let mut versions = BTreeMap::new();
+    for (source, stored) in named {
         if source.row.key != row.key || source.row.audience != row.audience {
             return Err(invalid("source row identity"));
         }
-        let Some(evidence) = counting(db, call, header, source)? else {
-            return Ok(None);
-        };
-        if evidence.header.timestamp >= header.timestamp {
-            return Err(DbError::InvalidWrite {
-                write: header.position,
-                error: coven_merge::MergeError::CausalTimestamp(header.position),
-            });
+        if !past_changes::counts_stored(db, call, header, source, stored.as_ref())? {
+            continue;
         }
-        if coven_database_base::source_names::table(
-            db,
-            evidence.header.schema_version,
-            &source.row.table,
-            header.schema_version,
-        )?
-        .as_ref()
-            != Some(&row.table)
-        {
+        let version = stored.ok_or(DbError::DamagedDatabase)?.schema_version;
+        let table = source_names::table(db, version, &source.row.table, header.schema_version)?;
+        if table.as_ref() != Some(&row.table) {
             return Err(invalid("source row identity"));
         }
-        Ok(Some(evidence))
-    };
-    if let Some(evidence) = sources.generation.as_ref().map(check).transpose()?.flatten() {
-        if matches!(evidence.original.change.operation, Operation::Update(_))
-            || evidence.original.change.generation.checked_add(1) != Some(generation)
-        {
-            return Err(invalid("source generation advancement"));
-        }
+        versions.insert(source, version);
     }
     for (column, source) in &sources.setters {
-        let Some(evidence) = check(&source.change)? else {
+        let Some(&version) = versions.get(&source.change) else {
             continue;
         };
-        let columns = match &evidence.original.change.operation {
-            Operation::Insert(columns) | Operation::Update(columns) => columns,
-            Operation::Delete => return Err(invalid("source setter operation")),
-        };
-        if !columns.contains_key(&source.column)
-            || coven_database_base::source_names::column(
-                db,
-                evidence.header.schema_version,
-                &source.change.row.table,
-                &source.column,
-                header.schema_version,
-                &row.table,
-            )?
-            .as_ref()
-                != Some(column)
-        {
+        let named = source_names::column(
+            db,
+            version,
+            &source.change.row.table,
+            &source.column,
+            header.schema_version,
+            &row.table,
+        )?;
+        if named.as_ref() != Some(column) {
             return Err(invalid("source cell identity"));
         }
-        if evidence.original.change.incarnation().map_err(coven_format::Error::Merge)?
-            != incarnation
-        {
-            return Err(invalid("source setter incarnation"));
-        }
     }
     Ok(())
-}
-
-/// Check one part of `audience` of the write of `header`.
-pub fn part(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    header: &WriteHeader,
-    audience: &coven_merge::Audience,
-) -> Result<(), DbError> {
-    let write = merge_fields::encode_write_id(&header.position)?;
-    let bytes = merge_fields::encode_write_header(header)?;
-    if let Some(original) =
-        coven_database_base::transaction_constants::authored_part(db, call, &write, audience)?
-    {
-        if original != bytes {
-            return Err(invalid("original source header changed"));
-        }
-    } else {
-        db.execute(
-            "INSERT INTO _coven_authored_parts VALUES(?1,?2,?3)",
-            params![write, audience, bytes],
-        )?;
-        call.authored_part_changed(&write, audience, Some(bytes));
-    }
-    Ok(())
-}
-
-/// Which columns of a write's rows were references under the schema the
-/// write was made with: a kept record holds exactly those in full (D7.3).
-pub struct KeptForm<'a> {
-    schema: &'a coven_database_base::schema::Schema,
-}
-
-impl<'a> KeptForm<'a> {
-    /// The kept form of the rows of a write at schema `version`.
-    pub fn new(schema: &'a coven_database_base::write_schema::WriteSchema, version: u32) -> Self {
-        Self { schema: schema.retained_before(version).unwrap_or(&schema.schema) }
-    }
-
-    /// Whether `column` of `table` was a reference under the write's schema.
-    pub fn reference(&self, table: &str, column: &str) -> bool {
-        self.schema
-            .tables
-            .get(&table.to_ascii_lowercase())
-            .is_some_and(|table| table.foreign_keys_of(column).next().is_some())
-    }
-
-    /// The kept record of one of the write's rows, encoded.
-    pub fn keep(&self, record: PartRecord<'_>) -> Result<Vec<u8>, DbError> {
-        let table = &record.row().table;
-        Ok(KeptRecord::keep(record, |column| self.reference(table, column))?.encode()?)
-    }
-
-    /// Whether a kept record holds in full exactly the columns that were
-    /// references under the write's schema.
-    pub fn conforms(&self, record: &KeptRecord) -> bool {
-        let table = &record.row().table;
-        record.conforms(|column| self.reference(table, column))
-    }
-}
-
-/// Keep the record of a write this device just allocated the number of,
-/// whose parts and changes nothing has kept yet: the guard `retain` reads to
-/// compare a repeated change has nothing to compare, and a row repeated
-/// within the write is refused by the table's key.
-pub fn retain_authored(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    form: &KeptForm<'_>,
-    header: &WriteHeader,
-    record: PartRecord<'_>,
-) -> Result<(), DbError> {
-    let row = record.row();
-    part(db, call, header, &row.audience)?;
-    let write = merge_fields::encode_write_id(&header.position)?;
-    db.execute(
-        "INSERT INTO _coven_authored_changes(write_id,audience,table_name,key,record) VALUES(?1,?2,?3,?4,?5)",
-        params![write, &row.audience, row.table, row.key, form.keep(record)?],
-    )?;
-    Ok(())
-}
-
-/// Keep a received record: its kept form, which must equal any this device
-/// already keeps for the same change, and the whole record in the slot's
-/// staging, which judging the write and applying it read (D7.3). A reload
-/// that stages a slot again keeps again a record this device forgot.
-pub fn retain(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    form: &KeptForm<'_>,
-    header: &WriteHeader,
-    record: PartRecord<'_>,
-) -> Result<(), DbError> {
-    let row = record.row();
-    part(db, call, header, &row.audience)?;
-    let write = merge_fields::encode_write_id(&header.position)?;
-    let audience = &row.audience;
-    let kept = form.keep(record)?;
-    let original: Option<Vec<u8>> = db.query_row("SELECT (SELECT record FROM _coven_authored_changes WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4)",params![write,audience,row.table,row.key],|r|r.get(0))?;
-    if original.as_ref().is_some_and(|original| *original != kept) {
-        return Err(invalid("original source change changed"));
-    }
-    db.execute("INSERT INTO _coven_authored_changes(write_id,audience,table_name,key,record) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(write_id,audience,table_name,key) DO NOTHING",params![write,audience,row.table,row.key,kept])?;
-    crate::staging::staged_rows::stage_record(db, header, record)
-}
-
-/// The stops a loaded snapshot may leave without a slot (§18.5).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PendingStops {
-    /// The snapshot is that of the raise in this slot, where each of them
-    /// happened for every device.
-    At(Slot),
-    /// The snapshot is for a raise still to come: this device's own rebuild
-    /// made it.
-    Stay,
-    /// None: the snapshot is of a shared state no raise made.
-    Refused,
-}
-
-/// Install a snapshot's source records for `audience` from the copies its
-/// install staged in `temp._coven_install_parts` and
-/// `temp._coven_install_authored`, once they are checked against this
-/// device's and `forget_audience` deleted those.
-pub fn install(db: &StoreSql, audience: &Audience, pending: PendingStops) -> Result<(), DbError> {
-    let unslotted: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM temp._coven_install_authored WHERE audience=?1 AND stop=x'')",
-        [audience],
-        |r| r.get(0),
-    )?;
-    match pending {
-        PendingStops::At(raise) => {
-            db.execute(
-                "UPDATE temp._coven_install_authored SET stop=?2 WHERE audience=?1 AND stop=x''",
-                params![audience, raise.get().to_be_bytes().as_slice()],
-            )?;
-        }
-        PendingStops::Refused if unslotted => {
-            return Err(coven_database_base::snapshot_error::invalid(
-                "a snapshot no raise made has a stop with no slot",
-            ));
-        }
-        PendingStops::Stay | PendingStops::Refused => {}
-    }
-    db.execute(
-        "INSERT INTO _coven_authored_parts(write_id,audience,header)
-         SELECT write_id,audience,header FROM temp._coven_install_parts WHERE audience=?1",
-        [audience],
-    )?;
-    db.execute(
-        "INSERT INTO _coven_authored_changes(write_id,audience,table_name,key,record,stop)
-         SELECT write_id,audience,table_name,key,record,stop FROM temp._coven_install_authored WHERE audience=?1",
-        [audience],
-    )?;
-    db.execute(
-        "INSERT INTO _coven_authored_admissions(write_id,audience,table_name,key,admission)
-         SELECT write_id,audience,table_name,key,admission FROM temp._coven_install_authored WHERE audience=?1 AND admission IS NOT NULL",
-        [audience],
-    )?;
-    crate::history::forget_entries::look_again_all(db)
-}
-
-/// Record this device's current interpretation under the original identity,
-/// replacing an earlier one when a reload judges the original under its new data.
-/// NULL means unjudged; receiving covered bytes alone never judges them.
-pub fn admit(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    header: &WriteHeader,
-    row: &RowId,
-    verdict: &ChangeVerdict,
-) -> Result<(), DbError> {
-    let write = merge_fields::encode_write_id(&header.position)?;
-    let audience = &row.audience;
-    let original =
-        coven_database_base::transaction_constants::authored_part(db, call, &write, audience)?
-            .ok_or(sqlive::rusqlite::Error::QueryReturnedNoRows)?;
-    let original = merge_fields::decode_write_header(&original)?;
-    let table = coven_database_base::source_names::table(
-        db,
-        header.schema_version,
-        &row.table,
-        original.schema_version,
-    )?
-    .ok_or(DbError::DamagedDatabase)?;
-    match stored_verdict(verdict)? {
-        Some(admission) => db.execute(
-            "INSERT INTO _coven_authored_admissions VALUES(?1,?2,?3,?4,?5)
-             ON CONFLICT(write_id,audience,table_name,key) DO UPDATE SET admission=excluded.admission",
-            params![write, audience, table, row.key, admission],
-        )?,
-        None => db.execute(
-            "DELETE FROM _coven_authored_admissions WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
-            params![write, audience, table, row.key],
-        )?,
-    };
-    Ok(())
-}
-
-/// Whether an original change survives as data for the write `header`
-/// heads: it counts as a source for it, and was applied here, or never
-/// judged here because a loaded snapshot carries its effects.
-pub fn retained(db: &StoreSql, header: &WriteHeader, source: &ChangeId) -> Result<bool, DbError> {
-    let held = db
-        .query(
-            "SELECT c.stop,a.admission FROM _coven_authored_changes c
-             LEFT JOIN _coven_authored_admissions a ON a.write_id=c.write_id AND a.audience=c.audience AND a.table_name=c.table_name AND a.key=c.key
-             WHERE c.write_id=?1 AND c.audience=?2 AND c.table_name=?3 AND c.key=?4",
-            params![
-                merge_fields::encode_write_id(&source.write)?,
-                &source.row.audience,
-                source.row.table,
-                source.row.key
-            ],
-            |r| {
-                Ok((
-                    crate::history::forget_records::read_stop(r, 0)?,
-                    r.get::<_, Option<Vec<u8>>>(1)?,
-                ))
-            },
-        )?
-        .pop();
-    match standing(db, header, source, held)? {
-        Standing::Counts(admission) => Ok(read_verdict(admission)?.retained()),
-        Standing::Dropped => Ok(false),
-        Standing::Unknown => Err(DbError::MissingWriteSources(vec![source.clone()])),
-    }
-}
-
-/// None stands for a change never judged here, which keeps no admission row.
-pub fn stored_verdict(verdict: &ChangeVerdict) -> Result<Option<Vec<u8>>, DbError> {
-    Ok(match verdict {
-        ChangeVerdict::Unjudged => None,
-        verdict => Some(merge_fields::encode_change_verdict(verdict)?),
-    })
-}
-
-/// The verdict that `stored` holds.
-#[expect(
-    clippy::map_err_ignore,
-    reason = "a stored value that won't convert or decode is DamagedDatabase"
-)]
-pub fn read_verdict(stored: Option<Vec<u8>>) -> Result<ChangeVerdict, DbError> {
-    stored.map_or(Ok(ChangeVerdict::Unjudged), |bytes| {
-        merge_fields::decode_change_verdict(&bytes).map_err(|_| DbError::DamagedDatabase)
-    })
-}
-
-/// Every kept change of an audience whose write landed, each part's header
-/// before its changes, with this device's verdict on each and when it stopped
-/// being current, in D7 section 4 order. A snapshot covers
-/// the slots this device applied, so every landed write; this device's own
-/// queued writes are left out.
-pub fn visit_evidence<E: From<DbError>>(
-    db: &StoreSql,
-    audience: &coven_merge::Audience,
-    mut visit: impl FnMut(AuthoredRecord) -> Result<(), E>,
-) -> Result<(), E> {
-    let mut part: Option<Vec<u8>> = None;
-    db.for_each(
-        "SELECT c.write_id,p.header,c.stop,c.record,a.admission FROM _coven_authored_changes c
-         JOIN _coven_authored_parts p ON p.write_id=c.write_id AND p.audience=c.audience
-         LEFT JOIN _coven_authored_admissions a ON a.write_id=c.write_id AND a.audience=c.audience AND a.table_name=c.table_name AND a.key=c.key
-         WHERE c.audience=?1 ORDER BY c.write_id,c.table_name,c.key",
-        [audience],
-        |r| hosted(|| {
-            let write: Vec<u8> = r.get(0).map_err(DbError::from)?;
-            let header =
-                merge_fields::decode_write_header(&r.get::<_, Vec<u8>>(1).map_err(DbError::from)?)
-                    .map_err(DbError::from)?;
-            if !coven_database_base::write_metadata::landed(db, header.position)? {
-                return Ok(());
-            }
-            if part.as_ref() != Some(&write) {
-                visit(AuthoredRecord::Part(AuthoredPart { header }))?;
-                part = Some(write);
-            }
-            let record = KeptRecord::decode(&r.get::<_, Vec<u8>>(3).map_err(DbError::from)?)
-                .map_err(DbError::from)?;
-            let stop = crate::history::forget_records::read_stop(r, 2).map_err(DbError::from)?;
-            visit(AuthoredRecord::Change(AuthoredChange {
-                record,
-                verdict: read_verdict(r.get(4).map_err(DbError::from)?)?,
-                stop,
-            }))
-        }),
-    ).map_err(Hosted::into_inner)
-}
-
-/// Forget every kept record of `audience`, whose state a load replaces, but
-/// those of the writes this device queued, which it still sends (§16.7,
-/// §18.5). What its migration writes changed goes too: the loaded state has
-/// those changes, or no history does.
-pub fn forget_audience(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    audience: &Audience,
-) -> Result<(), DbError> {
-    let own = call
-        .local_device()
-        .ok_or(DbError::Invariant { what: "a writer connection observes this device" })?;
-    // `retain_authored`'s identity: the write's device, then its number.
-    for table in ["_coven_authored_changes", "_coven_authored_parts"] {
-        db.execute(
-            &format!(
-                "DELETE FROM {table} WHERE audience=?1 AND write_id NOT IN (
-                   SELECT CAST({WRITE_DEVICE_SQL}||w.number AS BLOB) FROM _coven_writes w WHERE {WRITE_DEVICE_SQL}=?2 AND w.slot IS NULL
-                   AND NOT EXISTS(SELECT 1 FROM _coven_migration_writes m WHERE m.device=?2 AND m.number=w.number))"
-            ),
-            params![audience, own],
-        )?;
-    }
-    call.forget_authored_parts(audience);
-    crate::history::authorship::forget_audience(db, audience)?;
-    coven_database_base::migration_records::forget_audience(db, audience)
-}
-
-/// Fill this domain's tables from the rows of the plan audit's `fixture`
-/// table, inside its transaction (the store's plan audit).
-#[cfg(any(test, feature = "test-utils"))]
-pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
-    db.execute_batch(
-        "INSERT INTO _coven_authored_parts SELECT CAST(device || n AS BLOB),audience,x'00' FROM fixture;
-         INSERT INTO _coven_authored_changes SELECT CAST(device || n AS BLOB),audience,tab,key,x'00',CASE WHEN i%3=0 THEN n WHEN i%5=0 THEN x'' END FROM fixture;
-         INSERT INTO _coven_authored_admissions SELECT CAST(device || n AS BLOB),audience,tab,key,x'00' FROM fixture;",
-    )
-    .unwrap();
-}
-
-/// The scans this module's statements may make, with their reasons, for the
-/// plan audit (`internal_schema_scan_reasons.rs`): `template` is the statement as
-/// written, `sql` as run.
-#[cfg(any(test, feature = "test-utils"))]
-pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
-    match (file, template, relation) {
-        ("write_sources.rs", sql, relation)
-            if (relation == "s" || relation.starts_with("temp._coven_install_"))
-                && (sql.contains("temp._coven_install_parts")
-                    || sql.contains("temp._coven_install_authored")) =>
-        {
-            Some("installing writes every source record of the snapshot once")
-        }
-        ("write_sources.rs", sql, "_coven_authored_parts")
-            if sql.starts_with("DELETE FROM {table}") =>
-        {
-            Some("a load replaces every part of its audience once")
-        }
-        _ => None,
-    }
 }

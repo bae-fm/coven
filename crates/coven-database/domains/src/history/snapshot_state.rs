@@ -37,6 +37,11 @@ pub fn begin(database: &StoreSql, audience: &Audience) -> Result<(), DbError> {
     )?;
     crate::merge::loss_record::forget_audience(database, audience)?;
     crate::history::own_states::end(database, audience)?;
+    crate::history::past_changes::forget_audience(database, audience)?;
+    crate::history::authorship::forget_audience(database, audience)?;
+    // What this device's migration writes changed there goes too: the loaded
+    // state has those changes, or no history does.
+    coven_database_base::migration_records::forget_audience(database, audience)?;
     // The deleted merge rows and lost values no longer name their writes.
     crate::history::forget_entries::look_again_all(database)
 }

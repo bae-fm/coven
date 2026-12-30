@@ -73,7 +73,6 @@ pub(super) fn statements(db: &Connection) -> Vec<Statement> {
                 | "published_schema.rs"
                 | "store_state_schema.rs"
                 | "loss_record_schema.rs"
-                | "write_sources_schema.rs"
                 | "forget_records_schema.rs"
                 | "ownership_schema.rs"
                 | "file_cache_schema.rs"
@@ -473,7 +472,9 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
     }
     // A write's whole records while it is judged and applied: a received
     // write's staged in the slot, this device's migration write's kept.
-    if matches!(file, "download_stage.rs" | "judge.rs") && sql.contains("{records}") {
+    if matches!(file, "download_stage.rs" | "judge.rs" | "queued_writes.rs")
+        && sql.contains("{records}")
+    {
         return ["temp._coven_received_records", "_coven_migration_records"]
             .into_iter()
             .map(|table| sql.replace("{records}", table))

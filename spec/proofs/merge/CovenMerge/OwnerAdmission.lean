@@ -227,10 +227,21 @@ def seed (P : Policy W Row Table Member) (E : Evidence W Row Payload)
     (prior : W → Row → Option (Cause W Member Row)) (w : W) (r : Row) : Bool :=
   (prior w r).isSome || !check P E w r
 
+/-- `w`'s change to `r` names a source that another write supplied and that
+doesn't count. -/
+def losesSource (D : Dependencies W Row) (out : W × Row → Bool) (w : W) (r : Row) : Bool :=
+  (D.sources w r).any fun source => decide (source.1 ≠ w) && out source
+
+/-- A receiver judges another write's sources first, then permission and
+foreign-key effects, and then the sources within the write (§9.5, §9.6). A
+cascade over a reference that a refused write had set fails its check too, as
+no reference is there to read, and its loss names that source. -/
 def guard (P : Policy W Row Table Member) (E : Evidence W Row Payload)
     (D : Dependencies W Row) (prior : W → Row → Option (Cause W Member Row)) (w : W) (r : Row) :
     Option (Cause W Member Row) :=
-  if !check P E w r then
+  if losesSource D (dropped D (seed P E prior)) w r then
+    some (.dependency ((D.sources w r).filter (dropped D (seed P E prior))))
+  else if !check P E w r then
     some (if !allowed P w r then refusal P r else .foreignKey)
   else if (prior w r).isSome then prior w r
   else if dropped D (seed P E prior) (w, r) then
@@ -241,17 +252,30 @@ theorem guard_keeps_check (P : Policy W Row Table Member) (E : Evidence W Row Pa
     (D : Dependencies W Row) (prior : W → Row → Option (Cause W Member Row)) (w : W) (r : Row)
     (kept : guard P E D prior w r = none) : check P E w r = true := by
   cases h : check P E w r
-  · simp [guard, h] at kept
+  · unfold guard at kept
+    split at kept <;> simp [h] at kept
   · rfl
+
+/-- A failed check doesn't hide the source that another write lost: the loss
+names each dropped source of the change. -/
+theorem guard_names_lost_source (P : Policy W Row Table Member) (E : Evidence W Row Payload)
+    (D : Dependencies W Row) (prior : W → Row → Option (Cause W Member Row)) (w : W) (r : Row)
+    (lost : losesSource D (dropped D (seed P E prior)) w r = true) :
+    guard P E D prior w r =
+      some (.dependency ((D.sources w r).filter (dropped D (seed P E prior)))) := by
+  simp [guard, lost]
 
 theorem guard_keeps_source (P : Policy W Row Table Member) (E : Evidence W Row Payload)
     (D : Dependencies W Row) (prior : W → Row → Option (Cause W Member Row)) (w : W) (r : Row)
     (kept : guard P E D prior w r = none) :
     dropped D (seed P E prior) (w, r) = false := by
   have checked := guard_keeps_check P E D prior w r kept
-  cases hp : prior w r with
-  | none => simpa [guard, checked, hp] using kept
-  | some cause => simp [guard, checked, hp] at kept
+  cases hl : losesSource D (dropped D (seed P E prior)) w r with
+  | true => simp [guard, hl] at kept
+  | false =>
+    cases hp : prior w r with
+    | none => simpa [guard, hl, checked, hp] using kept
+    | some cause => simp [guard, hl, checked, hp] at kept
 
 /-- The ordinary retained-source filter cannot restore a refused change. -/
 theorem applied_checked (M : Writes W Row Col) (valid : Valid M)
@@ -351,9 +375,11 @@ theorem dropped_cause_no_effect (M : Writes W Row Col) (valid : Valid M)
     unfold base guard
     split
     · rfl
-    · cases hp : prior w r with
-      | none => simp
-      | some cause => simp
+    · split
+      · rfl
+      · cases hp : prior w r with
+        | none => simp
+        | some cause => simp
   have h := DataDependency.dropped_stays_dropped
     (DataDependency.authoredState M valid p (base (guard P E D prior))) w r denied
   simp [DataDependency.effective, h]

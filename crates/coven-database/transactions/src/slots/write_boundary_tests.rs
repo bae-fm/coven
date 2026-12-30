@@ -1,8 +1,8 @@
 use super::{record_coverage, retained, selected, BoundaryRule, WriteBoundary};
+use coven_database_base::judgement::ChangeVerdict;
 use coven_database_base::{Boundary, DbError, StoreVersion};
 use coven_database_domains::test_support::{coven_connection, coven_tables};
 use coven_format::admin::SnapshotId;
-use coven_format::snapshot_rows::ChangeVerdict;
 use coven_format::write::{WriteDisposition, WriteHeader};
 use coven_foundation::id_source::{CircleId, DeviceId};
 use coven_merge::{slot, Audience};

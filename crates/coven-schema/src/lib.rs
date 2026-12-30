@@ -149,8 +149,8 @@ mod write_commit_schema;
 #[path = "write_headers_schema.rs"]
 mod write_headers_schema;
 #[macro_use]
-#[path = "write_sources_schema.rs"]
-mod write_sources_schema;
+#[path = "past_changes_schema.rs"]
+mod past_changes_schema;
 #[macro_use]
 #[path = "written_values_schema.rs"]
 mod written_values_schema;
@@ -196,7 +196,7 @@ macro_rules! coven_tables {
         coven_raises_tables!($visit);
         coven_merge_store_tables!($visit);
         coven_write_headers_tables!($visit);
-        coven_authored_sources_tables!($visit);
+        coven_past_changes_tables!($visit);
         coven_forgetting_tables!($visit);
         coven_ownership_tables!($visit);
         coven_published_tables!($visit);

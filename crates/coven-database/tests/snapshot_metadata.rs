@@ -22,6 +22,7 @@ fn write(device: u64, number: u64, slot: u64, through: u64, milliseconds: u64) -
         slot: coven_merge::slot(slot),
         timestamp: Timestamp::new(milliseconds, 0, DeviceId(device)).unwrap(),
         read_through: through,
+        schema_version: 1,
     }
 }
 

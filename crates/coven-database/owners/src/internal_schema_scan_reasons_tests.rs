@@ -161,8 +161,7 @@ mod fixture {
      INSERT INTO coven_files SELECT 'file_' || i,audience,1,zeroblob(32),'device 1','files' FROM fixture;
      INSERT INTO _coven_install_fixture SELECT key,audience,counter(1),device,n,1,x'00',device,n,key,audience,counter(1),1,NULL FROM fixture;
      INSERT INTO _coven_install_generations SELECT tab,key,audience,counter(1),device,n FROM fixture;
-     INSERT INTO _coven_install_parts SELECT CAST(device || n AS BLOB),audience,x'00' FROM fixture;
-     INSERT INTO _coven_install_authored SELECT CAST(device || n AS BLOB),audience,tab,key,x'00',NULL,NULL FROM fixture;
+     INSERT INTO _coven_install_past SELECT device,n,tab,key,audience,n,NULL,NULL,NULL,NULL FROM fixture;
      INSERT INTO _coven_install_before SELECT tab,key,audience,i%2 FROM fixture;
      INSERT INTO _coven_install_region SELECT tab,key,audience FROM fixture WHERE i%16=0;
      INSERT INTO _coven_download_replaced SELECT DISTINCT audience FROM fixture WHERE i<=4;
@@ -174,7 +173,7 @@ mod fixture {
         coven_database_domains::history::published::fill_for_plans(&db);
         coven_database_domains::sending::claim::fill_for_plans(&db);
         coven_database_domains::merge::loss_record::fill_for_plans(&db);
-        coven_database_domains::history::write_sources::fill_for_plans(&db);
+        coven_database_domains::history::past_changes::fill_for_plans(&db);
         coven_database_domains::history::forget_records::fill_for_plans(&db);
         coven_database_domains::store::ownership::fill_for_plans(&db);
         crate::database::file_database::cache::tests::fill_for_plans(&db);

@@ -4,19 +4,19 @@
 //! §18.5, §18.6).
 #![cfg(feature = "test-utils")]
 use coven_database::test_support::snapshots;
-use coven_database::{
-    types, DatabaseBuilder, DbError, Migration, OldWrites, RowIdentity, StoreDatabase, SyncedTable,
-};
+use coven_database::{types, Migration, OldWrites};
+use coven_format::admin::StoreChange;
 use coven_format::snapshot::SnapshotRecord;
-use coven_format::snapshot_rows::AuthoredRecord;
-use coven_format::{admin::StoreChange, write::WriteHeader};
-use coven_foundation::{files::StoreDirectories, id_source::CircleId, task::HeardBugs};
+use coven_foundation::id_source::CircleId;
 use coven_merge::Audience;
 use coven_storage::{test_utils::Faults, ObjectPath, StorageError, StorageFailure};
+use coven_sync::test_support::app_updates::{
+    self, convert, each_reads, edit, group_migration, group_tables, open, raise, read, send,
+    settle, three_updated, update_app, Installs, Raises,
+};
 use coven_sync::test_support::group::{refuse_snapshots, Device, Group};
 use coven_sync_base::SyncError;
-use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
-use std::sync::Arc;
+use coven_sync_sequence::test_support::MadeStores;
 
 /// What the breaking migration to version 3 does with the titles and colors
 /// of notes and pins.
@@ -45,22 +45,15 @@ struct App {
     installs: Installs,
 }
 
-/// What raises an audience that the app's migration changed.
-#[derive(Clone, Copy, PartialEq)]
-enum Raises {
-    /// The test, with [`raise`], at the time it chooses.
-    ByTheTest,
-    /// The device's passes.
-    InPasses,
-}
-
-/// What the app opens.
-#[derive(Clone, Copy, PartialEq)]
-enum Installs {
-    /// An installation that is in the store.
-    Update,
-    /// A new installation, which loads the store next.
-    Join,
+impl From<App> for app_updates::App {
+    fn from(app: App) -> Self {
+        Self {
+            tables: group_tables(),
+            migrations: app.migrations(),
+            raises: app.raises,
+            installs: app.installs,
+        }
+    }
 }
 
 impl App {
@@ -75,13 +68,6 @@ impl App {
     }
     fn raising_in_passes(self) -> Self {
         Self { raises: Raises::InPasses, ..self }
-    }
-
-    fn tables() -> Vec<SyncedTable> {
-        vec![
-            SyncedTable::new("notes", RowIdentity::SharedKey),
-            SyncedTable::new("pins", RowIdentity::IndependentUuid).audience_column("audience"),
-        ]
     }
 
     /// The breaking migration to version 3, over the rows it finds and over a
@@ -116,21 +102,13 @@ impl App {
     fn migrations(self) -> Vec<Migration> {
         let (third, old_writes) = self.third();
         [
-            Migration::addition(
-                1,
-                "notes",
-                "CREATE TABLE notes(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
-                 CREATE TABLE pins(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
-                   title TEXT NOT NULL);
-                 CREATE TABLE deeds(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
-                   title TEXT NOT NULL)",
-            ),
+            group_migration(),
             Migration::addition(
                 2,
                 "color",
                 "ALTER TABLE notes ADD COLUMN color TEXT; ALTER TABLE pins ADD COLUMN color TEXT",
             ),
-            Migration::breaking(3, "breaking", third, old_writes, Self::tables()),
+            Migration::breaking(3, "breaking", third, old_writes, group_tables()),
             Migration::addition(4, "tags", "CREATE TABLE tags(id TEXT PRIMARY KEY NOT NULL)"),
             Migration::breaking(
                 5,
@@ -143,7 +121,7 @@ impl App {
                         }
                     }
                 }),
-                Self::tables(),
+                group_tables(),
             ),
         ]
         .into_iter()
@@ -152,167 +130,26 @@ impl App {
     }
 }
 
-/// A converter that runs `change` on each row change of a late old write.
-fn convert(change: impl Fn(&mut coven_database::RowChange) + Send + Sync + 'static) -> OldWrites {
-    OldWrites::Convert(Arc::new(move |row| {
-        change(row);
-        Ok(())
-    }))
-}
-
-/// Open the installation in `temp` with `app`.
-async fn open(
-    group: &Group,
-    temp: tempfile::TempDir,
-    identity: coven_crypto::MemberIdentity,
-    app: App,
-) -> Device {
-    let directory =
-        StoreDirectories::new(temp.path().into(), HeardBugs::shared()).store_dir(&group.store);
-    let mut database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
-        .sync_functions(coven_sync_base::sync_functions())
-        .synced_tables(App::tables())
-        .migrations(app.migrations());
-    if app.raises == Raises::InPasses {
-        database =
-            database.migration_operation(coven_sync_retention::Retention::migration_operation);
-    }
-    if app.installs == Installs::Join {
-        database = database.loading_store();
-    }
-    let database = database.open().await.unwrap();
-    group
-        .attach(temp, identity, Some(group.ring.clone()), group.storage.for_device(), database)
-        .await
-}
-
-/// Close `device` and open it again with `app`.
-async fn update_app(group: &Group, device: Device, app: App) -> Device {
-    device.database().close().await.unwrap();
-    open(group, device._temp, device.identity, app).await
-}
-
 /// The devices of Ana, Ben and Carol, each its own admin's, in a new group. Each has read
 /// a note titled 'FIRST', and runs the app before the breaking migration. That
 /// migration leaves the title as it is, so no migration's write sets it.
 async fn three(breaking: Breaking) -> (Group, [Device; 3]) {
     static NOTED: MadeStores = MadeStores::new();
     let group = Group::new();
-    let (made, ()) = NOTED
-        .copy_into(&group, |storage| async move {
-            let group = Group::on(storage);
-            let (ana, ben) = (group.device(1).await, group.device(2).await);
-            let carol = group.device(3).await;
-            group.create(&ana).await;
-            group.admit(&ana, &ben).await;
-            group.admit(&ana, &carol).await;
-            // What the update does to the rows is the same for every breaking
-            // migration.
-            let app = App::old(Breaking::Upper);
-            let ana = update_app(&group, ana, app).await;
-            let ben = update_app(&group, ben, app).await;
-            let carol = update_app(&group, carol, app).await;
-            edit(&ana, "INSERT INTO notes(id,title) VALUES('note','FIRST')").await;
-            for device in [&ana, &ben, &carol] {
+    // What the update does to the rows is the same for every breaking migration.
+    let devices = three_updated(
+        &NOTED,
+        &group,
+        || App::old(breaking),
+        async |devices| {
+            edit(devices[0], "INSERT INTO notes(id,title) VALUES('note','FIRST')").await;
+            for device in devices {
                 device.sync.pass().await.unwrap();
             }
-            group.made([&ana, &ben, &carol], ()).await
-        })
-        .await;
-    let [ana, ben, carol] = made;
-    let app = App::old(breaking);
-    let open_copy =
-        async |copied: CopiedInstallation| open(&group, copied.temp, copied.identity, app).await;
-    let devices = [open_copy(ana).await, open_copy(ben).await, open_copy(carol).await];
+        },
+    )
+    .await;
     (group, devices)
-}
-
-/// Run `sql` as one write of `device`'s app, and give the header of the write
-/// that waits for it.
-async fn edit(device: &Device, sql: impl Into<String>) -> WriteHeader {
-    let sql = sql.into();
-    device
-        .database()
-        .write(move |db| {
-            for statement in sql.split(';') {
-                db.execute(statement, [])?;
-            }
-            Ok(())
-        })
-        .await
-        .unwrap();
-    waiting(device).await.pop().unwrap()
-}
-
-/// The headers of the writes that `device` hasn't sent.
-async fn waiting(device: &Device) -> Vec<WriteHeader> {
-    let frames = device.database().waiting_snapshot_headers().await.unwrap();
-    frames.into_iter().map(|frame| frame.header).collect()
-}
-
-/// Send each write that `device` can send.
-async fn send(device: &Device) {
-    device.sync.pass().await.unwrap();
-    assert!(waiting(device).await.is_empty());
-}
-
-/// Raise each audience that `device` still has to raise and has sent the
-/// migration's write for, unless its passes do. Another device's raise, which a
-/// raise reads first, leaves less to raise.
-async fn raise(device: &Device) {
-    if !device.database().operations().await.unwrap().is_empty() {
-        return;
-    }
-    for capture in device.database().raise_captures().await.unwrap() {
-        let left = device.database().raise_captures().await.unwrap();
-        let unsent = waiting(device).await;
-        if left.iter().any(|left| left.audience == capture.audience)
-            && unsent.iter().all(|header| header.position > capture.through)
-        {
-            let operations = device.sync.operations();
-            operations.raise_schema(capture.audience, capture.version).await.unwrap();
-        }
-    }
-}
-
-/// Run passes and raises on `devices` until each has sent its writes and read
-/// the others'.
-async fn settle(devices: &[&Device]) {
-    for _ in 0..4 {
-        for device in devices {
-            device.sync.pass().await.unwrap();
-            raise(device).await;
-        }
-    }
-    for device in devices {
-        assert!(waiting(device).await.is_empty());
-        let captures = device.database().raise_captures().await.unwrap();
-        assert!(captures.is_empty(), "{captures:?}");
-    }
-}
-
-/// The one column that `sql` reads, with NULL as "none".
-async fn read(database: &StoreDatabase, sql: impl Into<String>) -> Vec<String> {
-    let sql = sql.into();
-    database
-        .read(move |db| -> Result<_, DbError> {
-            Ok(db.query(&sql, [], |row| row.get::<_, Option<String>>(0))?)
-        })
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|value| value.unwrap_or_else(|| "none".into()))
-        .collect()
-}
-
-/// Check that each device reads `expected` with `sql`, and close them.
-async fn each_reads(devices: Vec<Device>, sql: &str, expected: &[&str]) {
-    let mut shown = Vec::new();
-    for device in &devices {
-        shown.push(read(device.database(), sql).await);
-        device.database().close().await.unwrap();
-    }
-    assert_eq!(shown, vec![expected.to_vec(); devices.len()]);
 }
 
 const TITLES: &str = "SELECT title FROM notes ORDER BY id";
@@ -713,11 +550,11 @@ async fn a_circle_deleted_before_its_raise_stops_nothing() {
     }
     for device in [&ana, &ben, &carol] {
         assert!(read(device.database(), PINS).await.is_empty());
-        let kept = kept_writes(device).await;
+        let past = past_writes(device).await;
         // Each device's last edit had read the slot where Ben's first edit
         // replaced Ana's. Only Ben's last one had read past Ana's second.
-        assert!(!kept.contains(&titles[0]), "{kept:?}");
-        assert!(kept.contains(&titles[3]), "{kept:?}");
+        assert!(!past.contains(&titles[0]), "{past:?}");
+        assert!(past.contains(&titles[3]), "{past:?}");
     }
     each_reads(vec![ana, ben, carol], TITLES, &["last"]).await;
 }
@@ -825,12 +662,12 @@ coven_foundation::test_cases! {
     a_queued_old_edit_of_a_circle_its_author_left_before_the_update_counts(Gone::AnaRemovedBen);
 }
 
-/// The writes that `device` keeps a record of in the store.
-async fn kept_writes(device: &Device) -> std::collections::BTreeSet<coven_merge::WriteId> {
+/// The writes that `device` keeps an entry of a past change of, in the store.
+async fn past_writes(device: &Device) -> std::collections::BTreeSet<coven_merge::WriteId> {
     let id = snapshots::id(Audience::Store);
     let (_, records) = snapshots::decode(&snapshots::capture(device.database(), id).await);
     let parts = records.into_iter().filter_map(|record| match record {
-        SnapshotRecord::Authored(AuthoredRecord::Part(part)) => Some(part.header.position),
+        SnapshotRecord::PastChange(past) => Some(past.change.write),
         _ => None,
     });
     parts.collect()

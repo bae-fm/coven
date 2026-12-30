@@ -167,7 +167,7 @@ pub(crate) async fn snapshot_growth() {
             case.delete,
             sections[section::MERGE],
             sections[section::LOSS],
-            sections[section::AUTHORED],
+            sections[section::PAST_CHANGE],
             sections.iter().sum::<u64>(),
             snapshots,
             slots,

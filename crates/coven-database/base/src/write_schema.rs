@@ -122,6 +122,11 @@ impl WriteSchema {
             .map_or(crate::WritePermission::Anyone, |d| d.permission)
     }
 
+    /// Whether the rows of any table have owners.
+    pub fn has_owners(&self) -> bool {
+        self.declarations.iter().any(|d| d.permission == crate::WritePermission::Owner)
+    }
+
     /// The schema version from which `table`'s rows have owners, when it is
     /// an `owner_only()` table: zero for one that has had them since it
     /// began to sync.

@@ -3,7 +3,9 @@ use coven_database::test_support::judging::{deliver, member, value, Pair, ANA, B
 use coven_database::test_support::records;
 use coven_database::test_support::{count, sql};
 use coven_database::test_support::{database_error, TestStore};
-use coven_database_base::{DbError, OldWrites, RowAuthorizationFailure, RowIdentity, SyncedTable};
+use coven_database_base::{
+    DbError, OldWrites, RowAuthorizationFailure, RowIdentity, SyncedTable, WritePermission,
+};
 use coven_database_transactions::Migration;
 use coven_format::admin::MemberRole;
 
@@ -224,6 +226,10 @@ async fn a_members_migration_stays_once_its_write_lands(limited: fn(SyncedTable)
     coven_database::test_support::publish(&ben).await.unwrap();
     assert_eq!(title(), Some("FIRST".into()));
     assert_eq!(ben.lost_values().await.unwrap(), []);
+    // The evidence of Ana's insert and of the migration's write: a snapshot
+    // proves authorship in a table with owners alone.
+    let kept = if tables()[0].permission == WritePermission::Owner { 2 } else { 0 };
+    assert_eq!(count(&ben, "_coven_write_evidence"), kept);
     for db in [ana, ben] {
         db.close().await.unwrap();
     }

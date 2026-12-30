@@ -142,9 +142,33 @@ impl StoreDatabase {
     pub async fn receive(&self, write: DownloadedWrite) -> Result<ApplyOutcome, DbError> {
         self.receive_stream(stream(write), || Ok(())).await
     }
+    /// Receive `write`, with `writers` the devices that can still write.
+    pub async fn receive_among(
+        &self,
+        write: DownloadedWrite,
+        writers: coven_database_domains::Writers,
+    ) -> Result<ApplyOutcome, DbError> {
+        self.apply_next(stream(write), writers, || Ok(())).await
+    }
+
+    /// Receive `write` in the next slot, or again in its own, while an idle
+    /// device can still write.
     pub async fn receive_stream<R, F>(
         &self,
         write: DownloadedWriteStream<R>,
+        authenticate: F,
+    ) -> Result<ApplyOutcome, DbError>
+    where
+        R: std::io::Read + Send + 'static,
+        F: FnOnce() -> Result<(), DbError> + Send + 'static,
+    {
+        self.apply_next(write, crate::test_utils::idle_writers(), authenticate).await
+    }
+
+    async fn apply_next<R, F>(
+        &self,
+        write: DownloadedWriteStream<R>,
+        writers: coven_database_domains::Writers,
         authenticate: F,
     ) -> Result<ApplyOutcome, DbError>
     where
@@ -182,7 +206,7 @@ impl StoreDatabase {
                     writes: vec![write],
                 },
             },
-            crate::test_utils::idle_writers(),
+            writers,
             authenticate,
         )
         .await

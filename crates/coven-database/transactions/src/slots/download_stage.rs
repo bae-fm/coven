@@ -5,6 +5,7 @@ use coven_database_base::write_encoding::{decoded, encoded};
 use coven_database_base::write_rows::AppView;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::history::past_changes::End;
 use coven_database_domains::merge::merge_store::MergeStore;
 use coven_database_domains::staging::staged_rows::{put_values, records_table};
 use coven_format::{
@@ -32,14 +33,12 @@ pub fn ignored(
     ))
 }
 
-/// Keep one streamed frame: its original record, checked and retained as
-/// evidence, or a dismissal for after the write's rows. Nothing merges until
-/// the whole write is judged, since a foreign-key action and its causes can
-/// be anywhere in it (§9.6).
+/// Stage one streamed frame: its original record, or a dismissal for after the
+/// write's rows. Nothing is checked or merges until the whole write is
+/// staged, since a foreign-key action and its causes can be anywhere in it
+/// (§9.6), and a check of its sources reads the rows as they are before it.
 pub fn frame(
     database: &StoreSql,
-    call: &StoreCall<'_>,
-    form: &coven_database_domains::history::write_sources::KeptForm<'_>,
     header: &WriteHeader,
     ignored: bool,
     frame: WriteFrame,
@@ -59,10 +58,40 @@ pub fn frame(
             return Ok(());
         }
     };
-    if !ignored {
-        coven_database_domains::history::write_sources::validate(database, call, header, record)?;
+    coven_database_domains::staging::staged_rows::stage_record(database, header, record)
+}
+
+/// Check what the staged records of `opened` say their write built on, against
+/// the rows as they are before it (§9.5). A boundary's ignored part isn't
+/// checked (§19.4).
+fn validate(
+    database: &StoreSql,
+    call: &StoreCall<'_>,
+    header: &WriteHeader,
+    opened: &[Audience],
+) -> Result<(), DbError> {
+    for audience in opened {
+        if ignored(database, header, audience)? {
+            continue;
+        }
+        database.for_each::<_, DbError>(
+            &format!(
+                "SELECT record FROM {records} WHERE write_id=?1 AND audience=?2 ORDER BY table_name,key",
+                records = records_table(header)
+            ),
+            params![merge_fields::encode_write_id(&header.position)?, audience],
+            |r| {
+                let record = OriginalRow::decode(&r.get::<_, Vec<u8>>(0)?)?;
+                coven_database_domains::history::write_sources::validate(
+                    database,
+                    call,
+                    header,
+                    record.record(),
+                )
+            },
+        )?;
     }
-    coven_database_domains::history::write_sources::retain(database, call, form, header, record)
+    Ok(())
 }
 
 /// Judge the whole streamed write, then stage each opened part's admitted
@@ -74,10 +103,9 @@ pub fn frame(
 /// `ahead` is the breaking version a rebuild's write above its database's
 /// version needs: every part of it is frozen as lost values.
 ///
-/// A write landing in `slot` marks when each change it replaces stopped
-/// being current, and when each of its own that never became current
-/// stopped (§16.7). A queued write folded over the counted state has no slot
-/// and marks nothing: what it replaces is current still in the counted state.
+/// Each accepted change that then holds nothing of its row gets an entry
+/// (§9.5), ending where a write landing in `slot` ends one, or, for a queued
+/// write folded over the landed rows, which has no slot, as the queue's.
 pub fn stage(
     database: &StoreSql,
     call: &StoreCall<'_>,
@@ -88,6 +116,7 @@ pub fn stage(
     ahead: Option<u32>,
     selected: impl Fn(&Audience) -> Result<bool, DbError>,
 ) -> Result<(), DbError> {
+    validate(database, call, header, opened)?;
     let mut captured = Vec::new();
     for audience in crate::migrations::captured_changes::audiences(database, call, header)? {
         if selected(&audience)? {
@@ -107,11 +136,18 @@ pub fn stage(
     )?;
     let write = merge_fields::encode_write_id(&header.position)?;
     for audience in opened {
-        let landing = slot
-            .map(|slot| {
-                coven_database_domains::history::forget_records::landing(database, audience, slot)
-            })
-            .transpose()?;
+        let end = match slot {
+            Some(slot) => End::Landed(coven_database_domains::history::forget_records::landing(
+                database, audience, slot,
+            )?),
+            None => End::Queued(header.position.number),
+        };
+        let leaves = slot.is_some()
+            && coven_database_domains::history::authorship::keeps_leaves(
+                database,
+                header.position,
+                audience,
+            )?;
         // One record at a time, past the last: admitting it updates its row.
         // Before the first, the last is below every record, since no table's
         // name is empty. The row value alone bounds the read, so SQLite seeks
@@ -129,71 +165,59 @@ pub fn stage(
             .pop()
         {
             last = (table, key);
-            let (table, key) = &last;
             let mut part = WritePart {
                 audience: audience.clone(),
                 rows: Vec::new(),
                 executions: Vec::new(),
                 dismissals: Vec::new(),
             };
+            let mut accepted = None;
             match OriginalRow::decode(&bytes)? {
-                OriginalRow::Change(row) => part.rows.push(row),
+                OriginalRow::Change(row) => {
+                    if interpreter.accepts(&row.row)? {
+                        accepted = Some(row.clone());
+                    }
+                    part.rows.push(row);
+                }
                 OriginalRow::Execution(execution) => part.executions.push(execution),
             }
-            // A change of a write landing in a slot that isn't current once
-            // staged never became current: it stops as it lands.
-            let Some(part) = interpreter.part(part)? else {
-                if let Some(landing) = landing {
-                    coven_database_domains::history::forget_records::stopped_at(
-                        database,
-                        header.position,
-                        audience,
-                        table,
-                        key,
-                        landing,
-                    )?;
+            // The leaves that prove who made a cell or a listed creation stay;
+            // the others go (format.md D7.5).
+            let settle = |row: &RowId| {
+                if !leaves {
+                    return Ok(());
                 }
+                let listed =
+                    coven_database_domains::store::ownership::lists(database, call, header, row)?;
+                coven_database_domains::history::authorship::settle(
+                    database,
+                    header.position,
+                    row,
+                    accepted.is_some(),
+                    listed,
+                )
+            };
+            let changed = part.rows.first().map(|change| change.row.clone());
+            let Some(part) = interpreter.part(part)? else {
+                changed.iter().try_for_each(settle)?;
                 continue;
             };
             let record = WriteRecord { header: header.clone(), parts: vec![part] };
             let store = MergeStore::from_staged(database, call, &schema.schema);
             let updates = store.apply(&record)?;
-            if let Some(landing) = landing {
+            if slot.is_some() {
                 for (row, update) in &updates {
-                    let before = store.row(row)?.state;
-                    coven_database_domains::history::forget_records::stopped(
-                        database,
-                        call,
-                        header.position,
-                        &before,
-                        &update.state,
-                        landing,
-                    )?;
                     coven_database_domains::history::forget_entries::changed(
                         database,
-                        &before,
+                        &store.row(row)?.state,
                         &update.state,
                     )?;
                 }
             }
             coven_database_domains::merge::write_commit::commit(
-                database, call, &record, &store, &updates,
+                database, call, schema, &record, &accepted, &store, &updates, end,
             )?;
-            if let Some(landing) = landing {
-                if !coven_database_domains::history::forget_records::applied(
-                    header.position,
-                    updates.values().map(|update| &update.state),
-                ) {
-                    coven_database_domains::history::forget_records::stopped_at(
-                        database,
-                        header.position,
-                        audience,
-                        table,
-                        key,
-                        landing,
-                    )?;
-                }
-            }
+            changed.iter().try_for_each(settle)?;
             for (row, update) in updates {
                 put_values(database, &row, &update.state)?;
             }

@@ -4,6 +4,7 @@ pub mod authorship;
 pub mod forget_entries;
 pub mod forget_records;
 pub mod own_states;
+pub mod past_changes;
 pub mod published;
 pub mod removal_view;
 pub mod shared_reads;

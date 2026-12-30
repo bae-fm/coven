@@ -2,15 +2,18 @@ import CovenMerge.ReferenceSetters
 import CovenMerge.DataDependency
 
 /-!
-# Forgetting a kept record no write that can still arrive names
+# Forgetting a past change no write that can still arrive names
 
-A device keeps each accepted change's record so that a later write naming it
-as a source (§9.5) can be judged. A change is *current* while it supplies its
+A device judges a later write's sources (§9.5) from what it knows of past
+changes. This file's model has a record of each accepted change, with the slot
+at which it stopped being current. Coven keeps the row itself and an entry for
+each change that stopped (`RowRecord.lean`), and `tracks_counts` there proves
+that both give the same verdicts. A change is *current* while it supplies its
 row's generation or sets one of the row's present cells; only a current
 change can be named by a genuine write, since a write names the generation
 source and the setters of the cells it replaces in its author's state.
 
-This file proves the rule that lets a record go:
+This file proves the rule that lets a record, and so an entry, go:
 
 * `stopped_stays`: a change that stopped being current never becomes
   current again, whatever writes are applied after.

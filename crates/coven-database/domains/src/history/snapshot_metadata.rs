@@ -29,7 +29,7 @@ pub struct SnapshotMetadata<'a> {
 
 /// The applied writes of the snapshot staged as `?1`, as [`applied`] reads
 /// them.
-pub const STAGED_WRITES: &str = "SELECT device,number,timestamp,read_through,slot FROM temp._coven_snapshot_writes WHERE source=?1";
+pub const STAGED_WRITES: &str = "SELECT device,number,timestamp,read_through,slot,schema_version FROM temp._coven_snapshot_writes WHERE source=?1";
 
 /// The source of the snapshot a loading transaction is installing.
 pub const INSTALLING: i64 = 0;
@@ -37,7 +37,7 @@ pub const INSTALLING: i64 = 0;
 /// Create the table of staged snapshots' applied writes, in the connection's
 /// temporary storage.
 pub fn create_table(db: &StoreSql) -> Result<(), DbError> {
-    Ok(db.batch("CREATE TEMP TABLE _coven_snapshot_writes(source INTEGER NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL,timestamp BLOB NOT NULL,read_through BLOB NOT NULL,slot BLOB NOT NULL,PRIMARY KEY(source,device,number)) WITHOUT ROWID")?)
+    Ok(db.batch("CREATE TEMP TABLE _coven_snapshot_writes(source INTEGER NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL,timestamp BLOB NOT NULL,read_through BLOB NOT NULL,slot BLOB NOT NULL,schema_version INTEGER NOT NULL,PRIMARY KEY(source,device,number)) WITHOUT ROWID")?)
 }
 
 /// Forget the applied writes of the snapshot staged as `source`.
@@ -65,7 +65,7 @@ impl<'a> SnapshotMetadata<'a> {
     }
     /// Keep `write`'s metadata with a snapshot being staged.
     pub fn stage(&self, write: &AppliedWrite) -> Result<(), DbError> {
-        self.database.execute("INSERT INTO temp._coven_snapshot_writes(source,device,number,timestamp,read_through,slot) VALUES(?1,?2,?3,?4,?5,?6)", params![self.source,write.id.device,write.id.number.to_be_bytes().as_slice(),encoded(merge_fields::encode_timestamp(&write.timestamp))?,write.read_through.to_be_bytes().as_slice(),write.slot.get().to_be_bytes().as_slice()])?;
+        self.database.execute("INSERT INTO temp._coven_snapshot_writes(source,device,number,timestamp,read_through,slot,schema_version) VALUES(?1,?2,?3,?4,?5,?6,?7)", params![self.source,write.id.device,write.id.number.to_be_bytes().as_slice(),encoded(merge_fields::encode_timestamp(&write.timestamp))?,write.read_through.to_be_bytes().as_slice(),write.slot.get().to_be_bytes().as_slice(),write.schema_version])?;
         Ok(())
     }
 
@@ -159,6 +159,7 @@ pub fn applied(r: &sqlive::rusqlite::Row<'_>) -> sqlive::rusqlite::Result<Applie
         timestamp: decoded(merge_fields::decode_timestamp(&r.get::<_, Vec<u8>>(2)?))?,
         read_through: counter(r.get(3)?)?,
         slot: slot_counter(r.get(4)?)?,
+        schema_version: r.get(5)?,
     })
 }
 

@@ -93,6 +93,7 @@ fn applied_write_and_loss_fields_match_snapshot_records() {
                 assert_eq!(<Slot as Wire>::get(&mut input).unwrap(), write.slot);
                 take_field(&mut input, &write.timestamp, encode_timestamp, decode_timestamp);
                 assert_eq!(u64::get(&mut input).unwrap(), write.read_through);
+                assert_eq!(u32::get(&mut input).unwrap(), write.schema_version);
                 input.finish().unwrap();
             }
             SnapshotRecord::Loss(loss) => {
@@ -102,20 +103,23 @@ fn applied_write_and_loss_fields_match_snapshot_records() {
                 );
                 input.finish().unwrap();
             }
-            SnapshotRecord::Authored(crate::snapshot_rows::AuthoredRecord::Part(_)) => {}
-            SnapshotRecord::Authored(crate::snapshot_rows::AuthoredRecord::Change(authored)) => {
-                // The verdict is stored locally with the same bytes it holds
-                // before the stop slot it ends with.
-                let verdict = encode_change_verdict(&authored.verdict).unwrap();
-                let stop = match authored.stop {
-                    None => vec![0],
-                    Some(crate::snapshot_rows::Stop::At(slot)) => {
-                        [&[1, 0][..], &slot.get().to_be_bytes()].concat()
+            SnapshotRecord::PastChange(past) => {
+                // A reference is stored locally with the bytes it has here.
+                let ended = match past.ended {
+                    crate::snapshot_rows::Stop::At(slot) => {
+                        [&[0][..], &slot.get().to_be_bytes()].concat()
                     }
-                    Some(crate::snapshot_rows::Stop::Pending) => vec![1, 1],
+                    crate::snapshot_rows::Stop::Pending => vec![1],
                 };
-                assert!(bytes.ends_with(&[verdict.as_slice(), &stop].concat()));
-                assert_eq!(decode_change_verdict(&verdict).unwrap(), authored.verdict);
+                let written = match &past.reference {
+                    None => vec![0],
+                    Some(lost) => {
+                        let bytes = encode_reference(&lost.written).unwrap();
+                        assert_eq!(decode_reference(&bytes).unwrap(), lost.written);
+                        bytes
+                    }
+                };
+                assert!(bytes.ends_with(&[written, ended].concat()));
             }
             SnapshotRecord::Column(_)
             | SnapshotRecord::Merge(_)
@@ -201,10 +205,7 @@ fn field_codecs_refuse_invalid_values_and_noncanonical_bytes() {
         decode_rules(&[0, 1, 0, 1]),
         Err(Error::Limit { field: "collection", actual: 65_537, maximum: crate::wire::MAX_ITEMS })
     );
-    assert_eq!(
-        decode_change_verdict(&[255]),
-        Err(Error::UnknownTag { field: "change verdict", tag: 255 })
-    );
+    assert_eq!(decode_kept_leaf(&[255]), Err(Error::UnknownTag { field: "kept leaf", tag: 255 }));
 }
 
 #[test]
@@ -289,28 +290,16 @@ fn unique_identity_retains_terms_order_and_partial_predicate() {
     }
 }
 #[test]
-fn schema_loss_uses_a_positive_u32_while_reset_ignores_retain_their_entry() {
-    use crate::snapshot_rows::ChangeVerdict;
+fn schema_loss_uses_a_positive_u32() {
     let write = WriteId { device: DeviceId(1), number: 1 };
     for version in [1, u32::MAX] {
         let bytes = encode_exclusion(write, version).unwrap();
         assert_eq!(&bytes[16..], version.to_be_bytes());
         assert_eq!(decode_exclusion(&bytes).unwrap(), (write, version));
-        let verdict = ChangeVerdict::Excluded(version);
-        let bytes = encode_change_verdict(&verdict).unwrap();
-        assert_eq!(bytes, [vec![2], version.to_be_bytes().to_vec()].concat());
-        assert_eq!(decode_change_verdict(&bytes).unwrap(), verdict);
     }
-    // Resets create no losses; an ignored change keeps the reset's entry.
-    let entry = slot(u64::MAX);
-    let bytes = encode_change_verdict(&ChangeVerdict::Ignored(entry)).unwrap();
-    assert_eq!(bytes[0], 5);
-    assert_eq!(decode_change_verdict(&bytes).unwrap(), ChangeVerdict::Ignored(entry));
     for error in [
         encode_exclusion(write, 0).unwrap_err(),
         decode_exclusion(&[[0; 7].as_slice(), &[1], &[0; 7], &[1], &[0; 4]].concat()).unwrap_err(),
-        encode_change_verdict(&ChangeVerdict::Excluded(0)).unwrap_err(),
-        decode_change_verdict(&[2, 0, 0, 0, 0]).unwrap_err(),
     ] {
         assert_eq!(
             error,

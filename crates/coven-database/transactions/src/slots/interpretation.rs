@@ -1,15 +1,15 @@
 //! The received interpretation of authenticated original changes: each
 //! part's direct admission by the selected boundaries and the slot cut-off, then every admitted change's permission and data sources (§9.5,
-//! §9.6, §14.1, §18.6, §19.4). The original changes keep their kept
-//! records (format.md D7.3); only this interpretation reaches the merge.
+//! §9.6, §14.1, §18.6, §19.4). Only this interpretation reaches the merge.
+use coven_database_base::judgement::ChangeVerdict;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_database_domains::history::own_states::Captured;
+use coven_database_domains::merge::merge_store::MergeStore;
 use coven_format::{
     loss::LossCause,
-    snapshot_rows::ChangeVerdict,
     write::{OriginalRow, RowChange, WriteDisposition, WriteHeader, WritePart},
     write_sources::ChangeId,
 };
@@ -66,8 +66,8 @@ pub struct Interpreter<'a> {
 
 impl<'a> Interpreter<'a> {
     /// Judge every change of the write's parts in `audiences`, whose original
-    /// records the caller has staged. Changes in other parts this device
-    /// holds keep the verdicts already recorded for them.
+    /// records the caller has staged. This device's migration write can have
+    /// records in other audiences too, whose changes it made as it migrated.
     pub fn new(
         database: &'a StoreSql,
         call: &'a StoreCall<'a>,
@@ -161,6 +161,7 @@ impl<'a> Interpreter<'a> {
             call,
             schema,
             header.schema_version,
+            MergeStore::from_staged(database, call, &schema.schema),
         )?;
         coven_database_domains::judging::judge::visit_write(database, header, |record| {
             let row = record.row().clone();
@@ -194,14 +195,20 @@ impl<'a> Interpreter<'a> {
                 Some(PartAdmission::Refused) => {
                     fixed.insert(row, ChangeVerdict::Refused);
                 }
+                None if header.disposition == WriteDisposition::Migration => (),
                 None => {
-                    let verdict =
-                        coven_database_domains::judging::judge::stored(database, header, &row)?;
-                    fixed.insert(row, verdict);
+                    return Err(DbError::Invariant {
+                        what: "a write's staged records are of the parts it is judged for",
+                    })
                 }
             }
             Ok(())
         })?;
+        #[cfg(any(test, feature = "test-utils"))]
+        for (row, verdict) in &fixed {
+            let write = header.position;
+            call.decided(ChangeId { write, row: row.clone() }, verdict.clone());
+        }
         if judged.is_empty() {
             return Ok(interpreter);
         }
@@ -215,7 +222,12 @@ impl<'a> Interpreter<'a> {
                 migrated: &migrated,
             },
         )?;
-        interpreter.verdicts = verdicts(database, header, &judgement, sources, &fixed)?;
+        interpreter.verdicts = verdicts(database, call, header, &judgement, sources, &fixed)?;
+        #[cfg(any(test, feature = "test-utils"))]
+        for (row, verdict) in &interpreter.verdicts {
+            let write = header.position;
+            call.decided(ChangeId { write, row: row.clone() }, verdict.clone());
+        }
         Ok(interpreter)
     }
 
@@ -234,49 +246,10 @@ impl<'a> Interpreter<'a> {
             return Ok(None);
         }
         match admission {
-            PartAdmission::Refused => {
-                for row in part.records() {
-                    coven_database_domains::history::write_sources::admit(
-                        database,
-                        self.call,
-                        header,
-                        row.row(),
-                        &ChangeVerdict::Refused,
-                    )?;
-                }
-                Ok(None)
-            }
-            PartAdmission::Ignored(entry) => {
-                for row in part.records() {
-                    coven_database_domains::history::write_sources::admit(
-                        database,
-                        self.call,
-                        header,
-                        row.row(),
-                        &ChangeVerdict::Ignored(*entry),
-                    )?;
-                }
-                Ok(None)
-            }
+            PartAdmission::Refused | PartAdmission::Ignored(_) => Ok(None),
             PartAdmission::Excluded(version) => {
                 // Operations alone have no values to keep.
-                for execution in &part.executions {
-                    coven_database_domains::history::write_sources::admit(
-                        database,
-                        self.call,
-                        header,
-                        &execution.row,
-                        &ChangeVerdict::Excluded(*version),
-                    )?;
-                }
                 for change in &part.rows {
-                    coven_database_domains::history::write_sources::admit(
-                        database,
-                        self.call,
-                        header,
-                        &change.row,
-                        &ChangeVerdict::Excluded(*version),
-                    )?;
                     freeze(
                         database,
                         self.call,
@@ -293,28 +266,12 @@ impl<'a> Interpreter<'a> {
                 }))
             }
             PartAdmission::Judged(converts) => {
-                for execution in &part.executions {
-                    coven_database_domains::history::write_sources::admit(
-                        database,
-                        self.call,
-                        header,
-                        &execution.row,
-                        self.verdict(&execution.row)?,
-                    )?;
-                }
                 // Verdicts are decided on the original changes; a change that
                 // does not apply stays frozen in its original shape and never
                 // reaches a converter (E13).
                 let mut applied = Vec::new();
                 for change in std::mem::take(&mut part.rows) {
                     let verdict = self.verdict(&change.row)?;
-                    coven_database_domains::history::write_sources::admit(
-                        database,
-                        self.call,
-                        header,
-                        &change.row,
-                        verdict,
-                    )?;
                     let cause = match verdict {
                         ChangeVerdict::NotAuthorized(reason) => LossCause::NotAuthorized {
                             write: header.position,
@@ -372,10 +329,23 @@ impl<'a> Interpreter<'a> {
         }
     }
 
+    /// Whether `row`'s change is accepted: its part is judged, and nothing
+    /// refuses the change.
+    pub fn accepts(&self, row: &RowId) -> Result<bool, DbError> {
+        Ok(match self.parts.get(&row.audience) {
+            Some(PartAdmission::Judged(converts)) => {
+                (self.header.disposition != WriteDisposition::Migration
+                    || matches!(converts, Interpretation::Captured(_)))
+                    && self.verdict(row)?.accepted()
+            }
+            _ => false,
+        })
+    }
+
     /// What the judgement decided for `row`'s change.
     pub fn verdict(&self, row: &RowId) -> Result<&ChangeVerdict, DbError> {
         self.verdicts.get(row).ok_or(DbError::Invariant {
-            what: "every judged change was retained before its write was judged",
+            what: "every judged change was staged before its write was judged",
         })
     }
 }
@@ -398,11 +368,13 @@ pub fn provenance(record: &OriginalRow) -> Provenance<ChangeId> {
     }
 }
 
-/// Every judged change's verdict (Lean `Admission.guard`): a failed
-/// permission check first, then a fixed admission, then dependence on a
-/// change that does not survive.
+/// Every judged change's verdict (Lean `Admission.guard`): dependence on
+/// another write's change that doesn't count first, since a check may have read
+/// nothing of such a source, then a failed permission check, then dependence on
+/// a change of this write that does not survive.
 pub fn verdicts(
     database: &StoreSql,
+    call: &StoreCall<'_>,
     header: &WriteHeader,
     judgement: &coven_database_base::judgement::Judgement,
     sources: BTreeMap<RowId, Provenance<ChangeId>>,
@@ -412,12 +384,12 @@ pub fn verdicts(
         judgement
             .rows
             .get(row)
-            .ok_or(DbError::Invariant { what: "every retained change of a write is judged" })
+            .ok_or(DbError::Invariant { what: "every staged change of a write is judged" })
     };
     let change = |row: &RowId| ChangeId { write: header.position, row: row.clone() };
     let mut dropped: BTreeSet<ChangeId> = fixed
         .iter()
-        .filter(|(_, verdict)| !verdict.retained())
+        .filter(|(_, verdict)| !verdict.accepted())
         .map(|(row, _)| change(row))
         .collect();
     let mut asked = BTreeSet::new();
@@ -431,8 +403,8 @@ pub fn verdicts(
         for source in provenance.sources() {
             if source.write != header.position
                 && asked.insert(source.clone())
-                && !coven_database_domains::history::write_sources::retained(
-                    database, header, source,
+                && !coven_database_domains::history::past_changes::counts(
+                    database, call, header, source,
                 )?
             {
                 dropped.insert(source.clone());
@@ -444,7 +416,11 @@ pub fn verdicts(
     let mut verdicts = BTreeMap::new();
     for (id, provenance) in judged {
         let checked = checked(&id.row)?;
+        let past = provenance
+            .sources()
+            .any(|source| source.write != header.position && dropped.contains(source));
         let verdict = match &checked.check {
+            _ if past => ChangeVerdict::Dependent(provenance.dropped_sources(&dropped)),
             Err(reason) => ChangeVerdict::NotAuthorized(reason.clone()),
             Ok(()) if dropped.contains(&id) => {
                 ChangeVerdict::Dependent(provenance.dropped_sources(&dropped))

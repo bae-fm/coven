@@ -664,11 +664,13 @@ source and replaced-cell setters at that row. `Authored` requires those
 sources to exist, precede the change and match the generation, incarnation
 and cell they support. `dependencyDecision` implements that predicate;
 `depends_iff` proves its meaning. Missing or malformed evidence cannot become
-an independent change. SQL capture must preserve it. The receiver checks it
-when it judges the change; afterwards a device keeps the change's kept record
-(format.md D7.3) and its verdict, not its sources, so a snapshot carries what
-later checks read: the source's generation, operation, the columns it set and
-its incarnation.
+an independent change. SQL capture must preserve it. A receiver checks that a
+write had read each source that it names, and that the source is a change of the
+same row. For a source that counts it also checks the table, and the column of a
+setter. It doesn't check the source's generation, incarnation or operation, so
+`Authored` is a premise about genuine writes. Afterwards a device stores no
+sources. It keeps an entry for each accepted change that holds nothing of its row
+any more (format.md D7.3), and a snapshot carries those entries.
 
 `effective` leaves causal metadata intact and removes non-retained changes.
 `dropped_stays_dropped`, `dependent_not_retained` and `independent_retained`
@@ -723,7 +725,10 @@ stop slot before it, or which read past that slot itself, gets the same
 decision with the forgotten records removed (`forget`) as with them kept.
 The premise covers each device whose write is still to be judged, the
 forgetting device among them, so a device counts its own last landed write as
-it counts the others'.
+it counts the others'. This model has a record for each accepted change. A device
+stores only the ones that stopped, as entries, and reads the others from the row;
+[B22](#b22-judging-a-source-from-its-row) proves that the verdicts are the same over
+merges of writes.
 
 `Sources.lean` proves that a genuine write's sources have all landed before it
 (coven.md §9.5). `current_run` proves a change current after writes applied
@@ -827,9 +832,10 @@ change in this same write, checked against its target's owner. Each subsequent
 step selects an effect from the receiver's schema interpretation. It produces
 the expected payload without reading the proposed target payload.
 `verifies` compares the entire result, including the row. With `Effect`, that
-includes the incarnation, operation, columns and actual scalar values. A
-payload holds no generated cell: no row change or step carries one, and a
-receiver refuses a write that names one before judging it (format.md D5.5).
+includes the incarnation, operation, columns and actual scalar values. A delete
+has neither columns nor values: a receiver doesn't compare the old values that one
+carries (format.md D5.6). A payload holds no generated cell: no row change or step
+carries one, and a receiver refuses a write that names one before judging it (format.md D5.5).
 So the comparison needs no exception for them, and
 `Admission.derived_payload_unique` needs no assumption about the values SQLite
 computes.
@@ -889,8 +895,13 @@ absent, including generations, cells and cell losses. A remaining independent
 delete or removal rule can still keep a row out.
 
 `Ownership.excluded_recorded` retains every excluded change's identity,
-generation and original values, including empty deletes. A refused change names its target's owner or a failed FK derivation; a
-dependent change names its failed sources. `applied_derived_recorded` gives
+generation and original values, including empty deletes. `guard` gives the cause.
+It judges the sources that other writes supplied first: a change with a dropped
+one names its dropped sources, whether or not its own check passes
+(`guard_names_lost_source`). So a cascade over a reference that a refused write had
+set names that write, not the row's owner. A refused change with no such source
+names its target's owner or a failed FK derivation. A change that depends on a
+dropped change of its own write names that change. `applied_derived_recorded` gives
 every accepted derived change its payload, original write, target and all verified direct
 causes. A local cascade is a recorded derived delete even when it knowingly
 replaced the old values and no lost-cell record is required.
@@ -1131,7 +1142,8 @@ album while it carries Ana's track (`Album.foreign_track_refuses`).
 `copy_denied` refuses a copy wherever its original row's permission refuses
 the writer, a non-admin's copy of an admin table's row included.
 `copy_refused` proves such a copy fails `Admission.check` whatever origin a
-sender proposes, and its loss names the original owner; `admitted_permitted`
+sender proposes. Its loss names the original owner, or the copy's dropped sources
+when another write supplied one of them; `admitted_permitted`
 proves admitted copies mean a permitted move. These three are about a move that
 an app's write makes. A copy that a device takes from its own migration's
 records needs no permission there (above).
@@ -1217,21 +1229,14 @@ differs from its action,
 and requires each recorded verdict to be the model's cause, with the roots of
 each derived change (`applied_derived_recorded`) and the failed sources of each
 dependent one (`dependencies`, `dropped_contributing_root_no_effect`).
-For a delete, `Effect.cells` carries D5.6's `old` map. The resolved reference
-supplies the replaced setters' authenticated written values, independently
-of that proposed map and of the displayed row. A receiver holds them in each
-setter's kept record (format.md D7.3): a reference column's value in full,
-and a digest of any other. The model's values stand for their setters, so it
-compares them by identity; comparing two values by their digests is equality
-under SHA-256's collision resistance, an assumption outside the model, as
-D11's authorship tree already makes. That the kept record holds in full every
-column the receiver reads in full is `ReferenceSetters`' rule, below. `delete_old_mismatch_refused`
-refuses any different map; `cascade_delete_keeps_written_values` and
-`changed_delete_old_refused` check unchanged values, omissions, additions
-and a displayed NULL substituted for a written reference.
+A delete has no cells, in a direct effect, a derived one or the model's answer. A
+converter can change a cell's value while its setter stays, so comparing a delete's
+old values with the row would refuse genuine deletes, and the delete does the same
+to the row whatever they are.
 `receipts_against_the_model::cascade_delete_old_matches_the_model` compares the real
-receiver's acceptance and refusal after a concurrent parent deletion has
-made that reference display NULL.
+receiver's verdicts with the model's where a concurrent parent deletion has made a
+reference of the deleted row display NULL, for the genuine delete and for one with a
+forged old value.
 The `classify` mode compares the receiver's classification itself, which
 supplies those references. It takes every step of a received write as D5
 records it, with the references the receiver replays for each step's row,
@@ -1245,11 +1250,17 @@ named parents included. `held_follows_cause` is `follows_cause` for it.
 receiver's cause of every step of the same writes to be the model's. The
 replayed references stay inputs, as `Trace.refs` is.
 
-**A column read in full was a reference when its setter wrote it.**
-[`ReferenceSetters.lean`](merge/CovenMerge/ReferenceSetters.lean) states the
-rule over the merge model's state and schema versions: `Kept S version v st`
-says every cell of `st` in a column version `v` reads as a reference was set
-by a write that wrote it as one. `write_keeps` keeps it through `step` for a
+**A reference that a write replaces was one when its setter wrote it.** A receiver
+reads such a reference from the setter's entry for the foreign key, and from the
+row's cell when the setter has no entry that counts
+([B22](#b22-judging-a-source-from-its-row)). A change gets those entries for the
+columns that were references under its own schema version.
+`RowReferences.named_reference_read` proves that they cover each reference that a
+genuine write names, given the rule that
+[`ReferenceSetters.lean`](merge/CovenMerge/ReferenceSetters.lean) states over the
+merge model's state and schema versions: `Kept S version v st` says every cell of
+`st` in a column version `v` reads as a reference was set by a write that wrote it
+as one. `write_keeps` keeps it through `step` for a
 write that fits: each column it sets that `v` reads as a reference was one
 under its own version, as at its own version, after additions alone
 (`addition_fits`), or through a converter that keeps references (api.md E13).
@@ -1547,13 +1558,11 @@ values, without the model, whose table has no such index.
 
 ### B22 Judging a source from its row
 
-These two models are of an approved design that coven doesn't implement yet: a
-device judges a source from the row and from a short entry, and stores no copy of
-the source's change. Today coven keeps a record of each accepted change, which
-B17 describes
+A device judges a source from the row and from a short entry, and stores no copy of
+the source's change
 ([§9.5](../coven.md#95-dependent-changes),
 [§9.6](../coven.md#96-owner-and-admin-tables),
-[§16.7](../coven.md#167-forgetting-kept-records)).
+[§16.7](../coven.md#167-forgetting-past-changes)).
 
 [`RowRecord.lean`](merge/CovenMerge/RowRecord.lean) models what a device stores of
 one row. A write *holds* something of the row while it sets one of the row's
@@ -1582,8 +1591,8 @@ the operation brings that write. `step_fits` proves this of coven's merge, and
   when they land one after another, with no other write between them. The theorem
   takes a verdict as a function of the rows and of which sources count.
 - `tracks_counts`, `tracks_next`: over merges of writes that have landed, the
-  verdicts are those of B17's kept records (`ForgetEdits.counts`). The arriving
-  write has to be one with no kept record yet.
+  verdicts are those of B17's model (`ForgetEdits.counts`), which has a record for
+  each accepted change. The arriving write has to be one with no record yet.
 
 [`RowReferences.lean`](merge/CovenMerge/RowReferences.lean) gives each foreign key
 of a column a record of the same shape, for one incarnation of the row. A
@@ -1607,17 +1616,21 @@ receiver uses it to recompute a write's foreign-key actions
   that its setter wrote while the setter holds the reference, and none once the
   foreign key is dropped. `cell_first_loses` is a case where the other order loses
   a reference that counts.
+- `named_reference_read`: entries for the columns that were references under a
+  change's own schema are enough for each reference that a genuine write names. Its
+  premise is `ReferenceSetters.Kept`
+  ([B18](#b18-owner-tables-and-row-authenticity)).
 
 Not covered:
 
 - a check that reads more than the rows and which sources count, such as an
   entry's end, on an unsent write;
-- a change that a reset ends, compared with today: §16.7 gives its kept record no
-  stop slot, so a forged write that claims to have read past the reset can name it
-  today, and can't by its entry;
+- a change that a migration or a reset ends, compared with B17's model: B17's
+  theorems are about merges of writes alone;
 - a row whose setter is a migration write although this device refused that
-  write's change of the row: the kept record says refused, and the row says that
-  the write counts;
+  write's change of the row: the row says that the write counts, and B17's model
+  says that it doesn't. `tracks_next` doesn't cover this, since a write that isn't
+  accepted has to hold nothing after its merge (`Fits`);
 - which rows a foreign-key action reaches;
 - the translation of the app's names between schema versions, and a converter's
   change of a value.

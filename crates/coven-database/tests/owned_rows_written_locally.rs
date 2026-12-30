@@ -6,10 +6,10 @@ use coven_database::test_support::judging::{self, deliver, member, value, Pair, 
 use coven_database::test_support::snapshots::stream;
 use coven_database::test_support::{count, records, sql, TestStore};
 use coven_database::StoreDatabase;
+use coven_database_base::judgement::ChangeVerdict;
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
 use coven_database_domains::judging::author_judgement::*;
 use coven_format::loss::AuthorizationFailure;
-use coven_format::snapshot_rows::ChangeVerdict;
 use coven_format::value::Value;
 use coven_format::write::WriteRecord;
 use coven_foundation::id_source::SequentialIds;
@@ -535,19 +535,15 @@ async fn a_trigger_making_a_cascades_exact_effect_commits_as_receivers_admit_it(
     let record = records(&pair.ben).pop().unwrap();
     deliver(&pair.ben, &pair.ana).await;
     let verdicts = |db: &StoreDatabase| {
-        db.inspect_writer(|c, _| {
-            record
-                .parts
-                .iter()
-                .flat_map(|part| part.records())
-                .map(|r| {
-                    let verdict =
-                        coven_database_domains::judging::judge::stored(c, &record.header, r.row())
-                            .unwrap();
-                    (r.row().table.clone(), verdict)
-                })
-                .collect::<std::collections::BTreeMap<_, _>>()
-        })
+        record
+            .parts
+            .iter()
+            .flat_map(|part| part.records())
+            .map(|r| {
+                let verdict = coven_database::test_support::judging::verdict(db, &record, r.row());
+                (r.row().table.clone(), verdict)
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
     };
     let track = coven_format::write_sources::ChangeId {
         write: record.header.position,

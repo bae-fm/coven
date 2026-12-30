@@ -1,8 +1,9 @@
 //! Checked entry boundaries, their immutable coverage, and slot selection.
+use coven_database_base::judgement::ChangeVerdict;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{Boundary, DbError, StoreState};
 use coven_database_domains::store::store_state_tables::{retained_boundary, RetainedBoundary};
-use coven_format::{snapshot_rows::ChangeVerdict, value::Slot, write::WriteHeader};
+use coven_format::{value::Slot, write::WriteHeader};
 use coven_merge::Audience;
 use sqlive::rusqlite::params;
 use std::collections::BTreeSet;

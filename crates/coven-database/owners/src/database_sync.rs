@@ -98,42 +98,10 @@ impl StoreDatabase {
         .await
     }
 
-    /// Authenticate and retain original source records covered by an applied slot
-    /// or snapshot, without applying their data again or changing source verdicts.
-    #[cfg(any(test, feature = "test-utils"))]
-    #[doc(hidden)]
-    pub async fn retain_write_sources<R, F>(
-        &self,
-        write: coven_database_transactions::DownloadedWriteStream<R>,
-        authenticate: F,
-    ) -> Result<(), DbError>
-    where
-        R: std::io::Read + Send + 'static,
-        F: FnOnce() -> Result<(), DbError> + Send + 'static,
-    {
-        self.call(move |inner| {
-            inner.inputs.prepare(|inputs| {
-                let write = write.prepare(inputs)?;
-                authenticate()?;
-                inner.access.with_writer(|writer, call| {
-                    writer.stream_transaction(|db| {
-                        coven_database_transactions::slots::download_stream::retain_sources(
-                            db,
-                            call,
-                            &inner.access.write_schema,
-                            write,
-                        )
-                    })
-                })
-            })
-        })
-        .await
-    }
-
     /// Commit one complete slot, its claim number and every readable effect.
     /// Authentication failure rolls back the slot and leaves its predecessor
     /// applied. `writers` are the devices that can still write once the slot
-    /// is applied, this one among them, which kept records wait for (§16.7).
+    /// is applied, this one among them, which the entries of past changes wait for (§16.7).
     pub async fn apply_slot<P, R, F>(
         &self,
         incoming: coven_database_transactions::IncomingSlot<

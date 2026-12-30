@@ -21,7 +21,7 @@ pub struct SnapshotHeader {
     pub schema_version: u32,
     /// Last included slot from the signed sealed prefix.
     pub covers: u64,
-    /// Counts: applied writes, columns, merged rows, losses, authored
+    /// Counts: applied writes, columns, merged rows, losses, past
     /// changes, creations, write evidence, three original-slot sections,
     /// per-device last included claims and migration writes.
     pub counts: [u64; SECTIONS],
@@ -40,8 +40,8 @@ pub mod section {
     pub const MERGE: usize = 2;
     /// Losses.
     pub const LOSS: usize = 3;
-    /// Authored changes.
-    pub const AUTHORED: usize = 4;
+    /// What accepted changes held of their rows and hold no more.
+    pub const PAST_CHANGE: usize = 4;
     /// Creations.
     pub const CREATION: usize = 5;
     /// Write evidence.
@@ -104,9 +104,8 @@ pub enum SnapshotRecord<E = crate::authorship::Evidence> {
     Merge(MergeRow),
     /// A displaced cell, removed row or excluded write's row.
     Loss(Loss),
-    /// An accepted write part's shared details, or one of its kept changes
-    /// with its verdict, kept as source evidence.
-    Authored(AuthoredRecord),
+    /// What an accepted change held of its row and holds no more.
+    PastChange(PastChange),
     /// A row's selected original creation (§9.6).
     Creation(crate::authorship::Creation),
     /// A write's header, roots and openings in this audience, or openings of
@@ -156,7 +155,7 @@ impl SnapshotRecord {
             Self::Column(value) => SnapshotRecord::Column(value),
             Self::Merge(value) => SnapshotRecord::Merge(value),
             Self::Loss(value) => SnapshotRecord::Loss(value),
-            Self::Authored(value) => SnapshotRecord::Authored(value),
+            Self::PastChange(value) => SnapshotRecord::PastChange(value),
             Self::Creation(value) => SnapshotRecord::Creation(value),
             Self::Admin(value) => SnapshotRecord::Admin(value),
             Self::KeyCopy(value) => SnapshotRecord::KeyCopy(value),
@@ -174,7 +173,7 @@ impl SnapshotRecord {
             Self::Column(v) => v.put(out),
             Self::Merge(v) => v.put(out),
             Self::Loss(v) => v.put(out),
-            Self::Authored(v) => v.put(out),
+            Self::PastChange(v) => v.put(out),
             Self::Creation(v) => v.put(out),
             Self::Evidence(v) => v.put(out),
             Self::Admin(v) | Self::KeyCopy(v) | Self::Announcement(v) => v.put(out),
@@ -215,7 +214,7 @@ impl SnapshotRecord {
             section::COLUMN => Ok(Self::Column(Wire::get(input)?)),
             section::MERGE => Ok(Self::Merge(MergeRow::get(input, oracle)?)),
             section::LOSS => Ok(Self::Loss(Wire::get(input)?)),
-            section::AUTHORED => Ok(Self::Authored(Wire::get(input)?)),
+            section::PAST_CHANGE => Ok(Self::PastChange(Wire::get(input)?)),
             section::CREATION => Ok(Self::Creation(Wire::get(input)?)),
             section::EVIDENCE => Ok(Self::Evidence(Wire::get(input)?)),
             section::ADMIN => Ok(Self::Admin(Wire::get(input)?)),
@@ -235,8 +234,7 @@ impl SnapshotRecord {
             }
             Self::Merge(v) => v.validate(),
             Self::Loss(v) => v.validate(),
-            Self::Authored(AuthoredRecord::Part(v)) => v.header.validate(),
-            Self::Authored(AuthoredRecord::Change(v)) => v.validate(),
+            Self::PastChange(v) => v.validate(),
             Self::Creation(v) => v.validate(),
             Self::Evidence(v) => v.validate(),
             // An admission is an admin entry with its member's copies (D7.6).
@@ -256,7 +254,7 @@ impl SnapshotRecord {
             Self::Column(_) => section::COLUMN,
             Self::Merge(_) => section::MERGE,
             Self::Loss(_) => section::LOSS,
-            Self::Authored(_) => section::AUTHORED,
+            Self::PastChange(_) => section::PAST_CHANGE,
             Self::Creation(_) => section::CREATION,
             Self::Evidence(_) => section::EVIDENCE,
             Self::Admin(_) => section::ADMIN,
@@ -266,22 +264,14 @@ impl SnapshotRecord {
             Self::Migration(_) => section::MIGRATION,
         }
     }
-    /// The record's place in its section's order. A kept change is ordered
-    /// within `part`, the part record before it.
-    fn key(&self, part: Option<&crate::write::WriteHeader>) -> Result<RecordKey, Error> {
-        Ok(match self {
+    /// The record's place in its section's order.
+    fn key(&self) -> RecordKey {
+        match self {
             Self::Write(v) => RecordKey::Write(v.id, 0),
             Self::Column(v) => RecordKey::Column(v.clone()),
             Self::Merge(v) => RecordKey::Row(v.state.row().clone()),
             Self::Loss(v) => RecordKey::Loss(v.key()),
-            Self::Authored(AuthoredRecord::Part(v)) => RecordKey::Authored(v.header.position, None),
-            Self::Authored(AuthoredRecord::Change(v)) => {
-                let part = part.ok_or(Error::Invalid {
-                    field: "authored change part",
-                    rule: Rule::SnapshotSequence,
-                })?;
-                RecordKey::Authored(part.position, Some(v.record.row().clone()))
-            }
+            Self::PastChange(v) => RecordKey::PastChange(v.order()),
             Self::Creation(v) => RecordKey::Row(v.row.clone()),
             Self::Evidence(Evidence::Write(v)) => RecordKey::Write(v.write, v.proof.first()),
             Self::Evidence(Evidence::Attestation(v)) => {
@@ -290,7 +280,7 @@ impl SnapshotRecord {
             Self::Admin(v) | Self::KeyCopy(v) | Self::Announcement(v) => RecordKey::Slot(v.slot),
             Self::Claim(v) => RecordKey::Device(v.device),
             Self::Migration(v) => RecordKey::Write(v.write, 0),
-        })
+        }
     }
     fn check_header(&self, h: &SnapshotHeader) -> Result<(), Error> {
         let audience =
@@ -319,28 +309,16 @@ impl SnapshotRecord {
             }
             Self::Merge(v) => audience(v.state.row()),
             Self::Creation(v) => audience(&v.row),
-            Self::Authored(AuthoredRecord::Part(v)) => {
-                require(v.header.read_through <= h.covers, "authored read-through", Rule::Coverage)
-            }
-            Self::Authored(AuthoredRecord::Change(v)) => {
-                audience(v.record.row())?;
+            Self::PastChange(v) => {
+                audience(&v.change.row)?;
                 require(
-                    match v.stop {
-                        Some(Stop::At(slot)) => slot.get() <= h.covers,
-                        Some(Stop::Pending) | None => true,
+                    match v.ended {
+                        Stop::At(slot) => slot.get() <= h.covers,
+                        Stop::Pending => true,
                     },
-                    "authored stop slot",
+                    "past change slot",
                     Rule::Coverage,
-                )?;
-                match &v.verdict {
-                    ChangeVerdict::Excluded(version) => {
-                        require(*version <= h.schema_version, "change verdict", Rule::Coverage)
-                    }
-                    ChangeVerdict::Ignored(entry) => {
-                        require(entry.get() <= h.covers, "change verdict", Rule::Coverage)
-                    }
-                    _ => Ok(()),
-                }
+                )
             }
             Self::Admin(v) | Self::KeyCopy(v) | Self::Announcement(v) => require(
                 h.id.audience == coven_merge::Audience::Store && v.slot.get() <= h.covers,
@@ -408,23 +386,8 @@ impl SnapshotRecord {
             // Its leaves name writes the merge rows and creations name.
             Self::Evidence(Evidence::Attestation(_)) => (Vec::new(), Vec::new()),
             Self::Migration(v) => (Vec::new(), vec![v.write]),
-            Self::Authored(AuthoredRecord::Part(v)) => (Vec::new(), vec![v.header.position]),
-            Self::Authored(AuthoredRecord::Change(v)) => {
-                let verdict = match &v.verdict {
-                    ChangeVerdict::Dependent(sources) | ChangeVerdict::Derived(sources) => {
-                        sources.as_slice()
-                    }
-                    _ => &[],
-                };
-                let creator = match &v.record {
-                    KeptRecord::Change(change) => change.creator.as_ref(),
-                    KeptRecord::Execution { .. } => None,
-                };
-                (
-                    Vec::new(),
-                    creator.into_iter().chain(verdict).map(|source| source.write).collect(),
-                )
-            }
+            // The entry's names are those of its write's schema version.
+            Self::PastChange(v) => (vec![v.change.write], Vec::new()),
         }
     }
 }
@@ -439,8 +402,7 @@ enum RecordKey {
     Attestation(coven_foundation::id_source::DeviceId, u64, u64),
     Column(SyncedColumn),
     Loss((RowId, u64, LossIdentity, bool, u8, Option<WriteId>)),
-    /// A part by its write, then each of its changes by row.
-    Authored(WriteId, Option<RowId>),
+    PastChange((WriteId, RowId, Option<(String, coven_merge::ForeignKey)>)),
     Slot(Slot),
     Device(coven_foundation::id_source::DeviceId),
 }
@@ -448,21 +410,11 @@ struct SnapshotStreamState {
     header: SnapshotHeader,
     remaining: [u64; SECTIONS],
     previous: Option<(usize, RecordKey)>,
-    /// Section 4's latest part, and whether a change of it has followed.
-    part: Option<(crate::write::WriteHeader, bool)>,
     ended: bool,
 }
 impl SnapshotStreamState {
     fn new(header: SnapshotHeader) -> Self {
-        Self { remaining: header.counts, header, previous: None, part: None, ended: false }
-    }
-    /// Every part in section 4 is followed by at least one of its changes.
-    fn close_part(&self) -> Result<(), Error> {
-        require(
-            self.part.as_ref().is_none_or(|(_, changed)| *changed),
-            "authored part without changes",
-            Rule::SnapshotSequence,
-        )
+        Self { remaining: header.counts, header, previous: None, ended: false }
     }
     fn accept(&mut self, record: &SnapshotRecord) -> Result<(), Error> {
         record.check_header(&self.header)?;
@@ -472,17 +424,7 @@ impl SnapshotStreamState {
             "snapshot section/count",
             Rule::SnapshotSequence,
         )?;
-        if let SnapshotRecord::Authored(AuthoredRecord::Change(change)) = record {
-            if let Some((header, _)) = &self.part {
-                change.validate_in(header)?;
-            }
-        }
-        if matches!(record, SnapshotRecord::Authored(AuthoredRecord::Part(_)))
-            || section != section::AUTHORED
-        {
-            self.close_part()?;
-        }
-        let key = record.key(self.part.as_ref().map(|(header, _)| header))?;
+        let key = record.key();
         if let Some((previous_section, previous_key)) = &self.previous {
             require(
                 *previous_section != section || *previous_key < key,
@@ -492,21 +434,9 @@ impl SnapshotStreamState {
         }
         self.remaining[section] -= 1;
         self.previous = Some((section, key));
-        match record {
-            SnapshotRecord::Authored(AuthoredRecord::Part(part)) => {
-                self.part = Some((part.header.clone(), false));
-            }
-            SnapshotRecord::Authored(AuthoredRecord::Change(_)) => {
-                if let Some((_, changed)) = &mut self.part {
-                    *changed = true;
-                }
-            }
-            _ => self.part = None,
-        }
         Ok(())
     }
     fn end(&mut self) -> Result<(), Error> {
-        self.close_part()?;
         require(
             !self.ended && self.remaining == [0; SECTIONS],
             "snapshot end",

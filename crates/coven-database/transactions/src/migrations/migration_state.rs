@@ -7,15 +7,17 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{decoded, encoded};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::history::past_changes::Dropping;
 use coven_format::merge_fields;
 use sqlive::rusqlite::params;
 use std::collections::BTreeSet;
 
-/// Move coven's records to the migrated names, and return the tables to
+/// Move coven's records of version `from` to the migrated names, and return the tables to
 /// refresh.
 pub fn carry(
     db: &StoreSql,
     call: &StoreCall<'_>,
+    from: u32,
     before: &Schema,
     names: &MigrationMatch,
     after: &WriteSchema,
@@ -34,11 +36,17 @@ pub fn carry(
             }
         }
         if !names.tables.contains_key(&table.name) {
+            coven_database_domains::history::past_changes::dropping(
+                db,
+                from,
+                &Dropping::Table(&table.name),
+            )?;
             coven_database_domains::merge::write_commit::forget(
                 db,
                 &coven_database_domains::merge::write_commit::StoredRows::InTable(&table.name),
             )?;
             coven_database_domains::store::ownership::forget_table(db, &table.name)?;
+            coven_database_domains::history::authorship::forget_table(db, from, &table.name)?;
             coven_database_domains::history::forget_entries::look_again_all(db)?;
             // A dropped table's losses stay, frozen under its old names (§18.7).
             let losses = db.query(
@@ -49,7 +57,7 @@ pub fn carry(
             freeze(db, call, losses)?;
         }
     }
-    columns(db, call, names)?;
+    columns(db, call, from, names)?;
     references(db, names, after, &mut refresh)?;
     constraints(db, before, names, after)?;
     // Stage names so swaps and a rename onto a dropped table cannot collide.
@@ -93,7 +101,12 @@ pub fn rename_table(db: &StoreSql, old: &str, new: &str) -> Result<(), DbError> 
 }
 
 /// Move coven's records of the renamed columns.
-pub fn columns(db: &StoreSql, call: &StoreCall<'_>, names: &MigrationMatch) -> Result<(), DbError> {
+pub fn columns(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    from: u32,
+    names: &MigrationMatch,
+) -> Result<(), DbError> {
     let columns =
         db.query("SELECT id,table_name,column_name FROM _coven_columns WHERE synced=1", [], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
@@ -114,6 +127,11 @@ pub fn columns(db: &StoreSql, call: &StoreCall<'_>, names: &MigrationMatch) -> R
             .or_default()
             .insert(column.clone(), target.map(|(_, column)| column.clone()));
         let Some((new_table, new_column)) = target else {
+            coven_database_domains::history::past_changes::dropping(
+                db,
+                from,
+                &Dropping::Column(&table, id),
+            )?;
             coven_database_domains::merge::write_commit::forget_column(db, id)?;
             // Its cells no longer name their writes.
             coven_database_domains::history::forget_entries::look_again_all(db)?;

@@ -2,15 +2,12 @@
 //! the transaction can't change: the schema version and each synced column's
 //! and foreign key's registered id. None runs a migration or DDL, so coven
 //! reads each constant once per transaction rather than once for every row or
-//! statement, and reads it again in the next transaction. Coven keeps a
-//! write's own authored parts too, and changes them only where the write
-//! records them (write_sources.rs).
+//! statement, and reads it again in the next transaction.
 
 use crate::sqlite::StoreSql;
 use crate::store_call::StoreCall;
 use crate::write_failure::{hosted, Hosted};
 use crate::DbError;
-use coven_merge::Audience;
 use sqlive::CookieScope;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -22,14 +19,7 @@ pub struct TransactionConstants {
     schema_version: Cell<Option<u32>>,
     columns: RefCell<HashMap<(String, String), i64>>,
     foreign_keys: RefCell<HashMap<(String, Vec<u8>), i64>>,
-    parts: RefCell<HashMap<PartKey, Option<AuthoredPart>>>,
 }
-
-/// An authored part's write id, as coven stores it, and audience.
-pub type PartKey = (Vec<u8>, Audience);
-
-/// An authored part's encoded header.
-pub type AuthoredPart = Vec<u8>;
 
 /// Holds the constants and the schema cookie for one transaction. Dropping
 /// the scope clears the kept constants and releases the cookie.
@@ -56,31 +46,6 @@ impl TransactionConstants {
         self.schema_version.set(None);
         self.columns.borrow_mut().clear();
         self.foreign_keys.borrow_mut().clear();
-        self.parts.borrow_mut().clear();
-    }
-}
-
-impl StoreCall<'_> {
-    /// The authored part now holds `part`, or none.
-    pub fn authored_part_changed(
-        &self,
-        write: &[u8],
-        audience: &Audience,
-        part: Option<AuthoredPart>,
-    ) {
-        if self.constants().active.get() {
-            self.constants().parts.borrow_mut().insert((write.to_vec(), audience.clone()), part);
-        }
-    }
-
-    /// The authored part may have changed: read it afresh next time.
-    pub fn forget_authored_part(&self, write: &[u8], audience: &Audience) {
-        self.constants().parts.borrow_mut().remove(&(write.to_vec(), audience.clone()));
-    }
-
-    /// Every authored part of `audience` may have changed.
-    pub fn forget_authored_parts(&self, audience: &Audience) {
-        self.constants().parts.borrow_mut().retain(|(_, part), _| part != audience);
     }
 }
 
@@ -169,29 +134,4 @@ pub fn foreign_key_id(
         call.constants().foreign_keys.borrow_mut().insert(key, id);
     }
     Ok(id)
-}
-
-/// The authored part of `write` in `audience`, as `_coven_authored_parts`
-/// holds it.
-pub fn authored_part(
-    sql: &StoreSql,
-    call: &StoreCall<'_>,
-    write: &[u8],
-    audience: &Audience,
-) -> Result<Option<AuthoredPart>, DbError> {
-    let key = (write.to_vec(), audience.clone());
-    if let Some(part) = call.constants().parts.borrow().get(&key) {
-        return Ok(part.clone());
-    }
-    let part = sql
-        .query(
-            "SELECT header FROM _coven_authored_parts WHERE write_id=?1 AND audience=?2",
-            sqlive::rusqlite::params![write, audience],
-            |r| r.get::<_, Vec<u8>>(0),
-        )?
-        .pop();
-    if call.constants().active.get() {
-        call.constants().parts.borrow_mut().insert(key, part.clone());
-    }
-    Ok(part)
 }

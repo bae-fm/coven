@@ -368,7 +368,7 @@ fn body_of(snapshot: &SnapshotFrames) -> (u64, Vec<String>) {
                     | SnapshotRecord::Column(_)
                     | SnapshotRecord::Merge(_)
                     | SnapshotRecord::Loss(_)
-                    | SnapshotRecord::Authored(_)
+                    | SnapshotRecord::PastChange(_)
                     | SnapshotRecord::Creation(_)
             )
         })

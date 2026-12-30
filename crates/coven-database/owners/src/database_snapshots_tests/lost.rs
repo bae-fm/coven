@@ -58,19 +58,20 @@ mod dropped_schema {
         }
     }
 
-    fn evidence(db: &StoreDatabase, table: &str) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    /// The writes whose changes to rows of `table` have an entry in `db`.
+    fn past(db: &StoreDatabase, table: &str) -> Vec<i64> {
         db.inspect_writer(|sql, _| {
             sql.query(
-                "SELECT c.write_id,a.admission FROM _coven_authored_changes c LEFT JOIN _coven_authored_admissions a USING(write_id,audience,table_name,key) WHERE c.table_name=?1 ORDER BY c.write_id,c.key",
+                "SELECT write_id FROM _coven_past_changes WHERE table_name=?1 ORDER BY 1",
                 [table],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get(0),
             )
             .unwrap()
         })
     }
 
     /// A dropped table's cell loss stays displayed, frozen under the table's
-    /// name; its original changes and verdicts stay as source evidence. A
+    /// name, and each accepted change of the table has an entry. A
     /// snapshot carries the loss to a device that never had the table, with
     /// equal snapshot records, and dismissal removes it on both.
     #[tokio::test]
@@ -88,8 +89,9 @@ mod dropped_schema {
         )
         .await;
         let before = a.lost_values().await.unwrap();
-        let sources = evidence(&a, "tags");
-        assert!(!sources.is_empty());
+        // The first write's insert still supplies the row's generation, and
+        // the winning update its label.
+        assert_eq!(past(&a, "tags").len(), 1);
         a.close().await.unwrap();
         let migrations = || {
             vec![
@@ -116,7 +118,7 @@ mod dropped_schema {
             after[0].target,
             coven_database_base::lost::LossTarget::Acknowledgements(_)
         ));
-        assert_eq!(evidence(&a, "tags"), sources, "verdicts outlive the table");
+        assert_eq!(past(&a, "tags").len(), 3);
         let fresh = stores[2].builder(tables(&["notes"]), migrations()).open().await.unwrap();
         for write in records(&fresh) {
             a.receive(write.into()).await.unwrap();

@@ -163,9 +163,12 @@ impl<'a> WriteApply<'a> {
                 Some(record) => crate::merge::write_commit::commit(
                     self.database,
                     self.call,
+                    self.schema,
                     record,
+                    record.parts.iter().flat_map(|part| &part.rows),
                     self.store,
                     &updates,
+                    crate::history::past_changes::End::Queued(record.header.position.number),
                 ),
                 None => Ok(BTreeMap::new()),
             },

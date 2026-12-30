@@ -11,7 +11,7 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{sql_value, value};
 use coven_database_base::write_schema::{evaluation_name, ordinal, WriteSchema};
 use coven_database_base::{DbError, LoadStep};
-use coven_database_domains::history::write_sources::PendingStops;
+use coven_database_domains::history::past_changes::PendingStops;
 use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_foundation::progress::ProgressReport;
 use coven_merge::{Audience, RowId};
@@ -25,7 +25,7 @@ use sqlive::sql::identifier;
 pub const TABLE_PASSES: u64 = 3;
 
 /// The writer's tables for the snapshots one reload installs: each synced
-/// table's rows, their earlier generations, and their source records; and
+/// table's rows, their earlier generations, and their past changes; and
 /// what installing works out from them: the rows shown before, those the
 /// removal rules start from and reach, the app rows changed, the keys whose
 /// lost values the install replaced, and what those rows protect.
@@ -35,8 +35,7 @@ pub fn create_tables(db: &StoreSql, schema: &WriteSchema) -> Result<(), DbError>
     }
     Ok(db.batch(
         "CREATE TEMP TABLE _coven_install_generations(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,generation BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL);
-         CREATE TEMP TABLE _coven_install_parts(write_id BLOB NOT NULL,audience TEXT NOT NULL,header BLOB NOT NULL,PRIMARY KEY(write_id,audience)) WITHOUT ROWID;
-         CREATE TEMP TABLE _coven_install_authored(write_id BLOB NOT NULL,audience TEXT NOT NULL,table_name TEXT NOT NULL,key BLOB NOT NULL,record BLOB NOT NULL,admission BLOB,stop BLOB,PRIMARY KEY(write_id,audience,table_name,key)) WITHOUT ROWID;
+         CREATE TEMP TABLE _coven_install_past(device BLOB NOT NULL,number BLOB NOT NULL,table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,ended BLOB NOT NULL,column_name TEXT,foreign_key BLOB,incarnation BLOB,reference BLOB);
          CREATE TEMP TABLE _coven_install_before(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,shown INTEGER NOT NULL,PRIMARY KEY(table_name,key,audience)) WITHOUT ROWID;
          CREATE TEMP TABLE _coven_install_conflicts(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,PRIMARY KEY(table_name,key,audience)) WITHOUT ROWID;
          CREATE TEMP TABLE _coven_install_region(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,PRIMARY KEY(table_name,key,audience)) WITHOUT ROWID;
@@ -56,7 +55,7 @@ pub fn drop_tables(db: &StoreSql, schema: &WriteSchema) -> Result<(), DbError> {
         db.batch(&format!("DROP TABLE {}", table.installed()))?;
     }
     Ok(db.batch(
-        "DROP TABLE temp._coven_install_generations; DROP TABLE temp._coven_install_parts; DROP TABLE temp._coven_install_authored;
+        "DROP TABLE temp._coven_install_generations; DROP TABLE temp._coven_install_past;
          DROP TABLE temp._coven_install_before; DROP TABLE temp._coven_install_conflicts; DROP TABLE temp._coven_install_region;
          DROP TABLE temp._coven_install_changed; DROP TABLE temp._coven_install_lost; DROP TABLE temp._coven_install_protected; DROP TABLE temp._coven_install_references;
          DROP TABLE temp._coven_install_stored; DROP TABLE temp._coven_install_released; DROP TABLE temp._coven_install_records",
@@ -394,12 +393,10 @@ pub fn finish(
     Ok(())
 }
 
-/// Install the snapshot's source records (D7) in place of the device's: each
-/// part's header must be the one the device held, and an original the device
-/// held must be the same bytes.
-pub fn sources(
+/// Install the snapshot's entries of past changes (D7.3) in place of the
+/// device's.
+pub fn past_changes(
     db: &StoreSql,
-    call: &StoreCall<'_>,
     prepared: &PreparedSnapshot<'_>,
     audience: &Audience,
     pending: PendingStops,
@@ -408,37 +405,12 @@ pub fn sources(
         db,
         prepared,
         &format!(
-            "SELECT write_id,audience,header FROM {} ORDER BY write_id,audience",
-            prepared.table("parts")
+            "SELECT device,number,table_name,key,audience,ended,column_name,foreign_key,incarnation,reference FROM {} ORDER BY rowid",
+            prepared.table("past")
         ),
-        "INSERT INTO temp._coven_install_parts(write_id,audience,header) VALUES(?1,?2,?3)",
+        "INSERT INTO temp._coven_install_past(device,number,table_name,key,audience,ended,column_name,foreign_key,incarnation,reference) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
     )?;
-    copy(
-        db,
-        prepared,
-        &format!(
-            "SELECT write_id,audience,table_name,key,record,admission,stop FROM {} ORDER BY rowid",
-            prepared.table("authored")
-        ),
-        "INSERT INTO temp._coven_install_authored(write_id,audience,table_name,key,record,admission,stop) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-    )?;
-    if exists(
-        db,
-        "SELECT EXISTS(SELECT 1 FROM temp._coven_install_parts s WHERE s.audience=?1
-         AND EXISTS(SELECT 1 FROM _coven_authored_parts p WHERE p.write_id=s.write_id AND p.audience=s.audience AND p.header<>s.header))",
-        params![audience],
-    )? {
-        return Err(invalid("original source header changed"));
-    }
-    if exists(
-        db,
-        "SELECT EXISTS(SELECT 1 FROM temp._coven_install_authored s JOIN _coven_authored_changes c ON c.write_id=s.write_id AND c.audience=s.audience AND c.table_name=s.table_name AND c.key=s.key WHERE s.audience=?1 AND c.record<>s.record)",
-        params![audience],
-    )? {
-        return Err(invalid("original source change changed"));
-    }
-    coven_database_domains::history::write_sources::forget_audience(db, call, audience)?;
-    coven_database_domains::history::write_sources::install(db, audience, pending)
+    coven_database_domains::history::past_changes::install(db, audience, pending)
 }
 
 /// The audience's creations, after `ownership::clear_audience` removed its
@@ -506,10 +478,6 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
 ("snapshot_install.rs", sql, "i")
     if sql.starts_with("SELECT EXISTS(SELECT 1 FROM {installed} AS i") =>
     Some("installing checks every row of the snapshot once; its loss lookup is indexed"),
-("snapshot_install.rs", sql, relation)
-    if (relation == "s" || relation.starts_with("temp._coven_install_"))
-        && (sql.contains("temp._coven_install_parts") || sql.contains("temp._coven_install_authored")) =>
-    Some("installing copies and checks every source record of the snapshot once; each lookup of the device's own is indexed"),
         _ => None,
     }
 }

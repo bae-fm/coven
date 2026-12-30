@@ -10,8 +10,9 @@ original creation, so its owner is the original row's owner.
 * `refused_iff`: a move is permitted exactly when every row it carries is
   one its writer may change, under each row's table's permission. Carrying, not the root, decides: Ben's own album
   cannot carry Ana's track (`Album.foreign_track_refuses`).
-* `copy_refused`: each such copy fails `Admission.check` and its loss names
-  the original owner, whatever origin a sender proposes for it.
+* `copy_refused`: each such copy fails `Admission.check`, whatever origin a
+  sender proposes for it. Its loss names the original owner, or the sources of
+  other writes that don't count when it has one.
 * `admitted_permitted`: if every copy passes `Admission.check`, the move was
   permitted.
 
@@ -76,21 +77,27 @@ theorem copy_denied (P : Policy W Row Table Member) (E : Evidence W Row Payload)
 
 /-- **A copy of another member's row is refused.** The copy `c` of row `r`
 keeps `r`'s creation and table, and is a direct target of the move. Whatever
-origin is proposed for it, it fails the check and its loss names `r`'s owner. -/
+origin is proposed for it, it fails the check. Its loss names `r`'s owner,
+unless a source that another write supplied was dropped: then the loss names the
+dropped sources. -/
 theorem copy_refused (P : Policy W Row Table Member) (E : Evidence W Row Payload) (w : W)
     (r c : Row) (creation : P.creator c = P.creator r) (table : P.table c = P.table r)
     (slotRow : P.ownMigration w r = false) (sent : P.ownMigration w c = false)
     (owned : P.permission (P.table r) = .owner) (other : P.author w ≠ owner P r)
     (target : ((E.execution w).directPayload c).isSome = true) :
     check P E w c = false ∧
-      ∀ D prior, Admission.guard P E D prior w c = some (.notOwner (owner P r)) := by
+      ∀ D prior, Admission.guard P E D prior w c =
+        some (if losesSource D (dropped D (seed P E prior)) w c then
+          .dependency ((D.sources w c).filter (dropped D (seed P E prior)))
+        else .notOwner (owner P r)) := by
   have same : owner P c = owner P r := owner_fixed P c r creation
   have denied : allowed P w c = false :=
     non_owner_denied P w c sent (by rw [table]; exact owned) (by rw [same]; exact other)
   have refused := copy_denied P E w r c creation table sent
     (non_owner_denied P w r slotRow owned other) target
   refine ⟨refused, fun D prior => ?_⟩
-  simp [Admission.guard, refused, denied, refusal, table, owned, same]
+  cases lost : losesSource D (dropped D (seed P E prior)) w c <;>
+    simp [Admission.guard, lost, refused, denied, refusal, table, owned, same]
 
 /-- **Admitted copies mean a permitted move.** If the copy of every moved
 row passes the check, the mover may change every moved row. The move is an app's

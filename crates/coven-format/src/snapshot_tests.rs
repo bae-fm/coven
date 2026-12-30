@@ -90,6 +90,7 @@ fn duplicate_identity_and_uncovered_writes_are_rejected() {
             timestamp: Timestamp::new(number, 0, DeviceId(1)).unwrap(),
             slot: slot(number * 3),
             read_through: 0,
+            schema_version: 1,
         })
     };
     reader.frame(&writer.record(make(1)).unwrap(), &oracle).unwrap();
@@ -438,12 +439,8 @@ fn original_slot_sections_refuse_other_audiences_and_future_slots() {
 
 #[test]
 fn pinned_refused_and_reset_ignored_parts_preserve_claim_numbers() {
-    for (bytes, verdict, last_claim) in include_str!("../fixtures/snapshot-claims.hex")
-        .lines()
-        .map(crate::tests::hex)
-        .zip([ChangeVerdict::Refused, ChangeVerdict::Ignored(slot(2))])
-        .zip([8, 9])
-        .map(|((bytes, verdict), claim)| (bytes, verdict, claim))
+    for (bytes, last_claim) in
+        include_str!("../fixtures/snapshot-claims.hex").lines().map(crate::tests::hex).zip([8, 9])
     {
         let mut frames = crate::chunks::FrameDecoder::new(None);
         let mut input = bytes.as_slice();
@@ -453,15 +450,9 @@ fn pinned_refused_and_reset_ignored_parts_preserve_claim_numbers() {
         let mut reader = SnapshotDecoder::start(&first, &prefix).unwrap();
         let (mut writer, mut encoded) = SnapshotEncoder::start(reader.header().clone()).unwrap();
         let mut claims = Vec::new();
-        let mut authored = 0;
         while let Some(frame) = frames.next(&mut input).unwrap() {
             if let Some(record) = reader.frame(&frame, &test_utils::oracle()).unwrap() {
                 match &record {
-                    SnapshotRecord::Authored(AuthoredRecord::Part(_)) => {}
-                    SnapshotRecord::Authored(AuthoredRecord::Change(change)) => {
-                        assert_eq!(change.verdict, verdict);
-                        authored += 1;
-                    }
                     SnapshotRecord::Claim(claim) => {
                         claims.push((claim.device, claim.number, claim.digest))
                     }
@@ -473,7 +464,6 @@ fn pinned_refused_and_reset_ignored_parts_preserve_claim_numbers() {
         reader.finish().unwrap();
         encoded.extend(writer.finish().unwrap());
         assert_eq!(encoded, bytes);
-        assert_eq!(authored, 1);
         let object = if last_claim == 8 {
             include_str!("../fixtures/sealed-refused-writes-slot.hex")
         } else {
@@ -545,36 +535,6 @@ fn history_extraction_requires_counts_order_and_the_end_marker() {
     assert!(reader.history_frame(frames.last().unwrap()).is_err());
 }
 
-/// A kept record holds a reference's value and parents in full and every
-/// other column as the digest of its value, names no parents for a digest,
-/// counts the record's operations, and reads back as kept (D7.3).
-#[test]
-fn a_kept_record_holds_references_in_full_and_digests_the_rest() {
-    let write = test_utils::write();
-    let mut change = write.parts[0].rows[0].clone();
-    let coven_merge::Operation::Update(columns) = &mut change.change.operation else {
-        panic!("the fixture write's change is an update")
-    };
-    columns.insert("body".into(), test_utils::column(Value::Text("a long body".into())));
-    let reference = |column: &str| column == "x";
-    let kept = KeptRecord::keep(crate::write::PartRecord::Change(&change), reference).unwrap();
-    let KeptRecord::Change(kept_change) = &kept else { panic!("a net change keeps a change") };
-    let coven_merge::Operation::Update(kept_columns) = &kept_change.change.operation else {
-        panic!("an update keeps an update")
-    };
-    assert_eq!(kept_columns["x"].value, KeptValue::Value(Value::Integer(2)));
-    assert!(!kept_columns["x"].parents.is_empty());
-    let digest = KeptValue::digest(&Value::Text("a long body".into())).unwrap();
-    assert_eq!(kept_columns["body"].value, KeptValue::Digest(digest));
-    assert!(kept_columns["body"].parents.is_empty());
-    assert!(kept_columns["body"].value.matches(&Value::Text("a long body".into())).unwrap());
-    assert!(!kept_columns["body"].value.matches(&Value::Text("another".into())).unwrap());
-    assert_eq!(kept_change.steps, 1);
-    assert!(kept.conforms(reference));
-    assert!(!kept.conforms(|_| true));
-    assert_eq!(KeptRecord::decode(&kept.encode().unwrap()).unwrap(), kept);
-}
-
 /// An attestation opens creations and cells, each with its write, in the
 /// snapshot's own audience (D7.5).
 #[test]
@@ -620,32 +580,33 @@ fn attestations_open_creations_and_cells_of_their_audience() {
     assert!(deletion.encode().is_err());
 }
 
-/// A change that stopped in its writer's own state says so in place of a slot
-/// (D7.3).
+/// A change that ended in its writer's own state says so in place of a slot,
+/// and a snapshot tells of no end past its coverage, no reference of a column
+/// outside its foreign key and none in a deleted row (D7.3).
 #[test]
-fn a_pending_stop_streams_and_an_uncovered_stop_slot_is_refused() {
-    let records: Vec<_> =
-        test_utils::authored_records().into_iter().take(2).map(SnapshotRecord::Authored).collect();
-    let [part, SnapshotRecord::Authored(AuthoredRecord::Change(change))] = records.as_slice()
-    else {
-        panic!("the fixture begins with a part and its change");
+fn a_past_change_ends_within_the_coverage_and_lost_a_reference_it_could_write() {
+    let reference = test_utils::past_changes().remove(0);
+    let lost = |change: &dyn Fn(&mut PastReference)| {
+        let mut past = reference.clone();
+        change(past.reference.as_mut().unwrap());
+        past
     };
-    let stopped = |stop| {
-        SnapshotRecord::Authored(AuthoredRecord::Change(AuthoredChange {
-            stop: Some(stop),
-            ..change.clone()
-        }))
-    };
+    let covers = test_utils::snapshot_header().covers;
+    let refused = [
+        PastChange { ended: Stop::At(slot(covers + 1)), ..reference.clone() },
+        lost(&|lost| lost.column = "x".into()),
+        lost(&|lost| lost.incarnation = 2),
+    ];
     let (mut writer, first) =
-        SnapshotEncoder::start(single_header(section::AUTHORED, Audience::Store, 2)).unwrap();
+        SnapshotEncoder::start(single_header(section::PAST_CHANGE, Audience::Store, 1)).unwrap();
     let mut reader =
         SnapshotDecoder::start(&first, &test_utils::snapshot_prefix(writer.header())).unwrap();
     let oracle = test_utils::oracle();
-    reader.frame(&writer.record(part.clone()).unwrap(), &oracle).unwrap();
-    let uncovered = stopped(Stop::At(slot(writer.header().covers + 1)));
-    assert!(writer.record(uncovered.clone()).is_err());
-    assert!(reader.frame(&raw(&uncovered), &oracle).is_err());
-    let pending = stopped(Stop::Pending);
+    for record in refused.into_iter().map(SnapshotRecord::PastChange) {
+        assert!(writer.record(record.clone()).is_err());
+        assert!(reader.frame(&raw(&record), &oracle).is_err());
+    }
+    let pending = SnapshotRecord::PastChange(reference);
     let frame = writer.record(pending.clone()).unwrap();
     assert_eq!(reader.frame(&frame, &oracle).unwrap(), Some(pending));
 }

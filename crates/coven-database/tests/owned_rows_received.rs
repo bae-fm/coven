@@ -10,9 +10,9 @@ use coven_database::test_support::judging::{
 };
 use coven_database::test_support::{count, records, sql, store_row};
 use coven_database::StoreDatabase;
-use coven_database_base::{Replacement, RowAuthorizationFailure};
+use coven_database_base::judgement::ChangeVerdict;
+use coven_database_base::{Replacement, RowAuthorizationFailure, RowIdentity, SyncedTable};
 use coven_format::loss::AuthorizationFailure;
-use coven_format::snapshot_rows::ChangeVerdict;
 use coven_format::value::Value;
 use coven_format::write::{RowChange, WriteRecord};
 use coven_format::write_sources::ChangeId;
@@ -98,11 +98,161 @@ async fn trigger_writes_and_unauthorized_roots_authorize_nothing() {
     receive(&devices.ana, &root).await;
     assert_eq!(verdict(&devices.ana, &trigger, &store_row("albums", "a")), ChangeVerdict::Applied);
     assert_eq!(verdict(&devices.ana, &trigger, &store_row("reviews", "r")), not_owner(ANA));
-    assert_eq!(verdict(&devices.ana, &root, &store_row("reviews", "r")), not_owner(ANA));
+    // The delete builds on the refused change of the same review, which is the
+    // cause shown for it; its cascade still authorizes nothing.
+    assert_eq!(
+        verdict(&devices.ana, &root, &store_row("reviews", "r")),
+        ChangeVerdict::Dependent(vec![ChangeId {
+            write: trigger.header.position,
+            row: store_row("reviews", "r"),
+        }])
+    );
     assert_eq!(verdict(&devices.ana, &root, &store_row("comments", "c")), not_owner(ANA));
     assert_eq!(count(&devices.ana, "albums"), 0);
     assert_eq!(count(&devices.ana, "comments"), 1);
     assert_eq!(value(&devices.ana, "SELECT body FROM reviews WHERE id='r'"), Some("good".into()));
+    devices.close().await;
+}
+
+/// What Ana does with her review of Ben's track 't', and what Mallory then says of
+/// it as she deletes that track and names Ana's first write of the review.
+#[derive(Clone, Copy, Debug)]
+enum Reviewed {
+    /// Ana points it at the track 's'. Mallory had read that.
+    PointedElsewhere,
+    /// Ana deletes it and writes it again, for the track 's'. Mallory says that
+    /// she hadn't read either.
+    WrittenAgain,
+}
+
+/// A cascade can't reach another member's row through a reference that the row
+/// had before: not when the write had read what replaced it, and not in a later
+/// incarnation of the row (§9.6).
+async fn a_forged_cascade_through_an_earlier_reference_is_refused(reviewed: Reviewed) {
+    let devices = Devices::seeded().await;
+    let first = records(&devices.ana)
+        .into_iter()
+        .find(|write| write.parts[0].rows.iter().any(|r| r.row == store_row("reviews", "r")))
+        .unwrap();
+    let statements: &[&str] = match reviewed {
+        Reviewed::PointedElsewhere => &["UPDATE reviews SET track='s' WHERE id='r'"],
+        Reviewed::WrittenAgain => {
+            &["DELETE FROM reviews WHERE id='r'", "INSERT INTO reviews VALUES('r','s','good')"]
+        }
+    };
+    for statement in statements {
+        sql(&devices.ana, statement).await.unwrap();
+        let write = records(&devices.ana).pop().unwrap();
+        receive(&devices.ana, &write).await;
+        receive(&devices.mallory, &write).await;
+    }
+    sql(&devices.mallory, "DELETE FROM tracks WHERE id='t'; DELETE FROM tracks WHERE id='s'")
+        .await
+        .unwrap();
+    // The cascade came from 's'. The forged write leaves that delete out and
+    // names Ana's first write, which had pointed the review at 't'.
+    let mut forged = records(&devices.mallory).pop().unwrap();
+    let rows = &mut forged.parts[0].rows;
+    rows.retain(|change| change.row != store_row("tracks", "s"));
+    let review = rows.iter_mut().find(|r| r.row == store_row("reviews", "r")).unwrap();
+    match reviewed {
+        Reviewed::PointedElsewhere => {
+            review.sources.setters.get_mut("track").unwrap().change.write = first.header.position;
+        }
+        Reviewed::WrittenAgain => {
+            review.sources.generation.as_mut().unwrap().write = first.header.position;
+            for setter in review.sources.setters.values_mut() {
+                setter.change.write = first.header.position;
+            }
+            forged.header.read_through -= statements.len() as u64;
+        }
+    }
+    receive(&devices.ana, &forged).await;
+    assert_eq!(verdict(&devices.ana, &forged, &store_row("tracks", "t")), ChangeVerdict::Applied);
+    assert_eq!(verdict(&devices.ana, &forged, &store_row("reviews", "r")), not_owner(ANA));
+    assert_eq!(value(&devices.ana, "SELECT track FROM reviews WHERE id='r'"), Some("s".into()));
+    devices.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_forged_cascade_through_an_earlier_reference_is_refused;
+    a_cascade_through_a_reference_it_saw_replaced_is_refused(Reviewed::PointedElsewhere);
+    a_cascade_through_an_earlier_incarnations_reference_is_refused(Reviewed::WrittenAgain);
+}
+
+/// Mallory points Ana's review at the track 's', which Ana's device refuses, and
+/// deletes that track. The cascade's lost value names the refused change, since
+/// nothing is left of the reference it wrote.
+#[tokio::test]
+async fn a_cascade_over_a_refused_reference_names_the_refused_change() {
+    let devices = Devices::seeded().await;
+    sql(&devices.mallory, "UPDATE reviews SET track='s' WHERE id='r'").await.unwrap();
+    let pointed = records(&devices.mallory).pop().unwrap();
+    sql(&devices.mallory, "DELETE FROM tracks WHERE id='s'").await.unwrap();
+    let deleted = records(&devices.mallory).pop().unwrap();
+    receive(&devices.ana, &pointed).await;
+    receive(&devices.ana, &deleted).await;
+    let review = store_row("reviews", "r");
+    assert_eq!(verdict(&devices.ana, &pointed, &review), not_owner(ANA));
+    assert_eq!(verdict(&devices.ana, &deleted, &store_row("tracks", "s")), ChangeVerdict::Applied);
+    let refused = ChangeId { write: pointed.header.position, row: review.clone() };
+    assert_eq!(
+        verdict(&devices.ana, &deleted, &review),
+        ChangeVerdict::Dependent(vec![refused.clone()])
+    );
+    let lost = lost(&devices.ana, "reviews", "r").await;
+    assert!(lost.iter().any(|lost| matches!(
+        &lost.replaced_by,
+        Replacement::DataDependency { write, .. } if *write == deleted.header.position
+    )));
+    assert_eq!(value(&devices.ana, "SELECT track FROM reviews WHERE id='r'"), Some("t".into()));
+    devices.close().await;
+}
+
+/// Ana's review names an artist and, through three columns, one of the artist's
+/// takes. Hers names no track, so it names no take. Ben deletes the artist
+/// before he reads the write in which Ana gives the review another take. His
+/// cascade reaches the review as he had read it.
+#[tokio::test]
+async fn a_cascade_counts_over_replaced_cells_of_a_key_that_named_no_parent() {
+    const TAKES: &str = "CREATE TABLE artists(id TEXT NOT NULL PRIMARY KEY);
+CREATE TABLE takes(artist TEXT NOT NULL, track TEXT NOT NULL, take INTEGER NOT NULL,
+  PRIMARY KEY(artist,track,take));
+CREATE TABLE reviews(id TEXT NOT NULL PRIMARY KEY,
+  artist TEXT REFERENCES artists(id) ON DELETE CASCADE, track TEXT, take INTEGER,
+  FOREIGN KEY(artist,track,take) REFERENCES takes(artist,track,take) ON DELETE CASCADE);";
+    let tables = || {
+        let takes = SyncedTable::new("takes", RowIdentity::SharedKey)
+            .key_columns(["artist", "track", "take"]);
+        vec![
+            SyncedTable::new("artists", RowIdentity::SharedKey).owner_only(),
+            takes.owner_only(),
+            SyncedTable::new("reviews", RowIdentity::SharedKey).owner_only(),
+        ]
+    };
+    let devices = Devices::with(tables(), tables(), TAKES).await;
+    sql(&devices.ben, "INSERT INTO artists VALUES('a'),('b'); INSERT INTO takes VALUES('b','t',7)")
+        .await
+        .unwrap();
+    deliver(&devices.ben, &devices.ana).await;
+    deliver(&devices.ben, &devices.carol).await;
+    sql(&devices.ana, "INSERT INTO reviews VALUES('r','a',NULL,5)").await.unwrap();
+    deliver(&devices.ana, &devices.ben).await;
+    deliver(&devices.ana, &devices.carol).await;
+    sql(&devices.ana, "UPDATE reviews SET artist='b', track='t', take=7").await.unwrap();
+    let moved = records(&devices.ana).pop().unwrap();
+    sql(&devices.ben, "DELETE FROM artists WHERE id='a'").await.unwrap();
+    let deleted = records(&devices.ben).pop().unwrap();
+    for db in [&devices.carol, &devices.ana, &devices.ben] {
+        receive(db, &moved).await;
+        receive(db, &deleted).await;
+        assert_eq!(
+            verdict(db, &deleted, &store_row("reviews", "r")),
+            ChangeVerdict::Derived(causes(&deleted, &[("artists", "a")]))
+        );
+        assert_eq!(count(db, "reviews"), 0);
+    }
     devices.close().await;
 }
 
@@ -255,11 +405,11 @@ async fn coalesced_actions_keep_every_cause_and_lose_with_any() {
     devices.close().await;
 }
 
-/// A snapshot carries every verdict with its data: the device loading it
-/// shows the same refusals, and later changes built on a refused change
-/// are judged against the loaded verdict.
+/// A device that loaded a snapshot counts the changes that the snapshot's
+/// writer counts: Mallory's later edits of a refused change and of an accepted
+/// delete get one verdict on both.
 #[tokio::test]
-async fn snapshots_carry_verdicts_and_refusals() {
+async fn snapshots_carry_which_changes_count() {
     let devices = Devices::seeded().await;
     sql(
         &devices.mallory,
@@ -275,18 +425,27 @@ async fn snapshots_carry_verdicts_and_refusals() {
     coven_database::test_support::snapshots::load_one(&devices.dan, id, prefix, input)
         .await
         .unwrap();
-    for row in [store_row("reviews", "r"), store_row("reviews", "q"), store_row("tracks", "s")] {
-        assert_eq!(
-            verdict(&devices.dan, &forged, &row),
-            verdict(&devices.carol, &forged, &row),
-            "{row:?}"
-        );
-    }
-    assert_eq!(verdict(&devices.dan, &forged, &store_row("reviews", "r")), not_owner(ANA));
     assert_eq!(
         devices.dan.lost_values().await.unwrap(),
         devices.carol.lost_values().await.unwrap()
     );
+    sql(
+        &devices.mallory,
+        "UPDATE reviews SET body='again' WHERE id='r'; INSERT INTO tracks(id,title) VALUES('s','back')",
+    )
+    .await
+    .unwrap();
+    let later = records(&devices.mallory).pop().unwrap();
+    let refused = ChangeId { write: forged.header.position, row: store_row("reviews", "r") };
+    for db in [&devices.carol, &devices.dan] {
+        receive(db, &later).await;
+        assert_eq!(
+            verdict(db, &later, &store_row("reviews", "r")),
+            ChangeVerdict::Dependent(vec![refused.clone()])
+        );
+        assert_eq!(verdict(db, &later, &store_row("tracks", "s")), ChangeVerdict::Applied);
+        assert_eq!(value(db, "SELECT title FROM tracks WHERE id='s'"), Some("back".into()));
+    }
     devices.close().await;
 }
 
@@ -405,7 +564,7 @@ fn cause_rows(verdict: &ChangeVerdict) -> Vec<RowId> {
 
 /// Deliver each write to the device holding the case's history and to a
 /// device that loaded that history from a snapshot of it just before, which
-/// holds only kept records of its changes (D7.3): both reach the same
+/// holds rows and entries of past changes alone (D7.3): both reach the same
 /// verdict on every change and the same lost values.
 pub(crate) struct LoadedAlike {
     pub(crate) compared: usize,
@@ -437,10 +596,9 @@ impl Receipt for LoadedAlike {
 
 /// Judging a write against history loaded from a snapshot reaches what
 /// judging it against the same history kept from applying it does, in every
-/// receipt case the model comparison checks: the kept records the snapshot
-/// carries serve every source check, foreign-key action and delete's old
-/// values the full records did. Each case is its own test, so they run
-/// in parallel.
+/// receipt case the model comparison checks: the rows and the entries that the
+/// snapshot has serve each source check and foreign-key action. Each case is
+/// its own test, so they run in parallel.
 async fn loaded_history_judges_as_applied_history_in(case: usize) {
     let mut alike = LoadedAlike { compared: 0 };
     received_case(case, &mut alike).await;

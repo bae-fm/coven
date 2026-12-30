@@ -46,29 +46,10 @@ async fn a_snapshot_round_trips_rows_history_and_excluded_changes() {
     let (header, snapshot) = decode(&frames(&receiver, Audience::Store).await);
     assert_eq!(header.schema_version, 2);
     assert_eq!(header.covers, 7);
-    // The migration marker has no changes; five original changes retain
-    // verdicts, each of its own write, so each follows its part's record.
-    assert_eq!(&header.counts[..5], &[6, 3, 1, 1, 10]);
-    let verdicts: Vec<_> = snapshot
-        .iter()
-        .filter_map(|record| match record {
-            SnapshotRecord::Authored(coven_format::snapshot_rows::AuthoredRecord::Change(
-                authored,
-            )) => Some(authored.verdict.clone()),
-            _ => None,
-        })
-        .collect();
-    use coven_format::snapshot_rows::ChangeVerdict;
-    assert_eq!(
-        verdicts,
-        [
-            ChangeVerdict::Applied,
-            ChangeVerdict::Applied,
-            ChangeVerdict::Applied,
-            ChangeVerdict::Applied,
-            ChangeVerdict::Excluded(2),
-        ]
-    );
+    // The second insert sets each cell and supplies the generation, so the
+    // three changes before it have an entry each. The excluded edit has a loss
+    // and no entry.
+    assert_eq!(&header.counts[..5], &[6, 3, 1, 1, 3]);
     let merged = snapshot
         .iter()
         .find_map(|record| match record {
@@ -108,9 +89,8 @@ fn occurrences(bytes: &[u8], needle: &[u8]) -> usize {
     bytes.windows(needle.len()).filter(|window| *window == needle).count()
 }
 
-/// A row's values are its merge row's: the kept record of the change that
-/// wrote a value that is no reference holds only its digest, and nothing else
-/// in the snapshot holds it again (D7.1, D7.3).
+/// A row's values are its merge row's: nothing else in the snapshot has a value
+/// that is no reference (D7.1, D7.3).
 #[tokio::test]
 async fn a_snapshot_holds_a_rows_value_in_its_merge_row_alone() {
     let store = TestStore::new();
@@ -241,10 +221,7 @@ async fn circle_snapshot_has_only_its_rows_and_reference_metadata() {
             }
             SnapshotRecord::Column(column) => assert_eq!(column.table, "notes"),
             SnapshotRecord::Write(_) | SnapshotRecord::Claim(_) => {}
-            SnapshotRecord::Authored(coven_format::snapshot_rows::AuthoredRecord::Part(_)) => {}
-            SnapshotRecord::Authored(coven_format::snapshot_rows::AuthoredRecord::Change(
-                authored,
-            )) => assert_eq!(authored.record.row().audience, circle),
+            SnapshotRecord::PastChange(past) => assert_eq!(past.change.row.audience, circle),
             SnapshotRecord::Creation(creation) => assert_eq!(creation.row.audience, circle),
             other => panic!("unexpected record {other:?}"),
         }

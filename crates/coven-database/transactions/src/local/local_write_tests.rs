@@ -1,13 +1,10 @@
 use crate::test_support::{local_write, notes, queued_records, AppStore, NOTES};
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
-use coven_database_domains::history::write_sources::KeptForm;
 use coven_database_domains::merge::{write_commit, write_commit_store, written_values};
 use coven_database_domains::sending::upload::{self, UploadPlaintext};
 use coven_format::dismissal::WriteFrame;
-use coven_format::merge_fields;
 use coven_format::write::{WritePart, WriteRecord};
 use coven_format::write_stream::{PartDecoder, WriteHeaderFrame};
-use sqlive::rusqlite::params;
 
 /// A reference already of the type its parent's key column keeps names the
 /// parent as it is, so it isn't staged for SQLite to convert.
@@ -39,10 +36,9 @@ fn a_reference_of_its_parents_type_is_not_staged() {
 }
 
 /// A local write's rows offer their creation in one statement that keeps an
-/// earlier creation, and retain their source records without reading for a
-/// repeat: the write's number is new, so none exists.
+/// earlier creation, without reading for one.
 #[test]
-fn a_new_write_offers_creations_and_retains_sources_without_reading() {
+fn a_new_write_offers_creations_without_reading() {
     let store = AppStore::open(
         vec![SyncedTable::new("notes", RowIdentity::SharedKey)],
         "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT)",
@@ -70,7 +66,6 @@ fn a_new_write_offers_creations_and_retains_sources_without_reading() {
     for sql in ["INSERT INTO notes VALUES('c','two')", "UPDATE notes SET title='three'"] {
         write(sql);
         assert_eq!(runs(&store, "SELECT write_id,creator FROM _coven_creations"), 0, "{sql}");
-        assert_eq!(runs(&store, "SELECT (SELECT record FROM _coven_authored_changes"), 0, "{sql}");
     }
     let all = creations();
     assert_eq!(all.len(), 3);
@@ -335,10 +330,9 @@ fn a_stored_timestamp_that_does_not_decode_is_damaged_database() {
 }
 
 /// A local write queues for upload the bytes encoding its records gives, the
-/// write's plaintext byte for byte, and keeps each record's kept form, as a
-/// received copy of it would be kept (D7.3).
+/// write's plaintext byte for byte.
 #[test]
-fn a_write_keeps_its_records_and_queues_the_bytes_they_encode_to() {
+fn a_write_queues_the_bytes_its_records_encode_to() {
     let store = AppStore::open(notes(), NOTES);
     run(&store, "INSERT INTO notes VALUES('a','first','x'),('b','first','y'),('c','first','z')");
     run(&store, "UPDATE notes SET title='second' WHERE id='b'; DELETE FROM notes WHERE id='c'");
@@ -353,27 +347,6 @@ fn a_write_keeps_its_records_and_queues_the_bytes_they_encode_to() {
         .unwrap();
     for (record, queued) in records.iter().zip(&queued) {
         assert_eq!(&coven_format::test_utils::write_plaintext(record).unwrap(), queued);
-        for part in &record.parts {
-            for row in part.records() {
-                let retained: Vec<u8> = store.on_writer(|writer, _| {
-                    writer
-                        .query_row(
-                            "SELECT record FROM _coven_authored_changes WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
-                            params![
-                                merge_fields::encode_write_id(&record.header.position).unwrap(),
-                                &row.row().audience,
-                                row.row().table,
-                                row.row().key
-                            ],
-                            |r| r.get(0),
-                        )
-                        .unwrap()
-                });
-                let expected =
-                    KeptForm::new(&store.schema, record.header.schema_version).keep(row).unwrap();
-                assert_eq!(retained, expected);
-            }
-        }
     }
     assert!(records.iter().any(|r| r.parts.iter().any(|p| !p.executions.is_empty())));
 }

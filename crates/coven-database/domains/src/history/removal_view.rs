@@ -156,8 +156,8 @@ impl<'a> DatabaseRemovalView<'a> {
     /// The view of `states` under `schema` and its synced tables' `rules`,
     /// which takes no write's app rows: `States::Stored`, or the counted
     /// projection, every row as the slots alone leave it. A row the queue
-    /// doesn't reach holds that state in `store` already; a kept row reads its
-    /// kept record. A reference only a kept record holds is no edge there, so
+    /// doesn't reach holds that state in `store` already; a kept row reads the
+    /// state kept apart. A reference only that state has is no edge there, so
     /// a recompute touches every kept row it judges.
     pub fn without_app(
         database: &'a StoreSql,

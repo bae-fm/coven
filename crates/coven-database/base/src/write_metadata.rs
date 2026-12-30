@@ -51,6 +51,7 @@ impl From<MergeError> for MetadataFailure {
 }
 
 /// A write coven applied, as its `_coven_writes` row holds it.
+#[derive(Clone, Debug)]
 pub struct StoredWrite {
     /// The write's place in the order this device recorded them.
     pub ordinal: i64,
@@ -60,6 +61,8 @@ pub struct StoredWrite {
     pub read_through: u64,
     /// The slot the write landed in, if it has.
     pub slot: Option<Slot>,
+    /// The schema version its author made it at.
+    pub schema_version: u32,
 }
 
 /// The number of `device`'s newest write in `_coven_writes`, if it has one.
@@ -116,7 +119,7 @@ pub fn landed_before(db: &StoreSql, write: WriteId, landing: WriteId) -> Result<
 pub fn landed_below(db: &StoreSql, write: WriteId) -> Result<Option<StoredWrite>, DbError> {
     Ok(db
         .query(
-            &format!("SELECT id,timestamp,read_through,slot FROM _coven_writes WHERE {WRITE_DEVICE_SQL}=?1 AND number<?2 AND slot IS NOT NULL ORDER BY number DESC LIMIT 1"),
+            &format!("SELECT id,timestamp,read_through,slot,schema_version FROM _coven_writes WHERE {WRITE_DEVICE_SQL}=?1 AND number<?2 AND slot IS NOT NULL ORDER BY number DESC LIMIT 1"),
             params![write.device, write.number.to_be_bytes().as_slice()],
             stored,
         )?
@@ -180,7 +183,7 @@ pub fn first_queued(
 pub fn stored_write(db: &StoreSql, id: WriteId) -> Result<Option<StoredWrite>, DbError> {
     let mut rows = db.query(
         &format!(
-            "SELECT id,timestamp,read_through,slot FROM _coven_writes WHERE {WRITE_DEVICE_SQL}=?1 AND number=?2"
+            "SELECT id,timestamp,read_through,slot,schema_version FROM _coven_writes WHERE {WRITE_DEVICE_SQL}=?1 AND number=?2"
         ),
         params![id.device, id.number.to_be_bytes().as_slice()],
         stored,
@@ -188,13 +191,14 @@ pub fn stored_write(db: &StoreSql, id: WriteId) -> Result<Option<StoredWrite>, D
     Ok(rows.pop())
 }
 
-/// An entry selected as `id,timestamp,read_through,slot`.
+/// An entry selected as `id,timestamp,read_through,slot,schema_version`.
 pub fn stored(r: &sqlive::rusqlite::Row<'_>) -> sqlive::rusqlite::Result<StoredWrite> {
     Ok(StoredWrite {
         ordinal: r.get(0)?,
         timestamp: decoded(coven_format::merge_fields::decode_timestamp(&r.get::<_, Vec<u8>>(1)?))?,
         read_through: counter(r.get(2)?)?,
         slot: r.get::<_, Option<Vec<u8>>>(3)?.map(slot_counter).transpose()?,
+        schema_version: r.get(4)?,
     })
 }
 

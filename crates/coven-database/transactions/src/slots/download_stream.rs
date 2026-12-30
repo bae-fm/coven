@@ -156,10 +156,6 @@ pub fn stage_selected(
     selected: impl Fn(&coven_merge::Audience) -> bool,
     reach: Option<&mut crate::slots::queued_writes::Reach>,
 ) -> Result<(), coven_database_base::DbError> {
-    // A deleted circle's parts open nowhere, those this device queued before
-    // the deletion among them.
-    let unopened: Vec<_> =
-        write.unopened_audiences().filter(|audience| selected(audience)).cloned().collect();
     let opened: Vec<_> = write
         .header
         .parts
@@ -195,47 +191,29 @@ pub fn stage_selected(
         database,
         write.header.header.position,
     )?;
-    coven_database_domains::merge::write_commit::retain_original(
+    let ordinal = coven_database_domains::merge::write_commit::retain_original(
         database,
         &write.header.header,
         Some(slot),
     )?;
+    coven_database_domains::history::past_changes::landing(database, ordinal)?;
     let original_header = write.header.clone();
-    let form = coven_database_domains::history::write_sources::KeptForm::new(
-        schema,
-        original_header.header.schema_version,
-    );
     let boundaries = crate::slots::write_boundary::WriteBoundary::judging(database)?;
     let mut dismissed = Vec::new();
-    read_authenticated(database, schema, write, |header, audience, frame| {
-        if !selected(audience) {
-            return Ok(());
-        }
+    read_authenticated(database, schema, write, refused, &selected, |header, audience, frame| {
         if let WriteFrame::Dismissal(dismissal) = &frame {
             dismissed.push(dismissal.row.clone());
         }
-        if refused {
-            if let Some(record) = frame.record() {
-                coven_database_domains::history::write_sources::retain(
-                    database, call, &form, header, record,
-                )?;
-                coven_database_domains::history::write_sources::admit(
-                    database,
-                    call,
-                    header,
-                    record.row(),
-                    &coven_format::snapshot_rows::ChangeVerdict::Refused,
-                )?;
-            }
-            return Ok(());
-        }
-        let ignored = crate::slots::write_boundary::WriteBoundary::ignore(
-            &boundaries,
-            header,
-            audience,
-            Some(slot),
-        );
-        crate::slots::download_stage::frame(database, call, &form, header, ignored, frame)
+        // A refused write changes nothing, but this device's queue may have
+        // folded it: its records name the rows to put back.
+        let ignored = refused
+            || crate::slots::write_boundary::WriteBoundary::ignore(
+                &boundaries,
+                header,
+                audience,
+                Some(slot),
+            );
+        crate::slots::download_stage::frame(database, header, ignored, frame)
     })?;
     if let Some(reach) = reach {
         crate::slots::queued_writes::put_back(
@@ -247,20 +225,7 @@ pub fn stage_selected(
             dismissed,
         )?;
     }
-    coven_database_domains::history::forget_records::none_current(
-        database,
-        original_header.header.position,
-        &unopened,
-        slot,
-    )?;
-    if refused {
-        coven_database_domains::history::forget_records::none_current(
-            database,
-            original_header.header.position,
-            &opened,
-            slot,
-        )?;
-    } else {
+    if !refused {
         crate::slots::download_stage::stage(
             database,
             call,
@@ -275,86 +240,75 @@ pub fn stage_selected(
     coven_database_domains::staging::staged_rows::release(database, &original_header.header)
 }
 
-/// Retain a prepared write's authenticated source evidence in the store's
-/// connection without changing rows or admission.
-#[cfg(any(test, feature = "test-utils"))]
-pub fn retain_sources(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    schema: &coven_database_base::write_schema::WriteSchema,
-    write: PreparedWrite<'_>,
-) -> Result<(), coven_database_base::DbError> {
-    coven_database_domains::staging::staged_rows::begin(db)?;
-    let header = write.header.header.clone();
-    let form = coven_database_domains::history::write_sources::KeptForm::new(
-        schema,
-        header.schema_version,
-    );
-    read_authenticated(db, schema, write, |header, _, frame| {
-        if let Some(record) = frame.record() {
-            coven_database_domains::history::write_sources::retain(
-                db, call, &form, header, record,
-            )?;
-        }
-        Ok(())
-    })?;
-    coven_database_domains::staging::staged_rows::release(db, &header)
-}
-
-/// Hand each opened part's prepared records to `consume`, then keep the
-/// write's plaintext header, each part's leaf hashes and the header evidence
-/// in the store's connection (format D7.5). A late write that converts keeps
-/// its parts' leaves whole, which its converter's input is made of.
+/// Hand the prepared records of each opened part that `selected` admits to
+/// `consume`. Unless the write is `refused`, keep the parts' leaves that a
+/// snapshot can need to open, their leaf hashes and the write's header
+/// evidence (format D7.5), and keep its plaintext header. A late write that
+/// converts keeps its parts' leaves whole, which its converter's input is made
+/// of.
 pub fn read_authenticated(
     database: &StoreSql,
     schema: &coven_database_base::write_schema::WriteSchema,
     write: PreparedWrite<'_>,
+    refused: bool,
+    selected: impl Fn(&coven_merge::Audience) -> bool,
     mut consume: impl FnMut(
         &coven_format::write::WriteHeader,
         &coven_merge::Audience,
         WriteFrame,
     ) -> Result<(), coven_database_base::DbError>,
 ) -> Result<(), coven_database_base::DbError> {
-    let position = write.header.header.position;
-    let converts = coven_database_base::received_migration::converts(
-        &schema.conversions,
-        write.header.header.schema_version,
-    );
+    use coven_database_domains::history::authorship;
+    let own = &write.header.header;
+    let converts =
+        coven_database_base::received_migration::converts(&schema.conversions, own.schema_version);
+    let mut evidence =
+        own.disposition == coven_format::write::WriteDisposition::Migration && schema.has_owners();
     for (header, part) in write.header.parts.iter().zip(write.parts) {
-        let Some(part) = part else {
+        let Some(part) = part.filter(|_| selected(&header.audience)) else {
             continue;
         };
-        let mut leaves = Vec::new();
+        let mut kept = authorship::PartLeaves::default();
+        let mut whole = Vec::new();
         part.records.each(|bytes| {
             let frame = WriteFrame::decode(&bytes)?;
-            if converts {
-                if let Some(record) = frame.record() {
+            if let Some(record) = frame.record().filter(|_| !refused) {
+                authorship::collect_leaves(
+                    database,
+                    &mut kept,
+                    schema,
+                    own.schema_version,
+                    record,
+                )?;
+                if converts {
                     for leaf in coven_format::authorship::record_leaves(record) {
-                        leaves.push(leaf.encode()?);
+                        whole.push(leaf.encode()?);
                     }
                 }
             }
-            consume(&write.header.header, &header.audience, frame)
+            consume(own, &header.audience, frame)
         })?;
+        if !authorship::retain_part(database, kept, schema, own, &header.audience)? {
+            continue;
+        }
+        evidence = true;
         if converts {
-            coven_database_domains::history::authorship::retain_converted(
+            authorship::retain_converted(
                 database,
-                position,
+                own.position,
                 &header.audience,
                 &part.hashes,
-                leaves,
+                whole,
             )?;
         } else {
-            coven_database_domains::history::authorship::retain_leaves(
-                database,
-                position,
-                &header.audience,
-                &part.hashes,
-            )?;
+            authorship::retain_leaves(database, own.position, &header.audience, &part.hashes)?;
         }
     }
     coven_database_base::write_headers::retain(database, &write.header)?;
-    coven_database_domains::history::authorship::retain_header(database, position, &write.evidence)
+    if evidence && !refused {
+        authorship::retain_header(database, own, &write.evidence)?;
+    }
+    Ok(())
 }
 
 /// Decode and validate one part without collecting its row frames. Every

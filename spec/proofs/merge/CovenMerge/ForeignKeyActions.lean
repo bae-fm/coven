@@ -11,7 +11,8 @@ inductive Action where
   deriving DecidableEq, Repr
 
 /-- SQL NULL is distinct from an absent column. Insert/update cells are new
-values; delete cells are D5.6's `old` map, as the replaced setters wrote them. -/
+values. A delete has none: a receiver doesn't compare the old values that one
+carries (D5.6), and the delete does the same to the row whatever they are. -/
 structure Effect (Row Col Value : Type) where
   row : Row
   generation : Nat
@@ -29,9 +30,6 @@ structure Reference (Row Col Value : Type) where
   onDelete : Action
   onUpdate : Action
   parentColumns : List Col
-  /-- Authenticated values of the child's replaced setters, before the write.
-  Step-only classification supplies no net delete map; receipt supplies all cells. -/
-  childValues : List (Col × Option Value)
   deriving DecidableEq
 
 variable {Row Col Value : Type} [DecidableEq Row] [DecidableEq Col] [DecidableEq Value]
@@ -40,7 +38,7 @@ variable {Row Col Value : Type} [DecidableEq Row] [DecidableEq Col] [DecidableEq
 def actionEffect (f : Reference Row Col Value) (action : Action)
     (replacement : Option (List (Option Value))) : Option (Effect Row Col Value) :=
   match action, replacement with
-  | .cascade, none => some ⟨f.child, f.childGeneration, .del, f.childValues⟩
+  | .cascade, none => some ⟨f.child, f.childGeneration, .del, []⟩
   | .cascade, some values =>
     if values.length = f.columns.length then
       some ⟨f.child, f.childGeneration, .upd, f.columns.zip values⟩
@@ -70,7 +68,7 @@ def consequence (f : Reference Row Col Value) (parent : Effect Row Col Value) :
   else none
 
 /-- Coalesce successive actions on one row. Later setters replace earlier
-setters of the same column; other columns remain. A delete retains its old map. -/
+setters of the same column; other columns remain. -/
 def combineEffects (a b : Effect Row Col Value) : Option (Effect Row Col Value) :=
   if a.row = b.row ∧ a.generation = b.generation then
     if b.kind = .del then some b
@@ -241,16 +239,6 @@ and a receiver refuses a write that names one before judging it (D5.5). -/
 def verifies [DecidableEq Payload] (schema : Schema Row Payload)
     (direct : Row → Option Payload) (d : Derivation Row) (row : Row) (value : Payload) : Bool :=
   decide (evaluate schema direct d = some (row, value))
-
-/-- D5.6: changing, omitting or adding any deleted cell refuses the action.
-The recomputed payload comes from authenticated setter values, not displayed rows. -/
-theorem delete_old_mismatch_refused (schema : Schema Row (Effect Row Col Value))
-    (direct : Row → Option (Effect Row Col Value)) (d : Derivation Row)
-    (row : Row) (generation : Nat) (written proposed : List (Col × Option Value))
-    (expected : evaluate schema direct d = some (row, ⟨row, generation, .del, written⟩))
-    (different : proposed ≠ written) :
-    verifies schema direct d row ⟨row, generation, .del, proposed⟩ = false := by
-  simp [verifies, expected, different.symm]
 
 theorem no_forged_effect [DecidableEq Payload] (schema : Schema Row Payload)
     (direct : Row → Option Payload) (d : Derivation Row) (row : Row) (value : Payload)

@@ -38,6 +38,16 @@ pub enum CellKind {
     Update,
 }
 
+impl CellKind {
+    fn read(input: &mut Decoder<'_>) -> Result<Self, Error> {
+        match u8::get(input)? {
+            0 => Ok(Self::Insert),
+            1 => Ok(Self::Update),
+            tag => Err(Error::UnknownTag { field: "cell kind", tag }),
+        }
+    }
+}
+
 /// One authenticated original fact of a part (D11).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Leaf {
@@ -118,11 +128,7 @@ impl Wire for Leaf {
             1 => Ok(Self::Cell {
                 row: Wire::get(input)?,
                 generation: Wire::get(input)?,
-                kind: match u8::get(input)? {
-                    0 => CellKind::Insert,
-                    1 => CellKind::Update,
-                    tag => return Err(Error::UnknownTag { field: "cell kind", tag }),
-                },
+                kind: CellKind::read(input)?,
                 column: crate::wire::get_name(input)?,
                 value: Wire::get(input)?,
             }),
@@ -211,104 +217,78 @@ pub fn change_leaves(change: &RowChange) -> Vec<Leaf> {
     leaves
 }
 
-/// One leaf of a kept record (D7.3, D11): known whole, a cell whose value
-/// the record holds only as a digest, or an operation, never opened.
+/// What a leaf of a received part is, as a device keeps it to open the leaf in
+/// its snapshots (D7.5), beside the leaf's row and position: a creation a
+/// snapshot can list, or a cell. A cell that was a reference under its write's
+/// schema has its value here, since a migration can change which of its parents
+/// the row shows. Any other cell's value is the row's while its write sets it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeptLeaf {
-    /// A leaf the record holds whole: a creation, a deletion, or a cell kept
-    /// in full.
-    Known(Leaf),
-    /// A cell kept as a digest. It opens as the cell its value matches.
-    Digest {
-        /// The changed row.
-        row: RowId,
+    /// A generation-zero creation, with the original creation that it copies.
+    Creation(Option<ChangeId>),
+    /// A cell.
+    Cell {
         /// The generation before the change.
         generation: u64,
         /// Insert or update.
         kind: CellKind,
         /// The column.
         column: String,
-        /// The value's digest.
-        digest: [u8; 32],
+        /// The value of a reference, as its write wrote it.
+        reference: Option<ColumnValue<Value>>,
     },
-    /// One of the record's operations.
-    Step,
 }
-
+impl Wire for KeptLeaf {
+    fn put(&self, out: &mut Encoder) -> Result<(), Error> {
+        match self {
+            Self::Creation(creator) => {
+                0u8.put(out)?;
+                creator.put(out)
+            }
+            Self::Cell { generation, kind, column, reference } => {
+                1u8.put(out)?;
+                generation.put(out)?;
+                (*kind as u8).put(out)?;
+                column.put(out)?;
+                reference.put(out)
+            }
+        }
+    }
+    fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
+        match u8::get(input)? {
+            0 => Ok(Self::Creation(Wire::get(input)?)),
+            1 => Ok(Self::Cell {
+                generation: Wire::get(input)?,
+                kind: CellKind::read(input)?,
+                column: crate::wire::get_name(input)?,
+                reference: Wire::get(input)?,
+            }),
+            tag => Err(Error::UnknownTag { field: "kept leaf", tag }),
+        }
+    }
+}
 impl KeptLeaf {
-    /// The leaf this one is when its cell holds `value`: a known leaf
-    /// stays as it is; a digest becomes the cell when `value` names no
-    /// parents and is the value it digests.
-    pub fn with_value(&self, value: &ColumnValue<Value>) -> Result<Option<Leaf>, Error> {
-        Ok(match self {
-            Self::Known(leaf) => Some(leaf.clone()),
-            Self::Digest { row, generation, kind, column, digest } => (value.parents.is_empty()
-                && crate::snapshot_rows::KeptValue::Digest(*digest).matches(&value.value)?)
-            .then(|| Leaf::Cell {
+    /// The leaf of `row` that this one is. `value` is the value of the cell to
+    /// open, without which a cell that was no reference can't be opened.
+    pub fn open(&self, row: &RowId, value: Option<&ColumnValue<Value>>) -> Option<Leaf> {
+        Some(match self {
+            Self::Creation(creator) => {
+                Leaf::Creation { row: row.clone(), generation: 0, creator: creator.clone() }
+            }
+            Self::Cell { generation, kind, column, reference } => Leaf::Cell {
                 row: row.clone(),
                 generation: *generation,
                 kind: *kind,
                 column: column.clone(),
-                value: value.clone(),
-            }),
-            Self::Step => None,
+                value: match reference {
+                    Some(reference) => reference.clone(),
+                    None => {
+                        ColumnValue { value: value?.value.clone(), parents: Default::default() }
+                    }
+                },
+            },
         })
     }
-}
-
-/// A kept record's leaves, in the order its original record had them.
-pub fn kept_leaves(record: &crate::snapshot_rows::KeptRecord) -> Vec<KeptLeaf> {
-    use crate::snapshot_rows::{KeptRecord, KeptValue};
-    let (mut leaves, steps) = match record {
-        KeptRecord::Execution { steps, .. } => (Vec::new(), *steps),
-        KeptRecord::Change(change) => {
-            let row = &change.row;
-            let generation = change.change.generation;
-            let cells =
-                |kind, columns: &std::collections::BTreeMap<String, ColumnValue<KeptValue>>| {
-                    columns
-                        .iter()
-                        .map(|(column, cell)| match &cell.value {
-                            KeptValue::Value(value) => KeptLeaf::Known(Leaf::Cell {
-                                row: row.clone(),
-                                generation,
-                                kind,
-                                column: column.clone(),
-                                value: ColumnValue {
-                                    value: value.clone(),
-                                    parents: cell.parents.clone(),
-                                },
-                            }),
-                            KeptValue::Digest(digest) => KeptLeaf::Digest {
-                                row: row.clone(),
-                                generation,
-                                kind,
-                                column: column.clone(),
-                                digest: *digest,
-                            },
-                        })
-                        .collect::<Vec<_>>()
-                };
-            let mut leaves = Vec::new();
-            match &change.change.operation {
-                Operation::Insert(columns) => {
-                    leaves.push(KeptLeaf::Known(Leaf::Creation {
-                        row: row.clone(),
-                        generation,
-                        creator: change.creator.clone(),
-                    }));
-                    leaves.extend(cells(CellKind::Insert, columns));
-                }
-                Operation::Update(columns) => leaves.extend(cells(CellKind::Update, columns)),
-                Operation::Delete => {
-                    leaves.push(KeptLeaf::Known(Leaf::Deletion { row: row.clone(), generation }))
-                }
-            }
-            (leaves, change.steps)
-        }
-    };
-    leaves.extend((0..steps).map(|_| KeptLeaf::Step));
-    leaves
 }
 
 /// An execution-only row's leaves: one per operation.

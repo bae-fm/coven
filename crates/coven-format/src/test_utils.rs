@@ -298,20 +298,29 @@ pub fn oracle() -> TestOracle {
                 slot: slot(3),
                 timestamp: Timestamp::new(1, 0, first.device).unwrap(),
                 read_through: 0,
+                schema_version: 1,
             },
             AppliedWrite {
                 id: winner,
                 slot: slot(5),
                 timestamp: Timestamp::new(4, 0, winner.device).unwrap(),
                 read_through: 0,
+                schema_version: 1,
             },
             AppliedWrite {
                 id: loser,
                 slot: slot(4),
                 timestamp: Timestamp::new(3, 0, loser.device).unwrap(),
                 read_through: 3,
+                schema_version: 1,
             },
-            AppliedWrite { id: position(), slot: slot(6), timestamp: timestamp(), read_through: 5 },
+            AppliedWrite {
+                id: position(),
+                slot: slot(6),
+                timestamp: timestamp(),
+                read_through: 5,
+                schema_version: 1,
+            },
         ]
         .into_iter()
         .map(|w| (w.id, w))
@@ -343,7 +352,7 @@ pub fn snapshot_header() -> SnapshotHeader {
         id: SnapshotId { device: DeviceId(1), number: 1, audience: Audience::Store },
         schema_version: 2,
         covers: 9,
-        counts: [4, 1, 1, 4, 5, 1, 1, 1, 1, 1, 2, 1],
+        counts: [4, 1, 1, 4, 3, 1, 1, 1, 1, 1, 2, 1],
     }
 }
 /// The sealed prefix carrying a snapshot's coverage, with a fixed test key.
@@ -366,6 +375,7 @@ pub fn snapshot_records() -> Vec<SnapshotRecord> {
             timestamp: header.timestamp,
             slot: slot(6),
             read_through: header.read_through,
+            schema_version: header.schema_version,
         },
     );
     let mut records: Vec<_> = writes.into_values().map(SnapshotRecord::Write).collect();
@@ -377,7 +387,7 @@ pub fn snapshot_records() -> Vec<SnapshotRecord> {
             .chain([concurrent_loss(), excluded_loss()])
             .map(SnapshotRecord::Loss),
     );
-    records.extend(authored_records().into_iter().map(SnapshotRecord::Authored));
+    records.extend(past_changes().into_iter().map(SnapshotRecord::PastChange));
     records.push(SnapshotRecord::Creation(creation()));
     records.push(SnapshotRecord::Evidence(crate::authorship::Evidence::Write(write_evidence())));
     records.push(SnapshotRecord::Admin(crate::floor::OriginalSlot {
@@ -448,54 +458,31 @@ pub fn write_evidence() -> crate::authorship::WriteEvidence {
         proof,
     }
 }
-/// The fixture's kept source evidence, each change applied by its author:
-/// the first write's insert of the row, its value kept as a digest, then the
-/// fixture write's store part, whose reference `x` is kept in full, and its
-/// execution-only row.
-pub fn authored_records() -> Vec<crate::snapshot_rows::AuthoredRecord> {
-    use crate::snapshot_rows::{
-        AuthoredChange, AuthoredPart, AuthoredRecord, ChangeVerdict, KeptChange, KeptRecord,
-        KeptValue,
+/// The fixture's past changes: a reference that the fixture write wrote and
+/// lost in the snapshot's writer's own state, and the change that lost its
+/// place in the fixture row to a concurrent one, with its reference.
+pub fn past_changes() -> Vec<crate::snapshot_rows::PastChange> {
+    use crate::snapshot_rows::{PastChange, PastReference, Stop, WrittenReference};
+    let change = |write| crate::write_sources::ChangeId { write, row: row() };
+    let reference = |value, parent| PastReference {
+        column: "parent_fk".into(),
+        foreign_key: coven_merge::ForeignKey::new(["parent_fk"], "p", ["id"]),
+        incarnation: 1,
+        written: WrittenReference { value: Value::Integer(value), parent },
     };
-    let first = WriteId { device: DeviceId(1), number: 1 };
-    let created = KeptRecord::Change(KeptChange {
-        row: row(),
-        change: Change {
-            generation: 0,
-            operation: Operation::Insert(BTreeMap::from([(
-                "x".into(),
-                ColumnValue {
-                    value: KeptValue::Digest(KeptValue::digest(&Value::Integer(1)).unwrap()),
-                    parents: BTreeMap::new(),
-                },
-            )])),
-        },
-        creator: None,
-        steps: 1,
-    });
-    let write = write();
-    let part = &write.parts[0];
-    let applied = |record, stop| {
-        AuthoredRecord::Change(AuthoredChange { record, verdict: ChangeVerdict::Applied, stop })
-    };
+    let parent = write().parts[0].rows[0].change.operation.clone();
+    let Operation::Update(columns) = parent else { unreachable!() };
+    let parent = columns["x"].parents.values().next().cloned();
+    let lost = change(WriteId { device: DeviceId(2), number: 1 });
+    let ended = Stop::At(slot(5));
     vec![
-        AuthoredRecord::Part(AuthoredPart {
-            header: WriteHeader {
-                position: first,
-                timestamp: Timestamp::new(1, 0, first.device).unwrap(),
-                read_through: 0,
-                schema_version: 1,
-                disposition: WriteDisposition::Apply,
-            },
-        }),
-        applied(created, None),
-        AuthoredRecord::Part(AuthoredPart { header: write.header.clone() }),
-        applied(KeptRecord::keep(PartRecord::Change(&part.rows[0]), |_| true).unwrap(), None),
-        // An execution never becomes current: it stops at its own slot.
-        applied(
-            KeptRecord::keep(PartRecord::Execution(&part.executions[0]), |_| true).unwrap(),
-            Some(crate::snapshot_rows::Stop::At(slot(6))),
-        ),
+        PastChange {
+            change: change(position()),
+            reference: Some(reference(2, parent)),
+            ended: Stop::Pending,
+        },
+        PastChange { change: lost.clone(), reference: None, ended },
+        PastChange { change: lost, reference: Some(reference(1, None)), ended },
     ]
 }
 /// A concurrent cell loss of the fixture row.

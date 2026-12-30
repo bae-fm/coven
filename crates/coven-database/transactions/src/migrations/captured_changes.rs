@@ -19,13 +19,28 @@ pub fn capture(
     read: Option<QueueRead>,
 ) -> Result<(), DbError> {
     let rebuilding = coven_database_base::reload_gate::rebuilding(db)?;
-    let mut held: BTreeSet<Audience> = db
-        .query("SELECT DISTINCT audience FROM _coven_authored_parts", [], |r| {
-            coven_database_base::write_encoding::audience(r, 0)
-        })?
-        .into_iter()
-        .collect();
-    held.insert(Audience::Store);
+    let mut held = BTreeSet::from([Audience::Store]);
+    // Each step seeks the next audience, so the rows of one are read once.
+    let mut hold = |next: &str| -> Result<(), DbError> {
+        let mut after = String::new();
+        while let Some((text, audience)) = db
+            .query(next, [&after], |r| {
+                Ok((r.get(0)?, coven_database_base::write_encoding::audience(r, 0)?))
+            })?
+            .pop()
+        {
+            after = text;
+            held.insert(audience);
+        }
+        Ok(())
+    };
+    for table in ["_coven_rows", "_coven_published_rows"] {
+        hold(&format!("SELECT audience FROM {table} WHERE audience>?1 ORDER BY audience LIMIT 1"))?;
+    }
+    // An audience whose tables were dropped can have entries alone.
+    for table in ["_coven_past_changes", "_coven_past_references"] {
+        hold(&format!("SELECT audience FROM {table} WHERE ended IS NOT NULL AND audience>?1 ORDER BY audience LIMIT 1"))?;
+    }
     for audience in held.iter().filter(|audience| !rebuilding.contains_key(audience)) {
         own_states::migrated(db, audience, marker, read)?;
     }
@@ -45,7 +60,7 @@ pub fn audiences(
         return Ok(captured);
     }
     for audience in db.query(
-        "SELECT audience FROM _coven_authored_parts WHERE write_id=?1 ORDER BY audience",
+        "SELECT DISTINCT audience FROM _coven_migration_records WHERE write_id=?1 ORDER BY audience",
         [coven_format::merge_fields::encode_write_id(&header.position)?],
         |r| coven_database_base::write_encoding::audience(r, 0),
     )? {
@@ -74,13 +89,16 @@ pub fn project(
         if let Operation::Insert(values) | Operation::Update(values) = &mut row.change.operation {
             let mut mapped = BTreeMap::new();
             for (name, value) in std::mem::take(values) {
-                if let Some((name, mut value)) = coven_database_base::source_names::value(
-                    db, from, current, &old, &new, name, value,
+                if let Some((name, value)) = coven_database_base::source_names::value(
+                    db,
+                    &schema.schema,
+                    from,
+                    current,
+                    &old,
+                    &new,
+                    name,
+                    value,
                 )? {
-                    let table = schema.table(&new);
-                    value.parents.retain(|key, _| {
-                        table.foreign_keys.iter().any(|fk| schema.foreign_key(table, fk) == *key)
-                    });
                     mapped.insert(name, value);
                 }
             }
@@ -183,18 +201,4 @@ pub fn losses(
         coven_database_domains::merge::file_protection::refresh_received(db, call, schema, key)?;
     }
     Ok(())
-}
-
-/// The full scans these statements' plans may contain, each with its reason,
-/// as the plan audit asks (`internal_schema_scan_reasons.rs`).
-#[cfg(any(test, feature = "test-utils"))]
-pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
-    match (file, template, relation) {
-        (
-            "captured_changes.rs",
-            "SELECT DISTINCT audience FROM _coven_authored_parts",
-            "_coven_authored_parts",
-        ) => Some("a breaking migration finds once every audience this device holds"),
-        _ => None,
-    }
 }

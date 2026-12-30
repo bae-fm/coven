@@ -64,6 +64,7 @@ impl<'a> WriteMetadata<'a> {
             timestamp,
             read_through: counter(row.get(offset + 3)?)?,
             slot: row.get::<_, Option<Vec<u8>>>(offset + 4)?.map(slot_counter).transpose()?,
+            schema_version: row.get(offset + 5)?,
         };
         self.writes.borrow_mut().insert(id, applied);
         Ok(id)
@@ -363,6 +364,11 @@ impl<'a> MergeStore<'a> {
         self.metadata.ordinal(id)
     }
 
+    /// The applied-write row of `id`, a write that a row this store read names.
+    pub fn write(&self, id: WriteId) -> StoredWrite {
+        self.metadata.writes.borrow()[&id].clone()
+    }
+
     /// What the merge records of the row `id`.
     pub fn row(&self, id: &RowId) -> Result<StoredRow, DbError> {
         if let Some(row) = self.rows.get(id) {
@@ -392,7 +398,7 @@ impl<'a> MergeStore<'a> {
         if let Some(generations) = self.generations.get(id) {
             return Ok(generations);
         }
-        let generations = Generations(self.database.query("SELECT r.id,r.generation,w.id,w.timestamp,w.number,w.read_through,w.slot FROM _coven_rows r JOIN _coven_writes w ON w.id=r.write_id WHERE r.table_name=?1 AND r.key=?2 AND r.audience=?3 ORDER BY r.generation", params![id.table, id.key, &id.audience], |r| Ok((r.get::<_,i64>(0)?, counter(r.get(1)?)?, self.metadata.retain(r,2)?)))?);
+        let generations = Generations(self.database.query("SELECT r.id,r.generation,w.id,w.timestamp,w.number,w.read_through,w.slot,w.schema_version FROM _coven_rows r JOIN _coven_writes w ON w.id=r.write_id WHERE r.table_name=?1 AND r.key=?2 AND r.audience=?3 ORDER BY r.generation", params![id.table, id.key, &id.audience], |r| Ok((r.get::<_,i64>(0)?, counter(r.get(1)?)?, self.metadata.retain(r,2)?)))?);
         if keep && self.generations.keeps() {
             self.generations.insert(id.clone(), generations.clone());
         }
@@ -466,7 +472,7 @@ impl<'a> MergeStore<'a> {
             for (column,key,parent) in self.database.query("SELECT c.column_name,f.identity,v.parent_table,v.parent_key,v.parent_audience,v.parent_generation FROM _coven_references v JOIN _coven_foreign_keys f ON f.id=v.foreign_key_id JOIN _coven_columns c ON c.id=v.column_id WHERE v.row_id=?1", [ordinal], |r| Ok((r.get::<_,String>(0)?,decoded(merge_fields::decode_foreign_key(&r.get::<_,Vec<u8>>(1)?))?, coven_merge::Parent { row: RowId { table:r.get(2)?,key:r.get(3)?,audience:coven_database_base::write_encoding::audience(r, 4)? }, generation:counter(r.get(5)?)? })))? {
                 references.entry(column).or_default().insert(key,parent);
             }
-            for (name, write) in self.database.query("SELECT c.column_name,w.id,w.timestamp,w.number,w.read_through,w.slot FROM _coven_cells v JOIN _coven_columns c ON c.id=v.column_id JOIN _coven_writes w ON w.id=v.write_id WHERE v.row_id=?1", [ordinal], |r| Ok((r.get::<_,String>(0)?,self.metadata.retain(r,1)?)))? {
+            for (name, write) in self.database.query("SELECT c.column_name,w.id,w.timestamp,w.number,w.read_through,w.slot,w.schema_version FROM _coven_cells v JOIN _coven_columns c ON c.id=v.column_id JOIN _coven_writes w ON w.id=v.write_id WHERE v.row_id=?1", [ordinal], |r| Ok((r.get::<_,String>(0)?,self.metadata.retain(r,1)?)))? {
                 let parents = references.remove(&name).unwrap_or_default();
                 cells.insert(name.clone(), Cell { write, value: ColumnValue { value: values[&name].clone(), parents } });
             }

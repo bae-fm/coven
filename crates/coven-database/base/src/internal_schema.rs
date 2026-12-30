@@ -17,13 +17,11 @@
 //! is called. `_coven_uploads` retains its rowid for queue order and incremental
 //! BLOB reads.
 //! Cell keys start with the row; column-wide cell edits occur only in migrations.
-//! An original change has no admission row until judged here, then this
-//! device's `ChangeVerdict`. Consuming a slot does not establish admission.
 //! Write-id indexes serve SQLite's incoming foreign-key checks on INSERT with
 //! RETURNING, which EXPLAIN QUERY PLAN includes alongside explicit lookups.
 
 /// The version of coven's own schema.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 pub use coven_schema::{CACHE_COMPLETE_FILE, CACHE_HEADER, FOLLOWED, WRITE_DEVICE_SQL};
 /// Coven's tables no live query reads: the merge state, authorship, creation,
 /// publication and claim records each write keeps beside its rows. A write records no
@@ -31,15 +29,15 @@ pub use coven_schema::{CACHE_COMPLETE_FILE, CACHE_HEADER, FOLLOWED, WRITE_DEVICE
 /// live query that read one would be a bug coven refuses at once.
 pub const UNRECORDED: [&str; 24] = [
     "_coven_attestations",
-    "_coven_authored_admissions",
-    "_coven_authored_changes",
-    "_coven_authored_parts",
     "_coven_cells",
     "_coven_claims",
     "_coven_creations",
     "_coven_foreign_keys",
+    "_coven_kept_leaves",
     "_coven_part_leaves",
     "_coven_part_proofs",
+    "_coven_past_changes",
+    "_coven_past_references",
     "_coven_published",
     "_coven_published_creations",
     "_coven_published_dropped",

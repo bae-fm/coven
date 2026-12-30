@@ -36,10 +36,6 @@ pub fn stage(
             return Ok(());
         }
         let mut opened = Vec::new();
-        let form = coven_database_domains::history::write_sources::KeptForm::new(
-            schema,
-            header.header.schema_version,
-        );
         for (part, mut bytes) in parts {
             if coven_database_base::reload_gate::reloading(db, &part.audience)? {
                 continue;
@@ -54,16 +50,7 @@ pub fn stage(
                     chunk.copy_from_slice(&bytes);
                     Ok(())
                 },
-                |frame| {
-                    crate::slots::download_stage::frame(
-                        db,
-                        call,
-                        &form,
-                        &header.header,
-                        ignored,
-                        frame,
-                    )
-                },
+                |frame| crate::slots::download_stage::frame(db, &header.header, ignored, frame),
             )?;
             opened.push(audience);
         }
@@ -122,11 +109,12 @@ pub struct WriteRows {
 }
 
 /// The rows the write `header` changes (Lean `QueueFold.Write.rows`): its
-/// retained records' rows, both under the names it wrote them, where its
-/// frozen losses are filed, and under the current schema's names, where it
-/// merges; the rows its dismissals name, `dismissed`; and the rows whose
-/// losses a captured migration write puts or replaces, those of a row it
-/// doesn't change or whose table it dropped among them.
+/// staged records' rows, or those of this device's queued write, both under
+/// the names it wrote them, where its frozen losses are filed, and under the
+/// current schema's names, where it merges; the rows its dismissals name,
+/// `dismissed`; and the rows whose losses a captured migration write puts or
+/// replaces, those of a row it doesn't change or whose table it dropped among
+/// them.
 pub fn rows(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -135,12 +123,22 @@ pub fn rows(
     dismissed: Vec<RowId>,
 ) -> Result<WriteRows, DbError> {
     let current = coven_database_base::transaction_constants::schema_version(db, call)?;
+    let mut changed: BTreeSet<RowId> = db
+        .query(
+            &format!(
+                "SELECT table_name,key,audience FROM {records} WHERE write_id=?1",
+                records = coven_database_domains::staging::staged_rows::records_table(header)
+            ),
+            [coven_format::merge_fields::encode_write_id(&header.position)?],
+            coven_database_base::row_queries::read_identity,
+        )?
+        .into_iter()
+        .collect();
+    // This device's own write can land with a part it can't open any more, of
+    // a circle deleted since: the queue folded its rows all the same.
+    changed.extend(coven_database_domains::sending::upload::changed(db, header.position)?);
     let mut rows = Vec::new();
-    for row in db.query(
-        "SELECT table_name,key,audience FROM _coven_authored_changes WHERE write_id=?1",
-        [coven_format::merge_fields::encode_write_id(&header.position)?],
-        coven_database_base::row_queries::read_identity,
-    )? {
+    for row in changed {
         if let Some(table) = coven_database_base::source_names::table(
             db,
             header.schema_version,

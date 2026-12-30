@@ -7,9 +7,9 @@
 //! earlier step that deleted the child's parent, or replaced its key: the
 //! child still references that parent's old key in the authoring view, and
 //! the step's operation, columns, values and parents are exactly the action's.
-//! The authoring view is rebuilt from the write's own earlier steps and the
-//! kept records of the changes that set the cells the steps replaced, never from
-//! the receiver's current rows. Every other step is direct, as a statement or
+//! The authoring view is rebuilt from the write's own earlier steps and what
+//! the changes that set the cells the steps replaced wrote there, never from
+//! what the receiver's rows show now. Every other step is direct, as a statement or
 //! a shared trigger is.
 //!
 //! A device that judges the records of a migration it ran asks for no
@@ -28,7 +28,9 @@
 //! (`Admission.guard`).
 
 use crate::judging::judge_view::{Authoring, ChildView};
+use crate::merge::merge_store::MergeStore;
 use coven_database_base::judgement::{Checked, Judgement};
+use coven_database_base::schema::Schema;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
@@ -169,8 +171,6 @@ pub struct Shape {
     exact: bool,
     /// The steps end where the net change does (Lean `Capture`).
     consistent: bool,
-    /// A delete's old values are the cells it replaced.
-    began: bool,
 }
 
 /// Where a write's original records are read from.
@@ -178,8 +178,6 @@ pub enum Originals<'a> {
     /// The write's whole records staged for its receipt, every record of the
     /// parts this device opened: a received write, streamed, is never held
     /// whole in memory.
-    /// The steps of a write staged on this connection.
-    /// A write staged on this connection.
     Staged {
         /// The connection it is staged on.
         database: &'a StoreSql,
@@ -234,6 +232,20 @@ impl Originals<'_> {
     }
 }
 
+/// The rows that `originals` is judged over: with a staged write, those that
+/// the parts and writes staged before it already changed.
+pub fn judged_over<'a>(
+    db: &'a StoreSql,
+    call: &'a StoreCall<'a>,
+    schema: &'a Schema,
+    originals: &Originals<'_>,
+) -> MergeStore<'a> {
+    match originals {
+        Originals::Staged { .. } => MergeStore::from_staged(db, call, schema),
+        Originals::Held(_) => MergeStore::from_schema(db, call, schema),
+    }
+}
+
 /// Judge every row change of the write's parts this device holds.
 pub fn judge(
     db: &StoreSql,
@@ -242,7 +254,8 @@ pub fn judge(
     originals: Originals<'_>,
 ) -> Result<Judgement, DbError> {
     let header = originals.header();
-    let authoring = Authoring::new(db, call, schema, header.schema_version)?;
+    let store = judged_over(db, call, &schema.schema, &originals);
+    let authoring = Authoring::new(db, call, schema, header.schema_version, store)?;
     let index = StepIndex::of(&originals)?;
     let mut actions = BTreeMap::new();
     let mut shapes = BTreeMap::new();
@@ -250,13 +263,6 @@ pub fn judge(
         let row = record.row().clone();
         let execution = record.execution();
         let mut view = ChildView::new(&authoring, &row, &record, header);
-        // A delete's old values are the cells it replaced (D5).
-        let began = match &record {
-            OriginalRow::Change(change) if change.change.operation == Operation::Delete => {
-                view.began_with(&change.old)?
-            }
-            _ => true,
-        };
         let mut derived = 0;
         for step in &execution.steps {
             if let Some(cause) = view.action(&index, step)? {
@@ -286,7 +292,6 @@ pub fn judge(
                 normalized,
                 exact,
                 consistent: consistent(&record),
-                began,
             },
         );
         Ok(())
@@ -354,10 +359,8 @@ pub fn judge(
             }
             chains.push((sequence, chain));
         }
-        // Actions alone must combine to exactly the net change (`derived_exact`),
-        // and a delete they make shows the values its setters wrote, not
-        // values its author chose (Lean `originalCell`).
-        if check.is_ok() && !direct && (!shape.exact || !shape.began) {
+        // Actions alone must combine to exactly the net change (`derived_exact`).
+        if check.is_ok() && !direct && !shape.exact {
             check = Err(refuse());
         }
         rows.insert(row.clone(), Checked { check, actions: chains, derived: !direct });
@@ -461,36 +464,6 @@ pub fn combined(steps: &[Step]) -> Option<Change<Value>> {
         };
     }
     Some(effect)
-}
-
-/// The admission stored for one original row change, if judged.
-#[expect(
-    clippy::map_err_ignore,
-    reason = "a stored value that won't convert or decode is DamagedDatabase"
-)]
-pub fn stored(
-    db: &StoreSql,
-    header: &WriteHeader,
-    row: &RowId,
-) -> Result<coven_format::snapshot_rows::ChangeVerdict, DbError> {
-    let admission: Option<Vec<u8>> = db
-        .query(
-            "SELECT admission FROM _coven_authored_admissions WHERE write_id=?1 AND audience=?2 AND table_name=?3 AND key=?4",
-            params![
-                merge_fields::encode_write_id(&header.position)?,
-                &row.audience,
-                row.table,
-                row.key
-            ],
-            |r| r.get(0),
-        )?
-        .pop();
-    match admission {
-        None => Ok(coven_format::snapshot_rows::ChangeVerdict::Unjudged),
-        Some(bytes) => {
-            merge_fields::decode_change_verdict(&bytes).map_err(|_| DbError::DamagedDatabase)
-        }
-    }
 }
 
 #[path = "judge_place.rs"]

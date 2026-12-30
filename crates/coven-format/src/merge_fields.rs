@@ -118,6 +118,16 @@ pub fn decode_column_value(bytes: &[u8]) -> Result<ColumnValue<Value>, Error> {
     Ok(value)
 }
 
+/// Encode a reference as its change wrote it, using its snapshot field bytes.
+pub fn encode_reference(value: &crate::snapshot_rows::WrittenReference) -> Result<Vec<u8>, Error> {
+    encode(value)
+}
+
+/// Decode exactly one snapshot field containing a reference as its change wrote it.
+pub fn decode_reference(bytes: &[u8]) -> Result<crate::snapshot_rows::WrittenReference, Error> {
+    decode(bytes)
+}
+
 /// Encode a removed row’s values and parents using its snapshot field bytes.
 pub fn encode_columns(value: &BTreeMap<String, ColumnValue<Value>>) -> Result<Vec<u8>, Error> {
     merge_wire::columns(value)?;
@@ -219,19 +229,14 @@ pub fn decode_unauthorized(
     Ok((write, reason))
 }
 
-/// Encode a change's verdict with the bytes its snapshot evidence uses.
-pub fn encode_change_verdict(
-    value: &crate::snapshot_rows::ChangeVerdict,
-) -> Result<Vec<u8>, Error> {
-    value.validate()?;
+/// Encode what a kept leaf of a received part is.
+pub fn encode_kept_leaf(value: &crate::authorship::KeptLeaf) -> Result<Vec<u8>, Error> {
     encode(value)
 }
 
-/// Decode a change's verdict stored with its original change.
-pub fn decode_change_verdict(bytes: &[u8]) -> Result<crate::snapshot_rows::ChangeVerdict, Error> {
-    let value: crate::snapshot_rows::ChangeVerdict = decode(bytes)?;
-    value.validate()?;
-    Ok(value)
+/// Decode exactly one kept leaf.
+pub fn decode_kept_leaf(bytes: &[u8]) -> Result<crate::authorship::KeptLeaf, Error> {
+    decode(bytes)
 }
 
 /// Encode one loss using the same bytes as the snapshot loss section.
@@ -266,17 +271,6 @@ where
     let value = decode_with(bytes, |input| crate::snapshot_rows::MergeRow::get(input, oracle))?;
     value.validate()?;
     Ok(value)
-}
-
-/// Encode a received write header for local retention, using its D5 field bytes.
-/// The receiving transaction checks the write; a refused write commits nothing.
-pub fn encode_write_header(value: &crate::write::WriteHeader) -> Result<Vec<u8>, Error> {
-    encode(value)
-}
-
-/// Decode a retained write header. Its checks ran when the write was accepted.
-pub fn decode_write_header(bytes: &[u8]) -> Result<crate::write::WriteHeader, Error> {
-    decode(bytes)
 }
 
 /// Encode a received row change, execution or dismissal as its D5 frame for

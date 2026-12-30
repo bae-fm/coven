@@ -89,8 +89,8 @@ pub(crate) fn values(
     }
 }
 
-/// Stage one received record whole until its write is judged and applied:
-/// the history keeps only its kept form (D7.3).
+/// Stage one received record until its write is judged and applied. No copy of
+/// it stays after.
 pub fn stage_record(
     database: &StoreSql,
     header: &WriteHeader,

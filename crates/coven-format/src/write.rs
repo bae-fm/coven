@@ -551,7 +551,7 @@ pub enum PartRecord<'a> {
 }
 impl<'a> PartRecord<'a> {
     /// The row this record changes.
-    pub fn row(&self) -> &RowId {
+    pub fn row(&self) -> &'a RowId {
         match self {
             Self::Change(change) => &change.row,
             Self::Execution(execution) => &execution.row,

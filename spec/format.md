@@ -537,14 +537,14 @@ rewriting that object.
   signing key at `read_through`, which is at least 1.
 - **Reads never go back.** A write whose `read_through` is below that of its
   device's last landed write is invalid, and its slot is refused, as a
-  repeated write number is. Forgetting kept records relies on it
-  ([coven.md §16.7](coven.md#167-forgetting-kept-records)).
+  repeated write number is. Forgetting past changes relies on it
+  ([coven.md §16.7](coven.md#167-forgetting-past-changes)).
 - **Repeated write numbers.** A write its device already landed, or one
   numbered below a write of its device that landed in an earlier slot, is a
   repeat, and its slot is refused. A device tells by number: it may have
   forgotten the earlier write's entry, but keeps its device's last landed
   one, and a device's writes land in the order it numbered them
-  ([coven.md §16.7](coven.md#167-forgetting-kept-records)).
+  ([coven.md §16.7](coven.md#167-forgetting-past-changes)).
 - **History is kept.** Historical bindings and source evidence are retained.
   Claim retries, conversion and snapshot reload never alter this authored past.
 
@@ -612,8 +612,7 @@ the same recorded parent on every component.
 
 **One change per row.** A row has at most one change in a write.
 
-**Replaced values.** Only a delete carries the values it replaced: a receiver
-checks a foreign-key action's delete against them (§9.6), and a delete that
+**Replaced values.** Only a delete carries the values it replaced: a delete that
 can't count keeps them as its frozen lost value. Nothing reads the value an
 update replaced: its `replaced_setters` name the changes it built on (D5.6),
 and a converter sees only the values it writes (api.md E13). So an update
@@ -657,8 +656,8 @@ checked against authenticated evidence.
 - An update includes each previously set cell it replaces.
 - A delete includes every current cell setter. Its `old` map holds exactly those
   cells, each with the value its setter wrote, never a displayed substitution
-  such as a stale reference's NULL. A receiver refuses a foreign-key action's
-  delete whose `old` map differs (§9.6).
+  such as a stale reference's NULL. A receiver doesn't check the values: they
+  serve the lost value of a delete that doesn't count, and nothing else.
 - A cell never set in the author's merge state has no setter (the model's
   `St.cell = none`).
 
@@ -676,29 +675,34 @@ checked against authenticated evidence.
 setters in map order. A source identity repeated in distinct roles is kept once
 per role.
 
-**Checking.** Each row change requires authenticated evidence of the actual
-generation-source write, and of the setter of every cell it replaced on the
-authoring device (§9.5).
+**Checking.** A receiver checks each source that a row change names (§9.5):
 
-- Validate that each source was read, precedes the change's timestamp, and
-  establishes the stated generation or cell in that incarnation.
-- A source that doesn't count is not checked further: one that stopped being
-  current at or below the write's `read_through`, and one whose write landed
-  while this device holds no record of it (coven.md §9.5). A source's write
-  this device has forgotten entirely was read.
-- Unavailable evidence waits; invalid evidence is refused.
-- Nothing else stands in for the evidence: not numeric generations, old scalar
+- The author had read the source's write. A source whose write hasn't landed
+  is refused.
+- The source names the change's own row: its key, its audience and, when the
+  source counts, its table. A setter names the column it is listed for. The
+  names are those of the source's own schema version, read through later
+  renames.
+- Whether it counts. A source counts while it sets a cell of its row or supplies
+  the row's generation, or when it has an entry (D7.3) whose end is above what
+  the write had read.
+- A source that doesn't count is checked no further, and neither its table nor
+  its column is: a device that forgot the entry couldn't check them.
+- A receiver doesn't check which role a source had. A forged write can name an
+  accepted change of the row as its generation source though that change set a
+  title, and each device accepts that alike. The author could have made the same
+  edit with the right source, so the claim gives them nothing.
+- Nothing else stands in for a source: not numeric generations, old scalar
   values, read frontiers, or the current canonical generation winner.
 
 **What is kept.** A received change is held whole only while its write is
 judged and applied: the sources, a delete's old values and the operations
-serve that judgement. Then the device keeps its part's authenticated header,
-its kept record (D7.3) with the parents its reference columns named, and its
-own admission, independently of received interpretations and dismissible
-lost values, until no write can still name it
-([coven.md §16.7](coven.md#167-forgetting-kept-records)). A later write's
-source check reads only those: the source's header, generation, operation,
-the columns it set and its incarnation.
+serve that judgement. Afterwards the row's own merge record says what the change
+holds of it. An accepted change that holds nothing gets an entry with its
+write, its row and its end, and each reference it no longer holds gets one with
+the reference (D7.3), until no write can still name it
+([coven.md §16.7](coven.md#167-forgetting-past-changes)). A change that wasn't
+accepted leaves its lost value alone.
 
 **Edge cases: frozen and dependent changes.** A change whose sources were
 dropped is kept as a frozen lost value. Its bytes must survive everything that
@@ -710,15 +714,12 @@ follows; what is lost, and what dismissing can't erase, is §9.5's.
   with the failed source identities in authored role order: generation first,
   then replaced setters. Repeated identities stay when one write supplied
   several roles.
-- Frozen display values have no live parent links. Their original source
-  evidence is retained separately.
+- Frozen display values have no live parent links.
 - Converted changes and frozen originals can share a received part. Frozen
   originals never enter conversion callbacks or current removal rules. Their
   values and original causes survive later raises and snapshot reloads.
-- Source identities and per-change verdicts stay separate from dismissible lost
-  values and consumed slots. Snapshot records and the lost-value API must
-  preserve that evidence and the dependency causes (§9.5, §18.6). D7 carries this
-  evidence separately from lost values.
+- Which changes count stays separate from the lost values an app can dismiss
+  (§9.5): dismissing a change's lost value doesn't make it count.
 
 ### D5.7 Copies between audiences: `creator`
 
@@ -730,12 +731,9 @@ carries that.
   another audience. It names the copied row's original creation, at the same
   table and key in another audience, which the author must have read.
 - The copy's owner is that creation's author (§9.6).
-- A receiver checks the named creation against its kept record, unless the
-  creation stopped being current at or below the slot through which the copy had
-  read that audience ([coven.md §18.5](coven.md#185-the-migrating-devices-own-queue)),
-  or its write landed while the receiver holds no record of it. Then, as for a source
-  that doesn't count ([coven.md §9.5](coven.md#95-dependent-changes)), it takes
-  the claim as written, as it does a creation in a part it couldn't open.
+- A receiver takes the claim as its author wrote it. A device that can't open the
+  other audience, or that forgot the creation, couldn't check it, and each
+  device has to reach the same verdict.
 - Every other change has no creator. A generation-zero insert's own write is its
   creation.
 
@@ -1103,11 +1101,11 @@ as shown. Empty sections emit nothing.
 
 | Section | Record | Order |
 | --- | --- | --- |
-| 0 | Applied write: `id:WriteId \| slot:Slot \| timestamp:Timestamp \| read_through:u64` | `WriteId` |
+| 0 | Applied write: `id:WriteId \| slot:Slot \| timestamp:Timestamp \| read_through:u64 \| schema_version:u32` | `WriteId` |
 | 1 | Synced column: `table:name \| column:name` | table, column |
 | 2 | Merge row: `row:RowId \| generations:map<u64, WriteId> \| cells:map<name, Cell>` | `RowId` |
 | 3 | Loss: `row:RowId \| generation:u64 \| frozen:bool \| values \| cause` | identity, below |
-| 4 | Authored change: `header:WriteHeader \| change:record \| verdict \| stop:Option<Stop>` | `ChangeId` |
+| 4 | Past change: `change:ChangeId \| reference:Option<PastReference> \| ended:Stop` | `ChangeId`, a change's own entry before those of its references, which go by column and foreign key |
 | 5 | Creation: `row:RowId \| write:WriteId \| creator:ChangeId` | `RowId` |
 | 6 | Write evidence: `tag:u8 \| record` (D7.5) | write evidence by `WriteId`, then attestations by `device` and `number`; records of one tree by their first opened leaf |
 | 7 | Original admin or admission slot: `slot:Slot \| object:bytes` | slot |
@@ -1140,15 +1138,17 @@ The sections:
 - **No generated columns.** No section names a generated column, as no write
   does (D5.5). A device loading the snapshot computes them, and refuses a
   snapshot that names one.
-- **Applied writes** (section 0) name each applied write whose slot and
-  timestamp something in the snapshot reads: the setter of a merge row's
-  cell, the write that moved it to a generation, and an active lost value's
-  setter and replacer. They also name
+- **Applied writes** (section 0) name each applied write that something in the
+  snapshot reads more of than its identity: the setter of a merge row's cell,
+  the write that moved it to a generation, an active lost value's setter and
+  replacer, and the write of each past change (section 4), whose
+  `schema_version` says what its names mean. They also name
   each device's last write through coverage, whose `read_through` and number
   later writes are checked against, and the latest stamped write its writer
-  keeps ([coven.md §16.7](coven.md#167-forgetting-kept-records)). Their
+  keeps ([coven.md §16.7](coven.md#167-forgetting-past-changes)). Their
   timestamps name their devices. `read_through` is below the containing slot,
-  with own earlier writes implicit.
+  with own earlier writes implicit. `schema_version` is the one in the write's
+  header: the write's names for tables and columns are those of that version.
 - **Synced columns** (section 1) name each synced column.
 - **Merge rows** (section 2) hold each row's generations, with the write that
   moved it to each, and each cell's setting write and value.
@@ -1158,12 +1158,12 @@ The sections:
 - Each applied write is in a slot from 1 to the snapshot's coverage, and is
   stamped after every write it had read: each in a slot up to its
   `read_through`, and its own device's earlier writes (§7.2).
-- A write a merge row or an active lost value names must be in section 0.
-  Any other named write, of a creation, a part, a copy's creator, a
-  verdict's source, write evidence or a frozen lost value, is named only as
+- A write that a merge row, an active lost value or a past change names must be
+  in section 0. Any other named write, of a creation, a copy's creator, a lost
+  value's failed source, write evidence or a frozen lost value, is named only as
   an identity: it is covered when section 0 holds a write of its device
   numbered at or above it, since a device's writes land in number order.
-  For example, Ana's write 7 that a dependent verdict names is covered by
+  For example, Ana's write 7 that a lost value's cause names is covered by
   her write 8 in section 0, though write 7's own entry was forgotten.
 - A merge row must have contiguous generations, valid transition and cell
   timestamps, no cells when deleted, and valid parent generations and audiences.
@@ -1227,9 +1227,7 @@ record.
 - A removed row's cells and rules are nonempty.
 - An excluded row keeps the generation of its row change. Inserts and updates
   keep their new scalar values; deletes keep their old scalar values. Like every
-  frozen value (D5.6), they have empty parent maps. The original parent evidence
-  is retained separately: the parents the change named survive in its original
-  row change, which section 4 keeps (D7.3).
+  frozen value (D5.6), they have empty parent maps.
 - Dependent and unauthorized values name their own write as setter and have
   empty parent maps. The identity remains for a delete with no old values.
 
@@ -1288,150 +1286,86 @@ schema, dependency or unauthorized lost value when present.
   snapshot's covered slot. A delete-circle entry has no companion write or row
   list (D6).
 
-### D7.3 Authored changes (section 4)
+### D7.3 Past changes (section 4)
 
-A late write can depend on a change the snapshot already judged (§9.5). So the
-snapshot keeps the record and verdict of every change a write can still name,
-separately from the lost values the app may dismiss. A record no write can
-name any more is forgotten, and no snapshot holds it
-([coven.md §16.7](coven.md#167-forgetting-kept-records)).
-
-Once a change is judged, nothing reads the values a delete replaced, the
-sources it built on or its SQL operations again: those served judging it. Later writes
-read only who made it, when, which row, generation and operation, which
-columns it set, the values of the columns that were references, and whether a
-later delete shows the same value as each other column. So a snapshot keeps
-each change as a *kept record* of fixed size, whatever the size of its values.
+A late write can depend on a change that the snapshot already judged (§9.5). For
+most changes the merge rows answer that: a change that sets a cell of its row, or
+supplies the row's generation, was accepted, and the row names it. Section 4 has
+the accepted changes that hold nothing of their row any more, as long as a write
+can still name them
+([coven.md §16.7](coven.md#167-forgetting-past-changes)). A change that wasn't
+accepted is in neither, so a source that is in neither doesn't count.
 
 *Example.* Ana edits note 42's 16 KiB body a hundred times. The snapshot holds
-the body once, in the note's merge row (D7.1). Each of her hundred edits keeps
-a record of about 150 bytes: the note's row, its generation, "update", and
-`body` with a 32-byte digest of the value she wrote. The values each edit
-replaced are kept nowhere. Ben's later write deleting the note shows the body
-it replaced in its `old` map; a receiver checks it against the digest of the
-setter's value.
+the body once, in the note's merge row (D7.1), which names her last edit. Each of
+the other 99 has an entry of about 60 bytes until each device has written past it:
+her write, the note's row and the slot of the edit that replaced it. No record
+says what the 99 bodies were.
 
-**Layout.** Section 4 holds, for each write whose covered slot the snapshot
-includes and of whose part in the audience this device keeps changes, a *part
-record* with the write's header, followed by one record per kept change of
-that part, in `RowId` order. Parts are in write order. Each record starts with
-a tag: `0` for a part, `1` for a change.
-
-| Part field | Meaning |
-| --- | --- |
-| `header` | its write's header fields, without `parts` (below) |
-
-| Change field | Meaning |
-| --- | --- |
-| `record` | its kept record, below |
-| `verdict` | the author's verdict, below |
-| `stop` | absent while the change is current; otherwise its `Stop`, below ([coven.md §16.7](coven.md#167-forgetting-kept-records)) |
-
-A part may hold fewer changes than its write made: the rest were forgotten. A
-row the part doesn't hold proves nothing about the write.
-
-A part record is followed by at least one change record. A change record
-belongs to the part record before it.
-
-**The kept record.** A net change keeps
-`0 | row | generation | operation | creator | steps`, and an execution record
-(D5.9) keeps `1 | row | steps`:
+**Layout.** One record per entry:
 
 | Field | Meaning |
 | --- | --- |
-| `row` | the change's `RowId` |
-| `generation`, `operation` | as in D5.5. An insert or update carries its columns, each `0 \| value \| parents` in full, or `1 \| digest`; a delete carries none. |
-| `creator` | as in D5.7 |
-| `steps` | a `u32`: how many operations the record listed (D5.8), the step leaves its part's authorship tree holds for it (D11). It is at least one for an execution record. |
+| `change` | the change's `ChangeId`: its write, and its row as the write named it |
+| `reference` | absent for the entry of the change itself; otherwise one reference that it wrote and the row no longer shows, below |
+| `ended` | the change's `Stop`, below: where it stopped holding anything of its row, or where the row stopped showing the reference |
 
 | Stop | Meaning |
 | --- | --- |
-| `0 \| slot:Slot` | the change stopped being current at that slot, at or below the snapshot's coverage |
-| `1` | pending: the change stopped in the own state of the device that wrote the snapshot, before a raise gave that state a slot ([coven.md §18.5](coven.md#185-the-migrating-devices-own-queue)) |
+| `0 \| slot:Slot` | at that slot, at or below the snapshot's coverage |
+| `1` | pending: in the own state of the device that wrote the snapshot, before a raise gave that state a slot ([coven.md §18.5](coven.md#185-the-migrating-devices-own-queue)) |
 
-Only two snapshots can hold a pending stop: one prepared for a raise, and the
+Two kinds of snapshot can hold a pending stop: one prepared for a raise, and the
 output of a device's own rebuild, which is never stored. Loading a raise's
 snapshot turns each into the raise's slot. A loader refuses any other snapshot
 that holds one. A file check reads no stop (coven.md §17.10), so it names the
 files of a raise's snapshot before the raise lands or after another won.
 
-A column is kept in full exactly when it was a reference under the schema of
-the change's write (§9.6): its value and the parents it named, which a later
-write's foreign-key actions read. Every other column keeps a digest and names
-no parents: SHA-256 of the D11 context of the label `coven/kept-value/v1` and
-the value's D2 encoding. A device holds
-the schema of every version it keeps changes of, so every device keeps the same
-bytes for one change.
+**References.** A receiver recomputes a write's foreign-key actions from what the
+row referenced when the write was made (§9.6). So an entry of a reference keeps
+what the change wrote:
 
-| Verdict | Meaning |
+```
+PastReference = column:name | foreign_key:ForeignKey | incarnation:u64
+              | value:Value | parent:Option<Parent>
+```
+
+| Field | Meaning |
 | --- | --- |
-| `0` | unjudged: its effects arrived in an earlier snapshot |
-| `1` | applied |
-| `2 \| version:u32` | excluded by the breaking change to that version |
-| `3` | refused by the earlier retirement or credential-replacement slot |
-| `4 \| sources:[ChangeId]` | dependent |
-| `5 \| entry:Slot` | ignored by that reset (§19.4), which it had not read |
-| `6 \| reason` | unauthorized, with lost-value cause 4's `reason` |
-| `7 \| causes:[ChangeId]` | applied as the exact foreign-key effect of those changes of its own write: each action's root, then its intermediate causes, in execution order (§9.6) |
+| `column`, `foreign_key` | the column and one foreign key that includes it, as the schema of the change's write names them |
+| `incarnation` | the generation of the row that the change wrote it in, which is odd |
+| `value` | the value it wrote in the column |
+| `parent` | the parent it named through that key, if it named one |
 
-**The header.** A part record names its write's identity, time, history and
-schema. It doesn't need the write's list of parts: its own part is its rows'
-audience. So `header` is a `WriteHeader`: D5.1's header fields up to
-`disposition`, with no frame envelope and no `parts` list. It is always 45 bytes:
-
-```
-position        WriteId      16 bytes
-timestamp       Timestamp    16 bytes
-read_through    u64           8 bytes
-schema_version  u32           4 bytes
-disposition     u8            1 byte
-```
+- A column in two foreign keys has an entry for each.
+- A change can have entries for its references while it still holds another cell
+  of the row, and then has none of its own.
+- A migration that drops a column or a foreign key makes such entries, since the
+  rows can't show the reference afterwards.
+- No other value is kept: no judgement reads one.
 
 **Rules.**
 
-- Only unjudged, applied and derived changes survive as sources, and only
-  for a write that had read the audience to below their stop slot, or whatever
-  it had read when their stop is pending (coven.md §9.5, §18.5).
-- A part's write, a copy's creator and every change a verdict names must be
-  covered by the snapshot's consumed prefix, by number (D7.1).
-- Dismissing a lost value never changes a verdict.
-- A loader refuses a kept record that holds in full a column that was no
-  reference under its write's schema, or digests one that was.
-- A loader replaces the audience's kept records, verdicts and stops with the
-  snapshot's, and keeps besides only the records of its own queued writes
-  (coven.md §16.5). A record it already keeps must equal the snapshot's byte for
-  byte.
-
-**Evidence that must survive.**
-
-- Snapshot evidence preserves original change identities and their own
-  admission facts, independently of dismissible lost values and consumed slots.
-- Old-credential cut-offs feed the same per-change rule as schema and
-  device-retirement exclusions (D5.3).
-- A dependent change's original generation, operation, column names and
-  values, even an empty-valued delete, are kept in its frozen lost value
-  (D7.2). Its dependency cause names failed sources in generation-then-setter
-  role order, keeping repeated ids.
-- A later reader, conversion, lost-value dismissal or snapshot reload can't turn
-  an excluded source into retained data.
-- Successor snapshots preserve kept records while a write can still name
-  them, or section 5 lists them (coven.md §16.7). Physical deletion of slots
-  follows §16.6.
+- An entry's names are those of its write's schema version, which section 0 gives.
+  No migration renames them.
+- A change has at most one entry of its own, and it holds nothing of its row.
+- A decoder refuses an entry whose slot is above the coverage, whose column isn't
+  one of its foreign key's, or whose incarnation is even.
+- Dismissing a lost value changes no entry.
+- A loader replaces the audience's entries with the snapshot's. Folding the
+  device's own queue over them then makes the entries of the unsent writes
+  (coven.md §16.5).
 
 **Edge cases.**
 
-- A column read in full is always one its setter wrote as a reference. A
-  breaking migration that makes a column a reference, or changes its
-  references, sets it in every row it holds (§18.4), and a converter can make a
-  column a reference only from one that was (api.md E13). The merge model
-  proves every schema change keeps this (see What's proved).
-- Two values with the same digest compare equal. Coven relies on SHA-256's
-  collision resistance here, as D11 relies on it for authorship.
-- An opened cell leaf (D11) of a column kept as a digest is rebuilt from the
-  merge row's current value when that value matches the digest.
-
-Section 4 and lost-value cause 3 supply the evidence for the merge model's data
-rule (see What's proved).
+- A dependent change's original generation, operation, column names and values,
+  even an empty-valued delete, are kept in its frozen lost value (D7.2). Its
+  dependency cause names failed sources in generation-then-setter role order,
+  keeping repeated ids.
+- A later reader, conversion, lost-value dismissal or snapshot reload can't make
+  a change count that was dropped.
+- A successor snapshot has the entries that its writer still has. Physical
+  deletion of slots follows §16.6.
 
 ### D7.4 Creations (section 5)
 
@@ -1595,10 +1529,17 @@ So a snapshot can't name a member as an owned row's creator or setter without
 that member's signature on what the claim is read from, or the statement of the
 signer of the raise that gave the table its owners.
 
-**What a device keeps.** A device keeps the header evidence of each write,
-received or loaded, its own included, with the write's leaf hashes for a part it
-held whole and its openings for a part a loaded snapshot proved. For a part the
-app's converters change it also keeps every leaf it received. It keeps the
+**What a device keeps.** For a part it held whole, a device keeps what each leaf
+is that a snapshot can need: a creation or a cell of a row in a table that has
+owners. It keeps the part's leaf hashes, which the proof needs, as long as it
+keeps one such leaf, and the write's header evidence as long as it keeps a leaf
+or an opening of one of its parts, its own writes' included. A cell's leaf goes
+when its change stops holding anything of the row, and a creation's when section
+5 doesn't list it. A write of tables without owners leaves no evidence. For a
+part that a loaded snapshot proved it keeps the openings, and for a part the
+app's converters change it keeps each leaf it received, until no leaf of the
+part can be needed. While a table has owners it keeps the header of each
+migration write it receives, which has no leaves (coven.md §16.7). It keeps the
 openings of each applied raise's attestation that it loads from a snapshot. Its
 own later snapshot reuses them, so it can carry evidence for parts it never held
 and for rows written before their table had owners. A load replaces the openings
@@ -2357,7 +2298,7 @@ with a label that says what it is for.
 A context encodes a list of byte strings as each one's `length:u64 | bytes`.
 
 - It is used as associated data, as HKDF's info, for nonce derivation, for
-  confirmation numbers, for kept-value digests (D7.3), and for D9's
+  confirmation numbers, and for D9's
   `coven/object-signature/v1`, `coven/prefix-signature/v1` and
   `coven/write-header-signature/v1` messages.
 - A number in a context, such as a section or a chunk's index, is one string of
@@ -2383,7 +2324,6 @@ the string's length, 8, then the number.
 | `coven/handover/v1` | a pairing's handover's box | below |
 | `coven/own-copy/v1` | a join request's own copy of its circle's key | below |
 | `coven/file-chunk/v1` | a file chunk's associated data | D12 |
-| `coven/kept-value/v1` | a kept record's digest of a value | D7.3 |
 
 ### Derived keys
 
@@ -2975,5 +2915,6 @@ supports. coven.md Appendix G lists every other proof.
 | Ben's example: an untried upload stays untried with its original record through conversions, and two receptions of a write under the same conversion, schema view and history, each meeting the receipt's prerequisites, agree | `conversions_preserve_untried`, `receive_agreement` | `proofs/queue/CovenQueue/Conversion.lean` | D5.2 |
 | A step counts as a foreign-key action exactly when it equals the schema's consequence of an earlier step, through a reference its row holds at that moment; the classification reads only the steps, the replayed references and the schema, never a sender's label. In the model's construction of steps and their parents, a classified step names, in every reference it writes, the row and incarnation whose step caused it. A reference over columns another reference shares names the parent every author view consistent with the steps holds where they leave its key, a move's halves included, and a row change's reference the parent where the whole write's steps leave its key, in the write's net incarnations | `action_iff`, `follows_cause`, `Place.place_sound`, `Place.recorded_sound`, `Place.net_sound` | `proofs/merge/CovenMerge/ForeignKeyClassification.lean`, `proofs/merge/CovenMerge/ForeignKeyPlace.lean` | D5.8 |
 | The merge model's row is one table, key and audience, so equal keys must be one row; binary collation and D3 make equal keys equal bytes. The model abstracts keys, so B2 doesn't prove the byte order: Rust compares `RowId` keys as bytes, and `coven-format`'s key tests show D3's bytes sort as SQLite does | write-up B2 | [`proofs/merge.md`](proofs/merge.md#b2-terms) | D3 |
-| A kept record holds in full every column a later judgement reads in full: every schema change keeps each cell of a reference column set by a write that wrote it as a reference | `write_keeps`, `addition_keeps`, `migration_keeps`, `drop_keeps` | `proofs/merge/CovenMerge/ReferenceSetters.lean` | D7.3 |
-| The data rule: receive order, progress, and dropping a change by its data, whose evidence section 4 and lost-value cause 3 supply | write-up B17 | [`proofs/merge.md`](proofs/merge.md#b17-receive-order-progress-and-dropping-by-data) | D7.3 |
+| Entries for the columns that were references under a change's own schema are enough for each reference that a genuine write names: every schema change keeps each cell of a reference column set by a write that wrote it as a reference | `named_reference_read`, `write_keeps`, `addition_keeps`, `migration_keeps`, `drop_keeps` | `proofs/merge/CovenMerge/RowReferences.lean`, `proofs/merge/CovenMerge/ReferenceSetters.lean` | D7.3 |
+| A source counts exactly when its change was accepted, by what the row and its entries say, before and after a merge, a migration, a raise and forgetting; a receiver reads a reference only as an accepted change of the named write wrote it | write-up B22 | [`proofs/merge.md`](proofs/merge.md#b22-judging-a-source-from-its-row) | D5.6, D7.3 |
+| The data rule: receive order, progress, and dropping a change by its data, whose evidence the merge rows, section 4 and lost-value cause 3 supply | write-up B17 | [`proofs/merge.md`](proofs/merge.md#b17-receive-order-progress-and-dropping-by-data) | D7.3 |

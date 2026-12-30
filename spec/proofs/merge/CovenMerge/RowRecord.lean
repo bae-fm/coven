@@ -13,9 +13,6 @@ stored copy of the change:
 * an accepted change that holds nothing any more has one *entry*: the write,
   and the slot at which it ended.
 
-**Not implemented yet.** This models an approved design. Coven judges a source
-by the record it keeps of each accepted change (coven.md §9.5).
-
 One function, `Record.next`, changes a record. It is told the write, whether
 the write's change was accepted, who holds something afterwards, and the slot
 that ends made now are dated at. The theorems ask one thing of an operation,
@@ -43,8 +40,12 @@ raise, the slots the raise covers included; and the rest as they land.
 * `queue_lands`: an author judges its unsent writes as every device judges them
   when they land one after another.
 * `tracks_counts`, `tracks_next`: over merges of writes, the verdicts are those
-  of the kept records that §9.5 and §16.7 describe (`ForgetEdits.counts`). A
-  change that a reset ends differs: §16.7 gives it no stop slot.
+  of `ForgetEdits.counts`, which keeps a record of each accepted change with the
+  slot where it stopped. The theorems of `ForgetEdits` are about merges alone, so
+  they don't cover a change that a migration or a reset ends. `tracks_next` doesn't
+  cover a row whose setter is a migration write although this device refused that
+  write's change of the row: the row says that the write counts, and its record
+  says that it doesn't.
 -/
 
 namespace CovenMerge.RowRecord
@@ -436,18 +437,19 @@ theorem queue_lands (pending slot : Unsent S Row W → Nat) {queue : List (Unsen
 
 end Unsent
 
-/-! ## The verdicts of the kept records -/
+/-! ## The verdicts of a record for each accepted change -/
 
 open ForgetEdits (Kept counts)
 
-/-- The kept records `view` and the row's record state the same changes: one
+/-- The records `view` and the row's record state the same changes: one
 that holds something has a record with no stop slot, and one with an entry has a
 record with that stop slot. `view` also has the changes that weren't accepted. -/
 def Tracks (view : W → Option Kept) (r : Record W) : Prop :=
   ∀ a, (r.holds a ↔ view a = some ⟨true, none⟩) ∧
     ∀ d, r.past a d ↔ view a = some ⟨true, some d⟩
 
-/-- **The row's record gives the verdict that the kept records give.** -/
+/-- **The row's record gives the verdict that a record for each accepted change
+gives.** -/
 theorem tracks_counts {view : W → Option Kept} {r : Record W} (h : Tracks view r) (rt : Nat) (a : W) :
     counts view rt a = true ↔ Counts r rt a := by
   unfold Counts
@@ -460,11 +462,9 @@ theorem tracks_counts {view : W → Option Kept} {r : Record W} (h : Tracks view
     cases retained <;> cases stop <;> simp
 
 open Classical in
-/-- What §9.5 and §16.7 keep after a merge: the arriving change's own record,
-and a stop slot on each record whose change no longer holds anything. A change
-that wasn't accepted never held anything, and keeps the slot it has. When a
-migration on this device takes a change's last cell with a dropped column, the
-stop is pending until the raise gives it a slot (§16.7). -/
+/-- The records of accepted changes after a merge: the arriving change's own
+record, and a stop slot on each record whose change no longer holds anything. A
+change that wasn't accepted never held anything, and keeps the slot it has. -/
 noncomputable def keep (view : W → Option Kept) (op : Op W) (a : W) : Option Kept :=
   if a = op.writer then
     some ⟨decide op.accepted, if op.after a then none else some op.date⟩

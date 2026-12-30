@@ -7,8 +7,8 @@ use coven_database::test_support::judging::{
     deliver, not_owner, receive, value, verdict, Pair, ANA,
 };
 use coven_database::test_support::{records, sql};
+use coven_database_base::judgement::ChangeVerdict;
 use coven_database_base::{RowIdentity, SyncedTable};
-use coven_format::snapshot_rows::ChangeVerdict;
 use coven_foundation::id_source::CircleId;
 use coven_merge::Operation;
 

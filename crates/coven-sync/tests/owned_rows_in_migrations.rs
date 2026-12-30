@@ -323,7 +323,8 @@ async fn a_migration_run_before_its_member_was_demoted_still_changes_the_admins_
 /// The migration puts Ben's card under another note. Ana's app runs it too, and
 /// Ben's raise lands first. Before her app reads it, she deletes that note,
 /// which deletes the card. No history holds the reference that her own
-/// migration set, so each device drops her delete of the card.
+/// migration set, so each device drops her delete of the card, and names that
+/// migration's write as what it had used.
 #[tokio::test]
 async fn a_cascade_through_an_unpublished_migrations_reference_is_lost_on_every_device() {
     const REFER: &str = "UPDATE cards SET note='new'";
@@ -335,6 +336,7 @@ async fn a_cascade_through_an_unpublished_migrations_reference_is_lost_on_every_
     ana.sync.pass().await.unwrap();
     let ben = update_app(&group, ben, REFER).await;
     let ana = update_app(&group, ana, REFER).await;
+    let migration = ana.database().raise_captures().await.unwrap()[0].through;
     raise(&ben).await;
     edit(&ana, "DELETE FROM notes WHERE id='new'").await.unwrap();
     let waiting = ana.database().waiting_snapshot_headers().await.unwrap();
@@ -345,9 +347,9 @@ async fn a_cascade_through_an_unpublished_migrations_reference_is_lost_on_every_
     assert!(
         lost.iter().any(|lost| lost.table == "cards"
             && matches!(
-                lost.replaced_by,
-                Replacement::DataDependency { write, .. }
-                    | Replacement::NotAuthorized { write, .. } if write == delete
+                &lost.replaced_by,
+                Replacement::DataDependency { write, sources } if *write == delete
+                    && sources.iter().any(|source| source.write == migration)
             )),
         "{lost:?}"
     );

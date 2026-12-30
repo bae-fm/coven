@@ -240,6 +240,7 @@ pub fn run<'a>(
                 database,
                 call,
                 tables,
+                current,
                 &initial,
                 &names,
                 &steps[first].before,
@@ -248,7 +249,6 @@ pub fn run<'a>(
                 &removed,
                 author,
                 given,
-                current,
             )?);
         }
     }
@@ -401,11 +401,12 @@ pub fn check_recorded(
     Ok(())
 }
 
-/// Publish what the run's migrations changed since version `started`.
+/// Publish what the run's migrations changed.
 pub fn finish(
     database: &StoreSql,
     call: &StoreCall<'_>,
     tables: &[SyncedTable],
+    from: u32,
     initial_schema: &Schema,
     names: &MigrationMatch,
     baseline_schema: &Schema,
@@ -414,15 +415,19 @@ pub fn finish(
     removed: &[coven_format::loss::Loss],
     (device, now): (DeviceId, SystemTime),
     given: Option<coven_format::write::WriteHeader>,
-    started: u32,
 ) -> Result<coven_merge::WriteId, DbError> {
     let schema =
         coven_database_base::write_schema::WriteSchema::read(database, call, tables.to_vec())?;
     coven_database_base::write_schema::with_evaluators(database, &schema, || {
         database.batch("CREATE TEMP TABLE _coven_migration_frozen(audience TEXT NOT NULL,record BLOB NOT NULL)")?;
-        crate::migrations::dropped_sources::begin(database)?;
-        let counted_frozen =
-            crate::migrations::published_migration::carry(database, names, &schema, removed)?;
+        let counted_frozen = crate::migrations::published_migration::carry(
+            database,
+            from,
+            initial_schema,
+            names,
+            &schema,
+            removed,
+        )?;
         let hidden = crate::migrations::migration_hidden::Hidden::before(
             database,
             call,
@@ -432,6 +437,7 @@ pub fn finish(
         let refresh = crate::migrations::migration_state::carry(
             database,
             call,
+            from,
             initial_schema,
             names,
             &schema,
@@ -518,12 +524,8 @@ pub fn finish(
         .apply(Some(&record), judged.collect())?;
         record.header.disposition = WriteDisposition::Migration;
         coven_database_domains::history::shared_reads::note(database, &record.header)?;
-        // Migration row changes belong to the published snapshot, but remain
-        // original source evidence for writes authored after the migration.
-        let form = coven_database_domains::history::write_sources::KeptForm::new(
-            &schema,
-            record.header.schema_version,
-        );
+        // Migration row changes belong to the published snapshot, and its
+        // records apply them here at the marker's slot (§18.4).
         for part in &record.parts {
             coven_database_domains::store::ownership::offer_part(
                 database,
@@ -542,25 +544,11 @@ pub fn finish(
                     &record.header,
                     row,
                 )?;
-                coven_database_domains::history::write_sources::retain_authored(
-                    database,
-                    call,
-                    &form,
-                    &record.header,
-                    row,
-                )?;
                 coven_database_base::migration_records::retain_record(
                     database,
                     &record.header,
                     row,
                     bytes,
-                )?;
-                coven_database_domains::history::write_sources::admit(
-                    database,
-                    call,
-                    &record.header,
-                    row.row(),
-                    &coven_format::snapshot_rows::ChangeVerdict::Applied,
                 )?;
             }
         }
@@ -578,7 +566,6 @@ pub fn finish(
             })
             .transpose()?;
         crate::migrations::captured_changes::capture(database, marker, read)?;
-        crate::migrations::dropped_sources::finish(database, call, &schema, names, started)?;
         coven_database_base::migration_records::keep_frozen(database, record.header.position)?;
         // What this run froze of the kept state, over the counted prefix:
         // the migration write's own freezes, over the whole prefix, replace

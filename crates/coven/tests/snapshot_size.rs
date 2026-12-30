@@ -72,8 +72,8 @@ async fn write_past(phone: &CovenHandle, written: usize) {
 
 /// A snapshot holds a row's current value once, and nothing of the edits
 /// that replaced it once every device that can still write has written past
-/// them (coven.md §16.7): no value a write replaced, no kept record, and no
-/// applied write's entry. A lone device writes past its own edits; with a
+/// them (coven.md §16.7): no value a write replaced, no entry of a past change, and
+/// no applied write's entry. A lone device writes past its own edits; with a
 /// second device, that device lands a write after each batch of edits. A
 /// snapshot that kept a fixed record per edit would grow by about 200 bytes
 /// an edit, which `OVERHEAD` leaves no room for at twenty edits.

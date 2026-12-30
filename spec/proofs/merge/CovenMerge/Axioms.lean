@@ -218,6 +218,7 @@ open CovenMerge
 #print axioms Ownership.Admission.dropped_order_independent
 #print axioms Ownership.Admission.guard_keeps_check
 #print axioms Ownership.Admission.guard_keeps_source
+#print axioms Ownership.Admission.guard_names_lost_source
 #print axioms Ownership.Admission.applied_checked
 #print axioms Ownership.Admission.every_applied_direct_authorized
 #print axioms Ownership.Admission.every_applied_derived_exact
@@ -365,9 +366,7 @@ open CovenMerge
 #print axioms Receive.unadmitted_no_effects
 #print axioms Receive.unadmitted_not_applied
 
-#print axioms CovenMerge.Ownership.ForeignKey.delete_old_mismatch_refused
-#print axioms CovenMerge.Ownership.ForeignKeyExamples.cascade_delete_keeps_written_values
-#print axioms CovenMerge.Ownership.ForeignKeyExamples.changed_delete_old_refused
+#print axioms CovenMerge.Ownership.ForeignKeyExamples.cascade_delete_exact
 #print axioms CovenMerge.References.allowed_readable
 #print axioms CovenMerge.References.readable_allowed
 #print axioms CovenMerge.References.moved_refused_iff
@@ -376,6 +375,7 @@ open CovenMerge
 #print axioms CovenMerge.ReferenceSetters.addition_fits
 #print axioms CovenMerge.ReferenceSetters.migration_keeps
 #print axioms CovenMerge.ReferenceSetters.drop_keeps
+#print axioms CovenMerge.RowReferences.named_reference_read
 #print axioms CovenMerge.ForgetEdits.stopped_stays
 #print axioms CovenMerge.ForgetEdits.stopped_stays_run
 #print axioms CovenMerge.ForgetEdits.genuine_names_no_stopped

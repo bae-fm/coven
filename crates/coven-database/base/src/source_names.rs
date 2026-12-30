@@ -104,11 +104,43 @@ pub fn column(
     Ok(db.query_row("SELECT (SELECT target.name FROM _coven_column_origins source JOIN _coven_column_origins target ON target.origin_version=source.origin_version AND target.origin_table=source.origin_table AND target.origin_name=source.origin_name WHERE source.version=?1 AND source.table_name=?2 AND source.name=?3 AND target.version=?4 AND target.table_name=?5)",params![from,table,name,to,target],|r| r.get(0))?)
 }
 
+/// `foreign_key` of table `old` at version `from`, as version `to` names it with
+/// the table `new` there. None when a table or a column of it is gone.
+pub fn foreign_key(
+    db: &StoreSql,
+    from: u32,
+    to: u32,
+    old: &str,
+    new: &str,
+    foreign_key: &ForeignKey,
+) -> Result<Option<ForeignKey>, DbError> {
+    if from == to {
+        return Ok(Some(foreign_key.clone()));
+    }
+    let Some(parent) = table(db, from, &foreign_key.parent, to)? else {
+        return Ok(None);
+    };
+    let columns = |table: &str, names: &ConstraintColumns, target: &str| {
+        names
+            .0
+            .iter()
+            .map(|name| column(db, from, table, name, to, target))
+            .collect::<Result<Option<Vec<_>>, DbError>>()
+    };
+    Ok(columns(old, &foreign_key.columns, new)?
+        .zip(columns(&foreign_key.parent, &foreign_key.parent_columns, &parent)?)
+        .map(|(own, other)| {
+            ForeignKey::new(ConstraintColumns(own), parent, ConstraintColumns(other))
+        }))
+}
+
 /// The value `value` of column `name` of table `old` at version `from`, as
 /// table `new` holds it at version `to`: under the column's name there, with
-/// its references' tables and columns renamed. None when the column is gone.
+/// its references' tables and columns renamed. `schema`, that version's, says
+/// which references it still has. None when the column is gone.
 pub fn value(
     db: &StoreSql,
+    schema: &Schema,
     from: u32,
     to: u32,
     old: &str,
@@ -119,31 +151,16 @@ pub fn value(
     let Some(name) = column(db, from, old, &name, to, new)? else {
         return Ok(None);
     };
+    let declared = &schema.tables[&new.to_ascii_lowercase()];
     let mut parents = BTreeMap::new();
     for (key, mut parent) in value.parents {
-        let Some(target) = table(db, from, &key.parent, to)? else {
+        let Some(key) = foreign_key(db, from, to, old, new, &key)? else {
             continue;
         };
-        let own = key
-            .columns
-            .0
-            .iter()
-            .map(|name| column(db, from, old, name, to, new))
-            .collect::<Result<Option<Vec<_>>, DbError>>()?;
-        let other = key
-            .parent_columns
-            .0
-            .iter()
-            .map(|name| column(db, from, &key.parent, name, to, &target))
-            .collect::<Result<Option<Vec<_>>, DbError>>()?;
-        let (Some(own), Some(other)) = (own, other) else {
-            continue;
-        };
-        parent.row.table = target.clone();
-        parents.insert(
-            ForeignKey::new(ConstraintColumns(own), target, ConstraintColumns(other)),
-            parent,
-        );
+        parent.row.table.clone_from(&key.parent);
+        if declared.foreign_keys.iter().any(|fk| schema.foreign_key(declared, fk) == key) {
+            parents.insert(key, parent);
+        }
     }
     value.parents = parents;
     Ok(Some((name, value)))

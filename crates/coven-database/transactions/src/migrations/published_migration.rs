@@ -1,5 +1,6 @@
 //! Carry the counted projection through the same schema identities as app rows.
 use coven_database_base::migration_names::MigrationMatch;
+use coven_database_base::schema::Schema;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_encoding::decoded;
 use coven_database_base::write_schema::WriteSchema;
@@ -26,7 +27,8 @@ pub fn column(
     Some((name, value))
 }
 
-/// Carry the kept records through the run's identities. `removed` holds the
+/// Carry the kept records of version `from`, whose schema was `before`,
+/// through the run's identities. `removed` holds the
 /// counted removal losses of the rows of the tables the run drops, under the
 /// schema it started with (`published::removal_losses_of_dropped`): a dropped
 /// table keeps those losses frozen, as it keeps its rows' own (§18.7).
@@ -34,6 +36,8 @@ pub fn column(
 /// which the migration write's own freezes replace once they are put.
 pub fn carry(
     db: &StoreSql,
+    from: u32,
+    before: &Schema,
     names: &MigrationMatch,
     schema: &WriteSchema,
     removed: &[Loss],
@@ -57,19 +61,34 @@ pub fn carry(
             // Its table goes, and the app's row with it, but this device's
             // queue still reached it: the counted state keeps only its kept
             // losses, never the ones the app's row leaves frozen (§18.7).
-            crate::migrations::dropped_sources::kept(db, &merged.state, None)?;
             db.execute(
                 "INSERT INTO _coven_published_dropped(table_name,key,audience) VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
                 params![old.table, old.key, &old.audience],
             )?;
+            coven_database_domains::history::past_changes::migrated(
+                db,
+                schema,
+                from,
+                before,
+                &merged.state,
+                None,
+            )?;
             return Ok::<_, DbError>(());
         };
         let row = RowId { table: table.clone(), ..old.clone() };
+        let kept = merged.state.clone();
         let state = merged
             .state
             .clone()
             .map_schema(row.clone(), |name, value| column(names, schema, &old.table, name, value));
-        crate::migrations::dropped_sources::kept(db, &merged.state, Some(&state))?;
+        coven_database_domains::history::past_changes::migrated(
+            db,
+            schema,
+            from,
+            before,
+            &kept,
+            Some(&state),
+        )?;
         coven_database_domains::history::published::put_row(db, state)
     })?;
     db.batch("DROP TABLE temp._coven_carried_rows; CREATE TEMP TABLE _coven_carried_creations AS SELECT * FROM _coven_published_creations; CREATE INDEX temp._coven_carried_creations_table ON _coven_carried_creations(table_name); DELETE FROM _coven_published_creations")?;

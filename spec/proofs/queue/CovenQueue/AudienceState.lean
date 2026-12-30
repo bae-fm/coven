@@ -73,7 +73,7 @@ def Stop.unread (rt : Nat) : Stop → Bool
   | .at n => decide (rt < n)
   | .current | .pending => true
 
-/-- The kept record of a change: its verdict and its stop (§9.5, §16.7). -/
+/-- What the model records of a change: its verdict and its stop (§9.5, §16.7). -/
 structure Kept where
   w : WId
   accepted : Bool

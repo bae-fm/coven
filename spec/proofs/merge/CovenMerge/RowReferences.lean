@@ -7,9 +7,6 @@ A receiver recomputes a write's foreign-key actions (§9.6). For that it reads
 each reference the write replaced as its setter wrote it, though the row may
 have another value by then, or none.
 
-**Not implemented yet.** This models an approved design. Coven judges a source
-by the record it keeps of each accepted change (coven.md §9.5).
-
 A reference column has a record of its own, of the same shape as the row's
 (`RowRecord.Record`): the setter of its cell *holds* it, and each accepted
 change that set the column and holds it no more has one entry, with the value it
@@ -37,6 +34,8 @@ column and incarnation apart:
   migration dropped, though the cell it was in stays.
 * `read_iff_counts`, `cell_first_loses`: a receiver reads a setter's entry before
   the row's cell. The other order loses a reference that counts.
+* `named_reference_read`: entries for the columns that a change's own schema had
+  as references are enough, for each reference that a genuine write names.
 -/
 
 namespace CovenMerge.RowReferences
@@ -308,6 +307,32 @@ theorem read_iff_counts {rec : Record W} {rt : Nat} {wrote : W → P} {a : W} {s
     · by_cases s : sets
       · simp only [entry, holds, s, dropped s holds, or_false, ite_true, ite_false]
       · simp only [entry, holds, s, or_false, ite_false]
+
+/-- The entries that a device makes: a change has one for a column that was a
+reference under the schema its write was made with. -/
+def written (S : ReferenceSetters.Schemas Row Col) (version : W → Nat) (r : Row) (c : Col)
+    (rec : Record W) : Record W where
+  holds := rec.holds
+  past a d := rec.past a d ∧ S.ref (version a) r c = true
+
+/-- **A receiver finds each reference that a genuine write names.** The write's
+author had the state `st` at schema version `v`, where `a` set the cell of `c`,
+and `v` reads `c` as a reference. Then the entries that a device makes give the
+parent that `a` wrote exactly when `a` counts, whatever the receiver's row shows
+by then. -/
+theorem named_reference_read {S : ReferenceSetters.Schemas Row Col} {version : W → Nat} {v : Nat}
+    {st : St W Row Col} (kept : ReferenceSetters.Kept S version v st) {r : Row} {c : Col} {a : W}
+    (named : st.cell r c = some a) (reference : S.ref v r c = true)
+    {rec : Record W} {rt : Nat} {wrote : W → P} {sets : Prop} {shown : Option P}
+    (held : rec.holds a → sets ∧ shown = some (wrote a))
+    (dropped : sets → ¬ rec.holds a → shown = none) :
+    read (written S version r c rec) rt wrote a sets shown =
+      if Counts rec rt a then some (wrote a) else none := by
+  have wasReference := kept r c a named reference
+  have same : read (written S version r c rec) rt wrote a sets shown =
+      read rec rt wrote a sets shown := by
+    simp only [read, written, wasReference, and_true]
+  exact same.trans (read_iff_counts held dropped)
 
 /-- **Reading the cell first loses a reference that counts.** The key was
 dropped at slot 5, `0` sets the cell still, and a write had read slot 3. -/

@@ -1,16 +1,18 @@
 import CovenMerge.Migration
 
 /-!
-# A column read in full was a reference when its setter wrote it (D7.3)
+# A reference that a write replaces was a reference when its setter wrote it (D7.3)
 
-A device keeps an accepted change's record small: a column's value in full
-only when the column was a reference under the schema the change's write was
-made with, and every other value as a digest. Judging a later write reads
-values in full only for the columns that are references under the schema
-that write was made with: the cells its author's merge state named, through
-their setters. So the kept records serve the judgement exactly when every
-cell of a state at schema version `v` that `v` reads as a reference was
-written as a reference by its setter: `Kept`.
+Judging a write's foreign-key actions needs each reference that the write
+replaced, as the reference's setter wrote it (§9.6). A receiver reads it from the
+setter's entry for that foreign key, and from the row's cell when the setter has
+no entry that counts (`RowReferences.read`). A change gets such an entry when it
+stops holding the reference, and only for a column that was a reference under the
+schema that the change's write was made with. The judged write names the setters
+that its author's merge state had, and its own schema says which of those cells
+are references. So the entries serve the judgement when every cell of a state at
+schema version `v` that `v` reads as a reference was written as a reference by its
+setter: `Kept`. `RowReferences.named_reference_read` uses it.
 
 This file proves the schema changes keep `Kept`: an addition (§18.1) and a
 breaking migration's write (§18.4, §18.7) leave it true, given it held before,
@@ -23,7 +25,9 @@ loads a snapshot takes the author's state, which `Kept` held on.
 Columns are identities that renames carry (§18.4), so a column keeps its `Col`
 across versions. `ref v r c` says column `c` of row `r`'s table is a reference
 under schema version `v`, and `table v r` that the table exists at `v`;
-`version w` is the schema version write `w` was made with.
+`version w` is the schema version write `w` was made with. Foreign keys can share
+a column, and each has entries of its own: `Col` is then the column with one of
+its foreign keys, and a write that sets the column sets it for each.
 -/
 
 namespace CovenMerge.ReferenceSetters

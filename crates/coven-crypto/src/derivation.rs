@@ -14,7 +14,6 @@ pub(crate) const SEALED_BOX: &[u8] = b"coven/sealed-box/v1";
 pub(crate) const HANDOVER: &[u8] = b"coven/handover/v1";
 pub(crate) const OWN_COPY: &[u8] = b"coven/own-copy/v1";
 pub(crate) const AUTHORSHIP: &[u8] = b"coven/row-authorship/v1";
-pub(crate) const KEPT_VALUE: &[u8] = b"coven/kept-value/v1";
 
 pub(crate) fn derive(key: &[u8; 32], context: &[u8]) -> Zeroizing<[u8; 32]> {
     let mut output = Zeroizing::new([0; 32]);

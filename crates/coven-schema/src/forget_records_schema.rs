@@ -1,21 +1,9 @@
-//! How far this device has looked for kept records and applied-write entries
-//! no write still to be judged can name, and the entries something stopped
-//! naming since (§16.7).
+//! How far this device has looked for applied-write entries that no write still
+//! to be judged can name, and the entries something stopped naming since
+//! (§16.7).
 
 macro_rules! coven_forgetting_tables {
     ($visit:ident) => {
-        // For each audience, the slot through which this device has looked at
-        // every kept record of it that stopped being current, and forgotten
-        // those it may: each slot looks only past it.
-        $visit!(
-            _coven_forgotten,
-            "
-            CREATE TABLE _coven_forgotten (
-                audience TEXT PRIMARY KEY NOT NULL,
-                through BLOB NOT NULL CHECK(length(through)=8)
-            ) STRICT, WITHOUT ROWID;
-        "
-        );
         // The slot through which this device has looked at every applied-write
         // entry. `newest` is the latest stamped entry at or below it, which
         // stays.

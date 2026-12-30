@@ -3,7 +3,7 @@ use crate::test_support::TestStore;
 use coven_database_base::SyncedTable;
 
 /// A local write reads what it can't change once, not once a row: the
-/// schema version, each column's registered id and its own authored part.
+/// schema version and each column's registered id.
 #[tokio::test]
 async fn a_write_reads_its_constants_once() {
     let store = TestStore::new();
@@ -25,7 +25,6 @@ async fn a_write_reads_its_constants_once() {
     let runs = |text: &str| statements.iter().filter(|s| s.sql.contains(text)).count();
     assert_eq!(runs("PRAGMA user_version"), 1);
     assert_eq!(runs("FROM _coven_columns WHERE table_name=?1 AND column_name=?2"), 3);
-    assert_eq!(runs("FROM _coven_authored_parts WHERE write_id=?1 AND audience=?2"), 1);
     db.close().await.unwrap();
 }
 

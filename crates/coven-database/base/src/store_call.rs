@@ -3,6 +3,8 @@
 //! start of each call and passes it beside the connection, so the constants
 //! live as long as the call.
 
+#[cfg(any(test, feature = "test-utils"))]
+use crate::judgement::ChangeVerdict;
 use crate::transaction_constants::TransactionConstants;
 use crate::BuildId;
 use coven_foundation::id_source::DeviceId;
@@ -41,6 +43,11 @@ pub struct TestRecords {
     /// tests of its classification.
     #[cfg(any(test, feature = "test-utils"))]
     judged: std::sync::Mutex<Vec<(coven_format::write::WriteRecord, crate::judgement::Judgement)>>,
+    /// What this device decided last of each change it judged.
+    #[cfg(any(test, feature = "test-utils"))]
+    verdicts: std::sync::Mutex<
+        std::collections::BTreeMap<coven_format::write_sources::ChangeId, ChangeVerdict>,
+    >,
     #[cfg(any(test, feature = "test-utils"))]
     merge_loads: std::sync::Mutex<std::collections::BTreeMap<String, usize>>,
 }
@@ -55,6 +62,8 @@ impl TestRecords {
             write_checkpoints: std::sync::Arc::default(),
             #[cfg(any(test, feature = "test-utils"))]
             judged: std::sync::Mutex::new(Vec::new()),
+            #[cfg(any(test, feature = "test-utils"))]
+            verdicts: std::sync::Mutex::default(),
             #[cfg(any(test, feature = "test-utils"))]
             merge_loads: std::sync::Mutex::new(std::collections::BTreeMap::new()),
         }
@@ -208,6 +217,18 @@ impl<'a> StoreCall<'a> {
     #[cfg(any(test, feature = "test-utils"))]
     pub fn judged(&self, judged: (coven_format::write::WriteRecord, crate::judgement::Judgement)) {
         coven_foundation::locks::lock_unpoisoned(&self.tests.judged).push(judged);
+    }
+
+    /// Keep what this device decided of `change`.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn decided(&self, change: coven_format::write_sources::ChangeId, verdict: ChangeVerdict) {
+        coven_foundation::locks::lock_unpoisoned(&self.tests.verdicts).insert(change, verdict);
+    }
+
+    /// What this device decided of `change` since the store opened.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn verdict(&self, change: &coven_format::write_sources::ChangeId) -> Option<ChangeVerdict> {
+        coven_foundation::locks::lock_unpoisoned(&self.tests.verdicts).get(change).cloned()
     }
 
     /// Count one merge load of `table`.

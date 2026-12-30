@@ -15,8 +15,7 @@ macro_rules! coven_migration_losses_tables {
         ");
         // The migration write's original records, whole: its marker has no
         // row changes in its slot, so this device applies them from here when
-        // the marker's slot applies (§18.4). Its kept records are in
-        // `_coven_authored_changes` with every other write's.
+        // the marker's slot applies (§18.4).
         $visit!(_coven_migration_records, "
             CREATE TABLE _coven_migration_records (
                 write_id BLOB NOT NULL CHECK(length(write_id)=16),
