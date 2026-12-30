@@ -710,9 +710,9 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
 ("file_protection.rs", "SELECT DISTINCT table_name,key FROM _coven_file_references", "_coven_file_references") =>
     Some("once per migration: rebuild every referencing row's file references"),
 ("file_protection.rs", "DELETE FROM _coven_unreferenced_files WHERE EXISTS( SELECT 1 FROM _coven_file_references AS r WHERE r.file=_coven_unreferenced_files.file) OR NOT EXISTS(SELECT 1 FROM main.coven_files AS f WHERE f.id=_coven_unreferenced_files.file)", "_coven_unreferenced_files") =>
-    Some("files waiting for their records' delete: those concurrent removals or a migration leave, normally none, and those of a circle the member left, which stay, so each local write, slot, load and migration goes through them"),
+    Some("files waiting for their records' delete: those concurrent removals, a migration or a record that arrives with no reference leave, normally none, those of a circle the member left, which stay, and, in a transaction that brings file records, up to one for each until a row names it, so each local write, slot, load and migration goes through them"),
 ("file_protection.rs", "SELECT u.file,f.audience FROM _coven_unreferenced_files AS u JOIN main.coven_files AS f ON f.id=u.file WHERE NOT EXISTS(SELECT 1 FROM _coven_file_references AS r WHERE r.file=u.file)", "u") =>
-    Some("settling reads every file that waits for its record's delete: those concurrent removals or a migration leave, normally none, and those of a circle the member left"),
+    Some("settling reads every file that waits for its record's delete: those concurrent removals, a migration or a record that arrives with no reference leave, normally none, and those of a circle the member left"),
 ("reset_bytes.rs", "DELETE FROM _coven_undoable_files WHERE past=1 RETURNING file", "_coven_undoable_files") =>
     Some("its partial index holds only the changes the reset bound reached, each of which the statement deletes"),
         _ => None,

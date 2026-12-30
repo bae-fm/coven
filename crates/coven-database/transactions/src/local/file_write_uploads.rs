@@ -186,10 +186,9 @@ impl FileWrite<'_> {
         Ok(())
     }
 
-    /// The app phase of this device's write settling the files that other
-    /// devices' writes or a migration left with no reference (§17.2): delete
-    /// each of their records that the device may delete now, as this write
-    /// reads it.
+    /// The app phase of this device's write settling the listed files, whose
+    /// records are here with no reference (§17.2): delete each of their records
+    /// that the device may delete now, as this write reads it.
     pub fn settle(&self) -> Result<(), DbError> {
         let db = self.database;
         for file in

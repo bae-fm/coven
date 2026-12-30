@@ -830,10 +830,10 @@ fn open_upload_source<L>(
 }
 
 impl StoreDatabase {
-    /// Delete the records of the files that other devices' writes or a
-    /// migration left with no reference, in one write of this device (§17.2).
-    /// The records that the device may not delete now wait for a later call,
-    /// and with no record it may delete there is no write.
+    /// Delete the records here that have no reference, those of the listed
+    /// files, in one write of this device (§17.2). The records that the device
+    /// may not delete now wait for a later call, and with no record it may
+    /// delete there is no write.
     pub async fn settle_files(&self) -> Result<(), DbError> {
         self.call(move |inner| {
             let settleable = inner.access.with_committed(|db, _| {

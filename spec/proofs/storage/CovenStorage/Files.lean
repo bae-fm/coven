@@ -412,9 +412,10 @@ def State.unreferenced (s : State) (accepted : List Nat) : List Nat :=
   (s.records.filter fun rec => accepted.contains rec.id && !s.referenced rec.id).map (·.id)
 
 /-- §17.2: this device's own write deleting the records that nothing
-references, which other devices' writes left so: two of them each removed one
-of a file's references, neither seeing the other. `accepted` is the records
-whose audiences take this device's write now. The others stay. -/
+references: two other devices each removed one of a file's references, neither
+seeing the other, a migration dropped the last one, or the record arrived with
+none. `accepted` is the records whose audiences take this device's write now.
+The others stay. -/
 def settle (s : State) (accepted : List Nat) : State :=
   if (s.unreferenced accepted).isEmpty then s
   else { (s.unreferenced accepted).foldl drop s with writes := s.writes + 1 }
