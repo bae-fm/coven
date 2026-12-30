@@ -24,7 +24,7 @@ impl SequenceHistory {
         let mut later = history.clone();
         let mut tentative = ring.clone();
         let read = self
-            .advance_history(&mut later, through, floor.header.at, &mut tentative, member)
+            .advance_history(&mut later, None, through, floor.header.at, &mut tentative, member)
             .await?;
         if let Advanced::Missing(slot) = read {
             return Err(self.damaged_slot(slot));

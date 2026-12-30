@@ -6,6 +6,7 @@
 //! fails for a reason of its own is kept back, and the others go on.
 
 use super::{newest_usable, release, retained_slot, Installed, ReloadStart, SelectedSnapshot};
+use crate::sequence_history::sequence_applied::AppliedOriginals;
 use crate::{next_slot, SequenceHistory, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{
@@ -526,6 +527,7 @@ impl SequenceHistory {
         // with no snapshot has the rows from before any breaking migration.
         let store = starts.store.as_ref().map_or(0, |announcement| announcement.breaking_version);
         let behind = (*audience != Audience::Store && store < plan.version).then_some(store);
+        let applied = self.applied_originals().await.map_err(Stopped::Failed)?;
         let database = self
             .database
             .open_rebuild(audience.clone(), behind.unwrap_or(plan.version), plan.left_out.clone())
@@ -540,6 +542,8 @@ impl SequenceHistory {
             database,
             history: History::default(),
             through: 0,
+            applied,
+            read_from: None,
         };
         let ran = run.run(plan, starts, bodies, behind.is_some()).await;
         let RebuildRun { ring, database, .. } = run;
@@ -619,6 +623,11 @@ struct RebuildRun<'a> {
     /// The store's history through slot `through`.
     history: History,
     through: u64,
+    /// What the device applied, which the slots read again go on from.
+    applied: AppliedOriginals,
+    /// The lowest slot that a read of the sequence has started at: a later
+    /// load can start below an earlier one.
+    read_from: Option<Slot>,
 }
 
 impl RebuildRun<'_> {
@@ -849,7 +858,13 @@ impl RebuildRun<'_> {
     ) -> Result<Vec<RebuildSlot>, Stopped> {
         for snapshot in selected {
             let SnapshotAnnouncement { snapshot: id, covers, .. } = snapshot.announcement();
-            if id.audience == Audience::Store && *covers > self.through {
+            if id.audience != Audience::Store {
+                continue;
+            }
+            self.applied
+                .check_snapshot(&snapshot.body().originals, *covers, snapshot.path())
+                .map_err(Stopped::Failed)?;
+            if *covers > self.through {
                 self.history = History::restore(
                     &snapshot.body().originals,
                     self.sync.store(),
@@ -872,6 +887,8 @@ impl RebuildRun<'_> {
             Some(_) => next_slot(from.slot - 1)?,
             None => next_slot(from.slot)?,
         };
+        let read_from = self.read_from.map_or(first, |lowest| lowest.min(first));
+        self.read_from = Some(read_from);
         let range = SlotRange::new(first, to.slot);
         let mut reads = crate::SlotReads::new(self.sync, range);
         let mut slots = Vec::new();
@@ -882,6 +899,40 @@ impl RebuildRun<'_> {
                 drop(reads);
                 return Err(self.missing(number).await);
             };
+            let continues = reads.beside(self.applied.continues(number, &input, &path)).await;
+            if !continues.map_err(Stopped::Failed)? {
+                drop(reads);
+                let refused = self
+                    .sync
+                    .refuse_parted(input, &path, read_from)
+                    .await
+                    .map_err(Stopped::Failed)?;
+                // Retention may have deleted the slot, as one that is missing,
+                // and a late create stored other bytes there.
+                let deleted = self.session.floor().is_some_and(|floor| floor.header.first > number);
+                return Err(match self.missing(number).await {
+                    Stopped::MissingSlot(slot) if deleted => {
+                        tracing::warn!(
+                            slot = slot.get(),
+                            dropped = %refused,
+                            "a slot that differs is below the floor's first kept slot"
+                        );
+                        Stopped::MissingSlot(slot)
+                    }
+                    Stopped::MissingSlot(_) if matches!(refused, SyncError::Damaged(_)) => {
+                        Stopped::DamagedSlot(number, refused)
+                    }
+                    Stopped::MissingSlot(_) => Stopped::Failed(refused),
+                    replaced => {
+                        tracing::warn!(
+                            slot = number.get(),
+                            dropped = %refused,
+                            "the floor read after a slot that differs ends the rebuild"
+                        );
+                        replaced
+                    }
+                });
+            }
             let opened = reads
                 .beside(self.sync.open_confirmed(
                     input,

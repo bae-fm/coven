@@ -48,7 +48,8 @@ impl SequenceHistory {
         let mut history = history.clone();
         let mut replaced = BTreeSet::new();
         if target > slot.get() {
-            match self.advance_history(&mut history, slot.get(), target, ring, member).await? {
+            match self.advance_history(&mut history, None, slot.get(), target, ring, member).await?
+            {
                 Advanced::Read(reloads) => replaced = reloads,
                 Advanced::Missing(slot) => return Ok(Supplied::Missing(slot)),
             }

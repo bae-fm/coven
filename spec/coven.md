@@ -1607,8 +1607,9 @@ slot. Nothing bounds how long that takes or how many races it loses.
 #### 5.4 A stuck device stops
 
 A device that can't apply a slot stops there. It may be missing a key, need an
-app update to read a newer format, or have read damaged bytes. Until it can apply
-that slot it:
+app update to read a newer format, have read damaged bytes, or have refused an
+object of the load that the slot requires (§16.5). Until it can apply that slot
+it:
 
 - applies nothing after it;
 - reloads no audience from the floor, unless it waits for a circle key and
@@ -7984,6 +7985,90 @@ unless it is stopped (§5.4). A device stopped for want of a circle key is the
 exception once retention has deleted its slot: it scans the kept slots for the
 key's copy and loads the floor (§12.1).
 
+**A floor's history goes on from the device's own.** A floor's signatures show
+that it belongs to a history, the one in its store snapshot. They don't show that
+this is the history the device applied. Ana removes Carol at slot 46 and replaces
+the store key at slot 47. Ben's laptop has applied slot 60. Carol still has the
+old key, her own signing key, a copy of slots 1 to 45 and a storage key that
+nobody deleted (§14.3). Her device goes on from slot 45 alone: it writes slots of
+its own, a snapshot and a floor whose `first` is 80, and she puts these objects
+in the place of the store's. In that history nobody removed her, so each
+signature is right. Ben's laptop would replace its rows with hers, count her as a
+member again, and send its unsent writes sealed with a key that she has
+([`unchecked_floor_takes_back_removal`](proofs/sequence/CovenSequence/FloorCheck.lean)).
+
+So a device compares each slot at or below its applied slot that it takes into a
+history with what it applied. For a floor's history that is the range through
+the lower of the floor's `at` and the applied slot. In that range the history
+must have an admin slot, an admission or a key copy at a slot exactly where the
+device has one, and the two originals must be equal, byte for byte, a refused
+one included. It compares a slot from storage as it is stored, before it opens
+it, which needs no key: a replaced slot can be under a key, or by an author,
+that the device doesn't have. Otherwise the object that differs is damaged
+(`wrong_identity`) and the device changes nothing. The refusal names the floor
+for an original in its store snapshot, the snapshot for one in another snapshot,
+and the slot for one that storage supplied. Here Ben's laptop refuses the floor:
+its snapshot has no removal at slot 46.
+
+A store snapshot with an admin, admission or key-copy original past its own
+coverage and at or below the applied slot is damaged too, also when that
+original equals the device's. No honest snapshot has one, since the slots after
+the coverage come from storage.
+
+The device also compares the slots that storage supplies after a snapshot's
+coverage. A floor can name a real snapshot from before Carol's removal and part
+from Ben's history only after it
+([`coverage_comparison_takes_back_removal`](proofs/sequence/CovenSequence/FloorCheck.lean)).
+A history that passes has the device's members there, and a removal that the
+device applied stays. An honest history passes: a slot is created once, so honest
+devices have the same originals (Appendix G).
+
+A pass that refuses a floor records nothing. Sync shows the failure and runs no
+further pass until the store is opened again, and then the device reads the floor
+again.
+
+The device leaves two kinds of slot out of the comparison. It doesn't keep a
+refused announcement, and devices forget the others at different times (§16.8).
+It keeps no original of a writes slot. A new installation has applied no slot and
+has nothing to compare: it trusts its code (§13).
+
+Retention can delete a slot while a device reads it, and a late create, such as
+a claim that lost the number long before, can then store other bytes at the free
+name. A device that forgot the slot reads those bytes. So after a slot differs,
+the device reads the floor again. When its `first` has passed the slot, the
+device refuses nothing: it treats the slot as one that retention deleted. A read
+of a floor's history fails with `NotFound` and the next attempt reads the newer
+floor, a load starts over from the newer floor (§16.5), and a rebuild takes it
+(§18.3). A slot that is missing from a read of a floor's history is judged in
+the same way. A slot that the floor still keeps is the one that was written
+there, so a difference in it is damage.
+
+The comparison gives this much:
+
+- Nobody can take back a removal, a replaced key or another admin slot that the
+  device applied.
+- A floor whose snapshots a device loads needs a signer who is a member at or
+  past the device's applied slot: the device loads a floor when `first` has
+  passed its next slot, and `at` is at least `first - 1`.
+- A floor that a device checks without loading it, or that settles a claim, needs
+  a signer who was a member at the floor's `at`, which can be below the applied
+  slot. A person removed since then can still sign such a floor, and coven can't
+  refuse it for that, because an honest floor stays valid after its writer is
+  removed. So a false claim record in that person's snapshot can still settle an
+  open claim wrongly.
+- The device doesn't find a writes slot that someone replaced, or false rows in
+  a member's snapshot. It has no original to compare them with.
+- The device doesn't find a replaced or planted announcement, also where it
+  still keeps the announcement that was there. Carol, removed at slot 46, can put
+  an announcement of her own snapshot at slot 43, where a writes slot or another
+  announcement was. A load accepts it, since she was a member there. The device
+  then refuses a later genuine announcement of that audience that covers less,
+  and a later reload can select her snapshot.
+
+A person who has the private keys of someone who is a member at the device's
+applied slot can go on from that slot. Current members trust each other, and
+coven offers no recovery from a stolen code (§3).
+
 **A new device starts from the floor** whenever one exists, even while `first`
 is still 1. It opens its key copy, checks the historical entry that bound that
 key to its member and the floor's signature, loads the snapshots, and applies the
@@ -8012,6 +8097,27 @@ applied through 40. Reading slot 41, he finds it missing, reads the floor, and
 reloads: he loads the floor's snapshots and applies the slots from 501 on. His
 unsent edits keep their original timestamps and `read_through`, and are judged
 exactly as if he had sent them a year ago. Being late doesn't refuse them.
+
+**A load goes on from the history the device applied.** Ben's laptop reads the
+floor's history and compares it with the slots that it applied (§16.4) before it
+loads anything from the floor. A load also reads applied slots again: the
+originals in the store snapshot that it starts from, and the slots after that
+snapshot's coverage as storage has them now. The load compares each of those
+too. Say
+Ben asks for a reload from a snapshot that covers slot 40, and Carol, removed at
+slot 46, has replaced slots 46 to 60 with her own. His laptop refuses slot 46 and
+commits nothing. A snapshot's digest shows that its body is the announced one,
+not that its author kept the history. Carol, still a member, announces a store
+snapshot whose originals leave out the removal of Dan. A reload that selects it
+refuses the snapshot.
+
+**A refused load can stop the device.** A reset, a raise or an admission to a
+circle can require a load as the device applies its slot. When that load refuses
+a slot or a snapshot that differs from what the device applied, the device
+records the refusal for the slot that it was applying and stops there (§5.4). It
+stays stopped until another build of coven opens the store, also after storage
+has its own objects again. Ana adds Ben to Gifts at slot 70, and the load of
+Gifts reads slot 65, which someone replaced. Ben's laptop stops at slot 70.
 
 **One target for every audience.** The floor's snapshots can cover different
 slots, so the device picks one *target*: the highest coverage among the snapshots
@@ -8063,13 +8169,17 @@ removal (§14.1).
 
 **The floor before the commit.** Before committing, the reload reads the floor
 again. If its first kept slot has passed the slots the starts need, loading
-starts over from it. Otherwise the reload checks it, and that floor can be newer
-than the target. Ana adds Ben to Gifts at slot 15, announces a newer Gifts
-snapshot at 16, and writes a floor at 16 that names it. Ben's laptop reloads
-Gifts from the earlier snapshot to target 15, the slot that added him, then
-reads that floor. It reads slot 16 into a copy of its history and checks the
-floor against that copy, as a settling claim does (§5.2). Checked against the
-slots through the target only, the honest floor would be refused as damaged
+starts over from it. A load that read a slot that differs from the applied one
+(§16.4) starts over in the same way. Retention may have deleted the slot, and a
+late create can store other bytes at its free name. So the load refuses the slot
+only when the floor still keeps the slots that the load needs. Otherwise the
+reload checks the floor, and that floor can be newer than the target. Ana adds
+Ben to Gifts at slot 15, announces a newer Gifts snapshot at 16, and writes a
+floor at 16 that names it. Ben's laptop reloads Gifts from the earlier snapshot
+to target 15, the slot that added him, then reads that floor. It reads slot 16
+into a copy of its history and checks the floor against that copy, as a settling
+claim does (§5.2). Checked against the slots through the target only, the honest
+floor would be refused as damaged
 ([`atTarget_refuses_honest_floor`](proofs/sequence/CovenSequence/ReloadFloor.lean)).
 
 **The removal rules run where they can reach.** A snapshot holds its author's
@@ -11560,6 +11670,15 @@ that the rebuild can't read or that fails its checks, a full disk, a cancelled
 pass, a bug, or a cut-off of this device. Each step after it would meet it too,
 and the next pass tries each audience again.
 
+**A rebuild goes on from the history the device applied.** A rebuild reads
+applied slots again, so it compares the originals of each store snapshot that it
+loads, and each slot that it reads, with what the device applied (§16.4). A
+snapshot or a slot that differs is a damaged object of the store, and keeps the
+audience back as another one does (below). After a slot that differs, the rebuild
+reads the floor as after a miss, since retention may have deleted the slot.
+Without the comparison the rebuild would count a write that Carol put at the slot
+of her own removal, and raise the circle with it.
+
 **A snapshot or a slot of the store** that a circle's rebuild reads is the
 store's data. When a pass finds a store snapshot or a slot damaged or missing,
 it reads that object for one rebuild and tries no other rebuild that reads it:
@@ -12657,6 +12776,17 @@ read, never a refusal.
   build rechecks it. Bytes that authenticated can't have changed on the way, so
   a refusal after authentication, such as a file's content hash, costs only the
   one more read ([`refusal_judges_stored`](proofs/io/CovenIO/Reread.lean)).
+- The device reads a slot again in the same way when the stored slot differs
+  from the one that the device applied at that number (§16.4). Here an object of
+  another size or publication time at the path counts as other bytes: the read
+  fails with `Corrupted`, and the next attempt reads that object. Whatever that
+  read returns, the device then forgets its copies of the slots from the lowest
+  one that the load, rebuild or check of a floor's history read: for each, the
+  bytes, and the size and publication time that it saw. With a kept copy, the
+  device would refuse the slot again once storage has the right object, and with
+  a kept size and time it would fail each later read of that object. What
+  replaced one slot can have replaced others, and the device would apply a kept
+  copy of a replaced writes slot without comparing it.
 - A snapshot is kept nowhere whole: its body streams once, and its announcement
   names the digest of its bytes (§16.2). Bytes whose digest matches it are the
   announced bytes, so the announcement checks their transfer, and a check that
@@ -17286,6 +17416,9 @@ Write-ups explain each model and state its assumptions:
 | A floor check reads only kept slots: after the device's own while the floor's `first` is at most its next slot, otherwise after the floor's store snapshot's coverage. In storage in good order every slot it reads is present, and it accepts an honest floor | `check_reads_kept`, `check_from_floor` | `proofs/sequence/CovenSequence/FloorCheck.lean` | §5.3, §16.4, §16.6 |
 | *Body.* Past a floor whose `first` has passed a device's next slot, reading forward from its own slots needs a deleted slot, and the floor is refused against those slots | `history_needs_deleted_slot` | `proofs/sequence/CovenSequence/FloorCheck.lean` | §16.4 |
 | The floor check a settling claim runs, reading the slots after where it starts in order and reporting the first missing one, accepts an honest floor in storage in good order | `honest_floor_accepted` | `proofs/sequence/CovenSequence/FloorCheck.lean` | §5.2, §5.3 |
+| A history that passes the comparison with the applied one through a bound has each admin and key-copy slot that the device applied there, so the membership at the bound is the device's, and a member removed by then stays removed | `passing_history_has_applied`, `passing_history_keeps_membership`, `passing_history_keeps_removals` | `proofs/sequence/CovenSequence/FloorCheck.lean` | §16.4 |
+| In storage in good order, a history made of a snapshot that covers at least the slot before the first kept slot and of storage's slots after it passes, though it lacks writes slots and forgotten announcements: an honest floor's, and what a load or a rebuild reads again | `honest_history_passes` | `proofs/sequence/CovenSequence/FloorCheck.lean` | §16.4, §16.5, §18.3 |
+| *Body.* Without the comparison, the floor of a branch from before a removal takes the removal back, and so does the floor that names a real snapshot under a comparison that ends at the snapshot's coverage | `unchecked_floor_takes_back_removal`, `coverage_comparison_takes_back_removal` | `proofs/sequence/CovenSequence/FloorCheck.lean` | §16.4 |
 | Retention considers only announcements at or after the first kept slot: choosing among them gives the same `first` as choosing among all, and a replacement found among them is the one found among all | `choose_kept`, `kept_candidates_same_first`, `kept_replacement` | `proofs/sequence/CovenSequence/Retention.lean` | §16.6 |
 | A device that forgets the announcements no rule reads accepts or refuses every later announcement, and applies or refuses every later raise or reset, as a device holding all of them does, however entries and forgetting interleave; rebuilding history from the original slots it keeps, with no refused announcement among them, gives the history it holds | `answer_same`, `agree_forget`, `rebuilt_same`, `filtered_replay`, `forgettable_of_passed` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.1, §16.8 |
 | An older raise announcement matched in coverage by a newer ordinary one can still be activated, so forgetting it would change a raise's answer; it is never forgettable | `equal_coverage_kept` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.8 |

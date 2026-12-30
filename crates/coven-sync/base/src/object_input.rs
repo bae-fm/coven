@@ -227,7 +227,30 @@ impl ObjectInput {
     /// Whether a fresh read of the object returns exactly the bytes this
     /// input holds whole. It keeps none of the fresh bytes (§19.1).
     pub async fn same_as_stored(&self, storage: &dyn Storage) -> Result<bool, SyncError> {
-        let mut fresh = self.stream_from(storage, 0).await?;
+        let fresh = self.stream_from(storage, 0).await?;
+        self.same_as(fresh).await
+    }
+
+    /// [`Self::same_as_stored`], where an object of another size or
+    /// publication time at the path is other bytes too: for a caller that
+    /// forgets this observation whatever the answer, so that the next read
+    /// takes the object that storage has then (§19.1).
+    pub async fn same_as_object_stored(&self, storage: &dyn Storage) -> Result<bool, SyncError> {
+        let fresh = storage.stream_object(&self.object.path, None).await?;
+        if fresh.metadata().path != self.object.path {
+            return Err(StorageFailure::Protocol
+                .with_source("stream is of another object than the one asked for")
+                .into());
+        }
+        if identity(fresh.metadata())? != identity(&self.object)? {
+            return Ok(false);
+        }
+        self.same_as(fresh).await
+    }
+
+    /// Whether `fresh`, a stream of the whole object, is the bytes this input
+    /// holds.
+    async fn same_as(&self, mut fresh: ObjectStream<'_>) -> Result<bool, SyncError> {
         let mut kept = self.local_bytes().await?;
         let (mut read, mut held) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
         loop {

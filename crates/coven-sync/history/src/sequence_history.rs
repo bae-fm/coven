@@ -36,6 +36,8 @@ pub fn next_slot(slot: u64) -> Result<Slot, SyncError> {
 // owner's private fields.
 #[path = "key_copies.rs"]
 pub(crate) mod key_copies;
+#[path = "sequence_applied.rs"]
+pub(crate) mod sequence_applied;
 #[path = "sequence_pass.rs"]
 pub(crate) mod sequence_pass;
 #[path = "sequence_reload.rs"]

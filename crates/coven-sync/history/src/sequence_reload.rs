@@ -1,5 +1,6 @@
 //! Fixed-target reloads, selected by authenticated announcements and the floor.
 
+use crate::sequence_history::sequence_applied::AppliedOriginals;
 use crate::{next_slot, SequenceHistory, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{
@@ -245,10 +246,14 @@ impl SequenceHistory {
 
     /// Extend `history`, which holds slots through `after`, with the kept
     /// slots through `through`, and give each audience that one of them makes
-    /// this member read anew.
+    /// this member read anew. With `compared`, for the history of that floor,
+    /// a slot that differs from what the device applied is refused before
+    /// `history` takes it (§16.4): a `history` that goes on from the device's
+    /// own has none to compare.
     async fn advance_history(
         &self,
         history: &mut History,
+        compared: Option<(&AppliedOriginals, &FloorObject)>,
         after: u64,
         through: u64,
         ring: &mut StoreKeyring,
@@ -264,6 +269,13 @@ impl SequenceHistory {
             let path = self.path(number);
             let Some(input) = reads.next().await? else { return Ok(Advanced::Missing(number)) };
             let size = input.object().size;
+            if let Some((applied, floor)) = compared {
+                if !reads.beside(applied.continues(number, &input, &path)).await? {
+                    drop(reads);
+                    let refused = self.refuse_parted(input, &path, from).await?;
+                    return Err(self.unless_deleted(floor, number, refused, ring, member).await);
+                }
+            }
             // No read stays unpolled beside the second read of a refused slot.
             let slot = reads
                 .beside(self.open_confirmed(input, &path, ring, history, |audience| {
@@ -286,6 +298,46 @@ impl SequenceHistory {
             );
         }
         Ok(Advanced::Read(reloads))
+    }
+
+    /// The error of a read of the history of the floor `began` that stops at
+    /// `slot`, which storage doesn't have or which differs from the applied
+    /// one: `refused`, unless retention has deleted the slot meanwhile, where
+    /// a late create can have stored other bytes at the free name (§16.4).
+    /// The next attempt reads the newer floor.
+    pub(crate) async fn unless_deleted(
+        &self,
+        began: &FloorObject,
+        slot: Slot,
+        refused: SyncError,
+        ring: &mut StoreKeyring,
+        member: &MemberIdentity,
+    ) -> SyncError {
+        match self.missed(Some(began), slot, ring, member).await {
+            Installed::MissingSlot(_) => refused,
+            Installed::NewerFloor(_) => {
+                tracing::warn!(
+                    slot = slot.get(),
+                    dropped = %refused,
+                    "retention deleted a slot while a floor's history was read"
+                );
+                coven_storage::StorageFailure::NotFound
+                    .with_source(format!(
+                        "slot {} was deleted while a floor's history was read",
+                        slot.get()
+                    ))
+                    .into()
+            }
+            Installed::FloorFailed(error) => {
+                tracing::warn!(
+                    slot = slot.get(),
+                    dropped = %refused,
+                    "the floor couldn't be read after its history stopped at a slot"
+                );
+                *error
+            }
+            Installed::Loaded => unreachable!("a missed slot loads nothing"),
+        }
     }
 
     /// How a load stops at `slot`, which storage doesn't have, having begun
@@ -629,6 +681,7 @@ impl SequenceHistory {
             .chain(store_history.iter().map(|read| read.announcement().covers))
             .min()
             .expect("reload audience");
+        let applied = self.applied_originals().await?;
         let mut rows = 0;
         let mut unstaged_history = Vec::new();
         let (mut at_target, store_covers, mut removed) = match starts.iter().find_map(|start| {
@@ -643,6 +696,8 @@ impl SequenceHistory {
         }) {
             Some(store_snapshot) => {
                 let body = store_snapshot.body();
+                let covers = store_snapshot.announcement().covers;
+                applied.check_snapshot(&body.originals, covers, store_snapshot.path())?;
                 rows = body.header.merge_rows();
                 let (history, removed) =
                     self.restore_to_removal(&body.originals, ring, member, |_| ())?;
@@ -653,6 +708,8 @@ impl SequenceHistory {
                     // No row of this snapshot is staged, so the load is
                     // given what it records of its history.
                     let body = read.body();
+                    let path = snapshot_object::path(self.store(), &read.announcement().snapshot)?;
+                    applied.check_snapshot(&body.originals, read.announcement().covers, &path)?;
                     let (history, removed) =
                         self.restore_to_removal(&body.originals, ring, member, |incoming| {
                             unstaged_history.extend(history_record(incoming));
@@ -667,6 +724,7 @@ impl SequenceHistory {
         let mut bytes = 0;
         let mut slots = Vec::new();
         let mut missing = None;
+        let mut parted = None;
         let from = next_slot(first)?;
         let range = SlotRange::new(from, target);
         let mut reads = crate::SlotReads::new(self, range);
@@ -680,6 +738,10 @@ impl SequenceHistory {
                 break;
             };
             bytes += input.object().size;
+            if !reads.beside(applied.continues(number, &input, &path)).await? {
+                parted = Some((input, path));
+                break;
+            }
             let received = self
                 .open_confirmed(input, &path, ring, &history, |audience| {
                     starts.iter().any(|start| start.audience() == audience)
@@ -701,6 +763,10 @@ impl SequenceHistory {
         // Cancel the reads past the stop: one left unpolled can be given a
         // lock that the floor read waits for.
         drop(reads);
+        let parted = match parted {
+            Some((input, path)) => Some((self.refuse_parted(input, &path, from).await?, path)),
+            None => None,
+        };
         // A reload past this device's own removal, or its member's, stops
         // there, as reading the removal's slot does: it installs none of
         // what it read (§14.1).
@@ -709,10 +775,31 @@ impl SequenceHistory {
         }
         let floor = match self.read_floor(previous_floor, ring, member).await {
             Ok(floor) => floor,
-            Err(error) => return Ok(Installed::FloorFailed(Box::new(error))),
+            Err(error) => {
+                if let Some((refused, path)) = &parted {
+                    tracing::warn!(
+                        ?path,
+                        dropped = %refused,
+                        "the floor couldn't be read after a slot that differs"
+                    );
+                }
+                return Ok(Installed::FloorFailed(Box::new(error)));
+            }
         };
         if let Some(newer) = floor.as_ref().filter(|floor| floor.header.first > from) {
+            if let Some((refused, path)) = &parted {
+                tracing::warn!(
+                    ?path,
+                    dropped = %refused,
+                    "retention passed the slots of a load that read one that differs"
+                );
+            }
             return Ok(Installed::NewerFloor(Box::new(newer.clone())));
+        }
+        // Refused only now: retention may have deleted the slot, and a late
+        // create stored other bytes at its free name.
+        if let Some((refused, _)) = parted {
+            return Err(refused);
         }
         if let Some(number) = missing {
             return Ok(Installed::MissingSlot(number));

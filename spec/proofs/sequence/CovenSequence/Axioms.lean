@@ -683,6 +683,17 @@ import SequenceApply
 #print axioms CovenSequence.FloorCheck.compactStore_good
 #print axioms CovenSequence.FloorCheck.history_needs_deleted_slot
 #print axioms CovenSequence.FloorCheck.honest_floor_accepted
+#print axioms CovenSequence.FloorCheck.passing_history_has_applied
+#print axioms CovenSequence.FloorCheck.adminState_step
+#print axioms CovenSequence.FloorCheck.uncompared_adminState
+#print axioms CovenSequence.FloorCheck.passing_history_keeps_admin_state
+#print axioms CovenSequence.FloorCheck.passing_history_keeps_membership
+#print axioms CovenSequence.FloorCheck.passing_history_keeps_removals
+#print axioms CovenSequence.FloorCheck.honest_history_passes
+#print axioms CovenSequence.FloorCheck.branchStore_good
+#print axioms CovenSequence.FloorCheck.unchecked_floor_takes_back_removal
+#print axioms CovenSequence.FloorCheck.laterBranchStore_good
+#print axioms CovenSequence.FloorCheck.coverage_comparison_takes_back_removal
 #print axioms CovenSequence.RetentionConfirm.landed_confirms
 #print axioms CovenSequence.RetentionConfirm.unconfirmed_not_landed
 #print axioms CovenSequence.RetentionConfirm.confirmed_deletes

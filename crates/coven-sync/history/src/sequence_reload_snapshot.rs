@@ -204,6 +204,9 @@ impl SequenceHistory {
     ) -> Result<History, SyncError> {
         let restoring = self.clock.elapsed();
         let originals = &snapshot.body().originals;
+        let applied = self.applied_originals().await?;
+        let covers = snapshot.announcement().covers;
+        applied.check_snapshot(originals, covers, &floor.object().path)?;
         let mut history = History::restore(originals, self.store(), ring, member)?;
         let authenticating = self.clock.elapsed();
         snapshot.authenticate(&history)?;
@@ -216,14 +219,16 @@ impl SequenceHistory {
         let read = self
             .advance_history(
                 &mut history,
-                snapshot.announcement().covers,
+                Some((&applied, floor)),
+                covers,
                 floor.header.at,
                 ring,
                 member,
             )
             .await?;
         if let Advanced::Missing(slot) = read {
-            return Err(self.damaged_slot(slot));
+            let refused = self.damaged_slot(slot);
+            return Err(self.unless_deleted(floor, slot, refused, ring, member).await);
         }
         self.authenticate_floor(floor, &history, ring, member).await?;
         Ok(history)

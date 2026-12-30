@@ -374,6 +374,14 @@ impl InputDatabase {
         self.forget("SELECT id FROM _coven_input_objects WHERE slot<?1", [sql_offset(first)?])
     }
 
+    fn forget_slots_from(&self, first: u64) -> Result<(), DbError> {
+        let first = sql_offset(first)?;
+        self.write(|db, _| {
+            db.execute("DELETE FROM _coven_input_objects WHERE slot>=?1", [first])?;
+            Ok(())
+        })
+    }
+
     pub(crate) fn forget_path(&self, path: &str) -> Result<(), DbError> {
         self.forget("SELECT id FROM _coven_input_objects WHERE path=?1", [path])
     }
@@ -393,6 +401,19 @@ impl StoreDatabase {
             })
         })
         .await
+    }
+
+    /// Forget the input records of the slots from `first` on, their bytes with
+    /// the size and publication time seen, so that each slot is read afresh.
+    /// The records that a live handle has go too: a caller that refuses what it
+    /// read can be inside a read that has handles of the slots after it, and it
+    /// drops them unread. A record's id isn't given again, so a handle that did
+    /// read would fail.
+    pub async fn forget_slot_inputs_from(
+        &self,
+        first: coven_format::value::Slot,
+    ) -> Result<(), DbError> {
+        self.call(move |inner| inner.inputs.forget_slots_from(first.get())).await
     }
 
     /// Forget the input records of the slots below a checked floor's `first`:

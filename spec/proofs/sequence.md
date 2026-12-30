@@ -2268,8 +2268,9 @@ reads the kept slots after `through` up to the floor's `at`. Once the first kept
 slot has passed `through + 1`, it starts from the floor's store snapshot, whose
 coverage reaches at least `first - 1`, and reads the kept slots after that
 coverage. `checkFrom` is the slot the check starts after. The history through
-`checkFrom` is the device's own or the store snapshot's; the model takes the
-snapshot's body as honest (`Good.floor_body`).
+`checkFrom` is the device's own or the store snapshot's. The theorems of the next
+three points take the snapshot's body as the honest one (`Good.floor_body`); the
+comparison with the applied history, after them, doesn't.
 
 - `check_reads_kept`: every slot the check reads is at or after the floor's
   first kept slot. `check_from_floor`: in storage in good order each of them
@@ -2285,6 +2286,32 @@ snapshot's body as honest (`Good.floor_body`).
   `checkFrom` through the floor's `at` in order, reports the first one missing,
   and otherwise accepts or refuses the floor. `honest_floor_accepted`: in
   storage in good order it accepts an honest floor.
+
+Those checks show that a floor belongs to a history, not that the history is the
+one the device applied (coven.md §16.4). The model therefore also has a history
+that was read, `Nat → Option (Slot S)`, beside the applied one, and the
+comparison `Continues`: through a bound, the read history has a compared slot
+(`compared`: an admin entry, a raise or reset, or a key copy) exactly where the
+applied one has one, and the two are equal. Announcements and writes slots aren't
+compared. Signatures stay outside the model.
+
+- `passing_history_has_applied`: a history that passes has each compared slot
+  that the device applied through the bound. `passing_history_keeps_membership`:
+  its members, roles, devices and key generations at the bound are the device's,
+  for rules that judge an entry by the admin state and not by claim records
+  (`AdminAuthority`). `passing_history_keeps_removals`: a member the device had
+  removed by the bound stays removed, whatever the history has after it.
+- `honest_history_passes` is what protects honest devices: in storage in good
+  order, a history made of a snapshot that covers at least `first - 1` and of
+  storage's slots after it passes, though the snapshot lacks writes slots and
+  forgotten announcements. An honest floor's history is such a history, and so
+  are the slots a load or a rebuild reads again.
+- `unchecked_floor_takes_back_removal` is a checked counterexample to the floor's
+  check alone: a removed device's floor, in a storage in good order for its own
+  branch, is accepted and has the device still in the store.
+- `coverage_comparison_takes_back_removal` is a checked counterexample to a
+  comparison that ends at the snapshot's coverage: a floor that names the store's
+  own snapshot, from before the removal, passes it and takes the removal back.
 
 ## Settling a lost floor reply
 
