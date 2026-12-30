@@ -50,8 +50,11 @@ async fn snapshotted() -> Snapshotted {
     let (ana, ben) = (group.open_copy(ana).await, group.open_copy(ben).await);
     insert(ben.database(), "w", "waiting on Ben").await;
     let announcement = ana.history().await.announcements[&slot].clone();
-    let path =
-        coven_sync_objects::snapshot_object::path(group.store, &announcement.snapshot).unwrap();
+    let path = coven_sync_objects::snapshot_object::path(
+        group.store,
+        &coven_format::test_utils::only_file(&announcement),
+    )
+    .unwrap();
     let size = group.storage.status(&path).await.unwrap().unwrap().size;
     assert!(size > 3 * CHUNK_SIZE as u64, "{size}");
     Snapshotted { group, ana, ben, announcement, path, size }
@@ -115,9 +118,10 @@ impl Snapshotted {
     }
 }
 
-/// The bytes are not the announced ones: a second read agrees on that, which
-/// refuses them (§19.1).
-async fn damaged_bytes_are_refused_for_their_digest(damage: Damage) {
+/// The bytes are not the announced ones, and a second read agrees on that, which
+/// refuses them: a body of another length for its size, once its prefix is read,
+/// and a changed byte for its digest (§19.1).
+async fn bytes_that_are_not_the_announced_ones_are_refused(damage: Damage) {
     let snapshotted = snapshotted().await;
     snapshotted.damage(damage).await;
     let before = rows(snapshotted.ben.database()).await;
@@ -129,16 +133,16 @@ async fn damaged_bytes_are_refused_for_their_digest(damage: Damage) {
 
 coven_foundation::test_cases! {
     tokio::test;
-    damaged_bytes_are_refused_for_their_digest;
+    bytes_that_are_not_the_announced_ones_are_refused;
     a_changed_byte_in_the_first_chunk_is_refused_for_its_digest(Damage::FirstChunk);
     a_changed_byte_in_a_middle_chunk_is_refused_for_its_digest(Damage::MiddleChunk);
     a_changed_byte_in_the_last_chunk_is_refused_for_its_digest(Damage::LastChunk);
-    a_body_missing_its_end_is_refused_for_its_digest(Damage::BytesMissingAtTheEnd);
-    a_body_with_bytes_added_is_refused_for_its_digest(Damage::BytesAddedAtTheEnd);
+    a_body_missing_its_end_is_refused_for_its_size(Damage::BytesMissingAtTheEnd);
+    a_body_with_bytes_added_is_refused_for_its_size(Damage::BytesAddedAtTheEnd);
 }
 
-/// The announcement names the digest of the damaged bytes, so they are the
-/// announced ones: the chunk that changed fails to open, and bytes that no
+/// The announcement names the size and the digest of the damaged bytes, so they
+/// are the announced ones: the chunk that changed fails to open, and bytes that no
 /// longer make whole chunks don't parse (§19.1).
 async fn damaged_bytes_as_announced_are_refused(damage: Damage) {
     let snapshotted = snapshotted().await;
@@ -147,8 +151,11 @@ async fn damaged_bytes_as_announced_are_refused(damage: Damage) {
         snapshotted.group.storage.read_object(&snapshotted.path, None).await.unwrap().bytes;
     let mut hash = coven_crypto::ObjectHasher::new();
     hash.update(&stored);
-    let mut announcement = snapshotted.announcement.clone();
-    announcement.digest = *hash.finish().as_bytes();
+    let digest = *hash.finish().as_bytes();
+    let announcement =
+        coven_format::test_utils::with_only_file(snapshotted.announcement.clone(), |file| {
+            (file.size, file.digest) = (stored.len() as u64, digest)
+        });
     let before = rows(snapshotted.ben.database()).await;
     let result = snapshotted.ben.select_snapshot(announcement).await;
     let refused: fn(&Refusal) -> bool = match damage {
