@@ -2,7 +2,7 @@ use crate::sqlite::tests::app_connection;
 use crate::sqlite::StoreSql;
 use crate::{schema::Schema, DbError};
 use coven_format::value::Value;
-use coven_merge::UniqueConstraint;
+use coven_merge::{SchemaPart, UniqueConstraint};
 use std::collections::BTreeMap;
 
 /// A database holding the app's `notes` table, its schema and what coven
@@ -12,6 +12,20 @@ struct Notes {
     schema: Schema,
     rules: BTreeMap<String, super::TableRules>,
     _directory: tempfile::TempDir,
+}
+
+/// Each CHECK's name and the constraint its part's table has.
+fn checks(rules: &super::TableRules) -> Vec<(String, String)> {
+    rules
+        .parts
+        .iter()
+        .filter_map(|part| match &part.part {
+            SchemaPart::Check(name) => {
+                Some((name.clone(), part.definitions.last().unwrap().clone()))
+            }
+            SchemaPart::GeneratedColumn(_) | SchemaPart::Index(_) => None,
+        })
+        .collect()
 }
 
 /// The table `notes` as `sql` makes it.
@@ -34,10 +48,10 @@ fn an_unnamed_checks_identity_is_its_whole_expression(table_constraint: bool, ex
         panic!("expected SQLite CHECK failure: {error:?}")
     };
     let reported = message.strip_prefix("CHECK constraint failed: ").unwrap();
-    let (identity, evaluation) = &notes.rules["notes"].checks[0];
+    let (identity, evaluation) = &checks(&notes.rules["notes"])[0];
     assert_eq!(identity, expression.trim_ascii());
     assert!(!reported.is_empty());
-    assert_eq!(evaluation, expression);
+    assert_eq!(*evaluation, format!("CHECK({expression})"));
 }
 
 coven_foundation::test_cases! {
@@ -91,13 +105,32 @@ fn parsed_constraints_keep_names_expressions_collations_and_generated_values() {
     );
     let rules = &notes.rules["notes"];
     assert_eq!(
-        rules.checks,
+        checks(rules),
         vec![
-            ("body\"valid".into(), " length(body) > 0 ".into()),
-            ("body NOT NULL".into(), "body NOT NULL".into()),
-            ("active IN (0, /* comma , */ 1)".into(), " active IN (0, /* comma , */ 1) ".into()),
-            ("folded_ok".into(), "folded = lower(title)".into()),
+            ("body\"valid".into(), "CHECK( length(body) > 0 )".into()),
+            ("body NOT NULL".into(), "CHECK(body NOT NULL)".into()),
+            (
+                "active IN (0, /* comma , */ 1)".into(),
+                "CHECK( active IN (0, /* comma , */ 1) )".into()
+            ),
+            ("folded_ok".into(), "CHECK(folded = lower(title))".into()),
         ]
+    );
+    let others: std::collections::BTreeSet<_> = rules
+        .parts
+        .iter()
+        .map(|part| part.part.clone())
+        .filter(|part| !matches!(part, SchemaPart::Check(_)))
+        .collect();
+    assert_eq!(
+        others,
+        [
+            SchemaPart::GeneratedColumn("folded".into()),
+            SchemaPart::GeneratedColumn("tagged".into()),
+            SchemaPart::Index("expr_key".into()),
+            SchemaPart::Index("partial_key".into()),
+        ]
+        .into()
     );
     let unique: std::collections::BTreeSet<_> =
         rules.unique.iter().map(|u| u.identity.clone()).collect();
@@ -143,11 +176,11 @@ fn adjacent_table_constraints_and_sqlite_expression_spellings_keep_their_source(
         UNIQUE(title COLLATE BINARY) CHECK(n != 0))"#,
     );
     assert_eq!(
-        notes.rules["notes"].checks,
+        checks(&notes.rules["notes"]),
         vec![
-            ("n IS DISTINCT FROM NULL".into(), "n IS DISTINCT FROM NULL".into()),
-            ("has title".into(), "title NOT NULL".into()),
-            ("n != 0".into(), "n != 0".into()),
+            ("n IS DISTINCT FROM NULL".into(), "CHECK(n IS DISTINCT FROM NULL)".into()),
+            ("has title".into(), "CHECK(title NOT NULL)".into()),
+            ("n != 0".into(), "CHECK(n != 0)".into()),
         ]
     );
     assert_eq!(

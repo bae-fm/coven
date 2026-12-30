@@ -176,21 +176,19 @@ async fn unnamed_check_sqlite_differential() {
             Value::Blob(vec![0]),
         ] {
             values.insert("n".into(), value.clone());
-            coven_database_base::removal_sql::evaluate_values(
-                writer,
-                schema.table("notes"),
-                &values,
-            )
-            .unwrap();
-            let actual = coven_database_base::removal_sql::constraints(
+            let actual = coven_database_base::removal_sql::failures(
                 writer,
                 schema.table("notes"),
                 &schema.rules["notes"],
-                &state,
-                |_| Ok(coven_merge::ClaimOrder::Local { number: record.header.position.number }),
+                &values,
             )
             .unwrap()
-            .failed_checks;
+            .into_iter()
+            .map(|part| match part {
+                coven_merge::SchemaPart::Check(name) => name,
+                part => panic!("the table has CHECKs alone, not {part:?}"),
+            })
+            .collect::<BTreeSet<_>>();
             let mut expected = BTreeSet::new();
             for (i, expression) in expressions.iter().enumerate() {
                 match writer.execute(

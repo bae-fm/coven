@@ -197,6 +197,10 @@ coven_foundation::test_cases! {
         "ALTER TABLE notes ADD COLUMN n INTEGER CHECK(n > 0)",
         MigrationChange::Breaking
     );
+    a_new_generated_column_is_breaking(
+        "ALTER TABLE notes ADD COLUMN n AS (json_extract(title,'$.a'))",
+        MigrationChange::Breaking
+    );
     a_new_index_on_a_synced_table_is_breaking(
         "CREATE INDEX titles ON notes(title)",
         MigrationChange::Breaking

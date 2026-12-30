@@ -4,11 +4,11 @@ use crate::schema::{SchemaForeignKey, TableSchema};
 use crate::sqlite::StoreSql;
 use crate::write_encoding::{sql_value, value};
 use crate::write_rows::{column_list, equality_key, read_row, AppValues};
-use crate::write_schema::{evaluation_name, ordinal};
+use crate::write_schema::{evaluation_name, ordinal, part_name};
 use crate::DbError;
 use coven_format::value::Value;
-use coven_merge::{Constraints, RowState, UniqueClaim};
-use sqlive::rusqlite::params_from_iter;
+use coven_merge::{Constraints, RowState, SchemaPart, UniqueClaim};
+use sqlive::rusqlite::{ffi, params_from_iter};
 use sqlive::sql::identifier;
 use std::collections::BTreeSet;
 
@@ -50,37 +50,117 @@ pub fn stored_values(
 }
 
 /// The row SQLite would store for `values`, staged in the table's evaluation
-/// row, where its unique and CHECK expressions read it.
+/// row, where its unique expressions read it.
 pub fn evaluate_values(
     db: &StoreSql,
     table: &TableSchema,
     values: &AppValues,
 ) -> Result<AppValues, DbError> {
-    let target = identifier(&evaluation_name(table));
-    let ordinal = identifier(&ordinal(table));
-    db.execute(&format!("DELETE FROM temp.{target} WHERE {ordinal}=1"), [])?;
-    let columns: Vec<_> = table.columns.iter().filter(|c| !c.generated).collect();
-    db.execute(
-        &format!(
-            "INSERT INTO temp.{target} ({ordinal},{}) VALUES (1,{})",
-            columns.iter().map(|c| identifier(&c.name)).collect::<Vec<_>>().join(","),
-            columns
-                .iter()
-                .map(|c| if values.contains_key(&c.name) {
-                    "?"
-                } else {
-                    c.default.as_deref().unwrap_or("NULL")
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
-        params_from_iter(columns.iter().filter_map(|c| values.get(&c.name).map(sql_value))),
-    )?;
+    let target = evaluation_name(table);
+    stage(db, &target, table, values)?;
     Ok(db.query_row(
-        &format!("SELECT {} FROM temp.{target} WHERE {ordinal}=1", column_list(table)),
+        &format!(
+            "SELECT {} FROM temp.{} WHERE {}=1",
+            column_list(table),
+            identifier(&target),
+            identifier(&ordinal(table))
+        ),
         [],
         |r| read_row(table, r),
     )?)
+}
+
+/// Put `values` in the one row of `table`'s temporary table `target`.
+fn stage(
+    db: &StoreSql,
+    target: &str,
+    table: &TableSchema,
+    values: &AppValues,
+) -> Result<(), DbError> {
+    db.execute(
+        &format!("DELETE FROM temp.{} WHERE {}=1", identifier(target), identifier(&ordinal(table))),
+        [],
+    )?;
+    let (statement, parameters) = staging(target, table, values);
+    db.execute(&statement, params_from_iter(parameters))?;
+    Ok(())
+}
+
+/// The statement that puts `values` in `table`'s temporary table `target`,
+/// and what it binds.
+fn staging(
+    target: &str,
+    table: &TableSchema,
+    values: &AppValues,
+) -> (String, Vec<sqlive::rusqlite::types::Value>) {
+    let columns: Vec<_> = table.synced_columns().collect();
+    let statement = format!(
+        "INSERT INTO temp.{} ({},{}) VALUES (1,{})",
+        identifier(target),
+        identifier(&ordinal(table)),
+        columns.iter().map(|c| identifier(&c.name)).collect::<Vec<_>>().join(","),
+        columns
+            .iter()
+            .map(|c| if values.contains_key(&c.name) {
+                "?"
+            } else {
+                c.default.as_deref().unwrap_or("NULL")
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let parameters = columns.iter().filter_map(|c| values.get(&c.name).map(sql_value)).collect();
+    (statement, parameters)
+}
+
+/// The parts of `table`'s schema that `values` fail: each that SQLite refuses
+/// the row for, in that part's own table (§9.3). A failure of the device, or
+/// of preparing the statement, is the error.
+pub fn failures(
+    db: &StoreSql,
+    table: &TableSchema,
+    rules: &TableRules,
+    values: &AppValues,
+) -> Result<BTreeSet<SchemaPart>, DbError> {
+    let mut failed = BTreeSet::new();
+    for (number, part) in rules.parts.iter().enumerate() {
+        if let Some(statement) = &part.unprepared {
+            // Preparing it fails as preparing it did when the rules were read.
+            db.reads(statement)?;
+            return Err(DbError::Invariant {
+                what: "a statement that didn't prepare still doesn't",
+            });
+        }
+        let target = part_name(table, number);
+        let Err(error) = stage(db, &target, table, values) else {
+            continue;
+        };
+        if !refuses_the_row(&error) {
+            return Err(error);
+        }
+        // SQLite gives an error of preparing the statement the codes it gives
+        // a row's.
+        db.prepare_host(&staging(&target, table, values).0)?;
+        failed.insert(part.part.clone());
+    }
+    Ok(failed)
+}
+
+/// Whether SQLite, running a statement that stores a row, refused it for its
+/// values: an SQL error, a broken constraint, a value too large to build, or
+/// one of the wrong type. Every other code is the device's failure.
+fn refuses_the_row(error: &DbError) -> bool {
+    matches!(
+        error,
+        DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(failure, _))
+            if matches!(
+                failure.extended_code & 0xff,
+                ffi::SQLITE_ERROR
+                    | ffi::SQLITE_TOOBIG
+                    | ffi::SQLITE_CONSTRAINT
+                    | ffi::SQLITE_MISMATCH
+            )
+    )
 }
 
 /// Bind reference values into the target's declared types. SQLite, rather than
@@ -118,21 +198,33 @@ pub fn reference_values(
     })?)
 }
 
-/// The row's unique claims and failed CHECKs, read from the row staged in the
-/// table's evaluation row: `evaluate_values` staged it, unless the table has
-/// neither, which reads nothing.
+/// What `table`'s schema and unique constraints say of the merged `values` of
+/// the row in `state`, and the values SQLite would store of them. A row that
+/// fails its schema claims no unique value and keeps `values` as they are.
 pub fn constraints(
     db: &StoreSql,
     table: &TableSchema,
     rules: &TableRules,
+    values: AppValues,
     state: &RowState<Value>,
     order: impl Fn(coven_merge::WriteId) -> Result<coven_merge::ClaimOrder, DbError>,
-) -> Result<Constraints, DbError> {
-    let values = staged_unique_values(db, table, rules)?;
-    let failed_checks = checks(db, table, rules)?;
+) -> Result<(AppValues, Constraints), DbError> {
+    let failed = failures(db, table, rules, &values)?;
+    if !failed.is_empty() {
+        return Ok((values, Constraints { failed, unique: Default::default() }));
+    }
+    // A table with unique values reads them from the staged row; any other
+    // needs the stored row only, which evaluating changes nothing in when the
+    // values are in that form already.
+    let values = if rules.unique.is_empty() {
+        stored_values(db, table, &values)?
+    } else {
+        evaluate_values(db, table, &values)?
+    };
+    let claimed = staged_unique_values(db, table, rules)?;
     let mut unique = std::collections::BTreeMap::new();
     for claim in &rules.unique {
-        let Some(value) = values.get(&claim.identity) else {
+        let Some(value) = claimed.get(&claim.identity) else {
             continue;
         };
         let order = claim
@@ -147,7 +239,7 @@ pub fn constraints(
             .unwrap_or_else(|| order(state.generations()[&state.generation()]))?;
         unique.insert(claim.identity.clone(), UniqueClaim { value: value.clone(), order });
     }
-    Ok(Constraints { failed_checks, unique })
+    Ok((values, Constraints { failed, unique }))
 }
 
 /// Materialization needs the prior SQL values' occupied unique slots, even when
@@ -200,7 +292,8 @@ pub fn staged_unique_values(
     Ok(unique)
 }
 
-/// Whether replacing `values` with `replacement` passes `table`'s CHECKs.
+/// Whether the row of `values` with `replacement` in it passes `table`'s
+/// schema.
 pub fn permits(
     db: &StoreSql,
     table: &TableSchema,
@@ -215,23 +308,7 @@ pub fn permits(
     }
     let mut replaced = values.clone();
     replaced.extend(replacement.clone());
-    evaluate_values(db, table, &replaced)?;
-    Ok(checks(db, table, rules)?.is_empty())
-}
-
-/// The CHECKs of `table` that `values` fail.
-pub fn checks(
-    db: &StoreSql,
-    table: &TableSchema,
-    rules: &TableRules,
-) -> Result<BTreeSet<String>, DbError> {
-    // SQLite may report only an unnamed CHECK's dequoted first token. Evaluate
-    // every expression to keep each failed constraint's full schema identity.
-    let mut failed = BTreeSet::new();
-    for (name, expression) in &rules.checks {
-        if db.query_row(&format!("SELECT COALESCE(CAST(({expression}) AS NUMERIC)=0,0) FROM temp.{} AS {} WHERE {}=1",identifier(&evaluation_name(table)),identifier(&table.name),identifier(&ordinal(table))),[],|r| r.get::<_,bool>(0))? { failed.insert(name.clone()); }
-    }
-    Ok(failed)
+    Ok(failures(db, table, rules, &replaced)?.is_empty())
 }
 
 /// `key`'s columns of `table`, each NULL.

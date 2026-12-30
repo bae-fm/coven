@@ -224,7 +224,7 @@ here when its parent's generation changed. -/
 structure SameOwn (G G' : Inputs Row K) (x : Row) : Prop where
   present : G.present x = G'.present x
   refs : G.refs x = G'.refs x
-  checkFails : G.checkFails x = G'.checkFails x
+  schemaFails : G.schemaFails x = G'.schemaFails x
   inDeletedCircle : G.inDeletedCircle x = G'.inDeletedCircle x
   claims : G.claims x = G'.claims x
   rank : G.rank x = G'.rank x
@@ -245,7 +245,7 @@ theorem Unreached.symm {G G' : Inputs Row K} {S : Row → Bool} (h : Unreached G
   rows := h.rows.symm
   own x hx :=
     have o := h.own x hx
-    ⟨o.present.symm, o.refs.symm, o.checkFails.symm, o.inDeletedCircle.symm, o.claims.symm,
+    ⟨o.present.symm, o.refs.symm, o.schemaFails.symm, o.inDeletedCircle.symm, o.claims.symm,
       o.rank.symm⟩
   parents x hx r hr hS := by
     rw [← (h.own x hx).refs] at hr
@@ -261,7 +261,7 @@ theorem fires_unreached {G G' : Inputs Row K} {S : Row → Bool} (h : Unreached 
     (hf : fires G' D x = true) : fires G E x = true := by
   have o := h.own x hx
   unfold fires fkFires at hf ⊢
-  rw [o.checkFails, o.inDeletedCircle, o.refs]
+  rw [o.schemaFails, o.inDeletedCircle, o.refs]
   rw [o.refs] at hp
   simp only [Bool.or_eq_true, List.any_eq_true] at hf ⊢
   rcases hf with (hc | ⟨r, hr, hs | hd⟩) | hc
@@ -410,17 +410,17 @@ theorem removal_unreached {G G' : Inputs Row K} {S : Row → Bool} (h : Unreache
     intro y hy
     exact rival_unreached h hx hy other
   unfold rulesOf
-  simp only [hfk, hlost, o.checkFails, o.inDeletedCircle]
+  simp only [hfk, hlost, o.schemaFails, o.inDeletedCircle]
 
-/-- **Rows a local write adds show.** The rows `E` are present, pass their
-CHECKs, are outside deleted circles and have no rival in either direction; no
+/-- **Rows a local write adds show.** The rows `E` are present, fail no part of
+their schema, are outside deleted circles and have no rival in either direction; no
 row outside `E` points at one of them; and each of their references is fresh,
 to another row of `E` or to a row shown without `E`. Then every row of `E` is
 kept, and every other row is removed or shown as it is on a device without `E`
 (`removal_local` on the rows outside `E`). -/
 theorem fresh_rows_shown {G : Inputs Row K} {E : Row → Bool}
     (present : ∀ x, E x = true → G.present x = true)
-    (check : ∀ x, E x = true → G.checkFails x = false)
+    (check : ∀ x, E x = true → G.schemaFails x = false)
     (circle : ∀ x, E x = true → G.inDeletedCircle x = false)
     (unrivalled : ∀ x y, E x = true →
       rivalBefore G y x = false ∧ rivalBefore G x y = false)
@@ -562,7 +562,7 @@ def carolInputs : Inputs Nat Nat where
   rows := [1, 2]
   present _ := true
   refs _ := []
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle _ := false
   claims r := if r = 1 then [⟨⟨[], none⟩, 1, 0, true⟩] else [⟨⟨[], none⟩, 1, 20, true⟩]
   rank r := r

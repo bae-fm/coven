@@ -88,14 +88,14 @@ def I : Inputs Nat Nat where
   rows := [3, 7]
   present x := x = 7
   refs x := if x = 7 then [⟨3, true⟩] else []
-  checkFails x := x = 7
+  schemaFails x := x = 7
   inDeletedCircle _ := false
   claims _ := []
   rank x := x
 
 /-- Todo 7's `_coven_lost` row names both rules. -/
 theorem example_8 : (view I).removed 7 = true ∧
-    (view I).rules 7 = [Rule.foreignKey, Rule.check] := by decide
+    (view I).rules 7 = [Rule.foreignKey, Rule.schema] := by decide
 
 end TwoReasons
 
@@ -139,7 +139,7 @@ def inputs (st : St Nat Nat Nat) : Inputs Nat Nat where
       | some (p, g) => [⟨p, decide (st.gen p ≠ g)⟩]
       | none => []
     else []
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle _ := false
   claims _ := []
   rank r := r
@@ -191,7 +191,7 @@ def inputs (st : St Nat Nat Nat) : Inputs Nat Nat where
   rows := [10, 11, 20, 21, 22]
   present r := st.gen r % 2 == 1
   refs r := if r ≥ 20 then [⟨tagOf r, decide (st.gen (tagOf r) ≠ 1)⟩] else []
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle _ := false
   claims _ := []
   rank r := r
@@ -218,7 +218,7 @@ def subNote : Inputs Nat Nat where
   rows := [1, 2]
   present _ := true
   refs x := if x = 2 then [⟨1, false⟩] else []
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle _ := false
   claims x := if x = 1 then [⟨⟨["title"], none⟩, 7, 1100, false⟩] else [⟨⟨["title"], none⟩, 7, 1000, false⟩]
   rank x := x
@@ -237,7 +237,7 @@ def otherLoser : Inputs Nat Nat where
   rows := [1, 2, 3, 4]
   present _ := true
   refs x := if x = 2 then [⟨3, false⟩] else []
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle _ := false
   claims x :=
     if x = 1 then [⟨⟨["title"], none⟩, 7, 1100, false⟩] else if x = 2 then [⟨⟨["title"], none⟩, 7, 1000, false⟩]
@@ -277,7 +277,7 @@ def inputs (st : St Nat Nat Nat) : Inputs Nat Nat where
   rows := [50]
   present r := st.gen r % 2 == 1
   refs _ := []
-  checkFails r :=
+  schemaFails r :=
     match st.cell r 0, st.cell r 1 with
     | some a, some b => decide (val b 1 < val a 0)
     | _, _ => false
@@ -288,8 +288,8 @@ def inputs (st : St Nat Nat Nat) : Inputs Nat Nat where
 /-- After Ana's start and Ben's end the row is removed; Ben's end 20 puts it
 back, whichever order the writes arrived in. -/
 theorem example_8_6 :
-    (device M inputs [0, 1, 2]).view.rules 50 = [Rule.check] ∧
-    (device M inputs [0, 2, 1]).view.rules 50 = [Rule.check] ∧
+    (device M inputs [0, 1, 2]).view.rules 50 = [Rule.schema] ∧
+    (device M inputs [0, 2, 1]).view.rules 50 = [Rule.schema] ∧
     (device M inputs [0, 1, 2, 3]).view.shown 50 = true ∧
     (device M inputs [0, 2, 3, 1]).view.shown 50 = true := by decide
 
@@ -314,7 +314,7 @@ def inputs (st : St Nat Nat Nat) : EntryInputs Nat Nat where
   rows := [7, 8, 9]
   present r := st.gen r % 2 == 1
   refs _ := []
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle r := if r = 7 ∨ r = 8 ∨ r = 9 then some 4 else none
   claims _ := []
   rank r := r

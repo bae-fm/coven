@@ -173,6 +173,17 @@ pub enum RemovalRule {
         /// The constraint's name.
         constraint: String,
     },
+    /// A generated column that is NOT NULL and NULL, of another type than it
+    /// declares in a STRICT table, or whose expression fails (§9.3).
+    GeneratedColumn {
+        /// The column's name.
+        column: String,
+    },
+    /// An index whose term or condition fails with an SQL error (§9.3).
+    Index {
+        /// The index's name.
+        name: String,
+    },
     /// The row belongs to a deleted circle.
     DeletedCircle {
         /// The kept entry responsible for the deletion.
@@ -221,6 +232,8 @@ impl LostValue {
                             partial: constraint.partial,
                         },
                         Rule::Check(constraint) => RemovalRule::Check { constraint },
+                        Rule::GeneratedColumn(column) => RemovalRule::GeneratedColumn { column },
+                        Rule::Index(name) => RemovalRule::Index { name },
                         Rule::DeletedCircle(entry) => RemovalRule::DeletedCircle { entry },
                         Rule::OtherAudience => RemovalRule::OtherAudience,
                     })

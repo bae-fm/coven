@@ -13,7 +13,8 @@ pub enum OnDelete {
     NoAction,
     /// Read null after a parent deletion if SQLite accepts it.
     SetNull {
-        /// Whether the substitution passes the row’s CHECK constraints.
+        /// Whether the row with the substitution passes its table's schema
+        /// (§9.3).
         permitted: bool,
     },
 }
@@ -112,11 +113,24 @@ pub struct UniqueClaim {
     pub order: ClaimOrder,
 }
 
-/// CHECK and unique results on merged values after reference substitution.
+/// One part of a table's schema that a row's values must satisfy, which SQLite
+/// judges as it stores the row (§9.3).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SchemaPart {
+    /// The CHECK of this name (Appendix B.5).
+    Check(String),
+    /// The generated column of this name.
+    GeneratedColumn(String),
+    /// The index of this name.
+    Index(String),
+}
+
+/// What the schema and the unique constraints say of merged values after
+/// reference substitution.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Constraints {
-    /// Names of all CHECK constraints the merged values fail.
-    pub failed_checks: BTreeSet<String>,
+    /// Every part of the schema the merged values fail.
+    pub failed: BTreeSet<SchemaPart>,
     /// One non-null claim per constraint, identified by terms and predicate.
     pub unique: BTreeMap<crate::UniqueConstraint, UniqueClaim>,
 }
@@ -153,7 +167,7 @@ pub trait RemovalView {
     /// Facts for a row. Unknown keys are `Absent { generation: 0 }`.
     fn row(&self, row: &RowId) -> Result<RemovalRow, Self::Error>;
     /// Evaluate constraints on merged values with these resolved references.
-    /// Substitution permission is supplied with the reference; CHECK results
+    /// Substitution permission is supplied with the reference; schema results
     /// here describe the merged values that remain after that decision.
     fn constraints(
         &self,
@@ -188,6 +202,20 @@ pub enum Rule {
     OtherAudience,
     /// The named unique constraint lost its value to an earlier claim.
     Unique(crate::UniqueConstraint),
+    /// The generated column can't hold what the merged values give it.
+    GeneratedColumn(String),
+    /// The named index fails with an SQL error on merged values.
+    Index(String),
+}
+
+impl From<SchemaPart> for Rule {
+    fn from(part: SchemaPart) -> Self {
+        match part {
+            SchemaPart::Check(name) => Self::Check(name),
+            SchemaPart::GeneratedColumn(column) => Self::GeneratedColumn(column),
+            SchemaPart::Index(name) => Self::Index(name),
+        }
+    }
 }
 
 /// Removals and reference readings for a closed region. Replace prior removal
@@ -565,7 +593,7 @@ fn monotone_rules(fact: &Facts, out: &BTreeSet<RowId>) -> BTreeSet<Rule> {
             }
         }
     }
-    rules.extend(fact.constraints.failed_checks.iter().cloned().map(Rule::Check));
+    rules.extend(fact.constraints.failed.iter().cloned().map(Rule::from));
     if let RemovalRow::Present { deleted_circle: Some(entry), .. } = fact.row {
         rules.insert(Rule::DeletedCircle(entry));
     }

@@ -18,7 +18,7 @@ pub struct WriteSchema {
     pub versions: std::ops::RangeInclusive<u32>,
     /// The synced tables' declarations.
     pub declarations: Vec<SyncedTable>,
-    /// What each synced table's CHECKs and unique values require.
+    /// What each synced table's schema, unique values and references require.
     pub rules: BTreeMap<String, TableRules>,
     /// The breaking migrations a late write converts through, by version.
     pub conversions: BTreeMap<u32, crate::received_migration::ReceivedMigration>,
@@ -358,13 +358,18 @@ pub fn with_rule_evaluators<R>(
 ) -> Result<R, DbError> {
     prepare_rule_evaluators(db, schema, rules)?;
     let result = run()?;
-    for name in rules.keys() {
+    for (name, rules) in rules {
         let table = &schema.tables[&name.to_ascii_lowercase()];
         db.batch(&format!(
             "DROP TABLE temp.{}; DROP TABLE temp.{}",
             identifier(&evaluation_name(table)),
             identifier(&affinity_name(table))
         ))?;
+        for (number, part) in rules.parts.iter().enumerate() {
+            if part.unprepared.is_none() {
+                db.batch(&format!("DROP TABLE temp.{}", identifier(&part_name(table, number))))?;
+            }
+        }
     }
     Ok(result)
 }
@@ -375,8 +380,8 @@ pub fn prepare_evaluators(db: &StoreSql, schema: &WriteSchema) -> Result<(), DbE
     prepare_rule_evaluators(db, &schema.schema, &schema.rules)
 }
 
-/// Create the temporary tables that evaluate each table's CHECKs and
-/// affinities.
+/// Create the temporary tables that evaluate each table's schema, unique
+/// values and affinities.
 pub fn prepare_rule_evaluators(
     db: &StoreSql,
     schema: &Schema,
@@ -414,13 +419,34 @@ pub fn evaluator_tables(schema: &Schema, rules: &BTreeMap<String, TableRules>) -
                 .collect::<Vec<_>>()
                 .join(",")
         ));
+        for (number, part) in rules.parts.iter().enumerate() {
+            if part.unprepared.is_none() {
+                statements.push_str(&part.create(
+                    &part_name(table, number),
+                    &part_index_name(table, number),
+                    &ordinal(table),
+                ));
+            }
+        }
     }
     statements
 }
 
-/// The name of `table`'s temporary table that evaluates its CHECKs.
+/// The name of `table`'s temporary table that stores a row and reads its
+/// unique values.
 pub fn evaluation_name(table: &TableSchema) -> String {
     format!("_coven_eval_{}", table.name)
+}
+/// The name of the temporary table that judges part `number` of `table`'s
+/// schema.
+pub fn part_name(table: &TableSchema, number: usize) -> String {
+    format!("_coven_part_{number}_{}", table.name)
+}
+/// The name of the index of an index part's temporary table. No table's name
+/// makes it the name of a part's table, which has the part's number where this
+/// has `index`.
+fn part_index_name(table: &TableSchema, number: usize) -> String {
+    format!("_coven_part_index_{number}_{}", table.name)
 }
 /// The name of `table`'s temporary table that applies its columns' affinities.
 pub fn affinity_name(table: &TableSchema) -> String {

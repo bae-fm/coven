@@ -7,13 +7,13 @@ use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
 use coven_database_base::snapshot_error::invalid;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
-use coven_database_base::write_encoding::value;
+use coven_database_base::write_encoding::{sql_value, value};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, LoadStep};
-use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
+use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_foundation::progress::ProgressReport;
-use coven_merge::Audience;
-use sqlive::rusqlite::types::ToSqlOutput;
+use coven_merge::{Audience, RowId};
+use sqlive::rusqlite::types::{ToSqlOutput, Value};
 use sqlive::rusqlite::{params, params_from_iter};
 use sqlive::sql::identifier;
 
@@ -81,9 +81,10 @@ pub fn copy(
 
 /// Copy the snapshot's rows and earlier generations. A row's app columns are
 /// given as SQLite stores them: a column a cell sets takes the cell's value,
-/// any other its default.
+/// any other its default. Each copied row is judged by its table's schema.
 pub fn copy_rows(
     db: &StoreSql,
+    schema: &WriteSchema,
     prepared: &PreparedSnapshot<'_>,
     layout: &SnapshotLayout,
     progress: &mut ProgressReport<LoadStep>,
@@ -116,6 +117,7 @@ pub fn copy_rows(
                 values.join(",")
             ),
         )?;
+        judge_rows(db, schema, table)?;
         progress.advance();
     }
     copy(
@@ -127,6 +129,72 @@ pub fn copy_rows(
         ),
         "INSERT INTO temp._coven_install_generations(table_name,key,audience,generation,device,number) VALUES(?1,?2,?3,?4,?5,?6)",
     )
+}
+
+/// Judge each present row the copy added to a table whose schema can fail
+/// one, one row at a time, so that an error on a row's values fails that row
+/// alone (§9.3). A row that passes takes the generated values SQLite computes
+/// from its merged values.
+fn judge_rows(db: &StoreSql, schema: &WriteSchema, table: &TableLayout) -> Result<(), DbError> {
+    let rules = &schema.rules[&table.table];
+    if rules.parts.is_empty() {
+        return Ok(());
+    }
+    let schema_table = schema.table(&table.table);
+    let generated: Vec<_> = schema_table.columns.iter().filter(|column| column.generated).collect();
+    let installed = table.installed();
+    let key = table.column("key");
+    let audience_column = table.column("audience");
+    let present = table.column("present");
+    let passes = table.passes();
+    let next = format!(
+        "SELECT {key},{audience_column} FROM {installed} WHERE {present}=1 AND {passes} IS NULL
+         AND ({key},{audience_column})>(?1,?2) ORDER BY {key},{audience_column} LIMIT 1"
+    );
+    let assignments: Vec<_> = std::iter::once(passes.clone())
+        .chain(generated.iter().map(|column| identifier(&column.name)))
+        .map(|column| format!("{column}=?"))
+        .collect();
+    let judged = format!(
+        "UPDATE {installed} SET {} WHERE {key}=? AND {audience_column}=?",
+        assignments.join(",")
+    );
+    // Every key is above the empty one.
+    let mut last = (Vec::new(), Value::Text(String::new()));
+    while let Some(row) = db
+        .query(&next, params![last.0, last.1], |r| {
+            Ok(RowId {
+                table: table.table.clone(),
+                key: r.get(0)?,
+                audience: coven_database_base::write_encoding::audience(r, 1)?,
+            })
+        })?
+        .pop()
+    {
+        let values = coven_database_domains::staging::staged_rows::installed_values(
+            db,
+            &schema.schema,
+            &row,
+        )?;
+        let passing = coven_database_base::removal_sql::failures(db, schema_table, rules, &values)?
+            .is_empty();
+        let computed = if passing && !generated.is_empty() {
+            Some(coven_database_base::removal_sql::evaluate_values(db, schema_table, &values)?)
+        } else {
+            None
+        };
+        let audience = Value::from(&row.audience);
+        let mut parameters = vec![Value::Integer(passing.into())];
+        parameters.extend(generated.iter().map(|column| match &computed {
+            Some(computed) => sql_value(&computed[&column.name]),
+            None => Value::Null,
+        }));
+        parameters.push(Value::Blob(row.key.clone()));
+        parameters.push(audience.clone());
+        db.execute(&judged, params_from_iter(parameters))?;
+        last = (row.key, audience);
+    }
+    Ok(())
 }
 
 /// Whether `sql` returns a row.

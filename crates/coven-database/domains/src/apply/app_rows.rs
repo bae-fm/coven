@@ -22,7 +22,7 @@ use coven_database_base::write_rows::{
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_format::value::Value;
-use coven_merge::{RowId, UniqueConstraint};
+use coven_merge::{RowId, SchemaPart, UniqueConstraint};
 use sqlive::rusqlite::{ffi, params_from_iter};
 use sqlive::sql::identifier;
 use std::collections::{BTreeMap, BTreeSet};
@@ -263,8 +263,8 @@ impl<'a> AppRows<'a> {
 
     /// Change the one row of `cycle`, or delete its rows, which all go: each
     /// one's delete can take only others of the cycle with it. A delete that
-    /// SQLite refuses, as where a CHECK refuses NULL in a reference to the row,
-    /// can work once another has gone.
+    /// SQLite refuses, as where a CHECK refuses NULL in a reference to the row
+    /// or an index raises on it, can work once another has gone.
     fn change_cycle(&mut self, plan: &Plan, mut cycle: Vec<usize>) -> Result<(), DbError> {
         while !cycle.is_empty() {
             let mut refused = Vec::new();
@@ -272,7 +272,7 @@ impl<'a> AppRows<'a> {
             for row in &cycle {
                 match self.change_row(&plan.rows[*row]) {
                     Ok(()) => {}
-                    Err(error) if refuses(&error) => {
+                    Err(error) if refuses(&error) || fails_to_evaluate(&error) => {
                         refused.push(*row);
                         last = Some(error);
                     }
@@ -378,8 +378,9 @@ impl<'a> AppRows<'a> {
     /// shows in place of each unique value it takes. Says whether SQLite
     /// accepted that.
     ///
-    /// SQLite judges the values, since coven can't: an index's expression, a
-    /// column's type, a device-local child's own constraints.
+    /// A value that a generated column or an index of the table refuses is
+    /// none the row can take. SQLite judges the rest as the row changes:
+    /// unique values, references and a device-local child's own constraints.
     fn stands_aside(&self, key: &AppKey, id: &RowId, claimed: &Claimed) -> Result<bool, DbError> {
         let Some(before) = self.shown(key)? else {
             // It left the tables, with a row it is below.
@@ -410,7 +411,7 @@ impl<'a> AppRows<'a> {
                 let mut trial = values.clone();
                 trial.insert(column.to_owned(), stand_in(key, column, &values[column]));
                 match self.view.unique_values(id, &trial) {
-                    Ok(found) if !clashes(&found) => {
+                    Ok(found) if !clashes(&found) && self.stores(table, &trial)? => {
                         (values, claims) = (trial, found);
                         break;
                     }
@@ -529,7 +530,9 @@ impl<'a> AppRows<'a> {
                 }
             }
             if !freed.is_empty() {
-                if self.unchecked(table, || self.update(table, &before, &values))?.is_some() {
+                if !self.stores(table, &values)?
+                    || self.unchecked(table, || self.update(table, &before, &values))?.is_some()
+                {
                     continue;
                 }
                 for parent in freed.difference(&kept) {
@@ -539,6 +542,20 @@ impl<'a> AppRows<'a> {
             }
         }
         Ok(false)
+    }
+
+    /// Whether no generated column or index of `table` refuses `values`, which
+    /// ignoring CHECKs would not change. Coven judges that by the table's
+    /// schema (§9.3), not by an error of the statement that changes the app's
+    /// table, which a trigger of the app's can raise too.
+    fn stores(&self, table: &TableSchema, values: &AppValues) -> Result<bool, DbError> {
+        let failed = coven_database_base::removal_sql::failures(
+            self.database,
+            table,
+            &self.schema.rules[&table.name],
+            values,
+        )?;
+        Ok(failed.iter().all(|part| matches!(part, SchemaPart::Check(_))))
     }
 
     /// Delete the row `key`, which stays shown but can't stand aside, and
@@ -915,8 +932,9 @@ fn code(error: &DbError) -> Option<i32> {
     }
 }
 
-/// Whether SQLite refused a statement for the values it had: a constraint or a
-/// column's type. A trigger that raises an error is no such refusal.
+/// Whether SQLite refused a statement for the values it had: a constraint, a
+/// column's type or a value too large to build. A trigger that raises an error
+/// is no such refusal.
 fn refuses(error: &DbError) -> bool {
     code(error).is_some_and(|code| {
         matches!(
@@ -928,6 +946,7 @@ fn refuses(error: &DbError) -> bool {
                 | ffi::SQLITE_CONSTRAINT_ROWID
                 | ffi::SQLITE_CONSTRAINT_DATATYPE
                 | ffi::SQLITE_MISMATCH
+                | ffi::SQLITE_TOOBIG
         )
     })
 }

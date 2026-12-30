@@ -125,6 +125,9 @@ open CovenMerge
 #print axioms Releases.removed
 #print axioms Releases.without_children
 #print axioms Releases.without_rival
+#print axioms Unanswered.installed
+#print axioms Unanswered.removed
+#print axioms Unanswered.without_unanswered
 #print axioms EntryCounterexample.writes_valid
 #print axioms EntryCounterexample.entry_identity_gap
 #print axioms EntryCounterexample.no_row_no_gap
@@ -393,6 +396,11 @@ open CovenMerge
 #print axioms CovenMerge.AppTable.reaches
 #print axioms CovenMerge.AppTable.child_follows
 #print axioms CovenMerge.AppTable.slots_apply
+#print axioms CovenMerge.RowSchema.not_fails
+#print axioms CovenMerge.AppTable.failing_refused
+#print axioms CovenMerge.AppTable.Coalesced.merged_fails
+#print axioms CovenMerge.AppTable.Json.merged_fails
+#print axioms CovenMerge.AppTable.Trade.unstored_refused
 #print axioms CovenMerge.AppTable.shownTable_of
 #print axioms CovenMerge.AppTable.shown_valid
 #print axioms CovenMerge.AppTable.valid_updates_apply

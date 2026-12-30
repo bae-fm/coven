@@ -437,7 +437,11 @@ pub(crate) fn generated_view(
                     );
                 }
                 if a > b && seed.is_multiple_of(3) {
-                    view.checks.entry(r.clone()).or_default().failed_checks.insert("range".into());
+                    view.checks
+                        .entry(r.clone())
+                        .or_default()
+                        .failed
+                        .insert(schema_part((a + b) as usize));
                 }
             }
             if let RemovalRow::Present { deleted_circle, .. } = view.data.get_mut(r).unwrap() {
@@ -506,8 +510,19 @@ fn random_causal_orders_match_the_set_definition_and_rule_orders() {
     }
 }
 
+/// One of the three parts of a schema that a row's values can fail, as
+/// `number` picks: the rules treat them alike, and the model has one.
+fn schema_part(number: usize) -> crate::SchemaPart {
+    match number % 3 {
+        0 => crate::SchemaPart::Check("range".into()),
+        1 => crate::SchemaPart::GeneratedColumn("g".into()),
+        _ => crate::SchemaPart::Index("i".into()),
+    }
+}
+
 /// Change one thing the rules read of one row of `view`, and return the row: a
-/// reference, a claim, a CHECK it fails or no longer fails, or its generation.
+/// reference, a claim, a part of its schema it fails or no longer fails, or its
+/// generation.
 fn change_one_fact(view: &mut MemoryView, rng: &mut Generator) -> RowId {
     let rows = random_rows();
     let target = rows[rng.pick(rows.len())].clone();
@@ -555,9 +570,10 @@ fn change_one_fact(view: &mut MemoryView, rng: &mut Generator) -> RowId {
             }
         }
         _ => {
-            let failed = &mut view.checks.entry(target.clone()).or_default().failed_checks;
-            if !failed.remove("range") {
-                failed.insert("range".into());
+            let failed = &mut view.checks.entry(target.clone()).or_default().failed;
+            let part = schema_part(rng.pick(3));
+            if !failed.remove(&part) {
+                failed.insert(part);
             }
         }
     }
@@ -586,7 +602,7 @@ mod differential {
     fn rule_number(rule: &Rule) -> u64 {
         match rule {
             Rule::ForeignKey(_) => 0,
-            Rule::Check(_) => 1,
+            Rule::Check(_) | Rule::GeneratedColumn(_) | Rule::Index(_) => 1,
             Rule::DeletedCircle(_) => 2,
             Rule::OtherAudience => 3,
             Rule::Unique(_) => 4,
@@ -701,7 +717,7 @@ mod differential {
             }
             input_rows.push(
                 json!({"id": row_ids[r], "present": data.present(), "refs": refs,
-                "check": !constraints.failed_checks.is_empty(), "deleted": deleted,
+                "fails": !constraints.failed.is_empty(), "deleted": deleted,
                 "claims": row_claims, "rank": u64::from_be_bytes(r.key.clone().try_into().unwrap())}),
             );
         }

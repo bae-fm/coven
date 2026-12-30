@@ -47,8 +47,11 @@ pub struct TableSchema {
     pub(crate) sql: String,
     /// Its columns, in order.
     pub columns: Vec<SchemaColumn>,
-    /// Its indexes.
+    /// Its unique indexes, the primary key's included.
     pub indices: Vec<SchemaIndex>,
+    /// Its other indexes. SQLite computes their entries for each row it
+    /// stores, so their terms and conditions can refuse a row (§9.3).
+    pub plain_indices: Vec<PlainIndex>,
     /// Its foreign keys.
     pub foreign_keys: Vec<SchemaForeignKey>,
     pub(crate) without_rowid: bool,
@@ -119,6 +122,13 @@ pub struct SchemaIndex {
     pub primary: bool,
     pub(crate) columns: Vec<Option<String>>,
     pub(crate) collations: Vec<String>,
+}
+
+/// One index of a table that is not unique.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct PlainIndex {
+    pub(crate) name: String,
+    pub(crate) sql: String,
 }
 
 /// One foreign key of a table.
@@ -647,6 +657,13 @@ impl Schema {
             if !self.tables[&table_key].columns.iter().map(|column| &column.name).eq(retained) {
                 return MigrationChange::Breaking;
             }
+            // A generated column's value can fail on the rows the table has,
+            // and on those an old version writes (§9.3).
+            if next.tables[&table_key].columns.iter().any(|column| {
+                column.generated && !old_names.contains(&column.name.to_ascii_lowercase())
+            }) {
+                return MigrationChange::Breaking;
+            }
             let mut remaining = new;
             for clause in old {
                 let Some(index) = remaining.iter().position(|c| *c == clause) else {
@@ -663,18 +680,9 @@ impl Schema {
                 });
                 if column.is_none_or(|name| old_names.contains(&name))
                     || clause.iter().any(|t| {
-                        [
-                            "constraint",
-                            "primary",
-                            "unique",
-                            "references",
-                            "check",
-                            "not",
-                            "collate",
-                            "generated",
-                        ]
-                        .iter()
-                        .any(|w| t.word(w))
+                        ["constraint", "primary", "unique", "references", "check", "not", "collate"]
+                            .iter()
+                            .any(|w| t.word(w))
                     })
                 {
                     return MigrationChange::Breaking;
@@ -707,8 +715,7 @@ impl Schema {
     }
 }
 
-/// One table's columns, unique indexes and foreign keys, as SQLite reports
-/// them.
+/// One table's columns, indexes and foreign keys, as SQLite reports them.
 pub fn table(
     db: &StoreSql,
     name: &str,
@@ -722,9 +729,28 @@ pub fn table(
         column.collation = db.column_collation(name, &column.name)?;
     }
     let mut indices = Vec::new();
-    for (index, primary) in db.query("SELECT name, origin = 'pk' FROM pragma_index_list(?1, 'main') WHERE \"unique\" ORDER BY seq", [name], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))? {
-        let (columns, collations) = db.query("SELECT name, coll FROM pragma_index_xinfo(?1, 'main') WHERE key ORDER BY seqno", [&index], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?)))?.into_iter().unzip();
-        let sql = objects.get(&("index".into(), index.clone())).and_then(|object| object.sql.clone());
+    let mut plain_indices = Vec::new();
+    for (index, primary, unique) in db.query(
+        "SELECT name, origin = 'pk', \"unique\" FROM pragma_index_list(?1, 'main') ORDER BY seq",
+        [name],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)),
+    )? {
+        let sql =
+            objects.get(&("index".into(), index.clone())).and_then(|object| object.sql.clone());
+        if !unique {
+            // Only CREATE INDEX makes an index that is not unique.
+            let sql = sql.ok_or(DbError::Invariant { what: "a plain index has its statement" })?;
+            plain_indices.push(PlainIndex { name: index, sql });
+            continue;
+        }
+        let (columns, collations) = db
+            .query(
+                "SELECT name, coll FROM pragma_index_xinfo(?1, 'main') WHERE key ORDER BY seqno",
+                [&index],
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?)),
+            )?
+            .into_iter()
+            .unzip();
         indices.push(SchemaIndex { name: index, sql, primary, columns, collations });
     }
     let mut foreign_keys = BTreeMap::new();
@@ -740,6 +766,7 @@ pub fn table(
         sql,
         columns,
         indices,
+        plain_indices,
         foreign_keys: foreign_keys.into_values().collect(),
         without_rowid,
     })

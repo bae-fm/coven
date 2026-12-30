@@ -4,6 +4,7 @@
 //! on the input connection as the body streams; installing copies each to
 //! the writer once and works on them there with SQL (§16.2, §21.2).
 
+use coven_database_base::removal_schema::UniqueSql;
 use coven_database_base::schema::TableSchema;
 use coven_database_base::write_schema::WriteSchema;
 use coven_merge::ForeignKey;
@@ -85,6 +86,31 @@ impl TableLayout {
         self.column(&format!("g{pair}"))
     }
 
+    /// The column of coven's in the writer's table that says whether a
+    /// present row passes its table's schema (§9.3): 1 or 0, and NULL until
+    /// the reload judges the row. A table with nothing in its schema to fail
+    /// has 1.
+    pub fn passes(&self) -> String {
+        self.column("passes")
+    }
+
+    /// `unique`'s terms on an installed row, each NULL unless the row passes
+    /// its schema and the constraint covers it: a row that fails its schema
+    /// claims no value, and SQLite computes no term on it.
+    pub fn claimed(&self, unique: &UniqueSql) -> Vec<String> {
+        unique
+            .expressions
+            .iter()
+            .map(|expression| {
+                format!(
+                    "(CASE WHEN {} AND ({}) THEN {expression} END) COLLATE BINARY",
+                    self.passes(),
+                    unique.predicate
+                )
+            })
+            .collect()
+    }
+
     /// Coven's columns in the order both connections read and write them:
     /// the row's identity; its current generation and that generation's
     /// write; `present`, whether it is at an odd generation; then its values,
@@ -161,14 +187,18 @@ impl TableLayout {
     }
 
     /// The writer's table: coven's columns, then the app's as SQLite would
-    /// store them, with their declared types, collations and generated
-    /// expressions, which the table's CHECK and unique expressions read.
+    /// store them, with their declared types and collations, which the table's
+    /// unique expressions read. The reload fills each generated column of a
+    /// row that passes its schema.
     pub fn create_installed(&self, schema: &WriteSchema) -> String {
+        let rules = &schema.rules[&self.table];
+        let unjudged = if rules.parts.is_empty() { " DEFAULT 1" } else { "" };
         format!(
-            "CREATE TEMP TABLE {}({},{},UNIQUE({},{}));",
+            "CREATE TEMP TABLE {}({},{} INTEGER{unjudged},{},UNIQUE({},{}));",
             self.installed().trim_start_matches("temp."),
             self.names().join(","),
-            schema.rules[&self.table].columns.join(","),
+            self.passes(),
+            rules.plain_columns.join(","),
             self.column("key"),
             self.column("audience")
         )

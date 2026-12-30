@@ -2,13 +2,13 @@
 //!
 //! An installed row is taken out only for a reason of its own or of a row
 //! it depends on: a reference to a parent generation that isn't current, a
-//! failing CHECK, a deleted circle, its key in another audience, or a unique
-//! value another row holds. A row of another audience changes only through
-//! an installed row: a reference to one, or a key one shares. The removal
-//! rules start from the rows that have such a reason, and reach their
-//! children, parents and rivals from there (`coven_merge::recompute`). Every
-//! other installed row is shown as its merged values, with no loss, claim or
-//! written value.
+//! row that fails its schema, a deleted circle, its key in another audience,
+//! or a unique value another row holds. A row of another audience changes
+//! only through an installed row: a reference to one, or a key one shares.
+//! The removal rules start from the rows that have such a reason, and reach
+//! their children, parents and rivals from there (`coven_merge::recompute`).
+//! Every other installed row is shown as its merged values, with no loss,
+//! claim or written value.
 
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_schema::WriteSchema;
@@ -42,6 +42,7 @@ pub fn rows(
         let key = table.column("key");
         let audience_column = table.column("audience");
         let present = table.column("present");
+        let passes = table.passes();
         // A table whose rows reference rows of the same table, directly or
         // through other tables, has its rows put in order one at a time.
         if cyclic.contains(&table.table) {
@@ -70,39 +71,32 @@ pub fn rows(
                 params![table.table, foreign.parent],
             )?;
         }
-        // A failing CHECK, on the values as SQLite stores them.
-        for (_, expression) in &rules.checks {
+        // A row that fails its schema.
+        db.execute(
+            &format!(
+                "INSERT INTO temp._coven_install_conflicts(table_name,key,audience)
+                 SELECT ?1,i.{key},i.{audience_column} FROM {installed} AS i WHERE i.{present}=1 AND i.{passes}=0
+                 ON CONFLICT DO NOTHING"
+            ),
+            params![table.table],
+        )?;
+        // A unique value two installed rows of one audience hold, or that a
+        // row with another key shows in the app's table now.
+        for unique in &rules.unique {
+            let claimed = table.claimed(unique);
+            let values = claimed.join(",");
+            let held = held(&claimed);
             db.execute(
                 &format!(
                     "INSERT INTO temp._coven_install_conflicts(table_name,key,audience)
-                     SELECT ?1,{key},{audience_column} FROM {installed} AS {alias} WHERE {present}=1 AND COALESCE(CAST(({expression}) AS NUMERIC)=0,0)
+                     SELECT ?1,{key},{audience_column} FROM {installed} AS {alias} WHERE {present}=1 AND {held}
+                     AND ({audience_column},{values}) IN (SELECT {audience_column},{values} FROM {installed} AS {alias}
+                       WHERE {present}=1 AND {held} GROUP BY {audience_column},{values} HAVING count(*)>1)
                      ON CONFLICT DO NOTHING"
                 ),
                 params![table.table],
             )?;
-        }
-        // A unique value two installed rows of one audience hold, or that a
-        // row with another key shows in the app's table now.
-        for unique in &rules.unique {
-            let values = unique.expressions.join(",");
-            let held = unique
-                .expressions
-                .iter()
-                .map(|expression| format!("({expression}) IS NOT NULL"))
-                .collect::<Vec<_>>()
-                .join(" AND ");
-            db.execute(
-                &format!(
-                    "INSERT INTO temp._coven_install_conflicts(table_name,key,audience)
-                     SELECT ?1,{key},{audience_column} FROM {installed} AS {alias} WHERE {present}=1 AND ({predicate}) AND {held}
-                     AND ({audience_column},{values}) IN (SELECT {audience_column},{values} FROM {installed} AS {alias}
-                       WHERE {present}=1 AND ({predicate}) AND {held} GROUP BY {audience_column},{values} HAVING count(*)>1)
-                     ON CONFLICT DO NOTHING",
-                    predicate = unique.predicate,
-                ),
-                params![table.table],
-            )?;
-            taken(db, schema, table, unique, &held)?;
+            taken(db, schema, table, unique)?;
         }
         // A key a row of another audience has.
         db.execute(
@@ -177,6 +171,11 @@ pub fn rows(
     Ok(rows.into_iter().collect())
 }
 
+/// Each of `terms` has a value.
+fn held(terms: &[String]) -> String {
+    terms.iter().map(|term| format!("({term}) IS NOT NULL")).collect::<Vec<_>>().join(" AND ")
+}
+
 /// Installed rows taking a unique value the app's table shows for a row
 /// with another key: the row giving it up must be put first.
 pub fn taken(
@@ -184,7 +183,6 @@ pub fn taken(
     schema: &WriteSchema,
     table: &TableLayout,
     unique: &coven_database_base::removal_schema::UniqueSql,
-    held: &str,
 ) -> Result<(), DbError> {
     let alias = identifier(&table.table);
     let keys = coven_database_base::write_rows::key_columns(schema.table(&table.table));
@@ -202,13 +200,14 @@ pub fn taken(
     db.batch(&format!(
         "CREATE TEMP TABLE _coven_install_shown AS SELECT {} FROM main.{alias} AS {alias} WHERE ({}) AND {held}",
         shown.join(","),
-        unique.predicate
+        unique.predicate,
+        held = held(&unique.expressions),
     ))?;
-    let same: Vec<_> = unique
-        .expressions
+    let claimed = table.claimed(unique);
+    let same: Vec<_> = claimed
         .iter()
         .enumerate()
-        .map(|(n, expression)| format!("s.value_{n}=({expression})"))
+        .map(|(n, expression)| format!("s.value_{n}={expression}"))
         .collect();
     let other: Vec<_> = keys
         .iter()
@@ -218,14 +217,14 @@ pub fn taken(
     db.execute(
         &format!(
             "INSERT INTO temp._coven_install_conflicts(table_name,key,audience)
-             SELECT ?1,{key},{audience} FROM {} AS {alias} WHERE {}=1 AND ({}) AND {held}
+             SELECT ?1,{key},{audience} FROM {} AS {alias} WHERE {}=1 AND {held}
              AND EXISTS(SELECT 1 FROM temp._coven_install_shown s WHERE {} AND NOT ({}))
              ON CONFLICT DO NOTHING",
             table.installed(),
             table.column("present"),
-            unique.predicate,
             same.join(" AND "),
             other.join(" AND "),
+            held = held(&claimed),
             key = table.column("key"),
             audience = table.column("audience"),
         ),

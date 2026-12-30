@@ -90,7 +90,9 @@ pub fn rebuild(
                 // A CHECK or a synced table's unique index decides which rows
                 // every device keeps (§9.2, §9.3): a device at the old version
                 // would decide differently. A generated column keeps what the
-                // old version computed.
+                // old version computed. A synced table's plain index decides
+                // rows only by which it fails on, which the app's contract
+                // says a new version leaves alone (§4).
                 let decides = match parsed.kind {
                     ObjectKind::Table => true,
                     ObjectKind::Index { unique } => unique && synced(&object.table),

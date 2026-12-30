@@ -468,11 +468,14 @@ pub enum Audience {
   column declared in it: the writable open fails with
   `DbError::VersionChangeRefused` and changes nothing. To change such an order,
   the app registers a new name, migrates to it, and keeps registering the old
-  one at its version. A unique index of a local table that the new order
-  makes hold two equal values fails the rebuild with SQLite's constraint error,
-  and the open with it. A read-only open, which can't rebuild, fails with
-  `DbError::VersionNotRebuilt` when it registers another version than the
-  store's indexes were built with.
+  one at its version. A new version also may not change whether a term or the
+  condition of a synced table's plain index fails with an SQL error on a row,
+  since such a failure takes the row out
+  ([§9.3](coven.md#93-rows-that-fail-the-schema)). A unique index of a local
+  table that the new order makes hold two equal values fails the rebuild with
+  SQLite's constraint error, and the open with it. A read-only open, which can't
+  rebuild, fails with `DbError::VersionNotRebuilt` when it registers another
+  version than the store's indexes were built with.
 - SQLite compares collation names without regard to case. A name that is one of
   SQLite's own, `BINARY`, `NOCASE` or `RTRIM`, fails the open with
   `DbError::ReservedCollation`, and a name given twice with
@@ -494,11 +497,16 @@ pub enum Audience {
   call it once for repeated arguments; `Determinism::Nondeterministic` refuses
   it there, and has no version. A deterministic function the schema uses is
   part of the store's schema, like an order: at one version, the same arguments
-  give the same result on every device and in every app version. Every change
-  to its results takes a new version, which rebuilds exactly the indexes that
-  call it, in their terms or condition, and is refused or required as for a
-  collation. A call counts as SQLite resolves it: `x REGEXP y` calls
-  `regexp`.
+  give the same result, or are refused, on every device and in every app
+  version. Every change to its results takes a new version, which rebuilds
+  exactly the indexes that call it, in their terms or condition, and is refused
+  or required as for a collation. A new version may not change whether a term or
+  the condition of a synced table's plain index fails on a row, even where the
+  function itself refuses no argument. A call counts as SQLite resolves it:
+  `x REGEXP y` calls `regexp`. Where a merged row's values make a CHECK, a
+  generated column or an index of a synced table call a function that refuses
+  them, coven takes the row out
+  ([§9.3](coven.md#93-rows-that-fail-the-schema)).
 - A writable open whose SQLite is another version than the one that last
   opened the store for writing rebuilds every expression index, coven's own
   included, and records the version, in the transaction that rebuilds for
@@ -2984,7 +2992,8 @@ impl CovenBuilder {
     /// store's database. At one version `compare` must be deterministic, the
     /// same on every device and app version, and a total order; every change
     /// to the order takes a new version, and a writable open then rebuilds
-    /// the indexes in it.
+    /// the indexes in it. A new version may not change whether a term or the
+    /// condition of a synced table's plain index fails on a row.
     pub fn collation<F>(self, name: impl Into<String>, version: u32, compare: F) -> Self
     where
         F: Fn(&str, &str) -> Ordering + Send + Sync + 'static;
@@ -2993,9 +3002,11 @@ impl CovenBuilder {
     /// `arguments` arguments, on every connection a handle opens to the
     /// store's database. `compute` returns the result, or an error that fails
     /// the statement calling it. A deterministic function the schema uses must,
-    /// at its version, give the same result for the same arguments on every
-    /// device and app version; every change to its results takes a new
-    /// version, and a writable open then rebuilds the indexes that call it.
+    /// at its version, give the same result for the same arguments, or refuse
+    /// them, on every device and app version; every change to its results takes
+    /// a new version, and a writable open then rebuilds the indexes that call
+    /// it. A new version may not change whether a term or the condition of a
+    /// synced table's plain index fails on a row.
     pub fn function<F, T>(
         self,
         name: impl Into<String>,
@@ -5256,6 +5267,11 @@ pub enum RowAuthorizationFailure {
 pub enum RemovalRule {
     ForeignKey { columns: Vec<String>, parent: String, parent_columns: Vec<String> },
     Check { constraint: String },
+    /// A generated column that is NOT NULL and NULL, of another type than it
+    /// declares in a STRICT table, or whose expression fails (§9.3).
+    GeneratedColumn { column: String },
+    /// An index whose term or condition fails with an SQL error (§9.3).
+    Index { name: String },
     /// The circle is deleted by this entry (§15.9). This describes
     /// the deletion, not a conflicting row edit; deletion is final.
     DeletedCircle { entry: Slot },

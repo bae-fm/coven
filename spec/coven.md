@@ -202,11 +202,13 @@ A slot's effects and the device's "applied through this slot" commit together
 applied. This relies on SQLite's transactions being atomic.
 
 **A valid update applies on every device.** Every slot leaves rows that satisfy
-the app's synced schema: its keys, unique constraints, foreign keys and CHECKs.
-Coven then has SQL statements that change the app's tables from the rows they
+the app's synced schema: its keys, unique constraints, foreign keys, CHECKs,
+generated columns and index expressions. Coven takes out a merged row that
+breaks one of them, or whose values make one of them fail with an SQL error
+(§8.4, §9.3). Coven then has SQL statements that change the app's tables from the rows they
 show to those, and SQLite refuses none of them (§8.4). That holds from any valid
 rows, a device's own unsent writes included, and so for one slot after another.
-Four things can still make a slot fail on a device that has the key, a current
+Three things can still make a slot fail on a device that has the key, a current
 app and undamaged bytes:
 
 - a local failure, such as a full disk, after which sync tries the slot again
@@ -214,13 +216,12 @@ app and undamaged bytes:
 - the app's own code on that device: a local trigger, a constraint of a
   device-local table, or a before-commit function that refuses the change (§9.1,
   §9.4);
-- a merged row that breaks the schema in one of two ways that no removal rule
-  covers (§9.3);
 - a write that deletes rows whose `SET NULL` references name each other, where
   the schema refuses NULL in each of them and coven can't point one at no row
   either. A unique index can prevent that when it reads the reference through an
-  expression with few values, and so can a CHECK where coven keeps CHECKs on
-  for a trigger of the app's (§8.4,
+  expression with few values, and so can a generated column or an index
+  expression that takes none of coven's values there, or a CHECK where coven
+  keeps CHECKs on for a trigger of the app's (§8.4,
   [B21](proofs/merge.md#b21-changing-the-apps-tables)).
 
 #### 2.3 Confidentiality
@@ -945,8 +946,8 @@ An order is part of the store's schema. At one version, its function must be
 deterministic: the same two strings compare the same way on every device, and
 in every app version that registers that version. It must also be a total
 order, consistent and transitive, though different strings may compare equal.
-A CHECK in the app's order decides which rows every device keeps (§9.3), so two
-devices with different orders could keep different rows. Key and unique
+A CHECK or a generated column in the app's order decides which rows every device
+keeps (§9.3), so two devices with different orders could keep different rows. Key and unique
 columns still compare by bytes (§9.2).
 
 An index keeps its entries in the order the function gave as each was written.
@@ -966,8 +967,15 @@ order when its primary key is in it. Then coven records version 2, in the same
 transaction as the rebuild. It compares only the versions, never the orders,
 so an open whose versions all match rebuilds nothing.
 
-Indexes are each device's own, so devices at different versions still keep the
-same rows; only the order they list them in differs. A CHECK and a synced
+Indexes are each device's own, so devices at different versions list the same
+rows, in different orders. One thing in a plain index does decide rows: a term
+or condition that fails with an SQL error takes its row out (§9.3). So a new
+version may not change whether a term or the condition of a synced table's plain
+index fails on a row. The rule is on the index, since a function can change what
+an index does without refusing any argument: with `CREATE INDEX notes_a ON
+notes(json_extract(clean(data),'$.a'))`, a new `clean` can return text on which
+`json_extract` fails. An app that needs such a change registers a new name and
+migrates the index, as for an order below. A CHECK and a synced
 table's unique index are different: they decide which rows every device keeps
 (§9.2, §9.3). Ana's laptop at version 2 and Ben's phone at version 1 would judge
 the same merged row differently, and no rebuild makes them agree. A generated
@@ -997,21 +1005,26 @@ app's functions safe.
 
 A deterministic function the schema uses is part of the store's schema, like an
 order. The app registers it at a version, and at that version the same
-arguments must give the same result on every device and in every app version,
-for the same reasons. A Unicode lowercase changes when a newer Unicode version
+arguments must give the same result, or be refused, on every device and in every
+app version, for the same reasons. A Unicode lowercase changes when a newer Unicode version
 gives a letter a lowercase form, so Ana's app registers `fold` at version 2
 when it moves to a newer Unicode. A writable open then rebuilds exactly the
 indexes that call it, in their terms or their condition, with `REINDEX` of each
 by name, and records the version, as for an order. Coven finds the calls as
 SQLite resolves them, so an index whose condition says `title REGEXP 'ban'`
 calls `regexp`. A CHECK, generated column or synced unique index that calls it
-refuses a new version, as for an order. A function that isn't deterministic
+refuses a new version, as for an order, and a synced table's plain index keeps
+the rule above: a new version may not change whether its terms or condition fail
+on a row. A function that isn't deterministic
 has no version: SQLite allows it nowhere a stored value depends on it.
 
-A function returns an error to fail the statement that called it, and that
-write rolls back. Applying another device's write fails the same way when the
-function refuses one of its values, and commits nothing. So a function the
-schema uses should return a value for every argument it can be given.
+A function returns an error to refuse its arguments, which fails the statement
+that called it, and that write rolls back. Ana's write and Ben's can also merge
+into a row whose values the function refuses. When a CHECK, a generated column
+or an index of a synced table calls it on that row, coven takes the row out
+(§9.3), so a function the schema uses should refuse only values that the app never wants
+in a row. A refusal in a local trigger or a device-local table fails the apply,
+as any error of theirs does (§9.1).
 
 SQLite's own functions can change too, with the SQLite coven is built with.
 Ana's app indexes each note's rating as text: `CREATE INDEX notes_rating ON
@@ -1123,7 +1136,9 @@ how the app receives them.
   statement runs.
 - **A function that isn't registered.** SQLite refuses each statement that calls
   it with its "no such function" error: a migration that declares an index on
-  it, and a write to a table with such an index or a CHECK that calls it. An
+  it, a write to a table with such an index or a CHECK that calls it, and
+  applying another device's write to such a table, which commits nothing and
+  takes no row out (§9.3). An
   open that checks the app's schema fingerprint (§4.2) fails with
   `CompiledSchemaDiffers` when the app's build listed a function that the open
   didn't register, naming `function fold only in the build`. Without a
@@ -2593,7 +2608,8 @@ reason goes away. The reasons are:
 - **Its parent was deleted** after it pointed at it, under a cascade, restrict or
   no-action foreign key; or its parent was itself taken out, under any action
   (§9.1).
-- **Its merged values fail a CHECK** (§9.3).
+- **Its merged values fail its table's schema**: a CHECK, a generated column
+  or an index expression (§9.3).
 - **Its circle was deleted** by an admin entry the device has applied (§15.9).
 - **It lost a unique value** to an earlier claim (§9.2).
 - **The same key is present in two audiences** (§15.4): the store's row wins
@@ -2657,6 +2673,9 @@ Ben's phone, applying Ana's write
   takes its final value, and coven has already judged them all for the merged row
   (§9.3). Coven keeps CHECKs on when the statement can fire a trigger that leads
   to a write of a table with a CHECK, since such a row would stay as it is.
+  Ignoring CHECKs skips no generated column or index, so where one of them
+  refuses the value, the row can't stand aside with it
+  ([`unstored_refused`](proofs/merge/CovenMerge/AppTable.lean)).
 - A cycle can include a row that the write deletes. Ana moves note 5 out from
   under note 4, deletes note 4 and gives note 5 its title. On Ben's device, note
   4's delete would take note 5 with it, and note 5 can't take the title before
@@ -2668,8 +2687,9 @@ Ben's phone, applying Ana's write
 
 Sometimes no row of the cycle can stand aside. A unique index on
 `(side = 'left')` has two values, and two rows show them. Or the value fails a
-CHECK that coven has to keep on, or would unlink a device-local row through a
-column that the write doesn't change. Then coven deletes one of the rows with
+CHECK that coven has to keep on, or a generated column or an index expression
+refuses it, or it would unlink a device-local row through a column that the
+write doesn't change. Then coven deletes one of the rows with
 every row below it, synced and device-local, children first, and inserts them
 again as their values become free. The app's triggers see those deletes and
 inserts. A device-local row comes back with the values it had:
@@ -2899,10 +2919,12 @@ is a new insert; any children the app wants back, it inserts in the same write.
   A device that gets Ana's delete and Ben's insert first reads link 6 as null,
   with the cell still naming Ben's write. Dan's write then wins over Ben's, so
   every device ends with link 6 on note 44, whatever order the writes arrived in.
-- **Set null that would fail a CHECK.** With `CHECK(a IS NOT NULL OR b IS NOT NULL)`,
-  clearing either reference alone passes, but clearing both fails. Coven judges
-  all substitutions for deleted parents together. If they fail, the child is taken
-  out under those foreign-key rules, as under restrict.
+- **Set null that would fail the schema.** With `CHECK(a IS NOT NULL OR b IS
+  NOT NULL)`, clearing either reference alone passes, but clearing both fails.
+  Coven judges all substitutions for deleted parents together. If the row would
+  then fail its schema (§9.3), by a CHECK, a generated column or an index
+  expression that reads a reference, the child is taken out under those
+  foreign-key rules, as under restrict, and its record names the foreign keys.
 - **A parent taken out, not deleted.** A child whose parent is taken out by a rule
   is taken out with it under every action, set null included, and comes back with
   it. E.g. note 46 loses its title to note 45 and is taken out; link 7, which
@@ -3147,7 +3169,11 @@ The rules in full:
   doesn't come back: if it did, note 2 would come back with it and take it out
   again. Both are recorded as lost, so the app can offer them back.
 
-#### 9.3 CHECK constraints
+#### 9.3 Rows that fail the schema
+
+A row can break its table's schema after a merge, though each write that set its
+values passed on the device that made it. Coven takes such a row out and records
+it as lost (§8.4), so every device applies every write.
 
 A CHECK that reads one stored column can't fail after a merge, since each value
 passed it on the device that wrote it. A CHECK that reads several can, when
@@ -3169,42 +3195,74 @@ passes too, since it has seen only one of them. Once both have arrived, the row 
 taken out and recorded as lost on every device, with the same record. It comes
 back when a later write makes it pass, e.g. Ben setting `end` to 20.
 
-Coven evaluates every CHECK on the merged row itself and records each one that
-fails. SQLite's own failure report can't be used for this: it may name only the
-first token of the expression (Appendix B.5).
+**What fails a row.** A CHECK is one part of a schema that a merged row can
+break. A generated column and an index are others, since SQLite computes them
+from the row's values as it stores the row. A row fails when:
 
-To evaluate a merged row, coven stages it once in a temporary copy of its table,
-where SQLite applies the column types, defaults and generated columns, and reads
-its CHECKs and unique values there. A table with neither, whose row already
-holds a value of each column's declared type, has nothing to evaluate, so its
-row isn't staged. Skipping the staging, and staging the others once rather than
-three times, took a 500-row write from 65.0 µs a row to 57.2 µs. Putting rows
-back in order (§8.4) takes the unique values a row shows from that evaluation
-when the row shows its merged values, rather than staging it again.
+- a CHECK is false;
+- a generated column declared `NOT NULL` is NULL, or one in a `STRICT` table
+  has another type than its column declares. With `g AS (coalesce(a, b)) NOT
+  NULL`, Ana clears `a` while Ben clears `b`;
+- a CHECK, a generated column or the condition of an index fails with an SQL
+  error. With a CHECK that reads `data` as JSON where `kind` is `'json'`, Ana
+  sets `kind` while Ben sets `data` to plain text. An app function that refuses
+  the values is such an error (§4);
+- a term of an index fails with an SQL error on a row that meets the index's
+  condition. This bullet and the one above cover unique indexes and plain
+  ones.
 
-**What a CHECK's rule doesn't cover.** Two other ways a merged row can break the
-schema have no removal rule, and a device that merges such a row can't apply the
-slot:
+Coven evaluates each of these on the merged row itself and records each one that
+fails. The record names a CHECK, a generated column and an index as Appendix B.5
+says, and holds nothing of SQLite's message, so it is the same on each device.
+SQLite's own report couldn't name them: it may name only the first token of a
+CHECK's expression, and stops at the first failure.
 
-- a generated column declared `NOT NULL`, or typed in a `STRICT` table, whose
-  expression reads several columns. With `g AS (coalesce(a, b)) NOT NULL`, Ana
-  clears `a` while Ben clears `b`;
-- a CHECK, a generated column or an index expression that fails with an SQL
-  error on values of two writes. With a CHECK that reads `data` as JSON where
-  `kind` is `'json'`, Ana sets `kind` while Ben sets `data` to plain text.
+**How coven judges a row.** Coven judges by the table's own schema, apart from
+the app's table. For each CHECK, each generated column, and each index that has
+an expression or a condition, a connection has a temporary table with the stored
+columns, the generated columns that part reads, and that part. Coven stores the
+merged row in it, and the part fails when SQLite refuses the row. SQLite judges
+it there as in the app's table, so `date(due)` with `due` holding `'now'` fails
+in a CHECK on both.
 
-An app avoids both by writing such columns together, so that one write sets
-them all, or by an expression that gives NULL instead of an error.
+A row that passes is then staged once in a temporary copy of its table, where
+SQLite applies the column types, defaults and generated columns, and coven reads
+its unique values there. A row that fails claims no unique value, since it is
+out before the unique values are judged (§8.4). A table with none of these
+parts and no unique values, whose row already holds a value of each column's
+declared type, has nothing to evaluate, so its row isn't staged. Skipping the
+staging, and staging the others once rather than three times, took a 500-row
+write from 65.0 µs a row to 57.2 µs. Putting rows back in order (§8.4) takes the
+unique values a row shows from that evaluation when the row shows its merged
+values, rather than staging it again.
 
-A row a local write inserts is usually not evaluated at all. SQLite checked its
-CHECKs, unique values and foreign keys as the statement ran, and the write's
-record holds the values that statement stored. Only a row the app can't see
-could still take it out, so coven evaluates the row only when one could: a row
-of any audience holds its key, a taken-out row of its table claims a unique
-value in its audience, a stored row points at it, or another row the write
-changes reaches it through a reference or a unique value. Ben's import inserts
-albums, releases and tracks under new keys: a write of an album, a release and
-three tracks evaluated five rows before this, and none after.
+**What takes no row out.** A row fails only for what SQLite answers about its
+values: an SQL error, a broken constraint, a value too large to build, or a
+value of the wrong type, as SQLite evaluates a part. Coven takes no row out
+for the failures below. Each one fails the apply, which commits nothing:
+
+- out of memory, a full disk, an I/O error, a busy or damaged database, or an
+  interrupted statement;
+- a function or collation that this open didn't register. SQLite reports "no such
+  function" as it prepares the statement, with the code it gives "malformed
+  JSON", so an error in preparing an evaluation is no row's failure;
+- a local trigger that raises an error, and a device-local table's own
+  constraint (§9.1). Coven never reads a row's failure from a statement that
+  changes the app's table.
+
+**A write that a device makes itself** changes nothing: SQLite refuses it as the
+statement runs.
+
+A row a local write inserts is usually not evaluated at all. SQLite judged its
+CHECKs, generated columns, index expressions, unique values and foreign keys as
+the statement ran, and the write's record holds the values that statement
+stored. Only a row the app can't see could still take it out, so coven evaluates
+the row only when one could: a row of any audience holds its key, a taken-out
+row of its table claims a unique value in its audience, a stored row points at
+it, or another row the write changes reaches it through a reference or a unique
+value. Ben's import inserts albums, releases and tracks under new keys: a write
+of an album, a release and three tracks evaluated five rows before this, and
+none after.
 
 #### 9.4 Triggers
 
@@ -3740,7 +3798,8 @@ row it is `InvalidForeignKeyEffect`.
   unless an independent surviving change or a removal rule keeps them out. A
   combined row change loses if any contributing cause loses.
 - **Ordinary rules still apply.** Owner and admin tables follow every schema and
-  removal rule. Unique and CHECK conflicts can take their rows out, and shared
+  removal rule. Unique values and the schema (§9.3) can take their rows out, and
+  shared
   triggers can cause such conflicts through their authorized targets. Every row
   taken out has its ordinary lost-value record naming the causes, and comes back
   when the last cause goes. The `SET DEFAULT` refusal (§9.1) applies. Neither
@@ -7420,22 +7479,25 @@ slots through the target only, the honest floor would be refused as damaged
 merge state; the device runs the removal rules over it itself (§8.4). A row is
 taken out only for a reason of its own or of a row it depends on, so the rules
 start from the rows that have one: a reference to a parent generation that isn't
-current, a failing CHECK, a deleted circle, a key another audience has, a unique
-value two rows hold or a row with another key shows now, and a row the
-snapshot's author took out. A replaced row changes another audience's rows only
-through a reference to it or a key they share, so the rules also start from each
-row of another audience they take out now, and each whose reference to a
-replaced row names a generation that isn't current. From these they reach the
-rows' children, parents and rivals, and decide those rows as ever. No rule can
-fire for any other row: it has no reason of its own, references no row taken
-out, and no claim rivals its own. So the rows shown are the ones running the
-rules over every row would show. A file row whose track is taken out has no
-reason of its own, which is why the rules reach children: without them, it
-would stay shown
-([`Releases.without_children`](proofs/merge/CovenMerge/Install.lean)). Every other
-row the snapshot holds shows its merged values: a new device inserts them a
-table at a time, parents first; a device that had rows updates in place each one
-it shows differently, then deletes, children first, each one the snapshot no
+current, values that fail the row's schema (§9.3), a deleted circle, a key
+another audience has, a unique value two rows hold or a row with another key
+shows now, and a row the snapshot's author took out. The device judges each row
+by itself, so a row that one part fails on with an SQL error goes among them and
+stops nothing for the others
+([`Unanswered.without_unanswered`](proofs/merge/CovenMerge/Install.lean)). A
+replaced row changes another audience's rows only through a reference to it or a
+key they share, so the rules also start from each row of another audience they
+take out now, and each whose reference to a replaced row names a generation that
+isn't current. From these they reach the rows' children, parents and rivals, and
+decide those rows as ever. No rule can fire for any other row: it has no reason
+of its own, references no row taken out, and no claim rivals its own. So the
+rows shown are the ones running the rules over every row would show. A file row
+whose track is taken out has no reason of its own, which is why the rules reach
+children: without them, it would stay shown
+([`Releases.without_children`](proofs/merge/CovenMerge/Install.lean)). Every
+other row the snapshot holds shows its merged values: a new device inserts them
+a table at a time, parents first; a device that had rows updates in place each
+one it shows differently, then deletes, children first, each one the snapshot no
 longer has. What those rows protect (§17.10), the files they reference and the
 stored files their records name, is brought up to date the same way, a table at
 a time, for each row shown differently and each whose lost values the snapshot
@@ -9973,8 +10035,8 @@ Adding the same index or trigger to the existing `notes` table is breaking.
 
 | The migration | Kind |
 |---|---|
-| adds only new tables with their own indexes, constraints and triggers, or new columns without new constraints | addition |
-| adds an index, constraint (including a foreign key) or trigger to an existing synced table, or anything else | breaking |
+| adds only new tables with their own indexes, constraints and triggers, or new columns without new constraints, none of them generated | addition |
+| adds an index, constraint (including a foreign key), generated column or trigger to an existing synced table, or anything else | breaking |
 | changes an existing table's write permission: `owner_only()`, `admin_only()` or neither | breaking (so declarations are compared too, not only SQLite's schema) |
 | adds, removes or changes a file reference column, write-once included, on an existing synced table | breaking, like a foreign key: receivers check its cells as references (§17.2) |
 | changes a file reference's binding or size limit | neither: it changes only how this device sends its own writes, which receivers can't tell (§17.4) |
@@ -12773,13 +12835,14 @@ What they don't cover:
   §15.9), though the membership it checks is modelled. Nor do they cover
   the checks that refuse a schema at open (§9.1, §9.2, §9.4, §15.1, §15.2),
   though one refusal's reason is proved (Appendix G.3); nor `UuidText`, the
-  canonical spelling of an audience (§15.1), how a CHECK is judged on a merged
-  row (§9.3), or which tables a trigger may write. Nor do
+  canonical spelling of an audience (§15.1), how SQLite judges a CHECK, a
+  generated column or an index on a merged row and how coven tells that row's
+  failure from the device's (§9.3), or which tables a trigger may write. Nor do
   they cover how a migration write is found from the tables before and after
   the migration, renames included (§18.4), how coven creates its own tables, or
   the format version each stored object records (§18.9). Tests check these;
-  the merge model takes the recorded writes, their references and CHECK
-  results as given, and the sequence model a migration's effect on rows and
+  the merge model takes the recorded writes, their references and each part of
+  a schema's answer on a row as given, and the sequence model a migration's effect on rows and
   which slots a device can apply.
 - **Refusals before a claim, and checks of bytes.** Coven refuses to remove the
   member whose account holds the store, or to move that member's access, before
@@ -12858,7 +12921,8 @@ every migration.
 | `SET NULL` on a `NOT NULL` or key column | refused (§9.1) |
 | `SET DEFAULT` actions | refused (§9.1) |
 | References to non-key columns | refused; foreign keys reference the parent's whole primary key (§9.1) |
-| Generated columns | allowed; never synced: each device computes them from the merged columns (§8.1) |
+| Generated columns | allowed; never synced: each device computes them from the merged columns (§8.1); a merged row that one can't take is taken out (§9.3) |
+| Expression and partial indexes | allowed; a merged row that one fails on with an SQL error is taken out (§9.3) |
 | Foreign keys on generated columns | refused (§9.1) |
 | A generated root audience column | refused (§15.1) |
 | Local foreign keys into synced tables | delete action must be cascade or set null; update action into a non-key column must be cascade or set null (§9.1) |
@@ -13033,7 +13097,8 @@ a source's verdict.
 ### B.5 How constraints are named
 
 SQLite gives foreign keys and unique constraints no lasting name, so coven names
-them by what they are:
+them by what they are. A record of a row that fails its schema (§9.3) names each
+part that fails:
 
 - **A foreign key** by its columns, in order, and the table and columns it points
   at. Two keys on one column into different tables stay two.
@@ -13048,6 +13113,11 @@ them by what they are:
   `"n">0` and `"n"<10`. SQLite may report only the dequoted first token (`n`) for
   either failure, so coven evaluates every CHECK on the merged row and records the
   full names of all that fail.
+- **A generated column** by its column's name.
+- **An index** by its own name, where a term or its condition fails with an
+  SQL error. An index SQLite
+  makes for a `UNIQUE` or `PRIMARY KEY` constraint reads columns alone, so none
+  of those fails this way.
 
 ---
 
@@ -15379,8 +15449,10 @@ Write-ups explain each model and state its assumptions:
 | Devices that applied the same writes in any causal order show the same rows and lost-value records, including rows hidden by a circle-deletion slot, which name that slot's entry; every order of running the removal rules that §8.4 allows gives the same rows | `entry_device_converges`, `entry_device_rule_order` | `proofs/merge/CovenMerge/Circles.lean` | §8.4, §15.9 |
 | A reference may point only into its row's own audience or the store: such a parent is readable by every member who reads the row, whoever is in which circle, and the check refuses exactly the references some membership would leave unreadable; a write, a move included, is refused exactly when one of its references, with audiences as the write leaves them, isn't allowed | `allowed_readable`, `readable_allowed`, `moved_refused_iff` | `proofs/merge/CovenMerge/References.lean` | §15.3 |
 | A deleted row is present again only through an insert made by a write that had read a delete of it, at that generation or a later one: no update, and no reason a removal rule reads, brings back a dismissed row or a key change's old row | `deleted_returns_only_by_insert` | `proofs/merge/CovenMerge/Causality.lean` | §8.4, §9.2 |
-| The rows the removal rules leave shown satisfy the app's schema: no two share a key or a unique value, in any of the audiences the device reads, each passes its CHECKs, and each reference names a shown row | `shown_valid` | `proofs/merge/CovenMerge/ShownTable.lean` | §8.4 |
-| A valid update applies on every device: from any valid tables, each slot in turn has statements on single rows that reach the rows it shows, none refused by SQLite, with every foreign key holding at the commit | `valid_updates_apply`, `reaches`, `steps_run`, `progress` | `proofs/merge/CovenMerge/ShownTable.lean`; `proofs/merge/CovenMerge/AppTable.lean` | §2.2, §5.4, §8.4 |
+| The rows the removal rules leave shown satisfy the app's schema: no two share a key or a unique value, in any of the audiences the device reads, SQLite stores each and each passes its CHECKs, and each reference names a shown row | `shown_valid` | `proofs/merge/CovenMerge/ShownTable.lean` | §8.4, §9.3 |
+| SQLite refuses a row that fails its schema, by a CHECK, a generated column or an index that breaks or gives no answer, and two writes that each leave a row SQLite stores can merge into one it refuses | `failing_refused`, `not_fails`, `Coalesced.merged_fails`, `Json.merged_fails` | `proofs/merge/CovenMerge/ShownTable.lean`; `proofs/merge/CovenMerge/Removal.lean` | §9.3 |
+| *Body.* Ignoring CHECKs skips no generated column or index, so a row can't stand aside with a value one of them refuses | `unstored_refused` | `proofs/merge/CovenMerge/AppTable.lean` | §8.4 |
+| A valid update applies on every device, whichever parts of the schema its merged rows fail: from any valid tables, each slot in turn has statements on single rows that reach the rows it shows, none refused by SQLite, with every foreign key holding at the commit | `valid_updates_apply`, `reaches`, `steps_run`, `progress` | `proofs/merge/CovenMerge/ShownTable.lean`; `proofs/merge/CovenMerge/AppTable.lean` | §2.2, §5.4, §8.4, §9.3 |
 | A row shown before and after a slot is shown throughout, so no cascade reaches its children, and a device-local key that follows its unique value ends naming its new one | `kept_shown`, `child_follows` | `proofs/merge/CovenMerge/AppTable.lean` | §8.4 |
 | Two rows that trade a unique value have no order of their own changes that SQLite accepts, and standing one aside works | `direct_refused`, `aside_applies` | `proofs/merge/CovenMerge/AppTable.lean` | §8.4 |
 | What the model of the app's tables covers, and what an app's own triggers and constraints owe | write-up B21 | [`proofs/merge.md`](proofs/merge.md#b21-changing-the-apps-tables) | §8.4, §9.1 |
@@ -15581,6 +15653,7 @@ Write-ups explain each model and state its assumptions:
 | *Body.* Keeping queued writes and applying the eligible ones once doesn't make their outcome equal to writes made after the reload installs: an unread reset ignores them, a breaking migration can bring a conflicting key, a newly readable circle changes authorization and key checks | `reset_counterexample`, `breaking_raise_counterexample`, `newly_readable_counterexample` | `proofs/sequence/CovenSequence/QueueReloadExamples.lean` | §2.1, §16.5 |
 | Installing a snapshot and running the removal rules only over the rows with a reason of their own, both rows of each rival claim and the rows referencing those, gives the merged state, rows shown and taken out, and lost-value records that applying every write from the start gives; a region without the earlier of two rival claims shows the later one, which the rules take out | `install_removal`, `install_view`, `install_replays`, `install_entry_replays`, `Releases.without_rival`; write-up B20 | `proofs/merge/CovenMerge/Install.lean`; [`proofs/merge.md`](proofs/merge.md#b20-installing-a-snapshot) | §8.4, §16.5 |
 | *Body.* A region without a file row whose track is taken out, a row with no reason of its own, shows it | `Releases.without_children` | `proofs/merge/CovenMerge/Install.lean` | §16.5 |
+| *Body.* A region without a row that a part of its schema fails on with an SQL error shows it | `Unanswered.without_unanswered` | `proofs/merge/CovenMerge/Install.lean` | §16.5 |
 | When the set of audiences changes, each loads its own prefix at the common target and is rebuilt from its eligible originals; a new circle keeps the queue | `reload_sound`, `new_circle_keeps_queue` | `proofs/sequence/CovenSequence/QueueReload.lean` | §16.5 |
 | Applying the selected announcements places the floor capture after every deleted slot; a needed copy below `first` is captured, while one at or above it remains readable | `capture_covers_floor`, `floor_captures_deleted_copy`, `kept_copy_readable` | `proofs/sequence/CovenSequence/JoinScan.lean` | §16.4, §16.6 |
 | A miss before a claimed copy requires a fresh floor read; even with intervening retention, that read supplies the copy or advances the scan | `miss_requires_refresh`, `raced_miss_recovers` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2, §16.6 |

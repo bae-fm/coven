@@ -4,7 +4,9 @@ import CovenMerge.Fixpoint
 # Changing the app's tables one statement at a time (§8.4)
 
 SQLite checks a key, a unique value and a CHECK as each statement runs, and a
-foreign key at the commit once coven defers it. Coven changes one row in each
+foreign key at the commit once coven defers it. It also evaluates each
+generated column and index expression as it stores a row, and refuses values
+for which one fails. Coven changes one row in each
 statement. So a set of rows can be valid, and the next set too, with no order
 of the rows' own changes between them that SQLite takes (`Trade.direct_refused`).
 
@@ -16,7 +18,9 @@ of the rows' own changes between them that SQLite takes (`Trade.direct_refused`)
   no other row shows one of its unique values. A row is deleted once only rows
   that are deleted too go with it. A row that waits for another one *stands
   aside*: it takes its place in the table with values that no row claims.
-* `steps_run`: SQLite refuses none of these statements, in any order.
+* `steps_run`: SQLite refuses none of these statements, in any order. A row
+  stands aside only with values that SQLite stores, since ignoring CHECKs
+  doesn't skip a generated column or an index.
 * `progress`: another statement exists until the tables are the target, unless a
   row that has to stand aside has no values to stand aside with.
 * `reaches`: from any valid tables to any valid tables. A row with no such
@@ -38,10 +42,14 @@ inductive OnDelete where
 /-- What the schema says of a row. A row's key names its table and its primary
 key.
 * `claims`: the row's complete unique values, each with its constraint;
+* `stores`: SQLite stores its values: every generated column and index
+  expression evaluates, and each generated column takes what it gives. SQLite
+  judges this whether or not it ignores CHECKs;
 * `passes`: its values pass every CHECK;
 * `refs`: the rows its foreign keys name, with each key's delete action. -/
 structure Rules (Key Row Claim : Type) where
   claims : Key → Row → List Claim
+  stores : Key → Row → Bool
   passes : Key → Row → Bool
   refs : Row → List (Key × OnDelete)
 
@@ -64,27 +72,31 @@ def Refers (S : Table Key Row) : Prop :=
 /-- The rows satisfy the schema. -/
 structure Valid (S : Table Key Row) : Prop where
   unique : Unique R S
+  stores : ∀ k r, S k = some r → R.stores k r = true
   passes : ∀ k r, S k = some r → R.passes k r = true
   refers : Refers R S
 
 theorem valid_empty : Valid R (fun _ => none) :=
-  ⟨fun _ _ _ _ h => by simp at h, fun _ _ h => by simp at h, fun _ _ h => by simp at h⟩
+  ⟨fun _ _ _ _ h => by simp at h, fun _ _ h => by simp at h, fun _ _ h => by simp at h,
+    fun _ _ h => by simp at h⟩
 
-/-- Rows `T` that a plan can reach from the rows `S`: their unique values
-differ, and none names a row of `S` that goes. Valid rows are such a target. -/
+/-- Rows `T` that a plan can reach from the rows `S`: SQLite stores each, their
+unique values differ, and none names a row of `S` that goes. Valid rows are such a target. -/
 structure Target (S T : Table Key Row) : Prop where
   unique : Unique R T
+  stores : ∀ k r, T k = some r → R.stores k r = true
   refers : ∀ k r, T k = some r → ∀ p ∈ R.refs r, S p.1 ≠ none → T p.1 ≠ none
 
 variable {R} in
 theorem Valid.target {T : Table Key Row} (h : Valid R T) (S : Table Key Row) : Target R S T :=
-  ⟨h.unique, fun k r hk p hp _ => h.refers k r hk p hp⟩
+  ⟨h.unique, h.stores, fun k r hk p hp _ => h.refers k r hk p hp⟩
 
 /-! ## Statements -/
 
 /-- One statement on one row.
 * `put k r checked`: insert row `k`, or update it, with the values `r`. With
-  `checked` false, SQLite runs it with CHECKs ignored;
+  `checked` false, SQLite runs it with CHECKs ignored; it refuses values it
+  doesn't store either way;
 * `delete k`. -/
 inductive Stmt (Key Row : Type) where
   | put (k : Key) (r : Row) (checked : Bool)
@@ -120,7 +132,8 @@ its cascades. A delete that would set a reference to NULL counts as refused,
 since SQLite then checks the values it leaves; the plan runs none. -/
 def exec (keys : List Key) (S : Table Key Row) : Stmt Key Row → Option (Table Key Row)
   | .put k r checked =>
-    if (checked && !R.passes k r) || keys.any (clashes R S k r) then none else some (set S k r)
+    if !R.stores k r || (checked && !R.passes k r) || keys.any (clashes R S k r) then none
+    else some (set S k r)
   | .delete k =>
     let D := falls R keys S k
     if keys.any (fun x => decide (x ≠ k) && names R S .setNull D x) then none
@@ -155,11 +168,12 @@ inductive Falls (S : Table Key Row) (k : Key) : Key → Prop where
   | child {p x : Key} {r : Row} : Falls S k p → S x = some r →
       (p, OnDelete.cascade) ∈ R.refs r → Falls S k x
 
-/-- The values `r` let row `k` stand aside: no other row claims one of its
-unique values as the tables are, nor, where the row stays, as they will be. It
+/-- The values `r` let row `k` stand aside: SQLite stores them, no other row
+claims one of its unique values as the tables are, nor, where the row stays, as they will be. It
 names no row that goes, or, where the row goes too, none whose delete would set
 the reference to NULL. -/
 structure StandsAside (S T : Table Key Row) (k : Key) (r : Row) : Prop where
+  stores : R.stores k r = true
   free : ∀ k' r', k' ≠ k → S k' = some r' → ∀ c ∈ R.claims k r, c ∉ R.claims k' r'
   later : T k ≠ none → ∀ k' r', k' ≠ k → T k' = some r' →
     ∀ c ∈ R.claims k r, c ∉ R.claims k' r'
@@ -173,8 +187,10 @@ structure State (Key Row : Type) where
 /-- The statements coven may run next, on the way to the tables `T`. -/
 inductive Step (T : Table Key Row) : State Key Row → Stmt Key Row → State Key Row → Prop where
   /-- A row takes its final values once no other row shows one of its unique
-  values. SQLite checks its CHECKs, which the target's rows pass. -/
-  | finish {s : State Key Row} {k : Key} {r : Row} : T k = some r → s.shown k ≠ some r →
+  values. SQLite stores the target's rows and checks their CHECKs, which they
+  pass. -/
+  | finish {s : State Key Row} {k : Key} {r : Row} : T k = some r → R.stores k r = true →
+      s.shown k ≠ some r →
       (∀ k' r', k' ≠ k → s.shown k' = some r' → ∀ c ∈ R.claims k r, c ∉ R.claims k' r') →
       Step T s (.put k r (R.passes k r)) ⟨set s.shown k r, s.aside⟩
   /-- A row goes once every row that goes with it goes anyway, and no other
@@ -267,6 +283,7 @@ theorem clashes_iff {S : Table Key Row} {k x : Key} {r : Row} :
   | some r' => simp
 
 theorem exec_put {keys : List Key} {S : Table Key Row} {k : Key} {r : Row} {checked : Bool}
+    (hs : R.stores k r = true)
     (hc : checked = true → R.passes k r = true)
     (h : ∀ k' r', k' ≠ k → S k' = some r' → ∀ c ∈ R.claims k r, c ∉ R.claims k' r') :
     exec R keys S (.put k r checked) = some (set S k r) := by
@@ -279,7 +296,7 @@ theorem exec_put {keys : List Key} {S : Table Key Row} {k : Key} {r : Row} {chec
     intro x _ hx
     obtain ⟨r', hr', hne, c, hm, hm'⟩ := clashes_iff.1 hx
     exact h x r' hne hr' c hm hm'
-  simp [exec, h1, h2]
+  simp [exec, hs, h1, h2]
 
 /-- The tables' keys are among `keys`. -/
 def Within (keys : List Key) (S : Table Key Row) : Prop := ∀ x, S x ≠ none → x ∈ keys
@@ -306,7 +323,7 @@ theorem step_runs {keys : List Key} {T : Table Key Row} {s t : State Key Row} {q
     (hs : Within keys s.shown) (h : Step R T s q t) :
     exec R keys s.shown q = some t.shown := by
   cases h with
-  | finish _ _ hfree => exact exec_put id hfree
+  | finish _ hstores _ hfree => exact exec_put hstores id hfree
   | @remove k D _ _ hD _ hnull =>
     have e : falls R keys s.shown k = D := by
       funext x
@@ -320,7 +337,7 @@ theorem step_runs {keys : List Key} {T : Table Key Row} {s t : State Key Row} {q
     simp only [exec, e, hn]
     rfl
   | aside _ _ _ hr =>
-    exact exec_put (fun h => by simp at h) hr.free
+    exact exec_put hr.stores (fun h => by simp at h) hr.free
 
 theorem step_within {keys : List Key} {T : Table Key Row} {s t : State Key Row} {q : Stmt Key Row}
     (hT : Within keys T) (hs : Within keys s.shown) (h : Step R T s q t) :
@@ -391,7 +408,7 @@ theorem without_some {S : Table Key Row} {D : Key → Bool} {x : Key} {r : Row}
 theorem midway_step {S₀ T : Table Key Row} {s t : State Key Row} {q : Stmt Key Row}
     (m : Midway R S₀ T s) (h : Step R T s q t) : Midway R S₀ T t := by
   cases h with
-  | @finish k r hk _ hfree =>
+  | @finish k r hk _ _ hfree =>
     refine ⟨unique_set m.unique hfree, ?_, ?_, ?_, ?_⟩
     · intro x hx
       by_cases hxk : x = k
@@ -555,7 +572,7 @@ theorem progress {S₀ T : Table Key Row} {s : State Key Row} (hT : Target R S�
     | none =>
       exact absurd ⟨k, fun h => hk (h.trans hTk.symm), hTk⟩ hd
     | some r =>
-      refine ⟨_, _, .finish hTk (fun h => hk (h.trans hTk.symm)) ?_⟩
+      refine ⟨_, _, .finish hTk (hT.stores k r hTk) (fun h => hk (h.trans hTk.symm)) ?_⟩
       intro x rx hxk hx c hc hc'
       have hTx : T x ≠ none := fun h => hd ⟨x, by simp [hx], h⟩
       cases hax : s.aside x
@@ -578,7 +595,7 @@ theorem step_left {keys : List Key} {T : Table Key Row} {s t : State Key Row} {q
   classical
   unfold left
   cases h with
-  | @finish k r hk hne =>
+  | @finish k r hk _ hne =>
     have : keys.countP (fun x => decide (set s.shown k r x ≠ T x)) <
         keys.countP (fun x => decide (s.shown x ≠ T x)) := by
       refine countP_lt_of (x := k) (fun x hx => ?_) (hT k (by simp [hk])) ?_ ?_
@@ -648,10 +665,11 @@ def Below (R : Rules Key Row Claim) (S : Table Key Row) (L : Key → Bool) : Pro
   ∀ x r, S x = some r → ∀ p ∈ R.refs r, L p.1 = true → L x = true
 
 /-- A plan can take some rows out with every row below them. -/
-theorem target_without {S : Table Key Row} {L : Key → Bool} (h : Unique R S) (hL : Below R S L) :
+theorem target_without {S : Table Key Row} {L : Key → Bool} (h : Unique R S)
+    (hst : ∀ k r, S k = some r → R.stores k r = true) (hL : Below R S L) :
     Target R S (without S L) := by
   refine ⟨fun a b ra rb ha hb => h a b ra rb (without_some ha) (without_some hb),
-    fun k r hk p hp hS => ?_⟩
+    fun k r hk => hst k r (without_some hk), fun k r hk p hp hS => ?_⟩
   have hLk : L k ≠ true := by
     intro hLk
     simp [without, hLk] at hk
@@ -673,13 +691,13 @@ outside `L` that change can stand aside. The rows `S₀` have different unique
 values, as they do between any two statements, so the rows `L` can leave in the
 middle of a plan. -/
 theorem reaches_through {keys : List Key} {S₀ T : Table Key Row} (h₀ : Unique R S₀)
-    (hT : Valid R T) (hk₀ : Within keys S₀) (hkT : Within keys T) (hD : Detachable R keys S₀)
+    (hs₀ : ∀ k r, S₀ k = some r → R.stores k r = true) (hT : Valid R T) (hk₀ : Within keys S₀) (hkT : Within keys T) (hD : Detachable R keys S₀)
     {L : Key → Bool} (hL : Below R S₀ L)
     (hstand : ∀ S : Table Key Row, Within keys S → ∀ k, L k = false → S₀ k ≠ none → T k ≠ none → S₀ k ≠ T k →
       ∃ r, StandsAside R S T k r) :
     ∃ leave change, exec' R keys S₀ leave = some (without S₀ L) ∧
       Commits R keys (without S₀ L) change T ∧ Commits R keys S₀ (leave ++ change) T := by
-  have hv := target_without h₀ hL
+  have hv := target_without h₀ hs₀ hL
   have hkv : Within keys (without S₀ L) := within_without hk₀
   -- The rows that leave: each goes, so only a reference to set to NULL waits.
   obtain ⟨leave, a, ha, hae⟩ := steps_reach (keys := keys) hv hkv
@@ -729,7 +747,8 @@ theorem reaches_through {keys : List Key} {S₀ T : Table Key Row} (h₀ : Uniqu
 target, SQLite refuses none of them, and every foreign key holds at the commit.
 A row that changes and has no values to stand aside with leaves, with every row
 below it, and comes back. -/
-theorem reaches {keys : List Key} {S₀ T : Table Key Row} (h₀ : Unique R S₀) (hT : Valid R T)
+theorem reaches {keys : List Key} {S₀ T : Table Key Row} (h₀ : Unique R S₀)
+    (hs₀ : ∀ k r, S₀ k = some r → R.stores k r = true) (hT : Valid R T)
     (hk₀ : Within keys S₀) (hkT : Within keys T) (hD : Detachable R keys S₀) :
     ∃ stmts, Commits R keys S₀ stmts T := by
   classical
@@ -751,7 +770,7 @@ theorem reaches {keys : List Key} {S₀ T : Table Key Row} (h₀ : Unique R S₀
     have : L k = true := star_grow (close_star keys named _) k (decide_eq_true h)
     rw [hLk] at this
     cases this
-  obtain ⟨leave, change, _, _, h⟩ := reaches_through h₀ hT hk₀ hkT hD hL
+  obtain ⟨leave, change, _, _, h⟩ := reaches_through h₀ hs₀ hT hk₀ hkT hD hL
     (fun S hS k hLk h1 h2 h3 => Classical.byContradiction fun hno =>
       hfree k hLk ⟨S, hS, h1, h2, h3, hno⟩)
   exact ⟨_, h⟩
@@ -872,7 +891,7 @@ theorem slots_apply {keys : List Key} {targets : List (Table Key Row)} :
   | cons T rest ih =>
     intro S hS hk hD h
     obtain ⟨hT, hkT, hDT⟩ := h T List.mem_cons_self
-    obtain ⟨stmts, hs⟩ := reaches hS.unique hT hk hkT hD
+    obtain ⟨stmts, hs⟩ := reaches hS.unique hS.stores hT hk hkT hD
     exact .slot hs (ih hT hkT hDT fun U hU => h U (List.mem_cons_of_mem _ hU))
 
 end
@@ -887,10 +906,12 @@ structure ExampleRow where
   parent : Option Nat
   deriving DecidableEq, Repr
 
-/-- That table's rules: its reference's delete action, and a CHECK that its
-values are below `limit`. -/
-def exampleRules (action : OnDelete) (limit : Nat) : Rules Nat ExampleRow Nat where
+/-- That table's rules: its reference's delete action, a generated NOT NULL
+column that is NULL for the value `unstored`, and a CHECK that its values are
+below `limit`. -/
+def exampleRules (action : OnDelete) (limit unstored : Nat) : Rules Nat ExampleRow Nat where
   claims _ r := [r.value]
+  stores _ r := decide (r.value ≠ unstored)
   passes _ r := decide (r.value < limit)
   refs r := match r.parent with
     | some p => [(p, action)]
@@ -900,7 +921,7 @@ def exampleRules (action : OnDelete) (limit : Nat) : Rules Nat ExampleRow Nat wh
 one. -/
 def result (action : OnDelete) (S : Table Nat ExampleRow) (stmts : List (Stmt Nat ExampleRow)) :
     Option (List (Option ExampleRow)) :=
-  (exec' (exampleRules action 9) [0, 1, 2] S stmts).map fun T => [T 0, T 1, T 2]
+  (exec' (exampleRules action 9 8) [0, 1, 2] S stmts).map fun T => [T 0, T 1, T 2]
 
 namespace Trade
 
@@ -921,6 +942,10 @@ row claims. -/
 theorem aside_applies :
     result .keep before [.put 0 ⟨9, none⟩ false, .put 1 ⟨1, none⟩ true, .put 0 ⟨2, none⟩ true] =
       some [some ⟨2, none⟩, some ⟨1, none⟩, none] := by decide
+
+/-- Row 0 can't stand aside with the value 8, which makes its generated column
+NULL: ignoring CHECKs doesn't skip it. -/
+theorem unstored_refused : result .keep before [.put 0 ⟨8, none⟩ false] = none := by decide
 
 end Trade
 

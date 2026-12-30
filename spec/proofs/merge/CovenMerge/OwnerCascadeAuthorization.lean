@@ -82,7 +82,7 @@ def inputs (st : St Write Row Unit) : EntryInputs Row Unit where
   rows := [.track, .review]
   present r := decide (st.gen r % 2 = 1)
   refs | .track => [] | .review => [⟨.track, decide (2 ≤ st.gen .track)⟩]
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle _ := none
   claims _ := []
   rank | .track => 0 | .review => 1

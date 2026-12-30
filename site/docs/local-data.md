@@ -169,7 +169,10 @@ a synced table, uses the order: those decide which rows every device keeps, or
 keep what the old order computed, and a rebuild can't make devices at different
 versions agree. The open fails with `DbError::VersionChangeRefused` and changes
 nothing. To change such an order, register it under a new name, migrate those
-declarations to it, and keep registering the old name at its version.
+declarations to it, and keep registering the old name at its version. A new
+version also may not change whether a term or the condition of a synced table's
+plain index fails with an SQL error on a row, since coven takes such a row out
+([rows that fail the schema](/docs/merge#rows-that-fail-the-schema)).
 
 A name that is one of SQLite's own fails the open with
 `DbError::ReservedCollation`, and a name given twice, ignoring case, with
@@ -216,14 +219,20 @@ app's migrations declare.
 
 Only a deterministic function can appear in an index, a CHECK or a generated
 column. One the schema uses is part of the store's schema, like a collation: at
-its version it must give the same result for the same arguments on every device
-and in every app version. Unicode lowercasing changes when a newer Unicode
+its version the same arguments must give the same result, or be refused, on
+every device and in every app version. Unicode lowercasing changes when a newer Unicode
 version gives a letter a lowercase form, so register the function at a new
 version then: a writable open rebuilds exactly the indexes that call it, and a
 CHECK, generated column or synced unique index that calls it refuses the new
-version, as for an order. A function that refuses some value with an error also stops this device from
-applying another device's write that holds it, so a function the schema uses
-should return a value for every argument.
+version, as for an order. A new version may not change whether a term or the
+condition of a synced table's plain index fails on a row.
+
+Two devices' writes can merge into a row whose values the function refuses.
+When a CHECK, a generated column or an index of a synced table calls it on such
+a row, coven takes the row out and records it as lost
+([rows that fail the schema](/docs/merge#rows-that-fail-the-schema)), so a
+function the schema uses should refuse only values that the app never wants in
+a row.
 
 A name SQLite or coven already has, such as `lower` or `coven_applying`, or
 one starting with `coven_` or `_coven_`, fails the open with

@@ -286,9 +286,10 @@ impl<'a> DatabaseRemovalView<'a> {
                 substituted.push(name.clone());
             }
         }
-        // A CHECK sees the complete row after every required substitution.
-        // If that row fails, retain the written references and take the row
-        // out under those foreign keys, not under an invented CHECK loss.
+        // The schema judges the complete row after every required
+        // substitution. If that row fails, retain the written references and
+        // take the row out under those foreign keys, not for what they would
+        // have left the row failing.
         if !replacement.is_empty() {
             if coven_database_base::removal_sql::permits(
                 self.database,
@@ -305,18 +306,11 @@ impl<'a> DatabaseRemovalView<'a> {
                 }
             }
         }
-        // A table with unique values or CHECKs reads them from the staged
-        // row; any other needs the stored row only, which evaluating changes
-        // nothing in when the values are in that form already.
-        values = if rules.unique.is_empty() && rules.checks.is_empty() {
-            coven_database_base::removal_sql::stored_values(self.database, table, &values)?
-        } else {
-            coven_database_base::removal_sql::evaluate_values(self.database, table, &values)?
-        };
-        let constraints = coven_database_base::removal_sql::constraints(
+        let (values, constraints) = coven_database_base::removal_sql::constraints(
             self.database,
             table,
             rules,
+            values,
             &state,
             |write| coven_database_base::sequence::write_order(self.database, write),
         )?;

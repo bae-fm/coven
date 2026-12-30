@@ -83,15 +83,17 @@ struct Collation {
 ///
 /// A collation, or a deterministic function, is part of the store's schema
 /// once the schema uses it. At one version it must give the same answer for
-/// the same arguments on every device and in every app version that
-/// registers that version, and a collation must be a total order:
-/// consistent, antisymmetric and transitive, though distinct strings may
-/// compare equal. An index keeps its entries as the function gave them when
-/// they were written, so a changed answer takes a new version, and a
+/// the same arguments, or refuse them, on every device and in every app
+/// version that registers that version, and a collation must be a total
+/// order: consistent, antisymmetric and transitive, though distinct strings
+/// may compare equal. An index keeps its entries as the function gave them
+/// when they were written, so a changed answer takes a new version, and a
 /// writable open rebuilds the indexes that use it. A CHECK or a synced
 /// table's unique index decides by it which rows every device keeps (§9.2,
 /// §9.3), and a generated column keeps what it computed, so a version can't
-/// change while one of those uses it (§4).
+/// change while one of those uses it (§4). A synced table's plain index takes
+/// a row out too where its term or condition fails on it (§9.3), so a new
+/// version may not change whether one does.
 #[derive(Clone, Default)]
 pub struct SqlFunctions {
     collations: Vec<Collation>,
@@ -118,6 +120,8 @@ impl SqlFunctions {
     /// Adds the scalar function `name`, taking exactly `arguments`
     /// arguments, which SQL calls as `name(...)`. `compute` reads them and
     /// returns the result, or an error that fails the statement calling it.
+    /// Where a synced table's CHECK, generated column or index calls it on a
+    /// merged row and it returns an error, coven takes the row out (§9.3).
     /// SQLite compares function names without regard to ASCII case. A name
     /// SQLite or coven already has, or one with coven's reserved prefix
     /// `coven_` or `_coven_`, fails the open with `DbError::ReservedFunction`,

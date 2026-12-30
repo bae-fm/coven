@@ -353,7 +353,9 @@ impl Encoding {
                     .iter()
                     .map(|rule| match rule {
                         Rule::ForeignKey(_) => json!({"kind":0}),
-                        Rule::Check(_) => json!({"kind":1}),
+                        Rule::Check(_) | Rule::GeneratedColumn(_) | Rule::Index(_) => {
+                            json!({"kind":1})
+                        }
                         Rule::DeletedCircle(entry) => json!({"kind":2,"entry":self.id(entry)}),
                         Rule::OtherAudience => json!({"kind":3}),
                         Rule::Unique(_) => json!({"kind":4}),

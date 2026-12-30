@@ -32,7 +32,7 @@ pub use input::{
 };
 pub use removal::{
     recompute, resolve_reference, Constraints, Group, OnDelete, Reference, ReferenceValue,
-    RemovalResult, RemovalRow, RemovalView, Rule, UniqueClaim,
+    RemovalResult, RemovalRow, RemovalView, Rule, SchemaPart, UniqueClaim,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use removal::{removals, FullRemovalView};

@@ -1269,9 +1269,11 @@ schema, dependency or unauthorized lost value when present.
 | `2 \| entry:Slot` | a deleted circle, with the entry that deleted it |
 | `3` | another audience's row |
 | `4 \| Unique` | a unique constraint |
+| `5 \| column:name` | a generated column that the row's values fail (coven.md §9.3) |
+| `6 \| index:name` | an index that fails with an SQL error on the row's values (coven.md §9.3) |
 
-- Rules order by tag, then by the foreign-key identity, CHECK text, entry id or
-  unique identity.
+- Rules order by tag, then by the foreign-key identity, CHECK text, entry id,
+  unique identity, column name or index name.
 - CHECK expression text keeps quoting, comments and internal whitespace. It is
   never SQLite's abbreviated failure token. For example, `"n">0` and `"n"<10`
   stay distinct rule names in a lost value (Appendix B.5).

@@ -11,7 +11,8 @@ impl CovenBuilder {
     /// `compare` must be deterministic, the same on every device and in every
     /// app version that registers this `version`, and a total order. Every
     /// change to the order takes a new version, and a writable open then
-    /// rebuilds the indexes in it. A name that is SQLite's own (`BINARY`,
+    /// rebuilds the indexes in it. A new version may not change whether a term
+    /// or the condition of a synced table's plain index fails on a row. A name that is SQLite's own (`BINARY`,
     /// `NOCASE`, `RTRIM`) or given twice fails the open, and a panic in
     /// `compare` ends the process.
     pub fn collation<F>(mut self, name: impl Into<String>, version: u32, compare: F) -> Self
@@ -27,13 +28,17 @@ impl CovenBuilder {
     /// `arguments` arguments (§4), on every connection a handle opens to the
     /// store's database. `compute` reads the arguments and returns the
     /// result, or an error that fails the statement calling it.
+    /// Where a synced table's CHECK, generated column or index calls it on a
+    /// merged row and it returns an error, coven takes the row out (§9.3).
+    ///
     /// A deterministic function can appear in indexes, CHECKs and generated
     /// columns, and is then part of the store's schema: at its version it
-    /// must give the same result for the same arguments on every device and
-    /// in every app version, and takes at least one argument. Every change
-    /// to its results takes a new version, and a writable open then rebuilds
-    /// the indexes that call it. A name SQLite or coven
-    /// already has, one with coven's prefix `coven_` or `_coven_`, or one
+    /// must give the same result for the same arguments, or refuse them, on
+    /// every device and in every app version, and takes at least one argument.
+    /// Every change to its results takes a new version, and a writable open
+    /// then rebuilds the indexes that call it. A new version may not change
+    /// whether a term or the condition of a synced table's plain index fails
+    /// on a row. A name SQLite or coven already has, one with coven's prefix `coven_` or `_coven_`, or one
     /// given twice fails the open, and a panic in `compute` ends the process.
     pub fn function<F, T>(
         mut self,

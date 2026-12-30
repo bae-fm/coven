@@ -17,7 +17,7 @@ private def inputs : EntryInputs Unit Unit where
   rows := [()]
   present r := decide (state.gen r % 2 = 1)
   refs _ := []
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle _ := some 1
   claims _ := []
   rank _ := 0

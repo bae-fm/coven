@@ -712,13 +712,15 @@ async fn a_reload_moves_a_row() {
     }
 }
 
-/// Nodes with a unique value and a parent, what one device has below each
-/// node, and a log of the statements that change them.
+/// Nodes with a unique value, a parent and a generated NOT NULL column, what
+/// one device has below each node, and a log of the statements that change
+/// them.
 fn logged_nodes(action: &str) -> &'static str {
     format!(
         "CREATE TABLE nodes(id TEXT NOT NULL PRIMARY KEY,
            value INTEGER NOT NULL UNIQUE CHECK(value<{LIMIT}),
-           parent TEXT REFERENCES nodes(id) ON DELETE {action});
+           parent TEXT REFERENCES nodes(id) ON DELETE {action},
+           stored INTEGER AS (nullif(value, {UNSTORED})) NOT NULL);
          CREATE TABLE marks(node TEXT NOT NULL PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
            value INTEGER REFERENCES nodes(value) ON DELETE CASCADE ON UPDATE CASCADE);
          CREATE TABLE log(n INTEGER PRIMARY KEY, kind TEXT NOT NULL, node TEXT NOT NULL,
@@ -734,6 +736,9 @@ fn logged_nodes(action: &str) -> &'static str {
 }
 
 const LIMIT: i64 = 200;
+
+/// The value that the generated column can't take, which no write gives.
+const UNSTORED: i64 = 199;
 
 /// `query`'s rows of nodes, as the model reads them.
 fn nodes(db: &StoreDatabase, query: &str) -> Vec<Json> {
@@ -814,8 +819,8 @@ async fn random_writes(
         {
             statement["kind"] = json!(kind);
         }
-        cases.push(json!({"action": action, "limit": LIMIT, "before": before,
-            "target": target, "statements": statements}));
+        cases.push(json!({"action": action, "limit": LIMIT, "unstored": UNSTORED,
+            "before": before, "target": target, "statements": statements}));
     }
     for db in [ana, ben] {
         db.close().await.unwrap();

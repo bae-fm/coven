@@ -217,7 +217,7 @@ fn closure_records_every_reference_even_when_the_child_went_out_first() {
         Reference { parent: Parent { row: row(2), generation: 1 }, on_delete: OnDelete::Restrict },
     );
     let mut failed = Constraints::default();
-    failed.failed_checks.insert("valid".into());
+    failed.failed.insert(coven_merge::SchemaPart::Check("valid".into()));
     let view = IndexedView::new(BTreeMap::from([
         (row(0), (child, Constraints::default())),
         (row(1), (present(1, Some(row(0))), Constraints::default())),
@@ -256,7 +256,11 @@ fn twenty_thousand_rows_cover_claims_audiences_and_deep_chains() {
         rows.insert(row(n), (present(1, Some(parent)), Constraints::default()));
     }
     rows.get_mut(&row(11_999)).unwrap().0 = present(1, None);
-    rows.get_mut(&row(11_999)).unwrap().1.failed_checks.insert("valid".into());
+    rows.get_mut(&row(11_999))
+        .unwrap()
+        .1
+        .failed
+        .insert(coven_merge::SchemaPart::Check("valid".into()));
     // This earlier claim must disappear in pass one, before judging claims.
     rows.get_mut(&row(10_000)).unwrap().1 = claim("shared", 0);
     let before = IndexedView::new(rows);

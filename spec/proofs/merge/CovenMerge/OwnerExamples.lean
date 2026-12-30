@@ -27,14 +27,14 @@ def family (deleted : Bool) : Inputs Nat Nat where
   rows := [0, 1]
   present r := (r == 0 && !deleted) || r == 1
   refs r := if r = 1 then [⟨0, deleted⟩] else []
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle _ := false
   claims _ := []
   rank := id
 
 /-- Ordinary CHECK removal does not erase the row used for move protection. -/
 theorem hidden_child_still_blocks :
-    (view { family false with checkFails := fun r => r == 1 }).shown 1 = false ∧
+    (view { family false with schemaFails := fun r => r == 1 }).shown 1 = false ∧
     moveDenied (moving true false) 0 1 = true := by decide
 
 end CovenMerge.Ownership.Examples

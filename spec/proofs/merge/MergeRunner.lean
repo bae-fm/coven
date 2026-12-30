@@ -57,7 +57,7 @@ private structure InputRow where
   id : Nat
   present : Bool
   refs : List (CovenMerge.Ref Nat)
-  checkFails : Bool
+  schemaFails : Bool
   deleted : Bool
   claims : List (Claim Nat)
   rank : Nat
@@ -75,13 +75,13 @@ private def readClaim (j : Json) : Except String (Claim Nat) := do
 private def readRow (j : Json) : Except String InputRow := do
   pure ⟨← natField j "id", ← j.getObjValAs? Bool "present",
     (← (← j.getObjValAs? (Array Json) "refs").mapM readRef).toList,
-    ← j.getObjValAs? Bool "check", ← j.getObjValAs? Bool "deleted",
+    ← j.getObjValAs? Bool "fails", ← j.getObjValAs? Bool "deleted",
     (← (← j.getObjValAs? (Array Json) "claims").mapM readClaim).toList,
     ← natField j "rank"⟩
 
 private def ruleNumber : Rule → Nat
   | .foreignKey => 0
-  | .check => 1
+  | .schema => 1
   | .deletedCircle | .deletedCircleEntry _ => 2
   | .otherAudience => 3
   | .unique => 4
@@ -122,7 +122,7 @@ private def readInputs (j : Json) : Except String (Array InputRow × Inputs Nat 
     refs := fun r => match rows.find? (·.id == r) with
       | some x => x.refs
       | none => []
-    checkFails := fun r => (rows.find? (·.id == r)).any (·.checkFails)
+    schemaFails := fun r => (rows.find? (·.id == r)).any (·.schemaFails)
     inDeletedCircle := fun r => (rows.find? (·.id == r)).any (·.deleted)
     claims := fun r => match rows.find? (·.id == r) with
       | some x => x.claims
@@ -135,7 +135,7 @@ private def readInputs (j : Json) : Except String (Array InputRow × Inputs Nat 
 private def readRule (j : Json) : Except String Rule := do
   match ← natField j "kind" with
   | 0 => pure .foreignKey
-  | 1 => pure .check
+  | 1 => pure .schema
   | 2 => pure (.deletedCircleEntry (← natField j "entry"))
   | 3 => pure .otherAudience
   | 4 => pure .unique
@@ -545,6 +545,7 @@ private def runStatements (j : Json) : Except String Json := do
       | "NO ACTION" => pure AppTable.OnDelete.keep
       | other => throw s!"unknown delete action {other}"
     let rules := AppTable.exampleRules action (← natField case "limit")
+      (← natField case "unstored")
     let (before, old) ← readTable case "before"
     let (target, new) ← readTable case "target"
     let keys := (old ++ new).eraseDups
@@ -565,7 +566,8 @@ private def runStatements (j : Json) : Except String Json := do
       | some next => shown := next
       | none => refused := some n
     let reached := keys.all fun k => decide (shown k = target k)
-    let passes := keys.all fun k => (shown k).all (rules.passes k)
+    let passes := keys.all fun k =>
+      (shown k).all fun r => rules.stores k r && rules.passes k r
     let refers := keys.all fun k => match shown k with
       | some r => (rules.refs r).all fun p => (shown p.1).isSome
       | none => true

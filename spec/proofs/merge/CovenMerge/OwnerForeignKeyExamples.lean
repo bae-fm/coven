@@ -108,7 +108,7 @@ def sharedConflict (fails : Bool) : EntryInputs Nat Nat where
   rows := [0, 1]
   present _ := true
   refs r := if r = 1 then [⟨0, false⟩] else []
-  checkFails r := decide (r = 0) && fails
+  schemaFails r := decide (r = 0) && fails
   inDeletedCircle _ := none
   claims _ := []
   rank := id
@@ -143,7 +143,7 @@ def nullUnique (deleted : Bool) : EntryInputs Nat Nat where
   rows := [0, 1, 2]
   present r := decide (r ≠ 0) || !deleted
   refs r := if r = 1 ∧ deleted = false then [⟨0, false⟩] else []
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle _ := none
   claims r := if r = 1 then [⟨⟨["coalesce(parent_id, -1)"], none⟩,
     if deleted then 0 else 1, 1, false⟩]

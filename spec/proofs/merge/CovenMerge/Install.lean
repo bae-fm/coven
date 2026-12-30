@@ -8,10 +8,12 @@ rules only over a region of rows: the rows with a reason of their own, and
 the rows the rules reach from them. Every present row outside the region is
 shown, with no rule recorded.
 
-* `Region`: what the region holds: every present row with a failing CHECK, a
-  deleted circle, or a reference that is stale or names an absent parent;
-  both rows of every rival claim; and every row that references a row of the
-  region.
+* `Region`: what the region holds: every present row whose values fail its
+  table's schema, or with a deleted circle, or a reference that is stale or
+  names an absent parent; both rows of every rival claim; and every row that
+  references a row of the region. Each row is judged by its own values
+  (`RowSchema.fails`), so a part that gives no answer for one row says nothing
+  about another.
 * `install_removal`: the rules run over the region's rows remove exactly what
   the rules run over every row remove.
 * `install_view`: the install's view, the region's rules inside it and every
@@ -23,6 +25,8 @@ shown, with no rule recorded.
 * `Releases`: a track whose release is gone and its file. A region without
   the file shows it, and a region without the first claimant shows the row
   that loses to it; the full region removes both.
+* `Unanswered`: a row for which a part of the schema gives no answer. A region
+  without it shows the row.
 -/
 
 namespace CovenMerge
@@ -32,10 +36,10 @@ variable {Row K : Type} [DecidableEq Row] [DecidableEq K]
 
 /-- What the install's region holds, for the rules' inputs `I`. -/
 structure Region (I : Inputs Row K) (R : Row → Bool) : Prop where
-  /-- A present row with a reason of its own: a failing CHECK, a deleted
-  circle, or a reference that is stale or names an absent parent. -/
+  /-- A present row with a reason of its own: values that fail its schema, a
+  deleted circle, or a reference that is stale or names an absent parent. -/
   reasons : ∀ x ∈ I.rows, I.present x = true →
-    (I.checkFails x = true ∨ I.inDeletedCircle x = true ∨
+    (I.schemaFails x = true ∨ I.inDeletedCircle x = true ∨
       ∃ r ∈ I.refs x, r.stale = true ∨ I.present r.parent = false) → R x = true
   /-- Both rows of a rival claim. -/
   rivals : ∀ x y, y ∈ I.rows → rivalBefore I y x = true → R x = true ∧ R y = true
@@ -310,7 +314,7 @@ def I : Inputs Nat Nat where
   rows := [0, 1, 2, 3, 4]
   present x := x != 0
   refs x := if x = 1 then [⟨0, false⟩] else if x = 2 then [⟨1, false⟩] else []
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle _ := false
   claims x := if x = 3 then [⟨⟨["path"], none⟩, 7, 10, false⟩]
     else if x = 4 then [⟨⟨["path"], none⟩, 7, 11, false⟩] else []
@@ -371,5 +375,54 @@ theorem without_rival : installView I loser ≠ view I := by
   decide
 
 end Releases
+
+/-! ## Why the region holds a row with no answer
+
+Row 1's index expression fails with an SQL error on its value. Row 2's
+doesn't. -/
+
+namespace Unanswered
+
+def schema : RowSchema Nat Nat where
+  checks := []
+  computed := [fun _ v => if v = 0 then .raises else .holds]
+
+/-- The rules' inputs, each row failing as `schema` judges its own value. -/
+def I : Inputs Nat Nat where
+  rows := [1, 2]
+  present _ := true
+  refs _ := []
+  schemaFails x := schema.fails x (if x = 1 then 0 else 1)
+  inDeletedCircle _ := false
+  claims _ := []
+  rank x := x
+
+def failed (x : Nat) : Bool := x = 1
+
+theorem failed_region : Region I failed := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro x hx _ h
+    simp only [I, List.mem_cons, List.mem_nil_iff, or_false] at hx
+    rcases hx with rfl | rfl
+    · rfl
+    · simp [I, schema, RowSchema.fails, RowSchema.stores, RowSchema.passes] at h
+  · intro x y _ hr
+    simp [rivalBefore, rivalOf, I] at hr
+  · intro x y _ _ r hr
+    simp [I] at hr
+
+theorem installed : installView I failed = view I := install_view failed_region
+
+/-- Row 1 is taken out and row 2 is shown. -/
+theorem removed : (view I).removed 1 = true ∧ (view I).shown 2 = true := by decide
+
+/-- A region without row 1 shows it. -/
+theorem without_unanswered : installView I (fun _ => false) ≠ view I := by
+  intro h
+  have := congrArg (fun v => v.shown 1) h
+  revert this
+  decide
+
+end Unanswered
 
 end CovenMerge

@@ -5,12 +5,15 @@ import CovenMerge.Converge
 # §8.4's removal rules
 
 What the rules read from the merged state is collected in `Inputs`: which
-rows are present, each row's references, whether its merged values fail a
-CHECK, whether it is in a deleted circle, and its claims. `Inputs` is computed
+rows are present, each row's references, whether its merged values fail its
+table's schema, whether it is in a deleted circle, and its claims. `Inputs` is computed
 from the merged state and the applied sequence; nothing in it depends on which rows
 the rules remove.
 
-* `fires`: the rules other than the unique ones: foreign keys, CHECK, and
+* `RowSchema`, `RowSchema.fails`: the parts of a table's schema that a row's values
+  must satisfy, each judged by itself. A part holds, breaks or gives no answer,
+  and a row fails where one doesn't hold (§9.3).
+* `fires`: the rules other than the unique ones: foreign keys, the schema, and
   deleted circles (§8.4, §9.1, §9.3, §15.9).
 * `fires_monotone`: each keeps firing when more rows are removed.
 * `removal`: §8.4's three steps, run executably; `removal_stratified` shows
@@ -28,14 +31,56 @@ the rules remove.
 
 namespace CovenMerge
 
+/-- What SQLite answers as coven evaluates one part of a table's schema on a
+row's merged values: a CHECK, a generated column, or an index's terms and
+condition. -/
+inductive Answer where
+  /-- SQLite takes the row. -/
+  | holds
+  /-- A CHECK is false, a generated NOT NULL column is NULL, or a generated
+  column of a STRICT table has another type. -/
+  | breaks
+  /-- The part fails with an SQL error, such as `json_extract` of text that
+  isn't JSON, or a value an app function refuses: it has no answer. -/
+  | raises
+  deriving DecidableEq, Repr
+
+/-- The parts of the synced schema that a row's values must satisfy, by the
+row's table and key.
+* `checks`: the CHECKs, which `PRAGMA ignore_check_constraints` skips;
+* `computed`: the generated columns and the indexes, which SQLite evaluates as
+  it stores any row. -/
+structure RowSchema (Key Val : Type) where
+  checks : List (Key → Val → Answer)
+  computed : List (Key → Val → Answer)
+
+namespace RowSchema
+variable {Key Val : Type} (S : RowSchema Key Val)
+
+/-- Every CHECK holds. -/
+def passes (k : Key) (v : Val) : Bool := S.checks.all fun part => decide (part k v = .holds)
+
+/-- SQLite stores the values: every generated column and index holds. -/
+def stores (k : Key) (v : Val) : Bool := S.computed.all fun part => decide (part k v = .holds)
+
+/-- The row fails: some part breaks or gives no answer. -/
+def fails (k : Key) (v : Val) : Bool := !(S.stores k v && S.passes k v)
+
+/-- **A row that doesn't fail is one SQLite stores, whose CHECKs pass.** -/
+theorem not_fails {k : Key} {v : Val} (h : S.fails k v = false) :
+    S.stores k v = true ∧ S.passes k v = true := by
+  simpa [fails] using h
+
+end RowSchema
+
 /-- One reference, as the merged state has it.
 * `parent`: the row it points at;
 * `stale`: the parent's generation it carries was deleted since (§9.1).
 
 A reference under set null whose parent's generation was deleted holds null
-in the merged state, so it is no reference here. Where setting it to null would
-fail a CHECK, the reference stays here, stale, and the row is taken out as under
-restrict (§9.1). -/
+in the merged state, so it is no reference here. Where the row would fail its
+schema with null there, the reference stays here, stale, and the row is taken
+out as under restrict (§9.1). -/
 structure Ref (Row : Type) where
   parent : Row
   stale : Bool
@@ -61,7 +106,8 @@ sequence.
 * `rows`: the synced rows the device has;
 * `present`: the row's generation is odd;
 * `refs`: its references;
-* `checkFails`: its merged values fail a CHECK (§9.3);
+* `schemaFails`: its merged values fail its table's schema (`RowSchema.fails`,
+  §9.3);
 * `inDeletedCircle`: its audience is a circle the applied sequence has deleted
   (§15.9);
 * `claims`: its claims (§9.2, §15.4);
@@ -70,7 +116,7 @@ structure RemovalInputs (Row K Deletion : Type) where
   rows : List Row
   present : Row → Bool
   refs : Row → List (Ref Row)
-  checkFails : Row → Bool
+  schemaFails : Row → Bool
   inDeletedCircle : Row → Deletion
   claims : Row → List (Claim K)
   rank : Row → Nat
@@ -89,7 +135,7 @@ def fkFires (D : Row → Bool) (x : Row) : Bool :=
 
 /-- Every rule but the unique ones. -/
 def fires (D : Row → Bool) (x : Row) : Bool :=
-  I.checkFails x || fkFires I D x || I.inDeletedCircle x
+  I.schemaFails x || fkFires I D x || I.inDeletedCircle x
 
 /-- Row `y`'s claim of kind `other` comes before row `x`'s: same constraint,
 same value, earlier rank, or equal ranks and smaller key. -/
@@ -140,7 +186,7 @@ theorem any_order_removal {D : Row → Bool}
 /-- A rule a removed row's `_coven_lost` row names (§8.4, Appendix B.3, format.md D7.2). -/
 inductive Rule where
   | foreignKey
-  | check
+  | schema
   | deletedCircle
   | deletedCircleEntry (entry : Nat)
   | otherAudience
@@ -156,7 +202,7 @@ have run, and a unique rule from the step that judged it. -/
 def rulesOf (x : Row) : List Rule :=
   let D := removal I
   (if fkFires I D x then [Rule.foreignKey] else []) ++
-  (if I.checkFails x then [Rule.check] else []) ++
+  (if I.schemaFails x then [Rule.schema] else []) ++
   (if I.inDeletedCircle x then [Rule.deletedCircle] else []) ++
   (if lostIn2 I true x then [Rule.otherAudience] else []) ++
   (if lostIn2 I false x then [Rule.unique] else [])
@@ -304,7 +350,7 @@ def I : Inputs Nat Nat where
   rows := [0, 1, 2]
   present x := x != 0
   refs x := if x = 1 then [⟨0, false⟩] else []
-  checkFails _ := false
+  schemaFails _ := false
   inDeletedCircle _ := false
   claims x := if x = 1 then [⟨⟨["title"], none⟩, 7, 10, false⟩] else if x = 2 then [⟨⟨["title"], none⟩, 7, 11, false⟩] else []
   rank x := x

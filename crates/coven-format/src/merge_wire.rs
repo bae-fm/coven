@@ -32,6 +32,14 @@ impl Wire for Rule {
                 4u8.put(out)?;
                 n.put(out)
             }
+            Self::GeneratedColumn(n) => {
+                5u8.put(out)?;
+                n.put(out)
+            }
+            Self::Index(n) => {
+                6u8.put(out)?;
+                n.put(out)
+            }
         }
     }
     fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
@@ -41,6 +49,8 @@ impl Wire for Rule {
             2 => Ok(Self::DeletedCircle(Wire::get(input)?)),
             3 => Ok(Self::OtherAudience),
             4 => Ok(Self::Unique(Wire::get(input)?)),
+            5 => Ok(Self::GeneratedColumn(Wire::get(input)?)),
+            6 => Ok(Self::Index(Wire::get(input)?)),
             tag => Err(Error::UnknownTag { field: "removal rule", tag }),
         }
     }
@@ -100,6 +110,7 @@ pub(crate) fn rules(values: &BTreeSet<Rule>) -> Result<(), Error> {
             Rule::ForeignKey(n) => foreign_key(n)?,
             Rule::Unique(n) => unique_constraint(n)?,
             Rule::Check(n) => crate::error::bound(n.len(), crate::wire::MAX_BYTES, "text")?,
+            Rule::GeneratedColumn(n) | Rule::Index(n) => name(n)?,
             Rule::OtherAudience | Rule::DeletedCircle(_) => {}
         }
     }

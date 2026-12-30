@@ -284,7 +284,7 @@ pub fn read(
             Ok(())
         },
     )?;
-    crate::snapshots::snapshot_install::copy_rows(database, &prepared, &layout, progress)?;
+    crate::snapshots::snapshot_install::copy_rows(database, schema, &prepared, &layout, progress)?;
     prepared.refuse(section::MERGE)?;
     crate::snapshots::snapshot_install::persist_rows(database, call, &layout, audience, progress)?;
     let mut loss_state = None;

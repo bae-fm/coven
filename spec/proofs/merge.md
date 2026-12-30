@@ -243,7 +243,10 @@ at.
   - each row's references: the parent each points at, and whether it is
     *stale*: the parent's generation it carries has been deleted since
     ([§9.1](../coven.md#91-foreign-keys));
-  - whether the row's merged values fail a CHECK ([§9.3](../coven.md#93-check-constraints));
+  - whether the row's merged values fail its table's schema
+    ([§9.3](../coven.md#93-rows-that-fail-the-schema)): a CHECK, a generated
+    column or an index expression that breaks, or gives no answer
+    (`RowSchema.fails`);
   - the kept entry that deleted the row's circle, if any ([§15.9](../coven.md#159-deleting-a-circle));
   - each row's unique claims, ordered by the greatest `(slot, write number)`
     among the setters of its current constraint inputs, including a partial
@@ -252,8 +255,8 @@ at.
   - each key present in two audiences on the device ([§15.4](../coven.md#154-moving-rows)).
 - **Set null** for a child whose parent's generation was deleted is part
   of the merged state, not the rules ([§9.1](../coven.md#91-foreign-keys)):
-  - under set null, the cell holds null, which CHECK and unique constraints
-    see like any value;
+  - under set null, the cell holds null, which the schema and the unique
+    constraints see like any value;
   - later writes to the cell compete with the stamp of the write whose
     reference won, as with any cell.
   - Lost values show what their setters wrote; these substitutions apply
@@ -268,13 +271,13 @@ at.
     null, with the cell naming Ben's write; Dan's write then wins over
     Ben's, so every device ends with link 6 on note 44. Lean:
     `example_8_4_later`.
-  - Where setting the reference to null would fail a CHECK, the reference
-    stays and counts as stale.
+  - Where the row would fail its schema with the reference null, the
+    reference stays and counts as stale.
 - The rules other than unique values and keys in two audiences take a
   present row out when:
   - **foreign keys**: one of its references is stale, or its parent is
     absent or taken out;
-  - **CHECK**: its merged values fail;
+  - **schema**: its merged values fail;
   - **deleted circles**: it is in a circle the applied sequence has deleted.
 - **Unique values**: a row loses when a row still present claims the same
   value of the same constraint with an earlier claim, or an equal claim and a
@@ -369,7 +372,7 @@ at.
   row, generation, optional column, written values/setters and cause. Lean:
   `lossRecord`, `device_converges`,
   `rule_order_converges`.
-- E.g. Lean runs the writes of [§9.1](../coven.md#91-foreign-keys), [§9.2](../coven.md#92-keys-and-unique-values), [§9.3](../coven.md#93-check-constraints) and [§15.9](../coven.md#159-deleting-a-circle), with the
+- E.g. Lean runs the writes of [§9.1](../coven.md#91-foreign-keys), [§9.2](../coven.md#92-keys-and-unique-values), [§9.3](../coven.md#93-rows-that-fail-the-schema) and [§15.9](../coven.md#159-deleting-a-circle), with the
   rules reading the merged state it computes, in more than one arrival
   order:
   - [§9.1](../coven.md#91-foreign-keys): Carol's tablet applies Ana's delete of note 43, then Ben's
@@ -381,7 +384,7 @@ at.
   - [§9.2](../coven.md#92-keys-and-unique-values): Ana renames the tag "urgent" to "important" while Ben tags note 44
     "urgent". Note 42 ends tagged "important", and Ben's `(44, "urgent")` is
     taken out, naming the foreign key. Lean: `example_8_5_key`.
-  - [§9.3](../coven.md#93-check-constraints): Ana sets start 10 while Ben sets end 8: the row is taken out,
+  - [§9.3](../coven.md#93-rows-that-fail-the-schema): Ana sets start 10 while Ben sets end 8: the row is taken out,
     naming the CHECK. Ben's later end of 20 brings it back. Lean:
     `example_8_6`.
   - [§15.9](../coven.md#159-deleting-a-circle): Ben's entry deletes Gifts while Ana adds note 9.
@@ -471,7 +474,7 @@ at.
   a loser whose winner leaves in step 3 stays out. Lean:
   `example_8_5_key`, `example_8_5_subnote`,
   `example_8_5_step3`.
-- [§9.3](../coven.md#93-check-constraints): the row is taken out, then back when Ben sets end 20. Lean:
+- [§9.3](../coven.md#93-rows-that-fail-the-schema): the row is taken out, then back when Ben sets end 20. Lean:
   `example_8_6`.
 - [§15.4](../coven.md#154-moving-rows): the store's note 1 wins over the circle's. Lean: `Moved.agree`,
   `Moved.store_wins`.
@@ -487,11 +490,14 @@ assumptions. The [sequence model](sequence.md) supplies ordered prefixes,
 claim settlement, cut-off, first-slot ownership and unique claims, snapshot
 selection and retention. This package does not prove provider behavior,
 cryptography, SQL extraction, or that SQLite's transactions are atomic. B21
-models the checks SQLite makes as coven changes the app's tables.
+models the checks SQLite makes as coven changes the app's tables: keys, unique
+values, CHECKs, generated columns, index expressions and foreign keys.
 
 Values are represented by their setters and cells. Frozen records retain old
 column identities and original causes; they are not fed back into live removal
-rules. References, CHECK results, claim ranks and schema consequences are inputs.
+rules. References, claim ranks and schema consequences are inputs, and so is
+what SQLite answers for each part of a table's schema on a row's values: the
+model states which answers fail the row, not how SQLite computes them.
 The foreign-key proofs below state the corresponding SQL extraction boundary.
 
 `CovenMerge/Axioms.lean` audits the retained results. `//spec/proofs/merge:build`
@@ -837,7 +843,7 @@ the original value for every unchanged component; the child receives the
 whole compound tuple. The existing SET DEFAULT refusal is unchanged.
 
 The general schema interpreter is an input, like the SQL-derived references,
-CHECK results and claims in B7. It must reconstruct the authenticated authoring
+schema results and claims in B7. It must reconstruct the authenticated authoring
 execution, including statement order, trigger targets, multiple actions on
 one row, and primary-key delete/insert normalization. Lean does not implement
 a SQL parser or prove that SQLite capture produces that interpreter.
@@ -1303,8 +1309,9 @@ same view.
 
 **What the region holds.** `Region` states three things:
 
-- every present row with a reason of its own: a failing CHECK, a deleted
-  circle, or a reference that is stale or names an absent parent;
+- every present row with a reason of its own: values that fail its table's
+  schema (`RowSchema.fails`), a deleted circle, or a reference that is stale or names an absent
+  parent;
 - both rows of every rival claim, unique or other-audience;
 - every row that references a row of the region.
 
@@ -1339,9 +1346,13 @@ shows the file though its track is taken out (`without_children`). A region
 without row 3 shows row 4, which loses to it (`without_rival`). So children
 and both rivals are needed, and a row's reasons alone are not enough.
 
+**A row with no answer.** A region judges each row by its own values, so a part
+that fails with an SQL error on one row's values says nothing about another, and
+the row goes in the region like a row whose CHECK is false (`Unanswered`).
+
 **Outside the model.** Which rows the region holds is an input, as
-references, CHECK results and claims are in B7. `snapshot_conflicts::rows`
-selects the rows with a reason in SQL, and `coven_merge::recompute` reaches
+references, schema results and claims are in B7. `snapshot_conflicts::rows`
+selects the rows with a reason, and `coven_merge::recompute` reaches
 their children, parents and rivals; that the result meets `Region` is the
 implementation's obligation, which tests check rather than prove.
 Each of the 16 tests `snapshot_conflicts::tests::random_history_N_installs_what_replay_gives`
@@ -1360,7 +1371,8 @@ B11.
 
 The removal rules say which rows a device shows. Coven then changes the app's
 tables from the rows they show to those, one row in each statement, and SQLite
-checks a key, a unique value and a CHECK as each statement runs
+checks a key, a unique value and a CHECK, and evaluates each generated column
+and index expression, as each statement runs
 ([§8.4](../coven.md#84-rows-taken-out-and-rows-that-come-back)).
 `ShownTable.lean` and `AppTable.lean` check that these statements exist for
 every valid update.
@@ -1374,8 +1386,20 @@ track 1 takes position 2 (`Trade.aside_applies`). `TakesParentsName` is a
 cycle with one update and one delete: row 1 leaves its parent, the parent is
 deleted, and row 1 takes the value the parent had.
 
+**Rows that two writes make fail.** With `g AS (coalesce(a, b)) NOT NULL`, Ana
+clears `a` while Ben clears `b`: SQLite stores each write's row and not the
+merged one (`Coalesced.merged_fails`). A CHECK that reads `data` as JSON where
+`kind` is `'json'` has no answer for the row in which Ana set `kind` and Ben set
+`data` to plain text (`Json.merged_fails`). `RowSchema` models a table's schema
+as parts that coven evaluates each by itself: each holds, breaks or gives no
+answer for a row's values. A row fails where a part doesn't hold
+(`RowSchema.fails`), and the rules take it out as they take out a row whose
+CHECK is false. SQLite refuses a row that fails (`failing_refused`), so without
+the rule its statement can't run.
+
 **The claim.** `valid_updates_apply` states it for a device whose tables hold
-valid rows and which receives any number of slots. For each slot there is a
+valid rows and which receives any number of slots, whichever parts of
+the schema break or give no answer on the merged rows. For each slot there is a
 finite list of statements on single rows. SQLite refuses none of them, every
 foreign key holds at the commit, and the tables then show the rows the removal
 rules leave. The device's first tables can be a new store's empty ones or hold
@@ -1385,28 +1409,32 @@ its own unsent writes: the claim relates no two devices' tables.
 three steps, for tables with one row for a key whichever audience the row is
 in. Two shown rows claim no unique value both, since the later claim loses in
 step 2. Two rows with one key in two audiences claim that key, so one of them
-is out ([§15.4](../coven.md#154-moving-rows)). A shown row fails no CHECK, and
-each of its references names a shown row, since step 3 ends with no rule left to
+is out ([§15.4](../coven.md#154-moving-rows)). A shown row fails no part of its
+schema, and each of its references names a shown row, since step 3 ends with no rule left to
 fire. `Merged` states what the proof takes from the merge and the schema:
 
 - the rules see every present row, every reference and every complete unique
-  value of its merged values, and the CHECKs' results;
+  value of its merged values;
+- a row the rules don't find failing doesn't fail its schema;
 - a unique constraint includes the column that fixes the audience
   ([§15.2](../coven.md#152-unique-values-dont-cross-audiences)), so a value two
   audiences' rows hold is one claim;
 - claims of one rank belong to rows whose keys are ordered.
 
-**The statements.** `exec` models what SQLite does with one statement. SQLite refuses
-a row whose unique value another row shows, and a row that fails a CHECK unless
-CHECKs are ignored for the statement. A delete takes with it the rows whose cascading keys lead to it.
+**The statements.** `exec` models what SQLite does with one statement. SQLite
+refuses a row whose unique value another row shows, values that a generated
+column or an index expression can't take, and a row that fails a CHECK unless
+CHECKs are ignored for the statement. A delete takes with it the rows whose
+cascading keys lead to it.
 `Step` lists the statements coven may run next:
 
 - `finish`: a row takes its final values, once no other row shows one of its
   unique values;
 - `remove`: a row is deleted, once every row its cascades reach goes too and no
   other row would lose a reference to one of them;
-- `aside`: a row that changes or goes takes values that no other row shows, or
-  is to show, once.
+- `aside`: a row that changes or goes takes values that SQLite stores and that
+  no other row shows, or is to show, once. Ignoring CHECKs doesn't skip a
+  generated column or an index (`Trade.unstored_refused`).
 
 `steps_run` proves that SQLite refuses none of these, in whichever order they
 run. `progress` proves that until the tables are the target, another statement
@@ -1431,10 +1459,11 @@ together. The rows below come back in the model because the target shows them.
 
 **What a schema owes.** `Detachable` is the one premise about it: a row that is
 deleted, and whose reference another delete would set to NULL, has values that
-name no row, among rows with different unique values. The row can keep its own
-unique values, and a foreign key's columns can name a row that isn't there while
+name no row, among rows with different unique values, and that SQLite stores.
+The row can keep its own unique values, and a foreign key's columns can name a row that isn't there while
 the key waits for the commit, so the premise fails only for a unique index whose
-expression has few values and reads that reference. The model ignores the CHECKs
+expression has few values and reads that reference, or where a generated column
+or an index expression can't take any such values. The model ignores the CHECKs
 for that statement. Coven doesn't where a trigger of the app's can write a row
 with a CHECK, so there the row's CHECKs have to accept such a reference too.
 Where no row can have such a reference, coven deletes the rows in turn, and the
@@ -1444,16 +1473,16 @@ slot fails if the schema refuses NULL in each reference that is left.
 from the row's values. A partial index's claim is absent where its predicate
 is false, an expression index's claim is the expression's value, and a
 generated column's value is a function of the row's stored values. So the model
-has no rule of its own for them.
+has no claim rule of its own for them. Whether they give a value at all is a
+part of the row's schema.
 
 **Outside the model.**
 
-- *Values SQLite can't store.* The model's rows are rows SQLite accepts but for
-  their unique values and CHECKs. A stored column's NOT NULL and type hold,
-  since each merged cell is one that a write stored. A generated column's NOT
-  NULL or `STRICT` type, and an expression that fails with an SQL error, can
-  depend on cells of two writes, and no removal rule covers those
-  ([§9.3](../coven.md#93-check-constraints)).
+- *What SQLite answers.* `RowSchema` takes each part's answer on a row's values
+  as an input. A stored column's NOT NULL and type hold, since each merged cell
+  is one that a write stored. That coven asks SQLite as SQLite itself would
+  judge the row, and tells a row's error from a failure of the device, is the
+  implementation's obligation, which tests check.
 - *What the app adds on this device.* A local trigger that raises an error or
   breaks a constraint, a local table's own CHECK or UNIQUE, and an error from a
   before-commit function can each refuse a statement or the commit. The app
@@ -1469,8 +1498,8 @@ has no rule of its own for them.
 **The differential.** `cascade_statements_match_the_model`,
 `set_null_statements_match_the_model` and `no_action_statements_match_the_model`
 make random valid writes on one device, over a table with a unique column, a
-CHECK and a reference to itself under one delete action, and apply each slot on
-a second device. The
+CHECK, a generated NOT NULL column and a reference to itself under one delete
+action, and apply each slot on a second device. The
 app's triggers there record each statement. The `statements` mode runs them
 through `exec`, which has to accept each one and end at the target. The nodes'
 device-local children have to stay. The three tests of

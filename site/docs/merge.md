@@ -164,7 +164,8 @@ it as a lost value with all its columns. It is never stored as a delete, so it
 comes back when the reason goes away. The reasons are:
 
 - its parent was deleted after it pointed at it ([foreign keys](#foreign-keys));
-- its merged values fail a CHECK ([CHECK constraints](#check-constraints));
+- its merged values fail its table's schema: a CHECK, a generated column or an
+  index expression ([rows that fail the schema](#rows-that-fail-the-schema));
 - it lost a unique value to an earlier claim ([unique values](#unique-values));
 - its circle was deleted ([Circles](/docs/circles#deleting-a-circle));
 - the same key is present in two audiences, and the store's row wins over a
@@ -274,7 +275,7 @@ unique value before it is sent.
 A unique constraint or shared key must not span [audiences](/docs/circles#unique-values-don-t-cross-audiences):
 a device outside a circle can't see the circle's claims.
 
-### CHECK constraints
+### Rows that fail the schema
 
 A CHECK that reads one column can't fail after a merge, since each value passed
 it on the device that wrote it. A CHECK that reads several can. Todos need
@@ -291,6 +292,20 @@ to 8:
 Once both have arrived, the row is taken out and recorded as lost on every
 device. It comes back when a later write makes it pass, such as Ben setting
 `end` to 20.
+
+A merged row fails its table's schema in the same way when:
+
+- a generated column declared `NOT NULL` is NULL, or one in a `STRICT` table has
+  another type than it declares;
+- a CHECK, a generated column or the condition of an index fails with an SQL
+  error, such as `json_extract` of text that isn't JSON, or an app function
+  that refuses the values;
+- a term of an index fails with an SQL error on a row that meets the index's
+  condition. This covers unique indexes and plain ones.
+
+The lost-value record names each CHECK, generated column and index that fails
+([`RemovalRule`](rustdoc:enum:coven::RemovalRule)). A failure of the device
+itself, such as a full disk, takes no row out: applying the write fails.
 
 ### Triggers
 

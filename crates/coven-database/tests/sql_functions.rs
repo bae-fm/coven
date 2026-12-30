@@ -1,7 +1,7 @@
 //! Coven's SQL functions as an app's statements call them in a store.
 use coven_database::test_support::records;
 use coven_database::test_support::sql;
-use coven_database::test_support::{database_error, remote_update, try_remote_update, TestStore};
+use coven_database::test_support::{database_error, remote_update, TestStore};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
 use coven_database_base::{RowIdentity, SyncedTable};
@@ -487,7 +487,7 @@ async fn the_regexp_operator_calls_the_apps_regexp() {
     database.close().await.unwrap();
 }
 
-/// Refuses one title, so a write holding it fails wherever the index
+/// Refuses one title, so SQLite refuses a row holding it wherever the index
 /// computes it.
 fn refusing() -> SqlFunctions {
     SqlFunctions::default().scalar(
@@ -507,7 +507,7 @@ fn refusing() -> SqlFunctions {
 }
 
 #[tokio::test]
-async fn a_functions_error_fails_the_write_or_apply_and_commits_nothing() {
+async fn a_functions_error_fails_a_local_write_and_takes_out_a_merged_row() {
     let store = TestStore::new();
     let database = store
         .builder(
@@ -536,16 +536,19 @@ async fn a_functions_error_fails_the_write_or_apply_and_commits_nothing() {
     let refused = sql(&database, "INSERT INTO notes VALUES ('2','poison')").await;
     assert_eq!(sqlite_message(refused.unwrap_err()), "fold refuses poison");
     assert_eq!(coven_database::test_support::contents(&database), before);
-    // Another device's write computes the same index entry when it applies.
-    let applied = try_remote_update(
+    // Another device's write computes the same index entry when it applies:
+    // the row fails that index, so it is taken out.
+    remote_update(
         &database,
         "notes",
         "1",
         &[("title", coven_format::value::Value::Text("poison".into()))],
     )
     .await;
-    assert_eq!(sqlite_message(applied.unwrap_err()), "fold refuses poison");
-    assert_eq!(coven_database::test_support::contents(&database), before);
+    assert_eq!(coven_database::test_support::count(&database, "notes"), 0);
+    let lost = coven_database::test_support::removal::losses(&database);
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    assert_eq!(lost[0].2, [coven_merge::Rule::Index("notes_folded".into())].into());
     database.close().await.unwrap();
 }
 

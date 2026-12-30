@@ -60,7 +60,11 @@ fn todo_records_every_reason_after_rules_finish_and_reinsert_can_clear_checks() 
     let history = History::new(writes).unwrap();
     let mut view = MemoryView::from_states(&states, &history);
     view.reference(&row(7), row(3), 1, OnDelete::Cascade);
-    view.checks.entry(row(7)).or_default().failed_checks.insert("start <= end".into());
+    view.checks
+        .entry(row(7))
+        .or_default()
+        .failed
+        .insert(crate::SchemaPart::Check("start <= end".into()));
     let result = removal_orders(&view);
     assert_eq!(
         rules(&result, &row(7)),
@@ -73,7 +77,12 @@ fn todo_records_every_reason_after_rules_finish_and_reinsert_can_clear_checks() 
     let mut tags = vec![write(1, 1, &[], vec![(row(1), change(0, 0, &[("0", "bad")]))])];
     let mut before =
         MemoryView::from_states(&fold(&tags, &[0]), &History::new(tags.clone()).unwrap());
-    before.checks.entry(row(1)).or_default().failed_checks.insert("valid label".into());
+    before
+        .checks
+        .entry(row(1))
+        .or_default()
+        .failed
+        .insert(crate::SchemaPart::Check("valid label".into()));
     assert!(removal_orders(&before).removed.contains_key(&row(1)));
     tags.push(write(2, 2, &[1], vec![(row(1), change(1, 1, &[("0", "urgent")]))]));
     let states = agree(&tags, &[&[0, 1]]);
@@ -309,7 +318,7 @@ fn uniqueness_is_judged_once_between_the_two_other_passes() {
         [Rule::ForeignKey(ForeignKey::new(["parent"], "rows", ["id"]))].into()
     );
     assert_eq!(rules(&result, &row(3)), [Rule::Unique(["title"].into())].into());
-    view.checks.entry(row(2)).or_default().failed_checks.insert("check".into());
+    view.checks.entry(row(2)).or_default().failed.insert(crate::SchemaPart::Check("check".into()));
     assert!(!removal_orders(&view).removed.contains_key(&row(1)));
     view.data.insert(row(2), RemovalRow::Absent { generation: 2 });
     assert!(!removal_orders(&view).removed.contains_key(&row(1)));
@@ -330,7 +339,11 @@ fn merged_check_failure_clears_with_a_later_end() {
         let fails = value(&states, &row(50), "0").parse::<u8>().unwrap()
             > value(&states, &row(50), "1").parse::<u8>().unwrap();
         if fails {
-            view.checks.entry(row(50)).or_default().failed_checks.insert("start <= end".into());
+            view.checks
+                .entry(row(50))
+                .or_default()
+                .failed
+                .insert(crate::SchemaPart::Check("start <= end".into()));
         }
         assert_eq!(removal_orders(&view).removed.contains_key(&row(50)), order.len() == 3);
     }
@@ -524,7 +537,7 @@ fn a_change_reads_its_parents_without_recomputing_their_other_children() {
     before.reference(&row(6), row(2), 1, OnDelete::Cascade);
     before.reference(&row(7), row(3), 1, OnDelete::Cascade);
     let mut after = before.clone();
-    after.checks.entry(row(2)).or_default().failed_checks.insert("valid".into());
+    after.checks.entry(row(2)).or_default().failed.insert(crate::SchemaPart::Check("valid".into()));
     let patch = recompute(&before, &after, [row(2)], []).unwrap();
     // Row 2's removal can only take out row 6. Rows 0 and 1 are read to
     // evaluate them; rows 3, 4, 5 and 7 depend on nothing that changed.
@@ -551,7 +564,7 @@ fn an_update_that_no_rule_reads_reaches_no_other_row() {
     assert_eq!(patch.region, [row(0), row(1)].into());
     // Updating row 0 too, in a way that takes it out, reaches each row below it.
     let mut after = before.clone();
-    after.checks.entry(row(0)).or_default().failed_checks.insert("valid".into());
+    after.checks.entry(row(0)).or_default().failed.insert(crate::SchemaPart::Check("valid".into()));
     let patch = recompute(&before, &after, [], [row(0), row(1)]).unwrap();
     assert_eq!(patch.region, (0..4).map(row).collect());
     assert_eq!(patch.removed, removals(&after).unwrap().removed);
@@ -599,7 +612,7 @@ fn a_long_chain_goes_out_whole_with_its_first_row() {
         before.reference(&row(n), row(n - 1), 1, OnDelete::Cascade);
     }
     let mut after = before.clone();
-    after.checks.entry(row(0)).or_default().failed_checks.insert("valid".into());
+    after.checks.entry(row(0)).or_default().failed.insert(crate::SchemaPart::Check("valid".into()));
     let patch = recompute(&before, &after, [], [row(0)]).unwrap();
     assert_eq!(patch.region.len(), 100);
     assert_eq!(patch.removed, removals(&after).unwrap().removed);
@@ -637,7 +650,7 @@ fn null_substitutions_feed_checks() {
         ) -> Result<Constraints, MergeError> {
             let mut c = Constraints::default();
             if refs.values().any(|r| matches!(r, ReferenceValue::Null)) {
-                c.failed_checks.insert("not null".into());
+                c.failed.insert(crate::SchemaPart::Check("not null".into()));
             }
             Ok(c)
         }
@@ -661,7 +674,7 @@ fn cycles_terminate_and_invalid_inputs_are_errors() {
     view.reference(&row(1), row(2), 1, OnDelete::Cascade);
     view.reference(&row(2), row(1), 1, OnDelete::Cascade);
     assert!(removal_orders(&view).removed.is_empty());
-    view.checks.entry(row(2)).or_default().failed_checks.insert("fail".into());
+    view.checks.entry(row(2)).or_default().failed.insert(crate::SchemaPart::Check("fail".into()));
     assert_eq!(removal_orders(&view).removed.len(), 2);
     view.reference(&row(1), row(2), 2, OnDelete::Cascade);
     assert!(matches!(removals(&view), Err(MergeError::ParentGeneration(2))));

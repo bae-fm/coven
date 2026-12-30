@@ -38,7 +38,7 @@ def hidden : EntryInputs Unit Unit where
   rows := [()]
   present _ := true
   refs _ := []
-  checkFails _ := true
+  schemaFails _ := true
   inDeletedCircle _ := none
   claims _ := []
   rank _ := 0
@@ -89,14 +89,14 @@ def blueLoss : LossRecord Nat Nat String :=
 
 def wholeLoss : LossRecord Nat Nat String :=
   ⟨7, 1, none, fun c => if c = "color" then some 2 else if c = "title" then some 1 else none,
-    .rules [.check]⟩
+    .rules [.schema]⟩
 
 theorem dropped_schema_keeps_losses :
     (freezeDropped (fun _ => true) (.active blueLoss)).record.column = some "color" ∧
     (freezeDropped (fun _ => true) (.active blueLoss)).record.values "color" = some 2 ∧
     (freezeDropped (fun _ => true) (.active blueLoss)).record.cause = .write 3 ∧
     (freezeDropped (fun _ => true) (.active wholeLoss)).record.values "title" = some 1 ∧
-    (freezeDropped (fun _ => true) (.active wholeLoss)).record.cause = .rules [.check] := by decide
+    (freezeDropped (fun _ => true) (.active wholeLoss)).record.cause = .rules [.schema] := by decide
 
 /-! §19.4: snapshot covers 0, writes 1 and 2 read only old history, and write
 3 read the kept reset as well as write 2. The author can have applied 1 and 2

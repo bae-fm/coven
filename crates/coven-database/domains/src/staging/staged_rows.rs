@@ -170,7 +170,7 @@ pub fn staged_rows(database: &StoreSql) -> Result<Vec<RowId>, DbError> {
 }
 
 /// The merged values of an installed row: each value its cells give.
-pub(crate) fn installed_values(
+pub fn installed_values(
     db: &StoreSql,
     schema: &coven_database_base::schema::Schema,
     row: &RowId,
@@ -214,24 +214,23 @@ pub fn claim_holders(
     value: &[coven_format::value::Value],
 ) -> Result<Vec<RowId>, DbError> {
     let layout = TableLayout::new(schema, table);
-    let condition = unique
-        .expressions
+    let condition = layout
+        .claimed(unique)
         .iter()
         .enumerate()
-        .map(|(n, expression)| format!("({expression})=?{}", n + 2))
+        .map(|(n, expression)| format!("{expression}=?{}", n + 2))
         .collect::<Vec<_>>()
         .join(" AND ");
     let mut parameters = vec![sqlive::rusqlite::types::Value::from(audience)];
     parameters.extend(value.iter().map(sql_value));
     Ok(db.query(
         &format!(
-            "SELECT {} FROM {} AS {} WHERE {}=?1 AND {}=1 AND ({}) AND {condition}",
+            "SELECT {} FROM {} AS {} WHERE {}=?1 AND {}=1 AND {condition}",
             layout.column("key"),
             layout.installed(),
             identifier(&table.name),
             layout.column("audience"),
             layout.column("present"),
-            unique.predicate
         ),
         params_from_iter(parameters),
         |r| Ok(RowId { table: table.name.clone(), key: r.get(0)?, audience: audience.clone() }),
