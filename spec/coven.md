@@ -12509,6 +12509,11 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   names a file can need one; a store with no such table skips the walk. In
   one of albums and tracks, a move of every album took 59 statements for
   each track it carried with the walk and 49 without.
+- **Applying a change takes time in proportion to its rows.** Applying keeps
+  a received write's records beside it and takes them one at a time, by table
+  and key, each read seeking past the last one taken. A read that steps past
+  the records already done makes a change cost the square of its rows: in a
+  restore of bae's library, one write of 14,961 rows took 16 s that way.
 - **Applying a streamed write keeps only the rows it used last.** Merging
   and putting back a region reads each row's merge state and evaluation
   several times, and a region can be the whole write, so it keeps the rows it
@@ -12540,6 +12545,11 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
 Tests count requests, bytes, custody derivations, decoding and durable commits.
 They cover reopening, contention, interrupted reads, blocked slots and floor
 changes.
+
+A test of what applying a change costs compares two CPU times, each counted
+on the thread that applies the slot, from the start of the call to its end
+(`WorkCounts`). Counting time, not coven's own steps, catches work that grows
+for a reason the test doesn't know of.
 
 ### 22. What's proved and what isn't
 

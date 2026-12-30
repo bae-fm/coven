@@ -25,6 +25,10 @@ pub struct WorkCounts {
     /// Reads of what a transaction can't change: the schema version, SQLite's
     /// schema cookie, and synced columns' and foreign keys' registered ids.
     pub constant_reads: usize,
+    /// The CPU time that the threads applying slots used inside those calls,
+    /// whatever ran on them: `coven_foundation::test_work::thread_cpu`'s
+    /// unit.
+    pub apply_cpu: u64,
     /// SQLite virtual machine steps the app's statements ran in `query` and
     /// `query_row`, in reads, live queries' runs, writes and migrations.
     pub app_read_steps: usize,
@@ -58,6 +62,8 @@ pub struct StoreWork {
     pub published_rows: usize,
     /// Rows a removal view evaluated.
     pub evaluated_rows: usize,
+    /// CPU time of the threads applying slots.
+    pub apply_cpu: u64,
     /// Reads of the schema version and of synced columns' and foreign
     /// keys' registered ids.
     pub(crate) constant_reads: usize,
@@ -91,6 +97,7 @@ impl WorkCounter {
             published_rows: store.published_rows,
             evaluated_rows: store.evaluated_rows,
             constant_reads: store.constant_reads + connections.cookie_reads,
+            apply_cpu: store.apply_cpu,
             app_read_steps: connections.app_read_steps,
             app_read_statements: connections.app_read_statements,
             app_write_steps: connections.app_write_steps,

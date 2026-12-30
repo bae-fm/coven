@@ -159,51 +159,53 @@ impl StoreDatabase {
                     )?;
                 }
             }
-            let started = inner.clock.elapsed();
-            inner.inputs.prepare(|inputs| {
-                let slot = incoming.slot;
-                let incoming = incoming.prepare(inputs)?;
-                let prepared = inner.clock.elapsed();
-                let reader = inner.access.database.reader()?;
-                let applied = inner.with_files("apply a slot", |writer, call, files| {
-                    inner.access.with_leased(&reader, |reader, reader_call| {
-                        coven_database_base::transaction_constants::read_with_constants(
-                            reader,
-                            reader_call,
-                            || {
-                                coven_database_base::write_schema::prepare_evaluators(
-                                    reader,
-                                    &inner.access.write_schema,
-                                )?;
-                                coven_database_base::transaction_constants::schema_version(
-                                    reader,
-                                    reader_call,
-                                )?;
-                                coven_database_transactions::slots::sequence_apply::apply::<P>(
-                                    writer,
-                                    call,
-                                    reader,
-                                    reader_call,
-                                    &inner.access.write_schema,
-                                    incoming,
-                                    &writers,
-                                    files,
-                                    inner.raise_operation.as_deref(),
-                                    inner.joining_write.as_deref(),
-                                    inner.clock.now(),
-                                    authenticate,
-                                )
-                            },
-                        )
-                    })
-                });
-                tracing::debug!(
-                    slot = slot.get(),
-                    preparing = ?(prepared - started),
-                    applying = ?(inner.clock.elapsed() - prepared),
-                    "applied slot"
-                );
-                applied
+            inner.access.tests.timing_apply(|| {
+                let started = inner.clock.elapsed();
+                inner.inputs.prepare(|inputs| {
+                    let slot = incoming.slot;
+                    let incoming = incoming.prepare(inputs)?;
+                    let prepared = inner.clock.elapsed();
+                    let reader = inner.access.database.reader()?;
+                    let applied = inner.with_files("apply a slot", |writer, call, files| {
+                        inner.access.with_leased(&reader, |reader, reader_call| {
+                            coven_database_base::transaction_constants::read_with_constants(
+                                reader,
+                                reader_call,
+                                || {
+                                    coven_database_base::write_schema::prepare_evaluators(
+                                        reader,
+                                        &inner.access.write_schema,
+                                    )?;
+                                    coven_database_base::transaction_constants::schema_version(
+                                        reader,
+                                        reader_call,
+                                    )?;
+                                    coven_database_transactions::slots::sequence_apply::apply::<P>(
+                                        writer,
+                                        call,
+                                        reader,
+                                        reader_call,
+                                        &inner.access.write_schema,
+                                        incoming,
+                                        &writers,
+                                        files,
+                                        inner.raise_operation.as_deref(),
+                                        inner.joining_write.as_deref(),
+                                        inner.clock.now(),
+                                        authenticate,
+                                    )
+                                },
+                            )
+                        })
+                    });
+                    tracing::debug!(
+                        slot = slot.get(),
+                        preparing = ?(prepared - started),
+                        applying = ?(inner.clock.elapsed() - prepared),
+                        "applied slot"
+                    );
+                    applied
+                })
             })
         })
         .await

@@ -115,26 +115,23 @@ pub fn stage(
     let write = merge_fields::encode_write_id(&header.position)?;
     for audience in opened {
         // One record at a time, past the last: admitting it updates its row.
-        let mut last: Option<(String, Vec<u8>)> = None;
+        // Before the first, the last is below every record, since no table's
+        // name is empty. The row value alone bounds the read, so SQLite seeks
+        // past the records already done.
+        let mut last = (String::new(), Vec::<u8>::new());
         let next = format!(
             "SELECT table_name,key,record FROM {records} WHERE write_id=?1 AND audience=?2
-             AND (?3 IS NULL OR (table_name,key)>(?3,?4)) ORDER BY table_name,key LIMIT 1",
+             AND (table_name,key)>(?3,?4) ORDER BY table_name,key LIMIT 1",
             records = records_table(header)
         );
         while let Some((table, key, bytes)) = database
-            .query(
-                &next,
-                params![
-                    write,
-                    audience,
-                    last.as_ref().map(|(t, _)| t),
-                    last.as_ref().map(|(_, k)| k)
-                ],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, Vec<u8>>(2)?)),
-            )?
+            .query(&next, params![write, audience, last.0, last.1], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, Vec<u8>>(2)?))
+            })?
             .pop()
         {
-            let (table, key) = &*last.insert((table, key));
+            last = (table, key);
+            let (table, key) = &last;
             let mut part = WritePart {
                 audience: audience.clone(),
                 rows: Vec::new(),

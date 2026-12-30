@@ -96,6 +96,10 @@ name = "composite_references"
 required-features = ["test-utils"]
 
 [[test]]
+name = "apply_cost"
+required-features = ["test-utils"]
+
+[[test]]
 name = "sequence_apply"
 required-features = ["test-utils"]
 [[test]]

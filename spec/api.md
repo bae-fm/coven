@@ -4382,6 +4382,12 @@ let moved = handle
   also counts the footprints sqlive builds, each of which says what one
   statement lets its live query narrow, and the sources, cores and edges they
   hold (`WorkCounts`).
+- *What applying a change costs, in tests.* With the test-utils feature,
+  `test_track_work` also counts the CPU time that each thread applying a slot
+  uses inside that call, on every connection it uses (`apply_cpu`). A test
+  that applies a change of few rows and one of many, or the same change under
+  a small schema and a large one, fails when the time grows with more than
+  the change.
 - *A statement's bound parameters, in tests.* With the test-utils feature,
   `test_limit_bound_parameters` lowers the most parameters one statement can
   bind, on the writer and every reader, from SQLite's limit of 32,766 to the
@@ -5087,6 +5093,9 @@ pub struct WorkCounts {
     /// Reads of what a transaction can't change: the schema version,
     /// SQLite's schema cookie, and synced columns' and foreign keys' ids.
     pub constant_reads: usize,
+    /// The CPU time that the threads applying slots used inside those calls:
+    /// nanoseconds on Unix, CPU cycles on Windows.
+    pub apply_cpu: u64,
     /// SQLite steps the app's statements ran in `query` and `query_row`, in
     /// reads, live queries' runs, writes and migrations.
     pub app_read_steps: usize,

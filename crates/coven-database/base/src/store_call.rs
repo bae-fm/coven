@@ -74,6 +74,24 @@ impl TestRecords {
         }
     }
 
+    /// Run `apply`, which applies a slot on this thread, counting the CPU
+    /// time the thread uses for it.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn timing_apply<R>(&self, apply: impl FnOnce() -> R) -> R {
+        let before = coven_foundation::test_work::thread_cpu();
+        let applied = apply();
+        let used = coven_foundation::test_work::thread_cpu() - before;
+        self.record_work(|work| work.apply_cpu += used);
+        applied
+    }
+
+    /// Run `apply`, which applies a slot: a build without tests counts
+    /// nothing.
+    #[cfg(not(any(test, feature = "test-utils")))]
+    pub fn timing_apply<R>(&self, apply: impl FnOnce() -> R) -> R {
+        apply()
+    }
+
     /// Call `callback` at each point a write on `writer` passes from now on:
     /// sqlive's as it commits, and coven's after.
     #[cfg(any(test, feature = "test-utils"))]

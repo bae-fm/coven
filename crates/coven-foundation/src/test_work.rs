@@ -100,6 +100,32 @@ fn record(update: impl FnOnce(&mut Counts, bool)) {
     });
 }
 
+/// The CPU time this thread has used, in nanoseconds on Unix and in CPU
+/// cycles on Windows, which keeps no finer clock of a thread's time. A test
+/// compares the costs of two calls on one machine by it.
+#[cfg(unix)]
+pub fn thread_cpu() -> u64 {
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    let seconds = u64::try_from(time.tv_sec).expect("a thread's CPU time isn't negative");
+    let nanos = u64::try_from(time.tv_nsec).expect("a clock's nanoseconds aren't negative");
+    seconds * 1_000_000_000 + nanos
+}
+
+/// The CPU time this thread has used, in nanoseconds on Unix and in CPU
+/// cycles on Windows, which keeps no finer clock of a thread's time. A test
+/// compares the costs of two calls on one machine by it.
+#[cfg(windows)]
+pub fn thread_cpu() -> u64 {
+    use windows_sys::Win32::System::Threading::GetCurrentThread;
+    use windows_sys::Win32::System::WindowsProgramming::QueryThreadCycleTime;
+    let mut cycles = 0;
+    // SAFETY: the pseudo-handle names the calling thread, and `cycles` is a
+    // live `u64` the call writes.
+    let read = unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut cycles) };
+    assert_ne!(read, 0, "Windows reads the running thread's cycles");
+    cycles
+}
+
 /// Record entry to a binary decoder.
 pub fn decode() {
     record(|counts, _| counts.decodes += 1);
