@@ -3643,6 +3643,10 @@ change the table's rows directly:
 Every member may change the rows of a table with neither declaration. A table
 has at most one of the two: the later call replaces the earlier one.
 
+The declaration limits what a person changes through the app. A breaking
+migration may change every row of both kinds of table, whichever member's
+device runs it (below).
+
 This is for authenticity, not secrecy: "Ana rated this" really was Ana, and a
 setting of the whole library that only admins may change was changed by an
 admin. A change that the declaration forbids is refused on every device and
@@ -3666,8 +3670,8 @@ member who created the row, never from an app column the app could change.
   already owns that key, the queued changes are checked against that owner before
   their effects count.
 - Coven keeps the creating write's member through deletion, dismissal of a lost
-  value, schema conversion and snapshots. Renaming a table or key doesn't make the
-  migration's author the row's creator.
+  value, schema conversion and snapshots. Renaming a table or a key column
+  doesn't make the migration's author the row's creator.
 
 **A snapshot proves it.** A device that loads a snapshot has no writes to check,
 so the snapshot carries signed evidence of who created each row of an owner
@@ -3681,6 +3685,30 @@ each present cell shows what a raise attested, or what its write signed, read
 through later renames and the app's converters (§18.6)
 ([`loaded_device_writes_next`](proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean)).
 
+**A migration needs no permission.** Ana's note 42 is in an owner table, and
+version 2 of the app sets every title to upper case. Ben, a plain member,
+updates first. His phone changes the title of note 42 too, though he may not
+edit it: each member's app runs the same migration over the rows that the member
+can read, and Ana's would do the same. So a device asks for no role and no
+ownership for what its own migration changed. The other checks apply: such a
+change is lost when it used the value of a change that didn't count (§9.5).
+
+- **His raise gives every device the result.** Other devices take the changes
+  from the raise's snapshot, and take none from a slot. A write that says it is
+  a migration and carries row changes is damaged (§18.4). Any other write needs
+  the table's permission
+  ([`received_needs_permission`](proofs/merge/CovenMerge/Ownership.lean)).
+- **A demotion doesn't undo it.** Ana demotes Ben after his migration ran and
+  before its write lands. The rows of the admin tables stay migrated.
+- **A row that a migration inserts belongs to the member whose raise counts.**
+  Ana's and Ben's migrations both insert note 50, and Ben's raise lands first.
+  Note 50 is Ben's on every device.
+- **A new key makes a new row.** A migration that changes the key of note 42 to
+  142 deletes one row and inserts another. Coven can't tell that from a deleted
+  note and an unrelated new one, so note 142 belongs to Ben. An app that wants
+  each row to keep its owner keeps the keys. A row that a migration moves to
+  another audience under its key keeps its owner.
+
 **A table that gets owners later.** Ana's app version 2 declares notes
 `owner_only()`, a breaking change (§18.1). Before it, any member could change a
 note, and Dan's phone, which loaded an old snapshot, has no signed evidence of
@@ -3688,14 +3716,23 @@ who made each one. A loader of a later snapshot of the raised store would refuse
 it without a statement it can check. So the member whose device raises the store
 states it: the raise's snapshot says who created each note and set each cell so
 far, and the raise's announcement, which they sign, fixes that statement.
-Members trust the signer of a raise for exactly this: who created each row and
-set each present cell of the tables the raise gives owners, as of the raise's
-snapshot. That signer can name any member there, themselves included, and every
-device takes it. They can't change the statement afterwards, and it says nothing
-about a table that already had owners. Each later snapshot carries it on, and a
-loader checks it against the announcement, so a later snapshot's signer can't
-change it either
+Members trust the signer of a raise for who created each row and set each
+present cell of the tables the raise gives owners, as of the raise's snapshot.
+That signer can name any member there, themselves included, and every device
+takes it. They can't change the statement afterwards. Each later snapshot
+carries it on, and a loader checks it against the announcement, so a later
+snapshot's signer can't change it either
 ([`owner_true`](proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean)).
+
+**What else members trust that signer for.** In a table that already had owners,
+and in an admin table, the raise's signer tells the other members what the
+migration did to the rows. A signer who lies could put values of their own into
+Ana's note 42. A loader accepts a claim that a migration write made a change
+from that write's signed header alone ([format.md
+D7.5](format.md#d75-write-evidence-section-6)), whichever member wrote it. So the
+signer could also name Ana's own migration write as the one that set the values,
+or theirs as the one that created the note, and so could the signer of a later
+snapshot. No snapshot proves who set a value in an admin table.
 
 **Who counts as an admin.** A write's author counts as an admin when their
 member holds the admin role in the state just before the write's slot: the state
@@ -3851,10 +3888,12 @@ row it is `InvalidForeignKeyEffect`.
   taken out has its ordinary lost-value record naming the causes, and comes back
   when the last cause goes. The `SET DEFAULT` refusal (§9.1) applies. Neither
   declaration adds another schema restriction.
-- **Every device decides the same.** Owner and admin permissions and verified
-  foreign-key effects are checked on every device from the same authenticated
-  inputs, including after a reload. Each device applies slots in order, so each
-  judges a write against the same roles.
+- **Every device decides the same about a change that a slot brings.** Owner and
+  admin permissions and verified foreign-key effects are checked on every device
+  from the same authenticated inputs, including after a reload. Each device
+  applies slots in order, so each judges a write against the same roles. The
+  device that ran a migration checks no permission for that migration's changes,
+  and no other device judges them (above).
 
 ---
 
@@ -10237,6 +10276,12 @@ circle another result than a member who held both
 ([`cross_read_rebuild_differs`](proofs/sequence/CovenSequence/CircleRaise.lean)),
 which is why the rule stands. Coven checks it as the migration runs (§18.3).
 
+**Keep the keys of rows that have owners.** An app's breaking migration may
+change the rows of every owner and admin table (§9.6). In an owner table, a row
+under a new key is a new row, which belongs to the member whose raise counts.
+Coven refuses no such migration: it can't tell a new key from a deleted row and
+an unrelated new one.
+
 #### 18.2 Additions
 
 Writes from devices on older versions still apply everywhere; they just don't set
@@ -10613,10 +10658,14 @@ Ana's migration renames `title` to `name` and fills a new column `slug` from it.
 Each note's `name` keeps the write that last set its title, and each `slug` is set
 by the migration write.
 
-**A migration that writes into a deleted circle fails.** A migration is the app
-writing, so a row it puts in a deleted circle is refused as a local write there
-is: the open that runs it fails with `DeletedCircle` (§15.9) and the database
-stays at its version. Taking the row out quietly would hide the app's mistake.
+**A migration that writes into a deleted circle fails.** No device can show a row
+of a deleted circle, so the open that runs the migration fails with
+`DeletedCircle` (§15.9) and the database stays at its version. Taking the row out
+quietly would hide the app's mistake.
+
+**A migration may change rows that its member may not edit.** The device that
+runs it checks no owner and no role for its changes, and neither does a rebuild
+(§9.6).
 
 **The migration write carries no row changes in its slot.** Its record in a writes
 slot names the migration and holds nothing else; its changes reach other devices
@@ -15724,7 +15773,8 @@ Write-ups explain each model and state its assumptions:
 | Later claims, updates, deletion, re-adding and audience moves keep the creator | `later_claim_preserves_creator`, `move_preserves_owner`, `retained_creator` | `proofs/sequence/CovenSequence/Owners.lean` | §9.6 |
 | A creation still in the queue is provisional: among the creations a device holds, it picks the owner every receiver picks once its queued creations land, and a published creation owns the key before every queued one, so queued changes are checked against that owner | `provisional_owner_lands`, `published_owner_first` | `proofs/sequence/CovenSequence/Owners.lean` | §9.6 |
 | A kept foreign-key effect on an owned row traces back to an authorized direct change in the same write | `derived_root_authorized` | `proofs/merge/CovenMerge/OwnerAdmission.lean` | §9.6 |
-| A kept direct change of an admin table's row was written by a member who was an admin just before the write's slot, whoever created the row. A member demoted before the slot has the change refused with that cause, while the write's other changes apply; a member promoted before it has the change kept | `statement_admin`, `every_applied_statement_admin`, `demoted_loss`, `demoted_keeps_unrelated`, `promoted_applies` | `proofs/merge/CovenMerge/OwnerAdmission.lean`; `proofs/merge/CovenMerge/OwnerFilterExamples.lean` | §9.6 |
+| A kept direct change of an admin table's row that a slot brought was written by a member who was an admin just before the write's slot, whoever created the row. A member demoted before the slot has the change refused with that cause, while the write's other changes apply; a member promoted before it has the change kept | `statement_admin`, `every_applied_statement_admin`, `demoted_loss`, `demoted_keeps_unrelated`, `promoted_applies` | `proofs/merge/CovenMerge/OwnerAdmission.lean`; `proofs/merge/CovenMerge/OwnerFilterExamples.lean` | §9.6 |
+| *Body.* What a device's own migration changed needs no permission on that device, and is lost when it used a dropped source. A write that another device made gets no such exemption, whatever it says of itself, and neither does this device's own once a shared state replaced the migration's rows | `own_migration_kept`, `own_migration_source_dropped`, `received_needs_permission`, `replaced_needs_permission` | `proofs/merge/CovenMerge/OwnerAdmission.lean`; `proofs/merge/CovenMerge/Ownership.lean` | §9.6, §18.4 |
 | An accepted effect is one the schema actually implies | `no_forged_effect` | `proofs/merge/CovenMerge/ForeignKeyActions.lean` | §9.6 |
 | An action's delete carries exactly the values its replaced setters wrote: a delete with any other old values is refused | `delete_old_mismatch_refused` | `proofs/merge/CovenMerge/ForeignKeyActions.lean` | §9.6 |
 | A column read in full was a reference when its setter wrote it: every cell of a state, in a column the state's schema reads as a reference, was set by a write that wrote it as one. Counting a write keeps this when each reference column it sets was one under its own version (its own version, additions since, or a converter that keeps references); an addition keeps it; a breaking migration's write keeps it at the new version, since it sets every column whose references change in every present row; dropping tables and columns keeps it | `write_keeps`, `addition_fits`, `addition_keeps`, `migration_keeps`, `drop_keeps` | `proofs/merge/CovenMerge/ReferenceSetters.lean` | §9.6, §18.4 |

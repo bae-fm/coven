@@ -3,7 +3,8 @@ use coven_database::test_support::judging::{deliver, member, value, Pair, ANA, B
 use coven_database::test_support::records;
 use coven_database::test_support::{count, sql};
 use coven_database::test_support::{database_error, TestStore};
-use coven_database_base::{DbError, RowAuthorizationFailure, RowIdentity, SyncedTable};
+use coven_database_base::{DbError, OldWrites, RowAuthorizationFailure, RowIdentity, SyncedTable};
+use coven_database_transactions::Migration;
 use coven_format::admin::MemberRole;
 
 /// An admin-only `settings` table whose rows may point at a `groups` row any
@@ -187,4 +188,50 @@ async fn a_demotion_refuses_the_demoted_admins_queued_write() {
     ));
     assert_eq!(records(&db).len(), queued);
     db.close().await.unwrap();
+}
+
+/// Ana's note is in a table that `limited` declares. Ben, a plain member, reads
+/// it, and his app migrates every title to upper case. His phone shows the new
+/// title before his migration's write lands and after it (§9.6).
+async fn a_members_migration_stays_once_its_write_lands(limited: fn(SyncedTable) -> SyncedTable) {
+    const NOTES: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL)";
+    let ids = coven_foundation::id_source::SequentialIds::new();
+    let (ana_store, ben_store) = (TestStore::with_ids(&ids), TestStore::with_ids(&ids));
+    let tables = || vec![limited(SyncedTable::new("notes", RowIdentity::SharedKey))];
+    let ana = ana_store.schema(tables(), NOTES).await.unwrap();
+    let ben = ben_store.schema(tables(), NOTES).await.unwrap();
+    for db in [&ana, &ben] {
+        TestStore::register(db, ana_store.device(), ANA);
+        TestStore::register(db, ben_store.device(), BEN);
+        set_role(db, ANA, MemberRole::Admin);
+    }
+    sql(&ana, "INSERT INTO notes VALUES('n','first')").await.unwrap();
+    ben.receive(records(&ana).remove(0).into()).await.unwrap();
+    ben.close().await.unwrap();
+    let migrations = vec![
+        Migration::addition(1, "schema", NOTES),
+        Migration::breaking(
+            2,
+            "upper",
+            "UPDATE notes SET title=upper(title)",
+            OldWrites::Drop,
+            tables(),
+        ),
+    ];
+    let ben = ben_store.builder(tables(), migrations).open().await.unwrap();
+    let title = || value(&ben, "SELECT title FROM notes");
+    assert_eq!(title(), Some("FIRST".into()));
+    coven_database::test_support::publish(&ben).await.unwrap();
+    assert_eq!(title(), Some("FIRST".into()));
+    assert_eq!(ben.lost_values().await.unwrap(), []);
+    for db in [ana, ben] {
+        db.close().await.unwrap();
+    }
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_members_migration_stays_once_its_write_lands;
+    a_members_migration_of_an_owner_table_stays_once_its_write_lands(SyncedTable::owner_only);
+    a_members_migration_of_an_admin_table_stays_once_its_write_lands(SyncedTable::admin_only);
 }

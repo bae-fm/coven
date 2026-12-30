@@ -127,7 +127,10 @@ impl SyncedTable {
     /// delete it (§9.6). Shared-trigger targets count as direct writes;
     /// foreign-key actions from authorized changes may still reach the row.
     /// No app owner column is needed. Changing a table's write permission
-    /// is a breaking schema change (§18.1).
+    /// is a breaking schema change (§18.1). A breaking migration may change
+    /// every row, whichever member's device runs it. A row that it gives a new
+    /// key belongs to the member whose device raises the schema, so keep the
+    /// keys of rows that are to keep their owners.
     pub fn owner_only(mut self) -> Self {
         self.permission = WritePermission::Owner;
         self
@@ -137,7 +140,8 @@ impl SyncedTable {
     /// insert, update or delete its rows, whoever created them (§9.6).
     /// Shared-trigger targets count as direct writes; foreign-key actions
     /// from authorized changes may still reach the row. Changing a table's
-    /// write permission is a breaking schema change (§18.1).
+    /// write permission is a breaking schema change (§18.1). A breaking
+    /// migration may change every row, whichever member's device runs it.
     pub fn admin_only(mut self) -> Self {
         self.permission = WritePermission::Admin;
         self

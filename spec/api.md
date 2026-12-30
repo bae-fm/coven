@@ -3513,12 +3513,17 @@ impl SyncedTable {
     /// Only each row's original creating member may directly update or delete
     /// it. Shared-trigger targets count as direct writes; exact foreign-key
     /// consequences are verified separately (§9.6). No app owner column is needed.
+    /// A breaking migration may change every row, whichever member's device
+    /// runs it. A row that it gives a new key belongs to the member whose
+    /// device raises the schema, so keep the keys of rows that are to keep
+    /// their owners.
     pub fn owner_only(self) -> Self;
 
     /// Only a member who is an admin as of the write's slot may directly
     /// insert, update or delete its rows, whoever created them. Shared-trigger
     /// targets count as direct writes; exact foreign-key consequences are
-    /// verified separately (§9.6).
+    /// verified separately (§9.6). A breaking migration may change every row,
+    /// whichever member's device runs it.
     pub fn admin_only(self) -> Self;
 
     /// Root audience column: bind Audience or CircleId; NULL and

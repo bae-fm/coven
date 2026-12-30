@@ -92,6 +92,7 @@ impl<'a> Interpreter<'a> {
             return Ok(interpreter);
         }
         let boundaries = crate::slots::write_boundary::WriteBoundary::judging(database)?;
+        let mut migrated = BTreeSet::new();
         for audience in audiences {
             // The part's direct admission before its changes' sources are followed.
             let captured = coven_database_domains::history::own_states::captured(
@@ -106,6 +107,7 @@ impl<'a> Interpreter<'a> {
             let judged = match (verdict, captured) {
                 (Some(ChangeVerdict::Ignored(entry)), _) => PartAdmission::Ignored(entry),
                 (_, Some(Captured::Migration)) => {
+                    migrated.insert(audience.clone());
                     PartAdmission::Judged(Interpretation::Captured(header.schema_version))
                 }
                 (_, Some(Captured::Read(rows)))
@@ -207,7 +209,11 @@ impl<'a> Interpreter<'a> {
             database,
             call,
             schema,
-            coven_database_domains::judging::judge::Originals::Staged { database, header },
+            coven_database_domains::judging::judge::Originals::Staged {
+                database,
+                header,
+                migrated: &migrated,
+            },
         )?;
         interpreter.verdicts = verdicts(database, header, &judgement, sources, &fixed)?;
         Ok(interpreter)

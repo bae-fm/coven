@@ -12,6 +12,11 @@
 //! the receiver's current rows. Every other step is direct, as a statement or
 //! a shared trigger is.
 //!
+//! A device that judges the records of a migration it ran asks for no
+//! permission: the app's own code made those changes, over the rows of every
+//! member (§9.6, Lean `Policy.ownMigration`). The rest is judged as for any
+//! write.
+//!
 //! A row change passes when the author may change the row of every direct
 //! step, every action reaches a direct step on such a row, a row only actions
 //! changed has exactly their combined effect as its net change, and a row
@@ -32,10 +37,10 @@ use coven_format::loss::AuthorizationFailure;
 use coven_format::merge_fields;
 use coven_format::value::Value;
 use coven_format::write::{Half, OriginalRow, PartRecord, Step, WriteHeader, WriteRecord};
-use coven_merge::{Change, ColumnValue, Operation, RowId};
+use coven_merge::{Audience, Change, ColumnValue, Operation, RowId};
 pub use place::Place;
 use sqlive::rusqlite::params;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One step as the index keeps it: enough to find a parent's last operation
 /// and a key update's other half without holding column values.
@@ -82,7 +87,7 @@ pub struct StepIndex {
     /// Each row's steps.
     pub rows: BTreeMap<RowId, IndexedRow>,
     /// Rows the write changed beyond what their steps did.
-    pub unstepped: std::collections::BTreeSet<RowId>,
+    pub unstepped: BTreeSet<RowId>,
     sequences: BTreeMap<u32, Vec<RowId>>,
     /// The first delete of each table's rows: no reference into a table can
     /// act before it.
@@ -180,6 +185,9 @@ pub enum Originals<'a> {
         database: &'a StoreSql,
         /// Its header.
         header: &'a WriteHeader,
+        /// The audiences whose own state here the write's changes made, as this
+        /// device's migration (`own_states::captured`).
+        migrated: &'a BTreeSet<Audience>,
     },
     /// The author's own write, held whole as it is queued, its records
     /// retained from it a moment before.
@@ -195,13 +203,22 @@ impl Originals<'_> {
         }
     }
 
+    /// Whether this device takes the write's changes in `audience` from the
+    /// records of its own migration.
+    fn migrated(&self, audience: &Audience) -> bool {
+        match self {
+            Self::Staged { migrated, .. } => migrated.contains(audience),
+            Self::Held(_) => false,
+        }
+    }
+
     /// Visit each original record, in any order.
     pub fn visit(
         &self,
         mut visit: impl FnMut(OriginalRow) -> Result<(), DbError>,
     ) -> Result<(), DbError> {
         match self {
-            Self::Staged { database, header } => visit_write(database, header, visit),
+            Self::Staged { database, header, .. } => visit_write(database, header, visit),
             Self::Held(record) => {
                 for record in record.parts.iter().flat_map(|part| part.records()) {
                     visit(match record {
@@ -288,7 +305,7 @@ pub fn judge(
         chain.reverse();
         chain
     };
-    let causes: std::collections::BTreeSet<RowId> = actions
+    let causes: BTreeSet<RowId> = actions
         .keys()
         .flat_map(|(row, sequence)| chain(row, *sequence))
         .map(|(row, _)| row)
@@ -300,6 +317,10 @@ pub fn judge(
         header.position.device,
         header.schema_version,
     )?;
+    let mut denial = |row: &RowId| match originals.migrated(&row.audience) {
+        true => Ok(None),
+        false => permissions.denial(row),
+    };
     let mut rows = BTreeMap::new();
     for (row, shape) in &shapes {
         let derived: Vec<u32> = shape
@@ -309,14 +330,14 @@ pub fn judge(
             .filter(|sequence| actions.contains_key(&(row.clone(), *sequence)))
             .collect();
         let direct = shape.normalized || derived.len() < shape.steps.len();
-        let denial = permissions.denial(row)?;
-        let refuse = || match denial {
+        let denied = denial(row)?;
+        let refuse = || match denied {
             Some(denial) => denial.failure(),
             None => AuthorizationFailure::InvalidForeignKeyEffect,
         };
         let mut check = Ok(());
         // A direct target needs the author's own permission (`statement_allowed`).
-        if direct && denial.is_some() {
+        if direct && denied.is_some() {
             check = Err(refuse());
         }
         // An action's steps justify effects on other rows only when the row's
@@ -328,7 +349,7 @@ pub fn judge(
         for sequence in derived {
             let chain = chain(row, sequence);
             // Every action reaches an authorized direct root (`derived_roots_authorized`).
-            if check.is_ok() && permissions.denial(&chain[0].0)?.is_some() {
+            if check.is_ok() && denial(&chain[0].0)?.is_some() {
                 check = Err(refuse());
             }
             chains.push((sequence, chain));

@@ -395,6 +395,11 @@ track that Ana's review points at: with cascade, Ben's write deletes the review
 too, and every device checks that this deletion is exactly what the schema says
 Ben's delete causes. Ben can never edit Ana's review directly.
 
+A [breaking migration](/docs/schema-evolution#breaking-changes-and-the-raise)
+may change every row, whichever member's device runs it. A row that it gives a
+new key is a new row, and belongs to the member whose device raises the schema,
+so keep the keys of rows that are to keep their owners.
+
 [Members and profiles](/docs/profiles) uses an owner table to keep each
 member's profile in that member's hands.
 
@@ -415,4 +420,5 @@ every device refuses her change and keeps it as a lost value
 (`Replacement::NotAuthorized` with `RowAuthorizationFailure::NotAdmin`). On the
 author's own device, a write by a member who isn't an admin fails with
 `DbError::NotAdmin` and commits nothing. Foreign-key actions caused by an
-authorized change still apply, as they do on owner tables.
+authorized change still apply, as they do on owner tables, and a breaking
+migration may change every row, whichever member's device runs it.

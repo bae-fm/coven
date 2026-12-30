@@ -68,7 +68,9 @@ Within that trust, two things are still checked:
 
 - **Who wrote what.** Every slot is signed, and a table declared
   [`owner_only`](/docs/merge#owner-tables) keeps each row's changes to its
-  creator, so "Ana rated this" really was Ana.
+  creator, so "Ana rated this" really was Ana. A breaking migration changes
+  rows of every owner, and the other members take its result from the member
+  whose device raises the schema.
 - **Circles.** A member outside a circle doesn't hold its key and can't read
   its rows or files. They do see that it exists, its name, who is in it, who
   writes to it, when and how much ([Circles](/docs/circles#what-other-members-can-see)).

@@ -1,6 +1,6 @@
 //! Who may change a synced table's rows directly (§9.6): any member, each
 //! row's owner, or a member who is an admin in the state just before the
-//! write's slot (Lean `Ownership.allowed`).
+//! write's slot (Lean `Ownership.tableAllows`).
 
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
@@ -86,7 +86,7 @@ impl<'a> Permissions<'a> {
     }
 
     /// Why the author may not change this row directly, if it may not
-    /// (Lean `!allowed`). A row no write has created yet is new, and its
+    /// (Lean `!tableAllows`). A row no write has created yet is new, and its
     /// creation is the author's.
     pub fn denial(&mut self, row: &RowId) -> Result<Option<Denial>, DbError> {
         if let Some(denial) = self.known.get(row) {

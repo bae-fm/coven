@@ -445,8 +445,8 @@ pub fn finish(
             &changed,
             &crate::local::file_write::Copied::new(),
         )?;
-        // A migration is the app writing: a row it writes into a deleted
-        // circle fails the open, as a local write there fails (§15.9, §18.4).
+        // No device can show a row of a deleted circle, and taking it out
+        // quietly would hide the app's mistake, so it fails the open (§18.4).
         // Its rows never reach `store_state_tables::check_membership`, since its
         // parts are cleared before it is queued, so this is their check.
         if let Some(circle) = changes.keys().find_map(|row| match row.audience {
