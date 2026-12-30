@@ -337,15 +337,20 @@ pub fn run<'a>(
             &names,
         )?;
         // The changes made before a stop are left out, also of a table that
-        // the run syncs again. So the run forgets such a table's records, as
-        // the run that stops it does, and the migration write states each of
-        // its rows, as for a table that starts to sync (§18.4).
+        // the run syncs again. So the run forgets the records of such a table
+        // that the last open declared, as the run that stops it does, and the
+        // migration write states each of its rows, as for a table that starts
+        // to sync (§18.4). A table in `started` has no record, and keeps its
+        // names, which find its rows as they were before the run.
         for (version, name) in &stops {
             let Some(again) =
                 coven_database_base::source_names::table(database, *version, name, supported)?
             else {
                 continue;
             };
+            if started.values().any(|name| name.eq_ignore_ascii_case(&again)) {
+                continue;
+            }
             for names in [&mut names, &mut baseline_names] {
                 names.tables.retain(|_, new| !new.eq_ignore_ascii_case(&again));
                 names.columns.retain(|(table, _), _| names.tables.contains_key(table));

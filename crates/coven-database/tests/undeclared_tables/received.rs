@@ -65,6 +65,21 @@ coven_foundation::test_cases! {
     on_a_device_that_skipped_the_release_that_created_it(Install::Skipped);
 }
 
+/// A removal leaves the removed device's later writes out on each device, so a
+/// change of the table among them passes.
+#[tokio::test]
+async fn a_change_that_a_removal_leaves_out_passes() {
+    let store = TestStore::new();
+    let db = leaving_out(&store, Install::New).await;
+    let change = insert_with_note();
+    remove_device(&db, change.header.position.device).await;
+    let applied = db.applied_slot().await.unwrap();
+    db.receive(change.into()).await.unwrap();
+    assert_eq!(db.applied_slot().await.unwrap(), applied + 1);
+    assert_eq!(count(&db, "SELECT count(*) FROM notes"), 0);
+    db.close().await.unwrap();
+}
+
 /// A new install whose app leaves the table out loads a snapshot with rows of
 /// it: the load stops, naming the table, and passes once the app declares it.
 #[tokio::test]

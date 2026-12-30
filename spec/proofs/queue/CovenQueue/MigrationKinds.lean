@@ -416,7 +416,8 @@ inductive Received where
   deriving DecidableEq, Repr
 
 /-- What a device whose app declares `newest` does with a change that was made
-at version `written` of the table that the device names `table`. -/
+at version `written` of the table that the device names `table`, in a part that
+no cut-off or reset leaves out. -/
 def receives (newest : Declarations) (stopped : Stopped) (written table : Nat) : Received :=
   if (stopped.lookup table).any (fun stop => decide (written < stop)) then .leftOut
   else if (newest.lookup table).isSome then .merged

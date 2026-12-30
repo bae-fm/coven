@@ -137,9 +137,9 @@ coven_foundation::test_cases! {
 }
 
 /// The tables are still device-local when the circle is deleted: the migration
-/// that starts syncing them takes the circle's rows out of them all the same.
-#[tokio::test]
-async fn the_tables_start_to_sync_after_a_deletion_while_local() {
+/// that starts syncing them takes the circle's rows out of them all the same,
+/// also when the same run stops syncing them and starts again.
+async fn the_tables_start_to_sync_after_a_deletion_while_local(run: Run) {
     let store = TestStore::new();
     let db = synced_with(&store, stopped()).await;
     fill(&db).await;
@@ -147,8 +147,26 @@ async fn the_tables_start_to_sync_after_a_deletion_while_local() {
     db.close().await.unwrap();
     let mut later = migrations();
     later.push(Migration::breaking(3, "start syncing", "", OldWrites::Drop, stopped()));
+    if let Run::StartsStopsAndStarts = run {
+        later.push(Migration::breaking(4, "stop syncing", "", OldWrites::Drop, all()));
+        later.push(Migration::breaking(5, "sync again", "", OldWrites::Drop, stopped()));
+    }
     let db = store.builder(all(), later).open().await.unwrap();
     assert_eq!(app_rows(&db), store_only());
     assert_eq!(lost_to_the_deletion(&db).await.len(), 2);
     db.close().await.unwrap();
+}
+
+/// What the run that syncs the tables does.
+#[derive(Clone, Copy)]
+enum Run {
+    Starts,
+    StartsStopsAndStarts,
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    the_tables_start_to_sync_after_a_deletion_while_local;
+    in_a_run_that_starts_them(Run::Starts);
+    in_a_run_that_starts_stops_and_starts_them(Run::StartsStopsAndStarts);
 }
