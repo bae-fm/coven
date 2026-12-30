@@ -929,17 +929,12 @@ theorem need_met {store a : Aud} {seq : Nat → Slot Aud Mem} {n : Nat} (hf : Fo
   obtain ⟨t, h0, h1, ht⟩ := (copy_carried store seq _ (s - 1)).mp sent
   exact ⟨t, h0, by omega, ht⟩
 
-/-- **A store key always has its copy first.** In every followed history, for
-every slot after creation and every store key it needs, each member has a copy
-sealed to its current sealing key below the slot: whatever raced, a member
-admitted mid-rotation or a replacement among a rotation's copies. An admitted
-member's copies sit in its admission's own slot, below every slot it reads. -/
-theorem store_copy_precedes_need {store : Aud} {seq : Nat → Slot Aud Mem} {n : Nat}
-    (hf : Follows store seq n) {s : Nat} (two : 2 ≤ s) (below : s ≤ n) {key : Key Aud}
-    (need : key ∈ (seq s).needs) (audience : key.audience = store) {m : Mem} {c : Nat}
-    (reads : (rosterAt store seq (s - 1)).current store m = some c) :
-    ∃ t, 0 < t ∧ t < s ∧ ⟨key, m, c⟩ ∈ carriedAt store seq t := by
-  refine need_met hf (fun k h1 h2 => ?_) two below need audience (audience ▸ reads)
+/-- Every replacement or recovery in a followed history comes from a member
+of the store (`allowed`), so none reaches the store from outside it. -/
+theorem store_inside {store : Aud} {seq : Nat → Slot Aud Mem} {n : Nat}
+    (hf : Follows store seq n) :
+    ∀ k, 2 ≤ k → k ≤ n → Inside (rosterAt store seq (k - 1)) store (seq k) := by
+  intro k h1 h2
   have yes := hf.2 k h1 h2
   cases hs : seq k with
   | entry author outer change =>
@@ -956,6 +951,18 @@ theorem store_copy_precedes_need {store : Aud} {seq : Nat → Slot Aud Mem} {n :
       exact fun _ => allow.1.1.1
     | _ => trivial
   | _ => trivial
+
+/-- **A store key always has its copy first.** In every followed history, for
+every slot after creation and every store key it needs, each member has a copy
+sealed to its current sealing key below the slot: whatever raced, a member
+admitted mid-rotation or a replacement among a rotation's copies. An admitted
+member's copies sit in its admission's own slot, below every slot it reads. -/
+theorem store_copy_precedes_need {store : Aud} {seq : Nat → Slot Aud Mem} {n : Nat}
+    (hf : Follows store seq n) {s : Nat} (two : 2 ≤ s) (below : s ≤ n) {key : Key Aud}
+    (need : key ∈ (seq s).needs) (audience : key.audience = store) {m : Mem} {c : Nat}
+    (reads : (rosterAt store seq (s - 1)).current store m = some c) :
+    ∃ t, 0 < t ∧ t < s ∧ ⟨key, m, c⟩ ∈ carriedAt store seq t :=
+  need_met hf (store_inside hf) two below need audience (audience ▸ reads)
 
 /-- **A circle's key has its copy first unless an outsider replaced or
 recovered a member.** When every replacement or recovery of a reader of an

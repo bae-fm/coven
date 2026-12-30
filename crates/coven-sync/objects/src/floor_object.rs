@@ -37,9 +37,8 @@ pub struct FloorObject {
 }
 
 /// What a floor routes to this member, read before any store key is held
-/// (§13). The scan position, the keys and whether a copy names another pair
-/// of the member all remain unauthenticated until the floor and its history
-/// authenticate.
+/// (§13). The scan position, the keys and what its copies name all remain
+/// unauthenticated until the floor and its history authenticate.
 pub struct FloorRouting {
     /// The floor's sealing key.
     pub key: coven_foundation::id_source::KeyId,
@@ -47,9 +46,8 @@ pub struct FloorRouting {
     pub first: coven_merge::Slot,
     /// The keys its copies routed to this member open.
     pub keys: Vec<snapshot_object::RoutedKey>,
-    /// Whether a copy names this member but a pair it doesn't hold, one
-    /// bound before or after its own (§12.3).
-    pub routed_past: bool,
+    /// What its copies say of this member.
+    pub naming: snapshot_object::Naming,
 }
 
 /// How many times a read follows a pointer that moved before its body was
@@ -112,15 +110,15 @@ pub async fn routed_keys(
         let key = decoder.key;
         let first = decoder.first;
         let mut keys = Vec::new();
-        let mut routed_past = false;
+        let mut naming = snapshot_object::Naming::default();
         while decoder.remaining() > 0 {
             let mut bytes = read_exact(&mut raw, 12, &body)?;
             let length = checked(&body, decoder.copy_length(&bytes))?;
             bytes.extend(read_exact(&mut raw, length - bytes.len(), &body)?);
             let original = checked(&body, decoder.copy(&bytes))?;
-            let (opened, past) = snapshot_object::routed(&original, body.store(), member)?;
-            keys.extend(opened);
-            routed_past |= past;
+            let routed = snapshot_object::routed(&original, body.store(), member)?;
+            keys.extend(routed.keys);
+            naming.add(routed.naming);
         }
         checked(&body, decoder.finish())?;
         let signed = SignedDigest::read(input.local_bytes().await?, &body)?;
@@ -128,7 +126,7 @@ pub async fn routed_keys(
         if pointer.key != key || pointer.first != first || signed.complete() != &pointer.body {
             return Err(coven_sync_base::write_object::wrong_identity(&body));
         }
-        return Ok(Some(FloorRouting { key, first, keys, routed_past }));
+        return Ok(Some(FloorRouting { key, first, keys, naming }));
     }
     Err(coven_sync_base::write_object::wrong_identity(path))
 }

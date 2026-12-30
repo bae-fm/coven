@@ -4,6 +4,7 @@
 use coven::*;
 use coven_base::SetupHook;
 use coven_base::SetupStop;
+use coven_builder::test_support::Network;
 use coven_foundation::clock::within;
 use coven_merge::slot;
 use coven_storage::{test_utils::MemoryStorage, ObjectPath, ObjectPrefix, Storage};
@@ -225,6 +226,37 @@ async fn a_reconnect_cut_past_its_point_of_no_return_finishes_once_sync_starts()
     phone.handle.test_parked().await;
     assert!(!phone.candidate_kept());
     phone.handle.close().await.unwrap();
+}
+
+/// Ben's phone holds no store key when Ana removes him and writes a floor past
+/// the removal, and it lost its credentials. Reconnecting unlocks before the
+/// point of no return: the scan finds that his member was removed, the setup
+/// fails with `Removed` and is undone, and the store opens as before.
+#[tokio::test]
+async fn a_reconnect_by_a_removed_member_past_a_floor_reports_the_removal() {
+    let network = Network::new(2).await;
+    let ben = &network.devices[1];
+    network.remove_past_a_floor(1).await;
+    ben.handle.close().await.unwrap();
+    ben.app.lose_storage_credentials(ben.store).unwrap();
+    let handle = network.reopen(ben).open(ben.store, |_| ()).await.unwrap();
+    let setup = handle
+        .setup_s3_storage(
+            ben.storage.config(),
+            "member-1".into(),
+            SecretText::new("secret".into()),
+            |_| {},
+        )
+        .await;
+    assert!(matches!(setup, Err(StorageSetupError::Removed)), "{setup:?}");
+    let keychain = ben.app.store_keychain(ben.store);
+    assert!(keychain.storage_credentials().unwrap().is_none());
+    assert!(keychain.setup_credentials().unwrap().is_none());
+    handle.close().await.unwrap();
+    let reopened = network.reopen(ben).open(ben.store, |_| ()).await.unwrap();
+    assert_eq!(reopened.store_name().await.unwrap(), "Household");
+    reopened.close().await.unwrap();
+    network.devices[0].handle.close().await.unwrap();
 }
 
 /// Ana's app stops waiting for Household's setup and closes the store while a

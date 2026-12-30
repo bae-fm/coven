@@ -3274,11 +3274,13 @@ impl CovenHandle {
     /// is finished by `CovenBuilder::resume_deletion` (§11.6). Once the
     /// removal applied, or with no storage set up, it closes, a failure
     /// there being `Closing`, and deletes as `Coven::discard_store`. A device
-    /// already stopped for good publishes nothing. The call runs to its end
-    /// even if the app drops its future. Closing the store while the removal
-    /// is being published ends it there: the call fails `Unfinished`, and the
-    /// deletion stays recorded, as after a crash. Only this device leaves: the
-    /// person's restore code and S3 key stay.
+    /// already stopped for good publishes nothing, nor does a device without
+    /// store keys whose scan for them finds that its member was removed
+    /// (§13.1). The call runs to its end even if the app drops its future.
+    /// Closing the store while the removal is being published ends it there:
+    /// the call fails `Unfinished`, and the deletion stays recorded, as after
+    /// a crash. Only this device leaves: the person's restore code and S3 key
+    /// stay.
     pub async fn delete_store(
         &self,
         unsent: IfUnsent,
@@ -7099,6 +7101,8 @@ impl CovenHandle {
     /// (§12.1), keeps them in custody, and connects without starting sync.
     /// Uses the member-key session already held at open; it does not unlock
     /// custody again. Key selection follows §12.2; other waits remain in pending().
+    /// A member removed from the store gets `Removed`, also when a floor
+    /// written after the removal hides it (§13.1).
     pub async fn unlock_store_key(&self) -> Result<ConnectedStorage, StoreKeyUnlockError>;
 
     /// Whether the held session has the store key: `Available` or `Locked`.
@@ -8989,7 +8993,10 @@ impl CovenHandle {
     /// claiming. An invalidated operation settles any uncertain claim before
     /// undo (§11). Once this member's removal applies, returns
     /// `Sync(Removed)` and saves nothing: the key would return to the saved
-    /// entries the removal emptied (§14.1).
+    /// entries the removal emptied (§14.1). A device without store keys scans
+    /// for them before it journals the entry, and when the scan finds that
+    /// this member was removed, returns `Sync(Removed)` and saves nothing too
+    /// (§13.1).
     pub async fn use_access_key(
         &self,
         access_key_id: String,
@@ -9464,9 +9471,12 @@ pub enum ProviderSignOut {
   first, approval claims nothing and fails; available key bytes alone are
   not admission.
   Restore checks the supplied pair against the current binding and reports
-  `SyncError::MemberKeysReplaced` when authenticated history shows an old
-  code. If the current snapshot cannot be opened, report the unavailable
-  key instead of inferring membership. Restore never rebinds old keys.
+  `SyncError::MemberKeysReplaced` when the history it applied shows an old
+  code. A restore that lacks the floor's sealing key answers from the clear
+  copies of the store's keys, as
+  [§13.1](coven.md#131-a-persons-new-device-pairing-and-the-restore-code)
+  step 2 lists: it reports a removal or a replacement that they show, and
+  otherwise the key it lacks. Restore never rebinds old keys.
   Before registering, restore checks the signed-in account or S3 key: the
   member whose account holds the store fails with `SyncError::StoreOwner`
   under another account. After registering, it records a changed account or
@@ -10351,6 +10361,7 @@ impl S3Credentials {
 /// `BootstrapError::RestoreRegistered`. A call that learns that an admin
 /// removed the member, or that another device replaced its keys, ends the
 /// restore and returns `Removed` or `MemberKeysReplaced`, cancelled or not.
+/// A floor written after a removal doesn't hide it (§13.1).
 /// A cancel or a registration refused ends it while nothing in storage names
 /// the device as active. An ended restore removes everything it kept (§13.1).
 /// Before the record,

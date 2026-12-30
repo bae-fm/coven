@@ -856,8 +856,8 @@ what make one conditional floor write safe.
   `JoinScanExamples.exponential_probes_miss_approval` and
   `missing_below_existing_is_deleted` show why a missing slot below a kept
   one is read as deleted history, not probed past.
-- That scan ends at one store key, and a floor's copies are of its own sealing
-  key. [`FloorKey`](sequence/CovenSequence/FloorKey.lean) models the
+- That scan looks for one store key, the floor's sealing key, and a floor's
+  copies are of that key. [`FloorKey`](sequence/CovenSequence/FloorKey.lean) models the
   replacements of the store's key between a store snapshot's capture, its
   announcement and the floor that names it. `scanned_key_opens_start` shows that
   the floor's key opens the snapshot. `old_body_strands` and
@@ -867,11 +867,27 @@ what make one conditional floor write safe.
   `older_key_never_announces` that one taken under an older key is never
   announced. `floor_moves_on` shows that a store snapshot after the next
   replacement ends the wait.
-- A restore or an unlock that finds no key answers from what its scan read
-  (`restore`). `second_scan_same_answer` shows that a second scan from the kept
-  value (`Kept`) answers the same over unchanged storage.
-  `position_alone_changes_answer` shows that a second scan from the position
-  alone can answer differently.
+- A restore or an unlock looks for the floor's sealing key, and with no floor
+  for some store key, and answers from what its scan read when it doesn't find
+  it (`restore`). It answers that the member was removed only past a floor, of
+  a member the applied history has, once it has read past the last slot
+  applied, when no copy of the floor's key that it met names them
+  (`removed_needs_the_applied_member`). `second_scan_same_answer` shows that a
+  second scan from the kept value (`Kept`) answers the same over unchanged
+  storage. `position_alone_changes_answer` shows that a second scan from the
+  position alone can answer differently, and
+  `opened_key_forgotten_changes_answer` that one forgetting an older key it
+  opened can.
+- What a missing copy of the floor's key says is
+  [`FloorCopies`](sequence/CovenSequence/FloorCopies.lean), over `CopyOrder`'s
+  histories. A member in the store at the end of the scan has a copy of that
+  key sealed to their current pair, in the floor or in a kept slot the scan
+  reads (`active_member_named`). So a member the applied history has, whom no
+  such copy names, was removed (`unnamed_member_left`), and a pair no such copy
+  is sealed to is not current (`pair_without_floor_key_left`).
+  `older_copy_names_removed_member`, `unapplied_member_unnamed` and
+  `short_scan_misses_member` show that the scan needs the floor's key, the
+  applied history and the whole end of the sequence.
 - A call on an installation that applied slots checks its pair against the
   applied bindings before it looks for a key (`onApplied`).
   `old_pair_answers_whatever_opens` shows that a call with an old pair reports
@@ -1866,8 +1882,10 @@ Each rule is needed:
 [`StoreDeletion`](sequence/CovenSequence/StoreDeletion.lean) models
 `delete_store` (api.md E1, §14.1, §11.6): the call journals this device's
 removal, which lands and applies, then deletes the store from the device.
-The journaled removal lives in the store's database, so deleting the store
-before it applies loses it. The call fails or the device crashes at any
+Another device's entry can instead remove this device or its member, which
+ends the registration with no removal of this device's own. The journaled
+removal lives in the store's database, so deleting the store while the device
+is registered loses it. The call fails or the device crashes at any
 point; the app opens the store when nothing refuses it, and an open store's
 passes send a journaled removal; the person signs out or in. Under
 `Rules.correct` the deletion records itself in the store's directory before
@@ -1875,15 +1893,15 @@ it journals the removal, the record refuses opens and lists the deletion
 for a resume, and a failure before the journal removes the record; a store
 whose location is recorded without credentials refuses the deletion.
 
-- `never_stranded`: the store never leaves the device without its removal
-  applied.
+- `never_stranded`: the store never leaves the device while history names
+  the device as one of the store's.
 - `never_unlisted`: the app never opens a store whose removal is journaled
   or applied.
 - `settles`: from every reachable state, coven's own steps, the app
   resuming the deletion the listing shows and signing in when it must,
   reach a state with nothing left (`progress` lowers a measure).
-- `settled_outcome`: there, the store is gone with its removal applied, or
-  untouched with no removal journaled.
+- `settled_outcome`: there, the store is gone with the registration ended, or
+  here with no removal journaled.
 
 Each rule is needed:
 

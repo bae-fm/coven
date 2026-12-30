@@ -4,10 +4,17 @@
 `delete_store` deletes a store from this device and leaves it (api.md E1):
 it journals this device's removal, an operation whose claim, once it lands,
 makes history name the device as removed (§14.1), and then deletes the
-store's data and keys on the device. The journaled removal lives in the
-store's own database, so the data can go only once the removal has applied:
-deleted sooner, a removal not yet sent never lands, and the device stays
-registered with nothing on it.
+store's data and keys on the device. A device is stranded when the store is
+gone from it while history still names it as one of the store's devices. The
+journaled removal lives in the store's own database, so the data can go only
+once the device's registration has ended: deleted sooner, a removal not yet
+sent never lands, and the device stays registered with nothing on it.
+
+Another device's entry can end the registration first, by removing this
+device or its member (§14.1). Then there is nothing left for this device to
+remove, and a removal it journaled never lands: every device refuses an entry
+from a removed member. A call deletes the store once the registration has
+ended, however it ended.
 
 The removal's journal is the deletion's point of no return (§11.6). Before
 it nothing in storage changed; from it on the device may be removed at any
@@ -28,7 +35,8 @@ sign-in, before anything changes. Without it the deletion deletes the
 store and sends no removal, and the device stays registered for good.
 
 The model follows one deletion. The call records it (`record`), journals the
-removal (`journal`), the removal lands and applies (`land`), and the call
+removal (`journal`), the removal lands and applies (`land`), or another
+device's removal ends the registration (`removedByAnother`), and the call
 deletes the store and its record (`delete`). The call may fail or the device
 crash at any point; the app opens the store when no call holds it and
 nothing refuses it, and a store open with its removal journaled sends it;
@@ -53,6 +61,8 @@ structure World where
   /-- The deletion's record in the store's directory. -/
   record : Bool
   removal : Removal
+  /-- History names this device as one of the store's devices. -/
+  registered : Bool
   /-- A deletion call runs. -/
   call : Bool
   /-- The location is recorded, without credentials. -/
@@ -60,7 +70,7 @@ structure World where
   deriving DecidableEq, Repr
 
 /-- A store set up on this device, with nothing deleting it. -/
-def start : World := ⟨true, false, .none, false, false⟩
+def start : World := ⟨true, false, .none, true, false, false⟩
 
 structure Rules where
   /-- The deletion records itself before it journals the removal. -/
@@ -80,6 +90,8 @@ inductive Act where
   | journal
   /-- A call, or the open store's passes, sends the removal and it applies. -/
   | land
+  /-- Another device's entry removes this device or its member. -/
+  | removedByAnother
   /-- The call deletes the store, its record with it, and ends. -/
   | delete
   /-- Signed out without the rule, the call deletes the store at once. -/
@@ -108,20 +120,22 @@ def enabled (R : Rules) (w : World) : Act → Bool
   | .begin => w.here && !w.call && !w.record
   | .record => R.record && w.call && !w.record && w.removal == .none && !w.signedOut
   | .journal => w.call && w.removal == .none && (w.record || !R.record) && !w.signedOut
-  | .land => w.removal == .journaled && w.call && !w.signedOut
-  | .delete => w.call && w.removal == .applied
+  | .land => w.removal == .journaled && w.registered && w.call && !w.signedOut
+  | .removedByAnother => w.registered
+  | .delete => w.call && !w.registered
   | .deleteSignedOut => !R.signIn && w.call && w.signedOut && w.removal == .none
   | .refuse => R.signIn && w.call && w.signedOut && w.removal == .none
   | .fail | .crash => w.call
   | .resume => w.here && !w.call && w.record
-  | .openSends => opens R w && w.removal == .journaled && !w.signedOut
+  | .openSends => opens R w && w.removal == .journaled && w.registered && !w.signedOut
   | .toggleSignIn => !w.call
 
 def act (R : Rules) (w : World) : Act → World
   | .begin => { w with call := true }
   | .record => { w with record := true }
   | .journal => { w with removal := .journaled }
-  | .land | .openSends => { w with removal := .applied }
+  | .land | .openSends => { w with removal := .applied, registered := false }
+  | .removedByAnother => { w with registered := false }
   | .delete | .deleteSignedOut => { w with here := false, record := false, call := false }
   | .refuse => { w with record := false, call := false }
   | .fail =>
@@ -142,9 +156,8 @@ def trace (R : Rules) : World → List Act → Option World
   | w, [] => some w
   | w, a :: rest => if enabled R w a then trace R (act R w a) rest else none
 
-/-- The device is registered for good with nothing of the store on it:
-its data deleted, and no removal journaled that could still land. -/
-def Stranded (w : World) : Prop := w.here = false ∧ w.removal = .none
+/-- The device is registered for good with nothing of the store on it. -/
+def Stranded (w : World) : Prop := w.here = false ∧ w.registered = true
 
 /-- The store is on the device, open to the app, with a removal journaled
 or applied: it opens as removed, or is removed while in use. -/
@@ -182,17 +195,19 @@ structure Inv (w : World) : Prop where
   /-- A removal under way or applied keeps the record while the store is
   on the device. -/
   recorded : w.removal ≠ .none → w.here = true → w.record = true
-  /-- The store leaves the device only with its removal applied. -/
-  gone : w.here = false → w.removal = .applied ∧ w.record = false ∧ w.call = false
+  /-- The store leaves the device only once its registration has ended. -/
+  gone : w.here = false → w.registered = false ∧ w.record = false ∧ w.call = false
+  /-- An applied removal has ended the registration. -/
+  ended : w.removal = .applied → w.registered = false
 
 theorem inv_start : Inv start := by
   constructor <;> simp [start]
 
 theorem inv_step (w : World) (a : Act) (inv : Inv w) (e : enabled Rules.correct w a = true) :
     Inv (act Rules.correct w a) := by
-  obtain ⟨recorded, gone⟩ := inv
+  obtain ⟨recorded, gone, ended⟩ := inv
   rcases hl : w.here <;> rcases hr : w.record <;> rcases hm : w.removal <;>
-    rcases hc : w.call <;> cases a <;> constructor <;>
+    rcases hc : w.call <;> rcases hg : w.registered <;> cases a <;> constructor <;>
     simp_all [act, enabled, Rules.correct, opens]
 
 theorem steps_keep_inv : ∀ {w w'}, Steps Rules.correct w w' → Inv w → Inv w' := by
@@ -269,21 +284,22 @@ theorem progress (w : World) (inv : Inv w) (busy : quiet w = false) :
       ∃ w', Moves w w' ∧ measure w' < measure w :=
     fun a own e less => ⟨_, .step a own e (.refl _), less⟩
   rcases hl : w.here <;> rcases hc : w.call <;> rcases hr : w.record <;>
-    rcases hm : w.removal <;> rcases hs : w.signedOut
+    rcases hm : w.removal <;> rcases hs : w.signedOut <;> rcases hg : w.registered
   all_goals
     first
     | (simp [quiet, hl, hc, hr, hm] at busy; done)
     | (have := inv.recorded; simp [hm, hl, hr] at this; done)
+    | (have := inv.ended; simp [hm, hg] at this; done)
     | (have e : enabled Rules.correct w .toggleSignIn = true := by simp [enabled, hc]
        have less : measure (act Rules.correct w .toggleSignIn) < measure w := by simp [measure, quiet, act, hl, hc, hr, hm, hs]
        exact go .toggleSignIn rfl e less)
     | (have e : enabled Rules.correct w .resume = true := by simp [enabled, hl, hc, hr]
        have less : measure (act Rules.correct w .resume) < measure w := by simp [measure, quiet, act, hl, hc, hr, hm, hs]
        exact go .resume rfl e less)
-    | (have e : enabled Rules.correct w .delete = true := by simp [enabled, hc, hm]
+    | (have e : enabled Rules.correct w .delete = true := by simp [enabled, hc, hg]
        have less : measure (act Rules.correct w .delete) < measure w := by simp [measure, quiet, act, hl, hc, hr, hm, hs]
        exact go .delete rfl e less)
-    | (have e : enabled Rules.correct w .land = true := by simp [enabled, hc, hm, hs]
+    | (have e : enabled Rules.correct w .land = true := by simp [enabled, hc, hm, hs, hg]
        have less : measure (act Rules.correct w .land) < measure w := by simp [measure, quiet, act, hl, hc, hr, hm, hs]
        exact go .land rfl e less)
     | (have e : enabled Rules.correct w .journal = true := by simp [enabled, Rules.correct, hc, hr, hm, hs]
@@ -302,7 +318,7 @@ theorem progress (w : World) (inv : Inv w) (busy : quiet w = false) :
 /-- Every deletion settles, on every path: from any reachable state, coven's
 own steps, the app resuming the deletion the listing shows and signing in
 when it is signed out, reach a state with nothing left: the store deleted
-with its removal applied, or untouched with nothing journaled. -/
+with the registration ended, or untouched with nothing journaled. -/
 theorem settles {w : World} (h : Reachable Rules.correct w) :
     ∃ w', Moves w w' ∧ quiet w' = true := by
   generalize hm : measure w = m
@@ -314,10 +330,10 @@ theorem settles {w : World} (h : Reachable Rules.correct w) :
       obtain ⟨w'', more, quiet⟩ := ih (measure w') (hm ▸ less) (Steps.trans h moves.steps) rfl
       exact ⟨w'', moves.trans more, quiet⟩
 
-/-- Where a deletion settles, the store is gone and its removal applied, or
-the store is untouched and no removal of it is journaled. -/
+/-- Where a deletion settles, the store is gone and the registration ended,
+or the store is here and no removal of it is journaled. -/
 theorem settled_outcome {w : World} (h : Reachable Rules.correct w) (q : quiet w = true) :
-    (w.here = false ∧ w.removal = .applied) ∨ (w.here = true ∧ w.removal = .none) := by
+    (w.here = false ∧ w.registered = false) ∨ (w.here = true ∧ w.removal = .none) := by
   rcases hl : w.here
   · exact .inl ⟨rfl, ((reachable_inv h).gone hl).1⟩
   · right

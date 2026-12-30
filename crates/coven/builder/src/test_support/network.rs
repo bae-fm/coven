@@ -398,6 +398,30 @@ impl Network {
         self.clock.set(self.clock.now() + by);
     }
 
+    /// Stop device `index` and forget its store keys. Then have device 0
+    /// remove its member, and age the history until a floor, sealed with the
+    /// store key that follows the removal, has passed the removal's slot,
+    /// which retention deletes.
+    pub async fn remove_past_a_floor(&self, index: usize) {
+        let device = &self.devices[index];
+        device.stop_sync().await;
+        device.handle.forget_store_keys().await.unwrap();
+        let members = device.handle.members().await.unwrap();
+        let own = members.into_iter().find(|member| member.is_self).expect("the device's member");
+        let admin = &self.devices[0].handle;
+        let removal = admin.remove_member(&own.id).await.unwrap();
+        let removal = landed(admin, removal).await;
+        for _ in 0..3 {
+            self.move_clock(Duration::from_secs(31 * 24 * 60 * 60));
+            self.sync(0).await;
+        }
+        let path = ObjectPath::slot(device.store, removal.into());
+        assert!(
+            self.devices[0].storage.status(&path).await.unwrap().is_none(),
+            "retention moved the floor past the removal"
+        );
+    }
+
     /// End `wait`, a backoff or cooldown the code armed, by moving every
     /// device's clock to its end, as its passing would.
     pub fn end_wait(&self, wait: coven_database::RetryWait) {

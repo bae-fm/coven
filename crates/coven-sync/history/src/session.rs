@@ -2,16 +2,21 @@
 //! serializes every read and write of it (§5, §12.1).
 
 use crate::sequence_history::stuck_key_scan::StuckScan;
-use coven_crypto::CircleKey;
 use coven_foundation::id_source::KeyId;
 use coven_merge::Slot;
 use coven_storage::StoredObject;
 use coven_sync_base::PendingRecord;
-use coven_sync_objects::{floor_object::FloorObject, history::History};
+use coven_sync_objects::{
+    floor_object::FloorObject,
+    history::History,
+    snapshot_object::{Naming, RoutedKey},
+};
 
-/// What the scans for this member's store keys keep while they have found
-/// none: how far they got together with what they read on the way. A position
-/// without what was read before it answers wrongly (§13.1).
+/// What the scans for this member's store keys keep while they haven't given
+/// their caller the keys it needs: how far they got together with what they
+/// read on the way. A position without what was read before it answers
+/// wrongly (§13.1). None of the floor's copies is kept: each scan reads the
+/// floor again.
 #[derive(Clone)]
 pub struct CopyScan {
     /// The next slot to inspect.
@@ -19,17 +24,16 @@ pub struct CopyScan {
     /// The sealing key of the newest floor read, or while no floor has been
     /// read, that of the first slot read.
     pub sealed_with: Option<KeyId>,
-    /// A copy names this member but a pair this installation doesn't hold.
-    pub routed_past: bool,
-    /// The circle keys the slots' copies opened. The floor's aren't kept:
-    /// each scan reads the floor again.
-    pub circles: Vec<CircleKey>,
+    /// What the slots' copies say of this member.
+    pub naming: Naming,
+    /// The store and circle keys the slots' copies opened.
+    pub opened: Vec<RoutedKey>,
 }
 
 impl CopyScan {
     /// Nothing read yet.
     fn unread() -> Self {
-        Self { next: Slot::FIRST, sealed_with: None, routed_past: false, circles: Vec::new() }
+        Self { next: Slot::FIRST, sealed_with: None, naming: Naming::default(), opened: Vec::new() }
     }
 }
 
@@ -189,7 +193,8 @@ impl Session {
         self.copy_scan.next = self.copy_scan.next.max(slot);
     }
 
-    /// A scan for store keys found none, having read `scan`.
+    /// A scan for store keys ended without the keys its caller needs, having
+    /// read `scan`.
     pub fn keep_copy_scan(&mut self, scan: CopyScan) {
         self.copy_scan = scan;
     }

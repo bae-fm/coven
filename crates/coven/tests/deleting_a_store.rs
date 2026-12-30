@@ -412,6 +412,38 @@ async fn discarding_a_closed_store_keeps_its_device_a_member_until_removed() {
     network.close().await;
 }
 
+/// Ana removes Ben while his phone is stopped and holds no store key, and
+/// writes a floor past the removal. Deleting refuses his unsent write and
+/// changes nothing, then, discarding it, deletes the store and publishes
+/// nothing: the scan for his keys finds that his member was removed (§11.6,
+/// E1).
+#[tokio::test]
+async fn a_removed_member_without_store_keys_deletes_the_store() {
+    let mut network = Network::new(2).await;
+    let phone = &network.devices[1];
+    let store = phone.store;
+    network.remove_past_a_floor(1).await;
+    insert(&phone.handle, "unsent").await;
+    let head = network.devices[0].handle.applied_slot().await;
+    let refused = phone.handle.delete_store(IfUnsent::Refuse, |_| ()).await;
+    assert!(
+        matches!(refused, Err(StoreDeletionError::Unsent(UnsentWork { writes: 1, files: 0 }))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        listed(phone).await,
+        [StoreInfo { id: store, name: "Household".into(), unfinished: None }]
+    );
+    phone.handle.delete_store(IfUnsent::Discard, |_| ()).await.unwrap();
+    assert!(phone.app.stores().await.unwrap().is_empty());
+    device_entries_gone(&phone.app, store);
+    let next = coven_storage::ObjectPath::slot(store, std::num::NonZeroU64::new(head + 1).unwrap());
+    let storage = &network.devices[0].storage;
+    assert!(coven_storage::Storage::status(&**storage, &next).await.unwrap().is_none());
+    network.devices.remove(1);
+    network.close().await;
+}
+
 /// Whether the owner lists `device` as removed, once it has read storage.
 async fn removed(network: &mut Network, device: DeviceId) -> bool {
     network.sync(0).await;

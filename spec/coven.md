@@ -4492,9 +4492,13 @@ storage, is an operation, held to §11.3 and §11.4:
   recorded deletion no call holds, as discarding it again does.
 - **Leaving a store goes forward from its removal.** `delete_store` publishes
   this device's removal (§14.1), then deletes the store from the device. The
-  removal's operation lives in the store's own database, so the store can
-  go only once the removal has applied. Ana deletes Household from her
-  phone; the removal lands, and the phone crashes before deleting anything.
+  removal's operation lives in the store's own database, so once this device
+  has journaled its removal, the store can go only after that removal
+  applies. A device that was removed, or whose member was, has nothing left
+  to remove: once it has applied that removal, or the scan for its store keys
+  finds that its member was removed (§13.1), deleting publishes nothing. Ana
+  deletes Household from her phone; the removal lands, and the phone crashes
+  before deleting anything.
   Had nothing recorded the deletion, Household would open again as a store
   this phone was removed from, its data and keys still there
   ([`crashed_deletion_reopens_removed`](proofs/sequence/CovenSequence/StoreDeletion.lean)).
@@ -5273,29 +5277,76 @@ Ana types her restore code on her new laptop and signs in to her Dropbox. Then:
    ([`uninstalled_pair_loads`](proofs/sequence/CovenSequence/JoinScan.lean)).
    An old code also fails with `MemberKeysReplaced` on a laptop that applied
    nothing, when a floor written after the replacement starts the store: the old
-   keys find no copy they open, the floor's copies for Ana name her new pair,
-   and finding one for her that her pair can't open is the replacement. The old
-   code fails the same way whether or not history has aged into a floor since.
+   keys open no copy of the floor's key, and the floor's copies of it name
+   Ana's new pair, which is the replacement
+   ([`pair_without_floor_key_left`](proofs/sequence/CovenSequence/FloorCopies.lean)).
+   The old code fails the same way whether or not history has aged into a floor
+   since.
 
    The laptop looks in the floor, then in the slots, for a copy that gives its
-   pair a store key, and so does an unlock that holds no store key (§13.2
-   describes this scan). A scan that opens no store key answers in one of
-   three ways:
+   pair the floor's sealing key, and so does an unlock that holds no store key
+   (§13.2 describes this scan). Any other store key is not enough: a kept slot
+   can still carry a copy of an older one, which opens nothing the floor seals.
+   With no floor, any store key ends the scan. Each member in the store has a
+   copy of the floor's key, sealed to their current pair, in the floor or in a
+   kept slot (§16.4). Say the history that the installation applied names a
+   member, and no copy of the floor's key does: then someone removed that
+   member from the store. Say Carol's new phone records her restore, and its
+   registration fails to send. Ben removes her, an admin's pass rotates the
+   store key, and a floor sealed with the new key follows. A kept slot still
+   carries a copy of the old key for Carol, and nothing names her for the new
+   one. Her resume fails with `Removed`. A scan that doesn't find what it looks
+   for answers by the first row that fits:
 
-   - a copy names Ana and a pair the laptop doesn't hold:
-     `MemberKeysReplaced`;
-   - no copy names another of Ana's pairs, and the scan has seen a floor or a
-     first slot: `KeyUnavailable`, naming the key that sealed the newest floor
-     the laptop has read, or, while it has read no floor, the first slot it
-     read;
-   - the scan has seen neither a floor nor a first slot: `NotFound`.
+   | What the scan read | Answer |
+   |---|---|
+   | A floor; no copy of its key names the member; the history the installation applied has the member; the scan read past the last slot it applied | `Removed` |
+   | A floor, and a copy of its key names the member with a pair the call doesn't have; or no store key opened, and a copy names the member with such a pair | `MemberKeysReplaced` |
+   | A floor or a first slot | `KeyUnavailable`, naming the key that sealed the newest floor read, or, with no floor read, the first slot read |
+   | Neither a floor nor a first slot | `NotFound` |
+
+   A member who is still in the store never gets `Removed`. Their current pair
+   opens the floor's key, from the floor or from a kept slot
+   ([`active_member_named`](proofs/sequence/CovenSequence/FloorCopies.lean)).
+   When they have replaced the call's pair, a copy of that key names them with
+   the new one. A device an admin removed keeps its member's pair, so it opens
+   the key, and the load then reads the removal of the device and reports that.
+   Each condition of the first row is needed
+   ([`unnamed_member_left`](proofs/sequence/CovenSequence/FloorCopies.lean)):
+
+   - A copy of an older key still names a member removed since, so the scan
+     asks about the floor's key
+     ([`older_copy_names_removed_member`](proofs/sequence/CovenSequence/FloorCopies.lean)).
+   - A person not yet admitted has no copy either. A newer code on a laptop
+     that applied nothing may belong to a person whose admission is still to
+     come, so the laptop reports the key it lacks
+     ([`unapplied_member_unnamed`](proofs/sequence/CovenSequence/FloorCopies.lean)).
+     A join concludes nothing from a missing copy, and waits or ends as §13.2
+     says.
+   - A member admitted after the floor was written has a copy in the slot of
+     their admission alone. A scan that stops short of the end misses it, and
+     so does one that doesn't read the floor again once retention has deleted
+     that slot
+     ([`short_scan_misses_member`](proofs/sequence/CovenSequence/FloorCopies.lean)).
+
+   A device without store keys can't check the floor's signature. The clear
+   copies it reads are the ones the pointer's digest names, and the provider
+   doesn't alter objects (§3).
 
    A later scan answers the same while storage is unchanged. The open
-   installation keeps how far a scan got together with what it read on the
-   way: whether a copy for another of Ana's pairs was there, that sealing
-   key, and any circle key a slot's copy opened. The next scan reads on from
-   there and adds to what it kept, so it needn't read the whole sequence again
+   installation keeps how far a scan got together with what it read on the way:
+   whether a copy for another of Ana's pairs was there, the key that
+   `KeyUnavailable` would name, the store keys that the slots' copies name her
+   for, and the keys they opened, store and circle. Each scan reads the floor
+   again, so it keeps nothing of the floor's copies. The next scan reads on
+   from there and adds to what it kept, so it needn't read the whole sequence
+   again
    ([`second_scan_same_answer`](proofs/sequence/CovenSequence/JoinScan.lean)).
+   Say Ben replaced his keys and was later removed, and an empty laptop unlocks
+   with his old code. A kept slot carries a copy of an older store key for his
+   old pair. Forgetting that it opened that key, the laptop's second scan would
+   report a replacement where its first reported a key it lacks
+   ([`opened_key_forgotten_changes_answer`](proofs/sequence/CovenSequence/JoinScan.lean)).
    Say the store has no floor and slot 1 carries a copy for Ana's other pair.
    If the laptop kept the position alone, its second scan would start past
    slot 1 and miss that copy. The laptop would then report `NotFound` where
@@ -5415,11 +5466,13 @@ its sign-in (§13.2). From the record on, the restore only goes forward
   code, and only a call with that code's member and keys ends it on such an
   error. A call checks its code's pair against history (step 2) before it
   records the code, so her old one never takes the current one's place.
-- A floor can hide a removal. Once a floor is written past Carol's removal,
-  no copy names her, so a resume fails with `KeyUnavailable` (step 2), which
-  names no removal. The restore stays listed until the app calls
-  `CovenBuilder::discard_unfinished_installation`, or `discard_store` for a
-  restore in place.
+- A floor doesn't hide a removal. Say Ben removes Carol while her restore
+  waits, and retention deletes the slot of the removal once a floor sealed
+  with the next store key is written. No copy of that key names her, and her
+  phone applied history that has her, so the resume fails with `Removed`
+  (step 2) and ends the restore. Her saved restore code stays: only applying
+  the removal's slot deletes it from each of her devices, and the phone
+  applies no slot here.
 - Publishing the store deletes the record. A crash before that leaves the
   record beside the published store, and it goes with the store's other
   device-only entries when the store is deleted.
@@ -5859,12 +5912,12 @@ though a later check starts past the slots an earlier one read. A join that
 read such a copy as its replacement would fail while Ana's approval was still
 to come
 ([`other_pair_copy_is_no_replacement`](proofs/sequence/CovenSequence/JoinScan.lean)).
-A restoring or unlocking device does conclude something from such a copy
-(§13.1). History may already have bound that device's pair, so when it finds a
-copy for another pair of its member and none for its own, it reports that the
-other pair replaced its own. The device records that it met such a copy,
-together with how far the scan got, so a later scan, which starts past the
-copy, reports the same.
+A restoring or unlocking device does conclude something from such a copy.
+History may already have bound that device's pair, so the device decides from
+the copies of the floor's sealing key (§13.1, step 2). It can report that the
+other pair replaced its own although it opened an older copy of its own, and it
+reports the removal of a member whom its history has and whom no copy of that
+key names, although an older copy names another pair.
 
 Declined tells the person that the invite ended and this device did not get
 in. In one rare case a join ends this way after Ana approved it. She approves
@@ -6780,11 +6833,12 @@ state keeps his circles as they were
 Once Ana's device has replaced every key Ben held (§12.2), his devices can't
 open a floor written after it: each installs nothing, keeps its copy as it
 is, and fails each pass, for the key it lacks or for the storage access it
-lost (§14.2). Without this, the laptop would
-take in what others wrote after its removal, and a removed member's device
-would delete the circle the member alone was in. Once a device has stopped at
-its removal, by its slot or by a reload, it reads no slot and loads no floor
-again, after a restart too.
+lost (§14.2). Without this, the laptop would take in what others wrote after
+its removal, and a removed member's device would delete the circle the member
+alone was in. An unlock of a removed member's device that holds no store key,
+and can still read storage, reports the removal (§13.1). Once a device has
+stopped at its removal, by its slot or by a reload, it reads no slot and loads
+no floor again, after a restart too.
 
 A joined store whose admission its history refused stops the same way, for
 good, reporting `Removed(NeverAdmitted)` (§13.2): its device was never a member. No slot
@@ -7831,6 +7885,12 @@ moves `first` to 161 and slots 1 to 160 are deleted (§16.6).
   snapshot's history has the copies of each older store key and of each circle
   key.
 - **It takes effect when written,** even while old slots still sit in storage.
+- **Its clear copies say who is in the store to a reader without keys.** Each
+  member in the store has a copy of the floor's sealing key, sealed to their
+  current pair, in the floor or in a kept slot
+  ([`active_member_named`](proofs/sequence/CovenSequence/FloorCopies.lean)). So
+  a member who has none has left, and a restore or an unlock answers so
+  (§13.1).
 
 **The pointer and the body.** The pointer's clear prefix carries the store
 key's id, `first`, and the body's writer, number and digest. Its encrypted part
@@ -16966,7 +17026,11 @@ Write-ups explain each model and state its assumptions:
 | A scan with no matching copies reaches the end, whatever copies for other pairs it meets; an absent request without its approving admission reports declined; a check whose copies open, in the admission's own slot, ends the join by publishing the store, never a wait | `no_copy_reaches_end`, `real_decline`, `approved_never_declined`, `opened_never_waits` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | Copies sealed to the member's other pairs change nothing a join reads from its scan, under any schedule of retention | `read_ofRequest`, `other_pairs_change_nothing` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | *Body.* A join that reads another pair's copy as its replacement fails while its approval is still to come, and so does a later check, because the phone still has the record that an earlier check met the copy | `other_pair_copy_is_no_replacement` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
-| *Body.* A restore or an unlock whose scan opens no key gives the same answer, and keeps the same, when it scans again from what it kept over unchanged storage. A second scan from the position alone reports a missing store or a missing key where the first reported a replacement, and a missing store where the first reported a missing key | `second_scan_same_answer`, `position_alone_changes_answer` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.1 |
+| *Body.* A restore or an unlock whose scan does not find the floor's key gives the same answer, and keeps the same, when it scans again from what it kept over unchanged storage, after its slots showed an older key too. A second scan from the position alone reports a missing store or a missing key where the first reported a replacement, and a missing store where the first reported a missing key; one that forgets an older key it opened reports a replacement where the first reported a missing key | `second_scan_same_answer`, `position_alone_changes_answer`, `opened_key_forgotten_changes_answer` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.1 |
+| A scan answers that the member was removed only past a floor, of a member the applied history has, once it has read past the last slot applied, when no copy of the floor's key that it met names them | `removed_needs_the_applied_member` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.1 |
+| *Body.* In a history that follows §12.1's order, a member in the store at the end of a scan has a copy of the floor's key, sealed to their current pair, in the floor or in a kept slot the scan reads | `current_pair_has_copy`, `active_member_named` | `proofs/sequence/CovenSequence/FloorCopies.lean` | §13.1, §16.4 |
+| *Body.* A member the applied history has, whom no copy of the floor's key that a call meets names, was removed by a slot above the applied ones; a pair that no such copy is sealed to is not its member's current one | `store_seat_left`, `removed_between`, `unnamed_member_left`, `pair_without_floor_key_left` | `proofs/sequence/CovenSequence/FloorCopies.lean` | §13.1 |
+| *Body.* A copy of an older key still names a removed member, a person not yet admitted has no copy either, and a scan that stops short of the end, or does not read the floor again, meets no copy for a member who is in the store | `older_copy_names_removed_member`, `unapplied_member_unnamed`, `short_scan_misses_member` | `proofs/sequence/CovenSequence/FloorCopies.lean` | §13.1 |
 | *Body.* A restore or an unlock on an installation whose applied history once bound the call's pair and binds the member to a pair the call neither signs with nor is to install answers without any key, with the removal if that history removed the member and otherwise the replacement; a pair the applied history never bound, and a replacement applied and not yet installed, go on to load | `old_pair_answers_whatever_opens`, `never_bound_loads`, `uninstalled_pair_loads` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.1 |
 | *Body.* Loading the applied slots before checking the bindings reports the missing key instead of the replacement, and a binding to another pair alone says nothing of a newer pair | `later_key_hides_replacement`, `other_binding_alone_is_no_replacement` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.1 |
 | A device approved, then replaced, finds no copy for its pair once the floor's `first` is past both admissions and its key has rotated: its join ends as declined | `replaced_past_the_floor_declines` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
@@ -17248,7 +17312,7 @@ Write-ups explain each model and state its assumptions:
 | *Body.* Ending a restore whose commit a crash cut, deleting only its kept sign-in and record, leaves the device id and keys the commit wrote | `cut_commit_orphans_custody` | `proofs/sequence/CovenSequence/BootstrapCommit.lean` | §13.4 |
 | A deletion from the device that first renames the store's directory, and is finished by the next listing or restore, never leaves the store listed without its entries, and settles with the store whole or gone with its entries and lock files | `never_broken`, `settles` | `proofs/sequence/CovenSequence/StoreDiscard.lean` | §11.6 |
 | *Body.* Deleting the entries first leaves the store listed with no device id or keys after a crash; with nothing finishing a recorded deletion, its remains keep the store's id taken for good | `entries_first_breaks_store`, `unfinished_deletion_blocks_store` | `proofs/sequence/CovenSequence/StoreDiscard.lean` | §11.6 |
-| A deletion that leaves the store, recording itself before it journals the device's removal, refusing opens while recorded and a signed-out store's deletion, never deletes the store before its removal applied, never leaves the store open with its removal under way, and settles, gone with its removal applied or untouched | `never_stranded`, `never_unlisted`, `settles`, `settled_outcome` | `proofs/sequence/CovenSequence/StoreDeletion.lean` | §11.6 |
+| A deletion that leaves the store, recording itself before it journals the device's removal, refusing opens while recorded and a signed-out store's deletion, never deletes the store before the device's registration has ended, by its own removal or by another's, never leaves the store open with its removal under way, and settles, gone with the registration ended or untouched | `never_stranded`, `never_unlisted`, `settles`, `settled_outcome` | `proofs/sequence/CovenSequence/StoreDeletion.lean` | §11.6 |
 | *Body.* Signed out, a deletion that skips the removal leaves the device registered for good; without the record, a crash after the removal lands leaves the store opening as removed, and a failure after the journal leaves it in use while the removal lands | `signed_out_strands_device`, `crashed_deletion_reopens_removed`, `failed_deletion_removes_store_in_use` | `proofs/sequence/CovenSequence/StoreDeletion.lean` | §11.6 |
 | Store-reset authority is checked in the state before the slot (circle-reset authority is left to the model's supplied audience policy) | `store_reset_authorized` | `proofs/sequence/CovenSequence/Authority.lean` | §19.4 |
 | An applied reset loads its chosen rows without replaying the slots before it | `reset_replaces` | `proofs/sequence/CovenSequence/Preparations.lean` | §19.4 |

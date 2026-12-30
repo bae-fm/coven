@@ -177,6 +177,41 @@ async fn a_removed_member_cannot_save_storage_credentials() {
     ana.handle.close().await.unwrap();
 }
 
+/// Ben's phone holds no store key when Ana removes him and writes a floor past
+/// the removal. Taking a new S3 key scans for his store keys first, finds that
+/// his member was removed, and takes nothing (§14.3).
+#[tokio::test]
+async fn a_removed_member_without_store_keys_gets_no_new_access_key() {
+    let network = Network::new(2).await;
+    let ana = &network.devices[0];
+    let ben = &network.devices[1];
+    let held = || {
+        ben.app
+            .store_keychain(ben.store)
+            .storage_credentials()
+            .unwrap()
+            .map(|bytes| bytes.as_bytes().to_vec())
+    };
+    network.remove_past_a_floor(1).await;
+    let before = held();
+    assert!(before.is_some());
+    let head = ana.handle.applied_slot().await;
+    let secret = SecretText::new("new secret".into());
+    let taken = ben.handle.use_access_key("ben-new".into(), secret, &uncancelled()).await;
+    assert!(
+        matches!(
+            taken,
+            Err(UseAccessKeyError::Sync(SyncError::Removed(coven_database::Removal::Member)))
+        ),
+        "{taken:?}"
+    );
+    assert_eq!(held(), before);
+    let next =
+        coven_storage::ObjectPath::slot(ben.store, std::num::NonZeroU64::new(head + 1).unwrap());
+    assert!(coven_storage::Storage::status(&*ana.storage, &next).await.unwrap().is_none());
+    network.close().await;
+}
+
 // Ben, an admin, removes himself. His restore code and S3 key go with his
 // membership; Ana's stay.
 coven_foundation::test_cases! {

@@ -480,6 +480,64 @@ async fn a_restore_in_place_whose_keys_are_replaced_before_it_resumes_leaves_the
     network.close().await;
 }
 
+/// Carol's laptop restores in place, and the call fails to send its
+/// registration, which stays journaled. Ana removes Carol, the store key
+/// rotates, and retention writes a floor past the removal. Resuming fails with
+/// `Removed`, removing the record and the new installation, and the old copy
+/// is the store again, with its saved restore code (§13.1, §19.3).
+#[tokio::test]
+async fn a_restore_in_place_whose_member_is_removed_before_a_floor_leaves_the_old_copy() {
+    let (network, replaced) = Network::with_keys_replaced().await;
+    let store = replaced.carol.store;
+    let before = held(&replaced.carol.app, store);
+    network.sync(0).await;
+    let ana = &network.devices[0].handle;
+    let slot = std::num::NonZeroU64::new(ana.applied_slot().await + 1).unwrap();
+    replaced
+        .carol
+        .storage
+        .set_faults(Faults {
+            create_failures: [(
+                coven_storage::ObjectPath::slot(store, slot),
+                (coven_storage::StorageFailure::Network, 503),
+            )]
+            .into(),
+            ..Faults::none()
+        })
+        .await;
+    let failed = restore(network.reopen(&replaced.carol), store, &replaced.keys.code).await;
+    assert!(matches!(failed, Err(BootstrapError::Sync(SyncError::Storage(_)))), "{failed:?}");
+    replaced.carol.storage.set_faults(Faults::none()).await;
+    let removal = ana.remove_member(&replaced.keys.member).await.unwrap();
+    let removal = crate::tests::landed(ana, removal).await;
+    for _ in 0..3 {
+        network.move_clock(std::time::Duration::from_secs(31 * 24 * 60 * 60));
+        network.sync(0).await;
+    }
+    let path = coven_storage::ObjectPath::slot(store, removal.into());
+    assert!(
+        coven_storage::Storage::status(&*replaced.carol.storage, &path).await.unwrap().is_none(),
+        "retention moved the floor past the removal"
+    );
+    let resumed = resume(&network, &replaced).await;
+    assert!(
+        matches!(
+            resumed,
+            Err(BootstrapError::Sync(SyncError::Removed(coven_database::Removal::Member)))
+        ),
+        "{:?}",
+        resumed.as_ref().err()
+    );
+    assert_eq!(replaced.carol.app.store_dir(&store).unfinished_replacement().unwrap(), None);
+    assert!(leftovers(&replaced).is_empty(), "{:?}", leftovers(&replaced));
+    assert!(replaced.carol.app.store_keychain(store).replacement_record().unwrap().is_none());
+    assert_eq!(held(&replaced.carol.app, store), before);
+    let handle = network.reopen(&replaced.carol).open(store, |_| ()).await.unwrap();
+    assert_eq!(handle.device_id(), before.device.unwrap());
+    handle.close().await.unwrap();
+    network.close().await;
+}
+
 /// The store key rotates after Carol's keys are replaced, and Ana writes past
 /// the rotation. Carol's laptop stops past its restore's record, its fresh
 /// device registered. She retries with her old code, at once or `past_floor`,

@@ -10,9 +10,12 @@ use coven_format::{
     admin::SnapshotId,
     floor::OriginalSlot,
     path::ObjectPath,
+    sealed_key::KeyCopyPrefix,
     sealed_slot::{BoxPlace, SlotObjectPrefix},
     sealed_snapshot::SnapshotObjectPrefix,
 };
+use coven_foundation::id_source::KeyId;
+use coven_merge::Audience;
 use coven_storage::{ByteRange, Storage};
 use coven_sync_base::{
     object_input::ObjectInput,
@@ -20,6 +23,7 @@ use coven_sync_base::{
     Refusal, SyncError,
 };
 use std::{
+    collections::BTreeSet,
     io::{Read, Seek},
     sync::Arc,
 };
@@ -232,6 +236,7 @@ pub fn frame(input: &mut (impl Read + Seek), path: &ObjectPath) -> Result<Vec<u8
 }
 
 /// A store or circle key opened from a copy routed to this member.
+#[derive(Clone)]
 pub enum RoutedKey {
     /// A store key.
     Store(coven_crypto::StoreKey),
@@ -286,28 +291,62 @@ impl RoutedKey {
     }
 }
 
-/// What `original`'s boxes route to this member: the keys those sealed to a
-/// pair it holds open, and whether one names it but a pair it doesn't hold,
-/// one bound before or after its own (§12.3). Bootstrap may open a box
+/// What copies' routing, which is read without any key, says of a member
+/// (§13.1).
+#[derive(Clone, Default)]
+pub struct Naming {
+    /// The store keys a copy names the member for, with whichever pair.
+    pub store_keys: BTreeSet<KeyId>,
+    /// Whether a copy names the member but a pair it doesn't hold, one bound
+    /// before or after its own (§12.3).
+    pub other_pair: bool,
+}
+
+impl Naming {
+    /// Note what the copy routed by `routing` says of `member`.
+    pub fn note(&mut self, routing: &KeyCopyPrefix, member: &MemberIdentity) {
+        if routing.member != member.member() {
+            return;
+        }
+        if routing.audience == Audience::Store {
+            self.store_keys.insert(routing.key);
+        }
+        self.other_pair |= !routing.held_by(member);
+    }
+
+    /// Add what other copies say of the same member.
+    pub fn add(&mut self, other: Self) {
+        self.store_keys.extend(other.store_keys);
+        self.other_pair |= other.other_pair;
+    }
+}
+
+/// What a slot's boxes route to a member.
+pub struct Routed {
+    /// The keys the boxes sealed to a pair the member holds open.
+    pub keys: Vec<RoutedKey>,
+    /// What the boxes' routing says of the member.
+    pub naming: Naming,
+}
+
+/// What `original`'s boxes route to this member. Bootstrap may open a box
 /// before knowing its signer's history. The keys are tentative until the
 /// original slots and enclosing object authenticate.
 pub fn routed(
     original: &OriginalSlot,
     store: coven_foundation::id_source::StoreId,
     member: &MemberIdentity,
-) -> Result<(Vec<RoutedKey>, bool), SyncError> {
+) -> Result<Routed, SyncError> {
     let path = original.path(store);
     let object = checked(&path, coven_format::sealed_slot::BoundedSlot::decode(&original.object))?;
-    let mut keys = Vec::new();
-    let mut past = false;
+    let mut routed = Routed { keys: Vec::new(), naming: Naming::default() };
     for saved in KeyCopy::all(&path, &object.prefix) {
+        routed.naming.note(saved.route(), member);
         if saved.route().held_by(member) {
-            keys.push(RoutedKey::open(&saved, member)?);
-        } else {
-            past |= saved.route().member == member.member();
+            routed.keys.push(RoutedKey::open(&saved, member)?);
         }
     }
-    Ok((keys, past))
+    Ok(routed)
 }
 
 /// Add to `ring` the keys `original` routes to `member`.
@@ -317,5 +356,5 @@ pub fn open_routing(
     ring: &mut StoreKeyring,
     member: &MemberIdentity,
 ) -> Result<(), SyncError> {
-    routed(original, store, member)?.0.into_iter().try_for_each(|key| key.insert(ring))
+    routed(original, store, member)?.keys.into_iter().try_for_each(|key| key.insert(ring))
 }

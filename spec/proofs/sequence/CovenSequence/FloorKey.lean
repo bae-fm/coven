@@ -1,10 +1,10 @@
 /-!
 # The store key of a floor and of the snapshot it names
 
-A new device looks for one store key: its scan ends once a copy gives it one, and
-a floor captures the copies of its own sealing key (`JoinScan.capture`). So the
-floor's key has to open the store snapshot that the floor names: the slot of its
-announcement and its body (coven.md §16.4).
+A new device looks for one store key, the floor's sealing key, and a floor
+captures the copies of that key (`JoinScan.capture`). So the floor's key has to
+open the store snapshot that the floor names: the slot of its announcement and
+its body (coven.md §16.4).
 
 The store's key is replaced while a snapshot waits in between: after its body is
 sealed, or after it is announced. Two rules keep one key throughout. A device

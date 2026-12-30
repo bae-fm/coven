@@ -816,3 +816,67 @@ async fn a_reset_whose_notice_cannot_be_stored_returns_no_handle() {
 
 #[path = "bootstrap_reset_tests/damage.rs"]
 mod damage;
+
+/// Carol resets her laptop, and the call fails to send its registration, which
+/// stays journaled. Ana removes Carol, the store key rotates, and retention
+/// writes a floor past the removal. Resuming fails with `Removed`, removing
+/// the record and the new installation, and the old copy is the store again
+/// (§13.1, §19.3).
+#[tokio::test]
+async fn a_reset_whose_member_is_removed_before_a_floor_leaves_the_old_copy() {
+    let mut network = crate::tests::Network::new(2).await;
+    let laptop = network.devices.remove(1);
+    let members = laptop.handle.members().await.unwrap();
+    let carol = members.into_iter().find(|member| member.is_self).unwrap().id;
+    let laptop = laptop.close().await;
+    let store = laptop.store;
+    let before = held(&laptop.app, store);
+    network.sync(0).await;
+    let ana = &network.devices[0].handle;
+    let slot = std::num::NonZeroU64::new(ana.applied_slot().await + 1).unwrap();
+    laptop
+        .storage
+        .set_faults(coven_storage::test_utils::Faults {
+            create_failures: [(
+                ObjectPath::slot(store, slot),
+                (coven_storage::StorageFailure::Network, 503),
+            )]
+            .into(),
+            ..coven_storage::test_utils::Faults::none()
+        })
+        .await;
+    let failed = network.reopen(&laptop).reset_device(store, "Carol's laptop", |_| ()).await;
+    assert!(
+        matches!(failed, Err(BootstrapError::Sync(SyncError::Storage(_)))),
+        "{:?}",
+        failed.as_ref().err()
+    );
+    laptop.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
+    let removal = ana.remove_member(&carol).await.unwrap();
+    let removal = crate::tests::landed(ana, removal).await;
+    for _ in 0..3 {
+        network.move_clock(Duration::from_secs(31 * 24 * 60 * 60));
+        network.sync(0).await;
+    }
+    let path = ObjectPath::slot(store, removal.into());
+    assert!(
+        laptop.storage.status(&path).await.unwrap().is_none(),
+        "retention moved the floor past the removal"
+    );
+    let (_, cancel) = watch::channel(false);
+    let resumed = network.reopen(&laptop).resume_replacement(store, |_| (), &cancel).await;
+    assert!(
+        matches!(
+            resumed,
+            Err(BootstrapError::Sync(SyncError::Removed(coven_database::Removal::Member)))
+        ),
+        "{:?}",
+        resumed.as_ref().err()
+    );
+    assert_eq!(laptop.app.store_dir(&store).unfinished_replacement().unwrap(), None);
+    assert_eq!(held(&laptop.app, store), before);
+    let handle = network.reopen(&laptop).open(store, |_| ()).await.unwrap();
+    assert_eq!(handle.device_id(), before.device.unwrap());
+    handle.close().await.unwrap();
+    network.close().await;
+}

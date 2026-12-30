@@ -109,7 +109,7 @@ impl SequenceHistory {
                         self.store(),
                         member,
                     )?
-                    .0
+                    .keys
                     .into_iter()
                     .find(|opened| {
                         matches!(opened, RoutedKey::Circle(found)

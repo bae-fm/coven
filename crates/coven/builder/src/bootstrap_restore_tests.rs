@@ -359,6 +359,41 @@ async fn a_restore_whose_device_was_removed_ends_and_removes_its_installation() 
     owner.close().await;
 }
 
+/// As above, with Household's history aged into a floor written past the
+/// removal before Ana resumes. Her pair still opens the floor's key, so the
+/// load reads the removal of the device and fails as that (§13.1).
+#[tokio::test]
+async fn a_restore_whose_device_was_removed_ends_past_a_floor() {
+    let owner = Owner::new(CloudProvider::S3, false).await;
+    let install = Installation::new();
+    let (_, cancel) = watch::channel(false);
+    owner.storage.set_faults(Faults { refuse_after_storing: 1, ..Faults::none() }).await;
+    let builder = install.authenticated_builder(&owner, owner.storage.clone()).await;
+    assert!(restoring(&owner, builder, &cancel).await.is_err());
+    owner.storage.set_faults(Faults::none()).await;
+    let device = laptop(&install, &owner);
+    assert!(ana_devices(&owner).await.iter().any(|known| known.id == device));
+    let (removal, _) = owner.handle.remove_device(device).await.unwrap();
+    let removal = crate::tests::landed(&owner.handle, removal).await;
+    gone::age_into_a_floor(&owner).await;
+    let path = ObjectPath::slot(owner.directory.id(), removal.into());
+    assert!(
+        owner.storage.status(&path).await.unwrap().is_none(),
+        "retention moved the floor past the removal"
+    );
+    let resumed = resume(&install, &owner).await;
+    assert!(
+        matches!(
+            resumed,
+            Err(BootstrapError::Sync(SyncError::Removed(coven_database::Removal::Device)))
+        ),
+        "{resumed:?}"
+    );
+    assert!(listed(&install, &owner).await.is_empty());
+    install.absent(owner.directory.id()).await;
+    owner.close().await;
+}
+
 /// Carol's phone waits for approval of its join to Household, and the app
 /// is closed. Someone then restores Household on the phone from Ana's code
 /// and cancels it as it connects. The phone's one installation of Household

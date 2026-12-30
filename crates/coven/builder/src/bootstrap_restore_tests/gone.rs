@@ -76,7 +76,7 @@ async fn a_waiting_registration_ends_once_its_member_keys_are_replaced() {
 
 /// Age Household's history until retention has written a floor past every
 /// slot written so far.
-async fn age_into_a_floor(owner: &Owner) {
+pub(super) async fn age_into_a_floor(owner: &Owner) {
     for _ in 0..3 {
         owner.clock.set(owner.clock.now() + PAST_GRACE);
         owner.sync().await;
@@ -293,4 +293,62 @@ coven_foundation::test_cases! {
     a_waiting_restore_retried_with_a_stale_code_stays(false, false);
     a_registered_restore_retried_past_a_floor_with_a_stale_code_stays(true, true);
     a_waiting_restore_retried_past_a_floor_with_a_stale_code_stays(false, true);
+}
+
+/// Carol's new phone sends its registration and the call fails, the
+/// registration `landed` or waiting. Ana then removes Carol, the store key
+/// rotates, and retention writes a floor past the removal. No copy of the
+/// floor's key names Carol, whom the phone's history names, so resuming fails
+/// with `Removed` and leaves nothing behind (§13.1).
+async fn a_restore_ends_past_a_floor_written_after_its_member_was_removed(landed: bool) {
+    let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
+    let (carol, code) = carol_joins(&owner, &invite).await;
+    let (_, cancel) = watch::channel(false);
+    owner.sync().await;
+    let slot = std::num::NonZeroU64::new(owner.applied().await + 1).unwrap();
+    let faults = match landed {
+        true => Faults { refuse_after_storing: 1, ..Faults::none() },
+        false => Faults {
+            create_failures: [(
+                ObjectPath::slot(owner.directory.id(), slot),
+                (StorageFailure::Network, 503),
+            )]
+            .into(),
+            ..Faults::none()
+        },
+    };
+    owner.storage.set_faults(faults).await;
+    let install = Installation::new();
+    let builder = install.authenticated_builder(&owner, owner.storage.clone()).await;
+    let ended = carol_restores(builder, &code, &cancel).await;
+    assert!(matches!(ended, Err(BootstrapError::Sync(SyncError::Storage(_)))), "{ended:?}");
+    owner.storage.set_faults(Faults::none()).await;
+    owner.sync().await;
+    let removal = owner.handle.remove_member(&carol).await.unwrap();
+    let removal = crate::tests::landed(&owner.handle, removal).await;
+    age_into_a_floor(&owner).await;
+    let path = ObjectPath::slot(owner.directory.id(), removal.into());
+    assert!(
+        owner.storage.status(&path).await.unwrap().is_none(),
+        "retention moved the floor past the removal"
+    );
+    let resumed = resume(&install, &owner).await;
+    assert!(
+        matches!(
+            resumed,
+            Err(BootstrapError::Sync(SyncError::Removed(coven_database::Removal::Member)))
+        ),
+        "{resumed:?}"
+    );
+    assert!(listed(&install, &owner).await.is_empty());
+    install.absent(owner.directory.id()).await;
+    assert!(!install.root.path().join("stores").join(owner.directory.id().to_string()).exists());
+    owner.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_restore_ends_past_a_floor_written_after_its_member_was_removed;
+    a_waiting_registration_ends_past_a_floor_written_after_its_member_was_removed(false);
+    a_registered_restore_ends_past_a_floor_written_after_its_member_was_removed(true);
 }

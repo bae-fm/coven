@@ -26,7 +26,10 @@ impl StorageConnections {
                 .administer(StoreChange::RemoveDevice { device: self.device })
                 .await
             {
-                // A device never admitted has no registration to remove (§13.2).
+                // History doesn't name this device as one of the store's, so
+                // there is no registration to remove: the device was never
+                // admitted (§13.2), or it or its member was removed (§14.1),
+                // which the scan for store keys finds too (§13.1).
                 Err(SyncError::Removed(_)) => Ok(()),
                 result => result,
             }

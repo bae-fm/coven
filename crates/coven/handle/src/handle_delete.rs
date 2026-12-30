@@ -31,13 +31,15 @@ impl CovenHandle {
     /// record and is `Sync`, the store as it was. From the journal on the
     /// deletion only goes forward: a failure closes the handle and is
     /// `Unfinished`, and the store lists as being deleted, refuses opens and
-    /// is finished by `CovenBuilder::resume_deletion` (§11.6). Once the
-    /// removal applied, or with no storage set up, it closes this handle, a
-    /// failure there being `Closing`, and deletes as `Coven::discard_store`.
-    /// The call runs to its end even if the app drops its future. Closing the
-    /// store while the removal is being published ends it there: the call
-    /// fails `Unfinished`, and the deletion stays recorded. Only this
-    /// device leaves: the person's restore code and S3 key in iCloud
+    /// is finished by `CovenBuilder::resume_deletion` (§11.6). A device
+    /// already stopped for good publishes nothing, nor does a device without
+    /// store keys whose scan for them finds that its member was removed
+    /// (§13.1). Once the removal applied, or with no storage set up, it closes
+    /// this handle, a failure there being `Closing`, and deletes as
+    /// `Coven::discard_store`. The call runs to its end even if the app drops
+    /// its future. Closing the store while the removal is being published ends
+    /// it there: the call fails `Unfinished`, and the deletion stays recorded.
+    /// Only this device leaves: the person's restore code and S3 key in iCloud
     /// Keychain stay for their other devices (§13.1).
     ///
     /// `on_progress` is called on this task as the store's files are deleted:
