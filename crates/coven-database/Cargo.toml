@@ -337,3 +337,11 @@ required-features = ["test-utils"]
 [[test]]
 name = "schema_failures"
 required-features = ["test-utils"]
+
+[[test]]
+name = "undeclared_tables"
+required-features = ["test-utils"]
+
+[[test]]
+name = "unrecorded_rows"
+required-features = ["test-utils"]
