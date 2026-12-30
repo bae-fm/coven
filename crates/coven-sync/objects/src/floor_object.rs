@@ -46,8 +46,8 @@ pub struct FloorRouting {
     pub first: coven_merge::Slot,
     /// The keys its copies routed to this member open.
     pub keys: Vec<snapshot_object::RoutedKey>,
-    /// Whether a copy names this member but a pair it doesn't hold: its
-    /// replacement's (§12.3).
+    /// Whether a copy names this member but a pair it doesn't hold, one
+    /// bound before or after its own (§12.3).
     pub routed_past: bool,
 }
 

@@ -292,7 +292,7 @@ impl RoutedKey {
 
 /// What `original`'s boxes route to this member: the keys those sealed to a
 /// pair it holds open, and whether one names it but a pair it doesn't hold,
-/// one its replacement's copies go to (§12.3). Bootstrap may open a box
+/// one bound before or after its own (§12.3). Bootstrap may open a box
 /// before knowing its signer's history. The keys are tentative until the
 /// original slots and enclosing object authenticate.
 pub fn routed(

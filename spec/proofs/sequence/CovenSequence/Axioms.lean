@@ -475,6 +475,10 @@ import SequenceApply
 #print axioms CovenSequence.JoinScan.no_copy_reaches_end
 
 #print axioms CovenSequence.JoinScan.approval_keeps_membership
+#print axioms CovenSequence.JoinScan.read_ofRequest
+#print axioms CovenSequence.JoinScan.other_pairs_change_nothing
+#print axioms CovenSequence.JoinScan.other_pair_copy_is_no_replacement
+#print axioms CovenSequence.JoinScan.replaced_past_the_floor_declines
 
 #print axioms CovenSequence.InviteLifecycle.reachable_inv
 #print axioms CovenSequence.InviteLifecycle.finding_current

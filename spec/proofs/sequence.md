@@ -832,13 +832,15 @@ what make one conditional floor write safe.
 - Before it holds the store key, a joiner reads slots too, scanning for the
   copy its admission carries. [`JoinScan`](sequence/CovenSequence/JoinScan.lean)
   models that scan: `approved_progress` finds a claimed copy while retention
-  deletes the prefix under it, `approved_never_declined` has a check whose
-  copies open end the join by publishing the store, since the slot they open
-  from is the admission itself; the store's first load applies it
-  (`approved_eventually_admitted`); a check that cannot reach the shared
-  location before its keys open, with the access the join has proven, ends the
-  join as an absent request does (`lost_access_ends`), and keys that opened win
-  over that (`opened_wins_over_lost_access`); and
+  deletes the prefix under it, `other_pairs_change_nothing` shows that copies
+  sealed to the member's other pairs change nothing a join reads,
+  `approved_never_declined` has a check whose copies open end the join by
+  publishing the store, since the slot they open from is the admission itself;
+  the store's first load applies it (`approved_eventually_admitted`); a check
+  that cannot reach the shared location before its keys open, with the access
+  the join has proven, ends the join as an absent request does
+  (`lost_access_ends`), and keys that opened win over that
+  (`opened_wins_over_lost_access`); and
   `JoinScanExamples.exponential_probes_miss_approval` and
   `missing_below_existing_is_deleted` show why a missing slot below a kept
   one is read as deleted history, not probed past.

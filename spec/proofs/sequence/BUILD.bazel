@@ -314,6 +314,7 @@ lean_differential_test(
     cases = [
         "join_scan_retention_matches_lean",
         "join_scan_lost_access_matches_lean",
+        "join_scan_other_pairs_matches_lean",
     ],
     package = "crates/coven-sync",
     runner = ":sequenceRunner",

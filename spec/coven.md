@@ -5551,6 +5551,45 @@ keys open, the ordinary reader stops at that slot and reports it, if it is one
 he must apply (§6.1). A restoring device scans for its member's copies the
 same way (§13.1, §13.4).
 
+**Copies for another of the member's pairs.** With `add_device_for`, the
+joining device's member already has a pair in history, and storage can carry
+copies sealed to it. Say Carol lost her laptop, and her new phone waits for
+Ana's approval. A floor carries every copy of its sealing key from its
+writer's whole history, so one written after Carol first joined carries the
+copy her first admission sealed to the laptop's pair. And a rotation of the
+store key while the phone waits seals a new copy to that pair, in a slot
+after the invite. The phone takes nothing from such a copy. It can't tell
+whether the other pair is older or newer than its own, and the marker that
+takes its request's place is the same for each way an invite ends (format.md
+[D8](format.md#an-ended-invites-marker-kind-37)). So a check reads what it can
+know:
+
+- its own pair's copies are there: it is admitted;
+- its request is still there: it waits;
+- its request is gone, and a second scan finds no copy for its pair: the join
+  ends as declined.
+
+The answer is the same on a first check, on a later one and after a restart,
+though a later check starts past the slots an earlier one read. A join that
+read such a copy as its replacement would fail while Ana's approval was still
+to come
+([`other_pair_copy_is_no_replacement`](proofs/sequence/CovenSequence/JoinScan.lean)).
+A restore or an unlock reads it the other way (§13.1): history may have bound
+its pair before, so with no copy of its own, a copy for another pair is its
+replacement.
+
+Declined means that the invite ended without letting this device in, and one
+rare case is among them. Ana approves Carol's phone while it is closed, then a
+second new phone of Carol's, which replaces the first one's pair. The pass
+after the replacement rotates the store key (§12.3), and retention moves the
+floor's `first` past both admissions before the first phone looks. The floor's
+sealing key is now one that pair has no copy of. The first phone finds its
+request gone and no key, and its join ends as declined: Carol's next step is a
+new invite, as after a decline. Recording the approval in the marker would
+tell this case apart, at the price of a format change for it alone. While the
+first admission's slot is kept, the first phone opens its copy from it,
+publishes the store, and the store stops with `MemberKeysReplaced` (below).
+
 Once his copies arrive, in the admission or in the floor, Dan's phone opens
 them, the circle's key from the admission's own box among them, and the join is
 done. If history he had scanned has since been
@@ -15613,9 +15652,12 @@ Write-ups explain each model and state its assumptions:
 | A later key after a refused one: custody holds a key history records or whose entry is journaled, whatever kill cuts the call, and the call with the later key finishes with history and custody on it and no entry journaled | `later_custody_has_record_or_entry`, `later_key_finishes` | `proofs/sequence/CovenSequence/AccessKeyReplacement.lean` | §14.3 |
 | *Body.* Running the refused key's entry before the later key is taken leaves custody on a key no record or entry names, once a kill cuts the call | `settling_first_misrecords` | `proofs/sequence/CovenSequence/AccessKeyReplacement.lean` | §14.3 |
 | *Body.* A write queued before a member-key replacement needs the old signing key, which is cut off afterward, and the new key can't authenticate its history | `self_replacement_counterexample`, `later_replacement_counterexample` | `proofs/sequence/CovenSequence/QueueReloadExamples.lean` | §12.3 |
-| With successful reads and polling, a claimed usable key copy is found despite immediate prefix deletion; an applied admission still admits a member not subsequently removed, with the device it registered. The scan projects one store key and exact credential; cryptography and the approver binding are checked by the reader | `approved_progress`, `approved_eventually_key`, `approval_keeps_membership`, `approved_eventually_admitted`, `approved_never_declined` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2, §16.6 |
+| With successful reads and polling, a claimed usable key copy is found despite immediate prefix deletion; an applied admission still admits a member not subsequently removed, with the device it registered. The scan projects one store key, its copies for the request's credential and for the member's other pairs; cryptography and the approver binding are checked by the reader | `approved_progress`, `approved_eventually_key`, `approval_keeps_membership`, `approved_eventually_admitted`, `approved_never_declined` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2, §16.6 |
 | A join whose proven access is gone before its keys open ends as a declined one, whether or not its request is still there; keys that opened win over lost access, since the join is then a published store | `lost_access_ends`, `opened_wins_over_lost_access` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
-| A scan with no matching copies reaches the end; an absent request without its approving admission reports declined; a check whose copies open, in the admission's own slot, ends the join by publishing the store, never a wait | `no_copy_reaches_end`, `real_decline`, `approved_never_declined`, `opened_never_waits` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
+| A scan with no matching copies reaches the end, whatever copies for other pairs it meets; an absent request without its approving admission reports declined; a check whose copies open, in the admission's own slot, ends the join by publishing the store, never a wait | `no_copy_reaches_end`, `real_decline`, `approved_never_declined`, `opened_never_waits` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
+| Copies sealed to the member's other pairs change nothing a join reads from its scan, under any schedule of retention | `read_ofRequest`, `other_pairs_change_nothing` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
+| *Body.* A join that reads another pair's copy as its replacement fails while its approval is still to come, and a later check, starting past that copy, would not | `other_pair_copy_is_no_replacement` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
+| A device approved, then replaced, finds no copy for its pair once the floor's `first` is past both admissions and its key has rotated: its join ends as declined | `replaced_past_the_floor_declines` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | A scan for a member's copies never reads past a damaged slot; recording no block, it reads past the slot once a later floor's `first` passes it, where stopping for good keeps reporting the slot | `damaged_not_passed`, `readOrDamage_undamaged`, `deleted_damage_recovers` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | *Body.* A scan that stops for good at a damaged slot never finds the key a later floor carries | `stop_strands_scan` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | Exponential probes from missing slot 4 all miss a valid retained window at 13–15 containing an applied admission; a missing slot below an existing slot is deleted history | `retained_good`, `approval_is_kept`, `exponential_probes_miss_approval`, `missing_below_existing_is_deleted` | `proofs/sequence/CovenSequence/JoinScanExamples.lean` | §13.2 |

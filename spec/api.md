@@ -10471,7 +10471,8 @@ pub async fn restore_from_saved_code(
 /// than the one the invite shared the folder with (`InviteInfo::shared_with`)
 /// fails the call with `BootstrapError::WrongAccount`, keeping nothing of it
 /// and leaving the join listed. Returns `None` when the request is declined,
-/// the invite expires, or the join's access to the shared location is gone
+/// the invite expires, another of the member's pairs replaced this device's
+/// and no kept slot or floor carries a copy for it, or the join's access to the shared location is gone
 /// before it finds its admission (a permission refusal or a missing location
 /// at the acceptance, the request's creation or resend, or any read of the
 /// request, the inviting device's marker or the slots; on S3 also a refused

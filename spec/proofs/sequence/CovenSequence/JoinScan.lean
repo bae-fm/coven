@@ -3,16 +3,26 @@ import CovenSequence.Retention
 /-!
 # Finding a joining member's key through retention
 
-The scan projects copies of one usable store key for the request's exact
-credential. Signature, box opening and membership are checked by the ordinary
-reader after finding that key. A joiner's copies sit in the slot of the
-admission that admits it, so the slot a copy is found in is that admission
-(coven.md §13.2). A floor captures the slots carrying copies for its sealing
-key through `at`, which covers every selected snapshot. Key rotation supplies
-its own copies before introducing the replacement key; this projection fixes
-a key. A removal of the admitted member after the admission stops the device
-it registered (`Admission.removal_stops_admitted_device`); that is outside an
-admission promise.
+The scan projects copies of one usable store key for the request's member:
+those for the request's exact credential (`copy`), and those sealed to
+another pair of that member (`other`). Signature, box opening and membership
+are checked by the ordinary reader after finding that key. A joiner's copies
+sit in the slot of the admission that admits it, so the slot a copy is found
+in is that admission (coven.md §13.2). A floor captures the slots carrying
+copies for its sealing key through `at`, which covers every selected
+snapshot. Key rotation supplies its own copies before introducing the
+replacement key; this projection fixes a key, which holds while history binds
+the request's pair. A removal of the admitted member after the admission
+stops the device it registered
+(`Admission.removal_stops_admitted_device`); that is outside an admission
+promise.
+
+A device joining as another device of an existing member meets `other`: a
+floor carries its key's copies from its writer's whole history, the member's
+earlier admission among them, and a rotation while the request waits seals a
+copy to the pair the member's other devices hold. The join can't tell an
+older pair from a newer one, so it takes nothing from such a copy
+(`other_pairs_change_nothing`, `other_pair_copy_is_no_replacement`).
 
 A scan round reads the current floor prefix, then the next kept slot. Retention
 may change between rounds without any grace. A missing slot after a stale floor
@@ -23,7 +33,7 @@ needed for liveness, as for the ordinary sequence reader.
 namespace CovenSequence.JoinScan
 
 /-- Original copies of the floor's sealing key, captured through its writer's
-applied position. The predicate includes the exact recipient credential. -/
+applied position. The predicate says which recipient credentials it takes. -/
 def capture (copy : Nat → Bool) (capturedAt : Nat) : List Nat :=
   ((List.range capturedAt).map (· + 1)).filter copy
 
@@ -75,41 +85,48 @@ whole prefix immediately. -/
 structure View where
   first : Nat
   head : Nat
+  /-- The floor's copies for the request's pair. -/
   copies : List Nat
+  /-- The floor's copies for the member's other pairs. -/
+  others : List Nat
 
 structure Scan where
   /-- The next slot to inspect, not the last applied slot. -/
   scanned : Nat
   key : Bool
+  /-- The rounds so far met a copy for another pair of the member. -/
+  past : Bool
   deriving DecidableEq
 
 inductive Result where
   | advance (scan : Scan)
   | key
-  | endOfSequence
+  /-- `past` as the scan's, at the end. -/
+  | endOfSequence (past : Bool)
   deriving DecidableEq
 
 /-- One round; an acquired key ends the keyless scan. -/
-def read (copy : Nat → Bool) (view : View) (scan : Scan) : Result :=
+def read (copy other : Nat → Bool) (view : View) (scan : Scan) : Result :=
   if scan.key || !view.copies.isEmpty then .key
   else
+    let past := scan.past || !view.others.isEmpty
     let next := max scan.scanned view.first
     if next ≤ view.head then
-      if copy next then .key else .advance ⟨next + 1, false⟩
-    else .endOfSequence
+      if copy next then .key else .advance ⟨next + 1, false, past || other next⟩
+    else .endOfSequence past
 
 /-- A retained sequence and a floor captured through its applied position. -/
-def view (copy : Nat → Bool) (first head capturedAt : Nat) : View :=
-  ⟨first, head, capture copy capturedAt⟩
+def view (copy other : Nat → Bool) (first head capturedAt : Nat) : View :=
+  ⟨first, head, capture copy capturedAt, capture other capturedAt⟩
 
 /-- Every round finds a key or strictly advances toward the claimed copy.
 Neither clocks nor a grace interval occur in the premises. -/
-theorem approved_progress (copy : Nat → Bool) (first head capturedAt approval : Nat)
+theorem approved_progress (copy other : Nat → Bool) (first head capturedAt approval : Nat)
     (positive : 0 < approval) (claimed : approval ≤ head)
     (covered : first ≤ capturedAt + 1) (yes : copy approval = true)
     (scan : Scan) (unread : scan.scanned ≤ approval) :
-    read copy (view copy first head capturedAt) scan = .key ∨
-      ∃ next, read copy (view copy first head capturedAt) scan = .advance next ∧
+    read copy other (view copy other first head capturedAt) scan = .key ∨
+      ∃ next, read copy other (view copy other first head capturedAt) scan = .advance next ∧
         scan.scanned < next.scanned ∧ next.scanned ≤ approval := by
   by_cases captured : (capture copy capturedAt).isEmpty = false
   · exact Or.inl (by simp [read, view, captured])
@@ -133,19 +150,22 @@ theorem approved_progress (copy : Nat → Bool) (first head capturedAt approval 
       · exact h
       have eq : max scan.scanned first = approval := by omega
       exact False.elim (hit (eq ▸ yes))
-    refine Or.inr ⟨⟨max scan.scanned first + 1, false⟩, ?_, by simp; omega, by simp; omega⟩
+    refine Or.inr ⟨⟨max scan.scanned first + 1, false,
+      scan.past || !(capture other capturedAt).isEmpty || other (max scan.scanned first)⟩,
+      ?_, by simp; omega, by simp; omega⟩
     simp [read, view, empty, noKey, hit, show max scan.scanned first ≤ head by omega]
 
 /-- Retention may choose a different floor and capture at every round. -/
-def run (copy : Nat → Bool) (views : Nat → View) (round : Nat) (scan : Scan) : Nat → Result
+def run (copy other : Nat → Bool) (views : Nat → View) (round : Nat) (scan : Scan) :
+    Nat → Result
   | 0 => .advance scan
-  | fuel + 1 => match read copy (views round) scan with
-    | .advance next => run copy views (round + 1) next fuel
+  | fuel + 1 => match read copy other (views round) scan with
+    | .advance next => run copy other views (round + 1) next fuel
     | result => result
 
-theorem key_terminal (copy : Nat → Bool) (views : Nat → View) :
-    ∀ fuel extra round scan, run copy views round scan fuel = .key →
-      run copy views round scan (fuel + extra) = .key := by
+theorem key_terminal (copy other : Nat → Bool) (views : Nat → View) :
+    ∀ fuel extra round scan, run copy other views round scan fuel = .key →
+      run copy other views round scan (fuel + extra) = .key := by
   intro fuel
   induction fuel with
   | zero => intro extra round scan h; cases h
@@ -153,34 +173,35 @@ theorem key_terminal (copy : Nat → Bool) (views : Nat → View) :
     intro extra round scan h
     rw [Nat.succ_add]
     simp only [run] at h ⊢
-    cases hr : read copy (views round) scan with
+    cases hr : read copy other (views round) scan with
     | key => simp
-    | endOfSequence => simp [hr] at h
+    | endOfSequence past => simp [hr] at h
     | advance next =>
       simp only [hr] at h ⊢
       exact ih extra (round + 1) next h
 
 /-- Any schedule of retention, including immediate deletion, yields the key
 within the remaining distance to the approval plus one successful round. -/
-theorem approved_eventually_key (copy : Nat → Bool) (first head capturedAt : Nat → Nat)
+theorem approved_eventually_key (copy other : Nat → Bool) (first head capturedAt : Nat → Nat)
     (approval : Nat) (positive : 0 < approval) (yes : copy approval = true)
     (claimed : ∀ round, approval ≤ head round)
     (covered : ∀ round, first round ≤ capturedAt round + 1)
     (round : Nat) (scan : Scan) (unread : scan.scanned ≤ approval) :
-    run copy (fun r => view copy (first r) (head r) (capturedAt r)) round scan
+    run copy other (fun r => view copy other (first r) (head r) (capturedAt r)) round scan
       (approval + 1 - scan.scanned) = .key := by
   generalize hn : approval + 1 - scan.scanned = fuel
   induction fuel using Nat.strongRecOn generalizing round scan with
   | ind fuel ih =>
     obtain ⟨n, rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : fuel ≠ 0)
     simp only [run]
-    rcases approved_progress copy (first round) (head round) (capturedAt round) approval
+    rcases approved_progress copy other (first round) (head round) (capturedAt round) approval
       positive (claimed round) (covered round) yes scan unread with found | ⟨next, step, advances, bound⟩
     · rw [found]
     · rw [step]
       have target := ih (approval + 1 - next.scanned) (by omega) (round + 1) next bound rfl
       have enough : approval + 1 - next.scanned ≤ n := by omega
-      have extra := key_terminal copy (fun r => view copy (first r) (head r) (capturedAt r))
+      have extra := key_terminal copy other
+        (fun r => view copy other (first r) (head r) (capturedAt r))
         (approval + 1 - next.scanned) (n - (approval + 1 - next.scanned)) (round + 1) next target
       simpa [show approval + 1 - next.scanned + (n - (approval + 1 - next.scanned)) = n by omega]
         using extra
@@ -220,11 +241,13 @@ theorem raced_miss_recovers {S : Sig} (R : Rules S)
       audience copy capturedAt approval applied (by omega) deleted yes)
   · exact Or.inr ⟨by omega, by omega⟩
 
-/-- A scan with no matching copies reaches the real end; a deleted prefix
-does not keep a genuinely declined request waiting forever. -/
-theorem no_copy_reaches_end (first head : Nat) :
+/-- A scan with no matching copies reaches the real end, whatever copies for
+other pairs it meets; a deleted prefix does not keep a genuinely declined
+request waiting forever. -/
+theorem no_copy_reaches_end (other : Nat → Bool) (first head : Nat) (others : Nat → List Nat) :
     ∀ fuel round scan, scan.key = false → 0 < fuel → head + 1 < scan.scanned + fuel →
-      run (fun _ => false) (fun _ => ⟨first, head, []⟩) round scan fuel = .endOfSequence := by
+      ∃ past, run (fun _ => false) other (fun r => ⟨first, head, [], others r⟩) round scan fuel =
+        .endOfSequence past := by
   intro fuel
   induction fuel with
   | zero => intro round scan key positive enough; omega
@@ -234,8 +257,91 @@ theorem no_copy_reaches_end (first head : Nat) :
       ↓reduceIte]
     by_cases kept : max scan.scanned first ≤ head
     · simp only [kept, ↓reduceIte]
-      exact ih (round + 1) ⟨max scan.scanned first + 1, false⟩ rfl (by omega) (by simp; omega)
-    · simp [kept]
+      exact ih (round + 1) ⟨max scan.scanned first + 1, false, _⟩ rfl (by omega) (by simp; omega)
+    · exact ⟨scan.past || !(others round).isEmpty, by simp [kept]⟩
+
+/-! ## Copies for the member's other pairs -/
+
+/-- A result without what the scan met of other pairs: all a join reads. -/
+def Result.ofRequest : Result → Result
+  | .advance scan => .advance { scan with past := false }
+  | .key => .key
+  | .endOfSequence _ => .endOfSequence false
+
+/-- One round finds its key, or goes on, or reaches the end, as it would over
+storage with no copy for another pair. -/
+theorem read_ofRequest (copy other : Nat → Bool) (view : View) (scan : Scan) :
+    (read copy other view scan).ofRequest =
+      (read copy (fun _ => false) { view with others := [] } { scan with past := false }).ofRequest := by
+  simp only [read]
+  split
+  · rfl
+  split
+  · split <;> rfl
+  · rfl
+
+/-- **Copies for other pairs change nothing a join reads.** Under any schedule
+of retention, the scan finds its key, or reaches the end, exactly as over
+storage without them. So `outcome` answers the same whether a rotation, a
+floor or an earlier admission put one there. -/
+theorem other_pairs_change_nothing (copy other : Nat → Bool) (views : Nat → View) :
+    ∀ fuel round scan, (run copy other views round scan fuel).ofRequest =
+      (run copy (fun _ => false) (fun r => { views r with others := [] }) round
+        { scan with past := false } fuel).ofRequest := by
+  intro fuel
+  induction fuel with
+  | zero => intro round scan; rfl
+  | succ fuel ih =>
+    intro round scan
+    have step := read_ofRequest copy other (views round) scan
+    simp only [run]
+    cases own : read copy other (views round) scan with
+    | key =>
+      cases bare : read copy (fun _ => false) { views round with others := [] }
+        { scan with past := false } <;> simp_all [Result.ofRequest]
+    | endOfSequence past =>
+      cases bare : read copy (fun _ => false) { views round with others := [] }
+        { scan with past := false } <;> simp_all [Result.ofRequest]
+    | advance next =>
+      cases bare : read copy (fun _ => false) { views round with others := [] }
+          { scan with past := false } with
+      | key => simp [own, bare, Result.ofRequest] at step
+      | endOfSequence past => simp [own, bare, Result.ofRequest] at step
+      | advance alone =>
+        simp only [own, bare, Result.ofRequest, Result.advance.injEq] at step
+        have noPast : alone.past = false := by
+          simp only [read, List.isEmpty_nil, Bool.not_true, Bool.or_false] at bare
+          split at bare
+          · cases bare
+          split at bare
+          · split at bare
+            · cases bare
+            · cases bare; rfl
+          · cases bare
+        have same : alone = { next with past := false } := by
+          rw [step]
+          cases alone
+          simp_all
+        simp only [same]
+        exact ih (round + 1) next
+
+/-- **Counterexample: a join that reads another pair's copy as its
+replacement.** Carol's new phone asks after slot 3. A rotation at slot 5,
+while the request waits, seals a copy to the pair her laptop holds: the check
+reaches the end having met it. Read as a replacement, the join would fail,
+though Ana's approval at slot 7 then supplies the phone's key. A floor
+carrying her laptop's admission is the other source. And the next check starts
+past slot 5 and meets nothing, so the two checks would answer differently. -/
+theorem other_pair_copy_is_no_replacement :
+    run (fun _ => false) (fun slot => slot == 5) (fun _ => ⟨1, 6, [], []⟩) 0
+        ⟨4, false, false⟩ 4 = .endOfSequence true ∧
+      run (fun _ => false) (fun slot => slot == 2) (fun _ => ⟨1, 6, [], [2]⟩) 0
+        ⟨4, false, false⟩ 4 = .endOfSequence true ∧
+      run (fun _ => false) (fun slot => slot == 5) (fun _ => ⟨1, 6, [], []⟩) 0
+        ⟨7, false, false⟩ 4 = .endOfSequence false ∧
+      run (fun slot => slot == 7) (fun slot => slot == 5) (fun _ => ⟨1, 7, [], []⟩) 0
+        ⟨7, false, false⟩ 4 = .key := by
+  decide
 
 /-! ## A damaged slot
 
@@ -257,22 +363,23 @@ inductive Round where
   deriving DecidableEq
 
 /-- One round over storage with `damaged` slots. -/
-def readOrDamage (copy damaged : Nat → Bool) (view : View) (scan : Scan) : Round :=
+def readOrDamage (copy other damaged : Nat → Bool) (view : View) (scan : Scan) : Round :=
   if scan.key || !view.copies.isEmpty then .key
   else
+    let past := scan.past || !view.others.isEmpty
     let next := max scan.scanned view.first
     if next ≤ view.head then
       if damaged next then .damaged next
-      else if copy next then .key else .advance ⟨next + 1, false⟩
+      else if copy next then .key else .advance ⟨next + 1, false, past || other next⟩
     else .endOfSequence
 
 /-- Without damage a round is `read`'s. -/
-theorem readOrDamage_undamaged (copy : Nat → Bool) (view : View) (scan : Scan) :
-    readOrDamage copy (fun _ => false) view scan =
-      match read copy view scan with
+theorem readOrDamage_undamaged (copy other : Nat → Bool) (view : View) (scan : Scan) :
+    readOrDamage copy other (fun _ => false) view scan =
+      match read copy other view scan with
       | .advance next => .advance next
       | .key => .key
-      | .endOfSequence => .endOfSequence := by
+      | .endOfSequence _ => .endOfSequence := by
   simp only [readOrDamage, read]
   by_cases hk : (scan.key || !view.copies.isEmpty) = true
   · simp [hk]
@@ -282,8 +389,8 @@ theorem readOrDamage_undamaged (copy : Nat → Bool) (view : View) (scan : Scan)
 
 /-- **A damaged slot is never read past.** A round that advances read a slot
 that is not damaged; the scan passes no damaged slot at or above `first`. -/
-theorem damaged_not_passed (copy damaged : Nat → Bool) (view : View) (scan next : Scan)
-    (advanced : readOrDamage copy damaged view scan = .advance next) :
+theorem damaged_not_passed (copy other damaged : Nat → Bool) (view : View) (scan next : Scan)
+    (advanced : readOrDamage copy other damaged view scan = .advance next) :
     next.scanned = max scan.scanned view.first + 1 ∧ damaged (max scan.scanned view.first) = false := by
   simp only [readOrDamage] at advanced
   by_cases hk : (scan.key || !view.copies.isEmpty) = true
@@ -306,18 +413,21 @@ theorem damaged_not_passed (copy damaged : Nat → Bool) (view : View) (scan nex
 /-- Going on: after a damaged round the scan stays at that slot, and the next
 round reads the floor again. A scan that starts again from an earlier slot
 reaches the same one: the slots before it hold no copy and no damage. -/
-def goOn (copy damaged : Nat → Bool) (views : Nat → View) (round : Nat) (scan : Scan) : Nat → Round
+def goOn (copy other damaged : Nat → Bool) (views : Nat → View) (round : Nat) (scan : Scan) :
+    Nat → Round
   | 0 => .advance scan
-  | fuel + 1 => match readOrDamage copy damaged (views round) scan with
-    | .advance next => goOn copy damaged views (round + 1) next fuel
-    | .damaged slot => goOn copy damaged views (round + 1) ⟨slot, false⟩ fuel
+  | fuel + 1 => match readOrDamage copy other damaged (views round) scan with
+    | .advance next => goOn copy other damaged views (round + 1) next fuel
+    | .damaged slot =>
+      goOn copy other damaged views (round + 1) ⟨slot, false, scan.past⟩ fuel
     | result => result
 
 /-- Stopping for good at the first damaged slot, as a durable block would. -/
-def stopAt (copy damaged : Nat → Bool) (views : Nat → View) (round : Nat) (scan : Scan) : Nat → Round
+def stopAt (copy other damaged : Nat → Bool) (views : Nat → View) (round : Nat) (scan : Scan) :
+    Nat → Round
   | 0 => .advance scan
-  | fuel + 1 => match readOrDamage copy damaged (views round) scan with
-    | .advance next => stopAt copy damaged views (round + 1) next fuel
+  | fuel + 1 => match readOrDamage copy other damaged (views round) scan with
+    | .advance next => stopAt copy other damaged views (round + 1) next fuel
     | result => result
 
 /-- **Counterexample: stopping at the damage strands the scan.** Dan's phone
@@ -326,11 +436,13 @@ The floors of the first four rounds carry no copy for him; the one written
 after his copy, captured through its `at`, does. Stopping at slot 4 keeps reporting it; going on, the
 next round's floor read supplies his key. -/
 theorem stop_strands_scan :
-    let views : Nat → View := fun round => if round < 4 then ⟨1, 6, []⟩ else ⟨1, 7, [6]⟩
+    let views : Nat → View := fun round => if round < 4 then ⟨1, 6, [], []⟩ else ⟨1, 7, [6], []⟩
     let damaged := fun slot => slot == 4
     let copy := fun slot => slot == 6
-    goOn copy damaged views 0 ⟨1, false⟩ 5 = .key ∧
-      ∀ fuel, 4 ≤ fuel → stopAt copy damaged views 0 ⟨1, false⟩ fuel = .damaged 4 := by
+    let other := fun _ : Nat => false
+    goOn copy other damaged views 0 ⟨1, false, false⟩ 5 = .key ∧
+      ∀ fuel, 4 ≤ fuel →
+        stopAt copy other damaged views 0 ⟨1, false, false⟩ fuel = .damaged 4 := by
   refine ⟨by decide, fun fuel enough => ?_⟩
   obtain ⟨n, rfl⟩ : ∃ n, fuel = n + 4 := ⟨fuel - 4, by omega⟩
   rfl
@@ -338,9 +450,11 @@ theorem stop_strands_scan :
 /-- Retention deletes the damaged slot: a later floor's `first` passes it.
 Going on reads Dan's copy at 6; stopping still reports slot 4. -/
 theorem deleted_damage_recovers :
-    let views : Nat → View := fun round => if round < 4 then ⟨1, 6, []⟩ else ⟨5, 6, []⟩
-    goOn (fun slot => slot == 6) (fun slot => slot == 4) views 0 ⟨1, false⟩ 6 = .key ∧
-      stopAt (fun slot => slot == 6) (fun slot => slot == 4) views 0 ⟨1, false⟩ 6 = .damaged 4 := by
+    let views : Nat → View := fun round => if round < 4 then ⟨1, 6, [], []⟩ else ⟨5, 6, [], []⟩
+    let other := fun _ : Nat => false
+    goOn (fun slot => slot == 6) other (fun slot => slot == 4) views 0 ⟨1, false, false⟩ 6 = .key ∧
+      stopAt (fun slot => slot == 6) other (fun slot => slot == 4) views 0 ⟨1, false, false⟩ 6 =
+        .damaged 4 := by
   decide
 
 inductive Outcome where
@@ -358,7 +472,10 @@ admission counts is for the store's first load, which applies it
 reached the shared location with the access the join has proven: a check
 that could not has lost the join's access. Before the keys open that ends the
 join, as an absent request does; once they have opened it is the published
-store's lost access, which `reach` never touches (§13.2). -/
+store's lost access, which `reach` never touches (§13.2). The check takes
+nothing from whether its scan met a copy for another pair (`Scan.past`): a
+restore or an unlock, whose pair history bound before, reads such a copy as
+its replacement (§13.1), and a join can't. -/
 def outcome (key pending reach : Bool) : Outcome :=
   if key then .admitted
   else if !reach then .declined
@@ -376,6 +493,18 @@ theorem approved_never_declined (pending reach : Bool) :
 
 theorem real_decline : outcome false false true = .declined := by
   simp [outcome]
+
+/-- Approved, then replaced, and retention moved the floor's `first` past both
+admissions before the phone looked: the floor's key is one rotated since, with
+a copy for the second pair at 9 and none for the first. The scan opens nothing
+and the request is gone, so the join ends as declined, as every ended invite
+does. While the first admission's slot is kept, its copy is found
+(`approved_eventually_key`, whatever `other` is) and the store stops. -/
+theorem replaced_past_the_floor_declines :
+    run (fun _ => false) (fun slot => slot == 9) (fun _ => ⟨8, 10, [], [9]⟩) 0
+        ⟨4, false, false⟩ 5 = .endOfSequence true ∧
+      outcome false false true = .declined := by
+  decide
 
 /-- **A join that lost its access ends.** A check that cannot reach the shared
 location before the keys open ends the join as declined, whether or not the
@@ -440,19 +569,20 @@ theorem approved_eventually_admitted {S : Sig} (R : Rules S)
     (applied : Applied R seq binding)
     (notRemoved : ∀ k, binding < k → k ≤ st.head → ∀ d,
       seq k ≠ .admin d (.removeMember member))
-    (copy : Nat → Bool) (first head capturedAt : Nat → Nat) (approval : Nat)
+    (copy other : Nat → Bool) (first head capturedAt : Nat → Nat) (approval : Nat)
     (positive : 0 < approval) (yes : copy approval = true)
     (claimed : ∀ round, approval ≤ head round)
     (covered : ∀ round, first round ≤ capturedAt round + 1)
     (scan : Scan) (unread : scan.scanned ≤ approval) :
-    run copy (fun r => view copy (first r) (head r) (capturedAt r)) 0 scan
+    run copy other (fun r => view copy other (first r) (head r) (capturedAt r)) 0 scan
         (approval + 1 - scan.scanned) = .key ∧
     ∃ reader, ReadSteps R audience true st
       ⟨st.floor.covers audience, ledgerAt R seq (st.floor.covers audience),
         audAt R seq audience (st.floor.covers audience), rowsAt R seq audience (st.floor.covers audience),
         fun _ => none⟩ reader ∧ reader.pos = st.head ∧ reader.ledger.member member = true ∧
       reader.ledger.deviceOf device = some member := by
-  refine ⟨approved_eventually_key copy first head capturedAt approval positive yes claimed covered 0 scan unread, ?_⟩
+  refine ⟨approved_eventually_key copy other first head capturedAt approval positive yes claimed
+    covered 0 scan unread, ?_⟩
   obtain ⟨reader, steps, position, state⟩ := joiner_reaches_head R good audience
   have ledger : reader.ledger = ledgerAt R seq st.head := congrArg Prod.fst state
   have registered : (ledgerAt R seq binding).deviceOf device = some member := by

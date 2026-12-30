@@ -4,7 +4,7 @@ use crate::Invites;
 use coven_foundation::progress::ProgressReport;
 use coven_storage::{CloudProvider, StorageFailure, StorageInvitation};
 use coven_sync_base::{HeldIntervals, JoiningIdentity, SyncError};
-use coven_sync_sequence::{Bootstrap, KeyScan};
+use coven_sync_sequence::KeyScan;
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -128,38 +128,22 @@ impl Invites {
         let mut scan = KeyScan::new(&mut counting);
         let ring = match held {
             Some(ring) => ring,
-            None => match self
-                .sequence
-                .bootstrap_keys(&mut session, &member, Some(&mut scan))
-                .await?
-            {
-                Bootstrap::Keys(ring) => ring,
-                // The joining pair was bound and then replaced (§12.3).
-                Bootstrap::Replaced => {
-                    return Err(SyncError::MemberKeysReplaced { member: member.member(), by: None })
-                }
-                Bootstrap::Missing(_) | Bootstrap::Empty => {
+            // The scan opens the request's own copies alone. A copy for
+            // another pair of the member, such as a rotation's for their
+            // other device, ends nothing: with no key, the join waits while
+            // its request is there, and ends once it is gone (§13.2).
+            None => match self.sequence.join_keys(&mut session, &member, &mut scan).await? {
+                Some(ring) => ring,
+                None => {
                     if request.pending(self.storage.as_ref()).await? {
                         return Ok(JoinOutcome::Waiting);
                     }
                     // Approval may have raced the ending miss. Scan again
-                    // after observing request deletion; bootstrap follows any
-                    // floor that advances during this final scan as well.
-                    match self
-                        .sequence
-                        .bootstrap_keys(&mut session, &member, Some(&mut scan))
-                        .await?
-                    {
-                        Bootstrap::Keys(ring) => ring,
-                        Bootstrap::Replaced => {
-                            return Err(SyncError::MemberKeysReplaced {
-                                member: member.member(),
-                                by: None,
-                            })
-                        }
-                        Bootstrap::Missing(_) | Bootstrap::Empty => {
-                            return Ok(JoinOutcome::Declined)
-                        }
+                    // after observing request deletion; the scan follows any
+                    // floor that advances during this final pass as well.
+                    match self.sequence.join_keys(&mut session, &member, &mut scan).await? {
+                        Some(ring) => ring,
+                        None => return Ok(JoinOutcome::Declined),
                     }
                 }
             },

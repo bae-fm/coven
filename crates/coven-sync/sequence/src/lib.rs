@@ -10,7 +10,7 @@ pub use sequence_facet::test_support;
 pub use sequence_facet::Sequence;
 
 // BEGIN CROSS-PART
-pub use sequence_facet::sequence_bootstrap::{restorable, Bootstrap, KeyScan};
+pub use sequence_facet::sequence_bootstrap::{restorable, KeyScan};
 // END CROSS-PART
 pub use sequence_facet::sequence_bootstrap::MemberBinding;
 use slot_reading::SlotReading;

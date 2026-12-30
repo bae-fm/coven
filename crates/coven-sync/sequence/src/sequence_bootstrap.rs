@@ -14,8 +14,8 @@ use coven_storage::{ObjectPath, StorageFailure};
 use coven_sync_base::SyncError;
 use coven_sync_objects::{floor_object, snapshot_object::RoutedKey};
 
-/// What storage supplied to a member that holds no store key yet.
-pub enum Bootstrap {
+/// What a restore or an unlock read from storage while it holds no store key.
+enum Bootstrap {
     /// Copies routed to this member opened these keys. They stay tentative
     /// until the history introducing them authenticates.
     Keys(StoreKeyring),
@@ -28,6 +28,16 @@ pub enum Bootstrap {
     Replaced,
     /// Neither a floor nor a first slot exists.
     Empty,
+}
+
+/// What one scan for this member's copies read.
+struct CopyScan {
+    /// The keyring, once copies this member's pair opens include a store key.
+    ring: Option<StoreKeyring>,
+    /// The sealing key of the floor, or else of the first slot read.
+    sealed_with: Option<KeyId>,
+    /// A copy names this member but a pair this installation doesn't hold.
+    routed_past: bool,
 }
 
 /// How this member's binding stands in the applied history (§13).
@@ -181,6 +191,37 @@ impl Sequence {
         Ok(())
     }
 
+    /// The store keys this request's pair opens from its own copies, `None`
+    /// while it opens none. A joiner learns nothing else from the scan: a
+    /// copy sealed to another pair of its member may be for an earlier pair
+    /// or a later one, so it says nothing about the request (§13.2).
+    pub async fn join_keys(
+        &self,
+        session: &mut Session,
+        member: &MemberIdentity,
+        scan: &mut KeyScan<'_>,
+    ) -> Result<Option<StoreKeyring>, SyncError> {
+        Ok(self.scan_copies(session, member, Some(scan)).await?.ring)
+    }
+
+    /// The store keys a restore or an unlock opens from this member's copies.
+    /// History may have bound its pair before, so with no key, a copy for the
+    /// member sealed to another pair is its replacement (§13.1 step 2).
+    async fn bootstrap_keys(
+        &self,
+        session: &mut Session,
+        member: &MemberIdentity,
+        scan: Option<&mut KeyScan<'_>>,
+    ) -> Result<Bootstrap, SyncError> {
+        let read = self.scan_copies(session, member, scan).await?;
+        Ok(match (read.ring, read.sealed_with) {
+            (Some(ring), _) => Bootstrap::Keys(ring),
+            (None, _) if read.routed_past => Bootstrap::Replaced,
+            (None, Some(key)) => Bootstrap::Missing(key),
+            (None, None) => Bootstrap::Empty,
+        })
+    }
+
     /// The floor supplies copies and the first kept slot before keys are held.
     /// A miss rereads it, since retention may have passed the scan meanwhile.
     /// This applies nothing and advances no applied slot. A scan without keys
@@ -188,18 +229,18 @@ impl Sequence {
     /// until authenticated history retains them in custody. A scan that reads
     /// a slot reports to `scan`, when given, once it has found where the
     /// sequence ends (§13.4).
-    pub async fn bootstrap_keys(
+    async fn scan_copies(
         &self,
         session: &mut Session,
         member: &MemberIdentity,
         mut scan: Option<&mut KeyScan<'_>>,
-    ) -> Result<Bootstrap, SyncError> {
+    ) -> Result<CopyScan, SyncError> {
         let started = self.clock.elapsed();
         let mut floors = 0;
         let mut scanned = 0;
         let mut bytes = 0;
         let mut keys = Vec::new();
-        let mut needed = None;
+        let mut sealed_with = None;
         let mut routed_past = false;
         let mut next = session.scanned();
         let mut missed = false;
@@ -214,7 +255,7 @@ impl Sequence {
             {
                 Some(routing) => {
                     floors += 1;
-                    needed = Some(routing.key);
+                    sealed_with = Some(routing.key);
                     keys.extend(routing.keys);
                     routed_past |= routing.routed_past;
                     routing.first
@@ -235,7 +276,7 @@ impl Sequence {
                 scanned += 1;
                 bytes += input.object().size;
                 let read = self.history.scan_slot(input, next, member).await?;
-                needed.get_or_insert(read.prefix.key);
+                sealed_with.get_or_insert(read.prefix.key);
                 // A key-copy slot's box, or an admission's (D9).
                 routed_past |= read.prefix.kind.boxes().any(|(_, copy)| {
                     copy.routing.member == member.member() && !copy.routing.held_by(member)
@@ -273,29 +314,23 @@ impl Sequence {
                 (key @ RoutedKey::Circle(_), _) => circles.push(key),
             }
         }
-        let result = match (ring, needed) {
-            (Some(mut ring), _) => {
+        match &mut ring {
+            Some(ring) => {
                 for key in circles {
-                    key.insert(&mut ring)?;
+                    key.insert(ring)?;
                 }
-                Bootstrap::Keys(ring)
             }
-            (None, _) if routed_past => Bootstrap::Replaced,
-            (None, Some(key)) => Bootstrap::Missing(key),
-            (None, None) => Bootstrap::Empty,
-        };
-        if !matches!(result, Bootstrap::Keys(_)) {
-            session.scanned_to(next);
+            None => session.scanned_to(next),
         }
         tracing::info!(
-            found = matches!(result, Bootstrap::Keys(_)),
+            found = ring.is_some(),
             floors,
             scanned_slots = scanned,
             bytes,
             time = ?(self.clock.elapsed() - started),
             "read this member's store keys from their copies"
         );
-        Ok(result)
+        Ok(CopyScan { ring, sealed_with, routed_past })
     }
 
     /// This member's binding in the applied history.

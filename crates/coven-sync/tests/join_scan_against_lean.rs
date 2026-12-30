@@ -1,6 +1,7 @@
 //! A waiting join's scan of the sequence and its check of the request, after
-//! retention deleted the slots below a floor and when storage refuses a read,
-//! against the Lean model's `JoinScan` (§13.2).
+//! retention deleted the slots below a floor, when storage refuses a read and
+//! with key copies for another pair of the joining member, against the Lean
+//! model's `JoinScan` (§13.2).
 #![cfg(feature = "test-utils")]
 use coven_format::admin::StoreChange;
 use coven_foundation::clock::FixedClock;
@@ -9,11 +10,12 @@ use coven_storage::{
     test_utils::MemoryStorage, CloudProvider, ObjectPath, Storage, StorageFailure,
 };
 use coven_sync::test_support::group::*;
-use coven_sync::test_support::group_invites::{invite, join, Joining};
-use coven_sync::JoinOutcome;
+use coven_sync::test_support::group_invites::{invite, join, Joining, CAROL};
+use coven_sync::{InviteAccess, InviteLifetime, JoinOutcome};
 use coven_sync_base::test_support::{assert_lean_agrees, LeanCase};
 use coven_sync_objects::floor_object::FloorObject;
 use std::{
+    collections::BTreeSet,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -67,7 +69,7 @@ async fn floor(group: &Group, ana: &Device) -> FloorObject {
         &group.storage,
         &ObjectPath::floor(group.store),
         None,
-        &mut group.ring.clone(),
+        &mut ana.keys.read().unwrap().unwrap(),
         &ana.identity,
     )
     .await
@@ -152,7 +154,7 @@ async fn approved_with_retention(
     assert_eq!(outcome, JoinOutcome::Admitted);
     let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
         "head":ana.database().applied_slot().await.unwrap(), "captured_at":current.header.at,
-        "copies":copies, "scanned":scanned.get(), "pending":false,
+        "copies":copies, "others":[], "scanned":scanned.get(), "pending":false,
         "reach":true});
     // The admission registered Carol's phone; it registers nothing itself.
     carol.device.sync.pass().await.unwrap();
@@ -171,6 +173,173 @@ coven_foundation::test_cases! {
     provider_time_in_1970_does_not_decline_a_joiner_whose_copies_are_deleted(UNIX_EPOCH, now(), true);
     a_fast_deleting_clock_does_not_decline_a_joiner_whose_copies_stay(now(), past_grace(), false);
     a_fast_deleting_clock_does_not_decline_a_joiner_whose_copies_are_deleted(now(), past_grace(), true);
+}
+
+/// Ana's invite that adds a device to `first`'s member, and Carol's new
+/// device that asks with it.
+async fn asks_for_another_device(group: &Group, ana: &Device, first: &Joining) -> Joining {
+    let invite = ana
+        .invites()
+        .add_device_for(
+            first.request.identity().member(),
+            InviteAccess::ProviderAccount { email: CAROL.into() },
+            InviteLifetime::SevenDays,
+        )
+        .await
+        .unwrap();
+    let second = join(group, &invite).await;
+    ana.sync.pass().await.unwrap();
+    second
+}
+
+/// Ana approves the one request that waits for her.
+async fn approve(ana: &Device) {
+    ana.sync.pass().await.unwrap();
+    ana.invites().approve_join_request(&request_of(ana).await).await.unwrap();
+}
+
+/// The model's input for `joining`'s next check, over the floor, if any, and
+/// the history Ana's phone reads: the copies for its pair of the floor's
+/// sealing key, or of any store key before a floor, and the slots with a copy
+/// for another pair of its member.
+async fn scan_input(
+    group: &Group,
+    ana: &Device,
+    joining: &Joining,
+    pending: bool,
+) -> serde_json::Value {
+    let identity = &joining.device.identity;
+    let path = ObjectPath::floor(group.store);
+    let routing = coven_sync_objects::floor_object::routed_keys(
+        ana.database(),
+        &group.storage,
+        &path,
+        identity,
+    )
+    .await
+    .unwrap();
+    let (first, captured_at) = match routing {
+        Some(_) => {
+            let current = floor(group, ana).await;
+            (current.header.first.get(), current.header.at)
+        }
+        None => (1, 0),
+    };
+    let mut own = BTreeSet::new();
+    let mut others = BTreeSet::new();
+    for copy in &ana.history().await.copies {
+        let slot = copy.path.slot_number().unwrap().get();
+        if copy.route().held_by(identity) {
+            let floors = routing.as_ref().is_none_or(|floor| copy.route().key == floor.key);
+            if copy.route().audience == Audience::Store && floors {
+                own.insert(slot);
+            }
+        } else if copy.route().member == identity.member() {
+            others.insert(slot);
+        }
+    }
+    assert!(!others.is_empty());
+    serde_json::json!({"kind":"joinScan", "first":first,
+        "head":ana.database().applied_slot().await.unwrap(), "captured_at":captured_at,
+        "copies":own, "others":others, "scanned":joining.device.scanned().await.get(),
+        "pending":pending, "reach":true})
+}
+
+/// The check `input` describes ends as `expected`.
+async fn checks(
+    joining: &mut Joining,
+    input: serde_json::Value,
+    expected: JoinOutcome,
+) -> LeanCase {
+    let invites = joining.device.sync.invites();
+    let outcome = invites.join_outcome(&mut joining.request).await.unwrap();
+    assert_eq!(outcome, expected);
+    LeanCase::new(input, serde_json::json!(format!("{outcome:?}")))
+}
+
+/// The store key rotates while Carol's new device waits, sealing a copy to
+/// the pair her first device holds: the new one waits on, and ends as
+/// declined once Ana declines it.
+async fn a_rotation_while_another_device_waits(declined: bool) -> LeanCase {
+    let group = clocks(UNIX_EPOCH, now());
+    let (ana, first) = waiting(&group).await;
+    approve(&ana).await;
+    let mut second = asks_for_another_device(&group, &ana, &first).await;
+    let invites = second.device.sync.invites();
+    let outcome = invites.join_outcome(&mut second.request).await.unwrap();
+    assert_eq!(outcome, JoinOutcome::Waiting);
+    ana.sync.keys().rotate_key(Audience::Store).await.unwrap();
+    let expected = if declined {
+        ana.invites().decline_join_request(&request_of(&ana).await).await.unwrap();
+        JoinOutcome::Declined
+    } else {
+        ana.sync.pass().await.unwrap();
+        JoinOutcome::Waiting
+    };
+    let input = scan_input(&group, &ana, &second, !declined).await;
+    let case = checks(&mut second, input, expected).await;
+    for device in [&ana, &first.device, &second.device] {
+        device.database().close().await.unwrap();
+    }
+    case
+}
+
+/// Ana approves Carol's join and then a join for another device of hers
+/// before the first looks. While the first admission's slot is kept, the
+/// first device opens its copy from it; once retention has moved the floor
+/// past both admissions, storage carries no copy for its pair.
+async fn replaced_before_it_looks(past_the_floor: bool) -> LeanCase {
+    // A provider time in 1970 puts every slot past grace, so the passes
+    // delete the admissions; at the deleting clock's own time, none is.
+    let provider = if past_the_floor { UNIX_EPOCH } else { now() };
+    let group = clocks(provider, now());
+    let (ana, mut first) = waiting(&group).await;
+    approve(&ana).await;
+    let second = asks_for_another_device(&group, &ana, &first).await;
+    approve(&ana).await;
+    // The pass after the replacement rotates the store key.
+    ana.sync.pass().await.unwrap();
+    let expected = if past_the_floor {
+        ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+        ana.sync.pass().await.unwrap();
+        JoinOutcome::Declined
+    } else {
+        JoinOutcome::Admitted
+    };
+    let input = scan_input(&group, &ana, &first, false).await;
+    assert_eq!(input["copies"].as_array().unwrap().is_empty(), past_the_floor, "{input}");
+    let case = checks(&mut first, input, expected).await;
+    for device in [&ana, &first.device, &second.device] {
+        device.database().close().await.unwrap();
+    }
+    case
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_rotation_while_another_device_waits;
+    a_rotation_leaves_another_devices_join_waiting(false);
+    a_declined_join_of_another_device_ends_declined_after_a_rotation(true);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    replaced_before_it_looks;
+    a_replaced_joins_kept_admission_admits_it(false);
+    a_replaced_join_past_the_floor_ends_declined(true);
+}
+
+#[tokio::test]
+#[ignore = "requires COVEN_SEQUENCE_LEAN; lean_differential_test builds sequenceRunner"]
+async fn join_scan_other_pairs_matches_lean() {
+    let mut cases = Vec::new();
+    for declined in [false, true] {
+        cases.push(a_rotation_while_another_device_waits(declined).await);
+    }
+    for past_the_floor in [false, true] {
+        cases.push(replaced_before_it_looks(past_the_floor).await);
+    }
+    assert_lean_agrees(cases);
 }
 
 #[tokio::test]
@@ -197,7 +366,7 @@ async fn declined_with_retention() -> LeanCase {
     let current = floor(&group, &ana).await;
     let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
         "head":ana.database().applied_slot().await.unwrap(), "captured_at":current.header.at,
-        "copies":[], "scanned":scanned.get(), "pending":false,
+        "copies":[], "others":[], "scanned":scanned.get(), "pending":false,
         "reach":true});
     ana.sync.pass().await.unwrap();
     for device in [&ana, &carol.device] {
@@ -228,7 +397,7 @@ async fn losing_access(
     assert_eq!(outcome, JoinOutcome::Declined);
     let input = serde_json::json!({"kind":"joinScan", "first":current.header.first.get(),
         "head":ana.database().applied_slot().await.unwrap(), "captured_at":current.header.at,
-        "copies":[], "scanned":scanned.get(), "pending":true, "reach":false});
+        "copies":[], "others":[], "scanned":scanned.get(), "pending":true, "reach":false});
     for device in [&ana, &carol.device] {
         device.database().close().await.unwrap();
     }

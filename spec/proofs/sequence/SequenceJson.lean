@@ -361,18 +361,22 @@ history. The scan and outcome are the functions proved in `JoinScan`. -/
 def readJoinScan (j : Json) : Except String Json := do
   let copies ← j.getObjValAs? (List Nat) "copies"
   distinct copies "copy slot"
+  -- The slots with a copy for another pair of the request's member.
+  let others ← j.getObjValAs? (List Nat) "others"
+  distinct others "other pair's copy slot"
   let first ← positive j "first"
   let head ← nat j "head"
   let capturedAt ← nat j "captured_at"
   if capturedAt > head || first > capturedAt + 1 then throw "invalid floor capture"
-  if copies.any (fun c => c = 0 || head < c) then throw "copy outside claimed history"
+  if (copies ++ others).any (fun c => c = 0 || head < c) then throw "copy outside claimed history"
   let scanned ← positive j "scanned"
   let copy := fun slot => decide (slot ∈ copies)
-  let result := JoinScan.run copy (fun _ => JoinScan.view copy first head capturedAt)
-    0 ⟨scanned, false⟩ (head + 2)
+  let other := fun slot => decide (slot ∈ others)
+  let result := JoinScan.run copy other (fun _ => JoinScan.view copy other first head capturedAt)
+    0 ⟨scanned, false, false⟩ (head + 2)
   let key ← match result with
     | .key => pure true
-    | .endOfSequence => pure false
+    | .endOfSequence _ => pure false
     | .advance _ => throw "scan did not reach its target"
   -- `reach` says the check reached the shared location with the access the
   -- join has proven; one that did not ends the join before its keys open.
