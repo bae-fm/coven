@@ -3803,16 +3803,18 @@ snapshot's signer can't change it either
 
 **What else members trust that signer for.** In a table that already had owners,
 and in an admin table, the raise's signer tells the other members what the
-migration did to the rows. Those changes are in the signer's migration writes,
-which sign no rows. So for an owner table the raise's snapshot attests each
-creation and present cell that names one of them, and a loader takes such a
-claim only from the attestation of a raise that the write's own device signed
-([format.md D7.5](format.md#d75-write-evidence-section-6)). A signer who lies
-could put values of their own into Ana's note 42, or say that their migration
-created it and so make themselves, or any member, its owner, once for each raise
-that follows a breaking migration of theirs. They can't say that another
-member's write set a value, and a later snapshot's signer can't change what a
-raise attested or add a claim to it
+migration did to the rows. The signer's migration write carries none of those
+changes in its slot (§18.4), so the signer's signature on that write doesn't
+cover them. So for an owner table the raise's snapshot attests each creation and
+present cell that names one of the signer's migration writes, and a loader takes
+such a claim only from the attestation of a raise that the write's own device
+signed ([format.md D7.5](format.md#d75-write-evidence-section-6)). A signer who
+lies could put values of their own into Ana's note 42. They could also say that
+their migration created note 42, and so make themselves, or any member, its
+owner. They get that chance once for each raise that follows a breaking
+migration of theirs. They can't say that another member's write set a value, and
+a later snapshot's signer can't change what a raise attested or add a claim to
+it
 ([`migration_claim_attested`, `attested_before_owners_is_signers_migration`](proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean)).
 No snapshot proves who set a value in an admin table, or who deleted a row of an
 owner table.
@@ -8358,11 +8360,13 @@ header:
   Garden's raise after it has loaded the store's. A rebuild's marker is such a
   write, and its device keeps no attestation from the rebuild itself.
 
-A load forgets each header that neither of these keeps. When Ben's raises land
-first, Ana's phone loads them and drops the header of her own migration write,
-which no history holds (§18.8). Another device's migration write arrives in its
-slot with no row changes, and a device keeps no header of it then: the raise's
-snapshot brings it.
+A load forgets each header that neither of these keeps. Say Ben's raises of the
+store and of Garden land first, and the migration changed no row of Ana's
+private circle. Once her phone has loaded them and she has raised her own
+circle, no attestation that she keeps names her migration write and no audience
+is left in her own state, so the phone drops the header. Another device's
+migration write arrives in its slot with no row changes, and a device keeps no
+header of it then: the raise's snapshot brings it.
 
 A write's applied-write entry, which holds its timestamp, slot and
 `read_through`, and its plaintext header go on their own test. Most things
@@ -11933,9 +11937,10 @@ devices only in her raise's snapshot (§18.4), which is never published, and
 loading Ben's snapshot replaces them on her phone. No history holds them, so a
 source in them counts as dropped (§9.5). Her edit becomes a lost value on every
 device, with her migration write as its dropped source. Waiting instead would
-stop her phone and every receiver for evidence no device has. No row on her
-phone names her migration write once it has loaded Ben's snapshot, so its later
-snapshots prove what Ben's raise attested (§9.6).
+stop her phone and every receiver for evidence no device has. Once her phone
+has loaded Ben's snapshot, none of its rows in that audience names her migration
+write, so its later snapshots of the audience prove what Ben's raise attested
+(§9.6).
 
 Carol's new phone can join from a snapshot taken after Ana's marker landed and
 before her edit did. It holds neither the marker's header nor its changes: the
@@ -14386,7 +14391,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_kept_leaves` | what each leaf of such a part is that a snapshot can need: a listed creation of an owned row, or a cell of a change that holds something of one (§16.7) |
 | `_coven_part_proofs` | each opening a loaded snapshot proved, and every leaf of a received late write's part that the app's converters change, with the hashes to check them, which this device's own later snapshot prunes and carries on ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
 | `_coven_attestations` | the openings of each applied raise's attestation that this device loaded from a snapshot, with their leaf hashes, the key that hashes them and the versions the raise moved between, which its later snapshots prune and carry on (§9.6). The next loaded snapshot of the audience replaces them |
-| `_coven_attested_migrations` | the migration writes that the openings in `_coven_attestations` name, for each audience: the header of each stays in `_coven_write_evidence` (§16.7). Replaced with those openings |
+| `_coven_attested_migrations` | the migration writes that the openings in `_coven_attestations` name, for each audience: the header of each stays in `_coven_write_evidence` (§16.7). The next loaded snapshot of the audience replaces them |
 | `_coven_migration_records` | this device's own migration write's row changes, whole, which its marker's slot applies, since the marker carries none (§18.4), until a loaded snapshot replaces them (§18.5) |
 | `_coven_slot_records` | the original signed admin, admission and key-copy slots, and each announcement slot this device accepted and still keeps, which store snapshots carry and history is rebuilt from when the store opens ([format.md D7.6](format.md#d76-original-slots-sections-7-to-9)). A refused announcement has none (§16.1), and a forgotten one's goes (§16.8) |
 | `_coven_absent_snapshots` | each snapshot whose body this device confirmed absent, by its deletion, by a read that found nothing or by storage's answer that there is no object, while an announcement it keeps names it: retention and file deletion skip it (§16.6, §17.10). The row goes with its last announcement (§16.8) |

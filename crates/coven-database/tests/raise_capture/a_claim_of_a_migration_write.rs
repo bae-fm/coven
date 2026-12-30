@@ -81,13 +81,20 @@ async fn raised(migrations: Vec<Migration>) -> Raised {
     Raised { frames, announced, ana: ana_store.device(), ben: ben_store.device(), anas, bens }
 }
 
+/// The raise of the store that [`titles`] migrated, which a test process makes
+/// once.
+async fn titles_raised() -> &'static Raised {
+    static RAISED: tokio::sync::OnceCell<Raised> = tokio::sync::OnceCell::const_new();
+    RAISED.get_or_init(|| raised(vec![titles()])).await
+}
+
 impl Raised {
     fn announced(&self, raise: AttestingRaise) -> Announced {
         Announced { snapshot: decode(&self.frames).0.id, raise }
     }
 
-    /// The raise's snapshot and the next one of a device that loaded it.
-    async fn snapshots(&self, migrations: Vec<Migration>) -> [SnapshotFrames; 2] {
+    /// The next snapshot of a device that loaded the raise's.
+    async fn next_snapshot(&self, migrations: Vec<Migration>) -> SnapshotFrames {
         let announced = self.announced(self.announced);
         let bytes = self.frames.concat();
         let (_store, loader, loaded) =
@@ -99,7 +106,7 @@ impl Raised {
         )
         .await;
         loader.close().await.unwrap();
-        [self.frames.clone(), later]
+        later
     }
 
     /// Load the snapshot of `header` and `records` into a new install, whose
@@ -235,72 +242,92 @@ fn title_leaf(write: WriteId, id: &str, value: &str) -> AttestedLeaf {
     AttestedLeaf { write, leaf }
 }
 
-/// The signer of a snapshot can't change the value that a migration set in
-/// another member's row, nor add a row and name the migration write as its
-/// maker: neither in the raise's own snapshot nor in a later one.
-#[tokio::test]
-async fn a_value_or_a_row_that_a_snapshots_signer_gave_a_migration_write_is_refused() {
-    let raised = raised(vec![titles()]).await;
-    for frames in raised.snapshots(vec![initial(), titles()]).await {
-        let (header, records) = decode(&frames);
-        let marker = records
-            .iter()
-            .find_map(|record| match record {
-                SnapshotRecord::Merge(merged) if *merged.state.row() == note("b") => {
-                    Some(merged.state.cells()["title"].write)
-                }
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(marker.device, raised.ana);
-        let announced = || raised.announced(raised.announced);
-
-        let mut changed = records.clone();
-        set_title(&mut changed, "b", "FORGED", None);
-        let loaded = raised.load(&frames, header.clone(), changed, announced()).await;
-        assert_eq!(refused(loaded), UNPROVEN);
-
-        let (mut header, mut made_up) = (header, records);
-        add_row(&mut header, &mut made_up, marker);
-        let loaded = raised.load(&frames, header, made_up, announced()).await;
-        assert_eq!(refused(loaded), UNPROVEN);
-    }
+/// Which snapshot a signer forges.
+#[derive(Clone, Copy)]
+enum Forged {
+    /// The raise's own.
+    Raises,
+    /// The next one of a device that loaded it.
+    Later,
 }
 
-/// An attested leaf of a table that had owners counts only for a migration
-/// write of the device that signed the raise. A signer who states that another
-/// member's ordinary write set a value, or their own ordinary write, or
-/// another device's migration write, is refused.
-#[tokio::test]
-async fn an_attested_leaf_counts_only_for_a_migration_write_of_the_raises_signer() {
-    let raised = raised(vec![titles()]).await;
-    let (header, records) = decode(&raised.frames);
-    let announced = |root| raised.announced(AttestingRaise { root, ..raised.announced });
+/// What a signer makes up and names the migration write for.
+#[derive(Clone, Copy)]
+enum Forgery {
+    /// A value in another member's row.
+    Value,
+    /// A row.
+    Row,
+}
 
-    // Attesting anew what the raise attested loads.
-    let (mut honest_header, mut honest) = (header.clone(), records.clone());
-    let marker = honest
+/// A loader refuses `forgery` in the snapshot `forged`.
+async fn a_forgery_is_refused(forged: Forged, forgery: Forgery) {
+    let raised = titles_raised().await;
+    let frames = match forged {
+        Forged::Raises => raised.frames.clone(),
+        Forged::Later => raised.next_snapshot(vec![initial(), titles()]).await,
+    };
+    let (mut header, mut records) = decode(&frames);
+    let marker = records
+        .iter()
+        .find_map(|record| match record {
+            SnapshotRecord::Merge(merged) if *merged.state.row() == note("b") => {
+                Some(merged.state.cells()["title"].write)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(marker.device, raised.ana);
+    match forgery {
+        Forgery::Value => set_title(&mut records, "b", "FORGED", None),
+        Forgery::Row => add_row(&mut header, &mut records, marker),
+    }
+    let announced = raised.announced(raised.announced);
+    let loaded = raised.load(&frames, header, records, announced).await;
+    assert_eq!(refused(loaded), UNPROVEN);
+}
+
+/// Attesting anew what the raise attested loads, so what the tests of
+/// [`an_attested_leaf_is_refused`] forge differs from an honest attestation in
+/// the forged leaf alone.
+#[tokio::test]
+async fn attesting_anew_what_a_raise_attested_loads() {
+    let raised = titles_raised().await;
+    let (mut header, mut records) = decode(&raised.frames);
+    let marker = records
         .iter()
         .find_map(|record| match record {
             SnapshotRecord::Merge(merged) => Some(merged.state.cells()["title"].write),
             _ => None,
         })
         .unwrap();
-    let root = attest(&mut honest_header, &mut honest, title_leaf(marker, "b", "BENS"));
+    let root = attest(&mut header, &mut records, title_leaf(marker, "b", "BENS"));
     assert_eq!(root, raised.announced.root);
-    raised.load(&raised.frames, honest_header, honest, announced(root)).await.unwrap();
+    let announced = raised.announced(raised.announced);
+    raised.load(&raised.frames, header, records, announced).await.unwrap();
+}
 
+/// A loader refuses the raise's signer's statement that the ordinary write
+/// `writer` picks set the title of note `id`.
+async fn an_attested_leaf_is_refused(id: &'static str, writer: fn(&Raised) -> WriteId) {
+    let raised = titles_raised().await;
     assert_eq!((raised.anas.device, raised.bens.device), (raised.ana, raised.ben));
-    for (id, write) in [("b", raised.bens), ("a", raised.anas)] {
-        let (mut header, mut records) = (header.clone(), records.clone());
-        set_title(&mut records, id, "FORGED", Some(write));
-        let root = attest(&mut header, &mut records, title_leaf(write, id, "FORGED"));
-        let loaded = raised.load(&raised.frames, header, records, announced(root)).await;
-        assert_eq!(refused(loaded), UNPROVEN, "{write:?}");
-    }
+    let write = writer(raised);
+    let (mut header, mut records) = decode(&raised.frames);
+    set_title(&mut records, id, "FORGED", Some(write));
+    let root = attest(&mut header, &mut records, title_leaf(write, id, "FORGED"));
+    let announced = raised.announced(AttestingRaise { root, ..raised.announced });
+    let loaded = raised.load(&raised.frames, header, records, announced).await;
+    assert_eq!(refused(loaded), UNPROVEN);
+}
 
-    // Ben's device signs a raise that attests Ana's migration write.
-    let mut records = records;
+/// An attested leaf of a table that had owners counts only for a migration
+/// write of the device that signed the raise: Ben's device, signing a raise
+/// that attests Ana's migration write, is refused.
+#[tokio::test]
+async fn an_attested_leaf_of_another_devices_migration_write_is_refused() {
+    let raised = titles_raised().await;
+    let (header, mut records) = decode(&raised.frames);
     let mut theirs = raised.announced(raised.announced);
     theirs.snapshot.device = raised.ben;
     for record in &mut records {
@@ -312,13 +339,29 @@ async fn an_attested_leaf_counts_only_for_a_migration_write_of_the_raises_signer
     assert_eq!(refused(loaded), UNPROVEN);
 }
 
+coven_foundation::test_cases! {
+    tokio::test;
+    a_forgery_is_refused;
+    a_changed_value_in_a_raises_snapshot_is_refused(Forged::Raises, Forgery::Value);
+    a_changed_value_in_a_later_snapshot_is_refused(Forged::Later, Forgery::Value);
+    a_made_up_row_in_a_raises_snapshot_is_refused(Forged::Raises, Forgery::Row);
+    a_made_up_row_in_a_later_snapshot_is_refused(Forged::Later, Forgery::Row);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    an_attested_leaf_is_refused;
+    an_attested_leaf_of_another_members_write_is_refused("b", |raised| raised.bens);
+    an_attested_leaf_of_the_signers_ordinary_write_is_refused("a", |raised| raised.anas);
+}
+
 /// Each of `raised`'s claims load on a new device, whose next snapshot loads on
 /// a third one, which reads `expected` with `sql`.
 async fn carried_on(migrations: Vec<Migration>, sql: &'static str, expected: &[&str]) {
     let mut run = vec![initial()];
     run.extend(migrations.clone());
     let raised = raised(migrations).await;
-    let [_raise, later] = raised.snapshots(run.clone()).await;
+    let later = raised.next_snapshot(run.clone()).await;
     let announced = raised.announced(raised.announced);
     let (_store, third, loaded) = load_new(700, run, &later, later.concat(), announced).await;
     loaded.unwrap();
@@ -357,7 +400,7 @@ async fn the_cells_of_two_migrations_before_one_raise_are_each_proven() {
 async fn a_load_of_a_circle_keeps_the_header_that_the_stores_attestation_needs() {
     use coven_database::test_support::snapshots::{capture, id};
     use coven_database_transactions::SnapshotSource;
-    let raised = raised(vec![titles()]).await;
+    let raised = titles_raised().await;
     let announced = raised.announced(raised.announced);
     let bytes = raised.frames.concat();
     let run = vec![initial(), titles()];

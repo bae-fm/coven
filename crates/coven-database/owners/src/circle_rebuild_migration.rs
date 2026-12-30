@@ -117,9 +117,9 @@ impl RebuildDatabase {
     /// a device that held the circle and migrated would write them; the
     /// raise captures the rebuild's store made are not consulted, since it
     /// sends nothing. Returns the staging, finished, for the caller to load,
-    /// and what the snapshot attests of the tables the raise that follows
-    /// gives owners, which the install checks it against; on a failure the rebuild is removed, nothing stays staged in `into`
-    /// and the failure is returned.
+    /// and what the snapshot attests, as the raise that follows will (D7.5),
+    /// which the install checks it against; on a failure the rebuild is
+    /// removed, nothing stays staged in `into` and the failure is returned.
     pub async fn export(
         mut self,
         id: coven_format::admin::SnapshotId,

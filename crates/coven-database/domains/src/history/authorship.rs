@@ -415,11 +415,11 @@ pub fn forget_audience(db: &StoreSql, audience: &Audience) -> Result<(), DbError
 /// header (§16.7).
 pub fn made_own_state(
     db: &StoreSql,
-    device: Option<DeviceId>,
+    device: DeviceId,
     header: &WriteHeader,
 ) -> Result<bool, DbError> {
     Ok(header.disposition == WriteDisposition::Migration
-        && device == Some(header.position.device)
+        && device == header.position.device
         && crate::history::own_states::made_by(db, header.position.number)?)
 }
 

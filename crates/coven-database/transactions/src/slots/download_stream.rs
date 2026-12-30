@@ -199,7 +199,9 @@ pub fn stage_selected(
     let original_header = write.header.clone();
     let boundaries = crate::slots::write_boundary::WriteBoundary::judging(database)?;
     let mut dismissed = Vec::new();
-    let device = call.local_device();
+    let device = call.local_device().ok_or(coven_database_base::DbError::Invariant {
+        what: "a writer connection observes this device",
+    })?;
     read_authenticated(
         database,
         schema,
@@ -265,7 +267,7 @@ pub fn stage_selected(
 pub fn read_authenticated(
     database: &StoreSql,
     schema: &coven_database_base::write_schema::WriteSchema,
-    device: Option<coven_foundation::id_source::DeviceId>,
+    device: coven_foundation::id_source::DeviceId,
     write: &PreparedWrite<'_>,
     refused: bool,
     selected: impl Fn(&coven_merge::Audience) -> bool,

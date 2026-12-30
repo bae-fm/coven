@@ -702,8 +702,7 @@ impl AttestedLeaf {
     }
 }
 
-/// What a raise's signer attested, opened for one snapshot (D7.5): the
-/// claims of the tables the raise gave owners.
+/// What a raise's signer attested, opened for one snapshot (D7.5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attestation {
     /// The raise's snapshot, whose announcement holds the root.

@@ -1502,7 +1502,7 @@ An attestation record is
 
 A rebuild's snapshot (coven.md §18.3) attests the same way. Nothing announces
 it: the device that writes it loads it itself, and takes the root from its own
-capture. It doesn't keep that attestation, since the raise that follows attests
+capture. The device doesn't keep that attestation, since the raise that follows attests
 the same claims again.
 
 **Loading.**
@@ -1536,8 +1536,8 @@ these:
 - its write's evidence, when the write's header doesn't say that it is a
   migration write;
 - an attestation whose raise gave the table its owners;
-- an attestation whose raise found the table with owners, when the claim names
-  a migration write of the device that signed the raise: the `device` of the
+- an attestation of a raise before which the table had owners, when the claim
+  names a migration write of the device that signed the raise: the `device` of the
   attestation's `SnapshotId`. The write's evidence, with its header, shows that
   it is a migration write. The migration writes of D7.8 don't: they are the
   snapshot signer's word alone, and a circle's snapshot lists none.
@@ -1547,9 +1547,9 @@ that the app's converters make it from. A leaf names tables and columns, its
 references' included, as its write or raise did, and a loader reads them through
 later renames. A raise gave a table its owners when the table had none at the
 version the audience had reached by the raise snapshot's coverage, and has them
-at the version the raise selects. It found the table with owners when the table
-had them at the version reached by that coverage. The app's migrations show
-which (coven.md §18.1). A table needs evidence only in a snapshot at or after
+at the version the raise selects. A table had owners before a raise when it had
+them at the version reached by that coverage. The app's migrations show which
+(coven.md §18.1). A table needs evidence only in a snapshot at or after
 the version that gave it owners.
 
 So a snapshot can't name a member as an owned row's creator or setter without

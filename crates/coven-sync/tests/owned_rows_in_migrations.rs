@@ -95,22 +95,28 @@ async fn admin_and_member() -> (Group, Device, Device) {
     let ([ana, ben], ()) = MADE
         .copy_into(&group, |storage| async move {
             let group = Group::on(storage);
-            let (ana, ben) = (group.device(1).await, group.device(2).await);
-            group.create(&ana).await;
-            group.admit(&ana, &ben).await;
-            set_role(&ana, &ben, MemberRole::Member).await;
-            for device in [&ana, &ben] {
-                device.database().close().await.unwrap();
-            }
-            let ana = open(&group, ana._temp, ana.identity, None).await;
-            let ben = open(&group, ben._temp, ben.identity, None).await;
-            ben.sync.pass().await.unwrap();
+            let (ana, ben) = make_admin_and_member(&group).await;
             group.made([&ana, &ben], ()).await
         })
         .await;
     let ana = open(&group, ana.temp, ana.identity, None).await;
     let ben = open(&group, ben.temp, ben.identity, None).await;
     (group, ana, ben)
+}
+
+/// Make the state of [`admin_and_member`] in `group`.
+async fn make_admin_and_member(group: &Group) -> (Device, Device) {
+    let (ana, ben) = (group.device(1).await, group.device(2).await);
+    group.create(&ana).await;
+    group.admit(&ana, &ben).await;
+    set_role(&ana, &ben, MemberRole::Member).await;
+    for device in [&ana, &ben] {
+        device.database().close().await.unwrap();
+    }
+    let ana = open(group, ana._temp, ana.identity, None).await;
+    let ben = open(group, ben._temp, ben.identity, None).await;
+    ben.sync.pass().await.unwrap();
+    (ana, ben)
 }
 
 async fn set_role(ana: &Device, member: &Device, role: MemberRole) {

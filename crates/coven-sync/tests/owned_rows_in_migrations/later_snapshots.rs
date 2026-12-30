@@ -14,23 +14,33 @@ use std::collections::BTreeSet;
 const BY_AUDIENCE: &str = "SELECT title FROM cards ORDER BY audience='store',audience";
 
 /// Ana and Ben, each in Garden, with a card titled 'first' in the store and one
-/// in Garden, both Ana's.
+/// in Garden, both Ana's, on the app before the migration.
 async fn with_a_garden() -> (Group, Device, Device, CircleId) {
-    let (group, ana, ben) = admin_and_member().await;
-    let garden = circle(&ana).await;
-    add(&ana, &ben, garden).await;
-    let other = "00000000-0000-4000-8000-000000000003";
-    edit(
-        &ana,
-        format!(
-            "INSERT INTO cards(id,audience,title) VALUES('{ROW}','store','first');
-             INSERT INTO cards(id,audience,title) VALUES('{other}','{garden}','first')"
-        ),
-    )
-    .await
-    .unwrap();
-    ana.sync.pass().await.unwrap();
-    ben.sync.pass().await.unwrap();
+    static MADE: MadeStores<CircleId> = MadeStores::new();
+    let group = Group::new();
+    let ([ana, ben], garden) = MADE
+        .copy_into(&group, |storage| async move {
+            let group = Group::on(storage);
+            let (ana, ben) = make_admin_and_member(&group).await;
+            let garden = circle(&ana).await;
+            add(&ana, &ben, garden).await;
+            let other = "00000000-0000-4000-8000-000000000003";
+            edit(
+                &ana,
+                format!(
+                    "INSERT INTO cards(id,audience,title) VALUES('{ROW}','store','first');
+                     INSERT INTO cards(id,audience,title) VALUES('{other}','{garden}','first')"
+                ),
+            )
+            .await
+            .unwrap();
+            ana.sync.pass().await.unwrap();
+            ben.sync.pass().await.unwrap();
+            group.made([&ana, &ben], garden).await
+        })
+        .await;
+    let ana = open(&group, ana.temp, ana.identity, None).await;
+    let ben = open(&group, ben.temp, ben.identity, None).await;
     (group, ana, ben, garden)
 }
 
