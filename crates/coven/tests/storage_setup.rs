@@ -244,7 +244,7 @@ async fn a_reconnect_cut_past_its_point_of_no_return_finishes_once_sync_starts()
 /// Ben's phone holds no store key when Ana removes him and writes a floor past
 /// the removal, and it lost its credentials. Reconnecting unlocks before the
 /// point of no return: the scan finds that his member was removed, the setup
-/// fails with `Removed` and is undone, and the store opens as before.
+/// fails with `Removed` and ends as stopped, and the store opens as before.
 #[tokio::test]
 async fn a_reconnect_by_a_removed_member_past_a_floor_reports_the_removal() {
     let network = Network::new(2).await;
@@ -265,6 +265,8 @@ async fn a_reconnect_by_a_removed_member_past_a_floor_reports_the_removal() {
     let keychain = ben.app.store_keychain(ben.store);
     assert!(keychain.storage_credentials().unwrap().is_none());
     assert!(keychain.setup_credentials().unwrap().is_none());
+    let stopped = StorageSetupOutcome::Stopped(DeviceStop::Removed(Removal::Member));
+    assert_eq!(ended(&handle).await, stopped);
     handle.close().await.unwrap();
     let reopened = network.reopen(ben).open(ben.store, |_| ()).await.unwrap();
     assert_eq!(reopened.store_name().await.unwrap(), "Household");
@@ -573,5 +575,29 @@ async fn a_setup_cut_past_its_point_is_finished_by_an_unlock() {
     assert_eq!(ended(&ben.handle).await, StorageSetupOutcome::Satisfied);
     assert!(ben.app.store_keychain(ben.store).storage_credentials().unwrap().is_some());
     assert!(!candidate_kept(&ben.app, ben.store));
+    network.close().await;
+}
+
+/// Ana removes Ben past a floor, and his phone is killed as the setup that
+/// reads it ends: its row has ended, and it still keeps its credentials.
+/// Opening the store deletes them, and the store deletes.
+#[tokio::test]
+async fn a_stopped_setup_cut_as_it_ends_leaves_the_store_deletable() {
+    let mut network = Network::new(2).await;
+    let ben = &network.devices[1];
+    ben.handle.test_setup_hook(SetupHook::Crash(SetupStop::Claiming));
+    reconnect(ben, "member-1").await.unwrap_err();
+    reopen_ben(&mut network).await;
+    network.remove_past_a_floor(1).await;
+    let ben = &network.devices[1];
+    ben.handle.test_setup_hook(SetupHook::Crash(SetupStop::Finished));
+    ben.handle.unlock_store_key().await.unwrap_err();
+    reopen_ben(&mut network).await;
+
+    let ben = &network.devices[1];
+    assert_stopped(ben, DeviceStop::Removed(Removal::Member)).await;
+    ben.handle.delete_store(IfUnsent::Refuse, |_| ()).await.unwrap();
+    assert!(ben.app.stores().await.unwrap().is_empty());
+    network.devices.remove(1);
     network.close().await;
 }

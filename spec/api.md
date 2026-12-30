@@ -5474,18 +5474,18 @@ loop {
     connection that would finish setup meets the refusal, the outcome alone
     carries it: the connection attempt goes on with the credentials the device
     had committed, or finds no storage set up.
-  - A device that has stopped for good, as one that was removed or whose
-    member's keys were replaced, ends setup on either side of the point,
-    outcome `Stopped` naming the stop, and setup's own credentials go. A
-    connection that setup had committed stays. The call returns `Removed` for
+  - A device stops for good when, for one, an admin removes it or another
+    device replaces its member's keys. Setup on such a device ends on either
+    side of the point, outcome `Stopped` naming the stop, and setup's own
+    credentials go. A connection that setup had committed stays. The call returns `Removed` for
     a removal and `Internal` for another stop, and the connection that would
     finish setup returns the stop rather than go on with the committed
     credentials ([§20.8](coven.md#208-checking-a-provider-before-use)).
   - Opening a store undoes a setup that a crash or closing the store cut
     before its point of no return,
-    outcome `Undone(Interrupted)`, and leaves one past it running. It ends a
-    reconnect on either side of its point as `Stopped` when the applied state
-    stops the device. For a setup left running, the first connection attempt
+    outcome `Undone(Interrupted)`, and leaves one past it running. When the
+    applied state stops the device, opening the store ends a reconnect as
+    `Stopped`, on either side of its point. For a setup left running, the first connection attempt
     after `start_sync` connects with setup's own credentials, settles its
     claim and finishes it, as `unlock_store_key` does too. Another setup
     meanwhile fails with `SetupRunning`. When a failure that a person clears
@@ -6588,7 +6588,9 @@ pub enum StorageSetupError {
     Cancelled,
     /// Another setup call is running on this store, or a setup past its
     /// point of no return is still finishing; starting sync finishes that
-    /// one (§11.6), also after a failure that a person cleared.
+    /// one (§11.6), also after a failure that a person cleared. On a device
+    /// without store keys sync can't start, and `unlock_store_key` finishes
+    /// it (§20.8).
     SetupRunning,
     /// Local setup failed, with its cause.
     Internal(Box<dyn std::error::Error + Send + Sync>),
@@ -7695,7 +7697,7 @@ loop {
   a replacement of its member's keys it doesn't hold, ends every one an app's
   write journaled that still runs, in that transaction, as `Stopped` with that
   stop ([§14.1](coven.md#141-the-cut-off)). A setup ends itself, as `Stopped`
-  too (E5). It stays listed
+  too (E5). Each ended operation stays listed
   until a write acknowledges it with `acknowledge_operation`, so an app row
   that names the operation changes in that same write
   ([§11.4](coven.md#114-crashes-and-waiting)).

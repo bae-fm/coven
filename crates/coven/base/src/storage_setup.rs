@@ -172,8 +172,9 @@ impl StorageConnections {
         let claiming = Arc::new(sync.reconnect(setup.clone()));
         if !journal.creating() {
             let relayed = std::sync::Mutex::new(&mut *progress);
-            let loading =
-                claiming.subscribe_progress().forward(claiming.sequence().unlock(), |load| {
+            let loading = claiming
+                .subscribe_progress()
+                .forward(claiming.sequence().unlock_admitted(), |load| {
                     lock_unpoisoned(&relayed).relay(setup_step::loading(load))
                 });
             // Loading claims nothing, so a cancel still undoes setup.
@@ -444,7 +445,7 @@ impl StorageConnections {
         progress: &mut ProgressReport<StorageSetupStep>,
     ) -> Result<Option<coven_merge::Slot>, SyncError> {
         if catch_up {
-            sync.sequence().unlock().await?;
+            sync.sequence().unlock_admitted().await?;
         }
         let member = self.identity.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
         let state = self.database.store_state().await?;

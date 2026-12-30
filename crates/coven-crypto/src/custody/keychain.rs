@@ -275,7 +275,7 @@ impl StoreKeychain {
         self.write(SETUP_CREDENTIALS_ENTRY, bytes.as_bytes())
     }
 
-    /// Remove a finished or undone setup's credentials; an absent entry
+    /// Remove a finished, undone or stopped setup's credentials; an absent entry
     /// succeeds.
     pub fn delete_setup_credentials(&self) -> Result<(), KeyError> {
         self.remove(SETUP_CREDENTIALS_ENTRY)

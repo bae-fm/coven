@@ -389,9 +389,9 @@ impl SetupRuns {
     }
 
     /// Undo a setup whose claim was refused before anything it claimed
-    /// landed: its credentials go, and its row ends with the refusal
-    /// (§11.2, §11.6). Returns the refusal once setup is undone; the error
-    /// is the refusal with the failure that kept setup from being undone.
+    /// landed: its row ends with the refusal, and its credentials go (§11.2,
+    /// §11.6). Returns the refusal once setup is undone; the error is the
+    /// refusal with the failure that kept setup from being undone.
     pub(super) async fn refuse_setup(
         &self,
         journal: &SetupJournal,
@@ -406,7 +406,7 @@ impl SetupRuns {
     }
 
     /// End a setup past its point of no return on a device that `stop`
-    /// stopped for good: its credentials go, and its row ends as stopped
+    /// stopped for good: its row ends as stopped, and its credentials go
     /// (§20.8). Returns `error`, which reports the stop, once setup has
     /// ended; the error is `error` with the failure that kept it from ending.
     pub(super) async fn stop_setup(
@@ -418,21 +418,31 @@ impl SetupRuns {
         self.drop_refused_or_stopped(journal, StorageSetupOutcome::Stopped(stop), error).await
     }
 
-    /// Drop a setup that `error` ended past its point of no return.
+    /// Drop a setup that `error` ended past its point of no return. Its row
+    /// ends first: without its credentials a row still finishing could never
+    /// connect, and opening the store deletes credentials a crash left after
+    /// the row (`early_forget_strands` in the sequence proofs).
     async fn drop_refused_or_stopped(
         &self,
         journal: &SetupJournal,
         outcome: StorageSetupOutcome,
         error: SyncError,
     ) -> Result<SyncError, SyncError> {
-        match self.drop_setup(journal, outcome).await {
+        let ended = async {
+            self.finish_setup(journal, outcome).await?;
+            self.reached(SetupStop::Finished).await?;
+            self.keychain.delete_setup_credentials()?;
+            Ok::<_, SyncError>(())
+        };
+        match ended.await {
             Ok(()) => Ok(error),
             Err(cleanup) => Err(SyncError::cleanup(error, cleanup)),
         }
     }
 
-    /// End a setup that commits nothing: its credentials go, then its row
-    /// ends with `outcome`.
+    /// End a setup before its point of no return: its credentials go, then
+    /// its row ends with `outcome`. Undoing it needs no credentials, so a
+    /// crash between the two is undone as the store opens.
     async fn drop_setup(
         &self,
         journal: &SetupJournal,

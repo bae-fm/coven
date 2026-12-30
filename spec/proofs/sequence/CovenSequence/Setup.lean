@@ -22,6 +22,9 @@ no return (spec §11.6):
 - A device that stops for good, as one whose member was removed does, ends
   setup from any phase. A stopped setup may have committed its connection,
   and a claim it sent may still land.
+- Setup connects with credentials of its own, which it keeps until it ends.
+  A setup past its point of no return ends its journal first and then deletes
+  them; before the point either order is safe, since undoing needs none.
 
 Test objects and probes setup writes while it checks are space, not state:
 no claim or commit depends on them, so they are not modelled.
@@ -72,6 +75,8 @@ structure World where
   time, even after a crash. -/
   inflight : List Nat
   journal : Option Phase
+  /-- The device keeps setup's own credentials. -/
+  kept : Bool
   /-- The connection is committed on the device. -/
   committed : Bool
   result : Option Result
@@ -81,6 +86,9 @@ inductive Fault where
   | none
   /-- A cancel honoured once the claim is sent. -/
   | lateCancel
+  /-- Setup's credentials deleted before its journal ends, past the point of
+  no return. -/
+  | earlyForget
   deriving DecidableEq
 
 /-- Slots `1..n-1` are filled and slot `n` is empty. -/
@@ -102,7 +110,8 @@ inductive Step (allowed : Store Bytes → Nat → Bool) (fault : Fault) : World 
       Step allowed fault w { w with journal := none, result := some .undone }
   /-- Pass the point of no return: record the claim, then send it. -/
   | claim (w : World) (n : Nat) (hj : w.journal = some .checking ∨ w.journal = some .retry)
-      (hn : 1 ≤ n) (hhead : AtHead w.slots n) (hv : allowed w.slots n = true) :
+      (hn : 1 ≤ n) (hhead : AtHead w.slots n) (hv : allowed w.slots n = true)
+      (hk : w.kept = true) :
       Step allowed fault w { w with journal := some (.claiming n), inflight := n :: w.inflight }
   | resend (w : World) (n : Nat) (hj : w.journal = some (.claiming n)) :
       Step allowed fault w { w with inflight := n :: w.inflight }
@@ -133,6 +142,15 @@ inductive Step (allowed : Store Bytes → Nat → Bool) (fault : Fault) : World 
   committed. -/
   | stop (w : World) (p : Phase) (hj : w.journal = some p) :
       Step allowed fault w { w with journal := none, result := some (.stopped p.claimed) }
+  /-- Delete the credentials of a setup that has ended. -/
+  | forget (w : World) (hj : w.journal = none) : Step allowed fault w { w with kept := false }
+  /-- Delete the credentials of a setup that is about to be undone. -/
+  | forgetChecking (w : World) (hj : w.journal = some .checking) :
+      Step allowed fault w { w with kept := false }
+  /-- The faulty order: delete the credentials of a setup that is finishing. -/
+  | earlyForget (w : World) (n : Nat) (hf : fault = .earlyForget)
+      (hj : w.journal = some (.claiming n)) :
+      Step allowed fault w { w with kept := false }
 
 inductive Steps (allowed : Store Bytes → Nat → Bool) (fault : Fault) : World → World → Prop
   | refl (w : World) : Steps allowed fault w w
@@ -148,7 +166,8 @@ theorem Steps.trans {allowed : Store Bytes → Nat → Bool} {fault : Fault} {w 
 
 /-- A journaled setup over slots holding none of its bytes. -/
 def start (s : Store Bytes) : World :=
-  { slots := s, inflight := [], journal := some .checking, committed := false, result := none }
+  { slots := s, inflight := [], journal := some .checking, kept := true, committed := false,
+    result := none }
 
 def World.phase (w : World) : Option Phase := w.journal
 
@@ -178,11 +197,13 @@ structure Inv (w : World) : Prop where
       (w.result = some (.stopped (some n)) ∧ Own w.slots n)
   /-- A result belongs to an ended journal. -/
   result_done : w.result ≠ none → w.journal = none
+  /-- A setup past its point of no return has its credentials. -/
+  finishing_kept : ∀ p, w.journal = some p → p ≠ .checking → w.kept = true
 
 theorem inv_start (s : Store Bytes) (h : ∀ n m, s n ≠ some (.ours m)) : Inv (start s) := by
   refine ⟨fun n m hs => absurd hs (h n m), fun m hm => by simp [start] at hm,
     fun n hn => absurd hn (h n n), fun n hn => ?_, fun _ => ⟨rfl, rfl⟩,
-    fun hc => by simp [start] at hc, fun hr => by simp [start] at hr⟩
+    fun hc => by simp [start] at hc, fun hr => by simp [start] at hr, fun _ _ _ => rfl⟩
   simp [start] at hn
 
 theorem result_none {w : World} (hi : Inv w) {p : Phase} (hj : w.journal = some p) :
@@ -231,15 +252,16 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
     have hres := result_none hi hj
     have hclean := hi.checking_clean hj
     refine ⟨hi.ours_here, fun m hm => by simp [hclean.1] at hm, fun n hn => ?_,
-      fun n hn => by simp at hn, fun h => by simp at h, fun hc => ?_, fun _ => rfl⟩
+      fun n hn => by simp at hn, fun h => by simp at h, fun hc => ?_, fun _ => rfl,
+      fun _ h => by simp at h⟩
     · rcases hi.own_phase n hn with h | h | h | h <;> simp [hj, hres] at h
     · simp [hclean.2] at hc
   | lateCancel n hf => cases hf
-  | claim n hj hn hhead hv =>
+  | claim n hj hn hhead hv hk =>
     have hres : w.result = none := by
       rcases hj with h | h <;> exact result_none hi h
-    refine ⟨hi.ours_here, fun m hm => ?_, fun k hk => ?_, fun k hk => ?_,
-      fun h => by simp at h, fun hc => ?_, fun h => by simp [hres] at h⟩
+    refine ⟨hi.ours_here, fun m hm => ?_, fun k hk' => ?_, fun k hk' => ?_,
+      fun h => by simp at h, fun hc => ?_, fun h => by simp [hres] at h, fun _ _ _ => hk⟩
     · simp only [List.mem_cons] at hm
       rcases hm with rfl | hm
       · exact Or.inl rfl
@@ -247,19 +269,19 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
         · rcases hj with h' | h' <;> rw [h'] at h <;> cases h
         · simp [hres] at h
         · exact Or.inr (Or.inr h)
-    · rcases hi.own_phase k hk with h | h | h | h
+    · rcases hi.own_phase k hk' with h | h | h | h
       · rcases hj with h' | h' <;> rw [h'] at h <;> cases h
       · rcases hj with h' | h' <;> rw [h'] at h <;> cases h
       · simp [hres] at h
       · simp [hres] at h
-    · simp [hres] at hk
+    · simp [hres] at hk'
     · rcases hi.committed_landed hc with ⟨k, h | h | h⟩
       · rcases hj with h' | h' <;> rw [h'] at h <;> cases h
       · simp [hres] at h
       · simp [hres] at h
   | resend n hj =>
     refine ⟨hi.ours_here, fun m hm => ?_, hi.own_phase, hi.landed_own,
-      fun h => by simp [hj] at h, hi.committed_landed, hi.result_done⟩
+      fun h => by simp [hj] at h, hi.committed_landed, hi.result_done, hi.finishing_kept⟩
     simp only [List.mem_cons] at hm
     rcases hm with rfl | hm
     · exact Or.inl hj
@@ -267,7 +289,7 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
   | land n hn =>
     refine ⟨ours_create hi n _ (fun m h => by cases h; rfl), fun m hm => ?_, fun k hk => ?_,
       fun k hk => own_create_keeps (hi.landed_own k hk), fun h => ?_, committed_create hi n _,
-      hi.result_done⟩
+      hi.result_done, hi.finishing_kept⟩
     · rcases hi.inflight_ok m (List.mem_of_mem_erase hm) with h | h | h
       · exact Or.inl h
       · exact Or.inr (Or.inl h)
@@ -290,7 +312,7 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
   | other n x =>
     refine ⟨ours_create hi n _ (fun m h => by cases h), fun m hm => ?_, fun k hk => ?_,
       fun k hk => own_create_keeps (hi.landed_own k hk), hi.checking_clean, committed_create hi n _,
-      hi.result_done⟩
+      hi.result_done, hi.finishing_kept⟩
     · rcases hi.inflight_ok m hm with h | h | h
       · exact Or.inl h
       · exact Or.inr (Or.inl h)
@@ -308,7 +330,8 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
   | won n hj hs =>
     have hres := result_none hi hj
     refine ⟨hi.ours_here, fun m hm => ?_, fun k hk => ?_, fun k hk => ?_,
-      fun h => by simp at h, fun hc => ?_, fun h => by simp [hres] at h⟩
+      fun h => by simp at h, fun hc => ?_, fun h => by simp [hres] at h,
+      fun _ _ _ => hi.finishing_kept _ hj (by simp)⟩
     · rcases hi.inflight_ok m hm with h | h | h
       · rw [hj] at h; cases h; exact Or.inr (Or.inr (by simp [hs]))
       · simp [hres] at h
@@ -328,7 +351,8 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
   | lost n x hj hs =>
     have hres := result_none hi hj
     refine ⟨hi.ours_here, fun m hm => ?_, fun k hk => ?_, fun k hk => ?_,
-      fun h => by simp at h, fun hc => ?_, fun h => by simp [hres] at h⟩
+      fun h => by simp at h, fun hc => ?_, fun h => by simp [hres] at h,
+      fun _ _ _ => hi.finishing_kept _ hj (by simp)⟩
     · rcases hi.inflight_ok m hm with h | h | h
       · rw [hj] at h; cases h; exact Or.inr (Or.inr (by simp [hs]))
       · simp [hres] at h
@@ -348,7 +372,7 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
   | refuse n hj hhead hv =>
     have hres := result_none hi hj
     refine ⟨hi.ours_here, fun m hm => ?_, fun k hk => ?_, fun k hk => ?_,
-      fun h => by simp at h, fun hc => ?_, fun _ => rfl⟩
+      fun h => by simp at h, fun hc => ?_, fun _ => rfl, fun _ h => by simp at h⟩
     · rcases hi.inflight_ok m hm with h | h | h
       · rw [hj] at h; cases h
       · simp [hres] at h
@@ -365,11 +389,12 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
       · simp [hres] at h
   | commit n hj =>
     refine ⟨hi.ours_here, hi.inflight_ok, hi.own_phase, hi.landed_own,
-      fun h => by simp [hj] at h, fun _ => ⟨n, Or.inl hj⟩, hi.result_done⟩
+      fun h => by simp [hj] at h, fun _ => ⟨n, Or.inl hj⟩, hi.result_done, hi.finishing_kept⟩
   | complete n hj hc =>
     have hres := result_none hi hj
     refine ⟨hi.ours_here, fun m hm => ?_, fun k hk => ?_, fun k hk => ?_,
-      fun h => by simp at h, fun _ => ⟨n, Or.inr (Or.inl rfl)⟩, fun _ => rfl⟩
+      fun h => by simp at h, fun _ => ⟨n, Or.inr (Or.inl rfl)⟩, fun _ => rfl,
+      fun _ h => by simp at h⟩
     · rcases hi.inflight_ok m hm with h | h | h
       · rw [hj] at h; cases h
       · simp [hres] at h
@@ -389,7 +414,7 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
         p.claimed = some k := by
       rintro k (h | h) <;> rw [hj] at h <;> cases h <;> rfl
     refine ⟨hi.ours_here, fun m hm => ?_, fun k hk => ?_, fun k hk => ?_,
-      fun h => by simp at h, fun hc => ?_, fun _ => rfl⟩
+      fun h => by simp at h, fun hc => ?_, fun _ => rfl, fun _ h => by simp at h⟩
     · rcases hi.inflight_ok m hm with h | h | h
       · exact Or.inr (Or.inl (by simp [claim m (Or.inl h)]))
       · simp [hres] at h
@@ -404,6 +429,17 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
       · exact ⟨k, Or.inr (Or.inr ⟨by simp [claim k (Or.inr h)], hi.landed_own k (Or.inl h)⟩)⟩
       · simp [hres] at h
       · simp [hres] at h
+
+  | forget hj =>
+    exact ⟨hi.ours_here, hi.inflight_ok, hi.own_phase, hi.landed_own,
+      fun h => by simp [hj] at h, hi.committed_landed, hi.result_done,
+      fun _ h => by simp [hj] at h⟩
+  | forgetChecking hj =>
+    refine ⟨hi.ours_here, hi.inflight_ok, hi.own_phase, hi.landed_own, hi.checking_clean,
+      hi.committed_landed, hi.result_done, fun p h hp => ?_⟩
+    simp only [hj, Option.some.injEq] at h
+    exact absurd h.symm hp
+  | earlyForget n hf => cases hf
 
 theorem steps_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
     (run : Steps allowed .none w w') (hi : Inv w) : Inv w' := by
@@ -534,9 +570,27 @@ theorem late_cancel_strands_claim :
     ∃ w : World, Steps (fun _ _ => true) .lateCancel (start (fun _ => none)) w ∧
       w.result = some .undone ∧ Own w.slots 1 := by
   refine ⟨_, Steps.step (Step.claim _ 1 (Or.inl rfl) (Nat.le_refl _)
-      ⟨fun i h1 h2 => by omega, rfl⟩ rfl)
+      ⟨fun i h1 h2 => by omega, rfl⟩ rfl rfl)
     (Steps.step (Step.lateCancel _ 1 rfl rfl)
     (Steps.step (Step.land _ 1 (by simp)) (Steps.refl _))), rfl, ?_⟩
   simp [Own, Claim.create, start]
+
+/-- **A finishing setup has its credentials**: it can connect, however a run
+went, and end. -/
+theorem finishing_keeps_credentials {allowed : Store Bytes → Nat → Bool} (s0 : Store Bytes)
+    (h0 : ∀ n m, s0 n ≠ some (.ours m)) {w : World} (run : Steps allowed .none (start s0) w)
+    {p : Phase} (hj : w.journal = some p) (hp : p ≠ .checking) : w.kept = true :=
+  (steps_inv run (inv_start s0 h0)).finishing_kept p hj hp
+
+/-- **Counterexample: credentials deleted first strand a setup.** Setup claims
+slot 1, and its credentials are deleted before its journal ends, as a crash
+between the two leaves them. The journal still says to finish, with nothing to
+connect with. -/
+theorem early_forget_strands :
+    ∃ w : World, Steps (fun _ _ => true) .earlyForget (start (fun _ => none)) w ∧
+      w.journal = some (.claiming 1) ∧ w.kept = false := by
+  refine ⟨_, Steps.step (Step.claim _ 1 (Or.inl rfl) (Nat.le_refl _)
+      ⟨fun i h1 h2 => by omega, rfl⟩ rfl rfl)
+    (Steps.step (Step.earlyForget _ 1 rfl rfl) (Steps.refl _)), rfl, rfl⟩
 
 end CovenSequence.Setup

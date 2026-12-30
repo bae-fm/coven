@@ -1277,6 +1277,9 @@ claim it sent targets a slot another device holds. A device that stops for
 good ends setup from any phase, keeping what setup committed and whatever claim
 it sent, which may still land. Test objects and probes setup writes while
 checking are space no claim or commit depends on, so they are not modelled.
+Setup connects with credentials of its own. It deletes them after its journal
+ends, or, before its point of no return, in either order, since undoing needs
+none.
 
 - `step_inv`, `steps_inv`: every step keeps the invariant. Checking, setup has
   sent and committed nothing; the connection is committed only once the claim
@@ -1293,6 +1296,11 @@ checking are space no claim or commit depends on, so they are not modelled.
 - `late_cancel_strands_claim` is a checked counterexample. A cancel honoured
   once the claim is sent ends setup undone; the claim then lands, leaving a
   store this device doesn't know it made.
+- `finishing_keeps_credentials`: a setup past its point of no return has its
+  credentials in every run.
+- `early_forget_strands` is a checked counterexample. Deleting the credentials
+  of a finishing setup before its journal ends leaves a journal that says to
+  finish, with nothing to connect with.
 
 [`SetupConnection`](sequence/CovenSequence/SetupConnection.lean) models which
 connection finishes such a setup (§20.8). A device's sync runs one thing at a

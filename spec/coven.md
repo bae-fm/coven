@@ -4497,8 +4497,9 @@ storage, is an operation, held to §11.3 and §11.4:
   removal's operation lives in the store's own database, so once this device
   has journaled its removal, the store can go only after that removal
   applies. A device that was removed, or whose member was, has nothing left
-  to remove, and neither has one whose member's keys were replaced with a
-  pair it doesn't hold: it can sign no removal that another device accepts.
+  to remove. Neither has a device after another one replaced its member's
+  keys with a pair it doesn't hold: the device can sign no removal that
+  another device accepts.
   Deleting publishes nothing once the device has applied that stop, or when
   the call finds it as it connects or publishes, in a slot it reads or by the
   scan for its store keys (§13.1). Ana
@@ -13998,16 +13999,22 @@ connection at that bucket removes (§20.7).
   ([`recorded_refusal_holds`](proofs/sequence/CovenSequence/SetupConnection.lean)).
 - **A device that has stopped for good.** Ben's phone lost its credentials,
   and Ana removed him. Ben enters his S3 key again, setup reads the removal,
-  and the call fails with `StorageSetupError::Removed`. A removed device, one
-  that a reset replaced, one whose member's keys were replaced with a pair it
-  doesn't hold, one whose admission was refused and one that meets another
-  copy using its id have all stopped for good (§14.1, §19.3), so a setup on
-  such a device ends. Its outcome is `Stopped`, naming the stop, and setup's
-  own copy of the credentials goes. A connection that setup had committed
-  before the stop stays, as on a stopped device with no setup.
-  This holds before the point of no return and after it, in the setup call
-  and in the connection that resumes the setup. That connection returns the
-  stop rather than go on with the committed credentials: the stop is about the
+  and the call fails with `StorageSetupError::Removed`. A device stops for
+  good when an admin removes it or its member, when a reset replaces it, when
+  another device replaces its member's keys with a pair it doesn't hold, when
+  history refuses its admission, or when it finds another copy using its id
+  (§14.1, §19.3). Setup on such a device ends. Its outcome is `Stopped`,
+  naming the stop, and setup's own copy of the credentials goes. A connection
+  that setup had committed before the stop stays, as on a stopped device with
+  no setup. Past the point of no return setup ends its record first and then
+  deletes its copy, as a refused claim does: deleted first, a crash between
+  the two would leave a finishing setup with nothing to connect with
+  ([`early_forget_strands`](proofs/sequence/CovenSequence/Setup.lean)).
+  A stop ends setup before the point of no return and after it, in the setup
+  call and in the connection that resumes the setup. So setup checks its
+  admission as it reads the store: a joined store may not have run a pass yet.
+  The resuming connection returns the stop rather than go on with the
+  committed credentials: the stop is about the
   device, whatever it connects with, and a device that had committed none
   would report no storage set up, so Ben would not learn of the removal. A
   setup call on a store that syncs lets the earlier connection's passes run
@@ -15113,7 +15120,7 @@ keeps them apart from the app's own Block Store entries:
 
 | Scope | Entries | Deleted when |
 |---|---|---|
-| Device-only: never leaves this device or its backups | device id, store keys, member keys, provider credentials, a storage setup's own credentials until it finishes or is undone (§11.6), the invite code of a join under way, the record of a restore under way, the app's secrets and their list | the store is deleted from this device (api.md [E1](api.md#e1-opening)) |
+| Device-only: never leaves this device or its backups | device id, store keys, member keys, provider credentials, a storage setup's own credentials until it finishes, is undone or is stopped (§11.6, §20.8), the invite code of a join under way, the record of a restore under way, the app's secrets and their list | the store is deleted from this device (api.md [E1](api.md#e1-opening)) |
 | Kept for the person: synced by iCloud Keychain to their Apple devices; on Android, kept in this phone's Block Store and given to a phone set up from it | restore code with the store's name, and the S3 key beside it | the person's membership ends (§14.1), or the person forgets the entry (§13.1) |
 | Device-only, for the whole device: belongs to no store | the app's device secrets and their list | the app deletes every device secret (api.md [E11](api.md#e11-keys-and-secrets)) |
 
@@ -17120,6 +17127,8 @@ Write-ups explain each model and state its assumptions:
 | *Body.* An undo that doesn't wait for in-flight creates leaves something behind | `eager_undo_leaks` | `proofs/sequence/CovenSequence/Operation.lean` | §11.3 |
 | Storage setup's claim occupies at most one slot; its connection is committed only once its claim landed, also when a stop for good ends it; an undone setup has no committed connection and no bytes in the sequence, now or later | `step_inv`, `steps_inv`, `setup_outcome` | `proofs/sequence/CovenSequence/Setup.lean` | §11.6 |
 | A crash before setup's point of no return undoes it with nothing claimed or committed; a crash after it settles the claim, then finishes or reads on | `crash_before_point_undoes`, `crash_after_point_finishes` | `proofs/sequence/CovenSequence/Setup.lean` | §11.6 |
+| A setup past its point of no return keeps the credentials it connects with until its record ends | `finishing_keeps_credentials` | `proofs/sequence/CovenSequence/Setup.lean` | §20.8 |
+| *Body.* Deleting a finishing setup's credentials before its record ends leaves it with nothing to connect with | `early_forget_strands` | `proofs/sequence/CovenSequence/Setup.lean` | §20.8 |
 | No connection syncs beside a setup that is finishing, so once sync is started an attempt runs, and its connection finishes setup | `finishing_has_no_loop`, `start_finishes` | `proofs/sequence/CovenSequence/SetupConnection.lean` | §11.6, §20.8 |
 | Keeping the connection that syncs when setup fails past its point of no return leaves setup unfinished however often sync is started | `kept_loop_strands` | `proofs/sequence/CovenSequence/SetupConnection.lean` | §20.8 |
 | A connection attempt whose claim is refused holds nothing: it goes on and connects, with no setup left to finish | `step_unheld`, `never_held`, `refused_attempt_connects` | `proofs/sequence/CovenSequence/SetupConnection.lean` | §20.8 |

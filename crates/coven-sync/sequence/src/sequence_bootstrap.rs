@@ -129,6 +129,17 @@ impl Sequence {
             .await
     }
 
+    /// `unlock`, then stop for good if the history refused this device's
+    /// admission (§13.2). A storage setup reads so: its store may be a joined
+    /// one that no pass has checked.
+    pub async fn unlock_admitted(&self) -> Result<(), SyncError> {
+        let mut session = self.history.lock().await;
+        let progress = ProgressReport::of(&self.progress, self.clock.clone());
+        self.unlock_reporting(&mut session, progress).await?;
+        let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+        self.history.check_admitted(&session, &member).await
+    }
+
     async fn unlock_reporting(
         &self,
         session: &mut Session,

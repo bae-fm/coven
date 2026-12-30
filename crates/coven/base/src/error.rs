@@ -41,7 +41,8 @@ pub enum StorageSetupError {
     #[error("storage setup was cancelled and undone")]
     Cancelled,
     /// A setup on this device is past its point of no return and still
-    /// finishing, so another can't start; starting sync finishes it (§11.6).
+    /// finishing, so another can't start; starting sync finishes it, and on a
+    /// device without store keys unlocking them does (§11.6, §20.8).
     #[error("a storage setup is still finishing")]
     SetupRunning,
     /// A local setup step failed, retaining its cause.
@@ -524,27 +525,15 @@ impl From<crate::task::TaskFailed> for StoreKeyUnlockError {
     }
 }
 
-/// What setup and unlock report by name: a removal or a required update,
-/// whether the pass returned it or stopped at a record of it.
-enum Stopped {
-    Removed,
-    UpdateRequired(crate::RequiredUpdate),
-}
-
-fn stopped(error: &SyncError) -> Option<Stopped> {
-    let reason = match error {
-        // A joined store whose admission was refused never became a member:
-        // shown as a removal is (§13.2).
-        SyncError::Removed(_) => return Some(Stopped::Removed),
-        SyncError::UpdateRequired(update) => return Some(Stopped::UpdateRequired(update.clone())),
-        SyncError::Pending(record) => &record.reason,
-        _ => return None,
-    };
-    match reason {
-        crate::PendingReason::Removed(_) => Some(Stopped::Removed),
-        crate::PendingReason::UpdateRequired(update) => {
-            Some(Stopped::UpdateRequired(update.clone()))
-        }
+/// The update that `error` says the store needs, whether the pass returned it
+/// or stopped at a record of it.
+fn required_update(error: &SyncError) -> Option<crate::RequiredUpdate> {
+    match error {
+        SyncError::UpdateRequired(update) => Some(update.clone()),
+        SyncError::Pending(record) => match &record.reason {
+            crate::PendingReason::UpdateRequired(update) => Some(update.clone()),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -570,10 +559,13 @@ pub fn reported_stop(error: &SyncError) -> Option<DeviceStop> {
 
 /// The setup failure the app is told of for `error`.
 pub fn setup_error(error: SyncError) -> StorageSetupError {
-    match stopped(&error) {
-        Some(Stopped::Removed) => return StorageSetupError::Removed,
-        Some(Stopped::UpdateRequired(update)) => return StorageSetupError::UpdateRequired(update),
-        None => {}
+    // A joined store whose admission was refused never became a member: it is
+    // shown as a removal is (§13.2).
+    if matches!(reported_stop(&error), Some(DeviceStop::Removed(_))) {
+        return StorageSetupError::Removed;
+    }
+    if let Some(update) = required_update(&error) {
+        return StorageSetupError::UpdateRequired(update);
     }
     match error {
         SyncError::SecureStorage(error) => error.into(),
@@ -587,12 +579,11 @@ pub fn setup_error(error: SyncError) -> StorageSetupError {
 
 /// The unlock failure the app is told of for `error`.
 pub fn unlock_error(error: SyncError) -> StoreKeyUnlockError {
-    match stopped(&error) {
-        Some(Stopped::Removed) => return StoreKeyUnlockError::Removed,
-        Some(Stopped::UpdateRequired(update)) => {
-            return StoreKeyUnlockError::UpdateRequired(update)
-        }
-        None => {}
+    if matches!(reported_stop(&error), Some(DeviceStop::Removed(_))) {
+        return StoreKeyUnlockError::Removed;
+    }
+    if let Some(update) = required_update(&error) {
+        return StoreKeyUnlockError::UpdateRequired(update);
     }
     match error {
         SyncError::NoStorage => StoreKeyUnlockError::NoStorage,

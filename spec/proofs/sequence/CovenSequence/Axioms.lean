@@ -105,6 +105,8 @@ import SequenceApply
 #print axioms CovenSequence.Setup.crash_before_point_undoes
 #print axioms CovenSequence.Setup.crash_after_point_finishes
 #print axioms CovenSequence.Setup.late_cancel_strands_claim
+#print axioms CovenSequence.Setup.finishing_keeps_credentials
+#print axioms CovenSequence.Setup.early_forget_strands
 
 #print axioms CovenSequence.SetupConnection.step_inv
 #print axioms CovenSequence.SetupConnection.finishing_has_no_loop

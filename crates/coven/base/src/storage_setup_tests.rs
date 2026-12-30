@@ -8,6 +8,8 @@ use coven_crypto::custody::{Custody, KeyringCustody, PersonEntries, StoreKeychai
 use coven_crypto::SecretBytes;
 use coven_database::UndoCause;
 use coven_foundation::clock::{Clock, HANG_GUARD};
+use coven_foundation::files::{StoreDirAccess, StoreSettings};
+use coven_foundation::id_source::IdSource;
 use coven_storage::test_utils::{Faults, MemoryRequest, MemoryStorage};
 use coven_storage::{ObjectPath, ObjectPrefix, StorageCheck, StorageCheckError};
 use coven_sync::{
@@ -825,3 +827,41 @@ async fn setup_names_the_first_device_and_a_reconnect_keeps_its_name() {
 
 #[path = "storage_setup_tests/finishing.rs"]
 mod finishing;
+
+/// Ana's phone opens a store that a join published and whose history refused
+/// its admission: history registers neither its device nor its member's pair.
+/// Setting storage up again reads that before its point of no return, and ends
+/// as stopped, never admitted.
+#[tokio::test]
+async fn a_reconnect_on_a_device_never_admitted_ends_as_stopped() {
+    let f = StoreFixture::synced_on_s3().await;
+    // The device id and the member keys a join made, which the history it
+    // published on refused.
+    let settings =
+        StoreSettings { id: f.id(), device_id: DeviceId(UuidIds.new_id().as_u64_pair().0) };
+    let file = f.directory.database_path().with_file_name("settings.json");
+    std::fs::write(file, serde_json::to_vec(&settings).unwrap()).unwrap();
+    f.store_keychain().set_device_id(settings.device_id).unwrap();
+    let custody = Arc::new(KeyringCustody::new(Arc::new(f.store_keychain())));
+    let refused = MemberIdentity::generate(MemberId(UuidIds.new_id())).unwrap();
+    KeySession::open(custody).unwrap().persist(&refused).unwrap();
+    let f = f.reopen().await;
+
+    let setup = f.setup().await;
+    assert!(matches!(setup, Err(StorageSetupError::Removed)), "{:?}", setup.map(drop));
+    let outcome = f
+        .database
+        .read(|sql| {
+            Ok::<_, DbError>(sql.query_row(
+                "SELECT outcome FROM coven_operations ORDER BY operation DESC LIMIT 1",
+                [],
+                |row| row.get::<_, Option<StorageSetupOutcome>>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let stop = DeviceStop::Removed(Removal::NeverAdmitted);
+    assert_eq!(outcome, Some(StorageSetupOutcome::Stopped(stop)));
+    assert!(!f.candidate_kept());
+    f.close().await;
+}
