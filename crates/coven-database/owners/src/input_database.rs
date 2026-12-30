@@ -380,6 +380,21 @@ impl InputDatabase {
 }
 
 impl StoreDatabase {
+    /// End every wait saved with an object, as the person's retry ends every
+    /// ordinary wait (§6.7): `T = now`, `W = 0`, the failure count kept.
+    pub async fn end_presence_waits(&self, now: std::time::SystemTime) -> Result<(), DbError> {
+        self.call(move |inner| {
+            inner.inputs.write(|db: &StoreSql, _| {
+                db.execute(
+                    "UPDATE _coven_input_waits SET not_before=?1,wait=0",
+                    [coven_database_base::user_file::encode_time(now)],
+                )?;
+                Ok(())
+            })
+        })
+        .await
+    }
+
     /// Forget the input records of the slots below a checked floor's `first`:
     /// nothing reads them again (§16.4). A record a live read holds stays.
     pub async fn forget_slot_inputs_below(

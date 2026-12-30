@@ -97,7 +97,8 @@ struct WaitSchedule {
     armed: BTreeMap<RetrySubject, Armed>,
     /// The waits before storage is asked again whether an object is still
     /// there, by its path. They delay no work of their own, so nothing wakes
-    /// for one and no retry ends it.
+    /// for one. The person's retry ends the saved waits, and each is then
+    /// armed anew from what was saved.
     presence: BTreeMap<ObjectPath, Armed>,
 }
 

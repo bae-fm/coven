@@ -5629,7 +5629,9 @@ loop {
   - `retry_now` is the person asking to retry everything now, such as by
     pulling to refresh. `sync_now` leaves every backoff in place; `retry_now`
     ends every ordinary one, answered or not: the connection's, operations',
-    uploads' and downloads'. It requests a pass, travels and coalesces
+    uploads' and downloads', and those before asking again whether a
+    snapshot's body is there
+    ([§17.10](coven.md#1710-deleting-stored-files)). It requests a pass, travels and coalesces
     as a network report does, and keeps each wait's failure count, so a retry
     that fails again waits the next longer delay. Provider cooldowns,
     failures that never retry, and failures a person clears hold

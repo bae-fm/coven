@@ -2222,8 +2222,9 @@ follows.
 provider answered with a server error, and the upload now waits five minutes.
 Ben pulls to refresh. A pass alone would leave that wait in place, so his app
 calls `retry_now` ([api.md E5](api.md#e5-storage-and-sync)). It ends every
-ordinary wait, answered or not: the connection's, the operations' and the
-uploads'. A pass runs at once, and the photo uploads.
+ordinary wait, answered or not: the connection's, the operations', the
+uploads' and those before asking again whether a snapshot's body is there
+(§17.10). A pass runs at once, and the photo uploads.
 
 - **It travels as a report.** Coven delivers the retry exactly as a network
   report: the same owners act on it when they next plan, it ends the wait of
@@ -10278,8 +10279,8 @@ longer current by the same test, with its own landed writes counted too
   is over: after 1, 2, 4, … seconds, then every 300 (§6.7). Otherwise each pass
   would ask while a live snapshot names a deleted photo. The wait starts no
   pass of its own, and the sync status shows nothing, since nothing failed.
-  Neither the person's retry nor a network report ends it (§6.7), because it
-  delays no failed work.
+  The person's retry ends it, as it ends every ordinary wait, and a network
+  report leaves it, since storage answered (§6.7).
 - **Permission.** A device deletes uploaded files only with provider permission;
   missing permission stays visible (§19.1).
 - **No idle listing.** No quiet pass lists files. File work follows changed

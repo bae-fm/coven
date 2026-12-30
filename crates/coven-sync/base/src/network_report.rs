@@ -160,7 +160,8 @@ impl RetryWaits {
 
     /// End the waits the reports since `owner` last acted end (§6.7): its
     /// waits for the network, or every ordinary wait it retries after a
-    /// retry report. Each ended wait keeps its failure count, so the next
+    /// retry report, the connection's among them the waits saved with stored
+    /// objects (§17.10). Each ended wait keeps its failure count, so the next
     /// failure continues the backoff, and is saved ended, so no reopen arms
     /// it again (IO `ended_reopens_due`). The provider cooldown holds, and a
     /// network report leaves a wait after a provider's answer and one held
@@ -175,6 +176,11 @@ impl RetryWaits {
             return Ok(false);
         };
         self.end_waits(owner, move |_| Some(ending)).await?;
+        if let (NetworkOwner::Connection, Ending::Every, Some(database)) =
+            (owner, ending, &self.database)
+        {
+            database.end_presence_waits(self.clock.now()).await?;
+        }
         // Reports since `reported` was read stay for the next plan.
         handled.fetch_max(reported, Ordering::SeqCst);
         Ok(true)

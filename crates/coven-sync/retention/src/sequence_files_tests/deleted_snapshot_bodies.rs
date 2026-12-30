@@ -9,7 +9,7 @@ use coven_storage::{
     test_utils::{Faults, MemoryRequest},
     StorageFailure,
 };
-use coven_sync_base::object_input::ObjectInput;
+use coven_sync_base::{object_input::ObjectInput, NetworkOwner};
 use std::time::{Duration, UNIX_EPOCH};
 
 /// The longest wait of §6.7: every wait saved before this passes is over.
@@ -255,8 +255,9 @@ async fn a_deleted_raise_body_lets_the_file_it_named_go_while_its_announcement_s
 
 /// While every candidate waits for another device a pass makes no request for
 /// a snapshot. Then a body that exists keeps its file, and is asked about on
-/// the schedule of §6.7, which survives a reopen, and never downloaded again.
-/// A snapshot that names no candidate is never asked about.
+/// the schedule of §6.7, which survives a reopen and which the person's retry
+/// ends, and never downloaded again. A snapshot that names no candidate is
+/// never asked about.
 #[tokio::test]
 async fn a_body_that_exists_keeps_its_file_and_is_asked_about_as_its_wait_ends() {
     let NamedBySnapshotsAlone { group, ana, uploader: mut ben, object, bodies, ordinary, _copy } =
@@ -294,7 +295,20 @@ async fn a_body_that_exists_keeps_its_file_and_is_asked_about_as_its_wait_ends()
     assert_eq!(lookups(&ben, &newer), of_newer, "it names no candidate");
     assert!(ben.database().pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
 
+    // The person's retry ends the wait, and a network report doesn't.
+    let waits = ben.inner.inner.dependencies.waits.clone();
+    waits.report_network();
+    waits.end_reported_waits(NetworkOwner::Connection).await.unwrap();
+    ben.retention.pass().await.unwrap();
+    assert_eq!(lookups(&ben, body), asked + 2);
+    drop(waits.retry_requested().await.unwrap());
+    waits.end_reported_waits(NetworkOwner::Connection).await.unwrap();
+    ben.retention.pass().await.unwrap();
+    assert_eq!(lookups(&ben, body), asked + 3);
+
+    // The third wait is 4 seconds, as the retry kept the backoff.
     ben = reopened(&group, ben, 1).await;
+    group.clock.advance(Duration::from_secs(3));
     ben.retention.pass().await.unwrap();
     assert_eq!(lookups(&ben, body), 0, "the saved wait is not over");
     group.clock.advance(Duration::from_secs(1));
