@@ -595,6 +595,40 @@ async fn a_write_into_a_table_the_rebuilds_version_lacks_is_kept_as_a_lost_value
     }
 }
 
+#[tokio::test]
+async fn a_write_of_the_rebuilds_version_naming_a_table_no_version_had_is_refused() {
+    let store = TestStore::new();
+    let app = open_app(&store).await;
+    let (_source_store, source, circle, store_frames) = version_one().await;
+    let statement = pin(2, &Audience::Circle(garden()));
+    source
+        .write(move |context| {
+            context.execute_batch(&statement)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut forged = crate::test_support::records(&source).pop().unwrap();
+    assert_eq!(forged.header.schema_version, 1);
+    forged.parts[0].rows[0].row.table = "absent".into();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1).await.unwrap();
+    let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &[forged]).await;
+    let through = reload.target;
+    let refused = rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await;
+    assert!(
+        matches!(
+            refused,
+            Err(DbError::Snapshot(coven_database_base::SnapshotError::Inconsistent(
+                "row names a table that does not sync"
+            )))
+        ),
+        "{refused:?}"
+    );
+    rebuild.discard().await.unwrap();
+    source.close().await.unwrap();
+    app.close().await.unwrap();
+}
+
 /// The real store's `rebuild` row, while there is one.
 fn rebuild_row(app: &StoreDatabase) -> Option<i64> {
     app.inspect_writer(|db, _| {

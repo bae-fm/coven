@@ -10,6 +10,9 @@ use coven_sync::OperationRejection;
 use std::sync::Arc;
 use tokio::sync::watch;
 
+#[path = "support/discs.rs"]
+mod discs;
+
 const NOTES: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)";
 
 /// Another installation of a network's app, with no store.
@@ -486,37 +489,11 @@ async fn a_member_raises_another_members_rows_to_owned() {
 /// proves the reference, so the raise's snapshot loads (format D7.5).
 #[tokio::test]
 async fn a_signed_reference_proves_its_cell_after_its_table_is_renamed() {
-    const SCHEMA: &str = "CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY);
-        CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, album TEXT REFERENCES albums(id))";
-    let notes = || SyncedTable::new("notes", RowIdentity::SharedKey).owner_only();
-    let albums = |name| SyncedTable::new(name, RowIdentity::SharedKey);
-    let mut network = Network::with_schema(
-        CloudProvider::S3,
-        vec![albums("albums"), notes()],
-        vec![Migration::addition(1, "notes", SCHEMA)],
-    )
-    .await;
-    network.devices[0]
-        .handle
-        .write(|sql| {
-            sql.execute("INSERT INTO albums VALUES('a')", [])?;
-            sql.execute("INSERT INTO notes VALUES('n','a')", [])?;
-            Ok::<_, CovenError>(())
-        })
-        .await
-        .unwrap();
+    let mut network = discs::network().await;
+    discs::write_album_and_note(&network.devices[0].handle).await;
     network.sync(0).await;
-    network.update_app(vec![
-        Migration::addition(1, "notes", SCHEMA),
-        Migration::breaking(
-            2,
-            "discs",
-            "ALTER TABLE albums RENAME TO discs",
-            OldWrites::Drop,
-            vec![albums("albums"), notes()],
-        ),
-    ]);
-    network.update_tables(vec![albums("discs"), notes()]);
+    network.update_app(vec![discs::initial(), discs::renamed_to_discs(OldWrites::Drop)]);
+    network.update_tables(vec![discs::albums("discs"), discs::notes()]);
     network.update(0).await;
     network.sync(0).await;
     network.close().await;
