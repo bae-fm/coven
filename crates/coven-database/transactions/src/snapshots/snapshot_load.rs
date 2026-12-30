@@ -362,6 +362,7 @@ fn load_once<P: coven_database_base::PendingValue>(
         files.retain_rows(
             region.into_iter().map(|row| (row.table, row.key)).collect(),
             &coven_database_domains::merge::file_protection::Merged::new(),
+            std::collections::BTreeSet::new(),
         )?;
         crate::snapshots::snapshot_files::list_unnamed(database)?;
         crate::slots::download_stage::finish(database)?;

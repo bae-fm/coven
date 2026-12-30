@@ -515,11 +515,13 @@ async fn a_snapshot_of_a_newer_version_tells_which_files_it_names() {
 }
 
 /// How many rows of this device's file protection name anything: the files its
-/// app rows name, the stored paths its records keep and their stored files.
+/// app rows and frozen lost values name, the stored paths its records keep and
+/// their stored files.
 fn protected(device: &Device) -> i64 {
     device.database().inspect_writer(|db, _| {
         db.query_row(
             "SELECT (SELECT count(*) FROM _coven_file_references)
+                  + (SELECT count(*) FROM _coven_lost_files)
                   + (SELECT count(*) FROM _coven_row_file_refs)
                   + (SELECT count(*) FROM _coven_stored_files)",
             [],

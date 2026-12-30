@@ -638,6 +638,8 @@ impl<'a> FileWrite<'a> {
     /// Bring the protection of the rows a transaction touched up to date
     /// (§17.2, §17.10). A local write already deleted the records whose last
     /// reference it removed, and every file left without one is among them.
+    /// `dismissed` has the files that the frozen lost values it dismissed had
+    /// referenced.
     /// Other devices' writes can leave a file with none, when two of them
     /// each removed one of its references, or bring a record that no row
     /// names; each such file is listed, and a write of this device deletes
@@ -646,6 +648,7 @@ impl<'a> FileWrite<'a> {
         &self,
         keys: BTreeSet<AppKey>,
         merged: &coven_database_domains::merge::file_protection::Merged,
+        dismissed: BTreeSet<FileId>,
     ) -> Result<(), DbError> {
         let db = self.database;
         let deleted = self.files.deleted.borrow();
@@ -663,7 +666,7 @@ impl<'a> FileWrite<'a> {
         // A file one row stops naming can be named by another row of the
         // same write, whichever key comes first: only the whole write's
         // references say whether it removed a file's last one.
-        let mut released = BTreeSet::new();
+        let mut released = dismissed;
         for key in &keys {
             released.extend(coven_database_domains::merge::file_protection::refresh(
                 db,

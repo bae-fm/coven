@@ -313,3 +313,10 @@ import CovenStorage
 #print axioms CovenStorage.ProviderAccess.view_after
 #print axioms CovenStorage.ProviderAccess.moves_pair
 #print axioms CovenStorage.ProviderAccess.take_back_closes
+#print axioms CovenStorage.LostReferences.rename_loses_a_file_named_by_column
+#print axioms CovenStorage.LostReferences.drop_loses_a_file_named_by_column
+#print axioms CovenStorage.LostReferences.other_audience_unnamed
+#print axioms CovenStorage.LostReferences.referenced_iff
+#print axioms CovenStorage.LostReferences.settle_keeps_referenced
+#print axioms CovenStorage.LostReferences.kept_lost_value_keeps_its_record
+#print axioms CovenStorage.LostReferences.unnamed_file_is_listed_and_deleted

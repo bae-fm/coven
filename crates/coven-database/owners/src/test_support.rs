@@ -16,6 +16,7 @@ pub mod library;
 pub mod migration_kinds;
 pub mod migrations;
 pub mod pending;
+pub mod pictures;
 mod remote;
 pub mod removal;
 pub mod retention;

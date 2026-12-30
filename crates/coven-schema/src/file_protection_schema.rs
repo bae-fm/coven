@@ -1,7 +1,18 @@
 //! What protects each file (§17.2, §17.10): the files each synced row and lost
 //! value references, the stored bytes each file record names, the files with a
 //! record and no reference, and the files each queued write references, kept
-//! until it is sent.
+//! until it is sent. A file has a reference while a row references it or a
+//! frozen lost value of its record's audience names it.
+
+/// The names of `_coven_lost_files` that are references (§17.2): those of a
+/// file whose record is in the lost value's audience, as a reference names a
+/// file in its own audience. Coven compares the two where it reads, since a
+/// record can arrive after a lost value that names it.
+pub(crate) const LOST_REFERENCES: &str =
+    "CREATE VIEW _coven_lost_references(file,lost,table_name,key) AS
+        SELECT n.file,l.id,l.table_name,l.key FROM _coven_lost_files AS n
+        JOIN _coven_lost AS l ON l.id=n.lost
+        JOIN coven_files AS f ON f.id=n.file AND f.audience=l.audience;";
 
 macro_rules! coven_file_protection_tables {
     ($visit:ident) => {
@@ -30,9 +41,10 @@ macro_rules! coven_file_protection_tables {
             CREATE INDEX _coven_stored_files_object ON _coven_stored_files(device,object);
             CREATE INDEX _coven_stored_files_object_path ON _coven_stored_files(namespace,object_path);
         ");
-        // Every reference this device has to a file (§17.2): a synced row's
-        // merged cell, in any audience and whether or not removal rules took
-        // the row out, or a lost value. A file goes with its last one.
+        // The references of this device's rows to files (§17.2): a synced
+        // row's merged cell, in any audience and whether or not removal rules
+        // took the row out, or a live lost value of the row. They follow a
+        // migration's renames.
         $visit!(_coven_file_references, "
             CREATE TABLE _coven_file_references (
                 file TEXT NOT NULL,
@@ -42,6 +54,17 @@ macro_rules! coven_file_protection_tables {
                 PRIMARY KEY(file,table_name,key,column_name)
             ) STRICT, WITHOUT ROWID;
             CREATE INDEX _coven_file_references_row ON _coven_file_references(table_name,key);
+        ");
+        // The files each frozen lost value names (§17.2, §18.7): those whose
+        // ids are among its values, whatever its columns are called now.
+        // Written and deleted with the lost value.
+        $visit!(_coven_lost_files, "
+            CREATE TABLE _coven_lost_files (
+                file TEXT NOT NULL,
+                lost INTEGER NOT NULL REFERENCES _coven_lost(id),
+                PRIMARY KEY(file,lost)
+            ) STRICT, WITHOUT ROWID;
+            CREATE INDEX _coven_lost_files_lost ON _coven_lost_files(lost);
         ");
         // Files with a record here and no reference (§17.2): those whose last
         // reference went and those whose record arrived with none, as slots,

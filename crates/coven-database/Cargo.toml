@@ -68,6 +68,10 @@ name = "file_records_of_old_writes"
 required-features = ["test-utils"]
 
 [[test]]
+name = "files_of_frozen_lost_values"
+required-features = ["test-utils"]
+
+[[test]]
 name = "snapshot_conflicts"
 required-features = ["test-utils"]
 

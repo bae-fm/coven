@@ -1032,6 +1032,7 @@ homes = [
 ]
 tables = [
     "_coven_file_references",
+    "_coven_lost_files",
     "_coven_queued_file_refs",
     "_coven_reset_bounds",
     "_coven_row_file_refs",

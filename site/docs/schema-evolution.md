@@ -222,7 +222,8 @@ and records each as one frozen lost value, so its values survive. Dropping a
 table or column doesn't dismiss its lost values either: Ana's migration drops
 `notes.color` while Ben's lost value "blue" is still pending, and every device
 keeps that lost value under `notes.color`, frozen. The app can still read and
-dismiss it.
+dismiss it. A file that a frozen lost value names stays readable until the app
+dismisses the value, whatever later migrations rename or drop.
 
 ## Coven's own schema and format
 

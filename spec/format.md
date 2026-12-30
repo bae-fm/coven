@@ -1240,6 +1240,8 @@ rows, and for lost values frozen by a breaking migration.
 - Active lost values follow merge and removal rules; frozen ones don't.
 - All frozen values have empty parent maps, whatever froze them. They keep their
   written scalar values and names independently of the current schema.
+- A frozen value has no link to its file either: a loader reads the file's id
+  from the value (coven.md §17.2).
 - Dropping a table or column freezes its affected pending lost values, with their
   original cause, names and setters. A row's lost value keeps its whole value
   map. Freezing doesn't require current schema columns (§18.7).

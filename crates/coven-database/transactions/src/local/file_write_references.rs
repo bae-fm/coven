@@ -8,7 +8,7 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_rows::AppKey;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
-use coven_database_domains::merge::file_protection::{loss_files, state_files};
+use coven_database_domains::merge::file_protection::{frozen_files, lost_references, state_files};
 use coven_database_domains::merge::merge_store::MergeStore;
 use coven_format::{
     dismissal::Dismissal,
@@ -20,14 +20,14 @@ use coven_merge::{RowId, RowUpdate, WriteId};
 use sqlive::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The files whose last reference `record` removes: each one an app row it
-/// changes, or whose lost values it dismisses, referenced before, that no
-/// row references once it applies, and that this device still has a record
-/// of. A row's references once the record applies are what merging the
-/// record gives each of its audiences (§8.2): their cells and live lost
-/// values, with its frozen lost values, less what the record dismisses. A
-/// row that removal rules took out keeps its cells, so its own lost record
-/// adds none (§8.4). Merging here persists nothing.
+/// The files whose last reference `record` removes: each one that an app row
+/// it changes, or whose lost values it dismisses, referenced before, that has
+/// no reference once it applies, and that this device still has a record of.
+/// A row's references once the record applies are what merging the record
+/// gives each of its audiences (§8.2): their cells and live lost values, and
+/// the files its frozen lost values reference, less what the record dismisses.
+/// A row that removal rules took out keeps its cells, so its own live lost
+/// record adds none (§8.4). Merging here persists nothing.
 pub fn unreferenced(
     db: &StoreSql,
     schema: &WriteSchema,
@@ -35,19 +35,23 @@ pub fn unreferenced(
     record: &WriteRecord,
 ) -> Result<BTreeSet<FileId>, DbError> {
     let dismissals: Vec<&Dismissal> = record.parts.iter().flat_map(|p| &p.dismissals).collect();
+    // A changed row of a table with no file column references nothing. A row
+    // whose lost values are dismissed counts whatever its table: a frozen lost
+    // value names files under names that no schema may have.
     let keys: BTreeSet<AppKey> = record
         .parts
         .iter()
         .flat_map(|part| &part.rows)
         .map(|change| &change.row)
-        .chain(dismissals.iter().map(|dismissal| &dismissal.row))
         .filter(|row| !schema.file_columns(&row.table).is_empty())
+        .chain(dismissals.iter().map(|dismissal| &dismissal.row))
         .map(|row| (row.table.clone(), row.key.clone()))
         .collect();
     let mut before = BTreeSet::new();
     for key in &keys {
         for file in db.query(
-            "SELECT file FROM _coven_file_references WHERE table_name=?1 AND key=?2",
+            "SELECT file FROM _coven_file_references WHERE table_name=?1 AND key=?2
+             UNION SELECT file FROM _coven_lost_references WHERE table_name=?1 AND key=?2",
             params![key.0, key.1],
             |r| r.get::<_, FileId>(0),
         )? {
@@ -66,7 +70,8 @@ pub fn unreferenced(
     for file in before.difference(&after) {
         let elsewhere = db
             .query(
-                "SELECT table_name,key FROM _coven_file_references WHERE file=?1",
+                "SELECT table_name,key FROM _coven_file_references WHERE file=?1
+                 UNION ALL SELECT table_name,key FROM _coven_lost_references WHERE file=?1",
                 [file],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
             )?
@@ -110,7 +115,8 @@ pub fn deletions(
 
 /// The files one app row references once the write's `updates` apply:
 /// each of its audiences' merged state, the write's rows as merging gives
-/// them, and its frozen lost values, less the cells `dismissals` name.
+/// them, and those its frozen lost values reference, less the cells
+/// `dismissals` name.
 pub fn files_after(
     db: &StoreSql,
     schema: &WriteSchema,
@@ -146,7 +152,8 @@ pub fn files_after(
             }
         }
     }
-    let mut losses = Vec::new();
+    let mut named: BTreeSet<FileId> = files.into_iter().map(|(file, _)| file).collect();
+    let mut frozen = Vec::new();
     db.for_each(
         &format!(
             "{} WHERE l.table_name=?1 AND l.key=?2 AND l.frozen=1",
@@ -154,12 +161,14 @@ pub fn files_after(
         ),
         params![key.0, key.1],
         |r| {
-            losses.push(coven_database_domains::merge::loss_record::read(r)?);
+            frozen.push(coven_database_domains::merge::loss_record::read_with_id(r)?);
             Ok::<_, DbError>(())
         },
     )?;
-    for loss in &losses {
-        loss_files(schema, loss, |c, w| kept(&loss.row, c, w), &mut files);
+    for (id, loss) in &frozen {
+        let mut left = BTreeSet::new();
+        frozen_files(loss, |c, w| kept(&loss.row, c, w), &mut left);
+        named.extend(left.intersection(&lost_references(db, *id)?));
     }
-    Ok(files.into_iter().map(|(file, _)| file).collect())
+    Ok(named)
 }

@@ -1,6 +1,11 @@
 //! What a device keeps a file for: the stored paths its records name, which
-//! storage keeps until nothing can name them (§17.10), and each reference
-//! the app's rows hold to a record, which keeps the record (§17.2).
+//! storage keeps until nothing can name them (§17.10), and each reference to a
+//! record, which keeps the record (§17.2). A row references the files that its
+//! merged cells and live lost values name through its file columns
+//! (`_coven_file_references`). A frozen lost value names the files whose ids
+//! are among its values, whatever its columns are called
+//! (`_coven_lost_files`), and references those whose records are in its
+//! audience (`_coven_lost_references`).
 
 use coven_database_base::file_location::Place;
 use coven_database_base::file_table;
@@ -17,7 +22,7 @@ use coven_format::{
     value::Value,
 };
 use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
-use coven_merge::Audience;
+use coven_merge::{Audience, WriteId};
 use sqlive::rusqlite::params;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,11 +30,11 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The merged state a write gave the rows it changed.
 pub type Merged = BTreeMap<coven_merge::RowId, coven_merge::RowUpdate<Value>>;
 
-/// The column naming a stored path: a record's coordinates.
-/// Whether any row names `file`.
+/// Whether `file` has a reference: a row's, or a frozen lost value's.
 pub fn referenced(db: &StoreSql, file: FileId) -> Result<bool, DbError> {
     Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM _coven_file_references WHERE file=?1)",
+        "SELECT EXISTS(SELECT 1 FROM _coven_file_references WHERE file=?1)
+         OR EXISTS(SELECT 1 FROM _coven_lost_references WHERE file=?1)",
         [file],
         |r| r.get::<_, bool>(0),
     )?)
@@ -72,26 +77,37 @@ pub fn loss(loss: &Loss, references: &mut BTreeSet<(DeviceId, ObjectId)>) {
     }
 }
 
-/// The files a loss of an app row references through its file columns,
-/// each cell of it `kept` keeps, by its column and setter. A row that removal
-/// rules took out keeps its merged cells, so its own lost record adds none.
-pub fn loss_files(
-    schema: &WriteSchema,
+/// The files a live lost value of an app row references through its file
+/// columns: that of a lost cell. A live lost value of a whole row is one that
+/// removal rules took out, whose merged cells name its files.
+fn loss_files(schema: &WriteSchema, loss: &Loss, files: &mut BTreeSet<(FileId, String)>) {
+    let LossValues::Cell { column, cell } = &loss.values else {
+        return;
+    };
+    let columns = schema.file_columns(&loss.row.table);
+    if let Some(name) = columns.iter().find(|c| c.eq_ignore_ascii_case(column)) {
+        if let Some(file) = file_table::id(&cell.value.value) {
+            files.insert((file, (*name).to_owned()));
+        }
+    }
+}
+
+/// The files a frozen lost value of an app row names: each value of it that is
+/// a file id and that `kept` keeps, by its column and setter. No schema is
+/// asked: a migration can have renamed or dropped its table and columns, and a
+/// file's id stays the same (§17.2). The lost value of a file's own record
+/// names none.
+pub fn frozen_files(
     loss: &Loss,
-    kept: impl Fn(&str, coven_merge::WriteId) -> bool,
-    files: &mut BTreeSet<(FileId, String)>,
+    kept: impl Fn(&str, WriteId) -> bool,
+    files: &mut BTreeSet<FileId>,
 ) {
-    if matches!(loss.cause, coven_format::loss::LossCause::Rules(_)) {
+    if !loss.frozen || file_table::is_files(&loss.row.table) {
         return;
     }
-    let columns = schema.file_columns(&loss.row.table);
     let mut add = |column: &str, cell: &coven_merge::Cell<Value>| {
-        if let Some(name) = columns.iter().find(|c| c.eq_ignore_ascii_case(column)) {
-            if let Some(file) =
-                file_table::id(&cell.value.value).filter(|_| kept(column, cell.write))
-            {
-                files.insert((file, (*name).to_owned()));
-            }
+        if let Some(file) = file_table::id(&cell.value.value).filter(|_| kept(column, cell.write)) {
+            files.insert(file);
         }
     };
     match &loss.values {
@@ -102,6 +118,56 @@ pub fn loss_files(
             }
         }
     }
+}
+
+/// Make the names stored for the lost value `id` those of `loss`, and list
+/// each file that leaves with no reference.
+pub fn name_lost(db: &StoreSql, id: i64, loss: &Loss) -> Result<(), DbError> {
+    let mut files = BTreeSet::new();
+    frozen_files(loss, |_, _| true, &mut files);
+    let previous: BTreeSet<FileId> = db
+        .query("SELECT file FROM _coven_lost_files WHERE lost=?1", [id], |r| r.get(0))?
+        .into_iter()
+        .collect();
+    for file in files.difference(&previous) {
+        db.execute("INSERT INTO _coven_lost_files(file,lost) VALUES(?1,?2)", params![file, id])?;
+    }
+    let released: BTreeSet<FileId> = previous.difference(&files).copied().collect();
+    for file in &released {
+        db.execute("DELETE FROM _coven_lost_files WHERE file=?1 AND lost=?2", params![file, id])?;
+    }
+    list_released(db, released)
+}
+
+/// The files the lost value `id` references: those it names whose records are
+/// in its audience. A live lost value names none here.
+pub fn lost_references(db: &StoreSql, id: i64) -> Result<BTreeSet<FileId>, DbError> {
+    Ok(db
+        .query("SELECT file FROM _coven_lost_references WHERE lost=?1", [id], |r| r.get(0))?
+        .into_iter()
+        .collect())
+}
+
+/// Delete the names of the lost value `id`, which is about to go, and give
+/// them back.
+pub fn unname_lost(db: &StoreSql, id: i64) -> Result<BTreeSet<FileId>, DbError> {
+    Ok(db
+        .query("DELETE FROM _coven_lost_files WHERE lost=?1 RETURNING file", [id], |r| r.get(0))?
+        .into_iter()
+        .collect())
+}
+
+/// List each of `released`, files that a reference went from, that has none
+/// left. A row or a lost value can name one later in the transaction, whose
+/// `settle_unreferenced` then takes it off the list.
+pub fn list_released(db: &StoreSql, released: BTreeSet<FileId>) -> Result<(), DbError> {
+    let mut unreferenced = BTreeSet::new();
+    for file in released {
+        if !referenced(db, file)? {
+            unreferenced.insert(file);
+        }
+    }
+    list_unreferenced(db, unreferenced)
 }
 
 /// The files a merged state's cells reference through `columns`, a row's file
@@ -152,15 +218,19 @@ pub fn keep_loss(
     retain_loss(database, schema, loss)
 }
 
-/// Keep the paths and file references the loss `record` names.
-pub fn retain_loss(db: &StoreSql, schema: &WriteSchema, record: &Loss) -> Result<(), DbError> {
+/// Keep the paths the loss `record` names, and a live one's file references. A
+/// frozen one's files are stored with it (`name_lost`).
+fn retain_loss(db: &StoreSql, schema: &WriteSchema, record: &Loss) -> Result<(), DbError> {
     let mut paths = BTreeSet::new();
     loss(record, &mut paths);
     for (device, object) in &paths {
         db.execute("INSERT INTO _coven_row_file_refs(device,object,table_name,key) VALUES(?1,?2,?3,?4) ON CONFLICT DO NOTHING",params![device,object,record.row.table,record.row.key])?;
     }
+    if record.frozen {
+        return Ok(());
+    }
     let mut files = BTreeSet::new();
-    loss_files(schema, record, |_, _| true, &mut files);
+    loss_files(schema, record, &mut files);
     for (file, column) in files {
         db.execute(
             "INSERT INTO _coven_file_references(file,table_name,key,column_name)
@@ -173,9 +243,9 @@ pub fn retain_loss(db: &StoreSql, schema: &WriteSchema, record: &Loss) -> Result
 
 /// Bring one row's protection up to date with its merged state: a record's
 /// stored paths and stored file, or an app row's file references. All its
-/// audiences and retained losses contribute; display removal alone releases
-/// nothing. Returns the files the row referenced before and no row
-/// references now. A row `merged` holds, the state a write just gave it, is
+/// audiences and live lost values contribute; display removal alone releases
+/// nothing. Returns the files the row referenced before and that have no
+/// reference now. A row `merged` holds, the state a write just gave it, is
 /// not read back from the store.
 pub fn refresh(
     db: &StoreSql,
@@ -257,6 +327,7 @@ pub fn settle_unreferenced(db: &StoreSql) -> Result<(), DbError> {
     db.execute(
         "DELETE FROM _coven_unreferenced_files WHERE EXISTS(
              SELECT 1 FROM _coven_file_references AS r WHERE r.file=_coven_unreferenced_files.file)
+         OR EXISTS(SELECT 1 FROM _coven_lost_references AS n WHERE n.file=_coven_unreferenced_files.file)
          OR NOT EXISTS(SELECT 1 FROM main.coven_files AS f WHERE f.id=_coven_unreferenced_files.file)",
         [],
     )?;
@@ -276,7 +347,8 @@ pub fn settleable(db: &StoreSql, device: DeviceId) -> Result<Vec<FileId>, DbErro
     let unreferenced = db.query(
         "SELECT u.file,f.audience FROM _coven_unreferenced_files AS u
          JOIN main.coven_files AS f ON f.id=u.file
-         WHERE NOT EXISTS(SELECT 1 FROM _coven_file_references AS r WHERE r.file=u.file)",
+         WHERE NOT EXISTS(SELECT 1 FROM _coven_file_references AS r WHERE r.file=u.file)
+         AND NOT EXISTS(SELECT 1 FROM _coven_lost_references AS n WHERE n.file=u.file)",
         [],
         |r| Ok((r.get::<_, FileId>(0)?, coven_database_base::write_encoding::audience(r, 1)?)),
     )?;
@@ -355,7 +427,7 @@ pub fn list_unreferenced(db: &StoreSql, files: BTreeSet<FileId>) -> Result<(), D
 }
 
 /// The files an app row references through its file columns: each
-/// audience's merged cells, and every retained loss of the row. A row
+/// audience's merged cells, and every live lost value of the row. A row
 /// `merged` holds takes its cells from there, as the store would give them
 /// after the write; the others are read.
 pub fn row_files(
@@ -394,10 +466,13 @@ pub fn row_files(
         }
     }
     db.for_each(
-        &format!("{} WHERE l.table_name=?1 AND l.key=?2", crate::merge::loss_record::SELECT),
+        &format!(
+            "{} WHERE l.table_name=?1 AND l.key=?2 AND l.frozen=0",
+            crate::merge::loss_record::SELECT
+        ),
         params![key.0, key.1],
         |r| {
-            loss_files(schema, &crate::merge::loss_record::read(r)?, |_, _| true, &mut files);
+            loss_files(schema, &crate::merge::loss_record::read(r)?, &mut files);
             Ok::<_, DbError>(())
         },
     )?;
@@ -682,6 +757,7 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
         "INSERT INTO _coven_row_file_refs SELECT device,substr(key,1,16),tab,key FROM fixture;
          INSERT INTO _coven_stored_files SELECT 'file_' || i,audience,device,substr(key,17,16),'file_' || i,key FROM fixture;
          INSERT INTO _coven_file_references SELECT 'file_' || i,tab,key,'column_' || i FROM fixture;
+         INSERT INTO _coven_lost_files SELECT 'file_' || id,id FROM _coven_lost;
          INSERT INTO _coven_unreferenced_files SELECT 'file_' || i FROM fixture;
          INSERT INTO _coven_queued_file_refs SELECT device,substr(key,1,16),device,n FROM fixture;
          INSERT INTO _coven_undoable_files SELECT 'file_' || i,audience,
@@ -712,9 +788,9 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
     match (file, template, relation) {
 ("file_protection.rs", "SELECT DISTINCT table_name,key FROM _coven_file_references", "_coven_file_references") =>
     Some("once per migration: rebuild every referencing row's file references"),
-("file_protection.rs", "DELETE FROM _coven_unreferenced_files WHERE EXISTS( SELECT 1 FROM _coven_file_references AS r WHERE r.file=_coven_unreferenced_files.file) OR NOT EXISTS(SELECT 1 FROM main.coven_files AS f WHERE f.id=_coven_unreferenced_files.file)", "_coven_unreferenced_files") =>
+("file_protection.rs", "DELETE FROM _coven_unreferenced_files WHERE EXISTS( SELECT 1 FROM _coven_file_references AS r WHERE r.file=_coven_unreferenced_files.file) OR EXISTS(SELECT 1 FROM _coven_lost_references AS n WHERE n.file=_coven_unreferenced_files.file) OR NOT EXISTS(SELECT 1 FROM main.coven_files AS f WHERE f.id=_coven_unreferenced_files.file)", "_coven_unreferenced_files") =>
     Some("files waiting for their records' delete: those concurrent removals, a migration or a record that arrives with no reference leave, normally none, those of a circle the member left, which stay, and, in a transaction that brings file records, up to one for each until a row names it, so each local write, slot, load and migration goes through them"),
-("file_protection.rs", "SELECT u.file,f.audience FROM _coven_unreferenced_files AS u JOIN main.coven_files AS f ON f.id=u.file WHERE NOT EXISTS(SELECT 1 FROM _coven_file_references AS r WHERE r.file=u.file)", "u") =>
+("file_protection.rs", "SELECT u.file,f.audience FROM _coven_unreferenced_files AS u JOIN main.coven_files AS f ON f.id=u.file WHERE NOT EXISTS(SELECT 1 FROM _coven_file_references AS r WHERE r.file=u.file) AND NOT EXISTS(SELECT 1 FROM _coven_lost_references AS n WHERE n.file=u.file)", "u") =>
     Some("settling reads every file that waits for its record's delete: those concurrent removals, a migration or a record that arrives with no reference leave, normally none, and those of a circle the member left"),
 ("reset_bytes.rs", "DELETE FROM _coven_undoable_files WHERE past=1 RETURNING file", "_coven_undoable_files") =>
     Some("its partial index holds only the changes the reset bound reached, each of which the statement deletes"),

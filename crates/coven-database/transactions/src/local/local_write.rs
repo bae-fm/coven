@@ -209,7 +209,7 @@ pub fn host_phase<R, E: coven_database_base::WriteFailure>(
     call.set_reset_change(record.as_ref().map(|record| {
         coven_database_base::store_call::ResetChange::Write(record.header.position.number)
     }));
-    files.retain_rows(applied.affected, &applied.merged)?;
+    files.retain_rows(applied.affected, &applied.merged, applied.dismissed)?;
     if let Some(record) = &record {
         // The write completing a bound upload frees the write it
         // holds, which a self-replacement waits to send (§17.4).

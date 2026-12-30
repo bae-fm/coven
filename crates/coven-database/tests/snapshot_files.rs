@@ -76,10 +76,11 @@ fn recorded(
 }
 
 /// What the device's rows protect: each file reference, stored path,
-/// stored file, file waiting for its record's delete, original and upload.
+/// stored file, file waiting for its record's delete, original, upload and
+/// file that a frozen lost value names.
 fn protection(db: &StoreDatabase) -> Vec<(String, Vec<Vec<coven_database_base::types::Value>>)> {
     db.inspect_writer(|db, _| {
-        everything(db)
+        let mut protected: Vec<_> = everything(db)
             .into_iter()
             .filter(|(table, _)| {
                 [
@@ -92,16 +93,50 @@ fn protection(db: &StoreDatabase) -> Vec<(String, Vec<Vec<coven_database_base::t
                 ]
                 .contains(&table.as_str())
             })
-            .collect()
+            .collect();
+        // Lost values have their own ids on each device, so a name is told by
+        // its file and its lost value's row.
+        let named = db
+            .query(
+                "SELECT n.file,l.table_name,l.key,l.audience FROM _coven_lost_files n
+                 JOIN _coven_lost l ON l.id=n.lost ORDER BY 1,2,3,4",
+                [],
+                |r| (0..4).map(|column| r.get(column)).collect(),
+            )
+            .unwrap();
+        protected.push(("_coven_lost_files".into(), named));
+        protected
     })
 }
 
+/// Each frozen lost value's stored names are the files it names.
+fn assert_lost_files_named(db: &coven_database_base::sqlite::StoreSql) {
+    use coven_database_domains::merge::{file_protection, loss_record};
+    let lost = db
+        .query(&format!("{} WHERE l.frozen=1", loss_record::SELECT), [], |r| {
+            Ok((r.get::<_, i64>(12)?, loss_record::read(r)?))
+        })
+        .unwrap();
+    for (id, loss) in lost {
+        let mut files = std::collections::BTreeSet::new();
+        file_protection::frozen_files(&loss, |_, _| true, &mut files);
+        let stored: Vec<FileId> = db
+            .query("SELECT file FROM _coven_lost_files WHERE lost=?1 ORDER BY file", [id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(stored, files.into_iter().collect::<Vec<_>>(), "{loss:?}");
+    }
+}
+
 /// Bringing every row's protection up to date one row at a time, from its
-/// whole merge state and losses, and taking off the list each file that a row
-/// names or whose record is gone, changes nothing an install left.
+/// whole merge state and losses, and taking off the list each file that has a
+/// reference or whose record is gone, changes nothing an install left, and
+/// each frozen lost value has its files' names.
 fn assert_protection_settled(db: &StoreDatabase) {
     db.inspect_writer_schema(|writer, call, schema| {
         let db = &*writer;
+        assert_lost_files_named(db);
         db.discarded_transaction(|_| {
             let writer = &db;
             let before = everything(writer);

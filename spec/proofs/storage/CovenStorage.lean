@@ -2,6 +2,7 @@ import CovenStorage.Objects
 import CovenStorage.LocationClaim
 import CovenStorage.Files
 import CovenStorage.UnreferencedFiles
+import CovenStorage.LostReferences
 import CovenStorage.Moves
 import CovenStorage.Holds
 import CovenStorage.Shared

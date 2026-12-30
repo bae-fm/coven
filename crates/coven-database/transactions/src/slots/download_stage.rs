@@ -259,11 +259,12 @@ pub fn stage(
     // protects their files, once the transaction's rows show; a file left
     // with no reference waits for this device's own write to delete its
     // record (§17.2).
-    for key in coven_database_domains::apply::dismissal::apply(
+    let removed = coven_database_domains::apply::dismissal::apply(
         database,
         call,
         &WriteRecord { header: header.clone(), parts: parts.into_values().collect() },
-    )? {
+    )?;
+    for key in removed.rows {
         coven_database_domains::staging::staged_rows::note_lost(database, &key)?;
     }
     database.execute("DELETE FROM temp._coven_download_dismissals", [])?;
@@ -342,6 +343,7 @@ pub fn materialize(
             .chain(coven_database_domains::staging::staged_rows::lost_keys(database)?)
             .collect(),
         &coven_database_domains::merge::file_protection::Merged::new(),
+        BTreeSet::new(),
     )?;
     finish(database)
 }

@@ -11,7 +11,7 @@ use coven_format::{
     value::Value,
     write::{Half, RowChange, Step, WritePart, WriteRecord},
 };
-use coven_foundation::id_source::DeviceId;
+use coven_foundation::id_source::{DeviceId, FileId};
 use coven_merge::{Change, Operation, RowId, RowState};
 use sqlive::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -265,14 +265,25 @@ pub fn contains(database: &StoreSql, dismissal: &Dismissal) -> Result<bool, DbEr
     }))
 }
 
-/// Remove the lost values the write's dismissals name. Returns the rows
-/// whose losses it changed, whose file protection the caller refreshes.
+/// What removing a write's dismissed lost values changed.
+pub struct Dismissed {
+    /// The rows whose losses changed, whose file protection the caller
+    /// refreshes.
+    pub rows: BTreeSet<coven_database_base::write_rows::AppKey>,
+    /// The files that the frozen ones among those losses referenced before. A
+    /// write of this device that removes one's last reference deletes its
+    /// record.
+    pub named: BTreeSet<FileId>,
+}
+
+/// Remove the lost values the write's dismissals name.
 pub fn apply(
     database: &StoreSql,
     call: &StoreCall<'_>,
     record: &WriteRecord,
-) -> Result<BTreeSet<coven_database_base::write_rows::AppKey>, DbError> {
+) -> Result<Dismissed, DbError> {
     let mut affected = BTreeSet::new();
+    let mut named = BTreeSet::new();
     for dismissal in record.parts.iter().flat_map(|part| &part.dismissals) {
         let row = &dismissal.row;
         let ids = database.query(
@@ -291,6 +302,7 @@ pub fn apply(
                 continue;
             }
             crate::history::forget_entries::dismissed(database, &loss)?;
+            named.extend(crate::merge::file_protection::lost_references(database, id)?);
             let keep = match (&dismissal.target, &mut loss.values) {
                 (DismissalTarget::Cell(column), LossValues::Row(cells)) => {
                     cells.remove(column);
@@ -306,7 +318,7 @@ pub fn apply(
             affected.insert((row.table.clone(), row.key.clone()));
         }
     }
-    Ok(affected)
+    Ok(Dismissed { rows: affected, named })
 }
 
 /// Check that `dismissal` names only losses its write had read.

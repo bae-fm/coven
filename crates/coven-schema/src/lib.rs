@@ -248,6 +248,7 @@ pub fn initial_schema() -> String {
         sql.push_str(followed.table);
     }
     sql.push_str(&pins::source());
+    sql.push_str(file_protection_schema::LOST_REFERENCES);
     sql.push_str(upload_queue::TRIGGERS);
     sql.push_str(pending::SOURCE);
     sql.push_str(file_database_copies_schema::VIEWS);

@@ -38,6 +38,8 @@ enum Breaking {
     /// Gives `clips` and `scraps` each other's name, and with that of `clips`
     /// the admins' rule.
     SwapClips,
+    /// Renames `clips`, which keeps the admins' rule, to `reels`.
+    RenameClips,
 }
 
 impl Breaking {
@@ -60,6 +62,7 @@ impl Breaking {
                 "ALTER TABLE clips RENAME TO held; ALTER TABLE scraps RENAME TO clips;
                  ALTER TABLE held RENAME TO scraps"
             }
+            Self::RenameClips => "ALTER TABLE clips RENAME TO reels",
         }
     }
 
@@ -76,6 +79,12 @@ impl Breaking {
                     _ => return Ok(()),
                 };
                 row.table = other.into();
+                Ok(())
+            })),
+            Self::RenameClips => OldWrites::Convert(Arc::new(|row| {
+                if row.table == "clips" {
+                    row.table = "reels".into();
+                }
                 Ok(())
             })),
             Self::RenameNotes
@@ -95,19 +104,26 @@ impl Breaking {
             Self::NotesTakeDrafts => &["drafts", "pins", "boards"],
             Self::Swap => &["notes", "pins", "boards", "drafts"],
             Self::LocalTakesNotes => &["entries", "pins", "boards", "drafts"],
-            Self::SwapClips => return tables(&["notes", "pins", "boards", "drafts"], "scraps"),
+            Self::SwapClips => {
+                return tables(&["notes", "pins", "boards", "drafts"], FILES, "scraps")
+            }
+            Self::RenameClips => {
+                return tables(&["notes", "pins", "boards", "drafts"], ["reels", "scraps"], "reels")
+            }
         };
-        tables(names, "clips")
+        tables(names, FILES, "clips")
     }
 }
 
-/// The synced tables `names`, then `clips` and `scraps`, which have a file
-/// column. `boards` or `plans` is the admins', and so is `admins`, one of the
-/// two with files.
-fn tables(names: &[&str], admins: &str) -> Vec<SyncedTable> {
+/// The tables of version 2 that have a file column.
+const FILES: [&str; 2] = ["clips", "scraps"];
+
+/// The synced tables `names`, then `files`, which have a file column. `boards`
+/// or `plans` is the admins', and so is `admins`, one of `files`.
+fn tables(names: &[&str], files: [&str; 2], admins: &str) -> Vec<SyncedTable> {
     names
         .iter()
-        .chain(&["clips", "scraps"])
+        .chain(&files)
         .map(|&name| {
             let mut table = match name {
                 "pins" => {
@@ -118,7 +134,7 @@ fn tables(names: &[&str], admins: &str) -> Vec<SyncedTable> {
             if name == "boards" || name == "plans" || name == admins {
                 table = table.admin_only();
             }
-            if name == "clips" || name == "scraps" {
+            if files.contains(&name) {
                 table = table.file_column(FileColumn::new("file"));
             }
             table
@@ -158,7 +174,7 @@ async fn open(
              ALTER TABLE notes ADD COLUMN color TEXT",
         ),
     ];
-    let mut synced = tables(&before, "clips");
+    let mut synced = tables(&before, FILES, "clips");
     if let Some(breaking) = breaking {
         // The last argument is what synced before the migration.
         migrations.push(Migration::breaking(
@@ -438,12 +454,13 @@ coven_foundation::test_cases! {
 }
 
 /// Ben adds a row with a file to an admins' table and doesn't send. His row is
-/// refused while he is no admin, and his app gives the table's name to
-/// `scraps`, which has no such row. Once the row counts, it alone names the
-/// file: clearing its column deletes the file's record.
-#[tokio::test]
-async fn a_counted_edit_leaves_no_file_reference_under_its_old_name() {
-    let breaking = Breaking::SwapClips;
+/// refused while he is no admin, and his app renames the table to `table`. No
+/// table under the old name has such a row. Once the row counts, it alone names
+/// the file: clearing its column deletes the file's record.
+async fn a_counted_edit_leaves_no_file_reference_under_its_old_name(
+    breaking: Breaking,
+    table: &str,
+) {
     let (group, [ana, ben]) = two().await;
     let originals = tempfile::tempdir().unwrap();
     let path = originals.path().join("photo");
@@ -464,10 +481,10 @@ async fn a_counted_edit_leaves_no_file_reference_under_its_old_name() {
     let ben = update_app(&group, ben, Some(breaking)).await;
     ben_is(&ana, &ben, MemberRole::Admin).await;
     settle(&[&ben]).await;
-    assert_eq!(titles(ben.database(), "scraps").await, ["ben"]);
+    assert_eq!(titles(ben.database(), table).await, ["ben"]);
     assert_eq!(lost(&ben).await, []);
 
-    edit(&ben, "UPDATE scraps SET file=NULL WHERE id='y'").await;
+    edit(&ben, format!("UPDATE {table} SET file=NULL WHERE id='y'")).await;
     let files: i64 = ben
         .database()
         .read(|db| -> Result<_, DbError> {
@@ -477,6 +494,13 @@ async fn a_counted_edit_leaves_no_file_reference_under_its_old_name() {
         .unwrap();
     assert_eq!(files, 0);
     close([ana, ben]).await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_counted_edit_leaves_no_file_reference_under_its_old_name;
+    another_table_takes_the_name_of_a_counted_edits_table(Breaking::SwapClips, "scraps");
+    no_table_takes_the_name_of_a_counted_edits_table(Breaking::RenameClips, "reels");
 }
 
 /// Another table takes the name of `drafts`, which Ben has edited without

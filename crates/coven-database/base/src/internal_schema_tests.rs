@@ -143,6 +143,7 @@ fn only_the_spec_tables_are_created() {
                 "_coven_kept_leaves",
                 "_coven_last_claims",
                 "_coven_lost",
+                "_coven_lost_files",
                 "_coven_members",
                 "_coven_migration_counted_losses",
                 "_coven_migration_losses",

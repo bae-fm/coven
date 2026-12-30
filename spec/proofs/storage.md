@@ -140,6 +140,20 @@ record that arrives is added: a new device loads one with no reference.
 `settling_leaves_none_unnamed` shows that a device which then settles has no
 such record left in the audiences that take its write.
 
+[LostReferences.lean](storage/CovenStorage/LostReferences.lean) models the
+files a frozen lost value names: those whose ids are among its values and
+whose records are in its audience. `rename_loses_a_file_named_by_column` and
+`drop_loses_a_file_named_by_column` show that naming files by the declared
+file columns loses a file once a migration renames or drops the column.
+`other_audience_unnamed` shows that a lost value of one audience names no file
+whose record is in another. `referenced_iff` gives a device's references from
+those of its rows and of its frozen lost values.
+`kept_lost_value_keeps_its_record` shows that whatever a transaction does to
+the rows' references, a frozen lost value it keeps leaves its file off the
+list and its record through settling. `unnamed_file_is_listed_and_deleted`
+shows the other direction: once no row and no lost value names a file, the
+transaction lists it and settling deletes its record.
+
 [Moves.lean](storage/CovenStorage/Moves.lean) models moves of several
 files: each file waits for at most one move through its upload, storing an
 upload marks it stored, and a move switches every file still waiting for it,

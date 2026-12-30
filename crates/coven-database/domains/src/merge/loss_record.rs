@@ -17,8 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The SELECT of lost values that [`read`] reads.
 pub const SELECT: &str = "SELECT l.table_name,l.key,l.audience,l.generation,c.column_name,l.value,l.set_by,l.replacement_kind,l.replaced_by,l.frozen,l.column_id,c.table_name,l.id FROM _coven_lost l LEFT JOIN _coven_columns c ON c.id=l.column_id";
 
-/// The lost value a row of [`SELECT`] holds, and its id.
-fn read_with_id(r: &sqlive::rusqlite::Row<'_>) -> sqlive::rusqlite::Result<(i64, Loss)> {
+/// The lost value of a row of [`SELECT`], and its id.
+pub fn read_with_id(r: &sqlive::rusqlite::Row<'_>) -> sqlive::rusqlite::Result<(i64, Loss)> {
     Ok((r.get(12)?, read(r)?))
 }
 
@@ -76,7 +76,7 @@ pub const STORED: LossStatements = LossStatements {
     name: "_coven_lost",
     delete: "DELETE FROM _coven_lost WHERE id=?1",
     frozen_id: "SELECT (SELECT id FROM _coven_lost WHERE table_name=?1 AND key=?2 AND audience=?3 AND generation=?4 AND column_id IS ?5 AND set_by=?6 AND replacement_kind=?7 AND replaced_by=?8 AND frozen=1)",
-    put: "INSERT INTO _coven_lost(id,table_name,key,audience,generation,column_id,value,set_by,replacement_kind,replaced_by,frozen) VALUES(?11,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET table_name=excluded.table_name,key=excluded.key,audience=excluded.audience,generation=excluded.generation,column_id=excluded.column_id,value=excluded.value,set_by=excluded.set_by,replacement_kind=excluded.replacement_kind,replaced_by=excluded.replaced_by,frozen=excluded.frozen",
+    put: "INSERT INTO _coven_lost(id,table_name,key,audience,generation,column_id,value,set_by,replacement_kind,replaced_by,frozen) VALUES(?11,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET table_name=excluded.table_name,key=excluded.key,audience=excluded.audience,generation=excluded.generation,column_id=excluded.column_id,value=excluded.value,set_by=excluded.set_by,replacement_kind=excluded.replacement_kind,replaced_by=excluded.replaced_by,frozen=excluded.frozen RETURNING id",
 };
 
 /// The statements over a snapshot view's losses.
@@ -84,7 +84,7 @@ pub const SNAPSHOT_VIEW: LossStatements = LossStatements {
     name: "temp._coven_snapshot_losses",
     delete: "DELETE FROM temp._coven_snapshot_losses WHERE id=?1",
     frozen_id: "SELECT (SELECT id FROM temp._coven_snapshot_losses WHERE table_name=?1 AND key=?2 AND audience=?3 AND generation=?4 AND column_id IS ?5 AND set_by=?6 AND replacement_kind=?7 AND replaced_by=?8 AND frozen=1)",
-    put: "INSERT INTO temp._coven_snapshot_losses(id,table_name,key,audience,generation,column_id,value,set_by,replacement_kind,replaced_by,frozen) VALUES(?11,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET table_name=excluded.table_name,key=excluded.key,audience=excluded.audience,generation=excluded.generation,column_id=excluded.column_id,value=excluded.value,set_by=excluded.set_by,replacement_kind=excluded.replacement_kind,replaced_by=excluded.replaced_by,frozen=excluded.frozen",
+    put: "INSERT INTO temp._coven_snapshot_losses(id,table_name,key,audience,generation,column_id,value,set_by,replacement_kind,replaced_by,frozen) VALUES(?11,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET table_name=excluded.table_name,key=excluded.key,audience=excluded.audience,generation=excluded.generation,column_id=excluded.column_id,value=excluded.value,set_by=excluded.set_by,replacement_kind=excluded.replacement_kind,replaced_by=excluded.replaced_by,frozen=excluded.frozen RETURNING id",
 };
 
 impl LossTable {
@@ -195,7 +195,8 @@ pub fn put(
     put_table(database, call, loss, id, LossTable::Stored)
 }
 
-/// Write `loss` to `table`, over the row `id` when given.
+/// Write `loss` to `table`, over the row `id` when given. A frozen loss kept
+/// in the stored table names its files (`file_protection::name_lost`).
 pub fn put_table(
     database: &StoreSql,
     call: &StoreCall<'_>,
@@ -262,7 +263,7 @@ pub fn put_table(
     } else {
         id
     };
-    database.execute(
+    let id: i64 = database.query_row(
         statements.put,
         params![
             loss.row.table,
@@ -277,14 +278,20 @@ pub fn put_table(
             loss.frozen,
             id
         ],
+        |r| r.get(0),
     )?;
+    if loss.frozen && matches!(table, LossTable::Stored) {
+        crate::merge::file_protection::name_lost(database, id, loss)?;
+    }
     Ok(())
 }
 
-/// Delete the stored loss `id`.
+/// Delete the stored loss `id`, with the names of its files, and list each
+/// file that leaves with no reference.
 pub fn delete(database: &StoreSql, id: i64) -> Result<(), DbError> {
+    let named = crate::merge::file_protection::unname_lost(database, id)?;
     database.execute(STORED.delete, [id])?;
-    Ok(())
+    crate::merge::file_protection::list_released(database, named)
 }
 
 /// Store `row`'s lost cell `key` as `value` names it: over its loss `id`
@@ -430,7 +437,12 @@ pub fn forget_queued(
     let mut rows = BTreeSet::new();
     for (id, loss) in database.query(&frozen, [], read_with_id)? {
         if queued(database, &loss)? && !stays(&loss) {
-            database.execute(statements.delete, [id])?;
+            match table {
+                LossTable::Stored => delete(database, id)?,
+                LossTable::SnapshotView => {
+                    database.execute(statements.delete, [id])?;
+                }
+            }
             rows.insert(loss.row);
         }
     }

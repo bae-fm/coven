@@ -1,8 +1,8 @@
 //! Making cloud files device-only (§17.3): the copies and the one write
-//! switching them, who may, the paths refused, what a failing or cancelled
-//! call leaves, what other devices drop when the switch arrives, the stored
-//! bytes becoming deletion candidates, and two devices making one file
-//! device-only at once.
+//! switching them, the paths refused, what a failing or cancelled call leaves,
+//! what other devices drop when the switch arrives, the stored bytes becoming
+//! deletion candidates, and two devices making one file device-only at once.
+//! Who may is in `device_only_permissions.rs`.
 #![cfg(feature = "test-utils")]
 use coven::*;
 use coven_builder::test_support::*;
@@ -11,100 +11,9 @@ use coven_storage::Storage;
 use std::path::Path;
 use tokio::sync::watch;
 
-fn tables() -> Vec<SyncedTable> {
-    vec![
-        SyncedTable::new("tracks", RowIdentity::SharedKey).file_column(FileColumn::new("file")),
-        SyncedTable::new("owned_tracks", RowIdentity::SharedKey)
-            .owner_only()
-            .file_column(FileColumn::new("file")),
-        SyncedTable::new("covers", RowIdentity::SharedKey).file_column(FileColumn::new("file")),
-        SyncedTable::new("gifts", RowIdentity::IndependentUuid)
-            .audience_column("audience")
-            .file_column(FileColumn::new("file")),
-    ]
-}
-
-const SCHEMA: &str = "CREATE TABLE tracks(id TEXT NOT NULL PRIMARY KEY, file TEXT);
-    CREATE TABLE owned_tracks(id TEXT NOT NULL PRIMARY KEY, file TEXT);
-    CREATE TABLE covers(id TEXT NOT NULL PRIMARY KEY, file TEXT);
-    CREATE TABLE gifts(id TEXT NOT NULL PRIMARY KEY, file TEXT, audience TEXT NOT NULL);";
-
-/// Ana's Household store on S3, with Carol joined as a member on device 1.
-async fn household() -> Network {
-    static MADE: MadeNetwork = MadeNetwork::new();
-    let make = || async {
-        let mut network = Network::with_schema(
-            CloudProvider::S3,
-            tables(),
-            vec![Migration::addition(1, "tracks", SCHEMA)],
-        )
-        .await;
-        network.join_as(1, MemberRole::Member).await;
-        network.sync(0).await;
-        (network, ())
-    };
-    MADE.copy(make).await.0
-}
-
-/// Stage `bytes` as the user's original `name` under `originals`, where
-/// `place` says, in the row `insert` writes for it. Its upload isn't
-/// waited for.
-async fn stage(
-    device: &Device,
-    name: &str,
-    originals: &Path,
-    bytes: Vec<u8>,
-    place: Place,
-    insert: impl FnOnce(CovenWrite<'_>, FileId) -> CovenResult<()> + Send + 'static,
-) -> FileId {
-    let path = originals.join(name);
-    std::fs::write(&path, &bytes).unwrap();
-    let prepared =
-        prepare_user_file(&path, &coven::FileLease::for_test().await, |_| {}).await.unwrap();
-    device
-        .handle
-        .write(move |sql| {
-            let file = sql.put_user_file("tracks", prepared, place)?;
-            insert(sql, file)?;
-            Ok::<_, CovenError>(file)
-        })
-        .await
-        .unwrap()
-}
-
-/// Import `bytes` as the user's original `name` under `originals`, for the
-/// cloud, in row `name` of `table`, and wait for its upload.
-async fn import(
-    device: &Device,
-    table: &'static str,
-    name: &str,
-    originals: &Path,
-    bytes: Vec<u8>,
-) -> FileId {
-    let row = name.to_owned();
-    let file = stage(device, name, originals, bytes, Place::Cloud, move |sql, file| {
-        sql.execute(&format!("INSERT INTO {table}(id,file) VALUES(?1,?2)"), (&row, file))?;
-        Ok(())
-    })
-    .await;
-    wait_for_empty_queue(&device.handle).await;
-    file
-}
-
-/// The path of the names in `relative`, written joined by `/` for short.
-fn path(relative: &str) -> RelativePath {
-    RelativePath::new(relative.split('/')).unwrap()
-}
-
-/// Each name directly in `folder`, sorted.
-fn names(folder: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort();
-    names
-}
+#[path = "support/device_only.rs"]
+mod device_only;
+use device_only::{household, import, names, path, stage};
 
 /// Where a read on `device` takes `file`'s bytes from, as the app's SQL
 /// reads it from `coven_file_reads`: `stored`, `here`, or none (E4).
@@ -120,10 +29,6 @@ async fn read_source(device: &Device, file: FileId) -> Option<String> {
         })
         .await
         .unwrap()
-}
-
-async fn member(device: &Device) -> MemberId {
-    device.handle.members().await.unwrap().into_iter().find(|member| member.is_self).unwrap().id
 }
 
 /// Carol makes two of Ana's tracks local in her music folder. Each copy is
@@ -358,150 +263,6 @@ async fn each_synced_name_lands_as_a_name_valid_everywhere() {
         let recorded = carol.handle.user_file(file).await.unwrap().unwrap();
         assert_eq!(recorded.path, folder.join(local));
     }
-    network.close().await;
-}
-
-/// The owner rule decides who may: a row of an `owner_only` table another
-/// member created refuses the call, an admin included, and every row
-/// referencing the file counts.
-#[tokio::test]
-async fn only_a_member_who_may_change_every_referencing_row_may() {
-    let network = household().await;
-    let (ana, carol) = (&network.devices[0], &network.devices[1]);
-    let (anas, carols) = (member(ana).await, member(carol).await);
-    let originals = tempfile::tempdir().unwrap();
-    let ana_track = import(ana, "owned_tracks", "ana", originals.path(), vec![3; 500]).await;
-    network.sync(0).await;
-    let carol_originals = tempfile::tempdir().unwrap();
-    let carol_track =
-        import(carol, "owned_tracks", "carol", carol_originals.path(), vec![4; 500]).await;
-    network.sync(1).await;
-    network.sync(0).await;
-    network.sync(1).await;
-    let music = tempfile::tempdir().unwrap();
-    let refused = |device: &Device, file: FileId| {
-        let handle = device.handle.clone();
-        let folder = music.path().to_owned();
-        async move {
-            handle
-                .make_device_only(&folder, vec![(file, path("track.flac"))], &uncancelled(), |_| {})
-                .await
-        }
-    };
-    assert!(matches!(
-        refused(carol, ana_track).await,
-        Err(DeviceOnlyError::Database(DbError::NotOwner { table, owner, .. }))
-            if table == "owned_tracks" && owner == anas
-    ));
-    // Ana is an admin, and gets no exception.
-    assert!(matches!(
-        refused(ana, carol_track).await,
-        Err(DeviceOnlyError::Database(DbError::NotOwner { owner, .. })) if owner == carols
-    ));
-    assert!(names(music.path()).is_empty(), "nothing was downloaded");
-    // Ana's row naming Carol's file too refuses Carol, until it goes.
-    ana.handle
-        .write(move |sql| {
-            sql.execute("INSERT INTO owned_tracks(id,file) VALUES('also',?1)", [carol_track])?;
-            Ok::<_, CovenError>(())
-        })
-        .await
-        .unwrap();
-    network.sync(0).await;
-    network.sync(1).await;
-    assert!(matches!(
-        refused(carol, carol_track).await,
-        Err(DeviceOnlyError::Database(DbError::NotOwner { owner, .. })) if owner == anas
-    ));
-    ana.handle
-        .write(|sql| {
-            sql.execute("DELETE FROM owned_tracks WHERE id='also'", [])?;
-            Ok::<_, CovenError>(())
-        })
-        .await
-        .unwrap();
-    network.sync(0).await;
-    network.sync(1).await;
-    refused(carol, carol_track).await.unwrap();
-    // Ana may make her own track device-only, wherever it was uploaded from.
-    let anas_music = tempfile::tempdir().unwrap();
-    ana.handle
-        .make_device_only(
-            anas_music.path(),
-            vec![(ana_track, path("mine.flac"))],
-            &uncancelled(),
-            |_| {},
-        )
-        .await
-        .unwrap();
-    assert_eq!(std::fs::read(anas_music.path().join("mine.flac")).unwrap(), vec![3; 500]);
-    network.close().await;
-}
-
-/// The circle rule decides who may by what the member can see. A circle's
-/// records reach only its members, so Carol, outside Gifts, has no record
-/// of its track: it is `FileAbsent` to her, as a file she never received.
-/// Once in Gifts she may. Removed from it, she keeps the records she had
-/// (§15.8), and the call is refused with `NotInCircle`.
-#[tokio::test]
-async fn only_a_member_of_the_files_circle_may() {
-    let network = household().await;
-    let (ana, carol) = (&network.devices[0], &network.devices[1]);
-    let gifts = circle(&ana.handle, "Gifts").await;
-    network.sync(0).await;
-    network.sync(1).await;
-    let originals = tempfile::tempdir().unwrap();
-    let mut tracks = Vec::new();
-    for (row, name) in [(1, "one"), (2, "two")] {
-        let audience = gifts.to_string();
-        tracks.push(
-            stage(ana, name, originals.path(), vec![row; 900], Place::Cloud, move |sql, file| {
-                sql.execute(
-                    "INSERT INTO gifts(id,file,audience) VALUES(?1,?2,?3)",
-                    (format!("00000000-0000-7000-8000-00000000000{row}"), file, audience),
-                )?;
-                Ok(())
-            })
-            .await,
-        );
-    }
-    wait_for_empty_queue(&ana.handle).await;
-    network.sync(0).await;
-    network.sync(1).await;
-    let [one, two] = tracks[..] else { unreachable!() };
-    let music = tempfile::tempdir().unwrap();
-    let call = |file: FileId, name: &'static str| {
-        let handle = carol.handle.clone();
-        let folder = music.path().to_owned();
-        async move {
-            handle.make_device_only(&folder, vec![(file, path(name))], &uncancelled(), |_| {}).await
-        }
-    };
-    assert!(matches!(
-        call(one, "one.flac").await,
-        Err(DeviceOnlyError::Database(DbError::FileAbsent { file })) if file == one
-    ));
-    let carols = member(carol).await;
-    ana.handle.circles().add_member(gifts, &carols).await.unwrap();
-    network.sync(0).await;
-    network.sync(1).await;
-    call(one, "one.flac").await.unwrap();
-    assert_eq!(
-        carol.handle.file_ref(one).await.unwrap().place(),
-        FilePlace::DeviceOnly { device: carol.handle.device_id() }
-    );
-    ana.handle.circles().remove_member(gifts, &carols).await.unwrap();
-    network.sync(0).await;
-    network.sync(1).await;
-    assert!(
-        matches!(carol.handle.file_ref(two).await.unwrap().place(), FilePlace::Cloud { .. }),
-        "Carol keeps the records she had"
-    );
-    assert!(matches!(
-        call(two, "two.flac").await,
-        Err(DeviceOnlyError::Database(DbError::NotInCircle(circle))) if circle == gifts
-    ));
-    assert_eq!(names(music.path()), ["one.flac"], "nothing more was downloaded");
     network.close().await;
 }
 

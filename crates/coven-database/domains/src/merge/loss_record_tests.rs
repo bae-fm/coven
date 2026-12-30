@@ -1,8 +1,13 @@
 use crate::test_support::coven_tables;
 use coven_database_base::{DbError, Lost, LostCell, RemovalRule, Replacement};
-use coven_format::{key::encode_key, merge_fields::*, value::Value as WireValue};
-use coven_foundation::id_source::DeviceId;
-use coven_merge::{ColumnValue, Rule, WriteId};
+use coven_format::{
+    key::encode_key,
+    loss::{Loss, LossCause, LossValues},
+    merge_fields::*,
+    value::Value as WireValue,
+};
+use coven_foundation::id_source::{DeviceId, FileId};
+use coven_merge::{Cell, ColumnValue, Rule, WriteId};
 use sqlive::rusqlite::types::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -301,4 +306,88 @@ fn removal_rules_retain_their_identities_without_an_app_schema() {
             },
         ])
     );
+}
+
+/// Record each of `files`, which nothing references.
+fn record_files(sql: &coven_database_base::sqlite::StoreSql, files: &[FileId]) {
+    for file in files {
+        sql.execute(
+            "INSERT INTO coven_files(id,audience,size,coordinates,namespace)
+             VALUES(?1,'store',1,'device 1','files')",
+            [file],
+        )
+        .unwrap();
+    }
+}
+
+/// A frozen lost row of `notes` whose cells are `files`' ids, by column.
+fn late_row(files: &[(&str, FileId)]) -> Loss {
+    let cells = files
+        .iter()
+        .map(|(column, file)| {
+            let value = cell(WireValue::Text(file.0.to_string()));
+            ((*column).to_owned(), Cell { write: setter(1), value })
+        })
+        .collect();
+    Loss {
+        row: coven_merge::RowId {
+            table: "notes".into(),
+            key: key(),
+            audience: coven_merge::Audience::Store,
+        },
+        generation: 1,
+        frozen: true,
+        values: LossValues::Row(cells),
+        cause: LossCause::Excluded { write: setter(1), version: 2 },
+    }
+}
+
+fn named(sql: &coven_database_base::sqlite::StoreSql) -> Vec<(FileId, i64)> {
+    sql.query("SELECT file,lost FROM _coven_lost_files ORDER BY file", [], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })
+    .unwrap()
+}
+
+fn listed(sql: &coven_database_base::sqlite::StoreSql) -> Vec<FileId> {
+    sql.query("SELECT file FROM _coven_unreferenced_files ORDER BY file", [], |r| r.get(0)).unwrap()
+}
+
+fn stored_id(sql: &coven_database_base::sqlite::StoreSql) -> i64 {
+    sql.query_row("SELECT id FROM _coven_lost", [], |r| r.get(0)).unwrap()
+}
+
+fn file(n: u128) -> FileId {
+    FileId(uuid::Uuid::from_u128(0x0000_0000_0000_4000_8000_0000_0000_0000 | n))
+}
+
+#[test]
+fn a_deleted_frozen_lost_value_lists_its_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let sql = coven_tables(&directory.path().join("store.db"));
+    record_files(&sql, &[file(1)]);
+    coven_database_base::store_call::outside_store(|call| {
+        super::put(&sql, call, &late_row(&[("a", file(1))]), None).unwrap();
+    });
+    let id = stored_id(&sql);
+    assert_eq!(named(&sql), [(file(1), id)]);
+    assert_eq!(listed(&sql), []);
+    super::delete(&sql, id).unwrap();
+    assert_eq!(named(&sql), []);
+    assert_eq!(listed(&sql), [file(1)]);
+}
+
+#[test]
+fn a_lost_row_without_one_of_its_cells_names_the_files_of_the_others() {
+    let directory = tempfile::tempdir().unwrap();
+    let sql = coven_tables(&directory.path().join("store.db"));
+    record_files(&sql, &[file(1), file(2)]);
+    coven_database_base::store_call::outside_store(|call| {
+        super::put(&sql, call, &late_row(&[("a", file(1)), ("b", file(2))]), None).unwrap();
+        let id = stored_id(&sql);
+        assert_eq!(named(&sql), [(file(1), id), (file(2), id)]);
+        super::put(&sql, call, &late_row(&[("a", file(1))]), Some(id)).unwrap();
+        assert_eq!(named(&sql), [(file(1), id)]);
+    });
+    assert_eq!(listed(&sql), [file(2)]);
 }

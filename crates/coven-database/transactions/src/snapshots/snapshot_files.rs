@@ -1,10 +1,11 @@
 //! What a reload's installed rows protect (§17.2, §17.10): each file an app
 //! row references, and the stored bytes each file record names, brought up
 //! to date for every row the install showed differently and every key whose
-//! lost values it replaced. A row the app shows as before, with no lost
-//! value before or after, holds the same cells and protects the same files.
-//! Each installed file record that no row names is listed for this device to
-//! delete ([`list_unnamed`]).
+//! lost values it replaced. A row the app shows as before, with no lost value
+//! before or after, holds the same cells and protects the same files. The
+//! files that a frozen lost value names are stored with it, as the load
+//! stores it. Each installed file record that nothing names is listed for this
+//! device to delete ([`list_unnamed`]).
 //!
 //! A changed row whose key only the replaced audiences hold, with no lost
 //! value and none of its rows among those the removal rules reached,
@@ -64,21 +65,6 @@ pub fn protect(
             }
         }
     }
-    // Any other table's rows reference files only through the lost values
-    // of a column once declared one.
-    db.for_each(
-        "SELECT table_name,key FROM temp._coven_download_lost ORDER BY table_name,key",
-        [],
-        |r| {
-            let key: (String, Vec<u8>) = (r.get(0)?, r.get(1)?);
-            if coven_database_base::file_table::is_files(&key.0)
-                || !schema.file_columns(&key.0).is_empty()
-            {
-                return Ok(());
-            }
-            files.retain_received(&key)
-        },
-    )?;
     released(db)?;
     files.settle_received()
 }
@@ -213,9 +199,10 @@ pub fn records(db: &StoreSql, table: &TableLayout, files: &FileWrite<'_>) -> Res
     Ok(())
 }
 
-/// List each file whose record the load installed and that no row names, for
-/// a write of this device to delete that record (§17.2). No reference goes
-/// here when such a record arrives, so nothing else would list it.
+/// List each file whose record the load installed and that no row and no
+/// frozen lost value names, for a write of this device to delete that record
+/// (§17.2). No reference goes here when such a record arrives, so nothing else
+/// would list it.
 ///
 /// The rule, however a load builds its tables: at its commit, the list equals
 /// the unnamed records, those this device has with no reference. The list was
@@ -223,9 +210,9 @@ pub fn records(db: &StoreSql, table: &TableLayout, files: &FileWrite<'_>) -> Res
 /// its references went. A changed record that isn't among the protected keys
 /// is brought up to date, and listed, one at a time.
 ///
-/// Call it once every reference of the load is written, those of the rows the
-/// removal rules reached too: a file listed before that could be one that a
-/// row names.
+/// Call it once the load has written its rows' references, those of the rows
+/// the removal rules reached too, and stored its lost values: a file listed
+/// before that could be one that a row or a lost value names.
 pub fn list_unnamed(db: &StoreSql) -> Result<(), DbError> {
     db.execute(
         "INSERT INTO _coven_unreferenced_files(file)
@@ -233,13 +220,14 @@ pub fn list_unnamed(db: &StoreSql) -> Result<(), DbError> {
          CROSS JOIN main.coven_files f ON f.id=_coven_file_of_key(p.key)
          WHERE p.table_name=?1
          AND NOT EXISTS(SELECT 1 FROM _coven_file_references r WHERE r.file=f.id)
+         AND NOT EXISTS(SELECT 1 FROM _coven_lost_references n WHERE n.file=f.id)
          ON CONFLICT DO NOTHING",
         [coven_database_base::internal_schema::FILES],
     )?;
     Ok(())
 }
 
-/// Replace the protected keys' file references with the ones their rows
+/// Replace the protected keys' row references with the ones their rows
 /// hold now. A file whose last reference went while this device still has
 /// its record waits for this device's own write to delete it (§17.2).
 pub fn released(db: &StoreSql) -> Result<(), DbError> {
@@ -270,6 +258,7 @@ pub fn released(db: &StoreSql) -> Result<(), DbError> {
         "INSERT INTO _coven_unreferenced_files(file)
          SELECT d.file FROM temp._coven_install_released d
          WHERE NOT EXISTS(SELECT 1 FROM _coven_file_references r WHERE r.file=d.file)
+         AND NOT EXISTS(SELECT 1 FROM _coven_lost_references n WHERE n.file=d.file)
          AND EXISTS(SELECT 1 FROM main.coven_files f WHERE f.id=d.file)
          ON CONFLICT DO NOTHING",
         [],

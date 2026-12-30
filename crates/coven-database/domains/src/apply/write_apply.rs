@@ -18,6 +18,8 @@ pub struct Applied {
     pub affected: BTreeSet<coven_database_base::write_rows::AppKey>,
     /// The merged state of each row the record changed.
     pub merged: BTreeMap<RowId, coven_merge::RowUpdate<coven_format::value::Value>>,
+    /// The files that the frozen lost values the record dismissed had named.
+    pub dismissed: BTreeSet<coven_foundation::id_source::FileId>,
 }
 
 /// The application of one write to the merge and the app's rows.
@@ -175,10 +177,13 @@ impl<'a> WriteApply<'a> {
         )?;
         let mut affected: BTreeSet<_> =
             region.into_iter().chain(unjudged).map(|row| (row.table, row.key)).collect();
+        let mut dismissed = BTreeSet::new();
         if let Some(record) = record {
-            affected.extend(crate::apply::dismissal::apply(self.database, self.call, record)?);
+            let removed = crate::apply::dismissal::apply(self.database, self.call, record)?;
+            affected.extend(removed.rows);
+            dismissed = removed.named;
         }
-        Ok(Applied { affected, merged: updates })
+        Ok(Applied { affected, merged: updates, dismissed })
     }
 
     /// Recompute and materialize the rows that `touched` and `updated` reach

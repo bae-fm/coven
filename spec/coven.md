@@ -9083,17 +9083,45 @@ count it as a reference.
   (§17.3), and changes nothing. Ana can make the write from her laptop, or
   move T to the cloud first.
 
+**What counts as a reference.** Say photo P's last reference is a value of
+Ben's late write, kept frozen under `pictures.file` (§18.7), and Ana's app then
+renames that column to `image`. No column is called `file` any more, but the
+value still contains P's id, so P's record stays, and writing the value into
+`image` gives the row its photo back. A file has a reference while any of
+these name it:
+
+- a row's merged cell, in any audience;
+- a live lost value of a file reference column (§8.2), which names the file
+  through that column. The lost record of a row that removal rules took out
+  adds none, since the row's merged cells name its files;
+- a frozen lost value of the file's own audience that contains the file's id
+  as one of its values, whatever its table and columns are called. A migration
+  can rename or drop them, and a file's id stays the same. So an id in an
+  ordinary text column counts too: the record then stays until the app
+  dismisses the value.
+
+A frozen lost value of another audience names no file
+([`other_audience_unnamed`](proofs/storage/CovenStorage/LostReferences.lean)).
+A reference names a file in its own audience, and restoring a value that names
+another fails with `FileUnknown`. Say a lost value of the Gifts circle has a
+store photo's id in a text column, and Gifts is then deleted. No one can
+dismiss that value (§15.9), so counting it would keep the store's record for
+good. Each device compares the two audiences where it reads the reference,
+since a file's record can arrive after a lost value that names it.
+
+The frozen lost value of a file's own record names no file. Its `id` is that
+record's own, so counting it would let a refused delete of a record keep the
+record for good.
+
 **A file's record is deleted like a foreign key parent.** Rows stop referencing
 a file through ordinary writes. The write that removes the last reference this
 device can see deletes the file's record in the same transaction, as a row
-change in the file's audience. A reference is any audience's merged cell of a
-row naming the file, and any lost value naming it that removal rules didn't
-take out (§8.2). A write that only dismisses lost values
+change in the file's audience. A write that only dismisses lost values
 ([api.md E4](api.md#e4-reading)) removes references too: dismissing the last
-lost value naming a file deletes its record. Which references remain is what
-merging the write gives its rows, read before the delete joins the write, so
-the record goes exactly when the merged state the write leaves names the file
-nowhere.
+lost value naming a file deletes its record. The references that remain are
+those that merging the write gives its rows, read before the delete joins the
+write, and those of the frozen lost values that the write doesn't dismiss. The
+record goes exactly when neither names the file.
 
 - **A reference that moves to another row.** Ana merges two artists in her
   music app: one write deletes the absorbed artist's row and points the
@@ -9134,10 +9162,12 @@ nowhere.
   anything. So the device leaves each waiting record out of the write, and the
   other deletes and the rest of the pass go on.
 - **A migration can leave a file with no reference.** A migration that drops a
-  file column or a table leaves records in the same way, and devices delete
-  them by the same rules. A migration that gives a row a new key, or moves its
-  reference to another table, leaves the file referenced and its record in
-  place.
+  file column or a table, or stops syncing a table, leaves records in the same
+  way, and devices delete them by the same rules. A record that a frozen lost
+  value names stays: the migration freezes the lost values of what it drops or
+  stops, and those keep their files (§18.7). A migration that gives a row a new
+  key, or moves its reference to another table, leaves the file referenced and
+  its record in place.
 - **The bytes go after the record.** Once the record's delete is published, its
   stored bytes become a deletion candidate when no other record names their
   location, under §17.10's rules.
@@ -9517,7 +9547,9 @@ laptop.
   created refuses the call (`NotOwner`, §9.6), and so does a row of an
   `admin_only` table when the member isn't an admin (`NotAdmin`). It isn't
   tied to the device that uploaded the file, and an admin gets no exception
-  on an owned row, as with any change.
+  on an owned row, as with any change. A frozen lost value that names the file
+  is no row, and any member may dismiss it (§18.7), so coven asks no
+  permission for it.
   Coven checks before downloading anything, and again in the write.
 - **Only cloud files, of a user namespace.** A file on one device only has no
   stored bytes to download (`NotInCloud`). An app file is kept in coven's own
@@ -12400,6 +12432,12 @@ discard it.
 - It keeps its table and column names, key, audience, plain values, the writes
   that set them and its original cause. Live parent links are stripped; the old
   schema need not exist.
+- The files that a frozen lost value names keep their records (§17.2). The ids
+  among the lost value's values and the value's audience say which files those
+  are, so no later rename, drop or stop of its table or column changes them,
+  and neither does another column or table that takes the old name. Without this, Ana's rename of
+  `pictures.file` would delete a photo that only a lost value names, and
+  restoring the value would fail with `FileUnknown`.
 - Frozen lost values take no part in the merge or the current removal rules. The
   app can still read and dismiss them, and snapshots include them, but for a
   lost value of an unsent write until that write lands (§6.2).
@@ -14819,6 +14857,11 @@ in one section. Each record names:
 - for an excluded or dependent change, its original write, even for a delete with
   no old values.
 
+A frozen record names the files of its audience whose ids are among its values
+(§17.2). Each device writes each file id among the values, with the record's
+id, to `_coven_lost_files` as it stores the record (Appendix C). A snapshot
+doesn't list them.
+
 A taken-out row's record is not frozen: later edits to the row update its values.
 Whether the change counts as a source is read from its row and its entry (§9.5),
 never from this record, so dismissing the record can't change it.
@@ -14991,7 +15034,8 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_stopped_tables` | each table that a breaking migration of this database stopped syncing, by the table's identity across renames, with that migration's version; a change of the table made before it is left out (§18.3) |
 | `_coven_declared_tables` | each synced table the app declared at the last writable open, with who may change its rows; opening and migrating compare the declarations with them (§18.3) |
 | `_coven_file_columns` | the declared file reference columns and whether each is write-once, as last registered; opening compares the declarations with them (§18.1) |
-| `_coven_file_references` | each reference this device has to a file: the file, and the row's table, key and column, from any audience's merged cells and the lost values removal rules didn't take out; a record goes with its last one (§17.2) |
+| `_coven_file_references` | each reference a row has to a file: the file, and the row's table, key and column, from any audience's merged cells and the live lost values that removal rules didn't take out (§17.2) |
+| `_coven_lost_files` | each file id among a frozen lost value's values, with the lost value's id in `_coven_lost`, written and deleted with the lost value; the internal view `_coven_lost_references` gives those whose record is in the lost value's audience, and a file's record stays while that view or `_coven_file_references` names it (§17.2) |
 | `_coven_stored_files` | each file this device's records say is stored: its namespace, uploader, object, the object's path `<uploader>/<object>`, which the cache names its bytes by, and content hash; what `coven_pins` and `coven_pending` find a stored file by; the cache keeps a stored file's bytes while a row here names them (§17.8) |
 | `_coven_file_uploads` | each stored object this device uploads, by id, never reused, so the wait and links that name an upload are never a later one's: its location and key, size, content hash, source, move and provider session, and for a bound upload the number of the write that staged its file, from which this device's writes wait while a file waits for the upload (§17.4, §17.9) |
 | `_coven_upload_files` | the files each queued upload stores: the one its write staged and each a move made over it (§17.9) |
@@ -17482,6 +17526,8 @@ Write-ups explain each model and state its assumptions:
 | Staging writes no cloud coordinates, for the cloud or on this device only; a completion switches each file still waiting for its upload to the stored location, and an upload no file waits for switches nothing | `stage_writes_no_cloud`, `stage_local_writes_no_cloud`, `completion_stores_waiting`, `stale_completion_writes_nothing` | `proofs/storage/CovenStorage/Files.lean` | §17.3, §17.9 |
 | Two rows share a file and its record stays until both references go; the write removing the last reference deletes the record; a late reference to a deleted record is taken out; once a write leaves a staged file with no reference, its upload's completion writes nothing; a device's own write at the start of a pass deletes each record with no reference in the audiences it may write in and leaves each other record as it was, and the device makes no write when there is none to delete | `shared_file_stays`, `last_reference_deletes`, `late_reference_taken_out`, `replaced_upload_writes_nothing`, `settle_deletes_unreferenced`, `settle_keeps_unaccepted`, `settle_with_nothing_writes_nothing` | `proofs/storage/CovenStorage/Files.lean` | §17.2, §17.3 |
 | A device's list equal to its records with no reference stays equal to them after each transaction that adds the files whose last reference went and the files whose record arrived; a transaction that doesn't add the files whose record arrived leaves out a record that a new device loads with no reference; a device that settles from the list has no such record left in the audiences it may write in | `listed_transaction`, `listed_run`, `arrived_record_needed`, `settling_leaves_none_unnamed` | `proofs/storage/CovenStorage/UnreferencedFiles.lean` | §17.2 |
+| Naming a frozen lost value's files by the declared file columns loses a file once a migration renames or drops the column; named by the ids among its values whose records are in its audience, a frozen lost value that a transaction keeps leaves its file off the list and its record through settling, and once no row and no lost value names a file, the transaction lists it and settling deletes its record | `rename_loses_a_file_named_by_column`, `drop_loses_a_file_named_by_column`, `referenced_iff`, `settle_keeps_referenced`, `kept_lost_value_keeps_its_record`, `unnamed_file_is_listed_and_deleted` | `proofs/storage/CovenStorage/LostReferences.lean` | §17.2, §18.7 |
+| *Body.* A lost value of one audience names no file whose record is in another | `other_audience_unnamed` | `proofs/storage/CovenStorage/LostReferences.lean` | §17.2 |
 | No write of this device makes stored bytes a deletion candidate: a deleted record's bytes stay until that write is published | `change_keeps_candidates`, `settle_keeps_candidates`, `publish_releases` | `proofs/storage/CovenStorage/Files.lean` | §17.2, §17.10 |
 | A completion happens once, in the transaction retiring its upload; an unconfirmed attempt or a crash before it changes nothing | `completion_idempotent`, `completion_retires_queue`, `unconfirmed_changes_nothing` | `proofs/storage/CovenStorage/Files.lean` | §17.9 |
 | An upload going up in parts records only parts the provider holds, so the progress the app is shown is never ahead of them; an attempt counts confirmed only parts the provider holds, its parts going in any order, and the provider holds each part once and publishes every part once, in order, after any crashes, failed attempts, lost replies and expired sessions | `steps_good`, `progress_never_ahead`, `confirmed_held`, `held_nodup`, `published_whole` | `proofs/storage/CovenStorage/UploadSession.lean` | §17.9 |
