@@ -302,7 +302,7 @@ async fn a_queued_record_delete_keeps_its_path_after_the_apps_declaration_is_rem
                     "remove files",
                     "DROP TABLE t",
                     coven_database_base::OldWrites::Drop,
-                    vec![],
+                    vec![files_table()],
                 ),
             ],
         )
@@ -324,7 +324,7 @@ async fn migrate(
     db.close().await.unwrap();
     let db = store
         .builder(
-            tables.clone(),
+            tables,
             vec![
                 coven_database_transactions::Migration::addition(1, "schema", FILES),
                 coven_database_transactions::Migration::breaking(
@@ -332,7 +332,7 @@ async fn migrate(
                     "change",
                     change,
                     coven_database_base::OldWrites::Drop,
-                    tables.clone(),
+                    vec![files_table()],
                 ),
             ],
         )

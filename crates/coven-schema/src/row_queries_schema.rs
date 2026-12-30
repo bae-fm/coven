@@ -4,14 +4,15 @@
 
 macro_rules! coven_schema_definitions_tables {
     ($visit:ident) => {
-        // Each synced table that limits who changes its rows, as last
-        // registered: a later open or migration compares against it (§18.3).
+        // Each synced table the app declared at the last writable open, with
+        // who may change its rows, NULL for anyone: a later open or migration
+        // compares against it (§18.3).
         $visit!(
-            _coven_write_permissions,
+            _coven_declared_tables,
             "
-            CREATE TABLE _coven_write_permissions (
+            CREATE TABLE _coven_declared_tables (
                 table_name TEXT PRIMARY KEY NOT NULL,
-                permission TEXT NOT NULL CHECK(permission IN ('owner','admin'))
+                permission TEXT CHECK(permission IN ('owner','admin'))
             ) STRICT, WITHOUT ROWID;
         "
         );

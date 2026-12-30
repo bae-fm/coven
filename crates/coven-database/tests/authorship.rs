@@ -294,8 +294,13 @@ fn fail(_: &mut coven_database_base::RowChange) -> Result<(), DbError> {
     Err(DbError::Invariant { what: "the test's converter fails" })
 }
 
-/// The app's migrations to version 2, which converts old writes.
-fn converting(tables: &'static str, second: Conversion) -> Vec<Migration> {
+/// The app's migrations to version 2, which converts old writes: `tables`
+/// makes the tables `declared` sync.
+fn converting(
+    tables: &'static str,
+    declared: Vec<SyncedTable>,
+    second: Conversion,
+) -> Vec<Migration> {
     vec![
         Migration::addition(1, "rows", tables),
         Migration::breaking(
@@ -303,7 +308,7 @@ fn converting(tables: &'static str, second: Conversion) -> Vec<Migration> {
             "join",
             "CREATE INDEX joined ON rows(a)",
             coven_database_base::OldWrites::Convert(std::sync::Arc::new(second)),
-            Vec::new(),
+            declared,
         ),
     ]
 }
@@ -353,7 +358,7 @@ async fn a_converted_value_is_proven_by_the_whole_change() {
     let ids = SequentialIds::new();
     let store = TestStore::with_ids(&ids);
     let writes = [created.clone(), replaced];
-    let db = converted(&store, owned(), converting(SCHEMA, join), &writes).await;
+    let db = converted(&store, owned(), converting(SCHEMA, owned(), join), &writes).await;
     let snapshot = frames(&db, Audience::Store).await;
     let carried = evidence(&snapshot);
     let columns: Vec<_> = carried[0]
@@ -368,7 +373,7 @@ async fn a_converted_value_is_proven_by_the_whole_change() {
         .collect();
     assert_eq!(columns, ["a", "b", "id"]);
     let target_store = TestStore::with_ids(&ids);
-    let target = converted(&target_store, owned(), converting(SCHEMA, join), &[]).await;
+    let target = converted(&target_store, owned(), converting(SCHEMA, owned(), join), &[]).await;
     TestStore::register(&target, created.header.position.device, 1);
     let (expected, prefix, input) = snapshot.input();
     load_one(&target, expected, prefix, input).await.unwrap();
@@ -389,7 +394,8 @@ async fn a_converted_value_is_proven_by_the_whole_change() {
         }
     });
     let refusing_store = TestStore::with_ids(&ids);
-    let refusing = converted(&refusing_store, owned(), converting(SCHEMA, join), &[]).await;
+    let refusing =
+        converted(&refusing_store, owned(), converting(SCHEMA, owned(), join), &[]).await;
     let (expected, prefix, _) = snapshot.input();
     assert_eq!(
         refused(load_one(&refusing, expected, prefix, Cursor::new(hidden)).await),
@@ -397,14 +403,15 @@ async fn a_converted_value_is_proven_by_the_whole_change() {
     );
     // An app whose released converter changed loads nothing.
     let changed_store = TestStore::with_ids(&ids);
-    let changed = converted(&changed_store, owned(), converting(SCHEMA, join_twice), &[]).await;
+    let changed =
+        converted(&changed_store, owned(), converting(SCHEMA, owned(), join_twice), &[]).await;
     let (expected, prefix, input) = snapshot.input();
     assert_eq!(
         refused(load_one(&changed, expected, prefix, input).await),
         "snapshot claims an owned row's authorship without evidence of it"
     );
     let failing_store = TestStore::with_ids(&ids);
-    let failing = converted(&failing_store, owned(), converting(SCHEMA, fail), &[]).await;
+    let failing = converted(&failing_store, owned(), converting(SCHEMA, owned(), fail), &[]).await;
     let (expected, prefix, input) = snapshot.input();
     let failed = load_one(&failing, expected, prefix, input).await;
     assert!(
@@ -428,7 +435,7 @@ fn two_owned() -> Vec<SyncedTable> {
 /// The migrations of an app two breaking versions past its late writes, whose
 /// second converter fails on any change.
 fn converting_twice() -> Vec<Migration> {
-    let mut migrations = converting(TWO_TABLES, join);
+    let mut migrations = converting(TWO_TABLES, two_owned(), join);
     migrations.push(Migration::breaking(
         3,
         "again",
@@ -452,7 +459,7 @@ async fn a_value_converted_by_an_earlier_step_loads_past_a_failing_later_one() {
     let ids = SequentialIds::new();
     let store = TestStore::with_ids(&ids);
     let writes = [created.clone(), replaced];
-    converted(&store, two_owned(), converting(TWO_TABLES, join), &writes)
+    converted(&store, two_owned(), converting(TWO_TABLES, two_owned(), join), &writes)
         .await
         .close()
         .await

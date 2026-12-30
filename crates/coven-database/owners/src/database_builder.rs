@@ -420,7 +420,7 @@ impl DatabaseBuilder {
                                 self.installation.clone(),
                             ),
                             operation: self.migration_operation.as_deref(),
-                            audiences: &|live, call| {
+                            audiences: &|live| {
                                 coven_database_transactions::migrations::audience_database::AudienceDatabase::stage(
                                     &self.directory,
                                     &self.sqlite,
@@ -431,7 +431,6 @@ impl DatabaseBuilder {
                                     settings.device_id,
                                     &tables,
                                     live,
-                                    call,
                                 )
                             },
                             before_commit: &self.before_commit,

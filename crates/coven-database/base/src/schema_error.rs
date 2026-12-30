@@ -76,6 +76,16 @@ pub enum SchemaError {
         /// The declared table.
         table: String,
     },
+    /// A breaking migration's `starts_from` leaves out a synced table that
+    /// the app declared when the device last opened and declares after the
+    /// migration (§18.3).
+    #[error(
+        "starts_from leaves out synced table {table}, which the app declared at the last open"
+    )]
+    StartsFromOmits {
+        /// The table it leaves out.
+        table: String,
+    },
     /// A synced table's file reference columns changed without a breaking
     /// migration to raise the schema (§18.1).
     #[error("synced table {table} changed its file columns without a migration")]

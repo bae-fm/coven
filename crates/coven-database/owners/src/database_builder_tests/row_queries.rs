@@ -62,6 +62,16 @@ async fn every_synced_column_and_foreign_key_is_registered_before_any_write_name
         "CREATE TABLE rebuilt(id TEXT NOT NULL PRIMARY KEY,note_id TEXT REFERENCES notes(id) ON DELETE CASCADE,extra TEXT); INSERT INTO rebuilt SELECT id,note_id,extra FROM links; DROP TABLE links; ALTER TABLE rebuilt RENAME TO links",
         "ALTER TABLE links RENAME COLUMN note_id TO note",
     ];
+    let tables = |tags: bool| {
+        let mut tables = vec![
+            SyncedTable::new("notes", RowIdentity::SharedKey),
+            SyncedTable::new("links", RowIdentity::SharedKey),
+        ];
+        if tags {
+            tables.push(SyncedTable::new("tags", RowIdentity::SharedKey));
+        }
+        tables
+    };
     let migrations = |through: usize| {
         steps[..through]
             .iter()
@@ -75,21 +85,11 @@ async fn every_synced_column_and_foreign_key_is_registered_before_any_write_name
                         "step",
                         sql,
                         coven_database_base::OldWrites::Drop,
-                        Vec::new(),
+                        tables(true),
                     )
                 }
             })
             .collect::<Vec<_>>()
-    };
-    let tables = |tags: bool| {
-        let mut tables = vec![
-            SyncedTable::new("notes", RowIdentity::SharedKey),
-            SyncedTable::new("links", RowIdentity::SharedKey),
-        ];
-        if tags {
-            tables.push(SyncedTable::new("tags", RowIdentity::SharedKey));
-        }
-        tables
     };
     let stages = [
         expected(

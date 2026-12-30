@@ -158,11 +158,11 @@ impl FreezeHistory {
                 "freeze hidden rows",
                 "UPDATE rows SET a=a",
                 coven_database_base::OldWrites::Drop,
-                Vec::new(),
+                tables(true),
             ),
         ];
         for (i, step) in self.steps[..through].iter().enumerate() {
-            let (d, _) = self.names(i);
+            let (d, tags) = self.names(i);
             let mut statements = Vec::new();
             for op in step {
                 statements.push(match op {
@@ -186,7 +186,7 @@ impl FreezeHistory {
                     Ok(())
                 },
                 coven_database_base::OldWrites::Drop,
-                Vec::new(),
+                tables(tags),
             ));
         }
         migrations

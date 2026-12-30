@@ -162,7 +162,7 @@ fn attachment_migrations(version: u32) -> Vec<Migration> {
             "index",
             "CREATE INDEX notes_title ON notes(title)",
             OldWrites::Drop,
-            Vec::new(),
+            attachment_tables(),
         ));
     }
     steps

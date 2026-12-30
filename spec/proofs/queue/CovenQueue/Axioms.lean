@@ -131,3 +131,15 @@ import CovenQueue
 #print axioms CovenQueue.SharedLog.sharedRead_le
 #print axioms CovenQueue.SharedLog.sharedRead_le_branch
 #print axioms CovenQueue.SharedLog.sharedRead_mono
+#print axioms CovenQueue.Kinds.kinds_of_a_new_install
+#print axioms CovenQueue.Kinds.omitted_table_refused
+#print axioms CovenQueue.Kinds.changed_declaration_refused
+#print axioms CovenQueue.Kinds.new_file_column_breaking
+#print axioms CovenQueue.Kinds.left_table_breaking
+#print axioms CovenQueue.Kinds.started_table_breaking
+#print axioms CovenQueue.Kinds.skipped_release_admitted
+#print axioms CovenQueue.Kinds.recorded_classification_diverges
+#print axioms CovenQueue.Kinds.declaration_change_breaking_on_each_device
+#print axioms CovenQueue.Kinds.change_belongs_to_its_migration
+#print axioms CovenQueue.Kinds.stopped_table_counts_before_it_stops
+#print axioms CovenQueue.Kinds.filled_new_table_breaking

@@ -3,7 +3,7 @@ use crate::test_support::migrations::connect;
 use crate::test_support::snapshots::{frames, SnapshotFrames};
 use crate::test_support::{count, sql};
 use crate::test_support::{MadeStores, TestStore};
-use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
+use coven_database_base::{FileColumn, OldWrites, RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_foundation::files::FileArea;
 use coven_foundation::id_source::{CircleId, SequentialIds};
@@ -213,6 +213,64 @@ async fn a_starts_from_naming_a_missing_table_fails_the_open_and_leaves_no_folde
     }
     assert!(!rebuild_folder(&store).exists());
     app.close().await.unwrap();
+}
+
+const ATTACHMENTS: &str =
+    "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, attachment TEXT)";
+const NOTES_ALONE: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)";
+
+fn declared_notes() -> SyncedTable {
+    SyncedTable::new("notes", RowIdentity::SharedKey)
+}
+
+/// The rebuild's database has no record of older declarations, and finds the
+/// kind of version 2 from `starts_from` as the device that upgraded did.
+async fn a_rebuild_finds_a_declaration_change(
+    initial: &'static str,
+    change: &'static str,
+    after: SyncedTable,
+) {
+    let store = TestStore::new();
+    let first = Migration::addition(1, "notes", initial);
+    store
+        .builder(vec![declared_notes()], vec![first.clone()])
+        .open()
+        .await
+        .unwrap()
+        .close()
+        .await
+        .unwrap();
+    let migrations = vec![
+        first,
+        Migration::breaking(2, "change", change, OldWrites::Drop, vec![declared_notes()]),
+        Migration::breaking(
+            3,
+            "rename",
+            "ALTER TABLE notes RENAME COLUMN title TO name",
+            OldWrites::Drop,
+            vec![after.clone()],
+        ),
+    ];
+    let app = store.builder(vec![after], migrations).open().await.unwrap();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 2).await.unwrap();
+    rebuild.discard().await.unwrap();
+    app.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_rebuild_finds_a_declaration_change;
+    a_rebuild_finds_a_permission_change(NOTES_ALONE, "", declared_notes().owner_only());
+    a_rebuild_finds_a_file_reference_change(
+        ATTACHMENTS,
+        "",
+        declared_notes().file_column(FileColumn::new("attachment"))
+    );
+    a_rebuild_finds_a_new_file_reference_column(
+        NOTES_ALONE,
+        "ALTER TABLE notes ADD COLUMN attachment TEXT",
+        declared_notes().file_column(FileColumn::new("attachment"))
+    );
 }
 
 fn pin_ids(rebuild: &RebuildDatabase) -> Vec<String> {

@@ -329,13 +329,6 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ) => Some(
             "the transaction that stops this device for good ends every invite, every pairing and every operation an invite started, among the unfinished journal entries",
         ),
-        (
-            "audience_database.rs",
-            "SELECT DISTINCT lower(table_name) FROM _coven_columns WHERE synced=1",
-            "_coven_columns",
-        ) => Some(
-            "once per breaking run: list every synced table, to copy each one's rows into the per-audience check",
-        ),
         ("snapshot_conflicts.rs", _, "i" | "b") => Some(
             "a reload visits each row it installed, or had before, once; each lookup of the device's own records is indexed",
         ),

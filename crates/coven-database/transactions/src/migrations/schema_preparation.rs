@@ -157,7 +157,7 @@ pub fn prepare_schema(
         .any(|m| matches!(m.kind, crate::migrations::migration::MigrationKind::Breaking(_)))
     {
         let first = pending[0];
-        let before = audiences(sql, call);
+        let before = audiences(sql);
         staged = Some(before.map_err(|source| MigrationError::Failed {
             version: first.version,
             name: first.name,

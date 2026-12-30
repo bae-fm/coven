@@ -1,6 +1,8 @@
 //! One atomic migration run and its single local write in the newest schema.
 
+use crate::migrations::migration::MigrationKind;
 use crate::migrations::migration_capture::MigrationCapture;
+use crate::migrations::migration_declarations;
 use crate::{Migration, MigrationContext, MigrationOutcome};
 use coven_database_base::migration_names::{MigrationEffects, MigrationMatch, MigrationNames};
 use coven_database_base::schema::Schema;
@@ -49,7 +51,6 @@ pub struct MigrationStep<'a> {
     migration: &'a Migration,
     before: Schema,
     effects: MigrationEffects,
-    changed: BTreeSet<String>,
 }
 
 /// Run the migrations past `current` up to `supported`.
@@ -64,52 +65,56 @@ pub fn run<'a>(
     at: &mut &'a Migration,
     progress: &mut coven_foundation::progress::ProgressReport<coven_database_base::OpenStep>,
 ) -> Result<MigrationRun, DbError> {
-    // Each version's file references: the registered ones, carried through
-    // each step's renames, then the final declarations (§18.1).
     if let Installation::Rebuilding(header) = &origin.2 {
         let breaking = migrations
             .iter()
-            .filter(|m| {
-                m.version > current
-                    && matches!(m.kind, crate::migrations::migration::MigrationKind::Breaking(_))
-            })
+            .filter(|m| m.version > current && matches!(m.kind, MigrationKind::Breaking(_)))
             .map(|m| m.version)
             .max();
         check_rebuild_header(database, origin.0, breaking, supported, header)?;
     }
-    let mut files = coven_database_base::file_table::registered_columns(database)?;
-    let mut before = Schema::read(database, &files)?;
+    // What this database keeps of the synced state is under the schema with
+    // the file references it registered.
+    let initial =
+        Schema::read(database, &coven_database_base::file_table::registered_columns(database)?)?;
     let rules =
-        coven_database_domains::history::published::rules_before_migrating(database, &before)?;
-    let mut capture = MigrationCapture::new(database, call, tables)?;
-    // Changing an existing table's write permission or file references is
-    // breaking (§18.1): the raise captures the state before any statement
-    // runs.
-    let declared = coven_database_base::row_queries::permission_changed(database, &before, tables)?
-        .is_some()
-        || coven_database_base::file_table::changed(database, &before, tables)?.is_some();
-    if declared {
-        capture.capture_now(&before)?;
-    }
-    let mut breaking = declared;
+        coven_database_domains::history::published::rules_before_migrating(database, &initial)?;
+    let mut capture = MigrationCapture::new(database, call)?;
+    // Each version's synced tables and file references are the migrations'
+    // own (§18.1): a migration's kind, and the schemas kept of it, never
+    // depend on what this device recorded.
+    let declared = |version| migration_declarations::at(migrations, tables, version);
+    let mut before =
+        Schema::read(database, &coven_database_base::file_table::declared(declared(current)))?;
+    let mut outcomes = Vec::new();
     let mut steps = Vec::new();
     // The schema as SQLite lists it after the last step: each step reads it
     // once, and the run's checks read that one listing.
     let mut listed = None;
     for (ran, migration) in migrations.iter().filter(|m| m.version > current).enumerate() {
         *at = migration;
-        if matches!(migration.kind, crate::migrations::migration::MigrationKind::Breaking(_)) {
+        let declared_before = declared(migration.version - 1);
+        let declared_after = declared(migration.version);
+        if matches!(migration.kind, MigrationKind::Breaking(_)) {
             check_starts_from(database, migration, current)?;
+            // Before its statements, which it may have none of when it
+            // changes a declaration.
+            capture.capture(&before)?;
+        } else if ran == 0 {
+            check_recorded(database, &before, declared_before, migration)?;
         }
         let context = MigrationContext::new(database, before, capture);
         database.migrating(|| migration.apply(&context))?;
         let step_listed = Schema::listed(database)?;
-        let after = step_listed.clone().with_files(&files);
-        let (effects, step_before, step_capture) = context.finish(&after);
+        let (effects, step_before, step_capture) = context.finish(&step_listed);
         capture = step_capture;
         let changed = capture.take_targets();
-        files = coven_database_base::file_table::renamed(&files, &effects.names);
-        let after = step_listed.clone().with_files(&files);
+        if ran == 0 && matches!(migration.kind, MigrationKind::Breaking(_)) {
+            check_omitted(database, &migration.starts_from, declared_after, &effects.names)?;
+        }
+        let after = step_listed
+            .clone()
+            .with_files(&coven_database_base::file_table::declared(declared_after));
         listed = Some(step_listed);
         coven_database_base::source_names::record(
             database,
@@ -118,57 +123,36 @@ pub fn run<'a>(
             &after,
             &effects.names,
         )?;
-        let synced = capture.synced().clone();
-        breaking |= changed.iter().any(|t| synced.contains(t))
-            || effects.dropped.iter().any(|t| synced.contains(t))
-            || step_before.change_to(&after, &synced) == MigrationChange::Breaking;
-        if !breaking {
-            capture.discard()?;
-        }
-        steps.push(MigrationStep { migration, before: step_before, effects, changed });
+        let synced =
+            migration_declarations::synced(declared_before, declared_after, &effects.names);
+        let change = if effects.dropped.iter().any(|t| synced.contains(t))
+            || changed.iter().any(|t| synced.contains(t))
+            || migration_declarations::changed(
+                &step_before,
+                declared_before,
+                &after,
+                declared_after,
+                &effects.names,
+            ) {
+            MigrationChange::Breaking
+        } else {
+            step_before.change_to(&after, &synced)
+        };
+        outcomes.push(MigrationOutcome {
+            version: migration.version,
+            name: migration.name,
+            change,
+        });
+        steps.push(MigrationStep { migration, before: step_before, effects });
         before = after;
         progress.done(ran as u64 + 1);
     }
     // Nothing after the last step's statements changes the main schema.
-    let before = listed
+    let final_schema = listed
         .expect("a run has a pending migration")
         .with_files(&coven_database_base::file_table::declared(tables));
-    before.validate(tables)?;
-    coven_database_base::schema::validate_local_keys(database, &before, tables)?;
-    let final_schema = before;
-    let mut synced: BTreeSet<_> = tables.iter().map(|t| t.name.to_ascii_lowercase()).collect();
-    let mut outcomes = Vec::new();
-    let mut after = &final_schema;
-    synced.extend(capture.synced().iter().cloned());
-    for step in steps.iter().rev() {
-        synced.extend(
-            step.effects
-                .names
-                .tables
-                .iter()
-                .filter(|(_, new)| synced.contains(&new.to_ascii_lowercase()))
-                .map(|(old, _)| old.to_ascii_lowercase())
-                .collect::<Vec<_>>(),
-        );
-        let change = if step.effects.dropped.iter().any(|t| synced.contains(t))
-            || step.changed.iter().any(|name| synced.contains(name))
-        {
-            MigrationChange::Breaking
-        } else {
-            step.before.change_to(after, &synced)
-        };
-        outcomes.push(MigrationOutcome {
-            version: step.migration.version,
-            name: step.migration.name,
-            change,
-        });
-        after = &step.before;
-    }
-    outcomes.reverse();
-    if declared {
-        outcomes[0].change = MigrationChange::Breaking;
-    }
-    // Classification needs the final declarations and every rename in the run.
+    final_schema.validate(tables)?;
+    coven_database_base::schema::validate_local_keys(database, &final_schema, tables)?;
     // Refuse the first mismatch before retaining conversions or publishing a marker.
     for (step, outcome) in steps.iter().zip(&outcomes) {
         *at = step.migration;
@@ -208,7 +192,7 @@ pub fn run<'a>(
     let mut marker = None;
     if let Some(first) = outcomes.iter().position(|o| o.change == MigrationChange::Breaking) {
         let mut names = MigrationNames::through(
-            &steps[0].before,
+            &initial,
             &final_schema,
             steps.iter().flat_map(|s| s.effects.statements.iter().map(String::as_str)),
         )?;
@@ -247,7 +231,7 @@ pub fn run<'a>(
             let removed = coven_database_domains::history::published::removal_losses_of_dropped(
                 database,
                 call,
-                &steps[0].before,
+                &initial,
                 rules,
                 &dropped,
                 capture.kept(),
@@ -256,11 +240,11 @@ pub fn run<'a>(
                 database,
                 call,
                 tables,
-                &steps[0].before,
+                &initial,
                 &names,
                 &steps[first].before,
                 &baseline_names,
-                capture.into_snapshot().expect("breaking statement captured its before state"),
+                capture.into_snapshot().expect("a breaking migration captured its before state"),
                 &removed,
                 author,
                 given,
@@ -276,7 +260,7 @@ pub fn run<'a>(
             tables.to_vec(),
             final_schema.clone(),
         )?;
-        let changed = steps[0].before.changed_tables(&final_schema);
+        let changed = initial.changed_tables(&final_schema);
         let refresh: BTreeSet<String> = schema
             .declarations
             .iter()
@@ -344,7 +328,9 @@ pub fn check_rebuild_header(
 
 /// A breaking migration's `starts_from` against the schema the run has reached
 /// before its statements, by the rules the final declarations meet, and, for the
-/// first pending migration, against what this device registered (§18.3).
+/// first pending migration, against what this device's last open declared: each
+/// table it declared that `starts_from` names, declared as it was (§18.3, Lean
+/// `admits`).
 pub fn check_starts_from(
     database: &StoreSql,
     migration: &Migration,
@@ -367,6 +353,50 @@ pub fn check_starts_from(
                 table,
             }));
         }
+    }
+    Ok(())
+}
+
+/// Refuse a first pending breaking migration whose `starts_from` leaves out a
+/// table that this device's last open declared and that the app declares after
+/// it, under the name the migration's `names` give it: the list is then wrong
+/// about what synced before (§18.3, Lean `admits`). A table that is not
+/// declared after it has stopped syncing.
+pub fn check_omitted(
+    database: &StoreSql,
+    starts_from: &[SyncedTable],
+    after: &[SyncedTable],
+    names: &MigrationMatch,
+) -> Result<(), DbError> {
+    let declares = |tables: &[SyncedTable], name: &str| {
+        tables.iter().any(|t| t.name.eq_ignore_ascii_case(name))
+    };
+    for table in coven_database_base::row_queries::declared_tables(database)? {
+        let renamed = names.tables.iter().find(|(old, _)| old.eq_ignore_ascii_case(&table));
+        let new = renamed.map_or(&table, |(_, new)| new);
+        if !declares(starts_from, &table) && declares(after, new) {
+            return Err(DbError::Schema(coven_database_base::SchemaError::StartsFromOmits {
+                table,
+            }));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse the run whose first pending migration, an addition, finds a table
+/// that this device's last open declared otherwise than the migrations do just
+/// before it: the app changed a declaration with no breaking migration for it,
+/// so the addition would have to be breaking (§18.3, Lean `admits`).
+pub fn check_recorded(
+    database: &StoreSql,
+    schema: &Schema,
+    declared: &[SyncedTable],
+    addition: &Migration,
+) -> Result<(), DbError> {
+    if coven_database_base::row_queries::permission_changed(database, schema, declared)?.is_some()
+        || coven_database_base::file_table::changed(database, schema, declared)?.is_some()
+    {
+        return Err(DbError::MigrationKindMismatch { version: addition.version });
     }
     Ok(())
 }

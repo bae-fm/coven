@@ -116,7 +116,7 @@ async fn open_migrated(
                 CREATE TABLE pins(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,title TEXT NOT NULL)"),
             Migration::breaking(2, "titles", "CREATE INDEX titles ON notes(title);
                 INSERT INTO notes SELECT 'derived',title FROM notes WHERE id='source'",
-                coven_database::OldWrites::Convert(std::sync::Arc::new(|_| Ok(()))), Vec::new()),
+                coven_database::OldWrites::Convert(std::sync::Arc::new(|_| Ok(()))), pin_tables()),
         ])
         .open().await.unwrap();
     group

@@ -16,7 +16,7 @@ fn index(version: u32, old_writes: coven_database_base::OldWrites) -> Migration 
             "CREATE INDEX bodies ON notes(body)"
         },
         old_writes,
-        Vec::new(),
+        notes(),
     )
 }
 

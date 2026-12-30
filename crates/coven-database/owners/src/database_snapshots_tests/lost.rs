@@ -99,7 +99,7 @@ mod dropped_schema {
                     "drop tags",
                     "DROP TABLE tags",
                     coven_database_base::OldWrites::Drop,
-                    Vec::new(),
+                    tables(&["notes", "tags"]),
                 ),
             ]
         };

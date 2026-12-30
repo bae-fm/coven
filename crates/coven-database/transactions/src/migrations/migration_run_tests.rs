@@ -27,7 +27,7 @@ fn a_migration_leaves_unrelated_merge_rows_unloaded(breaking: bool) {
             Migration::addition(2, "addition", "ALTER TABLE notes ADD COLUMN color TEXT; ALTER TABLE local_cache RENAME COLUMN body TO payload"),
         ];
     if breaking {
-        migrations.push(Migration::breaking(3, "rename and backfill", "ALTER TABLE notes RENAME COLUMN title TO name; ALTER TABLE notes ADD COLUMN slug TEXT; UPDATE notes SET slug=lower(name)", coven_database_base::OldWrites::Drop, Vec::new()));
+        migrations.push(Migration::breaking(3, "rename and backfill", "ALTER TABLE notes RENAME COLUMN title TO name; ALTER TABLE notes ADD COLUMN slug TEXT; UPDATE notes SET slug=lower(name)", coven_database_base::OldWrites::Drop, tables()));
     }
     let db = fixture.migrate(tables(), migrations).open().unwrap();
     let loads = db.store.on_writer(|_, call| call.merge_loads());
@@ -279,7 +279,10 @@ fn an_explicit_rename_chain_overrides_names(method: ContextMethod) {
                         Ok(())
                     },
                     coven_database_base::OldWrites::Drop,
-                    vec![SyncedTable::new("b", RowIdentity::SharedKey)],
+                    vec![
+                        SyncedTable::new("a", RowIdentity::SharedKey),
+                        SyncedTable::new("b", RowIdentity::SharedKey),
+                    ],
                 ),
             ],
         )
@@ -358,7 +361,7 @@ fn renames_keep_reference_generations_and_a_migration_insert_uses_the_merge() {
         .unwrap();
     db.sql("INSERT INTO parents VALUES('p'); INSERT INTO children VALUES('c','p')").unwrap();
     db.close();
-    let db = store.migrate(vec![SyncedTable::new("roots",RowIdentity::SharedKey).key_columns(["key"]),SyncedTable::new("children",RowIdentity::SharedKey)], vec![Migration::addition(1, "initial", INITIAL),Migration::breaking(2, "rename", "ALTER TABLE parents RENAME TO roots; ALTER TABLE roots RENAME COLUMN id TO key; ALTER TABLE children RENAME COLUMN parent TO root; INSERT INTO children VALUES('new','p')", coven_database_base::OldWrites::Drop, Vec::new())]).open().unwrap();
+    let db = store.migrate(vec![SyncedTable::new("roots",RowIdentity::SharedKey).key_columns(["key"]),SyncedTable::new("children",RowIdentity::SharedKey)], vec![Migration::addition(1, "initial", INITIAL),Migration::breaking(2, "rename", "ALTER TABLE parents RENAME TO roots; ALTER TABLE roots RENAME COLUMN id TO key; ALTER TABLE children RENAME COLUMN parent TO root; INSERT INTO children VALUES('new','p')", coven_database_base::OldWrites::Drop, vec![SyncedTable::new("parents",RowIdentity::SharedKey),SyncedTable::new("children",RowIdentity::SharedKey)])]).open().unwrap();
     assert_eq!(setters(&db, "children", "c")["root"], 1);
     assert_eq!(setters(&db, "children", "new")["root"], 2);
     assert_eq!(db.count("_coven_references"), 2);

@@ -46,15 +46,12 @@ pub fn register_schema(
     tables: &[crate::SyncedTable],
 ) -> Result<(), DbError> {
     // The declarations a later open or migration compares against (§18.3).
-    database.execute("DELETE FROM _coven_write_permissions", [])?;
+    database.execute("DELETE FROM _coven_declared_tables", [])?;
     for declaration in tables {
-        let Some(permission) = registered_permission(declaration.permission) else {
-            continue;
-        };
         let table = &schema.tables[&declaration.name.to_ascii_lowercase()];
         database.execute(
-            "INSERT INTO _coven_write_permissions(table_name,permission) VALUES(?1,?2)",
-            [&table.name, permission],
+            "INSERT INTO _coven_declared_tables(table_name,permission) VALUES(?1,?2)",
+            params![table.name, registered_permission(declaration.permission)],
         )?;
     }
     crate::file_table::register(database, schema, tables)?;
@@ -162,8 +159,8 @@ pub fn merge_column(database: &StoreSql, id: i64, into: i64) -> Result<(), DbErr
     Ok(())
 }
 
-/// How `_coven_write_permissions` names a permission; a table anyone may
-/// change has no row there.
+/// How `_coven_declared_tables` names a permission: none for a table anyone
+/// may change.
 pub fn registered_permission(permission: crate::WritePermission) -> Option<&'static str> {
     match permission {
         crate::WritePermission::Anyone => None,
@@ -172,9 +169,14 @@ pub fn registered_permission(permission: crate::WritePermission) -> Option<&'sta
     }
 }
 
+/// The synced tables the app declared at the last writable open.
+pub fn declared_tables(database: &StoreSql) -> Result<Vec<String>, DbError> {
+    Ok(database.query("SELECT table_name FROM _coven_declared_tables", [], |r| r.get(0))?)
+}
+
 /// The first registered synced table whose write permission differs from
-/// the one last registered. A table never registered has no earlier
-/// declaration to change.
+/// the one the last writable open declared, anyone for a table it didn't
+/// declare. A table never registered has no earlier declaration to change.
 pub fn permission_changed(
     database: &StoreSql,
     schema: &crate::schema::Schema,
@@ -186,7 +188,7 @@ pub fn permission_changed(
         };
         let (registered, permission): (bool, Option<String>) = database.query_row(
             "SELECT EXISTS(SELECT 1 FROM _coven_columns WHERE table_name=?1 AND synced=1),
-                    (SELECT permission FROM _coven_write_permissions WHERE table_name=?1)",
+                    (SELECT permission FROM _coven_declared_tables WHERE table_name=?1)",
             [&table.name],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
@@ -370,7 +372,7 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
         "INSERT INTO _coven_columns SELECT i,tab,'column_' || i,1 FROM fixture;
          INSERT INTO _coven_constraints SELECT i,tab,n FROM fixture;
          INSERT INTO _coven_foreign_keys SELECT i,tab,n FROM fixture;
-         INSERT INTO _coven_write_permissions SELECT DISTINCT 'table_' || i,'owner' FROM fixture;",
+         INSERT INTO _coven_declared_tables SELECT DISTINCT 'table_' || i,'owner' FROM fixture;",
     )
     .unwrap();
 }
@@ -386,6 +388,8 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
     Some("once per migration: drop a column, and SQLite then checks the cells' foreign key"),
 ("_coven_lost_column_deleted" | "_coven_lost_column_moved", "DELETE FROM _coven_columns WHERE id=?4 AND synced=0 AND NOT EXISTS(SELECT 1 FROM _coven_lost WHERE column_id=?4)", "_coven_cells") =>
     Some("only a dropped column's last frozen loss deletes a row, and SQLite then checks the cells' foreign key"),
+("row_queries.rs", "SELECT table_name FROM _coven_declared_tables", "_coven_declared_tables") =>
+    Some("once per writable open and migration run: each table the app declared at its last open"),
 ("row_queries.rs", "WITH k(t,k,a) AS (VALUES {values}) SELECT DISTINCT k.t,k.k,k.a FROM k CROSS JOIN _coven_references v ON v.parent_table=k.t AND v.parent_key=k.k AND v.parent_audience=k.a", "2" | "k") =>
     Some("a write's inserted rows are the statement's own values"),
         _ => None,

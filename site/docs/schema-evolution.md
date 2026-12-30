@@ -19,7 +19,9 @@ fn migrations() -> Vec<Migration> {
                     change.rename_column("title", "name");
                 }
                 Ok(())
-            }))),
+            })),
+            // The synced tables as version 1 declared them.
+            vec![SyncedTable::new("attachments", RowIdentity::SharedKey)]),
     ]
 }
 ```
@@ -34,6 +36,19 @@ nothing changes. A database newer than the app's migrations fails with
 `MigrationError::SchemaTooNew`; numbering that isn't 1 to N fails with
 `MigrationError::NotContiguous`.
 
+A breaking migration's last argument lists the synced tables as the app declared
+them on the version before it. Coven compares that list with the declarations
+after the migration, which are the next breaking migration's list or the
+builder's `synced_tables`, so every device finds the same kind for the
+migration, a new install too. Opening refuses a list that declares a table
+otherwise than the device's last open did, or that leaves out a table which that
+open declared and the app still declares after the migration
+(`SchemaError::StartsFromOmits`).
+
+To stop syncing a table that started syncing at a breaking migration, add another
+breaking migration whose list names it. Without one, a new install finds no
+change in the earlier migration and refuses the app.
+
 Coven creates its own tables first, when the database holds none, as a device opens for
 writing ([below](#coven-s-own-schema-and-format)).
 
@@ -47,7 +62,8 @@ together with the app's table declarations:
 | --- | --- |
 | adds only new tables or new columns | addition |
 | adds an index, a constraint or a foreign key, or anything else | breaking |
-| changes a table's `owner_only` or `admin_only` declaration | breaking |
+| changes a table's `owner_only` or `admin_only` declaration or its file reference columns, a new column declared as one included | breaking |
+| starts or stops syncing a table that the database keeps | breaking |
 | drops or renames a table or column | breaking |
 | inserts, updates or deletes rows of synced tables | breaking, even if it only adds tables or columns |
 | changes only local tables, or views | neither: they don't sync |
@@ -118,7 +134,8 @@ Migration::breaking(2, "rename_attachment_title", "ALTER TABLE attachments RENAM
             change.rename_column("title", "name");
         }
         Ok(())
-    })))
+    })),
+    vec![SyncedTable::new("attachments", RowIdentity::SharedKey)])
 ```
 
 The callback gets a [`RowChange`](rustdoc:struct:coven::RowChange): its table,

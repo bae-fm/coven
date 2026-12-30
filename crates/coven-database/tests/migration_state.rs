@@ -41,7 +41,7 @@ fn migrated(store: &TestStore, converter: bool) -> coven_database::DatabaseBuild
         "index",
         "CREATE INDEX rows_a ON rows(a)",
         old_writes,
-        Vec::new(),
+        migration_tables(),
     );
     store.builder(
         migration_tables(),

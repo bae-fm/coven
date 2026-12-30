@@ -985,8 +985,8 @@ homes = [
 tables = [
     "_coven_columns",
     "_coven_constraints",
+    "_coven_declared_tables",
     "_coven_foreign_keys",
-    "_coven_write_permissions",
 ]
 
 [[database.domains]]

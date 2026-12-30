@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Stages the database for a run from the live connection, whose schema and
 /// rows it copies.
-pub type Stage<'a> = dyn Fn(&StoreSql, &StoreCall<'_>) -> Result<AudienceDatabase, DbError> + 'a;
+pub type Stage<'a> = dyn Fn(&StoreSql) -> Result<AudienceDatabase, DbError> + 'a;
 
 /// The app's rows before a run, split by audience, in a database of their
 /// own: the store's in its tables, each circle's in staging tables until its
@@ -68,7 +68,6 @@ impl AudienceDatabase {
         device: coven_foundation::id_source::DeviceId,
         tables: &[SyncedTable],
         live: &StoreSql,
-        call: &StoreCall<'_>,
     ) -> Result<Self, DbError> {
         directory.remove_audience_database()?;
         let before =
@@ -101,8 +100,14 @@ impl AudienceDatabase {
             triggers: before.triggers(),
         };
         let database = result.database.as_mut().expect("open");
-        let synced = MigrationCapture::new(live, call, tables)?.synced().clone();
-        let before_run = synced_before(live)?;
+        // The tables that synced before this run, as the last open declared
+        // them, and those that sync after it.
+        let before_run: BTreeSet<String> = coven_database_base::row_queries::declared_tables(live)?
+            .into_iter()
+            .map(|table| table.to_ascii_lowercase())
+            .collect();
+        let mut synced = before_run.clone();
+        synced.extend(tables.iter().map(|table| table.name.to_ascii_lowercase()));
         let (mut circles, mut staged) = (BTreeSet::new(), Vec::new());
         // One transaction makes the whole copy, coven's tables included: on
         // their own, each of their statements commits, and syncs, alone.
@@ -214,7 +219,7 @@ pub fn verify(
                     scratch.batch(sql)?;
                 }
             }
-            run_migrations(scratch, scratch_call, migrations, tables)?;
+            run_migrations(scratch, scratch_call, migrations)?;
             let mut difference = None;
             // One table's rows at a time, so a large library holds no more
             // than its largest table.
@@ -268,10 +273,9 @@ pub fn run_migrations(
     scratch: &StoreSql,
     call: &StoreCall<'_>,
     migrations: &[&Migration],
-    tables: &[SyncedTable],
 ) -> Result<(), DbError> {
     let mut before = Schema::read(scratch, &[])?;
-    let mut capture = MigrationCapture::new(scratch, call, tables)?;
+    let mut capture = MigrationCapture::new(scratch, call)?;
     for migration in migrations {
         let context = MigrationContext::new(scratch, before, capture);
         scratch.migrating(|| migration.apply(&context))?;
@@ -280,7 +284,7 @@ pub fn run_migrations(
         capture = next;
         before = after;
     }
-    capture.discard()
+    Ok(())
 }
 
 /// A synced table's rows in `live` by key, each with its audience.
@@ -394,16 +398,6 @@ pub fn copy_rows(
         staged.push(Staged { table: table.name.clone(), staging, columns });
     }
     Ok(())
-}
-
-/// The tables whose columns the library recorded as synced before this run, lowercase.
-pub fn synced_before(live: &StoreSql) -> Result<BTreeSet<String>, DbError> {
-    Ok(live
-        .query("SELECT DISTINCT lower(table_name) FROM _coven_columns WHERE synced=1", [], |r| {
-            r.get(0)
-        })?
-        .into_iter()
-        .collect())
 }
 
 /// The audience of each row of `table` that is present, by key.

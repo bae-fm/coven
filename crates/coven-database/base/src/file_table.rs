@@ -69,22 +69,6 @@ pub fn registered(db: &StoreSql) -> Result<Vec<(String, String, bool)>, DbError>
     )?)
 }
 
-/// File references under a migration step's renames; a dropped table or
-/// column's go.
-pub fn renamed(
-    files: &[(String, String)],
-    names: &crate::migration_names::MigrationMatch,
-) -> Vec<(String, String)> {
-    files
-        .iter()
-        .filter_map(|(table, column)| {
-            let new_table = names.tables.get(table)?;
-            let new_column = names.columns.get(&(table.clone(), column.clone()))?;
-            Some((new_table.clone(), new_column.clone()))
-        })
-        .collect()
-}
-
 /// The registered file references, as a table and column.
 pub fn registered_columns(db: &StoreSql) -> Result<Vec<(String, String)>, DbError> {
     Ok(registered(db)?.into_iter().map(|(table, column, _)| (table, column)).collect())

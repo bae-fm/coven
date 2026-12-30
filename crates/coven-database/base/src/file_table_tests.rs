@@ -53,22 +53,3 @@ fn a_later_change_sets_only_where_the_file_is() {
     without.remove(SIZE);
     assert!(!check(&without, true));
 }
-
-#[test]
-fn renames_carry_references_and_drops_end_them() {
-    let names = crate::migration_names::MigrationMatch {
-        tables: BTreeMap::from([("photos".into(), "pictures".into())]),
-        columns: BTreeMap::from([(("photos".into(), "file".into()), "image".into())]),
-    };
-    assert_eq!(
-        renamed(
-            &[
-                ("photos".into(), "file".into()),
-                ("photos".into(), "thumbnail".into()),
-                ("albums".into(), "cover".into()),
-            ],
-            &names
-        ),
-        vec![("pictures".to_owned(), "image".to_owned())]
-    );
-}

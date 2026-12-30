@@ -2232,6 +2232,10 @@ pub enum SchemaError {
     /// A synced table's file reference columns changed without a breaking
     /// migration to raise the schema (§18.1).
     FileColumnsChanged { table: String },
+    /// A breaking migration's `starts_from` leaves out a synced table that
+    /// the app declared when the device last opened and declares after the
+    /// migration (§18.3).
+    StartsFromOmits { table: String },
     /// A trigger declared shared isn't on the table (§9.4).
     MissingTrigger { table: String, trigger: String },
     /// A table, synced or device-local, has no primary key (§9.2).
@@ -11337,14 +11341,16 @@ pub struct CircleMemberInfo {
   `addition_with` or `breaking_with` for code. Breaking constructors require
   `OldWrites::Convert(f)` or `OldWrites::Drop`; there is no implicit choice.
 - Breaking constructors also take the synced tables the migration's schema
-  starts from: the declarations the app gave for the version before it. The
-  builder's `synced_tables` describe only the newest version; a device that
-  rebuilds a circle below its version declares these at the older one
-  (§18.3). Coven checks them against the schema the run has reached just
+  starts from: each synced table the app declared for the version before it,
+  as it declared it. The builder's `synced_tables` describe only the newest
+  version; coven compares these to find each migration's kind (§18.1), and a
+  device that rebuilds a circle below its version declares these at the older
+  one (§18.3). Coven checks them against the schema the run has reached just
   before the migration's statements, under the same rules as the newest
-  declarations, and, on a device that last opened at the version before it,
-  against the declarations it opened with; a failed check fails the run as
-  `MigrationError::Failed` for that migration.
+  declarations. On a device that last opened at the version before it, they
+  must also declare each table they name as that open did, and name each table
+  that open declared and the app declares after the migration.
+  A failed check fails the run as `MigrationError::Failed` for that migration.
   `Convert` handles eligible received late ordinary changes in version and
   causal order (§18.6;
   [`receive_matches_evaluation`](proofs/queue/CovenQueue/Conversion.lean)).
@@ -11379,7 +11385,10 @@ pub struct CircleMemberInfo {
     The upload queue remains unchanged on success and failure alike.
 - Coven still classifies every migration (§18.1). Either kind mismatch returns
   `DbError::MigrationKindMismatch { version }` and rolls back the whole batch;
-  local-only changes accept `addition`. Reopening checks historical declarations
+  local-only changes accept `addition`. A declaration that the app changed
+  with no breaking migration returns the same error on a device that recorded
+  the old one, when the first migration that device has to run is an addition
+  (§18.3). Reopening checks historical declarations
   against committed classifications before running new migrations.
 - As a migration statement runs, coven parses it once, and finds from it both
   whether the statement breaks (§18.1) and what it renames or drops. A run
@@ -11424,8 +11433,8 @@ impl Migration {
     where
         F: Fn(&MigrationContext<'_>) -> Result<(), DbError> + Send + Sync + 'static;
 
-    /// `starts_from`: the synced tables as the app declared them on the
-    /// version before this one (§18.3).
+    /// `starts_from`: each synced table the app declared on the version
+    /// before this one, as it declared it (§18.3).
     pub fn breaking(
         version: u32,
         name: &'static str,

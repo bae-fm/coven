@@ -10235,8 +10235,9 @@ Adding the same index or trigger to the existing `notes` table is breaking.
 |---|---|
 | adds only new tables with their own indexes, constraints and triggers, or new columns without new constraints, none of them generated | addition |
 | adds an index, constraint (including a foreign key), generated column or trigger to an existing synced table, or anything else | breaking |
+| starts or stops syncing an existing table that it keeps | breaking: the declarations changed, and a table that starts syncing adds its rows |
 | changes an existing table's write permission: `owner_only()`, `admin_only()` or neither | breaking (so declarations are compared too, not only SQLite's schema) |
-| adds, removes or changes a file reference column, write-once included, on an existing synced table | breaking, like a foreign key: receivers check its cells as references (§17.2) |
+| adds, removes or changes a file reference column on an existing synced table, including its write-once setting; a new column that the app declares a file reference counts too | breaking, like a foreign key: receivers check its cells as references (§17.2) |
 | changes a file reference's binding or size limit | neither: it changes only how this device sends its own writes, which receivers can't tell (§17.4) |
 | drops or renames a table | breaking, since it may have synced |
 | inserts, updates or deletes rows of synced tables | breaking, even if it only adds tables or columns |
@@ -10247,8 +10248,42 @@ compute those changes from its own rows, and the devices would disagree.
 
 The migration's statements decide its kind, whether or not a row matches on this
 device. Its kind, and the converters kept for it, never depend on a device's
-data. Deciding by the rows a device happens to hold makes devices disagree
+data, or on what it recorded of earlier opens. Deciding by the rows a device
+happens to hold makes devices disagree
 ([`row_classification_diverges`](proofs/queue/CovenQueue/ConversionChain.lean)).
+
+**Which declarations coven compares.** Ana's version 1 creates `notes`.
+Version 2, a breaking migration with no statement, is the update in which her
+app declares `notes` `owner_only()`. Ben's laptop ran version 1. Carol's new
+phone runs both migrations on an empty database. Both find version 2 breaking,
+because the tables version 2 starts from declare `notes` without
+`owner_only()`. Had coven compared with what a device recorded at its last
+open, Carol's phone, which recorded nothing, would find no change in version 2
+and refuse the app's `breaking`
+([`recorded_classification_diverges`](proofs/queue/CovenQueue/MigrationKinds.lean)).
+
+So the app's migrations and newest declarations alone give the declarations of
+each version: the tables the next breaking migration starts from (§18.3), or,
+when no breaking migration follows, the newest ones. Coven compares the
+declarations before and after each migration, mapping tables and columns
+through that migration's own renames. Every device finds the same kinds
+([`kinds_of_a_new_install`](proofs/queue/CovenQueue/MigrationKinds.lean)).
+
+- A change belongs to the migration that made it, also when one update runs
+  several versions.
+- Whether a table syncs is part of what the app declares of it. A table that
+  the migration keeps, declared on one side of it and not on the other, is a
+  changed declaration. Without this, an app that stops declaring a table with
+  no migration would make a new install find no change in an earlier breaking
+  migration, and refuse an app that devices on it open.
+- A table that the migration creates has no declarations before it, and a
+  column with no counterpart before it changes none unless the app declares it
+  a file reference.
+- Where the table above speaks of synced tables, it means those that sync
+  before the migration together with those that sync after it. So a migration
+  that fills a table it creates is breaking, also when it fills the table
+  under one name and then renames it, and so is one that drops a table the app
+  no longer declares.
 
 The app also declares each migration's kind, and coven refuses a migration whose
 declared kind disagrees with the kind found here (§18.3).
@@ -10314,12 +10349,12 @@ no safe default:
 
 Neither choice ever changes an upload record.
 
-A breaking migration also gives the synced tables its schema starts from: the
-declarations the app gave for the version before it. If version 2 makes
-`notes` owner-only, the tables version 2 starts from declare `notes` without
-`owner_only()`. The app's other declarations describe only its newest version,
-and a device that rebuilds a circle at an older one (below) declares these
-there.
+A breaking migration also gives the synced tables its schema starts from: each
+synced table the app declared for the version before it, as it declared it. If
+version 2 makes `notes` owner-only, the tables version 2 starts from declare
+`notes` without `owner_only()`. The app's other declarations describe only its
+newest version. §18.1 compares these with the ones after the migration, and a
+device that rebuilds a circle at an older version (below) declares these there.
 
 **Running migrations.** An update runs every pending migration in one
 transaction. Coven then checks the final schema against the schema rules (§9,
@@ -10334,11 +10369,49 @@ and migration 2 renames `id` to `note_id`: only the final schema has to match
 earlier migrations against the kinds they committed with.
 
 The tables a breaking migration starts from are checked the same way, against
-the schema the run has reached just before that migration's statements. On a
-device that last ran the version before it, they must also match the
-declarations it opened with then, since the owner and file reference
-declarations aren't in SQLite's schema (§18.1). A rule that fails there fails
-the run as it would on the final schema.
+the schema the run has reached just before that migration's statements. A rule
+that fails there fails the run as it would on the final schema.
+
+**What the last open declared.** The owner and file reference declarations
+aren't in SQLite's schema (§18.1), so each device records the synced tables of
+each open. A device that last ran the version before a breaking migration
+checks the tables that migration starts from against that record. Each table
+they name, and that its last open declared, must be declared as it was then.
+Each table that open declared, and that the app declares after the migration,
+must be among them, or the open fails with `SchemaError::StartsFromOmits`
+([`omitted_table_refused`, `changed_declaration_refused`](proofs/queue/CovenQueue/MigrationKinds.lean)).
+Without the second check an empty list would pass, and coven would take each
+table as one that starts syncing. A new install recorded nothing and can't see
+a table left out. A table left out and not declared after the migration has
+stopped syncing, and the device opens, also when it skipped the release that
+stopped declaring it.
+
+An app starts syncing a device-local table with a breaking migration whose
+tables leave it out. The migration write records the rows the table already
+has.
+
+An app may stop declaring a synced table without a breaking migration, and a
+later breaking migration's tables leave it out. One kind of table is closed to
+that: a table that started syncing at a breaking migration, which may be
+breaking only because the table syncs after it, as when the migration starts
+syncing it, fills it, indexes it or adds a file reference column to it. With
+the table no longer declared, the app's migrations and newest declarations
+name it nowhere, so a new install would find that migration an addition and
+refuse the app. The app stops syncing such a table with another breaking
+migration whose tables name it. An app that stops declaring a table in the
+same release as a breaking migration names it in the tables that migration
+starts from, as each table declared just before.
+
+An app that stopped declaring a table with no migration, and syncs it again,
+does so in two breaking migrations: the first, whose tables name the table,
+stops it, and the second, whose tables leave it out, starts it. With one
+migration, a device that skipped the release in between would recall the table
+and find it left out and declared again, which it can't tell from a wrong list.
+
+When an app changes a declaration with no breaking migration for it, coven
+refuses the open on a device that recorded the old declaration. When the first
+migration that device has to run is an addition, the open fails with
+`DbError::MigrationKindMismatch` naming it.
 
 Declaring the kind, and the choice for old writes, means late old writes are
 never lost without the app having chosen it: a breaking change the app took for an
@@ -13538,6 +13611,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_device_files` | coven's copy of each app file on this device only, by file id, with its content hash, and of each file a reset may still put back on this device only (§17.11); files over the same bytes share one copy (§17.3) |
 | `_coven_copies` | each copy coven writes into a folder the person picked to make a file device-only: its file id, its path, the temporary name coven writes it under, and whether coven is writing it, placed it, kept it as an original, or lost its switch to another device's, with its size and modification time once placed (§17.3) |
 | `_coven_copy_folders` | the folders a call makes on each copy's path, recorded before it makes them, and whether its own mkdir made each; a folder it made goes when empty with the last copy it holds (§17.3) |
+| `_coven_declared_tables` | each synced table the app declared at the last writable open, with who may change its rows; opening and migrating compare the declarations with them (§18.3) |
 | `_coven_file_columns` | the declared file reference columns and whether each is write-once, as last registered; opening compares the declarations with them (§18.1) |
 | `_coven_file_references` | each reference this device has to a file: the file, and the row's table, key and column, from any audience's merged cells and the lost values removal rules didn't take out; a record goes with its last one (§17.2) |
 | `_coven_stored_files` | each file this device's records say is stored: its namespace, uploader, object, the object's path `<uploader>/<object>`, which the cache names its bytes by, and content hash; what `coven_pins` and `coven_pending` find a stored file by; the cache keeps a stored file's bytes while a row here names them (§17.8) |
@@ -16036,6 +16110,9 @@ Write-ups explain each model and state its assumptions:
 | Claim | Theorems | File | Section |
 |---|---|---|---|
 | *Body.* A migration's kind follows its statements; deciding by the rows a device holds makes devices disagree | `statement_plans_agree`, `row_classification_diverges` | `proofs/queue/CovenQueue/ConversionChain.lean` | §18.1 |
+| *Body.* Every device finds, for each migration it runs, the kind a new install finds; deciding by what a device recorded of its last open makes devices disagree | `kinds_of_a_new_install`, `recorded_classification_diverges` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.1 |
+| A changed declaration makes its migration breaking on a new install and on an existing device; the change belongs to the migration that made it, also when one run upgrades through several; a new file reference column of a table that syncs after the migration is breaking, and so is a table that starts syncing at it or that the app stops declaring at it; a table counts as synced before the app stops syncing it, and so does a new table that the migration fills | `declaration_change_breaking_on_each_device`, `change_belongs_to_its_migration`, `new_file_column_breaking`, `left_table_breaking`, `started_table_breaking`, `stopped_table_counts_before_it_stops`, `filled_new_table_breaking` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.1 |
+| *Body.* A device refuses a breaking migration whose tables declare otherwise a table its last open declared, or leave out one that the app declares after it; a table that has stopped syncing refuses nothing | `omitted_table_refused`, `changed_declaration_refused`, `skipped_release_admitted` | `proofs/queue/CovenQueue/MigrationKinds.lean` | §18.3 |
 | *Body.* A breaking change declared as an addition, and an addition declared as breaking, are refused, and no part of the run commits; a migration that changes only local tables must be declared `addition` | `undeclared_breaking_refused`, `declared_breaking_addition_refused`, `accepted_prefix_does_not_commit_on_mismatch`, `local_only_requires_addition` | `proofs/queue/CovenQueue/ConversionChain.lean` | §18.3 |
 | Migrating keeps every queued original, tried or untried | `conversions_preserve_uploads`, `conversions_preserve_attempt`, `conversions_preserve_untried` | `proofs/queue/CovenQueue/Conversion.lean` | §18.5 |
 | *Body.* A source that a genuine write names counts exactly when the state that judges it accepted the source, for the shared state and for a device's own, given that each raise's state follows from the shared state its raiser's migration had read, with each stop since at the raise | `genuine_counts` | `proofs/queue/CovenQueue/OwnState.lean` | §9.5, §18.5 |
@@ -16198,6 +16275,7 @@ maps them are with each provider in Appendix E.
 | `DeviceOnlyError` | a call making files device-only switched no file: a refused path (`CopyPathError`), a refused file (`DbError`), a failed download, the disk, a cancel, or a cleanup that failed too | §17.3 |
 | `RelativePathError` | a path below a folder has no names, or an empty one | §17.3 |
 | `SchemaError::FileColumnsChanged` | a synced table's file reference columns changed without a breaking migration | §18.1 |
+| `SchemaError::StartsFromOmits` | the tables a breaking migration starts from leave out a synced table that the app declared at the last open and declares after the migration | §18.3 |
 
 Other schema refusals have no variant of their own here; each names the table and
 the constraint or foreign key (§9, §15.1, §15.2, Appendix A).

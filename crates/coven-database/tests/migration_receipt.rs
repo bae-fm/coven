@@ -48,7 +48,7 @@ fn migrations(version: u32, converters: [bool; 2], calls: &Arc<Mutex<Vec<u32>>>)
             } else {
                 coven_database_base::OldWrites::Drop
             };
-            Migration::breaking(number, "change", statement, old_writes, Vec::new())
+            Migration::breaking(number, "change", statement, old_writes, tables())
         } else {
             Migration::addition(number, "change", statement)
         };

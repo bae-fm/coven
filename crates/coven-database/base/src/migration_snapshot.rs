@@ -11,7 +11,7 @@ use sqlive::rusqlite::{params, params_from_iter};
 use sqlive::sql::identifier;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The synced rows before a run's first breaking statement, in temporary
+/// The synced rows before a run's first breaking migration, in temporary
 /// tables of the run's connection until the run drops them.
 pub struct MigrationSnapshot<'c> {
     database: &'c StoreSql,
@@ -25,15 +25,17 @@ pub struct SnapshotTable {
 }
 
 impl<'c> MigrationSnapshot<'c> {
-    /// Copy the rows of the `synced` tables of `schema` into temporary tables.
+    /// Copy the rows of the `recorded` tables of `schema`, those the database
+    /// keeps merge records of, into temporary tables. The run's changes count
+    /// each row of another table that syncs after it as inserted.
     pub fn capture(
         db: &'c StoreSql,
         schema: &Schema,
-        synced: &BTreeSet<String>,
+        recorded: &BTreeSet<String>,
     ) -> Result<Self, DbError> {
         let mut tables = BTreeMap::new();
         for table in
-            schema.tables.values().filter(|t| synced.contains(&t.name.to_ascii_lowercase()))
+            schema.tables.values().filter(|t| recorded.contains(&t.name.to_ascii_lowercase()))
         {
             if !table.indices.iter().any(|i| i.primary)
                 || key_columns(table).iter().any(|c| !c.not_null)

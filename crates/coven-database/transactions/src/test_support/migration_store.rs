@@ -184,6 +184,13 @@ impl Migrate<'_> {
         self
     }
 
+    /// Open as a join, a restore or a reset does: the store this device loads
+    /// next replaces its state, so it makes no migration write (§18.4).
+    pub fn loading(mut self) -> Self {
+        self.installation = Installation::Loading;
+        self
+    }
+
     /// Read the time from `clock`.
     pub fn clock(mut self, clock: ClockRef) -> Self {
         self.clock = clock;
@@ -220,7 +227,7 @@ impl Migrate<'_> {
                     Preparation::Writable {
                         author: MigrationOrigin(device, self.clock.now(), self.installation),
                         operation: self.operation.as_deref(),
-                        audiences: &|live, call| {
+                        audiences: &|live| {
                             AudienceDatabase::stage(
                                 directory,
                                 &self.settings,
@@ -231,7 +238,6 @@ impl Migrate<'_> {
                                 device,
                                 tables,
                                 live,
-                                call,
                             )
                         },
                         before_commit: &self.before_commit,

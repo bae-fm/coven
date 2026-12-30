@@ -84,6 +84,22 @@ Declarations distinguish additions from breaking migrations with an explicit
 preserve the entire prior state, including accepted steps before a mismatch.
 These proofs assume transactional staging, rather than proving SQLite.
 
+[MigrationKinds.lean](queue/CovenQueue/MigrationKinds.lean) finds the
+declarations that a kind is judged by. `declarationsAt` gives each version the
+tables that the next breaking migration starts from, or the app's newest
+declarations, and `kind` compares those before and after a migration.
+`kinds_of_a_new_install` proves that a device finds the same kinds whatever it
+recorded and whichever version it upgrades from, and
+`recorded_classification_diverges` shows that deciding by the record does not.
+`new_file_column_breaking` covers a file reference column that a migration
+adds, and `started_table_breaking` and `left_table_breaking` a table that starts
+or stops syncing. `admits` is the check of a device's record,
+`omitted_table_refused` and `changed_declaration_refused` state what it refuses,
+and `skipped_release_admitted` that a table which has stopped syncing refuses
+nothing. The model takes each
+migration's renames, the tables it touches and whether it drops or renames a
+table as inputs, which Rust finds from the statements.
+
 ## Merge and migration
 
 [RowMerge.lean](queue/CovenQueue/RowMerge.lean) composes per-change verdicts
