@@ -356,7 +356,7 @@ pub(super) fn staging_schema() -> String {
     // One synced table's install table, laid out as `TableLayout` lays
     // out every one: a column of values, setters and parents each.
     sql.push_str(
-        "CREATE TEMP TABLE _coven_install_fixture(coven_key,coven_audience,
+        "CREATE TEMP TABLE _coven_install_table_fixture(coven_key,coven_audience,
            coven_generation,coven_device,coven_number,coven_present,
            coven_v0,coven_d0,coven_n0,coven_k0,coven_a0,coven_g0,coven_passes,
            coven_row INTEGER PRIMARY KEY,UNIQUE(coven_key,coven_audience));",
@@ -403,7 +403,7 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
     ) {
         // A synced table's install table, as the fixture lays out one.
         let expanded = [
-            ("{installed}", "temp._coven_install_fixture"),
+            ("{installed}", "temp._coven_install_table_fixture"),
             ("{key}", "coven_key"),
             ("{audience_column}", "coven_audience"),
             ("{generation}", "coven_generation"),

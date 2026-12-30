@@ -184,9 +184,11 @@ impl TableLayout {
     pub fn staged(&self, staging: i64) -> String {
         format!("temp.{}", identifier(&format!("_coven_staged_{staging}_rows_{}", self.table)))
     }
-    /// The writer's table of the snapshots being installed.
+    /// The writer's table of the snapshots being installed. The app chooses
+    /// the table's name, and no fixed table's name starts with
+    /// `_coven_install_table_`.
     pub fn installed(&self) -> String {
-        format!("temp.{}", identifier(&format!("_coven_install_{}", self.table)))
+        format!("temp.{}", identifier(&format!("_coven_install_table_{}", self.table)))
     }
 
     /// The input connection's tables: coven's columns only, untyped, so each

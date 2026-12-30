@@ -159,7 +159,7 @@ mod fixture {
             CAST(printf('%032d',i) AS BLOB) AS key,
             printf('00000000-0000-0000-0000-%012d',i) AS member FROM numbers;
      INSERT INTO coven_files SELECT 'file_' || i,audience,1,zeroblob(32),'device 1','files' FROM fixture;
-     INSERT INTO _coven_install_fixture SELECT key,audience,counter(1),device,n,1,x'00',device,n,key,audience,counter(1),1,NULL FROM fixture;
+     INSERT INTO _coven_install_table_fixture SELECT key,audience,counter(1),device,n,1,x'00',device,n,key,audience,counter(1),1,NULL FROM fixture;
      INSERT INTO _coven_install_generations SELECT tab,key,audience,counter(1),device,n FROM fixture;
      INSERT INTO _coven_install_past SELECT device,n,tab,key,audience,n,NULL,NULL,NULL,NULL FROM fixture;
      INSERT INTO _coven_install_before SELECT tab,key,audience,i%2 FROM fixture;

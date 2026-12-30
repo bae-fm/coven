@@ -5,10 +5,11 @@
 use coven_database::test_support;
 use coven_database::test_support::library::*;
 use coven_database::test_support::records;
-use coven_database::test_support::snapshots::{frames, id, load_one};
+use coven_database::test_support::snapshots::{frames, id, load_one, load_raised};
 use coven_database::test_support::TestStore;
 use coven_database::test_support::{count, sql};
 use coven_database::StoreDatabase;
+use coven_database_base::{DbError, OldWrites, RowIdentity, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
 use coven_foundation::id_source::SequentialIds;
@@ -411,6 +412,65 @@ async fn a_column_no_cell_sets_takes_its_default() {
         .unwrap();
     assert_eq!(test_support::data(&c, Audience::Store), test_support::data(&a, Audience::Store));
     for db in [a, c] {
+        db.close().await.unwrap();
+    }
+}
+
+/// A load makes temporary tables of its own beside its copy of each synced
+/// table, and no name the app gives a table is one of theirs. A table with a
+/// unique constraint has the load make one more.
+#[tokio::test]
+async fn tables_named_records_and_shown_load_after_a_breaking_migration() {
+    let ids = SequentialIds::new();
+    let [a_store, b_store] = [(); 2].map(|()| TestStore::with_ids(&ids));
+    let tables = || {
+        ["records", "shown"]
+            .into_iter()
+            .map(|name| SyncedTable::new(name, RowIdentity::SharedKey))
+            .collect::<Vec<_>>()
+    };
+    let first = || {
+        Migration::addition(
+            1,
+            "tables",
+            "CREATE TABLE records(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL); CREATE TABLE shown(id TEXT NOT NULL PRIMARY KEY,title TEXT NOT NULL UNIQUE)",
+        )
+    };
+    let both = || {
+        vec![
+            first(),
+            Migration::breaking(
+                2,
+                "index",
+                "CREATE INDEX records_title ON records(title)",
+                OldWrites::Drop,
+                tables(),
+            ),
+        ]
+    };
+    let a = a_store.builder(tables(), vec![first()]).open().await.unwrap();
+    sql(
+        &a,
+        "INSERT INTO records VALUES('r','in records'); INSERT INTO shown VALUES('s','in shown')",
+    )
+    .await
+    .unwrap();
+    a.close().await.unwrap();
+    let a = a_store.builder(tables(), both()).open().await.unwrap();
+    let b = b_store.builder(tables(), both()).open().await.unwrap();
+    load_raised(&b, &frames(&a, Audience::Store).await).await;
+    let titles: Vec<String> = b
+        .read(|db| -> Result<_, DbError> {
+            Ok(db.query(
+                "SELECT title FROM records UNION ALL SELECT title FROM shown ORDER BY title",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(titles, ["in records", "in shown"]);
+    for db in [a, b] {
         db.close().await.unwrap();
     }
 }
