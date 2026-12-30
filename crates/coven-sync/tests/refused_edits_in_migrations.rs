@@ -4,7 +4,7 @@
 //! nothing of an edit that doesn't count, and each edit that counts (§18.3,
 //! §18.5).
 #![cfg(feature = "test-utils")]
-use coven_database::{DbError, Migration, OldWrites, RowIdentity, SyncedTable};
+use coven_database::{DbError, FileColumn, Migration, OldWrites, RowIdentity, SyncedTable};
 use coven_format::admin::{MemberRole, StoreChange};
 use coven_foundation::id_source::CircleId;
 use coven_merge::Audience;
@@ -74,6 +74,7 @@ impl App {
                  CREATE TABLE rules(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,label TEXT);
                  CREATE TABLE seals(id TEXT PRIMARY KEY NOT NULL,audience TEXT NOT NULL,
                    title TEXT NOT NULL);
+                 CREATE TABLE covers(id TEXT PRIMARY KEY NOT NULL,file TEXT);
                  CREATE TABLE folders(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL);
                  CREATE TABLE books(id TEXT PRIMARY KEY NOT NULL,
                    folder TEXT REFERENCES folders(id) ON DELETE SET NULL);
@@ -98,6 +99,8 @@ fn tables() -> Vec<SyncedTable> {
     let mut tables = group_tables();
     tables.extend([
         SyncedTable::new("rules", RowIdentity::SharedKey).admin_only(),
+        SyncedTable::new("covers", RowIdentity::SharedKey)
+            .file_column(FileColumn::new("file").bound()),
         SyncedTable::new("folders", RowIdentity::SharedKey),
         SyncedTable::new("books", RowIdentity::SharedKey),
         in_audiences("seals").admin_only(),
@@ -307,6 +310,8 @@ coven_foundation::test_cases! {
     );
 }
 
+#[path = "refused_edits_in_migrations/bound_files.rs"]
+mod bound_files;
 #[path = "refused_edits_in_migrations/failures.rs"]
 mod failures;
 #[path = "refused_edits_in_migrations/references.rs"]

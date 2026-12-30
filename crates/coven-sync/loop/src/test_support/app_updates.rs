@@ -2,8 +2,8 @@
 //! (§18.3).
 use super::group::{Device, Group};
 use coven_database::{
-    operation_kind, DatabaseBuilder, DbError, Joining, JoiningWrite, Migration, OldWrites,
-    RowIdentity, StoreDatabase, SyncedTable,
+    operation_kind, DatabaseBuilder, DbError, Joining, JoiningWrite, Migration, Namespace,
+    OldWrites, Provenance, RowIdentity, StoreDatabase, SyncedTable,
 };
 use coven_format::write::WriteHeader;
 use coven_foundation::{files::StoreDirectories, task::HeardBugs};
@@ -77,6 +77,9 @@ pub fn convert(
     }))
 }
 
+/// The namespace of the files that an app's tables reference.
+pub const FILES: &str = "files";
+
 /// Open the installation in `temp` with `app`.
 pub async fn open(
     group: &Group,
@@ -91,6 +94,7 @@ pub async fn open(
         .sync_functions(coven_sync_base::sync_functions())
         .pending_records::<coven_sync_base::PendingRecord>()
         .synced_tables(app.tables)
+        .namespaces(vec![Namespace::new(FILES, Provenance::AppProvided, 1 << 20)])
         .migrations(app.migrations);
     if app.raises == Raises::InPasses {
         database = database.migration_operation(Retention::migration_operation);

@@ -13,17 +13,27 @@ use std::collections::BTreeSet;
 /// Queue a new write only after authorizing every circle part and every row
 /// change. The caller's write transaction holds the writer lock through these
 /// checks and commit, so a membership change cannot race the authorization.
-/// `replaced` is [`retain_queue`]'s.
+/// `completes_bound` is whether the write completes a bound upload: the write
+/// that the upload holds back is one that an audience's rebuild waits for, so
+/// the completion is queued while the audience waits (§17.4). `replaced` is
+/// [`retain_queue`]'s.
 pub fn queue(
     database: &StoreSql,
     call: &StoreCall<'_>,
     schema: &coven_database_base::write_schema::WriteSchema,
     record: &WriteRecord,
+    completes_bound: bool,
     replaced: BTreeSet<(DeviceId, ObjectId)>,
 ) -> Result<(), DbError> {
     let mut encoded = Vec::with_capacity(record.parts.len());
+    let rebuilding = match completes_bound {
+        true => coven_database_base::reload_gate::rebuilding(database)?,
+        false => Default::default(),
+    };
     for part in &record.parts {
-        if coven_database_base::reload_gate::reloading(database, &part.audience)? {
+        if !rebuilding.contains_key(&part.audience)
+            && coven_database_base::reload_gate::reloading(database, &part.audience)?
+        {
             return Err(DbError::AudienceReloading(part.audience.clone()));
         }
         coven_database_domains::store::store_state_tables::check_membership(

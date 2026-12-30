@@ -213,10 +213,18 @@ pub fn host_phase<R, E: coven_database_base::WriteFailure>(
     if let Some(record) = &record {
         // The write completing a bound upload frees the write it
         // holds, which a self-replacement waits to send (§17.4).
-        if !files.completes_bound() {
+        let completes_bound = files.completes_bound();
+        if !completes_bound {
             coven_database_domains::sending::operation::check_write_pause(database)?;
         }
-        crate::local::queue_write::queue(database, call, schema, record, replaced)?;
+        crate::local::queue_write::queue(
+            database,
+            call,
+            schema,
+            record,
+            completes_bound,
+            replaced,
+        )?;
     }
     files.queue_uploads(now, record.map(|record| record.header.position.number))?;
     files.before_commit()?;

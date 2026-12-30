@@ -339,17 +339,19 @@ theorem nothing_applied_twice (s : Materialized) (h : s.Valid) (arrivals : List 
     | cons x xs ih => exact ih _ (consume_valid _ _ _ h)
   exact hv.1
 
-/-- §16.5: reset, breaking-raise and newly-readable reloads refuse local writes. -/
+/-- §16.5: reset, breaking-raise and newly-readable reloads refuse local writes,
+and so does a rebuild after the log judged a write otherwise than a migration had. -/
 inductive ReloadReason where
   | ordinary
   | reset
   | breakingRaise
   | newlyReadable
+  | rebuild
   deriving DecidableEq, Repr
 
 def ReloadReason.blocksWrites : ReloadReason → Bool
   | .ordinary => false
-  | .reset | .breakingRaise | .newlyReadable => true
+  | .reset | .breakingRaise | .newlyReadable | .rebuild => true
 
 inductive AudienceState where
   | ready (adopted : View) (data : Materialized)
@@ -388,7 +390,7 @@ def finishReload (s : AudienceState) (loaded : Option Materialized) : AudienceSt
 theorem reloading_refused (reason : ReloadReason) (adopted target : View)
     (old : Materialized) :
     commitInto (.reloading reason adopted target old) = .audienceReloading ↔
-      reason = .reset ∨ reason = .breakingRaise ∨ reason = .newlyReadable := by
+      reason = .reset ∨ reason = .breakingRaise ∨ reason = .newlyReadable ∨ reason = .rebuild := by
   cases reason <;> simp [commitInto, ReloadReason.blocksWrites]
 
 theorem ordinary_reload_accepts (adopted target : View) (old : Materialized) :

@@ -209,8 +209,8 @@ impl FileWrite<'_> {
     }
 
     /// Whether this write completes a bound upload. A self-replacement's
-    /// pause lets it through: the write the upload holds is one the
-    /// replacement must send first (§12.3, §17.4).
+    /// pause and an audience's wait for its rebuild let it through: the write
+    /// the upload holds is one that each must send first (§12.3, §17.4).
     pub fn completes_bound(&self) -> bool {
         self.files.completion.borrow().as_ref().is_some_and(|completion| completion.bound)
     }

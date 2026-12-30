@@ -446,7 +446,7 @@ pub fn queue_marker(
     let device = this_device(call)?;
     let marker = crate::local::write_record::rebuild_marker(db, call, device, now)?;
     coven_database_domains::merge::write_commit::retain_original(db, &marker.header, None)?;
-    crate::local::queue_write::queue(db, call, schema, &marker, Default::default())?;
+    crate::local::queue_write::queue(db, call, schema, &marker, false, Default::default())?;
     crate::migrations::raise_capture::follow(db, marker.header.position)?;
     Ok(marker)
 }

@@ -786,7 +786,14 @@ fn finish(
         }
         record.parts.clear();
         if sent {
-            crate::local::queue_write::queue(database, call, &schema, &record, Default::default())?;
+            crate::local::queue_write::queue(
+                database,
+                call,
+                &schema,
+                &record,
+                false,
+                Default::default(),
+            )?;
         } else {
             coven_database_domains::merge::write_commit::retain_original(
                 database,

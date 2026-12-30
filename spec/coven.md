@@ -7913,6 +7913,8 @@ rebuild after the log judged a write otherwise than a migration had (§18.5).
 While one of these runs, writes into that audience are refused with
 `AudienceReloading` until it finishes, because they'd be made against state
 about to be replaced. A write touching other audiences only commits normally.
+So does the write completing a bound upload into an audience that waits for its
+rebuild: the rebuild can wait for the write that the upload holds (§17.4).
 During an ordinary reload, including one because the floor has passed this
 device's next slot, no audience refuses writes.
 
@@ -9257,7 +9259,10 @@ reference, by deleting the row or pointing it elsewhere ("Later writes"
 above): the file's record goes, its upload retires and the hold ends. The held
 write, every later one and that write go out in one slot, and no other device
 sees the file. The app finds the stuck file in `coven_pending` and
-`coven_uploads`. Coven never ends the hold itself.
+`coven_uploads`. Coven never ends the hold itself. While the audience waits for
+its rebuild (§18.5), it refuses that write of the app's. Ana's store then waits
+until the file is stored, or until another device's raise of the store loads,
+which ends the wait and lets her app delete the row.
 
 **Edge cases.**
 
@@ -9270,6 +9275,14 @@ sees the file. The app finds the stuck file in `coven_pending` and
   raise, whose snapshot holds the row with the file on her laptop only, and the
   completion follows: for that while he sees the file as a trailing one. The
   row never names bytes that aren't stored.
+- **An upload that completes while its audience waits for its rebuild.** Ben
+  renames a rule and adds a cover, and his app migrates over both. Ana makes him
+  a plain member, and the rename is refused, so his store waits for a rebuild
+  under the marker, which is behind the write that the cover holds (§18.5). The
+  write completing the cover's upload commits during that wait. Were it refused
+  as the app's writes are, the held write, the marker and the rebuild would never
+  go. The completion is queued after the marker, so the rebuild applies it over
+  the rebuilt rows as it does each later write.
 - **Replacing keys.** A member replacing their own keys first sends every
   waiting write (§12.3), so a held write makes that wait for its file too. The
   replacement's pause refuses the app's writes, not the one completing a bound
@@ -10166,6 +10179,8 @@ the stored bytes become a deletion candidate (§17.10).
 - The write is an ordinary local write. If one can't be made now, because an
   operation paused writes or an audience is reloading
   ([api.md E3](api.md#e3-writing)), the transaction fails and changes nothing.
+  A bound upload's goes through a self-replacement's pause and an audience's wait
+  for its rebuild (§17.4).
   The upload stays queued and retries; its bytes are already stored, so the
   retry only compares them.
 - No app row changes, and no write but a bound reference's waits for file
@@ -16732,7 +16747,7 @@ Write-ups explain each model and state its assumptions:
 | A reload installs the queue as it stands at commit, including writes made while loading, and keeps originals that aren't eligible | `queued_originals_preserved`, `write_during_reload` | `proofs/sequence/CovenSequence/QueueReload.lean` | §16.5 |
 | Each eligible original is applied over the loaded state exactly once; consumed ones are left out; repeating the step rebuilds from the loaded state | `queued_exactly_once`, `covered_not_reapplied`, `install_twice` | `proofs/sequence/CovenSequence/QueueReload.lean` | §16.5 |
 | Reset, breaking-raise and newly-readable-circle reloads refuse a commit containing the affected audience's part; an ordinary reload admits commits to followed audiences | `affected_commit_refused`, `ordinary_commit_allowed` | `proofs/sequence/CovenSequence/QueueReload.lean` | §2.1, §16.5 |
-| The queue model refuses commits during reset, breaking-raise and newly-readable-circle reloads, and doesn't model the refusal during a rebuild after a changed verdict; ordinary reloads accept them | `reloading_blocks_commit`, `ordinary_reload_accepts` | `proofs/queue/CovenQueue/Verdicts.lean` | §16.5 |
+| The queue model refuses commits during reset, breaking-raise and newly-readable-circle reloads, and during a rebuild after a changed verdict, and doesn't model a bound upload's completion, which that rebuild's wait accepts; ordinary reloads accept commits | `reloading_blocks_commit`, `ordinary_reload_accepts` | `proofs/queue/CovenQueue/Verdicts.lean` | §16.5 |
 | *Body.* Keeping queued writes and applying the eligible ones once doesn't make their outcome equal to writes made after the reload installs: an unread reset ignores them, a breaking migration can bring a conflicting key, a newly readable circle changes authorization and key checks | `reset_counterexample`, `breaking_raise_counterexample`, `newly_readable_counterexample` | `proofs/sequence/CovenSequence/QueueReloadExamples.lean` | §2.1, §16.5 |
 | *Body.* A device that loaded an accepted snapshot writes one that loads, whoever signed the one it loaded, after it received writes, forgot records and raised, and whenever a table got its owners, assuming each present cell shows what a raise attested or what a loader reads from what its write signed | `loaded_device_writes_next`, `device_proves`, `attestation_proves` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §9.6, §16.2, §16.7 |
 | *Body.* A claim a loader accepts in a table with owners is read from leaves of one tree that the write it names signed, or that the signer of a raise that gave the table its owners attested, with unforgeable roots assumed | `owner_true` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §9.6, §16.2 |

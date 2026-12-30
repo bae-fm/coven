@@ -120,10 +120,11 @@ cryptography of the resulting ciphertext.
 ## Availability and commit refusals
 
 `reloading_refused` in [Verdicts.lean](queue/CovenQueue/Verdicts.lean)
-characterizes three of the reloads that refuse writes: resets, breaking raises
-and newly readable circles. It doesn't model the fourth, a rebuild after the log
-judged a write otherwise than a migration had. `reloading_blocks_commit` excludes
-the three from a commit's touched audiences. `ordinary_reload_accepts` lets ordinary reloads
+characterizes the reloads that refuse writes: resets, breaking raises, newly
+readable circles, and rebuilds after the log judged a write otherwise than a
+migration had. It doesn't model the write that completes a bound upload, which a
+rebuild's wait lets through (coven.md §17.4). `reloading_blocks_commit` excludes
+these reloads from a commit's touched audiences. `ordinary_reload_accepts` lets ordinary reloads
 accept writes against the adopted view, including after the floor passes the
 next slot. A failed reload preserves that view and its gate; successful
 installation adopts the target view and its complete materialized state.

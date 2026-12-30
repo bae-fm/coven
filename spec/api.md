@@ -3691,8 +3691,9 @@ fn tables() -> Vec<SyncedTable> {
   live query that read a table it changed runs again, whatever rows it read
   ([§4](coven.md#4-writing-locally)).
 - Ordinary reload queues app writes with their original authored view. Required audience reloads
-  return `AudienceReloading`; self-replacement returns `MemberKeysChanging`. Retry after
-  installation to author against its state ([§12.3](coven.md#123-replacing-a-members-keys),
+  and an audience's wait for its rebuild return `AudienceReloading`; self-replacement returns
+  `MemberKeysChanging`. Retry after installation to author against its state
+  ([§12.3](coven.md#123-replacing-a-members-keys),
   [§16.5](coven.md#165-coming-back-after-a-long-absence)).
 
 ```rust
