@@ -1,4 +1,5 @@
-//! Schema-derived lookups and one-row SQLite evaluators, prepared when opening.
+//! Schema-derived lookups and temporary-table SQLite evaluators, prepared when
+//! opening.
 
 use crate::removal_schema::TableRules;
 use crate::schema::{Schema, SchemaForeignKey, TableSchema};
@@ -374,7 +375,7 @@ pub fn with_rule_evaluators<R>(
     Ok(result)
 }
 
-/// Create the one-row tables in which `db` evaluates each synced table's
+/// Create the temporary tables in which `db` evaluates each synced table's
 /// removal rules and column affinities under `schema`.
 pub fn prepare_evaluators(db: &StoreSql, schema: &WriteSchema) -> Result<(), DbError> {
     prepare_rule_evaluators(db, &schema.schema, &schema.rules)
@@ -392,12 +393,14 @@ pub fn prepare_rule_evaluators(
 }
 
 /// The statements that create the temporary tables of each table `rules`
-/// holds, which a connection runs once and keeps. Each evaluation puts one row
-/// in a table: a reader's transaction rolls that row back, the writer's last
-/// row stays after its commit, and each evaluation replaces the row before it
-/// reads it. Making the tables in the transaction that uses them would change
-/// the temporary schema each time, and SQLite parses the whole schema again
-/// after such a change is rolled back.
+/// holds, which a connection runs once and keeps. An evaluation of one row
+/// puts it in a table: a reader's transaction rolls that row back, the
+/// writer's last row stays after its commit, and each evaluation replaces the
+/// row before it reads it. A load puts a batch of rows in the tables of the
+/// parts and the evaluation table, and deletes them before it ends. Making the
+/// tables in the transaction that uses them would change the temporary schema
+/// each time, and SQLite parses the whole schema again after such a change is
+/// rolled back.
 pub fn evaluator_tables(schema: &Schema, rules: &BTreeMap<String, TableRules>) -> String {
     let mut statements = String::new();
     for (name, rules) in rules {

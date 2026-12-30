@@ -48,8 +48,10 @@ pub struct PartSql {
 
 impl PartSql {
     /// The statements that make the part's temporary table, `table`, whose
-    /// one row is numbered in the column `ordinal`, and an index part's
-    /// index, `index`.
+    /// rows are numbered in the column `ordinal`, and an index part's index,
+    /// `index`. The table has no unique constraint, primary key or foreign
+    /// key but that number, and the index isn't unique, so SQLite judges each
+    /// row put in it by itself.
     pub fn create(&self, table: &str, index: &str, ordinal: &str) -> String {
         let mut statements = format!(
             "CREATE TEMP TABLE {} ({} INTEGER PRIMARY KEY, {});",

@@ -94,6 +94,21 @@ impl TableLayout {
         self.column("passes")
     }
 
+    /// The integer primary key of the writer's table, by which a statement
+    /// names one installed row.
+    pub fn row(&self) -> String {
+        self.column("row")
+    }
+
+    /// The value SQLite is given to store for app column `column` of a row:
+    /// `value` when `setter` says a cell sets the column, else its default.
+    pub fn set_or_default(&self, column: usize, setter: &str, value: &str) -> String {
+        format!(
+            "CASE WHEN {setter} IS NOT NULL THEN {value} ELSE {} END",
+            self.defaults[column].as_deref().unwrap_or("NULL")
+        )
+    }
+
     /// `unique`'s terms on an installed row, each NULL unless the row passes
     /// its schema and the constraint covers it: a row that fails its schema
     /// claims no value, and SQLite computes no term on it.
@@ -194,9 +209,10 @@ impl TableLayout {
         let rules = &schema.rules[&self.table];
         let unjudged = if rules.parts.is_empty() { " DEFAULT 1" } else { "" };
         format!(
-            "CREATE TEMP TABLE {}({},{} INTEGER{unjudged},{},UNIQUE({},{}));",
+            "CREATE TEMP TABLE {}({},{} INTEGER PRIMARY KEY,{} INTEGER{unjudged},{},UNIQUE({},{}));",
             self.installed().trim_start_matches("temp."),
             self.names().join(","),
+            self.row(),
             self.passes(),
             rules.plain_columns.join(","),
             self.column("key"),

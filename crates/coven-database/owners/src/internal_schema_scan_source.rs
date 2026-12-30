@@ -359,7 +359,8 @@ pub(super) fn staging_schema() -> String {
     sql.push_str(
         "CREATE TEMP TABLE _coven_install_fixture(coven_key,coven_audience,
            coven_generation,coven_device,coven_number,coven_present,
-           coven_v0,coven_d0,coven_n0,coven_k0,coven_a0,coven_g0,coven_passes,UNIQUE(coven_key,coven_audience));",
+           coven_v0,coven_d0,coven_n0,coven_k0,coven_a0,coven_g0,coven_passes,
+           coven_row INTEGER PRIMARY KEY,UNIQUE(coven_key,coven_audience));",
     );
     for name in ["published_migration.rs", "migration_run.rs"] {
         for (_, literal) in &sources[name].strings {

@@ -1,4 +1,5 @@
-//! SQLite evaluates one region row at a time with the app's affinities and SQL.
+//! SQLite judges and evaluates rows with the app's affinities and SQL: one
+//! region row at a time, or a batch of the rows a load installs.
 use crate::removal_schema::TableRules;
 use crate::schema::{SchemaForeignKey, TableSchema};
 use crate::sqlite::StoreSql;
@@ -70,7 +71,8 @@ pub fn evaluate_values(
     )?)
 }
 
-/// Put `values` in the one row of `table`'s temporary table `target`.
+/// Put `values` in the row of `table`'s temporary table `target` that judges
+/// or evaluates one row, its row 1.
 fn stage(
     db: &StoreSql,
     target: &str,
@@ -95,10 +97,9 @@ fn staging(
 ) -> (String, Vec<sqlive::rusqlite::types::Value>) {
     let columns: Vec<_> = table.synced_columns().collect();
     let statement = format!(
-        "INSERT INTO temp.{} ({},{}) VALUES (1,{})",
+        "INSERT INTO temp.{} ({}) VALUES (1,{})",
         identifier(target),
-        identifier(&ordinal(table)),
-        columns.iter().map(|c| identifier(&c.name)).collect::<Vec<_>>().join(","),
+        staged_columns(table),
         columns
             .iter()
             .map(|c| if values.contains_key(&c.name) {
@@ -111,6 +112,68 @@ fn staging(
     );
     let parameters = columns.iter().filter_map(|c| values.get(&c.name).map(sql_value)).collect();
     (statement, parameters)
+}
+
+/// The columns a row is put in one of `table`'s temporary tables by: its
+/// ordinal, then each synced column.
+fn staged_columns(table: &TableSchema) -> String {
+    std::iter::once(identifier(&ordinal(table)))
+        .chain(table.synced_columns().map(|c| identifier(&c.name)))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The statement that puts each row `source` selects in `table`'s temporary
+/// table `target`: `source` selects a row's ordinal, then the value of each
+/// synced column in the table's order.
+pub fn staging_rows(target: &str, table: &TableSchema, source: &str) -> String {
+    format!("INSERT INTO temp.{} ({}) {source}", identifier(target), staged_columns(table))
+}
+
+/// Whether SQLite takes the rows `source` selects, as [`staging_rows`] reads
+/// it, in the table of each part of `table`'s schema, one statement for each
+/// part: then each of the rows passes (§9.3). `false` when SQLite refuses a
+/// row for its values, or a part's statement doesn't prepare: [`failures`]
+/// then judges each row. A failure of the device, or of preparing this
+/// statement, is the error.
+pub fn all_pass(
+    db: &StoreSql,
+    table: &TableSchema,
+    rules: &TableRules,
+    source: &str,
+    parameters: &[sqlive::rusqlite::types::Value],
+) -> Result<bool, DbError> {
+    for (number, part) in rules.parts.iter().enumerate() {
+        if part.unprepared.is_some() {
+            return Ok(false);
+        }
+        let statement = staging_rows(&part_name(table, number), table, source);
+        let Err(error) = db.execute(&statement, params_from_iter(parameters)) else {
+            continue;
+        };
+        let error = DbError::from(error);
+        if !refuses_the_row(&error) {
+            return Err(error);
+        }
+        db.prepare_host(&statement)?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// Delete each row of the temporary tables that judge the parts of `table`'s
+/// schema, and of the one that evaluates its rows.
+pub fn clear(db: &StoreSql, table: &TableSchema, rules: &TableRules) -> Result<(), DbError> {
+    let parts = rules
+        .parts
+        .iter()
+        .enumerate()
+        .filter(|(_, part)| part.unprepared.is_none())
+        .map(|(number, _)| part_name(table, number));
+    for target in parts.chain([evaluation_name(table)]) {
+        db.execute(&format!("DELETE FROM temp.{}", identifier(&target)), [])?;
+    }
+    Ok(())
 }
 
 /// The parts of `table`'s schema that `values` fail: each that SQLite refuses

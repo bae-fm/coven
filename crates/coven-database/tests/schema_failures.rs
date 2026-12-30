@@ -5,12 +5,13 @@
 use coven_database::test_support::judging::deliver;
 use coven_database::test_support::library::{assert_rules_settled, edited};
 use coven_database::test_support::removal::{losses, table};
-use coven_database::test_support::snapshots::{frames, id, load_one};
+use coven_database::test_support::snapshots::{frames, id, load_one, SnapshotFrames};
 use coven_database::test_support::{count, sql, TestStore};
 use coven_database::StoreDatabase;
 use coven_database_base::types::Value;
-use coven_database_base::{DbError, SyncedTable};
+use coven_database_base::{DbError, RowIdentity, SyncedTable};
 use coven_database_domains::sql::sql_functions::{Determinism, SqlFunctions};
+use coven_database_transactions::snapshots::snapshot_install::JUDGED_AT_ONCE;
 use coven_database_transactions::Migration;
 use coven_format::snapshot::SnapshotRecord;
 use coven_foundation::id_source::SequentialIds;
@@ -34,10 +35,20 @@ async fn devices(
     schema: &'static str,
     functions: SqlFunctions,
 ) -> ([TestStore; 2], StoreDatabase, StoreDatabase) {
+    devices_of(ids, tables(names), schema, functions).await
+}
+
+/// [`devices`] of the synced tables `declared`.
+async fn devices_of(
+    ids: &SequentialIds,
+    declared: Vec<SyncedTable>,
+    schema: &'static str,
+    functions: SqlFunctions,
+) -> ([TestStore; 2], StoreDatabase, StoreDatabase) {
     let stores = [TestStore::with_ids(ids), TestStore::with_ids(ids)];
     let mut opened = Vec::new();
     for store in &stores {
-        let builder = store.builder(tables(names), migrations(schema));
+        let builder = store.builder(declared.clone(), migrations(schema));
         opened.push(builder.sql_functions(functions.clone()).open().await.unwrap());
     }
     let [ana, ben] = <[StoreDatabase; 2]>::try_from(opened).ok().expect("two stores");
@@ -362,6 +373,17 @@ fn shown(db: &StoreDatabase) -> Vec<Vec<String>> {
     MANY_TABLES.iter().map(|name| lines(db, &format!("SELECT * FROM {name} ORDER BY id"))).collect()
 }
 
+/// `snapshot` without its `taken_out` losses, so the device that loads it
+/// must find each row its author took out.
+fn without_losses(snapshot: &SnapshotFrames, taken_out: usize) -> Vec<u8> {
+    edited(snapshot, |header, records| {
+        let removed = |record: &SnapshotRecord| matches!(record, SnapshotRecord::Loss(_));
+        assert_eq!(records.iter().filter(|record| removed(record)).count(), taken_out);
+        records.retain(|record| !removed(record));
+        header.counts[coven_format::snapshot::section::LOSS] -= taken_out as u64;
+    })
+}
+
 /// A device loads Ana's snapshot of rows that fail and ends with the rows and
 /// the losses of the devices that applied the writes. With `unjudged`, every
 /// removal the snapshot's author made is undone, so the loading device's own
@@ -391,13 +413,7 @@ async fn a_device_loads_failing_rows(unjudged: bool) {
     let snapshot = frames(&ana, Audience::Store).await;
     let body = match unjudged {
         false => snapshot.concat(),
-        true => edited(&snapshot, |header, records| {
-            let removed = |record: &SnapshotRecord| matches!(record, SnapshotRecord::Loss(_));
-            let taken_out = records.iter().filter(|record| removed(record)).count();
-            assert_eq!(taken_out, 4);
-            records.retain(|record| !removed(record));
-            header.counts[coven_format::snapshot::section::LOSS] -= taken_out as u64;
-        }),
+        true => without_losses(&snapshot, 4),
     };
     let store = TestStore::with_ids(&ids);
     let carol = store.schema(tables(&MANY_TABLES), MANY).await.unwrap();
@@ -418,6 +434,84 @@ async fn a_reload_keeps_the_removals_its_snapshot_records() {
 #[tokio::test]
 async fn a_reload_takes_out_the_rows_that_fail_and_shows_the_rest() {
     a_device_loads_failing_rows(true).await;
+}
+
+/// A table with a CHECK that can be false, one that can raise, a stored
+/// generated column and a unique index that reads it.
+const CHECKED: &str = "
+CREATE TABLE c(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL,
+  low INTEGER NOT NULL, high INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL,
+  title TEXT NOT NULL, slug TEXT AS (lower(title)) STORED,
+  CONSTRAINT ordered CHECK(low < high),
+  CONSTRAINT readable CHECK(kind <> 'json' OR json_extract(data,'$.a') = 1));
+CREATE UNIQUE INDEX c_slug ON c(audience, slug);";
+
+/// The id of `CHECKED`'s row `number`, which sorts as the number does.
+fn uuid(number: usize) -> String {
+    format!("00000000-0000-4000-8000-{number:012}")
+}
+
+/// A load judges a table's rows a batch at a time, with the verdicts the
+/// devices that applied the writes reached one row at a time. Of three
+/// batches, the CHECK raises on a row in the middle of the first, the second
+/// starts with a row the other CHECK is false of, and each row of the third
+/// passes its schema, two of them claiming one generated value.
+#[tokio::test]
+async fn a_reload_judges_batches_as_it_judges_each_row() {
+    const BATCH: usize = JUDGED_AT_ONCE as usize;
+    let ids = SequentialIds::new();
+    let declared =
+        vec![SyncedTable::new("c", RowIdentity::IndependentUuid).audience_column("audience")];
+    let (_stores, ana, ben) =
+        devices_of(&ids, declared.clone(), CHECKED, SqlFunctions::default()).await;
+    let leaked = |statement: String| -> &'static str { statement.leak() };
+    let insert = "INSERT INTO c(id,audience,low,high,kind,data,title)";
+    let seeded = 2 * BATCH + 10;
+    let seed = leaked(format!(
+        r#"{insert} WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<{last})
+           SELECT printf('00000000-0000-4000-8000-%012d',i),'store',1,10,'plain','{{"a":1}}',
+             'Title '||i FROM n"#,
+        last = seeded - 1
+    ));
+    let (raises, is_false) = (uuid(BATCH / 2), uuid(BATCH));
+    let anas = leaked(format!(
+        "UPDATE c SET kind='json' WHERE id='{raises}';
+         UPDATE c SET low=5 WHERE id='{is_false}';
+         {insert} VALUES('{}','store',1,10,'plain','{{}}','Same')",
+        uuid(seeded)
+    ));
+    let bens = leaked(format!(
+        "UPDATE c SET data='not json' WHERE id='{raises}';
+         UPDATE c SET high=3 WHERE id='{is_false}';
+         {insert} VALUES('{}','store',1,10,'plain','{{}}','same')",
+        uuid(seeded + 1)
+    ));
+    concurrently(&ana, &ben, seed, anas, bens).await;
+    let shown = |db: &StoreDatabase| lines(db, "SELECT * FROM c ORDER BY id");
+    assert_eq!(shown(&ben), shown(&ana));
+    assert_eq!(shown(&ana).len(), seeded + 2 - 3);
+    assert_eq!(losses(&ben), losses(&ana));
+    let snapshot = frames(&ana, Audience::Store).await;
+    let store = TestStore::with_ids(&ids);
+    let carol = store.schema(declared, CHECKED).await.unwrap();
+    load_one(
+        &carol,
+        id(Audience::Store),
+        snapshot.prefix.clone(),
+        Cursor::new(without_losses(&snapshot, 3)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(shown(&carol), shown(&ana));
+    assert_eq!(losses(&carol), losses(&ana));
+    assert_rules_settled(&carol);
+    // The removal rules leave their own row, numbered 1, and the load left no
+    // batch's row in any table it judged them in.
+    for table in ["_coven_part_0_c", "_coven_part_1_c", "_coven_part_2_c", "_coven_eval_c"] {
+        let left = format!("temp.{table} WHERE coven_ordinal<>1");
+        assert_eq!(count(&carol, &left), 0, "{table}");
+    }
+    close([ana, ben, carol]).await;
 }
 
 /// Two rows swap their unique titles, so one of them has to take another value

@@ -3225,6 +3225,17 @@ merged row in it, and the part fails when SQLite refuses the row. SQLite judges
 it there as in the app's table, so `date(due)` with `due` holding `'now'` fails
 in a CHECK on both.
 
+A device that loads a snapshot (§16.2) has whole tables to judge, so it puts
+rows in each part's table a batch of 500 at a time, with one statement. A part's
+table has no key but the number coven gives each row, and no unique constraint or
+foreign key, so SQLite takes or refuses each row there as it would alone. When
+SQLite takes the batch in each part's table, the batch's rows pass. When it
+refuses the batch for a row's values, coven judges the batch's rows one at a
+time, which finds each part that fails and keeps an error on one row's values to
+that row. In a restore of 81,000 rows whose tables each have a CHECK and a
+generated column, judging in batches takes 0.24 s of 3.8 s, and judging the rows
+one at a time, with several statements for each, takes 1.2 s of 4.8 s.
+
 A row that passes is then staged once in a temporary copy of its table, where
 SQLite applies the column types, defaults and generated columns, and coven reads
 its unique values there. A row that fails claims no unique value, since it is
@@ -7481,9 +7492,9 @@ taken out only for a reason of its own or of a row it depends on, so the rules
 start from the rows that have one: a reference to a parent generation that isn't
 current, values that fail the row's schema (§9.3), a deleted circle, a key
 another audience has, a unique value two rows hold or a row with another key
-shows now, and a row the snapshot's author took out. The device judges each row
-by itself, so a row that one part fails on with an SQL error goes among them and
-stops nothing for the others
+shows now, and a row the snapshot's author took out. Whether a row's values pass
+its schema depends on that row alone, so a row that one part fails on with an SQL
+error goes among them and stops nothing for the others
 ([`Unanswered.without_unanswered`](proofs/merge/CovenMerge/Install.lean)). A
 replaced row changes another audience's rows only through a reference to it or a
 key they share, so the rules also start from each row of another audience they
@@ -12732,7 +12743,7 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   restore of bae's library, one write of 14,961 rows took 16 s that way.
 - **Applying a change repeats no setup that grows with the app's schema.**
   Each connection that evaluates rules, the writer and every reader, makes the
-  one-row temporary tables that evaluation uses once, as the store opens it. A
+  temporary tables that evaluation uses once, as the store opens it. A
   slot makes none: a transaction that changes the temporary schema and rolls
   back, as a slot's read does, makes SQLite parse the whole schema again.
   Coven defers foreign keys only in a transaction where a statement fails one

@@ -4,11 +4,12 @@
 
 use crate::snapshots::snapshot_preparation::PreparedSnapshot;
 use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
+use coven_database_base::removal_sql;
 use coven_database_base::snapshot_error::invalid;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{sql_value, value};
-use coven_database_base::write_schema::WriteSchema;
+use coven_database_base::write_schema::{evaluation_name, ordinal, WriteSchema};
 use coven_database_base::{DbError, LoadStep};
 use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
 use coven_foundation::progress::ProgressReport;
@@ -95,11 +96,10 @@ pub fn copy_rows(
         let mut values: Vec<String> = (1..=names.len()).map(|i| format!("?{i}")).collect();
         for (j, name) in table.columns.iter().enumerate() {
             columns.push(identifier(name));
-            values.push(format!(
-                "CASE WHEN ?{} IS NOT NULL THEN ?{} ELSE {} END",
-                table.setter_at(j) + 1,
-                table.value_at(j) + 1,
-                table.defaults[j].as_deref().unwrap_or("NULL")
+            values.push(table.set_or_default(
+                j,
+                &format!("?{}", table.setter_at(j) + 1),
+                &format!("?{}", table.value_at(j) + 1),
             ));
         }
         copy(
@@ -131,17 +131,29 @@ pub fn copy_rows(
     )
 }
 
+/// How many rows a load judges with one statement for each part of
+/// their table's schema. The temporary tables that judge them hold no more,
+/// whatever the table's size.
+pub const JUDGED_AT_ONCE: u16 = 500;
+
 /// Judge each present row the copy added to a table whose schema can fail
-/// one, one row at a time, so that an error on a row's values fails that row
-/// alone (§9.3). A row that passes takes the generated values SQLite computes
-/// from its merged values.
+/// one (§9.3), a batch at a time: a batch passes when SQLite takes it in the
+/// table of each part, and the rows of a batch SQLite refuses are judged one
+/// at a time, so that an error on a row's values fails that row alone. A row
+/// that passes takes the generated values SQLite computes from its merged
+/// values. A row an earlier snapshot added has its verdict already.
 fn judge_rows(db: &StoreSql, schema: &WriteSchema, table: &TableLayout) -> Result<(), DbError> {
     let rules = &schema.rules[&table.table];
     if rules.parts.is_empty() {
         return Ok(());
     }
     let schema_table = schema.table(&table.table);
-    let generated: Vec<_> = schema_table.columns.iter().filter(|column| column.generated).collect();
+    let generated: Vec<_> = schema_table
+        .columns
+        .iter()
+        .filter(|column| column.generated)
+        .map(|column| identifier(&column.name))
+        .collect();
     let installed = table.installed();
     let key = table.column("key");
     let audience_column = table.column("audience");
@@ -149,51 +161,106 @@ fn judge_rows(db: &StoreSql, schema: &WriteSchema, table: &TableLayout) -> Resul
     let passes = table.passes();
     let next = format!(
         "SELECT {key},{audience_column} FROM {installed} WHERE {present}=1 AND {passes} IS NULL
-         AND ({key},{audience_column})>(?1,?2) ORDER BY {key},{audience_column} LIMIT 1"
+         AND ({key},{audience_column})>(?1,?2) ORDER BY {key},{audience_column} LIMIT ?3"
     );
-    let assignments: Vec<_> = std::iter::once(passes.clone())
-        .chain(generated.iter().map(|column| identifier(&column.name)))
-        .map(|column| format!("{column}=?"))
+    // The rows of one batch: those `next` gave, from after the last batch's
+    // last row through this one's.
+    let batch = format!(
+        "{present}=1 AND {passes} IS NULL AND ({key},{audience_column})>(?1,?2)
+         AND ({key},{audience_column})<=(?3,?4)"
+    );
+    let merged: Vec<_> = (0..table.columns.len())
+        .map(|j| table.set_or_default(j, &table.setter_device(j), &table.value(j)))
         .collect();
-    let judged = format!(
-        "UPDATE {installed} SET {} WHERE {key}=? AND {audience_column}=?",
-        assignments.join(",")
+    let evaluation = evaluation_name(schema_table);
+    let ordinal = identifier(&ordinal(schema_table));
+    // A row's ordinal in the temporary tables is one more than its number
+    // here: ordinal 1 is the row that is judged or evaluated alone.
+    let source =
+        format!("SELECT {}+1,{} FROM {installed} WHERE {batch}", table.row(), merged.join(","));
+    let passed = format!("UPDATE {installed} SET {passes}=1 WHERE {batch}");
+    let assignments: Vec<_> = std::iter::once(format!("{passes}=1"))
+        .chain(generated.iter().map(|column| format!("{column}=e.{column}")))
+        .collect();
+    let filled = format!(
+        "UPDATE {installed} AS i SET {} FROM temp.{} AS e WHERE i.{}=e.{ordinal}-1",
+        assignments.join(","),
+        identifier(&evaluation),
+        table.row()
     );
     // Every key is above the empty one.
-    let mut last = (Vec::new(), Value::Text(String::new()));
-    while let Some(row) = db
-        .query(&next, params![last.0, last.1], |r| {
+    let mut last = (Value::Blob(Vec::new()), Value::Text(String::new()));
+    loop {
+        let rows = db.query(&next, params![last.0, last.1, JUDGED_AT_ONCE], |r| {
             Ok(RowId {
                 table: table.table.clone(),
                 key: r.get(0)?,
                 audience: coven_database_base::write_encoding::audience(r, 1)?,
             })
-        })?
-        .pop()
-    {
-        let values = coven_database_domains::staging::staged_rows::installed_values(
-            db,
-            &schema.schema,
-            &row,
-        )?;
-        let passing = coven_database_base::removal_sql::failures(db, schema_table, rules, &values)?
-            .is_empty();
-        let computed = if passing && !generated.is_empty() {
-            Some(coven_database_base::removal_sql::evaluate_values(db, schema_table, &values)?)
+        })?;
+        let Some(end) = rows.last() else { break };
+        let end = (Value::Blob(end.key.clone()), Value::from(&end.audience));
+        let bounds = [last.0, last.1, end.0.clone(), end.1.clone()];
+        removal_sql::clear(db, schema_table, rules)?;
+        if !removal_sql::all_pass(db, schema_table, rules, &source, &bounds)? {
+            removal_sql::clear(db, schema_table, rules)?;
+            for row in &rows {
+                judge_row(db, schema, table, row)?;
+            }
+        } else if generated.is_empty() {
+            db.execute(&passed, params_from_iter(&bounds))?;
         } else {
-            None
-        };
-        let audience = Value::from(&row.audience);
-        let mut parameters = vec![Value::Integer(passing.into())];
-        parameters.extend(generated.iter().map(|column| match &computed {
-            Some(computed) => sql_value(&computed[&column.name]),
-            None => Value::Null,
-        }));
-        parameters.push(Value::Blob(row.key.clone()));
-        parameters.push(audience.clone());
-        db.execute(&judged, params_from_iter(parameters))?;
-        last = (row.key, audience);
+            db.execute(
+                &removal_sql::staging_rows(&evaluation, schema_table, &source),
+                params_from_iter(&bounds),
+            )?;
+            db.execute(&filled, [])?;
+        }
+        last = end;
     }
+    removal_sql::clear(db, schema_table, rules)
+}
+
+/// Judge the one installed row `row`, finding each part of its table's schema
+/// that fails on it.
+fn judge_row(
+    db: &StoreSql,
+    schema: &WriteSchema,
+    table: &TableLayout,
+    row: &RowId,
+) -> Result<(), DbError> {
+    let rules = &schema.rules[&table.table];
+    let schema_table = schema.table(&table.table);
+    let generated: Vec<_> = schema_table.columns.iter().filter(|column| column.generated).collect();
+    let values =
+        coven_database_domains::staging::staged_rows::installed_values(db, &schema.schema, row)?;
+    let passing = removal_sql::failures(db, schema_table, rules, &values)?.is_empty();
+    let computed = if passing && !generated.is_empty() {
+        Some(removal_sql::evaluate_values(db, schema_table, &values)?)
+    } else {
+        None
+    };
+    let assignments: Vec<_> = std::iter::once(table.passes())
+        .chain(generated.iter().map(|column| identifier(&column.name)))
+        .map(|column| format!("{column}=?"))
+        .collect();
+    let mut parameters = vec![Value::Integer(passing.into())];
+    parameters.extend(generated.iter().map(|column| match &computed {
+        Some(computed) => sql_value(&computed[&column.name]),
+        None => Value::Null,
+    }));
+    parameters.push(Value::Blob(row.key.clone()));
+    parameters.push(Value::from(&row.audience));
+    db.execute(
+        &format!(
+            "UPDATE {} SET {} WHERE {}=? AND {}=?",
+            table.installed(),
+            assignments.join(","),
+            table.column("key"),
+            table.column("audience")
+        ),
+        params_from_iter(parameters),
+    )?;
     Ok(())
 }
 
@@ -457,3 +524,7 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "snapshot_install_tests.rs"]
+mod tests;
