@@ -9,7 +9,8 @@ pub(super) struct Statement {
 }
 /// Exceptions name the exact source statement and scanned relation. A nested
 /// lookup in a whole-table enumeration still has to use its own index. Each
-/// domain with its own tables names its statements' scans in its tests.
+/// domain with its own tables names its statements' scans in its own function
+/// `scan_reason`.
 pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static str> {
     let (file, template, sql) = (&statement.file, &statement.template, &statement.sql);
     database_reason(statement, relation)

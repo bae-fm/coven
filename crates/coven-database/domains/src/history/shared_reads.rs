@@ -209,15 +209,14 @@ pub fn landed(db: &StoreSql) -> Result<Vec<MigrationWrite>, DbError> {
 /// as the plan audit asks (`internal_schema_scan_reasons.rs`).
 #[cfg(any(test, feature = "test-utils"))]
 pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
-    if file != "shared_reads.rs" {
-        return None;
-    }
-    match relation {
-        "m" | "_coven_migration_writes" => {
+    match (file, template, relation) {
+        ("shared_reads.rs", _, "m" | "_coven_migration_writes") => {
             Some("a device writes one migration write for each breaking update, and each counts")
         }
-        "_coven_circles" => Some("what a write had read is worked out for every audience at once"),
-        "_coven_boundaries" if template.contains("kind='schema'") => {
+        ("shared_reads.rs", _, "_coven_circles") => {
+            Some("what a write had read is worked out for every audience at once")
+        }
+        ("shared_reads.rs", _, "_coven_boundaries") if template.contains("kind='schema'") => {
             Some("the store keeps one raise for each breaking version of an audience")
         }
         _ => None,

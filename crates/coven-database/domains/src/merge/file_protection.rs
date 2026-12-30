@@ -650,8 +650,6 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
     Some("files other devices' writes left for this device's next write, which concurrent removals leave; normally none"),
 ("reset_bytes.rs", "DELETE FROM _coven_undoable_files WHERE past=1 RETURNING file", "_coven_undoable_files") =>
     Some("its partial index holds only the changes the reset bound reached, each of which the statement deletes"),
-("reset_bytes.rs", "DELETE FROM _coven_undoable_files RETURNING file", "_coven_undoable_files") =>
-    Some("a test takes every change as past every reset"),
         _ => None,
     }
 }

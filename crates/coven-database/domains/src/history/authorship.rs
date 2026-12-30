@@ -476,26 +476,28 @@ impl PartRoot {
 /// as the plan audit asks (`internal_schema_scan_reasons.rs`).
 #[cfg(any(test, feature = "test-utils"))]
 pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
-    match (file, relation) {
-        ("authorship.rs", "_coven_kept_leaves" | "_coven_part_leaves" | "_coven_part_proofs")
-            if template.ends_with("WHERE audience=?1") =>
-        {
+    match (file, template, relation) {
+        (
+            "authorship.rs",
+            _,
+            "_coven_kept_leaves" | "_coven_part_leaves" | "_coven_part_proofs",
+        ) if template.ends_with("WHERE audience=?1") => {
             Some("a load replaces every part of its audience once")
         }
-        ("authorship.rs", "_coven_write_evidence")
+        ("authorship.rs", _, "_coven_write_evidence")
             if template.starts_with("DELETE FROM _coven_write_evidence") =>
         {
             Some("a load looks once at the header evidence of every write whose part it replaced")
         }
-        ("authorship.rs", "o") => {
+        ("authorship.rs", _, "o") => {
             Some("the table has one row for each audience in this device's own state")
         }
-        ("snapshot_evidence.rs", "_coven_attested_migrations")
+        ("snapshot_evidence.rs", _, "_coven_attested_migrations")
             if template.ends_with("WHERE audience=?1") =>
         {
             Some("a load replaces every attestation of its audience once")
         }
-        ("authorship.rs", "_coven_write_evidence" | "_coven_kept_leaves")
+        ("authorship.rs", _, "_coven_write_evidence" | "_coven_kept_leaves")
             if template.contains("DISTINCT schema_version") || template.contains("RETURNING") =>
         {
             Some("a migration that drops a table looks once at every kept leaf")

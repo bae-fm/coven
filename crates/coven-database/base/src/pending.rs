@@ -511,9 +511,6 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
             "SELECT subject,value,operation,slot_key,work,device,object,build,move,pin,cause,id FROM _coven_pending",
             "_coven_pending",
         ) => Some("pending returns every retained condition"),
-        ("pending.rs", "UPDATE _coven_pending SET build=?1", "_coven_pending") => {
-            Some("test support: every record becomes another build's")
-        }
         (
             "pending.rs",
             "UPDATE _coven_pending SET cause=NULL WHERE cause IS NOT NULL",

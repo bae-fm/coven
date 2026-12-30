@@ -1,7 +1,6 @@
-//! The scan reasons as their sources write them: each arm of
-//! `internal_schema_scan_reasons.rs`'s `database_reason` and of each
-//! domain's `scan_reason`, so a reason whose statement or scan is gone is
-//! found.
+//! The scan reasons as their sources write them: each arm of each function
+//! named `database_reason` or `scan_reason` in a source file of
+//! coven-database, so a reason whose statement or scan is gone is found.
 
 use crate::database::tests::builder::internal_schema::scans::tests::Answered;
 
@@ -67,37 +66,42 @@ fn each(names: &Names) -> Vec<Option<&str>> {
 fn arms() -> Vec<Arm> {
     let mut arms = Vec::new();
     for path in super::source_files() {
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
         let name = path.file_name().unwrap().to_str().unwrap().to_owned();
-        let function = match name.as_str() {
-            "internal_schema_scan_reasons.rs" => "database_reason",
-            _ if name.ends_with("_tests.rs") => "scan_reason",
-            _ => continue,
-        };
         let file = syn::parse_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
         for item in &file.items {
             let syn::Item::Fn(item) = item else { continue };
-            if item.sig.ident != function {
+            let function = &item.sig.ident;
+            if function != "database_reason" && function != "scan_reason" {
                 continue;
             }
             let Some(syn::Stmt::Expr(syn::Expr::Match(matched), None)) = item.block.stmts.last()
             else {
-                panic!("{name}: {function} ends in its match");
+                panic!("{name}:{}: {function} ends in its match", line(function));
             };
             for arm in &matched.arms {
                 if matches!(arm.pat, syn::Pat::Wild(_)) {
                     continue;
                 }
+                let line = line(&arm.pat);
                 arms.push(Arm {
                     file: name.clone(),
-                    line: syn::spanned::Spanned::span(&arm.pat).start().line,
+                    line,
                     reason: reason(&arm.body)
-                        .unwrap_or_else(|| panic!("{name}: an arm's reason is a literal")),
+                        .unwrap_or_else(|| panic!("{name}:{line}: an arm's reason is a literal")),
                     alternatives: alternatives(&arm.pat, &name),
                 });
             }
         }
     }
     arms
+}
+
+/// The line `node` starts on.
+fn line(node: &impl syn::spanned::Spanned) -> usize {
+    node.span().start().line
 }
 
 /// The literal an arm's `Some("…")` gives.
@@ -123,13 +127,15 @@ fn alternatives(pattern: &syn::Pat, name: &str) -> Vec<[Names; 3]> {
         syn::Pat::Guard(guarded) => alternatives(&guarded.pat, name),
         syn::Pat::Tuple(tuple) => {
             let elements: Vec<Names> = tuple.elems.iter().map(names).collect();
-            let [file, template, relation] = <[Names; 3]>::try_from(elements)
-                .unwrap_or_else(|_| panic!("{name}: a reason's pattern is a triple"));
+            let [file, template, relation] =
+                <[Names; 3]>::try_from(elements).unwrap_or_else(|_| {
+                    panic!("{name}:{}: a reason's pattern is a triple", line(pattern))
+                });
             vec![[file, template, relation]]
         }
         _ => panic!(
             "{name}:{}: a reason's pattern is a triple or an or-pattern of triples",
-            syn::spanned::Spanned::span(pattern).start().line
+            line(pattern)
         ),
     }
 }

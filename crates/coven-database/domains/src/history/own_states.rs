@@ -323,14 +323,15 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
 /// as the plan audit asks (`internal_schema_scan_reasons.rs`).
 #[cfg(any(test, feature = "test-utils"))]
 pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
-    match (file, relation) {
-        ("own_states.rs" | "forget_entries.rs", "_coven_own_states" | "o") => {
+    match (file, template, relation) {
+        ("own_states.rs", _, "_coven_own_states" | "o")
+        | ("forget_entries.rs", _, "_coven_own_states") => {
             Some("the table has one row for each audience in this device's own state")
         }
-        ("forget_entries.rs", "_coven_data_reloads") => {
+        ("forget_entries.rs", _, "_coven_data_reloads") => {
             Some("the table has one row for each audience that waits for its rows")
         }
-        ("own_states.rs", "_coven_captured_changes") if template.contains("SET saw=refused") => {
+        ("own_states.rs", _, "_coven_captured_changes") if template.contains("SET saw=refused") => {
             Some("a migration sees each change that the ones before it captured")
         }
         _ => None,

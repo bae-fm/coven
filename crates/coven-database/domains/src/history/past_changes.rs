@@ -727,17 +727,11 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
 /// as the plan audit asks (`internal_schema_scan_reasons.rs`).
 #[cfg(any(test, feature = "test-utils"))]
 pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Option<&'static str> {
-    if file != "past_changes.rs" {
-        return None;
-    }
-    match relation {
-        "p" | "temp._coven_install_past" if template.contains("_coven_install_past") => {
+    match (file, template, relation) {
+        ("past_changes.rs", _, "p") if template.contains("_coven_install_past") => {
             Some("installing writes every entry of the snapshot once")
         }
-        "p" if template.contains("UNION ALL") => {
-            Some("a snapshot writes every entry of its audience once")
-        }
-        "_coven_past_changes" | "_coven_past_references"
+        ("past_changes.rs", _, "_coven_past_changes" | "_coven_past_references")
             if template == "DELETE FROM {table} WHERE ended IS NULL" =>
         {
             Some("putting every landed row back takes out every entry the queue gave")
