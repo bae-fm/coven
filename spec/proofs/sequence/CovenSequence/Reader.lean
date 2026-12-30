@@ -196,15 +196,15 @@ left below by a raise of the store after it was made, and its history was in
 storage then (`claim_made`). For each circle
 that needs a rebuild, the store snapshot it starts from is in storage with its
 state, the first kept slot is no later than the slot after it, and the bodies
-of the store's raises and resets after the snapshot, through the slot before
-the store's raise past the circle's version, are in storage too; with no such
-snapshot, the first kept slot is at 1. -/
+of the store's raises and resets after the snapshot are in storage too, those
+past the circle's version included: a rebuild of several steps goes on through
+them. With no such snapshot, the first kept slot is at 1. -/
 def RebuildKept (seq : Nat → Slot S) (head : Nat)
     (body : S.Path → Option (Ledger S × AudLedger S × S.Rows)) (start : Nat) : Prop :=
   ∀ A, NeedsRebuild R seq head A →
     (∀ a cs p, RebuildSnapshot R seq head A a cs p →
       body p = some (stateAt R seq R.store cs) ∧ start ≤ cs + 1 ∧
-      ∀ r au v c q, cs < r → r ≤ storeBefore R seq (audAt R seq A head).version head →
+      ∀ r au v c q, cs < r → r ≤ head →
         seq r = .boundary au R.store v c q → AppliedTo R seq R.store r →
         ∃ L' P', body q = some (L', P', preparedRows R v q (raiseView R seq R.store c) R.store)) ∧
     ((¬ ∃ a cs p, RebuildSnapshot R seq head A a cs p) → start ≤ 1)

@@ -739,9 +739,9 @@ storage meanwhile:
   (`RebuildKept`). A claim takes the same premise about the head it lands at,
   as it does for a body; a floor write takes it for its `first`; a body
   deletion takes it for the body it deletes. `store_good` keeps it. It also
-  holds the bodies of the store's raises and resets after the snapshot, through
-  the slot before the store's raise past the circle's version, which the
-  rebuild replays; a body deletion must spare them.
+  holds the bodies of the store's raises and resets after the snapshot, those
+  past the circle's version included, since a rebuild of several steps replays
+  them; a body deletion must spare them.
   `rebuild_store_start` reads it back: a rebuild finds a sound store reader at
   the snapshot's coverage, its body, and every slot after.
 - **A circle's creation:** a circle is made at a version of at least the
@@ -1084,8 +1084,7 @@ at the slot before the store's raise past `A`'s version when that comes first
   the floor's name, given the kept slots and the bodies of the store's raises
   and resets after it. A rebuild from `rebuild_store_start`'s reader and a
   sound circle reader then migrates a view of just those two audiences to the
-  raise body, with the store's input slot no later than the slot before the
-  store's raise past the circle's version.
+  raise body. The theorem covers one step to one version.
 - `NeedsStoreRebuild`, `store_rebuild_reads_kept`, `rebuilt_store_body`: the
   store itself is below a device's app version while some device may still
   raise it. Its rebuild is a fresh load: the floor's snapshot of the store,

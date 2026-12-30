@@ -68,7 +68,7 @@ inductive StoreStep (seq : Nat → Slot S) : Store S → Store S → Prop
         p ≠ q)
       (hreplay : ∀ A a cs q r au v c q', NeedsRebuild R seq st.head A →
         RebuildSnapshot R seq st.head A a cs q → cs < r →
-        r ≤ storeBefore R seq (audAt R seq A st.head).version st.head →
+        r ≤ st.head →
         seq r = .boundary au R.store v c q' → AppliedTo R seq R.store r → p ≠ q') :
       StoreStep seq st { st with body := fun q => if q = p then none else st.body q }
   | upload (st : Store S) (p : S.Path) (b : Ledger S × AudLedger S × S.Rows) (hp : st.body p = none)
@@ -235,9 +235,6 @@ theorem claim_made {seq : Nat → Slot S} {st : Store S} (g : Good R st seq)
       rwa [audAt] at this
     have := made A need.2.1 fresh
     omega
-  have before : storeBefore R seq (audAt R seq A st.head).version (st.head + 1) =
-      storeBefore R seq (audAt R seq A st.head).version st.head := by
-    rw [storeBefore, same R.store, if_neg (by omega)]
   have snapshots : ∀ v a cs p,
       StoreSnapshotAt R seq (st.head + 1) v a cs p ↔ StoreSnapshotAt R seq st.head v a cs p := by
     intro v a cs p
@@ -258,9 +255,12 @@ theorem claim_made {seq : Nat → Slot S} {st : Store S} (g : Good R st seq)
   refine ⟨fun a cs p snap => ?_, fun none => kept.2 fun ⟨a, cs, p, snap⟩ =>
     none ⟨a, cs, p, (starts a cs p).mpr snap⟩⟩
   obtain ⟨body, start, replayed⟩ := kept.1 a cs p ((starts a cs p).mp snap)
-  refine ⟨body, start, fun r au v c q after bound => ?_⟩
-  rw [same A, before] at bound
-  exact replayed r au v c q after bound
+  refine ⟨body, start, fun r au v c q after bound raised => ?_⟩
+  have : r ≠ st.head + 1 := by
+    intro h
+    rw [h, slot] at raised
+    cases raised
+  exact replayed r au v c q after (by omega) raised
 
 /-- What holds the first kept slot back for the circle `A` that needs a
 rebuild: the coverage plus one of the store snapshot its rebuild starts from,

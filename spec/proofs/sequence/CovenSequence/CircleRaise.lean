@@ -120,17 +120,16 @@ theorem rebuilt_body_honest {st : Store S} {seq : Nat → Slot S} (g : Good R st
 side starts from `rebuild_store_start`'s reader, at the coverage `cs` of the
 store snapshot retention keeps, below the floor's name for the store if need be,
 and replays the store's raises and resets after it from the bodies retention
-keeps (`RebuildKept`), up to the store's input slot, which is no later than the
-slot before the store's raise past the circle's version. The circle side starts
+keeps (`RebuildKept`), up to the store's input slot. The circle side starts
 from any sound reader up to the rebuild slot `c`. Migrating a view of just those
-two audiences' rows gives the raise body prepared at `c`. -/
+two audiences' rows gives the raise body prepared at `c`. This is one step to one
+version. The queue model's shared log runs rebuilds of several steps. -/
 theorem rebuilt_body_from_kept {st : Store S} {seq : Nat → Slot S} (g : Good R st seq)
     {A : S.Aud} (need : NeedsRebuild R seq st.head A) {a cs : Nat} {q : S.Path}
     (snap : RebuildSnapshot R seq st.head A a cs q) (v c : Nat) (p : S.Path)
     (head : c ≤ st.head) (floorA : st.floor.covers A ≤ c)
     (dA : Reader S) (okA : ReaderOk R st seq A dA) (startA : dA.pos ≤ c)
-    (after : cs ≤ inputSlot R seq A c R.store)
-    (before : inputSlot R seq A c R.store ≤ storeBefore R seq (audAt R seq A st.head).version st.head) :
+    (after : cs ≤ inputSlot R seq A c R.store) :
     ∃ rA rS dS : Reader S, ReaderOk R st seq R.store dS ∧ dS.pos = cs ∧
       ReadSteps R A true st dA rA ∧ rA.pos = c ∧
       ReadSteps R R.store true st dS rS ∧ rS.pos = inputSlot R seq A c R.store ∧
@@ -143,7 +142,7 @@ theorem rebuilt_body_from_kept {st : Store S} {seq : Nat → Slot S} (g : Good R
   obtain ⟨rA, runA, posA, okA'⟩ := reaches_target R g A c head floorA dA okA startA
   obtain ⟨rS, runS, posS, okS'⟩ := reaches_target_kept R g R.store (target := inputSlot R seq A c R.store)
     (cs := cs) (by omega) hstart ⟨a, au, w, q, ha1, hs, happ⟩
-    (fun r au v c p h1 h2 => bodies r au v c p h1 (Nat.le_trans h2 before)) dS okS
+    (fun r au v c p h1 h2 => bodies r au v c p h1 (by omega)) dS okS
     (by omega) (by omega)
   refine ⟨rA, rS, dS, okS, posS0, runA, posA, runS, posS, ?_⟩
   apply R.migrate_reads
