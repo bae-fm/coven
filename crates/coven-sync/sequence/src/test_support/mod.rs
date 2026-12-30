@@ -13,14 +13,15 @@ use coven_database::{
 };
 use coven_format::{
     admin::StoreChange,
-    sealed_slot::{SlotKind, SlotObjectPrefix},
+    sealed_key::KeyCopyPrefix,
+    sealed_slot::{BoxPlace, SlotKind, SlotObjectPrefix},
     sequence::{SlotFrame, SlotHeader},
 };
 use coven_foundation::{
     files::{StoreDir, StoreDirAccess, StoreDirectories},
     id_source::{IdSource, KeyId, MemberId, SequentialIds, StoreId},
 };
-use coven_storage::{test_utils::MemoryStorage, Storage, StorageFailure};
+use coven_storage::{test_utils::MemoryStorage, ObjectPath, Storage, StorageFailure};
 use coven_sync_base::{RetryWaits, SequenceState, SequenceStatus, SyncError};
 use coven_sync_files::{Files, TransferLimits};
 use coven_sync_history::test_support::Custody as CustodyKind;
@@ -418,6 +419,25 @@ impl SequenceDevice {
     /// Land `change` as the slot after the last one this installation has
     /// read, claimed and sent as a write is, and apply it.
     pub async fn land_change(&self, change: StoreChange) -> Result<(), SyncError> {
+        self.land(|_, _, _| Ok((SlotFrame::Admin(change), SlotKind::Admin))).await
+    }
+
+    /// Land `route`'s key in a copy slot of its own, as a device sends a
+    /// change's copies before its entry (§12.1).
+    pub async fn land_copy(&self, route: KeyCopyPrefix) -> Result<(), SyncError> {
+        self.land(|ring, path, key| {
+            let copy = coven_sync_history::seal_copy(ring, path, key, BoxPlace::KeyCopy, route)?;
+            Ok((SlotFrame::KeyCopy, SlotKind::KeyCopy(copy)))
+        })
+        .await
+    }
+
+    /// Land the frame and kind `slot` makes, from this installation's keys
+    /// and the slot's path and sealing key, as the next slot, and apply it.
+    async fn land(
+        &self,
+        slot: impl FnOnce(&StoreKeyring, &ObjectPath, KeyId) -> Result<(SlotFrame, SlotKind), SyncError>,
+    ) -> Result<(), SyncError> {
         let history = &self.history;
         let mut session = history.lock().await;
         let member = self.member.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
@@ -426,17 +446,14 @@ impl SequenceDevice {
         let after = session.through();
         let path = history.path(coven_merge::slot(after + 1));
         let key = ring.store_key_ids().next().ok_or(StorageFailure::MemberKeysMissing)?;
-        let frame = SlotFrame::Admin(change);
+        let (frame, kind) = slot(&ring, &path, key)?;
         let device = self.device;
         let (sealing, author, claimed) = (ring.clone(), member.clone(), path.clone());
         self.database
             .begin_claim(ClaimWork::Writes(0), move |claim| {
                 let header = SlotHeader { device, claim, author: author.member(), after };
-                let prefix = SlotObjectPrefix {
-                    format: coven_format::FormatVersion::CURRENT,
-                    key,
-                    kind: SlotKind::Admin,
-                };
+                let prefix =
+                    SlotObjectPrefix { format: coven_format::FormatVersion::CURRENT, key, kind };
                 let bytes = slot_object::seal_bounded(
                     &claimed, &header, &frame, prefix, &sealing, &author,
                 )?;
@@ -448,7 +465,7 @@ impl SequenceDevice {
             .await?;
         match self.sequence.publish_current(&mut session, &mut ring, &member).await? {
             ClaimSettlement::Landed => Ok(()),
-            unlanded => panic!("the change did not land: {unlanded:?}"),
+            unlanded => panic!("the slot did not land: {unlanded:?}"),
         }
     }
 }

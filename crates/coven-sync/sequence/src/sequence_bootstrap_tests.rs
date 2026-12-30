@@ -1,6 +1,10 @@
-use crate::test_support::{assert_load_order, insert, rows, SequenceDevice, SequenceGroup};
+use crate::test_support::{
+    assert_load_order, insert, private_circle, rows, SequenceDevice, SequenceGroup,
+};
 use coven_database::LoadStep;
+use coven_format::sealed_key::KeyCopyPrefix;
 use coven_foundation::progress::{Progress, RecordingClock};
+use coven_merge::Audience;
 use coven_storage::ObjectPath;
 use coven_sync_base::{SequenceStatus, SyncError};
 use std::sync::Arc;
@@ -42,6 +46,41 @@ async fn a_second_pass_of_a_replaced_pair_still_reports_the_replacement() {
             "{pass} pass: {passed:?}"
         );
     }
+    for device in [&ana, &device] {
+        device.database.close().await.unwrap();
+    }
+}
+
+/// Retention can delete the slot of a store key's copy and keep a circle's,
+/// and no device sends a copy history already has. So a scan that opens a
+/// circle key and no store key keeps it, for the keyring a later scan starts.
+#[tokio::test]
+async fn a_scan_keeps_a_circle_key_it_opened_before_any_store_key() {
+    let group = SequenceGroup::new();
+    let ana = group.created().await;
+    let circle = private_circle(&ana.database, &ana.identity).await;
+    let held = ana.keys.read().unwrap().unwrap();
+    let circle_key = held.circle_key_ids(circle).next().unwrap();
+    let store_key = held.store_key_ids().next().unwrap();
+    let identity = group.member(5);
+    let route = |audience, key| KeyCopyPrefix {
+        audience,
+        key,
+        member: identity.member(),
+        sealing: identity.keys().public_keys().sealing,
+    };
+    let device = group.newcomer(identity.clone(), group.storage.for_device()).await;
+
+    ana.land_copy(route(Audience::Circle(circle), circle_key)).await.unwrap();
+    let mut session = device.history.lock().await;
+    let scanned = device.sequence.ring(&mut session, &identity).await;
+    assert!(matches!(&scanned, Err(SyncError::KeyUnavailable { .. })), "{scanned:?}");
+
+    ana.land_copy(route(Audience::Store, store_key)).await.unwrap();
+    let ring = device.sequence.ring(&mut session, &identity).await.unwrap();
+    assert_eq!(ring.store_key_ids().collect::<Vec<_>>(), [store_key]);
+    assert_eq!(ring.circle_key_ids(circle).collect::<Vec<_>>(), [circle_key]);
+    drop(session);
     for device in [&ana, &device] {
         device.database.close().await.unwrap();
     }

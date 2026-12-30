@@ -5106,29 +5106,33 @@ Ana types her restore code on her new laptop and signs in to her Dropbox. Then:
    pair can't open is the replacement. The old code fails the same way whether
    or not history has aged into a floor since.
 
-   The laptop looks for a copy its pair opens in the floor, then in the slots,
-   and so does an unlock that holds no store key (§13.2 describes this scan).
-   A scan that finds none answers in one of three ways:
+   The laptop looks in the floor, then in the slots, for a copy that gives its
+   pair a store key, and so does an unlock that holds no store key (§13.2
+   describes this scan). A scan that opens no store key answers in one of
+   three ways:
 
    - a copy names Ana and a pair the laptop doesn't hold:
      `MemberKeysReplaced`;
-   - no copy names Ana, and the scan has seen a floor or a first slot:
-     `KeyUnavailable`, naming the key that sealed the newest floor the laptop
-     has read, or, while it has read no floor, the first slot it read;
-   - the store has neither a floor nor a first slot: `NotFound`.
+   - no copy names another of Ana's pairs, and the scan has seen a floor or a
+     first slot: `KeyUnavailable`, naming the key that sealed the newest floor
+     the laptop has read, or, while it has read no floor, the first slot it
+     read;
+   - the scan has seen neither a floor nor a first slot: `NotFound`.
 
    A later scan answers the same while storage is unchanged. The open
    installation keeps how far a scan got together with what it read on the
    way: whether a copy for another of Ana's pairs was there, that sealing
-   key, and any circle key a copy opened. The next scan reads on from there
-   and adds to what it kept, so it needn't read the whole sequence again
+   key, and any circle key a slot's copy opened. The next scan reads on from
+   there and adds to what it kept, so it needn't read the whole sequence again
    ([`second_scan_same_answer`](proofs/sequence/CovenSequence/JoinScan.lean)).
-   With the position alone, it would miss what the slots before it showed: a
-   replacement that slot 1 carried would be answered the second time as a
-   store that isn't there
+   Say the store has no floor and slot 1 carries a copy for Ana's other pair.
+   If the laptop kept the position alone, its second scan would start past
+   slot 1 and miss that copy. The laptop would then report `NotFound` where
+   its first scan reported `MemberKeysReplaced`
    ([`position_alone_changes_answer`](proofs/sequence/CovenSequence/JoinScan.lean)).
-   When the laptop's member gets another pair (§12.3), it drops what it kept,
-   which it read for the pairs it held before.
+   When the laptop itself makes a new pair for Ana (§12.3), the laptop drops
+   what its scans kept, because they looked for copies for its earlier pairs
+   alone.
 3. It checks the account it signed in with, or the S3 key it was given,
    against how history lets Ana reach storage. Her Dropbox account holds
    Household, so another account fails with `SyncError::StoreOwner` before the
@@ -5649,8 +5653,9 @@ to come
 A restoring or unlocking device does conclude something from such a copy
 (§13.1). History may already have bound that device's pair, so when it finds a
 copy for another pair of its member and none for its own, it reports that the
-other pair replaced its own. It keeps that it met such a copy with how far it
-got, so a later scan, which starts past the copy, reports the same.
+other pair replaced its own. The device records that it met such a copy,
+together with how far the scan got, so a later scan, which starts past the
+copy, reports the same.
 
 Declined tells the person that the invite ended and this device did not get
 in. In one rare case a join ends this way after Ana approved it. She approves
@@ -15936,8 +15941,8 @@ Write-ups explain each model and state its assumptions:
 | A join whose proven access is gone before its keys open ends as a declined one, whether or not its request is still there; keys that opened win over lost access, since the join is then a published store | `lost_access_ends`, `opened_wins_over_lost_access` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | A scan with no matching copies reaches the end, whatever copies for other pairs it meets; an absent request without its approving admission reports declined; a check whose copies open, in the admission's own slot, ends the join by publishing the store, never a wait | `no_copy_reaches_end`, `real_decline`, `approved_never_declined`, `opened_never_waits` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | Copies sealed to the member's other pairs change nothing a join reads from its scan, under any schedule of retention | `read_ofRequest`, `other_pairs_change_nothing` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
-| *Body.* A join that reads another pair's copy as its replacement fails while its approval is still to come, and so does a later check, which keeps that it met the copy | `other_pair_copy_is_no_replacement` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
-| *Body.* A restore's or an unlock's scan that opens no key answers the same when scanned again from what it kept, over unchanged storage, and keeps the same; kept without what the scan read, its position alone turns a replacement into a missing store or a missing key, and a missing key into a missing store | `second_scan_same_answer`, `position_alone_changes_answer` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.1 |
+| *Body.* A join that reads another pair's copy as its replacement fails while its approval is still to come, and so does a later check, because the phone still has the record that an earlier check met the copy | `other_pair_copy_is_no_replacement` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
+| *Body.* A restore or an unlock whose scan opens no key gives the same answer, and keeps the same, when it scans again from what it kept over unchanged storage. A second scan from the position alone reports a missing store or a missing key where the first reported a replacement, and a missing store where the first reported a missing key | `second_scan_same_answer`, `position_alone_changes_answer` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.1 |
 | A device approved, then replaced, finds no copy for its pair once the floor's `first` is past both admissions and its key has rotated: its join ends as declined | `replaced_past_the_floor_declines` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | A scan for a member's copies never reads past a damaged slot; recording no block, it reads past the slot once a later floor's `first` passes it, where stopping for good keeps reporting the slot | `damaged_not_passed`, `readOrDamage_undamaged`, `deleted_damage_recovers` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |
 | *Body.* A scan that stops for good at a damaged slot never finds the key a later floor carries | `stop_strands_scan` | `proofs/sequence/CovenSequence/JoinScan.lean` | §13.2 |

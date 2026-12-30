@@ -358,9 +358,8 @@ structure Kept where
   sealedWith : Option Nat
   deriving DecidableEq
 
-/-- What a restore or an unlock answers (coven.md §13.1). -/
+/-- What a restore or an unlock that finds no key answers (coven.md §13.1). -/
 inductive Answer where
-  | opened
   | replaced
   /-- The sequence is there, and no copy of the key `key` is for this pair. -/
   | lacksKey (key : Nat)
@@ -388,17 +387,18 @@ theorem read_advance (copy other : Nat → Bool) (view : View) (scan next : Scan
       exact ⟨rfl, by assumption⟩
   · cases advanced
 
-/-- One scan of unchanged storage from a kept value, with its answer and what
-it knows once it ends. `floorKey` is the floor's sealing key, `none` with no
-floor, and `slotKey` each kept slot's. A scan that opens a key keeps the value
-it started from. -/
+/-- One scan of unchanged storage from a kept value. `floorKey` is the floor's
+sealing key, `none` with no floor, and `slotKey` each kept slot's. A scan that
+finds no key gives its answer and what it keeps; one that opens a key gives
+`none`, and the value it started from stays the kept one. -/
 def restore (copy other : Nat → Bool) (view : View) (floorKey : Option Nat)
-    (slotKey : Nat → Nat) (kept : Kept) : Answer × Kept :=
+    (slotKey : Nat → Nat) (kept : Kept) : Option (Answer × Kept) :=
   match _h : read copy other view kept.scan with
-  | .key => (.opened, kept)
+  | .key => none
   | .endOfSequence past =>
     let sealedWith := floorKey.or kept.sealedWith
-    (answer past sealedWith, ⟨⟨max kept.scan.scanned view.first, false, past⟩, sealedWith⟩)
+    some (answer past sealedWith,
+      ⟨⟨max kept.scan.scanned view.first, false, past⟩, sealedWith⟩)
   | .advance next =>
     restore copy other view floorKey slotKey
       ⟨next, floorKey.or (kept.sealedWith.or (some (slotKey (max kept.scan.scanned view.first))))⟩
@@ -410,20 +410,21 @@ decreasing_by
 /-- **A second scan from the kept value answers as the first did** while
 storage is unchanged, and keeps the same value. -/
 theorem second_scan_same_answer (copy other : Nat → Bool) (view : View) (floorKey : Option Nat)
-    (slotKey : Nat → Nat) (kept : Kept)
-    (missing : (restore copy other view floorKey slotKey kept).1 ≠ .opened) :
-    restore copy other view floorKey slotKey (restore copy other view floorKey slotKey kept).2 =
-      restore copy other view floorKey slotKey kept := by
+    (slotKey : Nat → Nat) (kept next : Kept) (given : Answer)
+    (missing : restore copy other view floorKey slotKey kept = some (given, next)) :
+    restore copy other view floorKey slotKey next = some (given, next) := by
   induction kept using restore.induct copy other view floorKey slotKey with
   | case1 kept found =>
     rw [restore] at missing
     split at missing <;> simp_all
   | case2 kept past ended =>
     have first : restore copy other view floorKey slotKey kept =
-        (answer past (floorKey.or kept.sealedWith),
+        some (answer past (floorKey.or kept.sealedWith),
           ⟨⟨max kept.scan.scanned view.first, false, past⟩, floorKey.or kept.sealedWith⟩) := by
       rw [restore]
       split <;> simp_all
+    rw [first] at missing
+    cases missing
     have again : read copy other view ⟨max kept.scan.scanned view.first, false, past⟩ =
         .endOfSequence past := by
       simp only [read] at ended
@@ -438,20 +439,20 @@ theorem second_scan_same_answer (copy other : Nat → Bool) (view : View) (floor
       have same : max (max kept.scan.scanned view.first) view.first =
           max kept.scan.scanned view.first := by omega
       simp [read, noKey.2, same, atEnd]
-    rw [first, restore]
+    rw [restore]
     have keeps : floorKey.or (floorKey.or kept.sealedWith) = floorKey.or kept.sealedWith := by
       cases floorKey <;> rfl
     have same : max (max kept.scan.scanned view.first) view.first =
         max kept.scan.scanned view.first := by omega
     split <;> simp_all
-  | case3 kept next advanced ih =>
+  | case3 kept advancedTo advanced ih =>
     have step : restore copy other view floorKey slotKey kept =
         restore copy other view floorKey slotKey
-          ⟨next, floorKey.or (kept.sealedWith.or
+          ⟨advancedTo, floorKey.or (kept.sealedWith.or
             (some (slotKey (max kept.scan.scanned view.first))))⟩ := by
       rw [restore]
       split <;> simp_all
-    rw [step] at missing ⊢
+    rw [step] at missing
     exact ih missing
 
 /-- **Counterexample: a scan from the position alone forgets what it read.**
@@ -468,13 +469,14 @@ theorem position_alone_changes_answer :
     let start : Kept := ⟨⟨1, false, false⟩, none⟩
     let position : Kept := ⟨⟨4, false, false⟩, none⟩
     (restore none' replaced view none slotKey start =
-        (.replaced, ⟨⟨4, false, true⟩, some 7⟩) ∧
-      (restore none' replaced view none slotKey position).1 = .noStore) ∧
+        some (.replaced, ⟨⟨4, false, true⟩, some 7⟩) ∧
+      (restore none' replaced view none slotKey position).map (·.1) = some .noStore) ∧
     (restore none' replaced view (some 7) slotKey start =
-        (.replaced, ⟨⟨4, false, true⟩, some 7⟩) ∧
-      (restore none' replaced view (some 7) slotKey position).1 = .lacksKey 7) ∧
-    (restore none' none' view none slotKey start = (.lacksKey 7, ⟨⟨4, false, false⟩, some 7⟩) ∧
-      (restore none' none' view none slotKey position).1 = .noStore) := by
+        some (.replaced, ⟨⟨4, false, true⟩, some 7⟩) ∧
+      (restore none' replaced view (some 7) slotKey position).map (·.1) = some (.lacksKey 7)) ∧
+    (restore none' none' view none slotKey start =
+        some (.lacksKey 7, ⟨⟨4, false, false⟩, some 7⟩) ∧
+      (restore none' none' view none slotKey position).map (·.1) = some .noStore) := by
   simp [restore, read, answer]
 
 /-! ## A damaged slot
