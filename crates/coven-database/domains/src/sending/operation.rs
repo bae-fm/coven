@@ -1,6 +1,6 @@
 //! Durable operation records. Sync owns kinds and interprets their data (§11).
 
-use coven_database_base::operation_kind::{INVITE, PAIRING};
+use coven_database_base::operation_kind::{INVITE, PAIRING, STORAGE_SETUP};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{DbError, OperationId};
 
@@ -458,12 +458,14 @@ pub fn end_for_copy(db: &StoreSql, slot: coven_merge::Slot) -> Result<(), DbErro
     coven_database_base::device_reset::record_in_use(db, slot)
 }
 
-/// The app's operations still running, and the journal rows of invites and
-/// of the operations invites started, and of pairings.
+/// The operations the app's writes journaled that still run, and the journal
+/// rows of invites and of the operations invites started, and of pairings. A
+/// storage setup is listed for the app too, though a call started it: the
+/// setup ends itself (§20.8).
 pub fn journaled_for_good(db: &StoreSql) -> Result<(Vec<OperationId>, Vec<OperationId>), DbError> {
     let running = db.query(
-        "SELECT operation FROM _coven_app_operations WHERE outcome IS NULL ORDER BY operation",
-        [],
+        "SELECT a.operation FROM _coven_app_operations AS a JOIN _coven_operations AS o ON o.id=a.operation WHERE a.outcome IS NULL AND o.kind!=?1 ORDER BY a.operation",
+        [STORAGE_SETUP],
         |r| Ok(OperationId(r.get(0)?)),
     )?;
     let invites = db.query(

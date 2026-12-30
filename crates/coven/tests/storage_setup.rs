@@ -1,10 +1,11 @@
 //! A storage setup cut by the app being killed or by closing the store, then
-//! the store opened again (§11.6, Appendix F.4).
+//! the store opened again (§11.6, Appendix F.4), and a setup on a device that
+//! has stopped for good (§20.8).
 #![cfg(feature = "test-utils")]
 use coven::*;
 use coven_base::SetupHook;
 use coven_base::SetupStop;
-use coven_builder::test_support::Network;
+use coven_builder::test_support::{landed, Device, Network};
 use coven_foundation::clock::within;
 use coven_merge::slot;
 use coven_storage::{test_utils::MemoryStorage, ObjectPath, ObjectPrefix, Storage};
@@ -79,36 +80,16 @@ impl Phone {
         }
     }
 
-    /// The setups `coven_operations` lists, with their outcomes.
     async fn setups(&self) -> Vec<(OperationId, Option<StorageSetupOutcome>)> {
-        self.handle
-            .read(|sql| {
-                Ok::<_, CovenError>(sql.query(
-                    "SELECT operation,outcome FROM coven_operations \
-                     WHERE kind='StorageSetup' ORDER BY operation",
-                    [],
-                    |row| Ok((OperationId(row.get(0)?), row.get(1)?)),
-                )?)
-            })
-            .await
-            .unwrap()
+        setups(&self.handle).await
     }
 
-    /// The one setup listed, once it has ended.
     async fn ended(&self) -> StorageSetupOutcome {
-        let setups = self.setups().await;
-        assert_eq!(setups.len(), 1, "one setup is listed: {setups:?}");
-        let ending = self.handle.operation_outcome(setups[0].0);
-        tokio::time::timeout(coven_foundation::clock::HANG_GUARD, ending)
-            .await
-            .expect("the setup ends")
-            .unwrap()
+        ended(&self.handle).await
     }
 
-    /// Whether the setup's own credentials are still kept beside the
-    /// committed ones.
     fn candidate_kept(&self) -> bool {
-        self.app.store_keychain(self.directory.id()).setup_credentials().unwrap().is_some()
+        candidate_kept(&self.app, self.directory.id())
     }
 
     /// Whether slot 1, which creates the store, is in storage.
@@ -121,6 +102,38 @@ impl Phone {
     fn crash_at(&self, at: SetupStop) {
         self.handle.test_setup_hook(SetupHook::Crash(at));
     }
+}
+
+/// The setups `handle`'s `coven_operations` lists, with their outcomes.
+async fn setups(handle: &CovenHandle) -> Vec<(OperationId, Option<StorageSetupOutcome>)> {
+    handle
+        .read(|sql| {
+            Ok::<_, CovenError>(sql.query(
+                "SELECT operation,outcome FROM coven_operations \
+                 WHERE kind='StorageSetup' ORDER BY operation",
+                [],
+                |row| Ok((OperationId(row.get(0)?), row.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap()
+}
+
+/// The one setup `handle` lists, once it has ended.
+async fn ended(handle: &CovenHandle) -> StorageSetupOutcome {
+    let setups = setups(handle).await;
+    assert_eq!(setups.len(), 1, "one setup is listed: {setups:?}");
+    let ending = handle.operation_outcome(setups[0].0);
+    tokio::time::timeout(coven_foundation::clock::HANG_GUARD, ending)
+        .await
+        .expect("the setup ends")
+        .unwrap()
+}
+
+/// Whether a setup's own credentials are still kept beside the committed
+/// ones.
+fn candidate_kept(app: &Coven, store: StoreId) -> bool {
+    app.store_keychain(store).setup_credentials().unwrap().is_some()
 }
 
 /// Ana's phone is killed while setup checks Household's provider, before
@@ -321,4 +334,220 @@ coven_foundation::test_cases! {
     a_close_ends_a_setup_whose_request_is_never_answered;
     a_close_undoes_a_setup_before_its_point_of_no_return(false);
     a_close_leaves_a_setup_past_its_point_of_no_return_to_finish(true);
+}
+
+/// Ben's phone sets Household up again with the S3 key `key`.
+fn reconnect(
+    ben: &Device,
+    key: &str,
+) -> impl std::future::Future<Output = Result<StorageSetup, StorageSetupError>> {
+    let (handle, config, key) = (ben.handle.clone(), ben.storage.config(), key.to_owned());
+    async move { handle.setup_s3_storage(config, key, SecretText::new("secret".into()), |_| {}).await }
+}
+
+/// Open Ben's phone, which is closed, its sync not started.
+async fn open_ben(network: &mut Network) {
+    let ben = &network.devices[1];
+    let handle = network.reopen(ben).open(ben.store, |_| ()).await.unwrap();
+    network.devices[1].handle = handle;
+}
+
+/// Close Ben's phone and open it again.
+async fn reopen_ben(network: &mut Network) {
+    network.devices[1].handle.close().await.unwrap();
+    open_ben(network).await;
+}
+
+/// Open Ben's phone again without its storage credentials.
+async fn lose_bens_credentials(network: &mut Network) {
+    let ben = &network.devices[1];
+    ben.handle.close().await.unwrap();
+    ben.app.lose_storage_credentials(ben.store).unwrap();
+    open_ben(network).await;
+}
+
+/// Ana removes Ben, or his phone alone, as `removal` says.
+async fn remove_ben(network: &Network, removal: Removal) {
+    let ana = &network.devices[0].handle;
+    let members = ana.members().await.unwrap();
+    let ben = members.into_iter().find(|member| !member.is_self).expect("Ben is a member");
+    let journaled = match removal {
+        Removal::Member => ana.remove_member(&ben.id).await.unwrap(),
+        Removal::Device => ana.remove_device(ben.devices[0].id).await.unwrap().0,
+        Removal::NeverAdmitted => unreachable!("Ben joined"),
+    };
+    landed(ana, journaled).await;
+}
+
+/// Every setup Ben's phone lists ended as stopped by `stop`, and it keeps no
+/// setup's credentials.
+async fn assert_stopped(ben: &Device, stop: DeviceStop) {
+    let setups = setups(&ben.handle).await;
+    assert!(!setups.is_empty());
+    for (_, outcome) in &setups {
+        assert_eq!(*outcome, Some(StorageSetupOutcome::Stopped(stop)), "{setups:?}");
+    }
+    assert!(!candidate_kept(&ben.app, ben.store));
+}
+
+/// The setup fails with `Removed`, as does the next, and each ends as stopped
+/// by `removal`.
+async fn assert_removed(
+    ben: &Device,
+    setup: Result<StorageSetup, StorageSetupError>,
+    removal: Removal,
+) {
+    assert!(matches!(setup, Err(StorageSetupError::Removed)), "{setup:?}");
+    assert_stopped(ben, DeviceStop::Removed(removal)).await;
+    let again = reconnect(ben, "member-1").await;
+    assert!(matches!(again, Err(StorageSetupError::Removed)), "{again:?}");
+    assert_stopped(ben, DeviceStop::Removed(removal)).await;
+}
+
+/// Ana removes Ben, or his phone alone, while it is off and without its
+/// credentials. Ben enters his key again: the setup reads the removal before
+/// its point of no return, ends as stopped and says so.
+async fn a_reconnect_that_reads_the_removal_reports_it(removal: Removal) {
+    let mut network = Network::new(2).await;
+    lose_bens_credentials(&mut network).await;
+    remove_ben(&network, removal).await;
+    let ben = &network.devices[1];
+    let setup = reconnect(ben, "member-1").await;
+    assert_removed(ben, setup, removal).await;
+    network.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_reconnect_that_reads_the_removal_reports_it;
+    a_reconnect_by_a_removed_member_reads_the_removal(Removal::Member);
+    a_reconnect_by_a_removed_device_reads_the_removal(Removal::Device);
+}
+
+/// Ana replaces Ben's keys while his phone is off and without its
+/// credentials. The setup reads the replacement and ends as stopped.
+#[tokio::test]
+async fn a_reconnect_that_reads_a_replacement_ends_as_stopped() {
+    let mut network = Network::new(2).await;
+    lose_bens_credentials(&mut network).await;
+    let ana = &network.devices[0].handle;
+    let members = ana.members().await.unwrap();
+    let ben = members.into_iter().find(|member| !member.is_self).expect("Ben is a member");
+    let prepared = coven_crypto::MemberKeys::generate().unwrap();
+    let journaled = ana.replace_member_keys_for(&ben.id, prepared.public_keys()).await.unwrap();
+    landed(ana, journaled).await;
+
+    let ben = &network.devices[1];
+    for _ in 0..2 {
+        let setup = reconnect(ben, "member-1").await;
+        assert!(matches!(setup, Err(StorageSetupError::Internal(_))), "{setup:?}");
+        assert_stopped(ben, DeviceStop::MemberKeysReplaced).await;
+    }
+    network.close().await;
+}
+
+/// Ben's phone is killed once a reconnect has passed its point of no return,
+/// and Ana then removes him. Starting sync reads the removal: the setup ends
+/// in that session. A connection that setup had committed stays.
+async fn a_setup_cut_past_its_point_ends_when_its_device_was_removed(at: SetupStop) {
+    let mut network = Network::new(2).await;
+    lose_bens_credentials(&mut network).await;
+    let ben = &network.devices[1];
+    ben.handle.test_setup_hook(SetupHook::Crash(at));
+    reconnect(ben, "member-1").await.unwrap_err();
+    remove_ben(&network, Removal::Member).await;
+    reopen_ben(&mut network).await;
+
+    let ben = &network.devices[1];
+    ben.handle.start_sync().await.unwrap();
+    let stopped = StorageSetupOutcome::Stopped(DeviceStop::Removed(Removal::Member));
+    assert_eq!(ended(&ben.handle).await, stopped, "{at:?}");
+    ben.handle.test_parked().await;
+    let state = ben.handle.test_sync_status().latest().await.state;
+    assert!(matches!(state, SyncState::Removed { removal: Removal::Member, .. }), "{state:?}");
+    let committed = ben.app.store_keychain(ben.store).storage_credentials().unwrap();
+    assert_eq!(committed.is_some(), at == SetupStop::Committed, "{at:?}");
+    assert!(!candidate_kept(&ben.app, ben.store), "{at:?}");
+    let again = reconnect(ben, "member-1").await;
+    assert_removed(ben, again, Removal::Member).await;
+    network.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_setup_cut_past_its_point_ends_when_its_device_was_removed;
+    a_setup_cut_before_its_claim_ends_when_its_device_was_removed(SetupStop::Claiming);
+    a_setup_cut_after_its_commit_ends_when_its_device_was_removed(SetupStop::Committed);
+}
+
+/// Ben's phone is killed once a reconnect has passed its point of no return.
+/// Ana removes him and writes a floor past the removal while his phone holds
+/// no store key. Unlocking finishes the setup, whose scan finds the removal.
+#[tokio::test]
+async fn a_setup_cut_past_its_point_ends_when_the_scan_finds_the_removal() {
+    let mut network = Network::new(2).await;
+    let ben = &network.devices[1];
+    ben.handle.test_setup_hook(SetupHook::Crash(SetupStop::Claiming));
+    reconnect(ben, "member-1").await.unwrap_err();
+    reopen_ben(&mut network).await;
+    network.remove_past_a_floor(1).await;
+
+    let ben = &network.devices[1];
+    let unlocked = ben.handle.unlock_store_key().await;
+    assert!(matches!(unlocked, Err(StoreKeyUnlockError::Removed)), "{unlocked:?}");
+    assert_stopped(ben, DeviceStop::Removed(Removal::Member)).await;
+    assert!(ben.app.store_keychain(ben.store).storage_credentials().unwrap().is_some());
+    let again = reconnect(ben, "member-1").await;
+    assert_removed(ben, again, Removal::Member).await;
+    network.close().await;
+}
+
+/// Ben's phone reconnects with another key, and Ana's removal of him lands
+/// after setup has passed its point of no return: before the claim of `Set
+/// access` reads forward, or, with `claim_held`, after it, taking the slot the
+/// claim was about to fill. Either way the setup ends as stopped.
+async fn a_removal_after_the_point_ends_the_reconnect_as_stopped(
+    removal: Removal,
+    claim_held: bool,
+) {
+    let mut network = Network::new(2).await;
+    lose_bens_credentials(&mut network).await;
+    let ben = &network.devices[1];
+    let (entered, entering) = tokio::sync::oneshot::channel();
+    let (resume, resumed) = tokio::sync::oneshot::channel();
+    let at = SetupStop::Claiming;
+    ben.handle.test_setup_hook(SetupHook::Pause { at, entered, resume: resumed });
+    let setup = reconnect(ben, "another-key");
+    tokio::pin!(setup);
+    tokio::select! {
+        result = &mut setup => panic!("setup ended before claiming: {result:?}"),
+        entered = within(entering) => entered.expect("setup claims").unwrap(),
+    }
+    if claim_held {
+        let (asked, asking) = tokio::sync::oneshot::channel();
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        // The next object the setup creates is the slot it claims.
+        ben.storage.hold_next_creation(ObjectPrefix::all(ben.store), asked, answered).await;
+        resume.send(()).unwrap();
+        tokio::select! {
+            result = &mut setup => panic!("setup ended with its claim held: {result:?}"),
+            asked = within(asking) => asked.expect("setup claims a slot").unwrap(),
+        }
+        remove_ben(&network, removal).await;
+        answer.send(()).unwrap();
+    } else {
+        remove_ben(&network, removal).await;
+        resume.send(()).unwrap();
+    }
+    let setup = within(setup).await.expect("the setup ends");
+    assert_removed(ben, setup, removal).await;
+    network.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_removal_after_the_point_ends_the_reconnect_as_stopped;
+    a_reconnect_that_reads_its_members_removal_past_its_point_reports_it(Removal::Member, false);
+    a_reconnect_whose_claim_loses_its_slot_to_its_members_removal_ends_as_stopped(Removal::Member, true);
+    a_reconnect_whose_claim_loses_its_slot_to_its_devices_removal_ends_as_stopped(Removal::Device, true);
 }

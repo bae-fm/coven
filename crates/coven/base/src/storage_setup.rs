@@ -4,15 +4,41 @@
 //! cancel or a failure undoes it, and opening the store undoes one a crash
 //! cut. Past that point it finishes: in the call, or after a crash in the
 //! first connection attempt, with the credentials it kept. Only finishing
-//! commits the connection.
+//! commits the connection. A claim refused past the point ends it, and so
+//! does a stop for good on either side of it.
 
 use super::*;
-use coven_database::StorageSetupOutcome;
+use crate::error::reported_stop;
+use coven_database::{DeviceStop, StorageSetupOutcome};
 use coven_storage::CheckEnd;
-use coven_sync::SetupJournal;
+use coven_sync::{DeviceIdEvidence, SetupJournal};
 #[cfg(any(test, feature = "test-utils"))]
 use setup_run::{crashed, SetupHook};
-use setup_run::{SetupCall, SetupCancellation, SetupStop};
+use setup_run::{SetupCall, SetupCancellation, SetupFailure, SetupStop};
+
+/// How a setup past its point of no return ended with no connection, and the
+/// error that says why.
+pub(super) enum SetupEnd {
+    /// A claim was refused before it landed, which is about this setup alone.
+    Refused(SyncError),
+    /// The device has stopped for good, whatever it connects with.
+    Stopped(SyncError),
+}
+
+impl SetupEnd {
+    fn map(self, change: impl FnOnce(SyncError) -> SyncError) -> Self {
+        match self {
+            Self::Refused(error) => Self::Refused(change(error)),
+            Self::Stopped(error) => Self::Stopped(change(error)),
+        }
+    }
+
+    fn into_error(self) -> SyncError {
+        match self {
+            Self::Refused(error) | Self::Stopped(error) => error,
+        }
+    }
+}
 
 /// The connections a setup past its point of no return finishes on: the
 /// store's, which it commits, and the one its own requests go through.
@@ -60,25 +86,26 @@ impl StorageConnections {
 
     /// Run setup's `steps` under `journal`. A failure before the point of no
     /// return undoes setup. One after it leaves setup finishing, unless a
-    /// refusal undid it: the connection the store had closes, and an attempt
-    /// starts that finishes setup as it connects (§11.6; `SetupConnection`
-    /// in the sequence proofs).
+    /// refusal or a stop for good ended it: the connection the store had
+    /// closes, and an attempt starts that finishes setup as it connects
+    /// (§11.6; `SetupConnection` in the sequence proofs).
     pub(super) async fn run_setup<T>(
         self: &Arc<Self>,
         mut journal: SetupJournal,
-        steps: impl AsyncFnOnce(&mut SetupJournal) -> Result<T, StorageSetupError>,
+        steps: impl AsyncFnOnce(&mut SetupJournal) -> Result<T, SetupFailure>,
     ) -> Result<T, StorageSetupError> {
-        let error = match steps(&mut journal).await {
+        let failure = match steps(&mut journal).await {
             Ok(done) => return Ok(done),
-            Err(error) => error,
+            Err(failure) => failure,
         };
         #[cfg(any(test, feature = "test-utils"))]
-        if crashed(&error) {
-            return Err(error);
+        if crashed(&failure.error) {
+            return Err(failure.error);
         }
         if journal.location().is_none() {
-            return Err(self.runs.undo_setup(&journal, error).await);
+            return Err(self.runs.undo_setup(&journal, failure).await);
         }
+        let error = failure.error;
         if self.runs.setup_finishing() {
             let closed = self.disconnect(&mut *self.live.lock().await).await;
             if let Err(cleanup) = SyncError::after_cleanup(closed, self.start_locked().await) {
@@ -106,7 +133,7 @@ impl StorageConnections {
         sign_in: Option<Arc<SessionSignIn>>,
         waits: SetupWaits,
         progress: &mut ProgressReport<StorageSetupStep>,
-    ) -> Result<StorageSetup, StorageSetupError> {
+    ) -> Result<StorageSetup, SetupFailure> {
         progress.begin(StorageSetupStep::Connecting, 1);
         let credentials = auth.credentials();
         let storage = self
@@ -132,7 +159,7 @@ impl StorageConnections {
             check_provider(&setup, &self.state, path, || self.runs.check_cancel().is_err());
         match checked.await.map_err(setup_error)? {
             Ok(CheckEnd::Passed) => {}
-            Ok(CheckEnd::Stopped) => return Err(StorageSetupError::Cancelled),
+            Ok(CheckEnd::Stopped) => return Err(StorageSetupError::Cancelled.into()),
             Err(error) => return Err(error.into()),
         }
         progress.done(1);
@@ -152,8 +179,8 @@ impl StorageConnections {
             // Loading claims nothing, so a cancel still undoes setup.
             tokio::select! {
                 biased;
-                () = self.runs.cancelled() => return Err(StorageSetupError::Cancelled),
-                loaded = loading => loaded.map_err(setup_error)?,
+                () = self.runs.cancelled() => return Err(StorageSetupError::Cancelled.into()),
+                loaded = loading => loaded.map_err(SetupFailure::reading)?,
             }
         }
         self.runs.pass_point(journal, config.clone()).await?;
@@ -172,7 +199,7 @@ impl StorageConnections {
                 progress,
             )
             .await
-            .and_then(|claimed| claimed)
+            .and_then(|claimed| claimed.map_err(SetupEnd::into_error))
             .map_err(setup_error)?;
         Ok(StorageSetup {
             connection: ConnectedStorage { storage: config, key_state: StoreKeyState::Available },
@@ -183,13 +210,13 @@ impl StorageConnections {
     /// Finish a setup that a failure or a crash left past its point of no
     /// return, connecting with the credentials it kept, as the next
     /// connection does (§11.6). An OAuth sign-in refreshes in this session's
-    /// custody until finishing commits it. The inner error is the refusal of
-    /// a claim that undid setup.
+    /// custody until finishing commits it. The inner error says how setup
+    /// ended with no connection.
     pub(super) async fn resume_setup(
         &self,
         live: &mut ConnectionState,
         journal: SetupJournal,
-    ) -> Result<Result<(), SyncError>, SyncError> {
+    ) -> Result<Result<(), SetupEnd>, SyncError> {
         let location = journal
             .location()
             .ok_or(DbError::Invariant { what: "a finishing setup is past its point of no return" })?
@@ -241,9 +268,9 @@ impl StorageConnections {
     /// journal row with its outcome and install `sync`. With `starting`, the
     /// owner of this connection, start its loop and follow the location's
     /// account (§11.6, §6.7). A reconnect resumed after a crash catches up
-    /// first, when `catch_up`. A claim refused before it landed undoes
-    /// setup: the inner error is that refusal, and the outer one any other
-    /// failure, which may leave setup finishing.
+    /// first, when `catch_up`. A claim refused before it landed undoes setup,
+    /// and a stop for good ends it: the inner error says which, and the outer
+    /// one is any other failure, which may leave setup finishing.
     #[expect(
         clippy::too_many_arguments,
         reason = "the call and a crash's resumption differ in each"
@@ -260,7 +287,7 @@ impl StorageConnections {
         catch_up: bool,
         starting: Option<&Arc<Self>>,
         progress: &mut ProgressReport<StorageSetupStep>,
-    ) -> Result<Result<SecretText, SyncError>, SyncError> {
+    ) -> Result<Result<SecretText, SetupEnd>, SyncError> {
         let location = journal
             .location()
             .ok_or(DbError::Invariant { what: "a finishing setup is past its point of no return" })?
@@ -271,8 +298,8 @@ impl StorageConnections {
         let FinishingConnections { storage, setup } = candidate;
         let access = member_access(&credentials, &setup).await?;
         // The old provider remains installed until every fallible step
-        // succeeds. Its stopped or started state survives a refused claim;
-        // after any other failure, `run_setup` closes it.
+        // succeeds. Its stopped or started state survives a claim that ends
+        // setup; after any other failure, `run_setup` closes it.
         let prepared = Self::with_passes_held(live, async {
             let claimed = if journal.creating() {
                 progress.begin(StorageSetupStep::CreatingStore, 1);
@@ -285,10 +312,7 @@ impl StorageConnections {
             };
             let slot = match claimed {
                 Ok(slot) => slot,
-                Err(error) if refused(&error) => {
-                    return self.runs.refuse_setup(journal, error).await.map(Err)
-                }
-                Err(error) => return Err(error),
+                Err(error) => return self.end_unclaimed(journal, error).await.map(Err),
             };
             self.runs.reached(SetupStop::Created).await?;
             let (commit, restore_code) = self
@@ -304,8 +328,9 @@ impl StorageConnections {
         .await;
         let (slot, restore_code) = match prepared? {
             Ok(claimed) => claimed,
-            // The claim is refused: the earlier connection's passes go on.
-            Err(refusal) => return Ok(Err(Self::resume_passes(live, refusal))),
+            // Setup ended with nothing claimed: the earlier connection's
+            // passes go on.
+            Err(ended) => return Ok(Err(ended.map(|error| Self::resume_passes(live, error)))),
         };
         let outcome = match slot {
             Some(slot) => StorageSetupOutcome::Landed(slot),
@@ -348,6 +373,47 @@ impl StorageConnections {
         deleted.map_err(SyncError::from)?;
         folders_ended?;
         Ok(Ok(restore_code))
+    }
+
+    /// What a claim that failed with `error`, past the point of no return,
+    /// leaves. A stop for good ends setup, and so does a refusal (§11.6,
+    /// §20.8). Any other failure is the outer error, and leaves setup
+    /// finishing.
+    async fn end_unclaimed(
+        &self,
+        journal: &SetupJournal,
+        error: SyncError,
+    ) -> Result<SetupEnd, SyncError> {
+        if let Some(stop) = reported_stop(&error) {
+            return self.runs.stop_setup(journal, stop, error).await.map(SetupEnd::Stopped);
+        }
+        if !refused(&error) {
+            return Err(error);
+        }
+        // The device's removal can take the slot of the claim: reading on,
+        // setup then finds that the applied state refuses the change (§20.8).
+        if matches!(error, SyncError::Rejected(_)) {
+            if let Some(stop) = self.database.device_stop().await? {
+                let stopped = self.stop_error(stop)?;
+                return self.runs.stop_setup(journal, stop, stopped).await.map(SetupEnd::Stopped);
+            }
+        }
+        self.runs.refuse_setup(journal, error).await.map(SetupEnd::Refused)
+    }
+
+    /// The error that reports `stop`, which the applied state shows.
+    fn stop_error(&self, stop: DeviceStop) -> Result<SyncError, SyncError> {
+        Ok(match stop {
+            DeviceStop::Removed(removal) => SyncError::Removed(removal),
+            DeviceStop::Replaced => SyncError::DeviceIdInUse(DeviceIdEvidence::Replaced),
+            DeviceStop::MemberKeysReplaced => {
+                let identity = self.identity.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+                SyncError::MemberKeysReplaced { member: identity.member(), by: None }
+            }
+            DeviceStop::Copied => {
+                return Err(DbError::Invariant { what: "the applied state shows no copy" }.into())
+            }
+        })
     }
 
     /// Create the store, once its location is claimed where it holds one

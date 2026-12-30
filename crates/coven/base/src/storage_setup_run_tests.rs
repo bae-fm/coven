@@ -2,9 +2,9 @@
 //! database and a keychain alone (§11.6).
 
 use super::*;
-use crate::test_support::TestStore;
+use crate::test_support::{StoreFixture, TestStore};
 use coven_crypto::custody::Keychain;
-use coven_database::StorageSetupOutcome;
+use coven_database::{DeviceStop, Removal, StorageSetupOutcome};
 
 /// A store's setup runs, with what they keep.
 struct Fixture {
@@ -154,4 +154,40 @@ async fn settle_opened_undoes_a_run_cut_before_its_point_and_keeps_one_cut_past_
     assert!(settle_opened(&f.store.database, &f.keychain).await.unwrap());
     assert!(f.keeps_credentials());
     assert!(f.running().await);
+}
+
+/// Ana's phone applied the removal of this device and crashed before a
+/// reconnect's setup had ended. Opening the store ends the setup as stopped,
+/// on either side of its point of no return.
+#[tokio::test]
+async fn settle_opened_ends_a_reconnect_on_a_stopped_device_as_stopped() {
+    for past_point in [false, true] {
+        let f = StoreFixture::synced_on_s3().await;
+        let retired = f.connections.retire().await;
+        assert!(matches!(retired, Err(SyncError::Removed(Removal::Device))), "{retired:?}");
+        let keychain = Arc::new(f.store_keychain());
+        let mut journal = SetupJournal::start(&f.database, false).await.unwrap();
+        keychain.set_setup_credentials(&StorageCredentials::CloudKit.encode().unwrap()).unwrap();
+        if past_point {
+            journal.claim(&f.database, location()).await.unwrap();
+        }
+
+        assert!(!settle_opened(&f.database, &keychain).await.unwrap(), "{past_point}");
+        assert!(keychain.setup_credentials().unwrap().is_none(), "{past_point}");
+        let id = journal.id();
+        let outcome = f
+            .database
+            .read(move |sql| {
+                Ok::<_, DbError>(sql.query_row(
+                    "SELECT outcome FROM coven_operations WHERE operation=?1",
+                    [id.0],
+                    |row| row.get::<_, Option<StorageSetupOutcome>>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        let stopped = StorageSetupOutcome::Stopped(DeviceStop::Removed(Removal::Device));
+        assert_eq!(outcome, Some(stopped), "{past_point}");
+        f.close().await;
+    }
 }

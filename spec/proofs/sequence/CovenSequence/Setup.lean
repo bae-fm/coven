@@ -19,6 +19,9 @@ no return (spec §11.6):
   refused only where every claim it sent targets a slot another device holds,
   so nothing of it can still land.
 - The connection is committed only once its claim has landed.
+- A device that stops for good, as one whose member was removed does, ends
+  setup from any phase. A stopped setup may have committed its connection,
+  and a claim it sent may still land.
 
 Test objects and probes setup writes while it checks are space, not state:
 no claim or commit depends on them, so they are not modelled.
@@ -48,9 +51,19 @@ inductive Phase where
   | landed (n : Nat)
   deriving DecidableEq
 
+/-- The slot of the claim setup has sent and not lost, if it has one. -/
+def Phase.claimed : Phase → Option Nat
+  | .claiming n => some n
+  | .landed n => some n
+  | .checking => none
+  | .retry => none
+
 inductive Result where
   | landed (n : Nat)
   | undone
+  /-- The device stopped for good, `claimed` being the slot of the claim
+  setup had sent and not lost. -/
+  | stopped (claimed : Option Nat)
   deriving DecidableEq
 
 structure World where
@@ -116,6 +129,10 @@ inductive Step (allowed : Store Bytes → Nat → Bool) (fault : Fault) : World 
   | complete (w : World) (n : Nat) (hj : w.journal = some (.landed n))
       (hc : w.committed = true) :
       Step allowed fault w { w with journal := none, result := some (.landed n) }
+  /-- The device stops for good, in any phase: setup ends, and keeps what it
+  committed. -/
+  | stop (w : World) (p : Phase) (hj : w.journal = some p) :
+      Step allowed fault w { w with journal := none, result := some (.stopped p.claimed) }
 
 inductive Steps (allowed : Store Bytes → Nat → Bool) (fault : Fault) : World → World → Prop
   | refl (w : World) : Steps allowed fault w w
@@ -142,19 +159,23 @@ def Own (s : Store Bytes) (n : Nat) : Prop := s n = some (.ours n)
 structure Inv (w : World) : Prop where
   /-- Setup's bytes appear only at the slot they name. -/
   ours_here : ∀ n m, w.slots n = some (.ours m) → m = n
-  /-- A claim in flight is the one being claimed, or targets a filled slot,
-  where create-once refuses it. -/
-  inflight_ok : ∀ m, m ∈ w.inflight → w.journal = some (.claiming m) ∨ w.slots m ≠ none
-  /-- Setup's bytes are at a slot only while claiming it, or once landed there. -/
+  /-- A claim in flight is the one being claimed, or the one a stop left
+  unsettled, or targets a filled slot, where create-once refuses it. -/
+  inflight_ok : ∀ m, m ∈ w.inflight →
+    w.journal = some (.claiming m) ∨ w.result = some (.stopped (some m)) ∨ w.slots m ≠ none
+  /-- Setup's bytes are at a slot only while claiming it, once landed there,
+  or where a stop left its claim. -/
   own_phase : ∀ n, Own w.slots n →
-    w.journal = some (.claiming n) ∨ w.journal = some (.landed n) ∨ w.result = some (.landed n)
+    w.journal = some (.claiming n) ∨ w.journal = some (.landed n) ∨
+      w.result = some (.landed n) ∨ w.result = some (.stopped (some n))
   /-- A landed setup's bytes are at its slot. -/
   landed_own : ∀ n, (w.journal = some (.landed n) ∨ w.result = some (.landed n)) → Own w.slots n
   /-- Checking, setup has sent nothing and committed nothing. -/
   checking_clean : w.journal = some .checking → w.inflight = [] ∧ w.committed = false
   /-- The connection is committed only once the claim has landed. -/
   committed_landed : w.committed = true →
-    ∃ n, w.journal = some (.landed n) ∨ w.result = some (.landed n)
+    ∃ n, w.journal = some (.landed n) ∨ w.result = some (.landed n) ∨
+      (w.result = some (.stopped (some n)) ∧ Own w.slots n)
   /-- A result belongs to an ended journal. -/
   result_done : w.result ≠ none → w.journal = none
 
@@ -193,6 +214,15 @@ theorem own_create_keeps {s : Store Bytes} {n k : Nat} {b : Bytes} (h : Own s k)
     Own (create s n b) k := by
   unfold Own at h ⊢; exact create_extends s n b k _ h
 
+/-- A connection that was committed stays accounted for as slots fill. -/
+theorem committed_create {w : World} (hi : Inv w) (n : Nat) (b : Bytes) (hc : w.committed = true) :
+    ∃ k, w.journal = some (.landed k) ∨ w.result = some (.landed k) ∨
+      (w.result = some (.stopped (some k)) ∧ Own (create w.slots n b) k) := by
+  obtain ⟨k, h | h | h⟩ := hi.committed_landed hc
+  · exact ⟨k, Or.inl h⟩
+  · exact ⟨k, Or.inr (Or.inl h)⟩
+  · exact ⟨k, Or.inr (Or.inr ⟨h.1, own_create_keeps h.2⟩)⟩
+
 /-- **Every step keeps the invariant.** -/
 theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
     (st : Step allowed .none w w') (hi : Inv w) : Inv w' := by
@@ -202,7 +232,7 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
     have hclean := hi.checking_clean hj
     refine ⟨hi.ours_here, fun m hm => by simp [hclean.1] at hm, fun n hn => ?_,
       fun n hn => by simp at hn, fun h => by simp at h, fun hc => ?_, fun _ => rfl⟩
-    · rcases hi.own_phase n hn with h | h | h <;> simp [hj, hres] at h
+    · rcases hi.own_phase n hn with h | h | h | h <;> simp [hj, hres] at h
     · simp [hclean.2] at hc
   | lateCancel n hf => cases hf
   | claim n hj hn hhead hv =>
@@ -213,16 +243,19 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
     · simp only [List.mem_cons] at hm
       rcases hm with rfl | hm
       · exact Or.inl rfl
-      · rcases hi.inflight_ok m hm with h | h
+      · rcases hi.inflight_ok m hm with h | h | h
         · rcases hj with h' | h' <;> rw [h'] at h <;> cases h
-        · exact Or.inr h
-    · rcases hi.own_phase k hk with h | h | h
+        · simp [hres] at h
+        · exact Or.inr (Or.inr h)
+    · rcases hi.own_phase k hk with h | h | h | h
       · rcases hj with h' | h' <;> rw [h'] at h <;> cases h
       · rcases hj with h' | h' <;> rw [h'] at h <;> cases h
       · simp [hres] at h
+      · simp [hres] at h
     · simp [hres] at hk
-    · rcases hi.committed_landed hc with ⟨k, h | h⟩
+    · rcases hi.committed_landed hc with ⟨k, h | h | h⟩
       · rcases hj with h' | h' <;> rw [h'] at h <;> cases h
+      · simp [hres] at h
       · simp [hres] at h
   | resend n hj =>
     refine ⟨hi.ours_here, fun m hm => ?_, hi.own_phase, hi.landed_own,
@@ -233,19 +266,21 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
     · exact hi.inflight_ok m hm
   | land n hn =>
     refine ⟨ours_create hi n _ (fun m h => by cases h; rfl), fun m hm => ?_, fun k hk => ?_,
-      fun k hk => own_create_keeps (hi.landed_own k hk), fun h => ?_, hi.committed_landed,
+      fun k hk => own_create_keeps (hi.landed_own k hk), fun h => ?_, committed_create hi n _,
       hi.result_done⟩
-    · rcases hi.inflight_ok m (List.mem_of_mem_erase hm) with h | h
+    · rcases hi.inflight_ok m (List.mem_of_mem_erase hm) with h | h | h
       · exact Or.inl h
-      · exact Or.inr (filled_create _ _ _ _ h)
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr (filled_create _ _ _ _ h))
     · unfold Own at hk
       simp only at hk ⊢
       by_cases hkn : k = n
       · subst hkn
         cases hs : w.slots k with
         | none =>
-          rcases hi.inflight_ok k hn with h | h
+          rcases hi.inflight_ok k hn with h | h | h
           · exact Or.inl h
+          · exact Or.inr (Or.inr (Or.inr h))
           · exact absurd hs h
         | some x =>
           rw [Claim.create_self_some _ hs] at hk
@@ -254,11 +289,12 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
     · have := (hi.checking_clean h).1; simp [this] at hn
   | other n x =>
     refine ⟨ours_create hi n _ (fun m h => by cases h), fun m hm => ?_, fun k hk => ?_,
-      fun k hk => own_create_keeps (hi.landed_own k hk), hi.checking_clean, hi.committed_landed,
+      fun k hk => own_create_keeps (hi.landed_own k hk), hi.checking_clean, committed_create hi n _,
       hi.result_done⟩
-    · rcases hi.inflight_ok m hm with h | h
+    · rcases hi.inflight_ok m hm with h | h | h
       · exact Or.inl h
-      · exact Or.inr (filled_create _ _ _ _ h)
+      · exact Or.inr (Or.inl h)
+      · exact Or.inr (Or.inr (filled_create _ _ _ _ h))
     · unfold Own at hk
       simp only at hk ⊢
       by_cases hkn : k = n
@@ -273,50 +309,59 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
     have hres := result_none hi hj
     refine ⟨hi.ours_here, fun m hm => ?_, fun k hk => ?_, fun k hk => ?_,
       fun h => by simp at h, fun hc => ?_, fun h => by simp [hres] at h⟩
-    · rcases hi.inflight_ok m hm with h | h
-      · rw [hj] at h; cases h; exact Or.inr (by simp [hs])
-      · exact Or.inr h
-    · rcases hi.own_phase k hk with h | h | h
+    · rcases hi.inflight_ok m hm with h | h | h
+      · rw [hj] at h; cases h; exact Or.inr (Or.inr (by simp [hs]))
+      · simp [hres] at h
+      · exact Or.inr (Or.inr h)
+    · rcases hi.own_phase k hk with h | h | h | h
       · rw [hj] at h; cases h; exact Or.inr (Or.inl rfl)
       · rw [hj] at h; cases h
+      · simp [hres] at h
       · simp [hres] at h
     · rcases hk with h | h
       · cases h; exact hs
       · simp [hres] at h
-    · rcases hi.committed_landed hc with ⟨k, h | h⟩
+    · rcases hi.committed_landed hc with ⟨k, h | h | h⟩
       · rw [hj] at h; cases h
+      · simp [hres] at h
       · simp [hres] at h
   | lost n x hj hs =>
     have hres := result_none hi hj
     refine ⟨hi.ours_here, fun m hm => ?_, fun k hk => ?_, fun k hk => ?_,
       fun h => by simp at h, fun hc => ?_, fun h => by simp [hres] at h⟩
-    · rcases hi.inflight_ok m hm with h | h
-      · rw [hj] at h; cases h; exact Or.inr (by simp [hs])
-      · exact Or.inr h
-    · rcases hi.own_phase k hk with h | h | h
+    · rcases hi.inflight_ok m hm with h | h | h
+      · rw [hj] at h; cases h; exact Or.inr (Or.inr (by simp [hs]))
+      · simp [hres] at h
+      · exact Or.inr (Or.inr h)
+    · rcases hi.own_phase k hk with h | h | h | h
       · rw [hj] at h; cases h; unfold Own at hk; rw [hs] at hk; cases hk
       · rw [hj] at h; cases h
+      · simp [hres] at h
       · simp [hres] at h
     · rcases hk with h | h
       · simp at h
       · simp [hres] at h
-    · rcases hi.committed_landed hc with ⟨k, h | h⟩
+    · rcases hi.committed_landed hc with ⟨k, h | h | h⟩
       · rw [hj] at h; cases h
+      · simp [hres] at h
       · simp [hres] at h
   | refuse n hj hhead hv =>
     have hres := result_none hi hj
     refine ⟨hi.ours_here, fun m hm => ?_, fun k hk => ?_, fun k hk => ?_,
       fun h => by simp at h, fun hc => ?_, fun _ => rfl⟩
-    · rcases hi.inflight_ok m hm with h | h
+    · rcases hi.inflight_ok m hm with h | h | h
       · rw [hj] at h; cases h
-      · exact Or.inr h
-    · rcases hi.own_phase k hk with h | h | h
+      · simp [hres] at h
+      · exact Or.inr (Or.inr h)
+    · rcases hi.own_phase k hk with h | h | h | h
       · rw [hj] at h; cases h
       · rw [hj] at h; cases h
       · simp [hres] at h
+      · simp [hres] at h
     · rcases hk with h | h <;> simp at h
-    · rcases hi.committed_landed hc with ⟨k, h | h⟩
+    · rcases hi.committed_landed hc with ⟨k, h | h | h⟩
       · rw [hj] at h; cases h
+      · simp [hres] at h
       · simp [hres] at h
   | commit n hj =>
     refine ⟨hi.ours_here, hi.inflight_ok, hi.own_phase, hi.landed_own,
@@ -324,17 +369,41 @@ theorem step_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
   | complete n hj hc =>
     have hres := result_none hi hj
     refine ⟨hi.ours_here, fun m hm => ?_, fun k hk => ?_, fun k hk => ?_,
-      fun h => by simp at h, fun _ => ⟨n, Or.inr rfl⟩, fun _ => rfl⟩
-    · rcases hi.inflight_ok m hm with h | h
+      fun h => by simp at h, fun _ => ⟨n, Or.inr (Or.inl rfl)⟩, fun _ => rfl⟩
+    · rcases hi.inflight_ok m hm with h | h | h
       · rw [hj] at h; cases h
-      · exact Or.inr h
-    · rcases hi.own_phase k hk with h | h | h
+      · simp [hres] at h
+      · exact Or.inr (Or.inr h)
+    · rcases hi.own_phase k hk with h | h | h | h
       · rw [hj] at h; cases h
-      · rw [hj] at h; cases h; exact Or.inr (Or.inr rfl)
+      · rw [hj] at h; cases h; exact Or.inr (Or.inr (Or.inl rfl))
+      · simp [hres] at h
       · simp [hres] at h
     · rcases hk with h | h
       · simp at h
       · cases h; exact hi.landed_own _ (Or.inl hj)
+  | stop p hj =>
+    have hres := result_none hi hj
+    -- The stopped setup's result names the slot of the claim it left.
+    have claim : ∀ k, w.journal = some (.claiming k) ∨ w.journal = some (.landed k) →
+        p.claimed = some k := by
+      rintro k (h | h) <;> rw [hj] at h <;> cases h <;> rfl
+    refine ⟨hi.ours_here, fun m hm => ?_, fun k hk => ?_, fun k hk => ?_,
+      fun h => by simp at h, fun hc => ?_, fun _ => rfl⟩
+    · rcases hi.inflight_ok m hm with h | h | h
+      · exact Or.inr (Or.inl (by simp [claim m (Or.inl h)]))
+      · simp [hres] at h
+      · exact Or.inr (Or.inr h)
+    · rcases hi.own_phase k hk with h | h | h | h
+      · exact Or.inr (Or.inr (Or.inr (by simp [claim k (Or.inl h)])))
+      · exact Or.inr (Or.inr (Or.inr (by simp [claim k (Or.inr h)])))
+      · simp [hres] at h
+      · simp [hres] at h
+    · simp at hk
+    · rcases hi.committed_landed hc with ⟨k, h | h | h⟩
+      · exact ⟨k, Or.inr (Or.inr ⟨by simp [claim k (Or.inr h)], hi.landed_own k (Or.inl h)⟩)⟩
+      · simp [hres] at h
+      · simp [hres] at h
 
 theorem steps_inv {allowed : Store Bytes → Nat → Bool} {w w' : World}
     (run : Steps allowed .none w w') (hi : Inv w) : Inv w' := by
@@ -362,12 +431,13 @@ theorem undone_clean {w : World} (hi : Inv w) (hu : w.result = some .undone) :
     (∀ n, ¬ Own w.slots n) ∧ w.committed = false ∧ (∀ m, m ∈ w.inflight → w.slots m ≠ none) := by
   have hj := hi.result_done (by simp [hu])
   refine ⟨fun n hn => ?_, ?_, fun m hm => ?_⟩
-  · rcases hi.own_phase n hn with h | h | h <;> simp [hj, hu] at h
+  · rcases hi.own_phase n hn with h | h | h | h <;> simp [hj, hu] at h
   · cases hc : w.committed with
     | false => rfl
-    | true => obtain ⟨n, h | h⟩ := hi.committed_landed hc <;> simp [hj, hu] at h
-  · rcases hi.inflight_ok m hm with h | h
+    | true => obtain ⟨n, h | h | ⟨h, _⟩⟩ := hi.committed_landed hc <;> simp [hj, hu] at h
+  · rcases hi.inflight_ok m hm with h | h | h
     · simp [hj] at h
+    · simp [hu] at h
     · exact h
 
 /-- **Setup's outcome.** From slots holding none of its bytes, through any
@@ -375,7 +445,8 @@ interleaving of its steps, crashes, late-landing claims and other devices'
 claims:
 
 - its bytes occupy at most one slot;
-- the connection is committed only where its claim landed;
+- the connection is committed only where its claim landed, a stopped setup's
+  too;
 - an undone setup has no bytes in the sequence, now or later, and no
   committed connection. -/
 theorem setup_outcome {allowed : Store Bytes → Nat → Bool} (s0 : Store Bytes)
@@ -386,16 +457,19 @@ theorem setup_outcome {allowed : Store Bytes → Nat → Bool} (s0 : Store Bytes
       ∀ w', Steps allowed .none w w' → ∀ n, ¬ Own w'.slots n) := by
   have hi := steps_inv run (inv_start s0 h0)
   refine ⟨fun n m hn hm => ?_, fun hc => ?_, fun hu => ⟨(undone_clean hi hu).2.1, ?_⟩⟩
-  · have hres : ∀ k, w.result = some (.landed k) → w.journal = none :=
-      fun k h => hi.result_done (by simp [h])
-    rcases hi.own_phase n hn with h | h | h <;> rcases hi.own_phase m hm with h' | h' | h'
+  · have hres : ∀ r, w.result = some r → w.journal = none :=
+      fun r h => hi.result_done (by simp [h])
+    rcases hi.own_phase n hn with h | h | h | h <;>
+      rcases hi.own_phase m hm with h' | h' | h' | h'
     all_goals first
       | (rw [h] at h'; simp at h'; done)
       | (rw [h] at h'; simp at h'; omega)
       | (rw [hres _ h] at h'; simp at h')
       | (rw [hres _ h'] at h; simp at h)
-  · obtain ⟨n, h⟩ := hi.committed_landed hc
-    exact ⟨n, hi.landed_own n h⟩
+  · obtain ⟨n, h | h | h⟩ := hi.committed_landed hc
+    · exact ⟨n, hi.landed_own n (Or.inl h)⟩
+    · exact ⟨n, hi.landed_own n (Or.inr h)⟩
+    · exact ⟨n, h.2⟩
   · intro w' run' n
     exact (undone_clean (steps_inv run' hi) (steps_keep_result run' hi hu)).1 n
 

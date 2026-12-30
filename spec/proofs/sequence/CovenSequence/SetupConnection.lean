@@ -23,6 +23,10 @@ loop while it does. A claim refused to the call undoes the setup, and the call
 lets those passes run again: left held, the loop would run no pass, and
 starting sync, which starts the loop there is, would change nothing.
 
+The model is of a device in the store. A device that has stopped for good
+connects no more: an attempt that finds the stop ends the setup and returns
+the stop, which holds later attempts.
+
 When an attempt tries again after a failure is `CovenIO.RetryAnswer`'s.
 -/
 

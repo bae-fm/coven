@@ -4,6 +4,8 @@ use crate::{
     CryptoError, FileError, KeyError, OAuthError, StorageCheckError, StorageError, StoreLockError,
     SyncError,
 };
+use coven_database::DeviceStop;
+use coven_sync::DeviceIdEvidence;
 
 /// A failed setup commits no local storage settings or credentials.
 #[derive(Debug, thiserror::Error)]
@@ -543,6 +545,25 @@ fn stopped(error: &SyncError) -> Option<Stopped> {
         crate::PendingReason::UpdateRequired(update) => {
             Some(Stopped::UpdateRequired(update.clone()))
         }
+        _ => None,
+    }
+}
+
+/// The stop for good that `error` reports (§14.1, §19.3): the error names it,
+/// or the record of the slot the pass stopped at does.
+pub fn reported_stop(error: &SyncError) -> Option<DeviceStop> {
+    match error {
+        SyncError::Removed(removal) => Some(DeviceStop::Removed(*removal)),
+        SyncError::MemberKeysReplaced { .. } => Some(DeviceStop::MemberKeysReplaced),
+        SyncError::DeviceIdInUse(DeviceIdEvidence::Replaced) => Some(DeviceStop::Replaced),
+        SyncError::DeviceIdInUse(DeviceIdEvidence::UnattemptedSlot { .. }) => {
+            Some(DeviceStop::Copied)
+        }
+        SyncError::Pending(record) => match &record.reason {
+            crate::PendingReason::Removed(removal) => Some(DeviceStop::Removed(*removal)),
+            crate::PendingReason::MemberKeysReplaced { .. } => Some(DeviceStop::MemberKeysReplaced),
+            _ => None,
+        },
         _ => None,
     }
 }

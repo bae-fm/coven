@@ -2,6 +2,7 @@
 //! and members, through every clone of its handle (F.4).
 #![cfg(feature = "test-utils")]
 use coven::*;
+use coven_base::{SetupHook, SetupStop};
 use coven_builder::test_support::*;
 use coven_crypto::{custody::CustodyChoice, StoreKey};
 use coven_foundation::clock::HANG_GUARD;
@@ -592,6 +593,11 @@ mod mutual_removal {
         ben.stop_sync().await;
         let against_ben = ana.handle.remove_member(&ben_id).await.unwrap();
         let against_ana = ben.handle.remove_member(&ana_id).await.unwrap();
+        // Ben's phone is killed as it sets its storage up again, which leaves
+        // the setup running.
+        ben.handle.test_setup_hook(SetupHook::Crash(SetupStop::Journaled));
+        let (config, secret) = (ben.storage.config(), SecretText::new("secret".into()));
+        ben.handle.setup_s3_storage(config, "member-1".into(), secret, |_| {}).await.unwrap_err();
 
         ana.handle.start_sync().await.unwrap();
         let removal = landed(&ana.handle, against_ben).await;
@@ -605,6 +611,19 @@ mod mutual_removal {
                 coven_database::Removal::Member
             ))
         );
+        // The stop ends what Ben's writes journaled. His setup ends itself.
+        let setup: Option<StorageSetupOutcome> = ben
+            .handle
+            .read(|sql| {
+                Ok::<_, CovenError>(sql.query_row(
+                    "SELECT outcome FROM coven_operations WHERE kind='StorageSetup'",
+                    [],
+                    |row| row.get(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(setup, None);
 
         // Ben's device stopped at the removal; Ana's goes on and no slot of
         // Ben's follows it.

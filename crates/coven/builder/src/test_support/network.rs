@@ -410,15 +410,20 @@ impl Network {
         let own = members.into_iter().find(|member| member.is_self).expect("the device's member");
         let admin = &self.devices[0].handle;
         let removal = admin.remove_member(&own.id).await.unwrap();
-        let removal = landed(admin, removal).await;
+        self.write_a_floor_past(landed(admin, removal).await).await;
+    }
+
+    /// Age the history until device 0 has written a floor past `slot`, which
+    /// retention deletes.
+    pub async fn write_a_floor_past(&self, slot: Slot) {
         for _ in 0..3 {
             self.move_clock(Duration::from_secs(31 * 24 * 60 * 60));
             self.sync(0).await;
         }
-        let path = ObjectPath::slot(device.store, removal.into());
+        let path = ObjectPath::slot(self.devices[0].store, slot.into());
         assert!(
             self.devices[0].storage.status(&path).await.unwrap().is_none(),
-            "retention moved the floor past the removal"
+            "retention moved the floor past the slot"
         );
     }
 

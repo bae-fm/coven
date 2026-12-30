@@ -194,10 +194,10 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ) => Some("the sum over every row, which is the figure asked for"),
         (
             "operation.rs",
-            "SELECT operation FROM _coven_app_operations WHERE outcome IS NULL ORDER BY operation",
-            "_coven_app_operations",
+            "SELECT a.operation FROM _coven_app_operations AS a JOIN _coven_operations AS o ON o.id=a.operation WHERE a.outcome IS NULL AND o.kind!=?1 ORDER BY a.operation",
+            "a",
         ) => Some(
-            "only once this device's removal applies, ending every operation the app's writes journaled that still runs",
+            "only once this installation stops for good, ending the running operations that the app's writes journaled",
         ),
         ("operation.rs", "SELECT EXISTS(SELECT 1 FROM _coven_held_keys)", "_coven_held_keys") => {
             Some("an unfiltered EXISTS stops after its first row")

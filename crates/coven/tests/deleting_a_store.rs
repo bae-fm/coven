@@ -444,6 +444,86 @@ async fn a_removed_member_without_store_keys_deletes_the_store() {
     network.close().await;
 }
 
+/// Delete the store from the phone, the network's device 1, in one call that
+/// claims no slot, and drop the phone from the network.
+async fn delete_publishing_nothing(network: &mut Network) {
+    // What Ana's change still has to claim, she claims before the head is read.
+    network.sync(0).await;
+    let phone = &network.devices[1];
+    let store = phone.store;
+    let head = network.devices[0].handle.applied_slot().await;
+    phone.handle.delete_store(IfUnsent::Refuse, |_| ()).await.unwrap();
+    assert!(phone.app.stores().await.unwrap().is_empty());
+    device_entries_gone(&phone.app, store);
+    let next = coven_storage::ObjectPath::slot(store, std::num::NonZeroU64::new(head + 1).unwrap());
+    let storage = &network.devices[0].storage;
+    assert!(coven_storage::Storage::status(&**storage, &next).await.unwrap().is_none());
+    network.devices.remove(1);
+}
+
+/// Ben's phone is killed once a reconnect has passed its point of no return,
+/// and Ana then removes him. Deleting finishes nothing and publishes nothing,
+/// whether the removal is in a slot or, with `scan`, past a floor that only
+/// the scan for his store keys reads.
+async fn deleting_a_store_whose_setup_was_cut_past_its_point(scan: bool) {
+    let mut network = Network::new(2).await;
+    let phone = &network.devices[1];
+    phone.handle.test_setup_hook(coven_base::SetupHook::Crash(coven_base::SetupStop::Claiming));
+    let (config, secret) = (phone.storage.config(), SecretText::new("secret".into()));
+    phone.handle.setup_s3_storage(config, "member-1".into(), secret, |_| {}).await.unwrap_err();
+    phone.handle.close().await.unwrap();
+    let handle = network.reopen(phone).open(phone.store, |_| ()).await.unwrap();
+    network.devices[1].handle = handle;
+    if scan {
+        network.remove_past_a_floor(1).await;
+    } else {
+        let ana = &network.devices[0].handle;
+        let members = ana.members().await.unwrap();
+        let ben = members.into_iter().find(|member| !member.is_self).expect("Ben is a member");
+        landed(ana, ana.remove_member(&ben.id).await.unwrap()).await;
+    }
+    delete_publishing_nothing(&mut network).await;
+    network.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    deleting_a_store_whose_setup_was_cut_past_its_point;
+    deleting_a_store_whose_setup_was_cut_and_whose_removal_is_in_a_slot(false);
+    deleting_a_store_whose_setup_was_cut_and_whose_removal_the_scan_finds(true);
+}
+
+/// Ana replaces Ben's keys while his phone is stopped. Deleting finds the
+/// replacement, in its slot or, with `scan`, by the scan for his store keys
+/// past a floor, and publishes nothing: no other device would accept a
+/// removal the phone signed.
+async fn deleting_a_store_after_its_member_replaced_their_keys(scan: bool) {
+    let mut network = Network::new(2).await;
+    let phone = &network.devices[1];
+    stopped(phone).await;
+    if scan {
+        phone.handle.forget_store_keys().await.unwrap();
+    }
+    let ana = &network.devices[0].handle;
+    let members = ana.members().await.unwrap();
+    let ben = members.into_iter().find(|member| !member.is_self).expect("Ben is a member");
+    let prepared = coven_crypto::MemberKeys::generate().unwrap();
+    let journaled = ana.replace_member_keys_for(&ben.id, prepared.public_keys()).await.unwrap();
+    let replacement = landed(ana, journaled).await;
+    if scan {
+        network.write_a_floor_past(replacement).await;
+    }
+    delete_publishing_nothing(&mut network).await;
+    network.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    deleting_a_store_after_its_member_replaced_their_keys;
+    deleting_a_store_reads_the_replacement_of_its_members_keys(false);
+    deleting_a_store_scans_to_the_replacement_of_its_members_keys(true);
+}
+
 /// Whether the owner lists `device` as removed, once it has read storage.
 async fn removed(network: &mut Network, device: DeviceId) -> bool {
     network.sync(0).await;

@@ -3274,9 +3274,10 @@ impl CovenHandle {
     /// is finished by `CovenBuilder::resume_deletion` (§11.6). Once the
     /// removal applied, or with no storage set up, it closes, a failure
     /// there being `Closing`, and deletes as `Coven::discard_store`. A device
-    /// already stopped for good publishes nothing, nor does a device without
-    /// store keys whose scan for them finds that its member was removed
-    /// (§13.1). The call runs to its end even if the app drops its future.
+    /// already stopped for good publishes nothing, nor does one that finds
+    /// its removal, or a replacement of its member's keys, as it connects or
+    /// publishes, in a slot it reads or by the scan for its store keys
+    /// (§11.6, §13.1). The call runs to its end even if the app drops its future.
     /// Closing the store while the removal is being published ends it there:
     /// the call fails `Unfinished`, and the deletion stays recorded, as after
     /// a crash. Only this device leaves: the person's restore code and S3 key
@@ -5473,9 +5474,18 @@ loop {
     connection that would finish setup meets the refusal, the outcome alone
     carries it: the connection attempt goes on with the credentials the device
     had committed, or finds no storage set up.
+  - A device that has stopped for good, as one that was removed or whose
+    member's keys were replaced, ends setup on either side of the point,
+    outcome `Stopped` naming the stop, and setup's own credentials go. A
+    connection that setup had committed stays. The call returns `Removed` for
+    a removal and `Internal` for another stop, and the connection that would
+    finish setup returns the stop rather than go on with the committed
+    credentials ([§20.8](coven.md#208-checking-a-provider-before-use)).
   - Opening a store undoes a setup that a crash or closing the store cut
     before its point of no return,
-    outcome `Undone(Interrupted)`, and leaves one past it running: the first
+    outcome `Undone(Interrupted)`, and leaves one past it running. It ends a
+    reconnect on either side of its point as `Stopped` when the applied state
+    stops the device. For a setup left running, the first
     connection attempt after `start_sync` connects with setup's own
     credentials, settles its claim and finishes it. Another setup meanwhile
     fails with `SetupRunning`. When a failure that a person clears holds that
@@ -7679,9 +7689,10 @@ loop {
   refusal, and a change naming a new circle or a new pair is never
   satisfied, since no applied state holds it already. Applying a slot
   that stops this device for good, its removal, its replacement by a reset or
-  a replacement of its member's keys it doesn't hold, ends every one still
-  running, in that transaction, as `Stopped` with that stop
-  ([§14.1](coven.md#141-the-cut-off)). It stays listed
+  a replacement of its member's keys it doesn't hold, ends every one an app's
+  write journaled that still runs, in that transaction, as `Stopped` with that
+  stop ([§14.1](coven.md#141-the-cut-off)). A setup ends itself, as `Stopped`
+  too (E5). It stays listed
   until a write acknowledges it with `acknowledge_operation`, so an app row
   that names the operation changes in that same write
   ([§11.4](coven.md#114-crashes-and-waiting)).
@@ -7832,6 +7843,8 @@ pub enum StorageSetupOutcome {
     /// The caught-up state refused the entry it claimed, and setup was
     /// undone (§11.6).
     Rejected(OperationRejection),
+    /// This device stopped for good before setup ended, so it never will here
+    /// (§14.1, §20.8). A connection that the setup had committed stays.
     Stopped(DeviceStop),
     /// The app cancelled it before its point of no return, and what it had
     /// written was undone (§11.6).

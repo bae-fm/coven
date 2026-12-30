@@ -4497,8 +4497,11 @@ storage, is an operation, held to §11.3 and §11.4:
   removal's operation lives in the store's own database, so once this device
   has journaled its removal, the store can go only after that removal
   applies. A device that was removed, or whose member was, has nothing left
-  to remove: once it has applied that removal, or the scan for its store keys
-  finds that its member was removed (§13.1), deleting publishes nothing. Ana
+  to remove, and neither has one whose member's keys were replaced with a
+  pair it doesn't hold: it can sign no removal that another device accepts.
+  Deleting publishes nothing once the device has applied that stop, or when
+  the call finds it as it connects or publishes, in a slot it reads or by the
+  scan for its store keys (§13.1). Ana
   deletes Household from her phone; the removal lands, and the phone crashes
   before deleting anything.
   Had nothing recorded the deletion, Household would open again as a store
@@ -6790,7 +6793,9 @@ landed at its slot, even if the claim never settled before the slot arrived,
 and each other ends `Stopped`, naming the stop: `Removed` (the device's removal,
 its member's, or never admitted), `Replaced` or `MemberKeysReplaced` (below). Nothing refused those
 operations, and another device may still make the same change, so reporting
-a refusal would tell the app something false. The same transaction ends
+a refusal would tell the app something false. A storage setup isn't one of
+these operations: a call starts it, not a write, and it ends itself (§20.8).
+The same transaction ends
 this device's invites: none of them can finish on a stopped device, and an
 approval under way never expires, so it would stay listed forever. Each leaves
 `coven_invites` with its approval's binding and its pending record (§13.2). It
@@ -13962,6 +13967,8 @@ connection at that bucket removes (§20.7).
   failure is one a person clears, such as storage refusing permission, the
   connection waits: Ana fixes the permission at the provider, her app starts
   sync, and the connection finishes the setup (§6.7).
+  Opening also ends a reconnect, on either side of its point, as `Stopped`
+  when the applied state stops the device (below).
 - **A reconnect that fails past the point.** Ana's laptop syncs already when
   she enters another key, and the network fails after the point. Setup closes
   the connection with the old key and starts the one that finishes setup; the
@@ -13984,6 +13991,27 @@ connection at that bucket removes (§20.7).
   again. Recorded as the connection's own failure, the refusal would hold
   later passes over a setup that no longer exists
   ([`recorded_refusal_holds`](proofs/sequence/CovenSequence/SetupConnection.lean)).
+- **A device that has stopped for good.** Ben's phone lost its credentials,
+  and Ana removed him. Ben enters his S3 key again, setup reads the removal,
+  and the call fails with `StorageSetupError::Removed`. A removed device, one
+  that a reset replaced, one whose member's keys were replaced with a pair it
+  doesn't hold, one whose admission was refused and one that meets another
+  copy using its id have all stopped for good (§14.1, §19.3), so a setup on
+  such a device ends. Its outcome is `Stopped`, naming the stop, and setup's
+  own copy of the credentials goes. A connection that setup had committed
+  before the stop stays, as on a stopped device with no setup.
+  This holds before the point of no return and after it, in the setup call
+  and in the connection that resumes the setup. That connection returns the
+  stop rather than go on with the committed credentials: the stop is about the
+  device, whatever it connects with, and a device that had committed none
+  would report no storage set up, so Ben would not learn of the removal. A
+  setup call on a store that syncs lets the earlier connection's passes run
+  again, as after a refusal, and the next pass reports the stop.
+  A stop can also arrive as a refusal. Ben reconnects with another key, setup
+  claims `Set access`, and his removal takes that slot: reading on, setup
+  finds that the applied state refuses the change. So setup that meets
+  `Rejected` past the point asks whether the applied state stops the device,
+  and ends as `Stopped` when it does.
 - **One at a time.** While a setup call runs, or a setup past its point of no
   return is still finishing, another is refused with
   `StorageSetupError::SetupRunning`. So the one setup a cancel reaches is the
@@ -17085,7 +17113,7 @@ Write-ups explain each model and state its assumptions:
 | Once an operation is undoing, because its action is already satisfied or no longer allowed, it stays undoing until its undo is confirmed and then ends with that outcome; it never claims again, and a failed undo keeps its record | `undo_final` | `proofs/sequence/CovenSequence/Operation.lean` | §11.3, §11.4 |
 | Operation steps preserve already claimed history, including key copies and announcements after undo | `steps_preserve_history`, `undo_keeps_preparation`, `undone_retains_history` | `proofs/sequence/CovenSequence/Operation.lean` | §11.3, §11.7 |
 | *Body.* An undo that doesn't wait for in-flight creates leaves something behind | `eager_undo_leaks` | `proofs/sequence/CovenSequence/Operation.lean` | §11.3 |
-| Storage setup's claim occupies at most one slot; its connection is committed only once its claim landed; an undone setup has no committed connection and no bytes in the sequence, now or later | `step_inv`, `steps_inv`, `setup_outcome` | `proofs/sequence/CovenSequence/Setup.lean` | §11.6 |
+| Storage setup's claim occupies at most one slot; its connection is committed only once its claim landed, also when a stop for good ends it; an undone setup has no committed connection and no bytes in the sequence, now or later | `step_inv`, `steps_inv`, `setup_outcome` | `proofs/sequence/CovenSequence/Setup.lean` | §11.6 |
 | A crash before setup's point of no return undoes it with nothing claimed or committed; a crash after it settles the claim, then finishes or reads on | `crash_before_point_undoes`, `crash_after_point_finishes` | `proofs/sequence/CovenSequence/Setup.lean` | §11.6 |
 | No connection syncs beside a setup that is finishing, so once sync is started an attempt runs, and its connection finishes setup | `finishing_has_no_loop`, `start_finishes` | `proofs/sequence/CovenSequence/SetupConnection.lean` | §11.6, §20.8 |
 | Keeping the connection that syncs when setup fails past its point of no return leaves setup unfinished however often sync is started | `kept_loop_strands` | `proofs/sequence/CovenSequence/SetupConnection.lean` | §20.8 |

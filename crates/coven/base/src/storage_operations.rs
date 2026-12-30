@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 impl StorageConnections {
     /// Publish this device's removal, for deleting the store from it, and
-    /// return once its slot applies (§14.1). Applying it stops this device:
-    /// that is the removal taking effect, not a failure.
+    /// return once its slot applies (§14.1). Applying it stops this device,
+    /// so the call that publishes the removal answers `Removed`.
     pub async fn retire(&self) -> Result<(), SyncError> {
         self.unless_closing(async {
             let mut live = self.live.lock().await;
@@ -20,19 +20,10 @@ impl StorageConnections {
             let ConnectionState::Active(live) = &*live else {
                 return Err(SyncError::NoStorage);
             };
-            match live
-                .sync
+            live.sync
                 .operations()
                 .administer(StoreChange::RemoveDevice { device: self.device })
                 .await
-            {
-                // History doesn't name this device as one of the store's, so
-                // there is no registration to remove: the device was never
-                // admitted (§13.2), or it or its member was removed (§14.1),
-                // which the scan for store keys finds too (§13.1).
-                Err(SyncError::Removed(_)) => Ok(()),
-                result => result,
-            }
         })
         .await
     }

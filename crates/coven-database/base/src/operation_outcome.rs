@@ -115,7 +115,7 @@ pub enum StorageSetupOutcome {
     /// undone (§11.2, §11.6).
     Rejected(OperationRejection),
     /// This device stopped for good before setup ended, so it never will
-    /// here (§14.1).
+    /// here (§14.1, §20.8). A connection that the setup had committed stays.
     Stopped(DeviceStop),
     /// The app cancelled it before its point of no return, and what it had
     /// written was undone (§11.6).
@@ -176,10 +176,11 @@ impl From<StorageSetupOutcome> for ListedOutcome {
     }
 }
 
-/// How a listed operation of any kind ends once this installation stops for
-/// good (`operation::end`) while it runs: landed at the slot its claim took,
-/// or stopped. The outcome type of every kind listed while it runs has both,
-/// encoded as here; an invite is listed only once it has ended.
+/// How a listed operation that an app's write journaled ends once this
+/// installation stops for good (`operation::end`) while it runs: landed at
+/// the slot its claim took, or stopped. The outcome type of each kind that a
+/// write lists while it runs has both, encoded as here; an invite is listed
+/// only once it has ended, and a storage setup ends itself.
 #[derive(serde::Serialize)]
 pub enum StopOutcome {
     /// Its claim landed at this slot.

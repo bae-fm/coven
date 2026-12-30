@@ -8,9 +8,9 @@ fn read<T: FromSql>(bytes: &[u8]) -> FromSqlResult<T> {
     T::column_result(ValueRef::Blob(bytes))
 }
 
-/// A stop for good ends a running listed operation of any kind landed or
-/// stopped, without knowing its kind, so the type of every kind listed while
-/// it runs reads both. An invite is listed only once it has ended.
+/// A stop for good ends a running operation that a write listed landed or
+/// stopped, without knowing its kind, so the type of each kind a write lists
+/// while it runs reads both. An invite is listed only once it has ended.
 #[test]
 fn every_kind_reads_the_outcomes_a_stop_writes() {
     let slot = coven_merge::Slot::new(7).unwrap();
@@ -21,8 +21,6 @@ fn every_kind_reads_the_outcomes_a_stop_writes() {
     assert_eq!(read::<ChangeOutcome>(&stopped).unwrap(), ChangeOutcome::Stopped(stop));
     assert_eq!(read::<FreshChangeOutcome>(&landed).unwrap(), FreshChangeOutcome::Landed(slot));
     assert_eq!(read::<FreshChangeOutcome>(&stopped).unwrap(), FreshChangeOutcome::Stopped(stop));
-    assert_eq!(read::<StorageSetupOutcome>(&landed).unwrap(), StorageSetupOutcome::Landed(slot));
-    assert_eq!(read::<StorageSetupOutcome>(&stopped).unwrap(), StorageSetupOutcome::Stopped(stop));
 }
 
 /// A kind's type has no outcome that coven never gives its kinds, so an

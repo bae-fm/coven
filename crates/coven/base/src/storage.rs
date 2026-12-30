@@ -461,17 +461,19 @@ impl StorageConnections {
     /// recorded location with custody's credentials, removing what recorded
     /// detection runs left there (§20.7). A setup whose claim is refused is
     /// undone, and the connection is then made on the committed credentials,
-    /// with the refusal left as the setup's outcome (§20.8).
+    /// with the refusal left as the setup's outcome; a setup that a stop for
+    /// good ends fails the connection with the stop (§20.8).
     async fn connect(&self, live: &mut ConnectionState) -> Result<(), SyncError> {
         if self.runs.setup_finishing() {
             if let Some(journal) = coven_sync::SetupJournal::running(&self.database).await? {
                 let setup = journal.id();
                 match self.resume_setup(live, journal).await? {
                     Ok(()) => return Ok(()),
-                    Err(refusal) => tracing::warn!(
+                    Err(setup::SetupEnd::Refused(refusal)) => tracing::warn!(
                         ?setup,
                         "a resumed setup is refused and undone, connecting as before it: {refusal}"
                     ),
+                    Err(setup::SetupEnd::Stopped(stop)) => return Err(stop),
                 }
             }
         }

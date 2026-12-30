@@ -3,8 +3,11 @@
 //! keeps apart from the committed ones until it finishes.
 
 use super::*;
+use crate::error::reported_stop;
 use coven_crypto::custody::StoreKeychain;
-use coven_database::{OperationRejection, StorageSetupOutcome, StoreDatabase, UndoCause};
+use coven_database::{
+    DeviceStop, OperationRejection, StorageSetupOutcome, StoreDatabase, UndoCause,
+};
 use coven_foundation::locks::lock_unpoisoned;
 use coven_storage::StorageCredentials;
 use coven_sync::SetupJournal;
@@ -128,22 +131,66 @@ pub(super) fn crashed(error: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
-/// Settle a setup a crash cut, as the store opens (§11.6). One before its
-/// point of no return is undone: its credentials go, and `coven_operations`
-/// lists it undone. One past it stays for the first connection to finish.
-/// Credentials a finished setup left behind go too. Answers whether a setup
-/// is finishing.
+/// Why setup's steps failed, with nothing having ended the setup yet: what
+/// the app is told, and the stop for good behind it, when that is why.
+pub(super) struct SetupFailure {
+    /// The failure the app is told of.
+    pub(super) error: StorageSetupError,
+    /// How the device has stopped for good, if the failure reports it.
+    stop: Option<DeviceStop>,
+}
+
+impl SetupFailure {
+    /// The failure of a step that reads the store and answered `error`.
+    pub(super) fn reading(error: SyncError) -> Self {
+        Self { stop: reported_stop(&error), error: setup_error(error) }
+    }
+}
+
+impl From<StorageSetupError> for SetupFailure {
+    fn from(error: StorageSetupError) -> Self {
+        Self { error, stop: None }
+    }
+}
+
+impl From<StorageError> for SetupFailure {
+    fn from(error: StorageError) -> Self {
+        StorageSetupError::from(error).into()
+    }
+}
+
+impl From<StorageCheckError> for SetupFailure {
+    fn from(error: StorageCheckError) -> Self {
+        StorageSetupError::from(error).into()
+    }
+}
+
+/// Settle a setup a crash cut, as the store opens (§11.6, §20.8). A reconnect
+/// on a device that the applied state stops for good ends as stopped, on
+/// either side of its point of no return. Otherwise one before that point is
+/// undone, and one past it stays for the first connection to finish. A setup
+/// that ends here has its credentials deleted, and `coven_operations` lists
+/// how it ended. Credentials a finished setup left behind go too. Answers
+/// whether a setup is finishing.
 pub async fn settle_opened(
     database: &StoreDatabase,
     keychain: &Arc<StoreKeychain>,
 ) -> Result<bool, SyncError> {
     let running = SetupJournal::running(database).await?;
-    if running.as_ref().is_some_and(|journal| journal.location().is_some()) {
+    // A reconnect runs on an installation that has opened the sequence, so its
+    // applied state says whether it has stopped. A setup that creates the
+    // store may have been cut before that.
+    let stop = match &running {
+        Some(journal) if !journal.creating() => database.device_stop().await?,
+        _ => None,
+    };
+    let past_point = running.as_ref().is_some_and(|journal| journal.location().is_some());
+    if stop.is_none() && past_point {
         return Ok(true);
     }
     let kept = keychain.clone();
     let bugs = database.bugs().clone();
-    crate::task::blocking_completing("undo storage setup's local state", bugs, move || {
+    crate::task::blocking_completing("delete storage setup's credentials", bugs, move || {
         if kept.setup_credentials()?.is_some() {
             kept.delete_setup_credentials()?;
         }
@@ -151,7 +198,11 @@ pub async fn settle_opened(
     })
     .await??;
     if let Some(journal) = running {
-        journal.end(database, StorageSetupOutcome::Undone(UndoCause::Interrupted)).await?;
+        let outcome = match stop {
+            Some(stop) => StorageSetupOutcome::Stopped(stop),
+            None => StorageSetupOutcome::Undone(UndoCause::Interrupted),
+        };
+        journal.end(database, outcome).await?;
     }
     Ok(false)
 }
@@ -315,16 +366,21 @@ impl SetupRuns {
     }
 
     /// Undo a setup before its point of no return: its credentials go, then
-    /// its row ends cancelled, or undone with `error` (§11.6). Nothing it
-    /// wrote to storage is state: a test object or a probe is space.
+    /// its row ends cancelled, stopped when `failure` reports a stop for
+    /// good, or else undone with its error (§11.6, §20.8). Nothing it wrote
+    /// to storage is state: a test object or a probe is space.
     pub(super) async fn undo_setup(
         &self,
         journal: &SetupJournal,
-        error: StorageSetupError,
+        failure: impl Into<SetupFailure>,
     ) -> StorageSetupError {
-        let outcome = match &error {
-            StorageSetupError::Cancelled => StorageSetupOutcome::Cancelled,
-            error => StorageSetupOutcome::Undone(UndoCause::Failed { error: error.to_string() }),
+        let SetupFailure { error, stop } = failure.into();
+        let outcome = match (&error, stop) {
+            (StorageSetupError::Cancelled, _) => StorageSetupOutcome::Cancelled,
+            (_, Some(stop)) => StorageSetupOutcome::Stopped(stop),
+            (error, None) => {
+                StorageSetupOutcome::Undone(UndoCause::Failed { error: error.to_string() })
+            }
         };
         match self.drop_setup(journal, outcome).await {
             Ok(()) => error,
@@ -346,6 +402,29 @@ impl SetupRuns {
             SyncError::StoreOwner => StorageSetupOutcome::Rejected(OperationRejection::StoreOwner),
             error => StorageSetupOutcome::Undone(UndoCause::Failed { error: error.to_string() }),
         };
+        self.drop_refused_or_stopped(journal, outcome, error).await
+    }
+
+    /// End a setup past its point of no return on a device that `stop`
+    /// stopped for good: its credentials go, and its row ends as stopped
+    /// (§20.8). Returns `error`, which reports the stop, once setup has
+    /// ended; the error is `error` with the failure that kept it from ending.
+    pub(super) async fn stop_setup(
+        &self,
+        journal: &SetupJournal,
+        stop: DeviceStop,
+        error: SyncError,
+    ) -> Result<SyncError, SyncError> {
+        self.drop_refused_or_stopped(journal, StorageSetupOutcome::Stopped(stop), error).await
+    }
+
+    /// Drop a setup that `error` ended past its point of no return.
+    async fn drop_refused_or_stopped(
+        &self,
+        journal: &SetupJournal,
+        outcome: StorageSetupOutcome,
+        error: SyncError,
+    ) -> Result<SyncError, SyncError> {
         match self.drop_setup(journal, outcome).await {
             Ok(()) => Ok(error),
             Err(cleanup) => Err(SyncError::cleanup(error, cleanup)),

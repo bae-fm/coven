@@ -145,8 +145,8 @@ pub use deletion::{delete, finish_deletion};
 #[cfg(feature = "dev-tools")]
 pub use dev_tools::empty_s3_bucket;
 pub use error::{
-    setup_error, unlock_error, ReadOnlyOpenError, StorageSetupError, StoreCreationError,
-    StoreDeletionError, StoreKeyUnlockError, UseAccessKeyError,
+    reported_stop, setup_error, unlock_error, ReadOnlyOpenError, StorageSetupError,
+    StoreCreationError, StoreDeletionError, StoreKeyUnlockError, UseAccessKeyError,
 };
 pub use member_write::MemberWrite;
 pub use read_handle::CovenReadHandle;
