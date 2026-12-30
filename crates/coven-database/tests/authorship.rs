@@ -415,7 +415,14 @@ async fn a_converted_value_is_proven_by_the_whole_change() {
     let (expected, prefix, input) = snapshot.input();
     let failed = load_one(&failing, expected, prefix, input).await;
     assert!(
-        matches!(failed, Err(DbError::Invariant { what: "the test's converter fails" })),
+        matches!(
+            &failed,
+            Err(DbError::ConversionFailed { version: 2, source })
+                if matches!(
+                    **source,
+                    DbError::Invariant { what: "the test's converter fails" }
+                )
+        ),
         "{failed:?}"
     );
     for db in [db, target, refusing, changed, failing] {
