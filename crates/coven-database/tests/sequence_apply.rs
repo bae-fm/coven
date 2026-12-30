@@ -556,9 +556,10 @@ async fn a_unique_claim_counted_beside_an_unreached_row_leaves_nothing_taken_out
     db.close().await.unwrap();
 }
 
-/// Ana's queued edit of the admins' table is refused while she is no admin, and
-/// her keys are then replaced. Her write lands cut off, which records nothing
-/// of it (§14.1), so no lost value of it is left.
+/// Ana's two queued edits of the admins' table are refused while she is no
+/// admin, and her keys are then replaced. Her first write lands cut off, which
+/// records nothing of it (§14.1), so no lost value of it is left. The second
+/// still waits, and its lost value stays.
 #[tokio::test]
 async fn a_refused_queued_write_that_lands_cut_off_leaves_no_lost_value() {
     let store = TestStore::new();
@@ -573,37 +574,31 @@ async fn a_refused_queued_write_that_lands_cut_off_leaves_no_lost_value() {
         db.admin_fixture(StoreChange::ChangeRole { member, role }, state, None).await.unwrap();
     };
     role(coven_format::admin::MemberRole::Admin).await;
-    test_support::sql(&db, "INSERT INTO rows(id,a,b) VALUES('r','a','b')").await.unwrap();
-    let queued = db.test_queued_writes().await.unwrap();
+    test_support::sql(&db, "INSERT INTO rows(id,a,b) VALUES('r','r','b')").await.unwrap();
+    test_support::sql(&db, "INSERT INTO rows(id,a,b) VALUES('s','s','b')").await.unwrap();
     role(coven_format::admin::MemberRole::Member).await;
-    assert_eq!(db.lost_values().await.unwrap().len(), 1);
+    let lost = async || {
+        let losses = db.lost_values().await.unwrap();
+        losses.into_iter().map(|loss| loss.replaced_by).collect::<Vec<_>>()
+    };
+    let refused = |number| Replacement::NotAuthorized {
+        write: WriteId { device: ana, number },
+        reason: RowAuthorizationFailure::NotAdmin,
+    };
+    assert_eq!(lost().await, [refused(1), refused(2)]);
 
+    // The fixture signs each write with `signer()`, the signing key replaced here.
     let mut state = db.store_state().await.unwrap();
-    let expected = state.members[&member].keys;
+    let expected = coven_crypto::MemberPublicKeys {
+        signing: coven_database::test_utils::signer(),
+        sealing: state.members[&member].keys.sealing,
+    };
     state.members.get_mut(&member).unwrap().keys = test_support::keys(8);
     let change = StoreChange::ReplaceMemberKeys { member, expected, keys: test_support::keys(8) };
     db.admin_fixture(change, state, None).await.unwrap();
-    let at = db.applied_slot().await.unwrap() + 1;
-    db.apply_slot::<test_support::pending::Record, _, _>(
-        IncomingSlot {
-            slot: slot(at),
-            header: SlotHeader { device: ana, claim: at, author: member, after: at - 1 },
-            digest: [at as u8; 32],
-            content: SlotContent::Writes {
-                size: 1,
-                writes: queued
-                    .into_iter()
-                    .map(|write| test_support::stream(write.into()))
-                    .collect(),
-            },
-        },
-        coven_database::test_utils::idle_writers(),
-        || Ok(()),
-    )
-    .await
-    .unwrap();
-    assert!(db.test_queued_writes().await.unwrap().is_empty());
-    assert!(db.lost_values().await.unwrap().is_empty(), "{:?}", db.lost_values().await);
+    test_support::publish_through(&db, 1).await.unwrap();
+    assert_eq!(db.test_queued_writes().await.unwrap().len(), 1);
+    assert_eq!(lost().await, [refused(2)]);
     db.close().await.unwrap();
 }
 
