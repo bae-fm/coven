@@ -8159,10 +8159,26 @@ The rules:
 - **Failed deletions stay journaled and reported** (§19.1). A later floor update
   doesn't wait for them to finish.
 - **Keep the snapshots still in use:** those the floor names, those a pending
-  floor write names, and those a raise or reset still needs. Keep an older body
-  announced at or above `first` until a newer applicable snapshot has passed
-  grace by this device's clock, covers at least as much and keeps the needed
-  evidence. Newer announcements do not extend that wait.
+  floor write names, and those a raise or reset still needs (next). Keep an
+  older body announced at or above `first` until a newer applicable snapshot
+  has passed grace by this device's clock, covers at least as much and keeps
+  the needed evidence. Newer announcements do not extend that wait.
+- **An open operation keeps its body.** Retention deletes no body that an open
+  snapshot, raise or reset in the device's own journal names. The body stays
+  from the upload until the operation ends, or until the operation gives the
+  body up, by its undo or by capturing again (§16.3), and deletes it itself.
+  Once a raise's or reset's entry has landed, retention keeps its body until
+  the snapshot that the floor names covers the entry, and a circle's rebuild
+  can keep it longer (below). A newer snapshot of equal coverage does not
+  replace a body that an operation still needs. Ana captures a reset of the
+  store and Ben an ordinary snapshot, both covering slot 49. Ana announces hers
+  at slot 50, and Ben announces his at slot 51. Her entry's claim fails, and
+  her laptop stays closed for eight days. His snapshot has then passed grace
+  and covers as much as hers, and her entry can still land (§16.8). Had her
+  laptop deleted her body, the entry would name a body that isn't there. Ben's
+  snapshot covers less than the entry, so no device could apply that slot, and
+  the store's sync would stop for good
+  ([`open_operation_body_kept`, `replaced_open_body_strands`](proofs/sequence/CovenSequence/Announcements.lean)).
 - **A circle below the store's version keeps the store's history at its
   version.** A member who starts reading such a circle rebuilds it from the
   store's rows at the circle's version (§18.3). So while a circle that isn't
@@ -8238,8 +8254,11 @@ Ana's own would.
   every announcement of the gone device there will ever be. A listed body none
   of the announcements it keeps names can never count, and goes at once. An
   announced one follows the rules above, as the device's own would: the floor
-  naming it, a pending floor write naming it, or a raise or reset needing it
-  keeps it.
+  naming it, a pending floor write naming it, or an applied raise or reset
+  needing it keeps it. The gone device's unfinished operations can land no
+  entry, so they protect no body. The deleting device deletes a body they
+  announced once a newer snapshot of its audience that covers at least as much
+  has passed grace.
 - **Once, and again for each forgotten announcement.** The deleting device
   ends the gone device's uploads and lists its folders once, journaled, and
   records that it did. A failure stays with its journal, which runs again from
@@ -8570,7 +8589,7 @@ it forgets one of its own announcements, it journals a listing of its own
 snapshot folders, `snapshots/<audience>/<device>/`, in the same transaction:
 no body is left without the listing that finds it. The listing deletes every
 body there that no kept announcement names, except one an open operation
-names, which it reads in the same pass before listing: a snapshot being
+names (§16.6), which it reads in the same pass before listing: a snapshot being
 captured, uploaded, announced or activated, a raise or reset waiting for its
 entry or its undo, and a body already queued for deletion. Without that, Ana's
 laptop would delete the body of a snapshot whose announcement's claim had just
@@ -16986,6 +17005,7 @@ Write-ups explain each model and state its assumptions:
 | A device that forgets the announcements no rule reads accepts or refuses every later announcement, and applies or refuses every later raise or reset, as a device holding all of them does, however entries and forgetting interleave; rebuilding history from the original slots it keeps, with no refused announcement among them, gives the history it holds | `answer_same`, `agree_forget`, `rebuilt_same`, `filtered_replay`, `forgettable_of_passed` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.1, §16.8 |
 | An older raise announcement matched in coverage by a newer ordinary one can still be activated, so forgetting it would change a raise's answer; it is never forgettable | `equal_coverage_kept` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.8 |
 | What a reader loads is never forgettable: a floor written from a `first` at least the device's names announcements at or after it, and an audience's newest and newest usable announcements stay. A listing deletes no body a kept announcement or an open operation names, and every other body it lists | `floor_names_kept`, `newest_kept`, `listing_spares`, `listing_finds_superseded` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.6, §16.8, §17.10 |
+| *Body.* The walk over replaced announcements deletes no body an open operation names, also when a newer announcement of equal coverage has passed grace. A walk that ignored operations would delete a raise's body whose entry still applies | `open_operation_body_kept`, `replaced_open_body_strands` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.6 |
 | *Body.* The announcement a rebuild starts from, the store's newest ordinary one at or below the version of a circle that is below the store and not deleted, is never forgettable, whatever the first kept slot and the journaled captures say; the theorems about forgetting hold for any slots that rebuilds start at, so keeping it changes no answer | `rebuild_announcement_kept` | `proofs/sequence/CovenSequence/Announcements.lean` | §16.8 |
 | Settling a lost floor reply: a landed write is always confirmed, at the `first` of the floor read, which can be past its own; a write not confirmed did not land; the deletions a confirmed verdict makes are storage steps then and after any later storage steps | `landed_confirms`, `unconfirmed_not_landed`, `confirmed_deletes`, `moved_floor_confirms` | `proofs/sequence/CovenSequence/RetentionConfirm.lean` | §16.6 |
 | A running device with fixed audiences and all their keys brings every reader to the end of the sequence | `device_reaches_head` | `proofs/sequence/CovenSequence/Device.lean` | §16.5 |

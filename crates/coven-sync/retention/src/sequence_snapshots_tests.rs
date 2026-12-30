@@ -91,6 +91,13 @@ async fn newest(
     Some((*slot, announcement.covers, announcement.snapshot.clone()))
 }
 
+/// Move the clock past grace of every slot written so far.
+fn pass_grace(group: &RetentionGroup) {
+    group
+        .clock
+        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+}
+
 /// Snapshots follow the slots written since the last one: k × S sealed
 /// bytes, S being the last snapshot's size. A store whose snapshot is past
 /// twice the first snapshot's threshold waits for k × S, not for that

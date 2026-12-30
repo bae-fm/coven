@@ -140,8 +140,9 @@ impl Retention {
     /// snapshot bodies of this device, and of each device gone for good
     /// whose files it deletes (§17.10), that nothing still loads: not a
     /// floor or pending floor snapshot, not the body of a raise or reset
-    /// applied after the floor's coverage, and replaced by a newer usable
-    /// announcement covering at least as much whose slot has passed grace.
+    /// applied after the floor's coverage, not one an open operation of this
+    /// device names, and replaced by a newer usable announcement covering at
+    /// least as much whose slot has passed grace.
     /// A gone device's folders are listed once, too, for bodies no
     /// announcement names: it never runs the undo that would delete them.
     pub async fn retain_snapshots(
@@ -180,7 +181,6 @@ impl Retention {
         kept.extend(rebuilds.iter().filter_map(|read| read.snapshot.map(|(slot, _)| slot)));
         let replayed: BTreeSet<coven_format::admin::SnapshotId> =
             rebuilds.iter().flat_map(|read| read.replay.iter().cloned()).collect();
-        let mut pending_snapshots = Vec::new();
         let mut pending_listings = BTreeSet::new();
         let mut own_listing = false;
         let mut live_bodies = BTreeSet::new();
@@ -191,7 +191,6 @@ impl Retention {
             match serde_json::from_slice(&record.data)? {
                 RetentionWork::Capture(capture) => kept.extend(capture.announcements),
                 RetentionWork::Floor(artifact) => kept.extend(artifact.capture.announcements),
-                RetentionWork::Snapshot(id) => pending_snapshots.push(id),
                 RetentionWork::GoneListing(device) => {
                     pending_listings.insert(device);
                 }
@@ -199,7 +198,7 @@ impl Retention {
                 RetentionWork::LiveBody { device, number } => {
                     live_bodies.insert((device, number));
                 }
-                RetentionWork::Delete { .. } => (),
+                RetentionWork::Snapshot(_) | RetentionWork::Delete { .. } => (),
             }
         }
         // A floor body of a device gone for good that the floor names is
@@ -246,6 +245,10 @@ impl Retention {
             own_listing,
         )
         .await?;
+        // An open operation keeps its body: its entry may still land and name
+        // it, though a newer announcement of equal coverage has replaced its
+        // own. A body queued for deletion is journaled too.
+        let journaled = self.journaled_snapshots().await?;
         let history = &session.history();
         let floor_covers = |audience: &Audience| {
             session
@@ -265,7 +268,7 @@ impl Retention {
             let id = &announcement.snapshot;
             if (id.device != self.device && !gone.contains(&id.device))
                 || kept.contains(slot)
-                || pending_snapshots.contains(id)
+                || journaled.contains(id)
                 || replayed.contains(id)
             {
                 continue;
@@ -377,10 +380,11 @@ impl Retention {
         Ok(())
     }
 
-    /// The snapshot bodies open operations own, read before a listing in the
-    /// same pass: one being captured, uploaded, announced or activated, a
-    /// raise or reset waiting for its entry or its undo, and one queued for
-    /// deletion. A listing of this device's folders leaves them (§16.8).
+    /// The snapshot bodies open operations own, read before a listing or the
+    /// walk over replaced announcements in the same pass: one being captured,
+    /// uploaded, announced or activated, a raise or reset waiting for its entry
+    /// or its undo, and one queued for deletion. A listing of this device's
+    /// folders and that walk leave them (§16.6, §16.8).
     async fn journaled_snapshots(
         &self,
     ) -> Result<BTreeSet<coven_format::admin::SnapshotId>, SyncError> {

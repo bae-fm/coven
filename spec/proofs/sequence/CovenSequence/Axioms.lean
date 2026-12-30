@@ -676,6 +676,8 @@ import SequenceApply
 #print axioms CovenSequence.Announcements.newest_kept
 #print axioms CovenSequence.Announcements.listing_spares
 #print axioms CovenSequence.Announcements.listing_finds_superseded
+#print axioms CovenSequence.Announcements.open_operation_body_kept
+#print axioms CovenSequence.Announcements.replaced_open_body_strands
 #print axioms CovenSequence.SnapshotFiles.load_is_state
 #print axioms CovenSequence.SnapshotFiles.absent_is_start
 #print axioms CovenSequence.SnapshotNames.answer_same

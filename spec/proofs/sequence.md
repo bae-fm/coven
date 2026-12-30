@@ -2316,6 +2316,16 @@ announcement's only when it accepts it.
 - `listing_spares` and `listing_finds_superseded`: a listing of a device's
   snapshot folders deletes no body a kept announcement or an open operation
   names, and every other body it lists.
+- `open_operation_body_kept` and `replaced_open_body_strands`: the walk that
+  deletes the bodies of replaced announcements spares one an open operation
+  names, also when a newer announcement of equal coverage has passed grace.
+  Without that, it would delete Ana's raise body once Ben's announcement at 60
+  had passed grace, and her entry at 120 would still apply. Together with
+  `listing_spares`, this shows that neither the walk nor a listing deletes a
+  body that an open operation of the device names. The claim of a raise or
+  reset entry still assumes its body is stored, a premise the storage model
+  doesn't derive. The operation's undo deletes the body when the operation
+  gives it up, and no theorem here covers the undo.
 
 The model's journal keeps only ordinary announcements, as a floor capture names
 only ordinary ones. It takes slots in increasing order and does not model the

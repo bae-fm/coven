@@ -270,6 +270,81 @@ async fn of_two_announcements_with_equal_coverage_a_reload_uses_the_later() {
     }
 }
 
+/// Ana's reset and Ben's ordinary snapshot cover the same slot, and hers is
+/// announced first. Her entry's claim fails until his announcement has passed
+/// grace. Her open operation keeps its body, so the entry that lands later
+/// names one every device can load. Once an ordinary snapshot covers the entry,
+/// passes grace and the floor names it, she deletes the body (§16.6).
+#[tokio::test]
+async fn a_waiting_reset_keeps_its_body_past_a_newer_announcement_of_equal_coverage() {
+    use coven_merge::Audience;
+    let (group, ana, ben, covers, ben_operation) = ben_with_an_unannounced_snapshot().await;
+    let refuse = |slot: u64| Faults {
+        create_failures: [(
+            ObjectPath::slot(group.store, slot.try_into().unwrap()),
+            (StorageFailure::ProviderUnavailable, 503),
+        )]
+        .into(),
+        ..Faults::none()
+    };
+    group.storage.set_faults(refuse(covers + 2)).await;
+    assert!(ana.operations.reset(Audience::Store).await.is_err());
+    group.storage.set_faults(Faults::none()).await;
+    let operation = ana
+        .database
+        .operations()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|record| record.kind == coven_database::operation_kind::SEQUENCE)
+        .expect("her entry waits")
+        .id;
+    ben.retention.retry_pending_operation(ben_operation).await.unwrap();
+    let body = {
+        let session = ben.history.lock().await;
+        let announced = &session.history().announcements;
+        let counted: Vec<_> = announced
+            .iter()
+            .map(|(slot, announcement)| {
+                (slot.get(), announcement.covers, announcement.snapshot.device)
+            })
+            .collect();
+        assert_eq!(counted, [(covers + 1, covers, ana.device), (covers + 2, covers, ben.device)]);
+        let waiting = &announced[&coven_merge::slot(covers + 1)].snapshot;
+        coven_sync_objects::snapshot_object::path(group.store, waiting).unwrap()
+    };
+
+    pass_grace(&group);
+    group.storage.set_faults(refuse(covers + 3)).await;
+    for _ in 0..2 {
+        ana.retention.pass().await.unwrap();
+    }
+    assert_eq!(sequence_operations(&ana).await, 1);
+    assert!(group.storage.status(&body).await.unwrap().is_some(), "her open operation's body");
+
+    group.storage.set_faults(Faults::none()).await;
+    ana.retention.retry_pending_operation(operation).await.unwrap();
+    assert_eq!(sequence_operations(&ana).await, 0);
+    let entry = ana.history.lock().await.history().boundaries.last().unwrap().boundary.entry();
+    assert_eq!(entry.get(), covers + 3);
+    for device in [&ana, &ben] {
+        device.retention.pass().await.unwrap();
+        assert!(device.database.applied_slot().await.unwrap() >= entry.get());
+    }
+
+    ana.operations.snapshot(Audience::Store).await.unwrap();
+    group.clock.set(
+        std::time::UNIX_EPOCH + 2 * coven_sync_base::GRACE + std::time::Duration::from_secs(2),
+    );
+    for _ in 0..2 {
+        ana.retention.pass().await.unwrap();
+    }
+    assert!(group.storage.status(&body).await.unwrap().is_none(), "the floor covers the entry");
+    for device in [&ana, &ben] {
+        device.database.close().await.unwrap();
+    }
+}
+
 /// A snapshot larger than the provider's single-request limit goes up in
 /// parts, never as one create at its path, and a device reloading from it
 /// reads the same rows (§20.6).

@@ -101,13 +101,6 @@ async fn ana_waits_to_raise_a_store_ben_raised(
     (group, ana, ben)
 }
 
-/// Move the clock past grace of every slot written so far.
-fn pass_grace(group: &RetentionGroup) {
-    group
-        .clock
-        .set(std::time::UNIX_EPOCH + coven_sync_base::GRACE + std::time::Duration::from_secs(1));
-}
-
 /// The version of the capture `device` keeps of the store, if it keeps one.
 async fn store_capture(device: &RetentionDevice) -> Option<u32> {
     let captures = device.database.raise_captures().await.unwrap();

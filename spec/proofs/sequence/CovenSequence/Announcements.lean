@@ -34,7 +34,10 @@ from them (`Device`, `rebuild`), and proves:
   forgettable;
 - `listing_spares` and `listing_finds_superseded`: a listing of snapshot
   folders never deletes a body a kept announcement or an open operation
-  names, and deletes every other body it lists.
+  names, and deletes every other body it lists;
+- `open_operation_body_kept` and `replaced_open_body_strands`: the walk over
+  replaced announcements deletes no body an open operation names, and a walk
+  that ignored operations would delete a body its entry can still name.
 -/
 
 namespace CovenSequence.Announcements
@@ -1060,5 +1063,54 @@ theorem listing_finds_superseded (kept : List (Announcement Aud)) (journaled bod
   simp only [deleted, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true',
     List.any_eq_false, beq_iff_eq]
   exact ⟨listed, fun r hr => unnamed r hr, by simpa using open_⟩
+
+/-! ## The walk over replaced announcements
+
+The listing is one of the two paths by which retention deletes a body; this
+walk is the other. The storage model's claim of a raise or reset entry assumes
+the body it names is stored (`hbody`, `StoreStep.claim`), and `hbody` stays a
+premise there: no theorem derives it. What the theorems here show together is
+that neither path deletes a body an open operation of the deleting device
+names: `open_operation_body_kept` for this walk and `listing_spares` for the
+listing of the device's own folders. The operation's undo deletes the body
+when the operation gives it up, and no theorem here covers the undo. -/
+
+/-- A later announcement of `r`'s audience covers at least as much, is usable
+and has passed grace (`mature`). -/
+def replaced (usable mature : Announcement Aud → Bool) (anns : List (Announcement Aud))
+    (r : Announcement Aud) : Bool :=
+  anns.any fun n => n.aud == r.aud && decide (r.slot < n.slot) && decide (r.covers ≤ n.covers) &&
+    usable n && mature n
+
+/-- The bodies the walk deletes: each that a replaced announcement names and
+that neither a kept name (`keptNames`: the bodies the floor, a journaled floor
+write, a rebuild, or a raise or reset past the floor's coverage names) nor an
+open operation names (`journaled`, as for a listing). -/
+def walked (usable mature : Announcement Aud → Bool) (anns : List (Announcement Aud))
+    (keptNames journaled : List Nat) : List Nat :=
+  (anns.filter fun r =>
+    replaced usable mature anns r && !keptNames.contains r.body && !journaled.contains r.body).map
+      (·.body)
+
+/-- **The walk spares an open operation's body**, whatever has replaced its
+announcement, a newer one of equal coverage past grace among them. -/
+theorem open_operation_body_kept (usable mature : Announcement Aud → Bool)
+    (anns : List (Announcement Aud)) (keptNames journaled : List Nat) {b : Nat}
+    (open_ : b ∈ journaled) : b ∉ walked usable mature anns keptNames journaled := by
+  intro hb
+  simp only [walked, List.mem_map, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true'] at hb
+  obtain ⟨r, ⟨_, _, hj⟩, rfl⟩ := hb
+  simp [open_] at hj
+
+/-- **A walk that ignored operations would strand a raise.** Ben's ordinary
+announcement at slot 60 covers 49 as Ana's raise announcement at slot 50 does,
+and has passed grace. With no open operation named, the walk deletes her
+raise's body, and her entry at slot 120 still applies, naming it. Named as her
+open operation's, the body stays. -/
+theorem replaced_open_body_strands :
+    walked (fun _ => true) (fun _ => true) [ordinaryAt60, raiseAt50] [] [] = [raiseAt50.body] ∧
+    (activation openChecks ⟨[ordinaryAt60, raiseAt50], []⟩ ⟨120, 50, .raise 2⟩).isSome = true ∧
+    walked (fun _ => true) (fun _ => true) [ordinaryAt60, raiseAt50] [] [raiseAt50.body] = [] := by
+  decide
 
 end CovenSequence.Announcements
