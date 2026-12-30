@@ -176,11 +176,11 @@ impl SnapshotObject {
     }
 
     /// Check the signatures of the body and the prefix by the writer that
-    /// `history` gives (§16.2, D9). [`Self::read_body_confirmed`], which gives
-    /// `body`, checked its digest against the announcement's. An ordinary
-    /// snapshot names no file written for a raise or a reset but the one that
-    /// the audience's last raise or reset loaded: another has rows that the
-    /// shared state never had.
+    /// `history` gives (§16.2, D9). `body` is a [`SnapshotBody::digest`],
+    /// which the body's read already checked against the announcement's. An
+    /// ordinary snapshot names no file written for a raise or a reset but the
+    /// one that the audience's last raise or reset loaded: another has rows
+    /// that the shared state never had.
     pub fn authenticate(
         &self,
         history: &History,
