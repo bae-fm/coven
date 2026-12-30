@@ -10924,8 +10924,11 @@ new phone installs such a release. When it receives a change of `drafts`, coven
 applies nothing of the write and stops there: the call fails with
 `DbError::UndeclaredTable`, which names the table, and sync reports
 `UpdateRequired` for it. A load of a snapshot with a row of `drafts` stops the
-same way. Nothing in storage is damaged, and an app that declares the table
-applies what this one can't ([`left_out_only_after_a_stop`,
+same way, also on a device whose migration stopped `drafts`: a snapshot loads
+only at or past the device's newest breaking version, so an app that syncs the
+table wrote that row. The lost values that the stopping migration froze still
+load. Nothing in storage is damaged, and an app that declares the table applies
+what this one can't ([`left_out_only_after_a_stop`,
 `declared_table_merges`](proofs/queue/CovenQueue/MigrationKinds.lean)). A part
 that a cut-off or a reset leaves out passes, as it would for a declared table.
 
@@ -17252,7 +17255,7 @@ the constraint or foreign key (§9, §15.1, §15.2, Appendix A).
 | Name | Raised when | Section |
 |---|---|---|
 | `KeyUnavailable` | a slot, a row's file, or an audience's load or rebuild needs a key the device doesn't hold yet; names the key, its audience and the members that hold it | §5.4, §6.2, §12.1, §17.7, §18.3 |
-| `UpdateRequired` | a slot needs a newer schema or format, or a change or a snapshot row is of a table that the app doesn't declare and no migration of this device stopped, which `DbError::UndeclaredTable { table }` names | §5.4, §18.3, C.2 |
+| `UpdateRequired` | a slot needs a newer schema or format; or a change is of a table that the app doesn't declare and that no migration of this device stopped or dropped above the change's version, or a snapshot row is of any table that the app doesn't declare, which `DbError::UndeclaredTable { table }` names | §5.4, §18.3, C.2 |
 | `Refused` (the `Refusal` variant) | a completely downloaded immutable object or independently authenticated file chunk failed a check; file calls use `Integrity` while pending records keep the refusal category | §5.4, §6.2, §19.1 |
 | `WritesRefused` | writes cut off by a removal or key replacement were consumed; names the deciding entry | §14.1, §19.1 |
 | `SyncError::DeviceIdInUse` | another installation uses this device's id (the copy records the stop and reads `ResetReason::DeviceIdInUse`), or a reset registered another installation in its place (`ResetReason::Replaced`) | §5.1, §5.3, §14.1, §19.1, §19.3 |

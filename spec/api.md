@@ -1937,10 +1937,10 @@ pub enum DbError {
     /// came from another circle, a local table or this device's own state
     /// (§18.1, §18.3, E13).
     MigrationReadsAcross { table: String, audience: Audience },
-    /// A change or a snapshot row from storage is of `table`, which the app
-    /// doesn't declare and no breaking migration of this device stopped after
-    /// the change was made. Nothing is applied, and sync reports that the app
-    /// needs an update (§18.3).
+    /// A change from storage is of `table`, which the app doesn't declare and
+    /// no breaking migration of this device stopped or dropped above the
+    /// change's version, or a snapshot row is of it. Nothing is applied, and
+    /// sync reports that the app needs an update (§18.3).
     UndeclaredTable { table: String },
     /// A row of a table that the last open declared synced has no merge record
     /// at a breaking run, so the check of what the run reads can't tell its
