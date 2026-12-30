@@ -240,6 +240,23 @@ async fn loading_twice_leaves_the_snapshots_state_and_queues_nothing() {
     }
 }
 
+#[tokio::test]
+async fn a_reload_changes_every_row_of_a_table_that_the_snapshot_shows_differently() {
+    let ids = SequentialIds::new();
+    let a_store = TestStore::with_ids(&ids);
+    let b_store = TestStore::with_ids(&ids);
+    let a = a_store.schema(notes(), NOTES).await.unwrap();
+    let b = b_store.schema(notes(), NOTES).await.unwrap();
+    sql(&a, "INSERT INTO notes VALUES('1','first',''),('2','second','')").await.unwrap();
+    load(&b, Audience::Store, frames(&a, Audience::Store).await).await;
+    sql(&a, "UPDATE notes SET body='newer'").await.unwrap();
+    load(&b, Audience::Store, frames(&a, Audience::Store).await).await;
+    assert_eq!(count(&b, "notes WHERE body='newer'"), 2);
+    for db in [a, b] {
+        db.close().await.unwrap();
+    }
+}
+
 async fn loading_a_parent_snapshot_recomputes_a_circles_children(action: &'static str) {
     let tables = || {
         vec![

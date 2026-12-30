@@ -162,20 +162,17 @@ pub fn update(
             .collect::<Vec<_>>()
             .join(",")
     };
-    db.for_each(
-        &format!(
-            "SELECT {},{} FROM temp._coven_install_changed c
-             JOIN {} AS i ON i.{}=c.key AND {}
-             JOIN {app} AS a ON {} WHERE c.table_name=?1 AND c.kind='update' ORDER BY c.key",
-            select("i"),
-            select("a"),
-            table.installed(),
-            table.column("key"),
-            clean(table),
-            same_key(schema, table, "a", "i"),
-        ),
-        [&table.table],
-        |r| {
+    let row = format!(
+        "SELECT {},{} FROM {} AS i JOIN {app} AS a ON {} WHERE i.{}=?2 AND {}",
+        select("i"),
+        select("a"),
+        table.installed(),
+        same_key(schema, table, "a", "i"),
+        table.column("key"),
+        clean(table),
+    );
+    each_changed(db, &table.table, "update", |key| {
+        let (values, before) = db.query_row(&row, params![&table.table, key], |r| {
             let read = |offset: usize| -> sqlive::rusqlite::Result<AppValues> {
                 names
                     .iter()
@@ -183,33 +180,29 @@ pub fn update(
                     .map(|(n, name)| Ok((name.clone(), value(r.get_ref(offset + n)?)?)))
                     .collect()
             };
-            let values = read(0)?;
-            let before = read(names.len())?;
-            let changed: Vec<_> =
-                names.iter().filter(|name| before[*name] != values[*name]).collect();
-            deferred.before_change()?;
-            let parameters = changed
-                .iter()
-                .map(|name| sql_value(&values[*name]))
-                .chain(
-                    key_columns(schema_table).iter().map(|column| sql_value(&before[&column.name])),
-                )
-                .collect::<Vec<_>>();
-            let changed_rows = db.execute(
-                &format!(
-                    "UPDATE {app} SET {} WHERE {}",
-                    changed
-                        .iter()
-                        .map(|name| format!("{}=?", identifier(name)))
-                        .collect::<Vec<_>>()
-                        .join(","),
-                    key_predicate(schema_table)
-                ),
-                params_from_iter(parameters),
-            )?;
-            coven_database_base::sqlite::changed_once(changed_rows)
-        },
-    )
+            Ok((read(0)?, read(names.len())?))
+        })?;
+        let changed: Vec<_> = names.iter().filter(|name| before[*name] != values[*name]).collect();
+        deferred.before_change()?;
+        let parameters = changed
+            .iter()
+            .map(|name| sql_value(&values[*name]))
+            .chain(key_columns(schema_table).iter().map(|column| sql_value(&before[&column.name])))
+            .collect::<Vec<_>>();
+        let changed_rows = db.execute(
+            &format!(
+                "UPDATE {app} SET {} WHERE {}",
+                changed
+                    .iter()
+                    .map(|name| format!("{}=?", identifier(name)))
+                    .collect::<Vec<_>>()
+                    .join(","),
+                key_predicate(schema_table)
+            ),
+            params_from_iter(parameters),
+        )?;
+        coven_database_base::sqlite::changed_once(changed_rows)
+    })
 }
 
 /// Delete each row the app showed for the audience that its snapshot no
@@ -234,24 +227,46 @@ pub fn delete(
         ),
         [&table.table],
     )?;
-    db.for_each(
-        "SELECT key FROM temp._coven_install_changed WHERE table_name=?1 AND kind='delete' ORDER BY key",
-        [&table.table],
-        |r| {
-            let key: Vec<u8> = r.get(0)?;
-            if coven_database_base::write_rows::read_values(db, schema_table, &key)?.is_none() {
-                return Ok(());
-            }
-            deferred.before_change()?;
-            let changed = db.execute(
-                &format!(
-                    "DELETE FROM main.{} WHERE {}",
-                    identifier(&table.table),
-                    key_predicate(schema_table)
-                ),
-                params_from_iter(key_parameters(&key)?),
-            )?;
-            coven_database_base::sqlite::changed_once(changed)
-        },
-    )
+    each_changed(db, &table.table, "delete", |key| {
+        if coven_database_base::write_rows::read_values(db, schema_table, key)?.is_none() {
+            return Ok(());
+        }
+        deferred.before_change()?;
+        let changed = db.execute(
+            &format!(
+                "DELETE FROM main.{} WHERE {}",
+                identifier(&table.table),
+                key_predicate(schema_table)
+            ),
+            params_from_iter(key_parameters(key)?),
+        )?;
+        coven_database_base::sqlite::changed_once(changed)
+    })
+}
+
+/// Run `change` on the key of each row of `table` that `kind` says to change,
+/// in key order. A statement of its own reads each key past the last, so no
+/// read is running while the row changes: setting the flag PRAGMA that defers
+/// foreign keys aborts a running statement at the next cursor it opens.
+fn each_changed(
+    db: &StoreSql,
+    table: &str,
+    kind: &str,
+    mut change: impl FnMut(&[u8]) -> Result<(), DbError>,
+) -> Result<(), DbError> {
+    // Every key is above the empty one.
+    let mut last = Vec::new();
+    while let Some(key) = db
+        .query(
+            "SELECT key FROM temp._coven_install_changed
+             WHERE table_name=?1 AND kind=?2 AND key>?3 ORDER BY key LIMIT 1",
+            params![table, kind, last],
+            |r| r.get::<_, Vec<u8>>(0),
+        )?
+        .pop()
+    {
+        change(&key)?;
+        last = key;
+    }
+    Ok(())
 }
