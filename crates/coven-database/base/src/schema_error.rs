@@ -89,8 +89,8 @@ pub enum SchemaError {
     /// The app declares a table that existed before and that it didn't declare
     /// when the device last opened, and no pending breaking migration starts
     /// syncing it. The table has rows, which would sync with no merge record,
-    /// or a breaking migration stopped syncing it, so the device has left
-    /// out changes of it (§18.3).
+    /// or a breaking migration stopped syncing it and none since starts it, so
+    /// the device has left out changes of it (§18.3).
     #[error("table {table} starts to sync without a breaking migration that starts syncing it")]
     SyncStartsWithoutMigration {
         /// The table that would start to sync.

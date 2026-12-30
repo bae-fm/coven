@@ -10,10 +10,12 @@ use coven_database_base::{CompiledSchema, DbError, MigrationError, OpenError, Sy
 use coven_database_domains::sql::sql_versions::prepare_internal_schema;
 
 /// The app's schema at version `version`, read and checked against `tables`,
-/// the declarations it opens with, when no migration is left to run.
+/// the declarations it opens with, when no migration of `migrations` is left to
+/// run.
 pub fn checked_schema(
     sql: &StoreSql,
     tables: &[SyncedTable],
+    migrations: &[Migration],
     version: u32,
 ) -> Result<Schema, OpenError> {
     let schema = Schema::read(sql, &coven_database_base::file_table::declared(tables))?;
@@ -43,11 +45,15 @@ pub fn checked_schema(
     crate::migrations::migration_run::sync_starts(
         sql,
         tables,
-        version,
         |table| Some(table.to_owned()),
         |table| Some(table.to_owned()),
         |_| false,
         |table| coven_database_base::write_rows::has_rows(sql, table),
+        |table| {
+            crate::migrations::migration_declarations::still_stopped(
+                sql, migrations, tables, version, table,
+            )
+        },
     )?;
     Ok(schema)
 }
@@ -161,14 +167,14 @@ pub fn prepare_schema(
     }
     let (author, operation, audiences, before_commit, unregistered) = match preparation {
         Preparation::ReadOnly { before_commit } => {
-            let schema = checked_schema(sql, tables, current)?;
+            let schema = checked_schema(sql, tables, migrations, current)?;
             coven_database_domains::sql::before_commit::validate(sql, before_commit)?;
             check_app_schema(sql, tables, compiled_schema)?;
             sql.refresh_policy(sqlive::Refresh::Changed)?;
             return Ok((Vec::new(), schema));
         }
         Preparation::Writable { before_commit, .. } if current == supported => {
-            let schema = checked_schema(sql, tables, current)?;
+            let schema = checked_schema(sql, tables, migrations, current)?;
             coven_database_domains::sql::before_commit::validate(sql, before_commit)?;
             check_app_schema(sql, tables, compiled_schema)?;
             sql.transaction(|db| {

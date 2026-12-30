@@ -660,6 +660,40 @@ async fn a_write_of_the_rebuilds_version_naming_a_table_no_version_had_is_refuse
     app.close().await.unwrap();
 }
 
+/// Version 1 also makes `drafts`, which the app never declares. A write of the
+/// rebuild's version that changes it stops the rebuild as it would stop the
+/// device: an app that declares the table applies what this one can't.
+#[tokio::test]
+async fn a_write_of_the_rebuilds_version_naming_a_table_the_app_leaves_out_stops_it() {
+    const PINS_AND_DRAFTS: &str = "CREATE TABLE pins(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL, title TEXT NOT NULL); CREATE TABLE drafts(id TEXT NOT NULL PRIMARY KEY)";
+    let store = TestStore::new();
+    let mut app_migrations = migrations(tables());
+    app_migrations[0] = Migration::addition(1, "pins", PINS_AND_DRAFTS);
+    let app = store.builder(tables(), app_migrations).open().await.unwrap();
+    let (_source_store, source, circle, store_frames) = version_one().await;
+    let statement = pin(2, &Audience::Circle(garden()));
+    source
+        .write(move |context| {
+            context.execute_batch(&statement)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut other = crate::test_support::records(&source).pop().unwrap();
+    other.parts[0].rows[0].row.table = "drafts".into();
+    let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
+    let reload = reload_into(&rebuild, &source, [&store_frames, &circle], &[other]).await;
+    let through = reload.target;
+    let stopped = rebuild.load::<crate::test_support::pending::Record, _>(reload, through).await;
+    assert!(
+        matches!(&stopped, Err(DbError::UndeclaredTable { table }) if table == "drafts"),
+        "{stopped:?}"
+    );
+    rebuild.discard().await.unwrap();
+    source.close().await.unwrap();
+    app.close().await.unwrap();
+}
+
 /// The real store's `rebuild` row, while there is one.
 fn rebuild_row(app: &StoreDatabase) -> Option<i64> {
     app.inspect_writer(|db, _| {

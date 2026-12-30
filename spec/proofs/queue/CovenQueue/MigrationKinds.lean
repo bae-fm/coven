@@ -19,8 +19,8 @@ devices disagree (`recorded_classification_diverges`).
 A table's rows have merge records from the writes of an open that declares it,
 or from the migration write of a breaking migration that starts syncing it. So
 an open refuses a table that would sync with rows that have neither, and one
-that a breaking migration stopped, whose changes the device has left out
-(`unstarted`).
+that a breaking migration stopped and none that the device ran since starts,
+whose changes the device has left out (`unstarted`, `stillStopped`).
 
 An app stops syncing a table that it keeps only with a breaking migration, so
 an open also refuses to leave one out that the last open declared
@@ -291,13 +291,23 @@ that one of them stopped, by its name now, the version of the newest one that
 did. The entry stays once a later migration syncs the table again. -/
 abbrev Stopped := List (Nat × Nat)
 
+/-- Whether a breaking migration that the device ran stopped `table`, by its
+name before the run, and none that it ran since starts it, by what the app's
+migrations declare now. The device may have run that start with a release that
+left the table out. -/
+def stillStopped (migrations : List Migration) (newest : Declarations) (d : Device)
+    (stopped : Stopped) (table : Nat) : Bool :=
+  (stopped.lookup table).any fun stop =>
+    !starts migrations newest
+      (migrations.filter fun m =>
+        decide (stop < m.version) && decide (m.version ≤ d.current)).reverse table
+
 /-- Whether coven refuses the open because `table`, as the run leaves it, would
-start to sync with rows that have no merge record, or after the device left
-out changes of it. `rows` says which tables have rows before the run, and
+start to sync with rows that have no merge record, or while the device's record
+has it stopped. `rows` says which tables have rows before the run, and
 `stopped` is the device's record, each by the tables' names then. A table that
 the last open left out, that no breaking migration of the run starts syncing, is
-refused when it has rows or when a breaking migration that the device ran
-stopped it. -/
+refused when it has rows or is `stillStopped`. -/
 def unstarted (migrations : List Migration) (newest : Declarations) (d : Device)
     (rows : Nat → Bool) (stopped : Stopped) (table : Nat) : Bool :=
   (newest.lookup table).isSome &&
@@ -305,7 +315,7 @@ def unstarted (migrations : List Migration) (newest : Declarations) (d : Device)
     | some old =>
         ((d.recorded.getD []).lookup old).isNone &&
           !starts migrations newest (pending migrations d) table &&
-          (rows old || (stopped.lookup old).isSome)
+          (rows old || stillStopped migrations newest d stopped old)
     | none => false
 
 /-- The name that `table` has after the migrations `run`, oldest first. None
@@ -380,28 +390,27 @@ theorem created_table_opens (migrations : List Migration) (newest : Declarations
   simp [unstarted, created]
 
 /-- With no migration pending, a table that the last open left out and that the
-app declares is refused when it has rows, or when a breaking migration that the
-device ran stopped it. -/
+app declares is refused when it has rows, or when it is `stillStopped`. -/
 theorem undeclared_table_refused (migrations : List Migration) (newest : Declarations)
     (d : Device) (rows : Nat → Bool) (stopped : Stopped) (table : Nat) (is : Declared)
     (declared : newest.lookup table = some is)
     (left : (d.recorded.getD []).lookup table = none)
     (done : (migrations.filter fun m => decide (d.current < m.version)) = [])
-    (passed : rows table = true ∨ (stopped.lookup table).isSome = true) :
+    (passed : rows table = true ∨ stillStopped migrations newest d stopped table = true) :
     unstarted migrations newest d rows stopped table = true := by
   have none : pending migrations d = [] := by simp [pending, done]
   rcases passed with had | stopped
   · simp [unstarted, declared, left, none, origin, starts, had]
   · simp [unstarted, declared, left, none, origin, starts, stopped]
 
-/-- A table with no rows that no breaking migration of the device stopped is
-declared again with no migration that starts it: no row lacks a merge record,
-and the device has left out no change of the table. -/
+/-- A table with no rows that is not `stillStopped` is declared again with no
+pending migration that starts it: no row lacks a merge record, and the device
+has left out no change of the table made since it last started. -/
 theorem empty_table_opens (migrations : List Migration) (newest : Declarations)
     (d : Device) (rows : Nat → Bool) (stopped : Stopped) (table old : Nat)
     (named : origin (pending migrations d) table = some old)
     (empty : rows old = false)
-    (never : stopped.lookup old = none) :
+    (never : stillStopped migrations newest d stopped old = false) :
     unstarted migrations newest d rows stopped table = false := by
   simp [unstarted, named, empty, never]
 
@@ -600,6 +609,24 @@ theorem later_release_hides_a_stop :
     stoppedAt migrations before migrations.reverse cache = some 2 ∧
       stoppedAt migrations after migrations.reverse cache = none ∧
       unstarted migrations after ⟨2, some before⟩ (fun _ => false) [(cache, 2)] cache = true := by
+  decide
+
+/-- Version 2 stops `cache` and version 3 starts it again. A device that ran
+both with a release that left `cache` out recorded the stop alone. A release
+that declares `cache` opens on it with no migration while `cache` has no rows,
+and is refused where version 3 doesn't start it. -/
+theorem restarted_table_opens :
+    let app (atThree : Declarations) : List Migration :=
+      [ ⟨1, .addition, [], [], [], [], false⟩,
+        ⟨2, .breaking .drop, [(notes, anyone), (cache, anyone)], [(notes, notes), (cache, cache)],
+          [(notes, 0, 1)], [notes], false⟩,
+        ⟨3, .breaking .drop, atThree, [(notes, notes), (cache, cache)], [(notes, 1, 2)],
+          [notes], false⟩ ]
+    let declared := [(notes, anyone), (cache, anyone)]
+    let device : Device := ⟨3, some [(notes, anyone)]⟩
+    unstarted (app [(notes, anyone)]) declared device (fun _ => false) [(cache, 2)] cache =
+        false ∧
+      unstarted (app declared) declared device (fun _ => false) [(cache, 2)] cache = true := by
   decide
 
 /-- A breaking migration whose list leaves `cache` out starts syncing it, also as

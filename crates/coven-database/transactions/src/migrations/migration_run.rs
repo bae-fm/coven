@@ -279,7 +279,6 @@ pub fn run<'a>(
     let started = sync_starts(
         database,
         tables,
-        current,
         |table| migration_declarations::origin(steps.iter().map(|step| &step.effects.names), table),
         |table| {
             let renamed = renames.tables.iter().find(|(_, new)| new.eq_ignore_ascii_case(table));
@@ -287,6 +286,7 @@ pub fn run<'a>(
         },
         |table| switches(table, true),
         |table| Ok(filled.contains(&table.to_ascii_lowercase())),
+        |table| migration_declarations::still_stopped(database, migrations, tables, current, table),
     )?;
     // Refuse the first mismatch before retaining conversions or publishing a marker.
     for (step, outcome) in steps.iter().zip(&outcomes) {
@@ -611,29 +611,24 @@ pub fn sync_stops(
 /// Refuse one that existed before the run, at version `current` and under the
 /// name `existed_as` gives, that the last open didn't declare and that no
 /// breaking migration of the run `starts` syncing, when the table `has_rows`,
-/// which would sync with no merge record, or when a breaking migration that
-/// this database ran stopped syncing it, whose later changes the device has
-/// passed by (§18.3, Lean `unstarted`). One with neither is as a table that the
-/// app declared from its creation.
+/// which would sync with no merge record, or when it is `still_stopped`, whose
+/// changes the device has left out (§18.3, Lean `unstarted`). One with neither
+/// is as a table that the app declared since it last started to sync.
 pub fn sync_starts(
     database: &StoreSql,
     tables: &[SyncedTable],
-    current: u32,
     existed_as: impl Fn(&str) -> Option<String>,
     matched: impl Fn(&str) -> Option<String>,
     starts: impl Fn(&str) -> bool,
     has_rows: impl Fn(&str) -> Result<bool, DbError>,
+    still_stopped: impl Fn(&str) -> Result<bool, DbError>,
 ) -> Result<BTreeMap<String, String>, DbError> {
     let declared = coven_database_base::row_queries::declared_tables(database)?;
     let undeclared = |old: &String| !declared.iter().any(|name| name.eq_ignore_ascii_case(old));
     let mut synced = BTreeMap::new();
     for table in tables {
         if let Some(old) = existed_as(&table.name).filter(undeclared) {
-            if !starts(&table.name)
-                && (has_rows(&old)?
-                    || coven_database_base::source_names::stopped(database, current, &old)?
-                        .is_some())
-            {
+            if !starts(&table.name) && (has_rows(&old)? || still_stopped(&old)?) {
                 return Err(DbError::Schema(
                     coven_database_base::SchemaError::SyncStartsWithoutMigration {
                         table: table.name.clone(),

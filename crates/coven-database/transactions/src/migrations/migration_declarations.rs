@@ -1,13 +1,16 @@
 //! The declarations each schema version has, from the app's migrations alone,
-//! and whether a migration changes them (§18.1). Nothing here reads a
-//! database: a device that recorded the app's older declarations and one with
-//! no record find the same (Lean `Kinds`, proofs/queue).
+//! and whether a migration changes them (§18.1). No kind that they give reads
+//! a database: a device that recorded the app's older declarations and one
+//! with no record find the same (Lean `Kinds`, proofs/queue). Which tables
+//! stay stopped does read one, the record of what its migrations stopped.
 
 use crate::migrations::migration::{Migration, MigrationKind};
 use coven_database_base::file_table;
 use coven_database_base::migration_names::MigrationMatch;
 use coven_database_base::schema::Schema;
-use coven_database_base::SyncedTable;
+use coven_database_base::source_names;
+use coven_database_base::sqlite::StoreSql;
+use coven_database_base::{DbError, SyncedTable};
 use std::collections::BTreeSet;
 
 /// The synced tables `version`'s schema declares (Lean `declarationsAt`): the
@@ -22,6 +25,37 @@ pub fn at<'a>(
         .iter()
         .find(|m| m.version > version && matches!(m.kind, MigrationKind::Breaking(_)))
         .map_or(newest, |m| &m.starts_from)
+}
+
+/// Whether a breaking migration that this database ran stopped syncing
+/// `table`, by its name at the database's version `current`, and none that it
+/// ran since starts it, by what the app's `migrations` and `newest`
+/// declarations say now (Lean `stillStopped`). The database may have run that
+/// start with a release that left the table out.
+pub fn still_stopped(
+    database: &StoreSql,
+    migrations: &[Migration],
+    newest: &[SyncedTable],
+    current: u32,
+    table: &str,
+) -> Result<bool, DbError> {
+    let Some(stop) = source_names::stopped(database, current, table)? else {
+        return Ok(false);
+    };
+    let declares = |version| -> Result<bool, DbError> {
+        let name = source_names::table(database, current, table, version)?;
+        Ok(name.is_some_and(|name| {
+            at(migrations, newest, version).iter().any(|t| t.name.eq_ignore_ascii_case(&name))
+        }))
+    };
+    for migration in migrations.iter().filter(|m| {
+        m.version > stop && m.version <= current && matches!(m.kind, MigrationKind::Breaking(_))
+    }) {
+        if !declares(migration.version - 1)? && declares(migration.version)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The tables that sync before a migration and those that sync after it, under

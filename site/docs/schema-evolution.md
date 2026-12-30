@@ -57,7 +57,8 @@ or one that a migration stopped, add a breaking migration whose list leaves it
 out. The migration records the rows the table has. Opening refuses such a table
 that starts to sync any other way
 (`SchemaError::SyncStartsWithoutMigration`), and changes nothing. An empty
-table that no migration stopped needs none.
+table needs none when no migration stopped it, or when a later breaking
+migration of your list starts it again.
 
 A device can meet a table that its app doesn't declare and that none of its
 migrations stopped, as a new install of a release that left the table out does,

@@ -2245,7 +2245,7 @@ pub enum SchemaError {
     StartsFromOmits { table: String },
     /// The app declares a table that existed before, that it didn't declare
     /// when the device last opened and that has rows or that a breaking
-    /// migration stopped syncing, and no
+    /// migration stopped syncing with none since to start it, and no
     /// pending breaking migration starts syncing it (§18.3).
     SyncStartsWithoutMigration { table: String },
     /// The app doesn't declare a table that it declared when the device last
@@ -11447,8 +11447,8 @@ pub struct CircleMemberInfo {
   with no breaking migration returns the same error on a device that recorded
   the old one, when the first migration that device has to run is an addition
   (§18.3). A table that existed before the run, that the last open didn't
-  declare, that has rows or that a breaking migration stopped syncing, and that
-  no breaking migration of the run starts syncing returns
+  declare, that has rows or that a breaking migration stopped syncing with none
+  since to start it, and that no breaking migration of the run starts syncing returns
   `SchemaError::SyncStartsWithoutMigration` instead, and a table that the last
   open declared, that the database keeps and that the app no longer declares
   with no breaking migration of the run to stop it returns

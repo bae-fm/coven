@@ -65,6 +65,34 @@ coven_foundation::test_cases! {
     on_a_device_that_skipped_the_release_that_created_it(Install::Skipped);
 }
 
+/// A new install of a release that leaves out `rows`, which one migration stops
+/// and a later one, breaking by its change of `notes` too, starts again: a
+/// change made after the start stops it, and a release that declares `rows`
+/// opens with no migration and applies the change.
+#[tokio::test]
+async fn a_release_may_declare_a_restarted_table_after_one_that_left_it_out() {
+    let store = TestStore::new();
+    let restarting = || {
+        let mut later = stopping();
+        let statement = "UPDATE notes SET title=title";
+        later.push(Migration::breaking(4, "sync again", statement, OldWrites::Drop, stopped()));
+        later
+    };
+    let db = store.builder(stopped(), restarting()).open().await.unwrap();
+    connect(&db).await;
+    for device in [store.device(), DeviceId(101)] {
+        TestStore::register(&db, device, 1);
+    }
+    let mut change = insert_with_note();
+    change.header.schema_version = 4;
+    names(db.receive(change.clone().into()).await.unwrap_err(), "rows");
+    db.close().await.unwrap();
+    let db = store.builder(all(), restarting()).open().await.unwrap();
+    db.receive(change.into()).await.unwrap();
+    assert_eq!(count(&db, "SELECT count(*) FROM rows WHERE b='one'"), 1);
+    db.close().await.unwrap();
+}
+
 /// A removal leaves the removed device's later writes out on each device, so a
 /// change of the table among them passes.
 #[tokio::test]
