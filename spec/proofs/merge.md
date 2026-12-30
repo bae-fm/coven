@@ -486,7 +486,8 @@ causal winners, rule-order independence and value accounting under those
 assumptions. The [sequence model](sequence.md) supplies ordered prefixes,
 claim settlement, cut-off, first-slot ownership and unique claims, snapshot
 selection and retention. This package does not prove provider behavior,
-cryptography, SQL extraction or atomic SQLite installation.
+cryptography, SQL extraction, or that SQLite's transactions are atomic. B21
+models the checks SQLite makes as coven changes the app's tables.
 
 Values are represented by their setters and cells. Frozen records retain old
 column identities and original causes; they are not fed back into live removal
@@ -642,7 +643,8 @@ excluded changes, source chains and repeated sources. The database's
 setters and losses; `freeze_differential_histories` and `freeze_differential_agreement`
 compare records preserved when a migration drops schema, after an earlier
 breaking migration has frozen hidden rows. B18 describes the
-foreign-key comparisons. The sequence package owns first-slot creation,
+foreign-key comparisons, and B21 the comparison of the statements that change
+the app's tables. The sequence package owns first-slot creation,
 cut-off and claim settlement.
 
 Build the runners with `lake build` in `spec/proofs/merge`. Rust tests read
@@ -1353,3 +1355,124 @@ install must show what its author shows, and running the rules over every row
 must change nothing it left. Without the reference, CHECK or unique seeds it
 fails. The copy of the merge records and the snapshot's soundness are as in
 B11.
+
+### B21 Changing the app's tables
+
+The removal rules say which rows a device shows. Coven then changes the app's
+tables from the rows they show to those, one row in each statement, and SQLite
+checks a key, a unique value and a CHECK as each statement runs
+([§8.4](../coven.md#84-rows-taken-out-and-rows-that-come-back)).
+`ShownTable.lean` and `AppTable.lean` check that these statements exist for
+every valid update.
+
+**An example.** Track 1 shows position 1 and track 2 position 2. Ana makes them
+trade, in one write. Ben's device receives the final values: position 2 for
+track 1 and position 1 for track 2. SQLite refuses either update first, since
+the other track still shows the value (`Trade.direct_refused`). Track 1 *stands
+aside*: it takes a position that no track shows, track 2 takes position 1, and
+track 1 takes position 2 (`Trade.aside_applies`). `TakesParentsName` is a
+cycle with one update and one delete: row 1 leaves its parent, the parent is
+deleted, and row 1 takes the value the parent had.
+
+**The claim.** `valid_updates_apply` states it for a device whose tables hold
+valid rows and which receives any number of slots. For each slot there is a
+finite list of statements on single rows. SQLite refuses none of them, every
+foreign key holds at the commit, and the tables then show the rows the removal
+rules leave. The device's first tables can be a new store's empty ones or hold
+its own unsent writes: the claim relates no two devices' tables.
+
+**The rows a device shows are valid.** `shown_valid` proves it from §8.4's
+three steps, for tables with one row for a key whichever audience the row is
+in. Two shown rows claim no unique value both, since the later claim loses in
+step 2. Two rows with one key in two audiences claim that key, so one of them
+is out ([§15.4](../coven.md#154-moving-rows)). A shown row fails no CHECK, and
+each of its references names a shown row, since step 3 ends with no rule left to
+fire. `Merged` states what the proof takes from the merge and the schema:
+
+- the rules see every present row, every reference and every complete unique
+  value of its merged values, and the CHECKs' results;
+- a unique constraint includes the column that fixes the audience
+  ([§15.2](../coven.md#152-unique-values-dont-cross-audiences)), so a value two
+  audiences' rows hold is one claim;
+- claims of one rank belong to rows whose keys are ordered.
+
+**The statements.** `exec` models what SQLite does with one statement. SQLite refuses
+a row whose unique value another row shows, and a row that fails a CHECK unless
+CHECKs are ignored for the statement. A delete takes with it the rows whose cascading keys lead to it.
+`Step` lists the statements coven may run next:
+
+- `finish`: a row takes its final values, once no other row shows one of its
+  unique values;
+- `remove`: a row is deleted, once every row its cascades reach goes too and no
+  other row would lose a reference to one of them;
+- `aside`: a row that changes or goes takes values that no other row shows, or
+  is to show, once.
+
+`steps_run` proves that SQLite refuses none of these, in whichever order they
+run. `progress` proves that until the tables are the target, another statement
+is there to run, unless a row that has to stand aside has no values to do it
+with. `step_left` proves that each statement lowers one number: the rows that
+don't show their final values, plus the rows that haven't stood aside. So a plan
+has finitely many statements.
+
+**Rows that stay.** `kept_shown` proves that a row shown before and after the
+slot is shown throughout, so no cascade reaches its children, synced or
+device-local. `child_follows` proves that a device-local child that names a
+unique value of its row with ON UPDATE CASCADE ends naming the value the row
+ends with, as after one update. A key with ON UPDATE SET NULL is set to NULL by
+one update too when the write changes a column it names. When the write changes
+none, coven gives none of them another value, which tests check.
+
+**A row with no values to stand aside with** leaves the tables with every row
+below it, and comes back once the values are free. `reaches_through` proves that
+SQLite refuses none of those statements either, from any rows with different
+unique values, so from the middle of a plan too. `reaches` puts the two
+together. The rows below come back in the model because the target shows them.
+
+**What a schema owes.** `Detachable` is the one premise about it: a row that is
+deleted, and whose reference another delete would set to NULL, has values that
+name no row, among rows with different unique values. The row can keep its own
+unique values, and a foreign key's columns can name a row that isn't there while
+the key waits for the commit, so the premise fails only for a unique index whose
+expression has few values and reads that reference. The model ignores the CHECKs
+for that statement. Coven doesn't where a trigger of the app's can write a row
+with a CHECK, so there the row's CHECKs have to accept such a reference too.
+Where no row can have such a reference, coven deletes the rows in turn, and the
+slot fails if the schema refuses NULL in each reference that is left.
+
+**Indexes and generated columns.** A claim is one value of one constraint, read
+from the row's values. A partial index's claim is absent where its predicate
+is false, an expression index's claim is the expression's value, and a
+generated column's value is a function of the row's stored values. So the model
+has no rule of its own for them.
+
+**Outside the model.**
+
+- *Values SQLite can't store.* The model's rows are rows SQLite accepts but for
+  their unique values and CHECKs. A stored column's NOT NULL and type hold,
+  since each merged cell is one that a write stored. A generated column's NOT
+  NULL or `STRICT` type, and an expression that fails with an SQL error, can
+  depend on cells of two writes, and no removal rule covers those
+  ([§9.3](../coven.md#93-check-constraints)).
+- *What the app adds on this device.* A local trigger that raises an error or
+  breaks a constraint, a local table's own CHECK or UNIQUE, and an error from a
+  before-commit function can each refuse a statement or the commit. The app
+  owes that they accept every valid row.
+- *Device-local rows below a row that leaves.* Coven keeps their values and puts
+  them back; tests check that, not the model.
+- *Several keys of a local column.* `child_follows` covers one key, as B19 does.
+- *Which rows and values Rust picks.* The model lets any row stand aside. Which
+  one does, and with which values, is the implementation's choice, and SQLite
+  judges it. A row that could stand aside can leave instead, which
+  `reaches_through` covers for any set of rows with the rows below them.
+
+**The differential.** `cascade_statements_match_the_model`,
+`set_null_statements_match_the_model` and `no_action_statements_match_the_model`
+make random valid writes on one device, over a table with a unique column, a
+CHECK and a reference to itself under one delete action, and apply each slot on
+a second device. The
+app's triggers there record each statement. The `statements` mode runs them
+through `exec`, which has to accept each one and end at the target. The nodes'
+device-local children have to stay. The three tests of
+`rows_with_no_other_value_leave_and_come_back` do the same with an index of few
+values, without the model, whose table has no such index.

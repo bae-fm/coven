@@ -499,6 +499,7 @@ task_types = [
     "coven_database_domains::merge::merge_store::WriteMetadata",
     "coven_database_domains::history::removal_view::DatabaseRemovalView",
     "coven_database_domains::apply::write_apply::WriteApply",
+    "coven_database_domains::apply::app_rows::AppRows",
     # A local write's operation hook and its capture borrow
     # the writer connection for one transaction.
     "sqlive::connection::event_capture::EventCapture",
@@ -522,6 +523,7 @@ closed_session_types = [
     "coven_database_domains::merge::merge_store::WriteMetadata",
     "coven_database_domains::history::removal_view::DatabaseRemovalView",
     "coven_database_domains::apply::write_apply::WriteApply",
+    "coven_database_domains::apply::app_rows::AppRows",
     # A local write's operation hook and its capture borrow
     # the writer connection for one transaction.
     "sqlive::connection::event_capture::EventCapture",

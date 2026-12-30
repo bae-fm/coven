@@ -329,3 +329,7 @@ required-features = ["test-utils"]
 [[test]]
 name = "raise_capture"
 required-features = ["test-utils"]
+
+[[test]]
+name = "valid_updates"
+required-features = ["test-utils"]

@@ -62,6 +62,7 @@ pub mod sync_run_facts;
 pub mod transaction_constants;
 pub mod transfer_watch;
 pub mod transfers_in_flight;
+pub mod trigger_writes;
 pub mod user_file;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod work_counts;

@@ -47,3 +47,5 @@ import CovenMerge.ReferenceSetters
 import CovenMerge.ForgetEdits
 import CovenMerge.ForgetEntries
 import CovenMerge.Sources
+import CovenMerge.AppTable
+import CovenMerge.ShownTable

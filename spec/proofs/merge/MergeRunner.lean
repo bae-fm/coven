@@ -3,6 +3,7 @@ import CovenMerge.OwnerAdmission
 import CovenMerge.ForeignKeyRecords
 import CovenMerge.ForeignKeyAuthoring
 import CovenMerge.ForeignKeyPlace
+import CovenMerge.AppTable
 import Lean
 
 /-! JSON adapter for differential tests. All merge and removal computation calls
@@ -10,7 +11,8 @@ import Lean
     model are setter identities. Reference substitution and SQL constraint
     evaluation are inputs, as in merge.md's stated proof boundary. The
     `effects` mode recomputes foreign-key consequences from resolved
-    references (B18). -/
+    references (B18). The `statements` mode runs coven's statements on the
+    app's table as SQLite does, and says whether they commit the target (B21). -/
 
 open Lean CovenMerge
 
@@ -526,6 +528,51 @@ private def runPlace (j : Json) : Except String Json := do
     | _, _ => pure Json.null
   pure (toJson cases)
 
+private def readTable (j : Json) (name : String) :
+    Except String (AppTable.Table Nat AppTable.ExampleRow × List Nat) := do
+  let rows ← (← j.getObjValAs? (Array Json) name).mapM fun row => do
+    pure (← natField row "id",
+      (⟨← natField row "value", ← row.getObjValAs? (Option Nat) "parent"⟩ : AppTable.ExampleRow))
+  pure (fun k => (rows.find? (·.1 == k)).map (·.2), rows.toList.map (·.1))
+
+/-- Each case's statements run on its rows: which one SQLite refuses, if one
+is, or whether they commit the target. -/
+private def runStatements (j : Json) : Except String Json := do
+  let cases ← (← j.getObjValAs? (Array Json) "cases").mapM fun case => do
+    let action ← match ← case.getObjValAs? String "action" with
+      | "CASCADE" => pure AppTable.OnDelete.cascade
+      | "SET NULL" => pure AppTable.OnDelete.setNull
+      | "NO ACTION" => pure AppTable.OnDelete.keep
+      | other => throw s!"unknown delete action {other}"
+    let rules := AppTable.exampleRules action (← natField case "limit")
+    let (before, old) ← readTable case "before"
+    let (target, new) ← readTable case "target"
+    let keys := (old ++ new).eraseDups
+    let mut shown := before
+    let mut refused : Option Nat := none
+    let statements ← case.getObjValAs? (Array Json) "statements"
+    for (statement, n) in statements.zipIdx do
+      if refused.isSome then break
+      let k ← natField statement "id"
+      let next ← match ← statement.getObjValAs? String "kind" with
+        | "put" => do
+          let r : AppTable.ExampleRow :=
+            ⟨← natField statement "value", ← statement.getObjValAs? (Option Nat) "parent"⟩
+          pure (AppTable.exec rules keys shown (.put k r (rules.passes k r)))
+        | "delete" => pure (AppTable.exec rules keys shown (.delete k))
+        | other => throw s!"unknown statement {other}"
+      match next with
+      | some next => shown := next
+      | none => refused := some n
+    let reached := keys.all fun k => decide (shown k = target k)
+    let passes := keys.all fun k => (shown k).all (rules.passes k)
+    let refers := keys.all fun k => match shown k with
+      | some r => (rules.refs r).all fun p => (shown p.1).isSome
+      | none => true
+    pure (Json.mkObj [("refused", toJson refused),
+      ("commits", toJson (refused.isNone && reached && passes && refers))])
+  pure (toJson cases)
+
 private def run (j : Json) : Except String Json := do
   let mode ← j.getObjValAs? String "mode"
   if mode == "freeze" then return ← runFreeze j
@@ -534,6 +581,7 @@ private def run (j : Json) : Except String Json := do
   if mode == "receive" then return ← runReceive j
   if mode == "classify" then return ← runClassify j
   if mode == "place" then return ← runPlace j
+  if mode == "statements" then return ← runStatements j
   let writes ← (← j.getObjValAs? (Array Json) "writes").mapM readWrite
   let order ← j.getObjValAs? (Array Nat) "order"
   for w in order do

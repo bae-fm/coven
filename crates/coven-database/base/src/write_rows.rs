@@ -352,24 +352,8 @@ impl<'a> AppView<'a> {
         if let Some(snapshot) = self.migration {
             return snapshot.find(table, columns, values);
         }
-        let matching = |parameters: &[Value]| {
-            self.database.query(
-                &format!(
-                    "SELECT {} FROM main.{} WHERE {}",
-                    column_list(table),
-                    identifier(&table.name),
-                    columns
-                        .iter()
-                        .map(|c| format!("{}=?", identifier(c)))
-                        .collect::<Vec<_>>()
-                        .join(" AND ")
-                ),
-                params_from_iter(parameters.iter().map(sql_value)),
-                |r| read_row(table, r),
-            )
-        };
         if self.overrides.is_empty() {
-            return Ok(matching(values)?);
+            return find_values(self.database, table, columns, values);
         }
         let values = crate::removal_sql::reference_values(self.database, table, columns, values)?;
         let index = table
@@ -395,7 +379,7 @@ impl<'a> AppView<'a> {
             .collect();
         let wanted = equality_key(&ordered_values)?;
         let mut found = BTreeMap::new();
-        for values in matching(&values)? {
+        for values in find_values(self.database, table, columns, &values)? {
             let key = (table.name.clone(), row_key(table, &values)?);
             let old = match self.overrides.get(&key) {
                 Some(old) => old.clone(),
@@ -449,6 +433,24 @@ pub fn read_values(
     let rows = database.query(&lookup, params_from_iter(components), |r| read_row(table, r))?;
     assert!(rows.len() <= 1, "primary-key lookup returned multiple rows");
     Ok(rows.into_iter().next())
+}
+
+/// The rows of `table` in `database` whose `columns` equal `values`.
+pub fn find_values(
+    database: &StoreSql,
+    table: &TableSchema,
+    columns: &[String],
+    values: &[Value],
+) -> Result<Vec<AppValues>, DbError> {
+    let equal: Vec<_> = columns.iter().map(|c| format!("{}=?", identifier(c))).collect();
+    let lookup = format!(
+        "SELECT {} FROM main.{} WHERE {}",
+        column_list(table),
+        identifier(&table.name),
+        equal.join(" AND ")
+    );
+    let values = params_from_iter(values.iter().map(sql_value));
+    Ok(database.query(&lookup, values, |r| read_row(table, r))?)
 }
 
 /// The values `row` holds, by column of `table`.

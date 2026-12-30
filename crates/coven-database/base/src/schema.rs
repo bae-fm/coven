@@ -61,6 +61,16 @@ impl TableSchema {
         self.columns.iter().filter(|column| !column.generated)
     }
 
+    /// The table's INTEGER PRIMARY KEY, whose values SQLite assigns: it is
+    /// the rowid's name when the primary key has no index of its own, as
+    /// INTEGER PRIMARY KEY DESC does.
+    pub fn rowid_key(&self) -> Option<&SchemaColumn> {
+        let mut key = self.columns.iter().filter(|column| column.primary_key > 0);
+        let column = key.next().filter(|column| column.kind.eq_ignore_ascii_case("integer"))?;
+        let own_index = self.indices.iter().any(|index| index.primary);
+        (key.next().is_none() && !self.without_rowid && !own_index).then_some(column)
+    }
+
     /// Whether `name` is one of the table's generated columns.
     pub fn generated(&self, name: &str) -> bool {
         self.columns.iter().any(|column| column.generated && column.name == name)
@@ -324,13 +334,7 @@ impl Schema {
             if key.is_empty() {
                 return Err(SchemaError::NoPrimaryKey { table: error_table() }.into());
             }
-            // INTEGER PRIMARY KEY aliases the rowid only when there is no
-            // separate primary-key index. INTEGER PRIMARY KEY DESC has an index.
-            let rowid_key = !table.without_rowid
-                && key.len() == 1
-                && key[0].kind.eq_ignore_ascii_case("integer")
-                && !table.indices.iter().any(|i| i.primary);
-            if rowid_key || key.iter().any(|c| c.default.is_some()) {
+            if table.rowid_key().is_some() || key.iter().any(|c| c.default.is_some()) {
                 return Err(SchemaError::GeneratedPrimaryKey { table: error_table() }.into());
             }
             if key.len() != declaration.key.len()

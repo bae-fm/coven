@@ -96,5 +96,10 @@ lean_differential_test(
             "cascade_delete_old_matches_the_model",
             "classification_matches_the_model",
         ],
+        "valid_updates": [
+            "cascade_statements_match_the_model",
+            "set_null_statements_match_the_model",
+            "no_action_statements_match_the_model",
+        ],
     }.items()
 ]

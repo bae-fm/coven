@@ -104,6 +104,10 @@ These are the promises. The rest of the document explains how each is kept.
   (`AudienceReloading`, §16.5).
 - **Every device converges.** Two devices that have applied the same history hold
   the same rows, whatever order things arrived in.
+- **A valid update applies on every device.** When SQLite accepts Ana's write on
+  her phone, Ben's phone can apply it too. A device stops at a slot for one of
+  three reasons: it lacks a key, its app is too old, or the slot's bytes are
+  damaged (§5.4). §2.2 names the exceptions.
 - **Conflicts are decided, not hidden.** When two edits can't both stand, one
   wins by a rule every device applies the same way, and the other is kept as a
   *lost value* the app can show and offer back (§8).
@@ -196,6 +200,28 @@ by a reset (§19.4).
 A slot's effects and the device's "applied through this slot" commit together
 (§6.2). So its verdicts and lost values never show up with only part of the slot
 applied. This relies on SQLite's transactions being atomic.
+
+**A valid update applies on every device.** Every slot leaves rows that satisfy
+the app's synced schema: its keys, unique constraints, foreign keys and CHECKs.
+Coven then has SQL statements that change the app's tables from the rows they
+show to those, and SQLite refuses none of them (§8.4). That holds from any valid
+rows, a device's own unsent writes included, and so for one slot after another.
+Four things can still make a slot fail on a device that has the key, a current
+app and undamaged bytes:
+
+- a local failure, such as a full disk, after which sync tries the slot again
+  (§5.4);
+- the app's own code on that device: a local trigger, a constraint of a
+  device-local table, or a before-commit function that refuses the change (§9.1,
+  §9.4);
+- a merged row that breaks the schema in one of two ways that no removal rule
+  covers (§9.3);
+- a write that deletes rows whose `SET NULL` references name each other, where
+  the schema refuses NULL in each of them and coven can't point one at no row
+  either. A unique index can prevent that when it reads the reference through an
+  expression with few values, and so can a CHECK where coven keeps CHECKs on
+  for a trigger of the app's (§8.4,
+  [B21](proofs/merge.md#b21-changing-the-apps-tables)).
 
 #### 2.3 Confidentiality
 
@@ -1592,6 +1618,9 @@ schema version than its app runs (§18.2). It applies that slot for no audience
 and loads no floor snapshot while it waits there
 ([`unopened_stops`](proofs/sequence/CovenSequence/Device.lean)).
 
+The rows a device already has are no reason to stop: a valid update applies to
+them (§2.2, which names the exceptions).
+
 **Edge cases.**
 
 - **Parts a device can't read.** A slot's parts for circles this member isn't in
@@ -2573,12 +2602,16 @@ reason goes away. The reasons are:
 While a row is out, its lost-value record keeps its values, and later edits to
 the row update them. Coven puts the row back from there when the reason goes away,
 e.g. when the reference that made it a deleted parent's child is pointed
-elsewhere. When a write changes which rows are out, coven makes the change in the
-app's table with ordinary SQL, which the app's triggers see like any other change.
-They see each row's change once, in the order SQLite's constraints and cascades
-need: a key or unique value given up before another row takes it, a child's
-delete before its parent's, and otherwise a parent's insert or update before its
-children's. SQLite checks a key or unique value at once, while a foreign key can
+elsewhere.
+
+**Changing the app's tables.** When a write changes which rows show, or their
+values, coven makes the change in the app's table with ordinary SQL, one row in
+each statement, which the app's triggers see like any other change. Except
+for rows that wait for each other (below), they see each row's change once, in
+the order SQLite's constraints and cascades need: a
+unique value given up before another row takes it, a child's delete or move
+before its old parent's delete, and otherwise a parent's insert or update before
+its children's. SQLite checks a unique value at once, while a foreign key can
 wait for the commit, so where the two disagree the value comes first and a child
 can arrive before its parent. Coven makes each change with its foreign keys
 checked as the statement ends. When a statement fails one, it changes nothing,
@@ -2597,6 +2630,61 @@ note 3. Ben's device can't insert note 2 until note 1 gives "Plan" up, and note
 while its parent is missing, and every foreign key holds again by the commit.
 Nothing else about the order across rows is promised; a reload inserts the rows
 it installs a table at a time (§16.5).
+
+**Rows that wait for each other.** Tracks are unique by release and position. In
+one write Ana makes tracks 1 and 2 trade positions 1 and 2. Her SQL passed
+through a free position, but her write has only the final values. On Ben's
+device neither track can go first, since the other still shows the position it
+takes. So one of them *stands aside*:
+
+```
+Ben's phone, applying Ana's write
+  track 1:  position 1 → 5130227713045562   and its other final values
+  track 2:  position 2 → 1
+  track 1:  position 5130227713045562 → 2
+```
+
+- The row that stands aside takes all its final values at once, except one
+  column of each unique value it takes. That column gets a value that no row
+  shows, which coven makes from the row's key. Coven picks a column that the
+  write changes if one will do, and else one that isn't a reference. Coven never
+  uses NULL there, because NULL would unlink a device-local row whose key follows
+  the column.
+- The app's triggers see that row change twice, and the other rows of the cycle
+  once. One row stands aside for each cycle of rows.
+- Where the value fails a CHECK, coven makes that one statement again with
+  SQLite's CHECKs ignored. SQLite checks the ones that read the column as the row
+  takes its final value, and coven has already judged them all for the merged row
+  (§9.3). Coven keeps CHECKs on when the statement can fire a trigger that leads
+  to a write of a table with a CHECK, since such a row would stay as it is.
+- A cycle can include a row that the write deletes. Ana moves note 5 out from
+  under note 4, deletes note 4 and gives note 5 its title. On Ben's device, note
+  4's delete would take note 5 with it, and note 5 can't take the title before
+  that delete. Note 5 stands aside.
+- Where the write deletes every row of a cycle, coven first points one of them
+  at no row if another's delete would set its reference to null, which a CHECK
+  can refuse. Where the schema refuses that too, coven deletes the rows in an
+  order in which it accepts null.
+
+Sometimes no row of the cycle can stand aside. A unique index on
+`(side = 'left')` has two values, and two rows show them. Or the value fails a
+CHECK that coven has to keep on, or would unlink a device-local row through a
+column that the write doesn't change. Then coven deletes one of the rows with
+every row below it, synced and device-local, children first, and inserts them
+again as their values become free. The app's triggers see those deletes and
+inserts. A device-local row comes back with the values it had:
+
+- It replaces the rows that the app's triggers put below its parent as the
+  parent came back, and one with its own key.
+- SQLite can give a deleted row's `INTEGER PRIMARY KEY` to a row that a trigger
+  adds meanwhile. The new row keeps the number. The one that comes back gets
+  another, and the device-local rows that named it follow.
+
+**Rows below a row that stays.** A row shown before and after a write keeps its
+children, those in device-local tables included. Ben has pinned track 1, and
+his pin stays through the trade. A device-local key that names the position
+itself, with `ON UPDATE CASCADE`, ends naming the row's new value, as after one
+update.
 
 **Which rows coven judges again.** After a write or a slot, coven judges again
 only the rows whose verdict can differ, and keeps what it recorded for the rest.
@@ -2839,9 +2927,11 @@ is a new insert; any children the app wants back, it inserts in the same write.
   local foreign-key actions. A final circle deletion can't later restore those
   local children; the app's own writes still follow the ordinary local schema
   rules.
-- **Anything else in the local schema that refuses a delete,** such as a trigger
-  that raises an error, fails the write or the apply that needs it on that device,
-  until the app changes its schema.
+- **Anything else in the local schema that refuses a change,** such as a trigger
+  that raises an error or a CHECK of a device-local table, fails the write or the
+  apply that needs it on that device, until the app changes its schema. So a
+  local constraint or trigger has to accept every row that the synced schema
+  allows.
 
 **What the schema may declare.** Coven checks these when the database opens and
 after migrating, and refuses with an error naming the table and foreign key:
@@ -3091,6 +3181,20 @@ row isn't staged. Skipping the staging, and staging the others once rather than
 three times, took a 500-row write from 65.0 µs a row to 57.2 µs. Putting rows
 back in order (§8.4) takes the unique values a row shows from that evaluation
 when the row shows its merged values, rather than staging it again.
+
+**What a CHECK's rule doesn't cover.** Two other ways a merged row can break the
+schema have no removal rule, and a device that merges such a row can't apply the
+slot:
+
+- a generated column declared `NOT NULL`, or typed in a `STRICT` table, whose
+  expression reads several columns. With `g AS (coalesce(a, b)) NOT NULL`, Ana
+  clears `a` while Ben clears `b`;
+- a CHECK, a generated column or an index expression that fails with an SQL
+  error on values of two writes. With a CHECK that reads `data` as JSON where
+  `kind` is `'json'`, Ana sets `kind` while Ben sets `data` to plain text.
+
+An app avoids both by writing such columns together, so that one write sets
+them all, or by an expression that gives NULL instead of an error.
 
 A row a local write inserts is usually not evaluated at all. SQLite checked its
 CHECKs, unique values and foreign keys as the statement ran, and the write's
@@ -6584,6 +6688,9 @@ insert of them in the new one:
 - devices in the new audience receive the whole subtree, not changes to rows they
   never had;
 - devices that read only the old audience see a delete;
+- a device that reads both changes the row in place in its app's table, since
+  SQLite has one row for the key. Ben's pin on the note stays, and so does a
+  Gifts row that pointed at the note while it was in the store;
 - which rows move is worked out against the database as it was before the write;
 - moving them back later is a re-add (§8.3);
 - the write's steps (D5.8) record the update that moved a row as that delete and
@@ -6591,7 +6698,7 @@ insert of them in the new one:
   way at the same position, so receivers replay where every row went.
 
 Ana moves note 42 and its attachments from the store into Gifts. Carol's devices
-delete them; Ana's and Ben's insert them in Gifts. Each moved attachment gets a
+delete them; Ana's and Ben's have them in Gifts. Each moved attachment gets a
 new file in Gifts over the same stored bytes and key, with no upload, and the
 move writes the new file's id into the attachment's insert (§17.2). The store's
 files stay for any store rows that still reference them, and go with their last
@@ -6623,6 +6730,9 @@ unique value's loser (§8.4, §9.2):
   (one still in this device's queue follows every slot), and no clock decides
   between audiences (the order is the one unique values use, §9.2). One write
   can start the same key in two circles; the smaller circle id then wins.
+
+When the row that shows changes from one audience's to the other's, coven
+updates the app's row, as for a move: it doesn't delete one and insert the other.
 
 A device in both circles can show a different row for that key than a device in
 only one, since each reads different rows.
@@ -12566,6 +12676,15 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   read most recently, up to 256 KiB in each of its caches, and reads
   again a row that went. A write of a library's rows reads each one about
   twice instead of some twenty times; one of 64 KiB rows keeps four of them.
+- **Rows that wait for each other cost what their cycle does.** A write with no
+  such rows changes each row with one statement. One with a cycle (§8.4) runs
+  one more statement for the row that stands aside, and keeps in memory the
+  unique values that the cycle's rows take. When a CHECK refuses the stand-in
+  value, coven runs the statement again between two PRAGMAs, and each PRAGMA
+  makes SQLite prepare the connection's statements again, the app's included. A
+  write with many such cycles pays that for each one. Only rows that leave the
+  tables for want of a free value are in memory whole, with every row below
+  them, until they come back.
 - **Applying a write finds the newest write it had read without reading
   history.** The merge needs the newest write, by timestamp, among those in the
   slots the write had read through and its author's earlier ones (§7.2). Coven
@@ -12614,6 +12733,9 @@ What the models cover:
   operations, causality, authority, a circle's name, members and deletion,
   unique values, owners, the cut-off, snapshots, reloads and schema raises.
 - **The merge,** and conversion of old writes.
+- **Applying a slot to the app's tables:** the rows the removal rules show
+  satisfy the schema, and coven's statements change any valid tables into them
+  with none that SQLite refuses, one slot after another (§8.4).
 - **Snapshot starts:** ordinary snapshots from the floor, and prepared snapshots
   at their raise or reset entries, as §16.3 requires.
 - **An invite and the app's operations** on the device that made them: every
@@ -15257,6 +15379,11 @@ Write-ups explain each model and state its assumptions:
 | Devices that applied the same writes in any causal order show the same rows and lost-value records, including rows hidden by a circle-deletion slot, which name that slot's entry; every order of running the removal rules that §8.4 allows gives the same rows | `entry_device_converges`, `entry_device_rule_order` | `proofs/merge/CovenMerge/Circles.lean` | §8.4, §15.9 |
 | A reference may point only into its row's own audience or the store: such a parent is readable by every member who reads the row, whoever is in which circle, and the check refuses exactly the references some membership would leave unreadable; a write, a move included, is refused exactly when one of its references, with audiences as the write leaves them, isn't allowed | `allowed_readable`, `readable_allowed`, `moved_refused_iff` | `proofs/merge/CovenMerge/References.lean` | §15.3 |
 | A deleted row is present again only through an insert made by a write that had read a delete of it, at that generation or a later one: no update, and no reason a removal rule reads, brings back a dismissed row or a key change's old row | `deleted_returns_only_by_insert` | `proofs/merge/CovenMerge/Causality.lean` | §8.4, §9.2 |
+| The rows the removal rules leave shown satisfy the app's schema: no two share a key or a unique value, in any of the audiences the device reads, each passes its CHECKs, and each reference names a shown row | `shown_valid` | `proofs/merge/CovenMerge/ShownTable.lean` | §8.4 |
+| A valid update applies on every device: from any valid tables, each slot in turn has statements on single rows that reach the rows it shows, none refused by SQLite, with every foreign key holding at the commit | `valid_updates_apply`, `reaches`, `steps_run`, `progress` | `proofs/merge/CovenMerge/ShownTable.lean`; `proofs/merge/CovenMerge/AppTable.lean` | §2.2, §5.4, §8.4 |
+| A row shown before and after a slot is shown throughout, so no cascade reaches its children, and a device-local key that follows its unique value ends naming its new one | `kept_shown`, `child_follows` | `proofs/merge/CovenMerge/AppTable.lean` | §8.4 |
+| Two rows that trade a unique value have no order of their own changes that SQLite accepts, and standing one aside works | `direct_refused`, `aside_applies` | `proofs/merge/CovenMerge/AppTable.lean` | §8.4 |
+| What the model of the app's tables covers, and what an app's own triggers and constraints owe | write-up B21 | [`proofs/merge.md`](proofs/merge.md#b21-changing-the-apps-tables) | §8.4, §9.1 |
 | *Body.* A local key with no update action can never apply a remote rename | `stuck_forever` | `proofs/merge/CovenMerge/LocalUpdateAction.lean` | §9.1 |
 | Cascade and set null keep every local reference valid along the chain | `chain_holds`; write-up B19 | `proofs/merge/CovenMerge/LocalUpdateAction.lean`; [`proofs/merge.md`](proofs/merge.md#b19-local-keys-into-values-coven-updates) | §9.1 |
 | Columns every write that changes the row sets together, as each records a reference of several columns, have one winning write and the same lost values, so the tuple never mixes two writes | `grouped_columns_merge_as_one` | `proofs/merge/CovenMerge/Causality.lean` | §9.1 |
