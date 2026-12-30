@@ -520,7 +520,8 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
     assert!(
         matches!(
             file,
-            "audience_database.rs"
+            "app_rows.rs"
+                | "audience_database.rs"
                 | "change_capture.rs"
                 | "database_file_retention.rs"
                 | "derived.rs"
