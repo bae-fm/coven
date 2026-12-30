@@ -95,7 +95,7 @@ async fn a_rebuild_starts_the_store_from_a_reset_body() {
         let history = ben.history().await;
         let starts = history.rebuild_starts(&Audience::Circle(garden), 0, &[2], input);
         let store = starts.store.expect("the store has a start");
-        assert_eq!(store.purpose, coven_format::sequence::Purpose::Reset);
+        assert_eq!(store.purpose(), coven_format::sequence::Purpose::Reset);
         assert!(starts.circle.is_some());
     }
     for _ in 0..6 {
@@ -233,7 +233,7 @@ async fn a_rebuild_starts_the_store_from_a_raise_body() {
         assert_eq!(state.reached(&Audience::Store), 4);
         let starts = history.rebuild_starts(&Audience::Circle(garden), 2, &[2, 3], input);
         let store = starts.store.expect("the store has a start");
-        assert_eq!(store.purpose, coven_format::sequence::Purpose::Raise(2));
+        assert_eq!(store.purpose(), coven_format::sequence::Purpose::Raise(2));
     }
     for _ in 0..8 {
         cy.sync.pass().await.unwrap();
