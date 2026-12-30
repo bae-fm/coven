@@ -6,7 +6,7 @@ use coven_database::{
     AdminEffect, DeviceStop, Removal, StoreCircle, StoreDevice, StoreMember, StoreState,
 };
 use coven_format::{
-    admin::StoreChange,
+    admin::{SnapshotId, StoreChange},
     sealed_key::{CopyBox, KeyCopyPrefix},
     sealed_slot::{BoxPlace, SlotObjectPrefix},
     sequence::{Purpose, SlotFrame, SlotHeader, SnapshotAnnouncement},
@@ -782,6 +782,62 @@ impl History {
             })
             .map(|(slot, _)| *slot)
             .collect()
+    }
+
+    /// What history holds of the raise snapshot `snapshot` whose signer
+    /// attested (D7.5): the root its announcement signs, the version it
+    /// raises to, the version its audience had reached by the snapshot's
+    /// coverage, and whether an applied raise names the announcement. One id
+    /// can be announced again, and the announcement an applied raise names is
+    /// the one that counts.
+    pub fn attesting_raise(
+        &self,
+        snapshot: &SnapshotId,
+    ) -> Result<Option<coven_database::AttestingRaise>, coven_database::DbError> {
+        let mut found = None;
+        for (slot, announcement) in &self.announcements {
+            let (Purpose::Raise(version), Some(root)) =
+                (announcement.purpose, announcement.attests)
+            else {
+                continue;
+            };
+            if announcement.snapshot != *snapshot {
+                continue;
+            }
+            let applied = self.activated.contains(slot);
+            if applied || found.is_none() {
+                found = Some((announcement, root, version, applied));
+            }
+        }
+        let Some((announcement, root, version, applied)) = found else {
+            return Ok(None);
+        };
+        let base = match snapshot.audience {
+            Audience::Store => 0,
+            Audience::Circle(circle) => {
+                self.state
+                    .circles
+                    .get(&circle)
+                    .ok_or(coven_database::DbError::Invariant {
+                        what: "an accepted announcement's circle is in the state",
+                    })?
+                    .base
+            }
+        };
+        let after = self
+            .boundaries
+            .iter()
+            .filter(|coverage| coverage.boundary.entry().get() <= announcement.covers)
+            .filter_map(|coverage| match &coverage.boundary {
+                coven_database::Boundary::SchemaChange(raised)
+                    if raised.snapshot.audience == snapshot.audience =>
+                {
+                    Some(raised.number)
+                }
+                _ => None,
+            })
+            .fold(base, u32::max);
+        Ok(Some(coven_database::AttestingRaise { root, version, after, applied }))
     }
 
     /// Forget the announcements at `slots`, as their original slots go.

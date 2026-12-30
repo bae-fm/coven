@@ -203,7 +203,7 @@ pub fn stage_selected(
     );
     let boundaries = crate::slots::write_boundary::WriteBoundary::judging(database)?;
     let mut dismissed = Vec::new();
-    read_authenticated(database, call, write, |header, audience, frame| {
+    read_authenticated(database, schema, write, |header, audience, frame| {
         if !selected(audience) {
             return Ok(());
         }
@@ -280,7 +280,7 @@ pub fn retain_sources(
         schema,
         header.schema_version,
     );
-    read_authenticated(db, call, write, |header, _, frame| {
+    read_authenticated(db, schema, write, |header, _, frame| {
         if let Some(record) = frame.record() {
             coven_database_domains::history::write_sources::retain(
                 db, call, &form, header, record,
@@ -292,12 +292,12 @@ pub fn retain_sources(
 }
 
 /// Hand each opened part's prepared records to `consume`, then keep the
-/// write's plaintext header, and, for another member's write, each part's
-/// leaf hashes and the header evidence in the store's connection
-/// (`authorship::keeps_evidence`).
+/// write's plaintext header, each part's leaf hashes and the header evidence
+/// in the store's connection (format D7.5). A late write that converts keeps
+/// its parts' leaves whole, which its converter's input is made of.
 pub fn read_authenticated(
     database: &StoreSql,
-    call: &StoreCall<'_>,
+    schema: &coven_database_base::write_schema::WriteSchema,
     write: PreparedWrite<'_>,
     mut consume: impl FnMut(
         &coven_format::write::WriteHeader,
@@ -306,16 +306,35 @@ pub fn read_authenticated(
     ) -> Result<(), coven_database_base::DbError>,
 ) -> Result<(), coven_database_base::DbError> {
     let position = write.header.header.position;
-    let evidence =
-        coven_database_domains::history::authorship::keeps_evidence(database, call, position)?;
+    let converts = coven_database_base::received_migration::converts(
+        &schema.conversions,
+        write.header.header.schema_version,
+    );
     for (header, part) in write.header.parts.iter().zip(write.parts) {
         let Some(part) = part else {
             continue;
         };
+        let mut leaves = Vec::new();
         part.records.each(|bytes| {
-            consume(&write.header.header, &header.audience, WriteFrame::decode(&bytes)?)
+            let frame = WriteFrame::decode(&bytes)?;
+            if converts {
+                if let Some(record) = frame.record() {
+                    for leaf in coven_format::authorship::record_leaves(record) {
+                        leaves.push(leaf.encode()?);
+                    }
+                }
+            }
+            consume(&write.header.header, &header.audience, frame)
         })?;
-        if evidence {
+        if converts {
+            coven_database_domains::history::authorship::retain_converted(
+                database,
+                position,
+                &header.audience,
+                &part.hashes,
+                leaves,
+            )?;
+        } else {
             coven_database_domains::history::authorship::retain_leaves(
                 database,
                 position,
@@ -325,14 +344,7 @@ pub fn read_authenticated(
         }
     }
     coven_database_base::write_headers::retain(database, &write.header)?;
-    if evidence {
-        coven_database_domains::history::authorship::retain_header(
-            database,
-            position,
-            &write.evidence,
-        )?;
-    }
-    Ok(())
+    coven_database_domains::history::authorship::retain_header(database, position, &write.evidence)
 }
 
 /// Decode and validate one part without collecting its row frames. Every

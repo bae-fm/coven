@@ -60,12 +60,7 @@ async fn waiting_changes_and_their_missing_history_commit_in_one_reload() {
     b.load_snapshots::<test_support::pending::Record, _>(
         test_support::reload(
             &b,
-            vec![(
-                id(Audience::Store),
-                snapshot_prefix.clone(),
-                Cursor::new(snapshot.clone()),
-                test_support::snapshots::author(),
-            )],
+            vec![(id(Audience::Store), snapshot_prefix.clone(), Cursor::new(snapshot.clone()))],
             vec![stream(&missing)],
             std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
@@ -86,12 +81,7 @@ async fn waiting_changes_and_their_missing_history_commit_in_one_reload() {
         b.load_snapshots::<test_support::pending::Record, _>(
             test_support::reload(
                 &b,
-                vec![(
-                    id(Audience::Store),
-                    snapshot_prefix.clone(),
-                    Cursor::new(snapshot.clone()),
-                    test_support::snapshots::author(),
-                )],
+                vec![(id(Audience::Store), snapshot_prefix.clone(), Cursor::new(snapshot.clone()))],
                 supplied,
                 std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
             )
@@ -164,12 +154,7 @@ async fn waiting_files_survive_intermediate_snapshot_and_gap_write_states() {
     db.load_snapshots::<test_support::pending::Record, _>(
         test_support::reload(
             &db,
-            vec![(
-                id(Audience::Store),
-                snapshot_prefix.clone(),
-                Cursor::new(snapshot),
-                test_support::snapshots::author(),
-            )],
+            vec![(id(Audience::Store), snapshot_prefix.clone(), Cursor::new(snapshot))],
             vec![stream(&writes[1])],
             std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
@@ -255,8 +240,7 @@ async fn supplied_write_streams_are_bounded_and_fail_atomically() {
                     vec![(
                         id(Audience::Store),
                         snapshot_prefix.clone(),
-                        Cursor::new(snapshot.clone()),
-                        test_support::snapshots::author()
+                        Cursor::new(snapshot.clone())
                     )],
                     vec![DownloadedWriteStream {
                         signer: coven_database::test_utils::signer(),
@@ -277,12 +261,7 @@ async fn supplied_write_streams_are_bounded_and_fail_atomically() {
         .load_snapshots::<test_support::pending::Record, _>(
             test_support::reload(
                 &b,
-                vec![(
-                    id(Audience::Store),
-                    snapshot_prefix.clone(),
-                    Cursor::new(snapshot.clone()),
-                    test_support::snapshots::author()
-                )],
+                vec![(id(Audience::Store), snapshot_prefix.clone(), Cursor::new(snapshot.clone()))],
                 vec![DownloadedWriteStream::<Cursor<Vec<u8>>> {
                     signer: coven_database::test_utils::signer(),
                     header: input.header.clone(),
@@ -303,12 +282,7 @@ async fn supplied_write_streams_are_bounded_and_fail_atomically() {
     b.load_snapshots::<test_support::pending::Record, _>(
         test_support::reload(
             &b,
-            vec![(
-                id(Audience::Store),
-                snapshot_prefix.clone(),
-                Cursor::new(snapshot),
-                test_support::snapshots::author(),
-            )],
+            vec![(id(Audience::Store), snapshot_prefix.clone(), Cursor::new(snapshot))],
             vec![DownloadedWriteStream {
                 signer: coven_database::test_utils::signer(),
                 authorship: input.authorship.clone(),
@@ -389,18 +363,8 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
             test_support::reload(
                 &c,
                 vec![
-                    (
-                        id(circle.clone()),
-                        gifts_prefix.clone(),
-                        Cursor::new(gifts.clone()),
-                        test_support::snapshots::author(),
-                    ),
-                    (
-                        id(Audience::Store),
-                        store_prefix.clone(),
-                        Cursor::new(disagreeing),
-                        test_support::snapshots::author(),
-                    ),
+                    (id(circle.clone()), gifts_prefix.clone(), Cursor::new(gifts.clone())),
+                    (id(Audience::Store), store_prefix.clone(), Cursor::new(disagreeing)),
                 ],
                 vec![stream(&b_write)],
                 std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
@@ -427,18 +391,8 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
     }
     for reversed in [false, true] {
         let mut snapshots = vec![
-            (
-                id(Audience::Store),
-                store_prefix.clone(),
-                Cursor::new(store.clone()),
-                test_support::snapshots::author(),
-            ),
-            (
-                id(circle.clone()),
-                gifts_prefix.clone(),
-                Cursor::new(gifts.clone()),
-                test_support::snapshots::author(),
-            ),
+            (id(Audience::Store), store_prefix.clone(), Cursor::new(store.clone())),
+            (id(circle.clone()), gifts_prefix.clone(), Cursor::new(gifts.clone())),
         ];
         if reversed {
             snapshots.reverse();
@@ -513,12 +467,7 @@ async fn supplied_dismissals_apply_before_waiting_changes_and_validate_their_pas
         b.load_snapshots::<test_support::pending::Record, _>(
             test_support::reload(
                 &b,
-                vec![(
-                    id(Audience::Store),
-                    snapshot_prefix.clone(),
-                    Cursor::new(snapshot.clone()),
-                    test_support::snapshots::author()
-                )],
+                vec![(id(Audience::Store), snapshot_prefix.clone(), Cursor::new(snapshot.clone()))],
                 vec![invalid],
                 std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
             )
@@ -536,12 +485,7 @@ async fn supplied_dismissals_apply_before_waiting_changes_and_validate_their_pas
     b.load_snapshots::<test_support::pending::Record, _>(
         test_support::reload(
             &b,
-            vec![(
-                id(Audience::Store),
-                snapshot_prefix.clone(),
-                Cursor::new(snapshot),
-                test_support::snapshots::author(),
-            )],
+            vec![(id(Audience::Store), snapshot_prefix.clone(), Cursor::new(snapshot))],
             vec![stream(&dismissal)],
             std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
@@ -593,6 +537,7 @@ async fn a_reload_keeps_no_refused_announcements_original() {
                 breaking_version: 0,
                 purpose: coven_format::sequence::Purpose::Ordinary,
                 digest: [0; 32],
+                attests: None,
             }),
         },
     };

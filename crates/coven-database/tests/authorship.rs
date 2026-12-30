@@ -1,21 +1,21 @@
 //! Who authored each change, and how a snapshot's authorship evidence is checked.
 use coven_database::test_support::lean::{insert, SCHEMA};
 use coven_database::test_support::snapshots::{
-    decode, frames, frames_for, id, load_one, load_one_by, stream, SnapshotFrames,
+    decode, frames, frames_for, id, load_one, stream, SnapshotFrames,
 };
 use coven_database::test_support::TestStore;
 use coven_database::test_utils::TestAuthorship;
 use coven_database::StoreDatabase;
-use coven_database_base::DbError;
-use coven_database_base::{RowIdentity, SyncedTable};
+use coven_database_base::{types, DbError, RowIdentity, SyncedTable};
+use coven_database_transactions::Migration;
 use coven_format::admin::SnapshotId;
-use coven_format::authorship::{CellKind, Leaf, Multiproof, WriteEvidence};
+use coven_format::authorship::{CellKind, Evidence, Leaf, Multiproof, WriteEvidence};
 use coven_format::merge_fields;
 use coven_format::snapshot::{SnapshotEncoder, SnapshotRecord};
 use coven_format::value::Value;
 use coven_format::write::{RowChange, WriteRecord};
 use coven_format::write_sources::{CellSource, ChangeId, WriteSources};
-use coven_foundation::id_source::DeviceId;
+use coven_foundation::id_source::{DeviceId, SequentialIds};
 use coven_merge::{Audience, RowId};
 use coven_merge::{Change, Operation};
 use std::collections::BTreeMap;
@@ -94,7 +94,7 @@ fn evidence(snapshot: &SnapshotFrames) -> Vec<WriteEvidence> {
         .1
         .into_iter()
         .filter_map(|record| match record {
-            SnapshotRecord::Evidence(evidence) => Some(evidence),
+            SnapshotRecord::Evidence(Evidence::Write(evidence)) => Some(evidence),
             _ => None,
         })
         .collect()
@@ -145,13 +145,13 @@ async fn prepared_authorship_is_not_decoded_during_installation() {
     );
 }
 
-/// No snapshot this device writes carries evidence of its own member's
-/// writes, so it keeps none for them: device 100, this device's member's,
-/// leaves no header evidence or leaf hashes; device 101, another member's,
-/// leaves both. The snapshot this device writes carries device 101's
-/// evidence alone, and a device knowing the members loads it (D7.5).
+/// A device keeps evidence for its own member's writes as for another's:
+/// device 100 is this device's member's and device 101 is not, and each
+/// leaves header evidence and leaf hashes. The snapshot this device writes
+/// carries both, so a device that loads it, which may be another member's,
+/// can write the next (D7.5).
 #[tokio::test]
-async fn a_write_by_this_devices_member_keeps_no_evidence() {
+async fn a_write_by_this_devices_member_keeps_its_evidence() {
     let store = TestStore::new();
     let db = store.schema(owned(), SCHEMA).await.unwrap();
     let register = |db: &StoreDatabase| {
@@ -175,27 +175,303 @@ async fn a_write_by_this_devices_member_keeps_no_evidence() {
         })
     };
     for table in ["_coven_write_evidence", "_coven_part_leaves"] {
-        assert_eq!(kept(table, &own), 0, "{table}");
+        assert_eq!(kept(table, &own), 1, "{table}");
         assert_eq!(kept(table, &other), 1, "{table}");
     }
     let snapshot_id = SnapshotId { device: store.device(), number: 1, audience: Audience::Store };
     let snapshot = frames_for(&db, snapshot_id.clone()).await;
     let carried: Vec<_> = evidence(&snapshot).iter().map(|evidence| evidence.write).collect();
-    assert_eq!(carried, [other.header.position]);
+    assert_eq!(carried, [own.header.position, other.header.position]);
     let target_store = TestStore::new();
     let target = target_store.schema(owned(), SCHEMA).await.unwrap();
     register(&target);
-    let (_, prefix, input, _) = snapshot.input();
-    load_one_by(&target, snapshot_id, prefix, input, coven_database::test_support::member(1))
-        .await
-        .unwrap();
+    let (_, prefix, input) = snapshot.input();
+    load_one(&target, snapshot_id, prefix, input).await.unwrap();
+    let again = frames(&target, Audience::Store).await;
+    assert_eq!(evidence(&again), evidence(&snapshot));
     for db in [db, target] {
         db.close().await.unwrap();
     }
 }
 
-/// The snapshot opens the creation marker and each surviving cell of
-/// another member's row, and hides the replaced value behind a hash (§9.6).
+/// Openings larger than one record's proof may be are carried in several
+/// records of the write, which a loader reads together and carries on (D7.5).
+#[tokio::test]
+async fn a_large_opening_is_carried_in_several_records() {
+    let mut created = insert(0, 0);
+    let Operation::Insert(columns) = &mut created.parts[0].rows[0].change.operation else {
+        unreachable!()
+    };
+    for column in ["a", "b"] {
+        columns.get_mut(column).unwrap().value = Value::Text("x".repeat(3 * 1024 * 1024));
+    }
+    let store = TestStore::new();
+    let db = source(&store, &[created.clone()]).await;
+    let snapshot = frames(&db, Audience::Store).await;
+    let carried = evidence(&snapshot);
+    assert_eq!(carried.len(), 2);
+    assert!(carried.iter().all(|record| record.write == created.header.position));
+    let target_store = TestStore::new();
+    let target = target_store.schema(owned(), SCHEMA).await.unwrap();
+    let (expected, prefix, input) = snapshot.input();
+    load_one(&target, expected, prefix, input).await.unwrap();
+    let again = frames(&target, Audience::Store).await;
+    assert_eq!(evidence(&again), carried);
+    // Once `a` is replaced, the creating write's proof opens other leaves and
+    // splits elsewhere. Loading it replaces the records the first load kept.
+    let later_store = TestStore::new();
+    let later = source(&later_store, &[created.clone(), overwrite()]).await;
+    let replaced = frames(&later, Audience::Store).await;
+    TestStore::register(&target, overwrite().header.position.device, 1);
+    let (expected, prefix, input) = replaced.input();
+    load_one(&target, expected, prefix, input).await.unwrap();
+    let rewritten = frames(&target, Audience::Store).await;
+    // Each test store seals a write's header anew, so compare the proofs.
+    let proofs = |frames: &SnapshotFrames| {
+        evidence(frames).into_iter().map(|e| (e.write, e.proof)).collect::<Vec<_>>()
+    };
+    assert_eq!(proofs(&rewritten), proofs(&replaced));
+    later.close().await.unwrap();
+    let partial = edited(&snapshot, |records| {
+        let at = records
+            .iter()
+            .position(|record| matches!(record, SnapshotRecord::Evidence(_)))
+            .unwrap();
+        records.remove(at);
+    });
+    assert_eq!(
+        refused(load(&snapshot, partial).await),
+        "snapshot claims an owned row's authorship without evidence of it"
+    );
+    // A smaller tree rebuilds the same root from the first record, whose
+    // hidden right half then stands for fewer leaves than it claims. Read
+    // beside the second record, its positions would be another tree's.
+    let resized = edited(&snapshot, |records| {
+        let first = records
+            .iter_mut()
+            .find_map(|record| match record {
+                SnapshotRecord::Evidence(Evidence::Write(evidence)) => Some(evidence),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!((first.proof.leaves, first.proof.hidden.len()), (4, 1));
+        first.proof.leaves = 3;
+        assert_eq!(
+            first.proof.root(&TestAuthorship::key().derive().authorship_hasher()).unwrap(),
+            first.roots[0]
+        );
+    });
+    assert_eq!(
+        refused(load(&snapshot, resized).await),
+        "snapshot's records of one tree claim different sizes of it"
+    );
+    for db in [db, target] {
+        db.close().await.unwrap();
+    }
+}
+
+type Conversion = fn(&mut coven_database_base::RowChange) -> Result<(), DbError>;
+
+/// Append each old write's `b` to its `a`.
+fn join(row: &mut coven_database_base::RowChange) -> Result<(), DbError> {
+    let b = row.columns.iter().find(|column| column.name == "b").map(|b| b.value.clone());
+    if let (Some(types::Value::Text(b)), Some(a)) =
+        (b, row.columns.iter_mut().find(|column| column.name == "a"))
+    {
+        let types::Value::Text(a) = &mut a.value else { panic!("a text column") };
+        a.push_str(&b);
+    }
+    Ok(())
+}
+
+/// `join`, run twice: another value for the same change.
+fn join_twice(row: &mut coven_database_base::RowChange) -> Result<(), DbError> {
+    join(row)?;
+    join(row)
+}
+
+fn fail(_: &mut coven_database_base::RowChange) -> Result<(), DbError> {
+    Err(DbError::Invariant { what: "the test's converter fails" })
+}
+
+/// The app's migrations to version 2, which converts old writes.
+fn converting(tables: &'static str, second: Conversion) -> Vec<Migration> {
+    vec![
+        Migration::addition(1, "rows", tables),
+        Migration::breaking(
+            2,
+            "join",
+            "CREATE INDEX joined ON rows(a)",
+            coven_database_base::OldWrites::Convert(std::sync::Arc::new(second)),
+            Vec::new(),
+        ),
+    ]
+}
+
+/// A database holding what late writes of version 1 made once the store had
+/// reached version 2.
+async fn converted(
+    store: &TestStore,
+    tables: Vec<SyncedTable>,
+    migrations: Vec<Migration>,
+    writes: &[WriteRecord],
+) -> StoreDatabase {
+    let db = store.builder(tables, migrations).open().await.unwrap();
+    db.exclude_later_writes(2).await;
+    for write in writes {
+        TestStore::register(&db, write.header.position.device, 1);
+        db.receive_stream(stream(write), || Ok(())).await.unwrap();
+    }
+    db
+}
+
+/// Device 100 creates its row, and device 101 then replaces `b`, both under
+/// version 1 and both landing after the raise to version 2.
+fn late_writes() -> [WriteRecord; 2] {
+    let mut replaced = overwrite();
+    // The raise takes slot 1, so the creating write lands in slot 2.
+    replaced.header.read_through = 2;
+    let change = &mut replaced.parts[0].rows[0];
+    let Operation::Update(columns) = &mut change.change.operation else { unreachable!() };
+    let mut cell = columns.remove("a").unwrap();
+    cell.value = Value::Text("new".into());
+    columns.insert("b".into(), cell);
+    let mut setter = change.sources.setters.remove("a").unwrap();
+    setter.column = "b".into();
+    change.sources.setters.insert("b".into(), setter);
+    [insert(0, 0), replaced]
+}
+
+/// A cell a late write's converter made shows a value its author never signed.
+/// The snapshot opens every leaf of the change the converter read, the
+/// replaced `b` included, and each loader converts them again; with one of
+/// them hidden, nothing loads (§18.6, D7.5).
+#[tokio::test]
+async fn a_converted_value_is_proven_by_the_whole_change() {
+    let [created, replaced] = late_writes();
+    // Each store's device writes its own migration marker, so they differ.
+    let ids = SequentialIds::new();
+    let store = TestStore::with_ids(&ids);
+    let writes = [created.clone(), replaced];
+    let db = converted(&store, owned(), converting(SCHEMA, join), &writes).await;
+    let snapshot = frames(&db, Audience::Store).await;
+    let carried = evidence(&snapshot);
+    let columns: Vec<_> = carried[0]
+        .proof
+        .opened()
+        .unwrap()
+        .into_iter()
+        .filter_map(|leaf| match leaf {
+            Leaf::Cell { column, .. } => Some(column),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(columns, ["a", "b", "id"]);
+    let target_store = TestStore::with_ids(&ids);
+    let target = converted(&target_store, owned(), converting(SCHEMA, join), &[]).await;
+    TestStore::register(&target, created.header.position.device, 1);
+    let (expected, prefix, input) = snapshot.input();
+    load_one(&target, expected, prefix, input).await.unwrap();
+    let again = frames(&target, Audience::Store).await;
+    assert_eq!(evidence(&again), carried);
+    let hidden = edited(&snapshot, |records| {
+        for record in records.iter_mut() {
+            if let SnapshotRecord::Evidence(Evidence::Write(evidence)) = record {
+                if evidence.write == created.header.position {
+                    evidence.proof = Multiproof::prove(
+                        &TestAuthorship::key().derive().authorship_hasher(),
+                        &coven_format::authorship::part_leaves(&created.parts[0]),
+                        |leaf| !matches!(leaf, Leaf::Cell { column, .. } if column == "b"),
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    });
+    let refusing_store = TestStore::with_ids(&ids);
+    let refusing = converted(&refusing_store, owned(), converting(SCHEMA, join), &[]).await;
+    let (expected, prefix, _) = snapshot.input();
+    assert_eq!(
+        refused(load_one(&refusing, expected, prefix, Cursor::new(hidden)).await),
+        "snapshot claims an owned row's authorship without evidence of it"
+    );
+    // An app whose released converter changed loads nothing.
+    let changed_store = TestStore::with_ids(&ids);
+    let changed = converted(&changed_store, owned(), converting(SCHEMA, join_twice), &[]).await;
+    let (expected, prefix, input) = snapshot.input();
+    assert_eq!(
+        refused(load_one(&changed, expected, prefix, input).await),
+        "snapshot claims an owned row's authorship without evidence of it"
+    );
+    let failing_store = TestStore::with_ids(&ids);
+    let failing = converted(&failing_store, owned(), converting(SCHEMA, fail), &[]).await;
+    let (expected, prefix, input) = snapshot.input();
+    let failed = load_one(&failing, expected, prefix, input).await;
+    assert!(
+        matches!(failed, Err(DbError::Invariant { what: "the test's converter fails" })),
+        "{failed:?}"
+    );
+    for db in [db, target, refusing, changed, failing] {
+        db.close().await.unwrap();
+    }
+}
+
+const TWO_TABLES: &str = "CREATE TABLE rows(id TEXT NOT NULL PRIMARY KEY,a TEXT,b TEXT);
+     CREATE TABLE more(id TEXT NOT NULL PRIMARY KEY,a TEXT,b TEXT)";
+
+fn two_owned() -> Vec<SyncedTable> {
+    let mut tables = owned();
+    tables.push(SyncedTable::new("more", RowIdentity::SharedKey).owner_only());
+    tables
+}
+
+/// The migrations of an app two breaking versions past its late writes, whose
+/// second converter fails on any change.
+fn converting_twice() -> Vec<Migration> {
+    let mut migrations = converting(TWO_TABLES, join);
+    migrations.push(Migration::breaking(
+        3,
+        "again",
+        "CREATE INDEX again ON rows(b)",
+        coven_database_base::OldWrites::Convert(std::sync::Arc::new(fail)),
+        two_owned(),
+    ));
+    migrations
+}
+
+/// A late write that landed between two breaking migrations ran the first
+/// converter alone. Its value loads under the app's later version, although
+/// the second converter fails on its change and on the other table's change
+/// of the same key (§18.6, D7.5).
+#[tokio::test]
+async fn a_value_converted_by_an_earlier_step_loads_past_a_failing_later_one() {
+    let [mut created, replaced] = late_writes();
+    let mut other = created.parts[0].rows[0].clone();
+    other.row = coven_database::test_support::store_row("more", "0");
+    created.parts[0].rows.insert(0, other);
+    let ids = SequentialIds::new();
+    let store = TestStore::with_ids(&ids);
+    let writes = [created.clone(), replaced];
+    converted(&store, two_owned(), converting(TWO_TABLES, join), &writes)
+        .await
+        .close()
+        .await
+        .unwrap();
+    let db = store.builder(two_owned(), converting_twice()).open().await.unwrap();
+    let snapshot = frames(&db, Audience::Store).await;
+    let target_store = TestStore::with_ids(&ids);
+    let target = target_store.builder(two_owned(), converting_twice()).open().await.unwrap();
+    TestStore::register(&target, created.header.position.device, 1);
+    let (expected, prefix, input) = snapshot.input();
+    load_one(&target, expected, prefix, input).await.unwrap();
+    assert_eq!(evidence(&frames(&target, Audience::Store).await), evidence(&snapshot));
+    for db in [db, target] {
+        db.close().await.unwrap();
+    }
+}
+
+/// The snapshot opens the creation marker and each surviving cell of an
+/// owned row, and hides the replaced value behind a hash (§9.6).
 #[tokio::test]
 async fn openings_name_the_creation_and_surviving_cells_but_not_replaced_ones() {
     let snapshot = replaced_cell().await;
@@ -222,8 +498,8 @@ async fn openings_name_the_creation_and_surviving_cells_but_not_replaced_ones() 
     load(&snapshot, snapshot.concat()).await.unwrap();
 }
 
-/// Without the creating write's evidence, the snapshot names another
-/// member's authorship it cannot show, and nothing loads.
+/// Without the creating write's evidence, the snapshot names an authorship
+/// it cannot show, and nothing loads.
 #[tokio::test]
 async fn missing_evidence_refuses_the_snapshot() {
     let store = TestStore::new();
@@ -234,7 +510,7 @@ async fn missing_evidence_refuses_the_snapshot() {
     });
     assert_eq!(
         refused(load(&snapshot, bytes).await),
-        "snapshot names another member's authorship without its write's evidence"
+        "snapshot claims an owned row's authorship without evidence of it"
     );
     db.close().await.unwrap();
 }
@@ -246,7 +522,7 @@ async fn forged_openings_and_invented_creations_are_refused() {
     let snapshot = replaced_cell().await;
     let forged = edited(&snapshot, |records| {
         for record in records.iter_mut() {
-            if let SnapshotRecord::Evidence(evidence) = record {
+            if let SnapshotRecord::Evidence(Evidence::Write(evidence)) = record {
                 let (_, leaf) = &mut evidence.proof.revealed[0];
                 *leaf = Leaf::Deletion { row: row(), generation: 0 }.encode().unwrap();
             }
@@ -268,7 +544,7 @@ async fn forged_openings_and_invented_creations_are_refused() {
     });
     assert_eq!(
         refused(load(&snapshot, invented).await),
-        "snapshot names another member's authorship without its write's evidence"
+        "snapshot claims an owned row's authorship without evidence of it"
     );
 }
 
@@ -279,7 +555,7 @@ async fn a_reloaded_device_carries_the_same_evidence_on() {
     let snapshot = replaced_cell().await;
     let middle_store = TestStore::new();
     let middle = middle_store.schema(owned(), SCHEMA).await.unwrap();
-    let (expected, prefix, input, _) = snapshot.input();
+    let (expected, prefix, input) = snapshot.input();
     load_one(&middle, expected, prefix, input).await.unwrap();
     let again = frames(&middle, Audience::Store).await;
     assert_eq!(evidence(&again), evidence(&snapshot));
@@ -310,7 +586,7 @@ async fn a_reloaded_snapshot_hides_cells_overwritten_after_loading() {
     let snapshot = frames(&db, Audience::Store).await;
     let middle_store = TestStore::new();
     let middle = middle_store.schema(owned(), SCHEMA).await.unwrap();
-    let (expected, prefix, input, _) = snapshot.input();
+    let (expected, prefix, input) = snapshot.input();
     load_one(&middle, expected, prefix, input).await.unwrap();
     TestStore::register(&middle, created.header.position.device, 1);
     TestStore::register(&middle, replaced.header.position.device, 1);
@@ -359,7 +635,7 @@ fn rust_proof(proof: &Multiproof) -> serde_json::Value {
     })
 }
 
-/// A snapshot's retained opening of another member's part is the model's
+/// A snapshot's retained opening of a part is the model's
 /// `prune` of that part over `neededLeaves`: the row's creation and the
 /// cells it still shows from that write (`cell_complete`,
 /// `creation_complete`, `overwritten_not_opened`).

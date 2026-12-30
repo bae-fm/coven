@@ -1,30 +1,40 @@
-//! Another member's authorship of the creations and cells a snapshot carries
-//! (§9.6, §16.1, D7, D9, D11).
+//! Who made the creations and cells a snapshot carries (§9.6, §16.1, D7,
+//! D9, D11).
 //!
-//! A snapshot's own signature covers what its author's member wrote. For every
-//! owned row created, or cell set, by another member's write, the snapshot
-//! carries that write's signed header and an opening of the needed leaves in
-//! the snapshot audience's part, so it cannot invent their authorship. A
-//! migration write's changes have no leaves; its authenticated header shows
-//! it is one. Openings need only leaf hashes: a device that received a part
-//! whole keeps them and can open any leaf again without the audience key.
+//! For every owned row created, and every cell of a present owned row, the
+//! snapshot shows who made it, its own signer's included, so that the signer
+//! cannot invent it and any device that loads the snapshot can write the
+//! next. It carries either the write's signed header with that leaf opened,
+//! or, for a row that got its owners after it was written, an opening of what
+//! the signer of the raise that declared them attested. A cell that a late
+//! write's converter made shows a value nobody signed, so the snapshot opens
+//! the leaves of the change it converted, and a loader converts them again. A
+//! migration write's changes have no leaves; its authenticated header shows it
+//! is one. Openings need only leaf hashes: a device that received a part whole
+//! keeps them and can open any leaf again without the audience key.
 
 use coven_crypto::AuthorshipHasher;
+use coven_database_base::received_migration;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
-use coven_database_base::write_encoding::{decoded, encoded};
+use coven_database_base::write_encoding::{counter, decoded, encoded};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
-use coven_format::authorship::{CellKind, KeptLeaf, Leaf, Multiproof, WriteEvidence};
+use coven_format::admin::SnapshotId;
+use coven_format::authorship::{
+    Attestation, AttestedLeaf, CellKind, Evidence, KeptLeaf, Leaf, Multiproof, WriteEvidence,
+};
 use coven_format::merge_fields;
-use coven_format::write::WriteDisposition;
+use coven_format::write::{PartRecord, RowChange, WriteDisposition, WritePart};
+use coven_format::write_sources::ChangeId;
 use coven_format::write_stream::WriteHeaderFrame;
-use coven_foundation::id_source::{KeyId, MemberId};
-use coven_merge::{Audience, ColumnValue, RowId, WriteId};
+use coven_foundation::id_source::{DeviceId, KeyId};
+use coven_merge::{Audience, Change, ColumnValue, Operation, RowId, WriteId};
 use sqlive::rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 
-/// What a loader needs from sync to authenticate another member's write.
+/// What a loader needs from sync to authenticate a snapshot's evidence.
 pub trait Authorship: Send + Sync {
     /// Open the evidence's sealed header with the store key its prefix names,
     /// and verify its header signature with the signing key of its device's
@@ -33,6 +43,23 @@ pub trait Authorship: Send + Sync {
 
     /// The keyed leaf hasher of an audience's part sealed with this key (D11).
     fn hasher(&self, audience: &Audience, key: KeyId) -> Result<AuthorshipHasher, DbError>;
+
+    /// What the announcement of the raise snapshot `snapshot` says its signer
+    /// attested, if history holds such an announcement.
+    fn raise(&self, snapshot: &SnapshotId) -> Result<Option<AttestingRaise>, DbError>;
+}
+
+/// What history holds of one raise snapshot's attestation (D7.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttestingRaise {
+    /// The attestation's root, from the signed announcement.
+    pub root: [u8; 32],
+    /// The schema version the raise selects.
+    pub version: u32,
+    /// The version the audience had reached by the snapshot's coverage.
+    pub after: u32,
+    /// An applied raise entry names the snapshot.
+    pub applied: bool,
 }
 
 /// A write's signed header and every part root, retained from receipt or a
@@ -132,6 +159,62 @@ pub fn retain_leaves(
     Ok(())
 }
 
+/// Keep every leaf of a received part whose late write converts, since the
+/// values its rows show are the converter's and only the signed leaves give it
+/// its input again. `hashes` are the part's leaf hashes, `leaves` their bytes.
+pub fn retain_converted(
+    db: &StoreSql,
+    write: WriteId,
+    audience: &Audience,
+    hashes: &[[u8; 32]],
+    leaves: Vec<Vec<u8>>,
+) -> Result<(), DbError> {
+    forget_openings(db, write, audience)?;
+    let proofs = Multiproof::split(hashes, leaves.into_iter().map(Some).collect());
+    for proof in proofs.iter().filter(|proof| !proof.revealed.is_empty()) {
+        let opened: Vec<_> = proof.revealed.iter().map(|(at, _)| hashes[*at as usize]).collect();
+        retain_opening(db, write, audience, proof, &opened)?;
+    }
+    Ok(())
+}
+
+/// Keep one opening of `write`'s part in `audience`, with the hashes of the
+/// leaves it opens.
+fn retain_opening(
+    db: &StoreSql,
+    write: WriteId,
+    audience: &Audience,
+    proof: &Multiproof,
+    hashes: &[[u8; 32]],
+) -> Result<(), DbError> {
+    db.execute(
+        "INSERT INTO _coven_part_proofs(write_id,audience,first,proof,hashes) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(write_id,audience,first) DO UPDATE SET proof=excluded.proof,hashes=excluded.hashes",
+        params![
+            encoded(merge_fields::encode_write_id(&write))?,
+            audience,
+            first(proof)?,
+            encoded(merge_fields::encode_multiproof(proof))?,
+            hash_bytes(hashes)
+        ],
+    )?;
+    Ok(())
+}
+
+/// The position of a kept proof's first opened leaf, which orders the proofs
+/// of one tree.
+fn first(proof: &Multiproof) -> Result<i64, DbError> {
+    let first = proof.revealed.first().map_or(0, |(at, _)| *at);
+    i64::try_from(first).map_err(|_too_large| DbError::DamagedDatabase)
+}
+
+fn forget_openings(db: &StoreSql, write: WriteId, audience: &Audience) -> Result<(), DbError> {
+    db.execute(
+        "DELETE FROM _coven_part_proofs WHERE write_id=?1 AND audience=?2",
+        params![encoded(merge_fields::encode_write_id(&write))?, audience],
+    )?;
+    Ok(())
+}
+
 /// Whether this device keeps the leaf hashes of `write`'s part in
 /// `audience`, having received it whole.
 pub fn holds_leaves(db: &StoreSql, write: WriteId, audience: &Audience) -> Result<bool, DbError> {
@@ -143,14 +226,15 @@ pub fn holds_leaves(db: &StoreSql, write: WriteId, audience: &Audience) -> Resul
 }
 
 /// The kept records of `write`'s part in `audience` are forgotten (§16.7):
-/// its leaf hashes go, and the write's header evidence once no part of it
-/// keeps leaves or an opening.
+/// its leaf hashes and openings go, and the write's header evidence once no
+/// part of it keeps either.
 pub fn forget_part(db: &StoreSql, write: WriteId, audience: &Audience) -> Result<(), DbError> {
     let id = encoded(merge_fields::encode_write_id(&write))?;
     db.execute(
         "DELETE FROM _coven_part_leaves WHERE write_id=?1 AND audience=?2",
         params![id, audience],
     )?;
+    forget_openings(db, write, audience)?;
     db.execute(
         "DELETE FROM _coven_write_evidence WHERE write_id=?1
          AND NOT EXISTS(SELECT 1 FROM _coven_part_leaves WHERE write_id=?1)
@@ -160,23 +244,247 @@ pub fn forget_part(db: &StoreSql, write: WriteId, audience: &Audience) -> Result
     Ok(())
 }
 
-/// What the snapshot audience's rows need opened in one write.
+/// One thing a snapshot says a write did to an owned row.
+#[derive(Clone, Debug)]
+struct Claim {
+    row: RowId,
+    made: Made,
+}
+
+#[derive(Clone, Debug)]
+enum Made {
+    /// The row's selected creation, with the creation it copies.
+    Creation(Option<ChangeId>),
+    /// A present cell's value.
+    Cell { column: String, value: ColumnValue<coven_format::value::Value>, incarnation: u64 },
+}
+
+impl Claim {
+    fn creation(row: RowId, write: WriteId, creator: &ChangeId) -> Self {
+        let copied = (creator.write != write).then(|| creator.clone());
+        Self { row, made: Made::Creation(copied) }
+    }
+
+    /// The claim as the leaf a raise's signer attests it with.
+    fn leaf(&self) -> Leaf {
+        match &self.made {
+            Made::Creation(creator) => {
+                Leaf::Creation { row: self.row.clone(), generation: 0, creator: creator.clone() }
+            }
+            Made::Cell { column, value, incarnation } => Leaf::Cell {
+                row: self.row.clone(),
+                generation: *incarnation,
+                kind: CellKind::Update,
+                column: column.clone(),
+                value: value.clone(),
+            },
+        }
+    }
+}
+
+/// The claims to prove of one write, by row key.
 #[derive(Default)]
-pub struct Needs {
-    creations: BTreeSet<RowId>,
-    /// Row, current column, value and the row's present generation.
-    cells: Vec<(RowId, String, ColumnValue<coven_format::value::Value>, u64)>,
+struct Claims(BTreeMap<Vec<u8>, Vec<Claim>>);
+
+impl Claims {
+    fn add(&mut self, claim: Claim) {
+        self.0.entry(claim.row.key.clone()).or_default().push(claim);
+    }
+
+    fn of_row(&self, key: &[u8]) -> &[Claim] {
+        self.0.get(key).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The leaves opened of one write's part, by their positions in its tree.
+#[derive(Default)]
+struct Openings {
+    /// How many leaves the part has.
+    total: u64,
+    leaves: BTreeMap<u64, Leaf>,
+    /// The positions of each row key's creation and cell leaves.
+    values: BTreeMap<Vec<u8>, BTreeSet<u64>>,
+}
+
+impl Openings {
+    fn add(&mut self, at: u64, leaf: Leaf) {
+        if matches!(leaf, Leaf::Creation { .. } | Leaf::Cell { .. }) {
+            self.values.entry(leaf.row().key.clone()).or_default().insert(at);
+        }
+        self.leaves.insert(at, leaf);
+    }
+
+    fn add_proof(&mut self, proof: &Multiproof, leaves: Vec<Leaf>) {
+        self.total = proof.leaves;
+        for ((at, _), leaf) in proof.revealed.iter().zip(leaves) {
+            self.add(*at, leaf);
+        }
+    }
+
+    /// The changes to rows of key `key` whose creation and cell leaves are all
+    /// open: each a run of one row's value leaves at one generation, with the
+    /// leaf on each side of it open too, so that no leaf of the change is
+    /// hidden.
+    fn whole_changes(&self, key: &[u8]) -> Vec<(u64, u64)> {
+        let change = |at: u64| match &self.leaves[&at] {
+            Leaf::Creation { row, generation, .. } => (row.clone(), *generation),
+            Leaf::Cell { row, generation, .. } => (row.clone(), *generation),
+            other => (other.row().clone(), u64::MAX),
+        };
+        let mut runs = Vec::<(u64, u64)>::new();
+        for &at in self.values.get(key).into_iter().flatten() {
+            match runs.last_mut() {
+                Some((start, end)) if *end + 1 == at && change(*start) == change(at) => *end = at,
+                _ => runs.push((at, at)),
+            }
+        }
+        runs.retain(|&(start, end)| {
+            (start == 0 || self.leaves.contains_key(&(start - 1)))
+                && (end + 1 == self.total || self.leaves.contains_key(&(end + 1)))
+        });
+        runs
+    }
+}
+
+/// The schema versions a late write at `version` converts to on its way to
+/// `current`: each breaking migration after it, up to the first that drops
+/// old writes.
+fn conversions(schema: &WriteSchema, version: u32, current: u32) -> Vec<u32> {
+    if version >= current {
+        return Vec::new();
+    }
+    schema
+        .conversions
+        .range((Bound::Excluded(version), Bound::Included(current)))
+        .map(|(step, _)| *step)
+        .take_while(|step| received_migration::available(&schema.conversions, version, *step))
+        .collect()
+}
+
+/// The creation and cell leaves that the change whose leaves are `leaves`,
+/// written at schema `from`, has once converted to `to`, as a receiver
+/// converts a late write (§18.6).
+fn converted(
+    schema: &WriteSchema,
+    from: u32,
+    to: u32,
+    audience: &Audience,
+    leaves: impl Iterator<Item = Leaf>,
+) -> Result<Vec<Leaf>, DbError> {
+    let mut identity = None;
+    let mut columns = BTreeMap::new();
+    let (mut insert, mut creator) = (false, None);
+    for leaf in leaves {
+        match leaf {
+            Leaf::Creation { row, generation, creator: copied } => {
+                identity = Some((row, generation));
+                (insert, creator) = (true, copied);
+            }
+            Leaf::Cell { row, generation, kind, column, value } => {
+                identity = Some((row, generation));
+                insert |= kind == CellKind::Insert;
+                columns.insert(column, value);
+            }
+            _ => {}
+        }
+    }
+    let Some((row, generation)) = identity else {
+        return Ok(Vec::new());
+    };
+    let operation = if insert { Operation::Insert(columns) } else { Operation::Update(columns) };
+    let change = RowChange {
+        row,
+        change: Change { generation, operation },
+        old: BTreeMap::new(),
+        sources: Default::default(),
+        creator,
+        execution: Default::default(),
+    };
+    let mut part = WritePart {
+        audience: audience.clone(),
+        rows: vec![change],
+        executions: Vec::new(),
+        dismissals: Vec::new(),
+    };
+    received_migration::convert(&schema.conversions, from, to, &mut part)?;
+    Ok(part
+        .rows
+        .iter()
+        .flat_map(|row| coven_format::authorship::record_leaves(PartRecord::Change(row)))
+        .collect())
+}
+
+/// How one write's part is checked: under its own schema version, towards the
+/// database's.
+struct Signed<'a> {
+    schema: &'a WriteSchema,
+    audience: &'a Audience,
+    version: u32,
+    current: u32,
+}
+
+/// The positions of the opened leaves that prove `claim`: the leaf that names
+/// its value, or else a whole change that the app's converters make it from,
+/// up to any breaking step they reach. Which raise judged the write, and so
+/// where its receivers stopped, is not recorded with the claim.
+fn support(
+    db: &StoreSql,
+    signed: &Signed<'_>,
+    opened: &Openings,
+    claim: &Claim,
+) -> Result<Option<Vec<u64>>, DbError> {
+    let &Signed { schema, audience, version, current } = signed;
+    for &at in opened.values.get(&claim.row.key).into_iter().flatten() {
+        if proves(db, version, current, &opened.leaves[&at], claim)? {
+            return Ok(Some(vec![at]));
+        }
+    }
+    let targets = conversions(schema, version, current);
+    if targets.is_empty() {
+        return Ok(None);
+    }
+    // A converter's failure counts only when nothing else proves the claim:
+    // no device need have run the failing step on this change, and another
+    // table's row of the same key is another change.
+    let mut failed = None;
+    for (start, end) in opened.whole_changes(&claim.row.key) {
+        for &to in &targets {
+            let change = (start..=end).map(|at| opened.leaves[&at].clone());
+            let leaves = match converted(schema, version, to, audience, change) {
+                Ok(leaves) => leaves,
+                // Each later step runs this one too.
+                Err(error) => {
+                    failed.get_or_insert(error);
+                    break;
+                }
+            };
+            for leaf in leaves {
+                if proves(db, to, current, &leaf, claim)? {
+                    let around = start.saturating_sub(1)..=end + 1;
+                    return Ok(Some(around.filter(|at| opened.leaves.contains_key(at)).collect()));
+                }
+            }
+        }
+    }
+    failed.map_or(Ok(None), Err)
+}
+
+/// A claim this device cannot prove from what it keeps: a snapshot with it
+/// would load nowhere, so none is written.
+fn unproven(write: WriteId, row: &RowId) -> DbError {
+    tracing::error!(?write, ?row, "a claim of an owned row has no retained leaf that proves it");
+    DbError::Invariant { what: "a snapshot proves each claim of its owned rows" }
 }
 
 /// Every owned row this device holds came from a whole received part or a
 /// snapshot's opening of it, so its evidence is retained.
-pub fn missing(write: WriteId) -> DbError {
-    tracing::error!(?write, "another member's write lacks retained authorship evidence");
-    DbError::Invariant { what: "another member's write that set an owned row keeps its evidence" }
+fn missing(write: WriteId) -> DbError {
+    tracing::error!(?write, "a write that set an owned row lacks retained authorship evidence");
+    DbError::Invariant { what: "a write that set an owned row keeps its evidence" }
 }
 
 /// A retained write's plaintext header.
-pub fn written(
+fn written(
     db: &StoreSql,
     write: WriteId,
 ) -> Result<Option<coven_format::write::WriteHeader>, DbError> {
@@ -193,46 +501,8 @@ pub fn written(
     header.map(|bytes| Ok(merge_fields::decode_write_header(&bytes)?)).transpose()
 }
 
-/// Who signed a snapshot: its device, and that device's member when known.
-/// The signature itself vouches for whatever they wrote (§16.2).
-#[derive(Clone, Copy, Debug)]
-pub struct Author {
-    /// The signing device.
-    pub device: coven_foundation::id_source::DeviceId,
-    /// The device's member, when known.
-    pub member: Option<MemberId>,
-}
-
-/// Whether a member other than the snapshot's author made a change in
-/// `write`: the snapshot needs that write's evidence for it.
-pub fn by_another_member(db: &StoreSql, author: Author, write: WriteId) -> Result<bool, DbError> {
-    Ok(write.device != author.device
-        && (author.member.is_none()
-            || crate::store::store_state_tables::device_member(db, write.device)? != author.member))
-}
-
-/// Whether this device keeps `write`'s header evidence, leaf hashes and
-/// openings: a snapshot it writes carries evidence only for another member's
-/// writes (D7.5), and its member never changes, so its own member's writes
-/// never need them here. While this device's member is unknown it keeps
-/// every other device's evidence, as [`by_another_member`] reads `None`.
-pub fn keeps_evidence(
-    db: &StoreSql,
-    call: &StoreCall<'_>,
-    write: WriteId,
-) -> Result<bool, DbError> {
-    let device = call
-        .local_device()
-        .ok_or(DbError::Invariant { what: "a writer connection observes this device" })?;
-    by_another_member(
-        db,
-        Author { device, member: crate::store::store_state_tables::device_member(db, device)? },
-        write,
-    )
-}
-
 /// Whether a leaf names this row, read through the write's schema version.
-pub fn same_row(
+fn same_row(
     db: &StoreSql,
     version: u32,
     current: u32,
@@ -245,139 +515,254 @@ pub fn same_row(
             == Some(row.table.as_str()))
 }
 
-/// Whether a leaf proves this need. The leaves name rows and columns as the
-/// write did, before any later rename.
-pub fn proves(
+/// Whether a leaf proves a claim. The leaves name rows and columns as they
+/// were written, before any later rename.
+fn proves(
     db: &StoreSql,
     version: u32,
     current: u32,
     leaf: &Leaf,
-    needs: &Needs,
-    creators: &BTreeMap<RowId, Option<coven_format::write_sources::ChangeId>>,
+    claim: &Claim,
 ) -> Result<bool, DbError> {
-    match leaf {
-        Leaf::Creation { row, generation: 0, creator } => {
-            for needed in &needs.creations {
-                if same_row(db, version, current, row, needed)?
-                    && creators.get(needed) == Some(creator)
-                {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
+    match (leaf, &claim.made) {
+        (Leaf::Creation { row, generation: 0, creator }, Made::Creation(claimed)) => {
+            Ok(creator == claimed && same_row(db, version, current, row, &claim.row)?)
         }
-        Leaf::Cell { row, generation, kind, column, value } => {
-            let incarnation = match kind {
+        (
+            Leaf::Cell { row, generation, kind, column, value },
+            Made::Cell { column: name, value: claimed, incarnation },
+        ) => {
+            let set = match kind {
                 CellKind::Insert => generation + 1,
                 CellKind::Update => *generation,
             };
-            for (needed, name, needed_value, present) in &needs.cells {
-                if *present == incarnation
-                    && value == needed_value
-                    && same_row(db, version, current, row, needed)?
-                    && coven_database_base::source_names::column(
-                        db,
-                        version,
-                        &row.table,
-                        column,
-                        current,
-                        &needed.table,
-                    )?
-                    .as_deref()
-                        == Some(name.as_str())
-                {
-                    return Ok(true);
-                }
+            if *incarnation != set || !same_row(db, version, current, row, &claim.row)? {
+                return Ok(false);
             }
-            Ok(false)
+            let renamed = coven_database_base::source_names::value(
+                db,
+                version,
+                current,
+                &row.table,
+                &claim.row.table,
+                column.clone(),
+                value.clone(),
+            )?;
+            Ok(renamed.is_some_and(|(column, value)| column == *name && value == *claimed))
         }
         _ => Ok(false),
     }
 }
 
-/// The evidence a snapshot of `audience` written by `author` carries: every
-/// other member's write that created an owned row, or set a cell of a present
-/// owned row, with that part's needed leaves opened. The snapshot device's
-/// own writes are its signer's.
+/// What this device keeps of one applied raise's attestation, and which of
+/// its openings the snapshot being written needs.
+struct Held {
+    snapshot: SnapshotId,
+    version: u32,
+    after: u32,
+    key: KeyId,
+    proof: Multiproof,
+    hashes: Vec<[u8; 32]>,
+    keep: Vec<bool>,
+}
+
+/// The openings this device keeps of `audience`'s attestations.
+fn held(db: &StoreSql, audience: &Audience) -> Result<Vec<(Held, Vec<AttestedLeaf>)>, DbError> {
+    let rows = db.query(
+        "SELECT device,number,version,after,key,proof,hashes FROM _coven_attestations
+         WHERE audience=?1 ORDER BY device,number,first",
+        [audience],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get::<_, Vec<u8>>(1)?,
+                r.get::<_, u32>(2)?,
+                r.get::<_, u32>(3)?,
+                r.get::<_, KeyId>(4)?,
+                r.get::<_, Vec<u8>>(5)?,
+                r.get::<_, Vec<u8>>(6)?,
+            ))
+        },
+    )?;
+    let mut all = Vec::with_capacity(rows.len());
+    for (device, number, version, after, key, proof, hashes) in rows {
+        let proof = decoded(merge_fields::decode_multiproof(&proof))?;
+        let leaves = proof.attested()?;
+        let snapshot = SnapshotId { device, number: counter(number)?, audience: audience.clone() };
+        let hashes = hash_list(&hashes)?;
+        let keep = vec![false; leaves.len()];
+        all.push((Held { snapshot, version, after, key, proof, hashes, keep }, leaves));
+    }
+    Ok(all)
+}
+
+/// Whether a raise of `after` to `version` gave owners to a table that has
+/// them since `since`.
+fn gave(since: u32, after: u32, version: u32) -> bool {
+    after < since && since <= version
+}
+
+/// The signer's side of a raise: what its snapshot's attestation is keyed
+/// with.
+pub struct Attester {
+    /// The version the audience had reached before the raise.
+    pub after: u32,
+    /// The audience key `hasher` was derived from.
+    pub key: KeyId,
+    /// The keyed leaf hasher of that key.
+    pub hasher: AuthorshipHasher,
+}
+
+/// The evidence a snapshot carries, and what its announcement says of it.
+pub struct SnapshotEvidence {
+    /// Each write's evidence, then each attestation's openings.
+    pub records: Vec<Evidence>,
+    /// The root of what its signer attests in it, when it attests any claim.
+    pub attests: Option<[u8; 32]>,
+}
+
+/// The evidence the snapshot `id` carries: for every owned row's creation and
+/// every cell of a present owned row, an opening of what a raise's signer
+/// attested, or else of the leaves its write signed. `attester` is given for a
+/// raise's snapshot, whose signer attests the claims of the tables the raise
+/// gives owners.
 pub fn evidence(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
-    audience: &Audience,
-    author: Author,
-) -> Result<Vec<WriteEvidence>, DbError> {
-    let mut needs = BTreeMap::<WriteId, Needs>::new();
-    let mut creators = BTreeMap::new();
-    let other = |write: WriteId| by_another_member(db, author, write);
+    id: &SnapshotId,
+    attester: Option<&Attester>,
+) -> Result<SnapshotEvidence, DbError> {
+    let audience = &id.audience;
+    let mut claims = Vec::<(WriteId, u32, Claim)>::new();
     crate::history::snapshot_view::creations::<DbError>(db, audience, |creation| {
-        let row = creation.row.clone();
-        if crate::store::ownership::owner_table(schema, &row.table) && other(creation.write)? {
-            let claim =
-                (creation.creator.write != creation.write).then(|| creation.creator.clone());
-            creators.insert(row.clone(), claim);
-            needs.entry(creation.write).or_default().creations.insert(row);
+        if let Some(since) = schema.owned_since(&creation.row.table) {
+            let claim = Claim::creation(creation.row, creation.write, &creation.creator);
+            claims.push((creation.write, since, claim));
         }
         Ok(())
     })?;
     crate::history::snapshot_view::rows(db, call, schema, audience, |merged| {
         let state = merged.state;
         let row = state.row();
-        if crate::store::ownership::owner_table(schema, &row.table) && state.present() {
+        if let Some(since) = schema.owned_since(&row.table).filter(|_| state.present()) {
             for (column, cell) in state.cells() {
-                if other(cell.write)? {
-                    needs.entry(cell.write).or_default().cells.push((
-                        row.clone(),
-                        column.clone(),
-                        cell.value.clone(),
-                        state.generation(),
-                    ));
-                }
+                let made = Made::Cell {
+                    column: column.clone(),
+                    value: cell.value.clone(),
+                    incarnation: state.generation(),
+                };
+                claims.push((cell.write, since, Claim { row: row.clone(), made }));
             }
         }
         Ok::<_, DbError>(())
     })?;
     let current = coven_database_base::transaction_constants::schema_version(db, call)?;
-    let mut evidence = Vec::new();
-    for (write, needs) in needs {
-        let original = header(db, write)?.ok_or(missing(write))?;
-        let plain = written(db, write)?.ok_or(missing(write))?;
-        let proof = if plain.disposition == WriteDisposition::Migration {
-            Multiproof { leaves: 0, revealed: Vec::new(), hidden: Vec::new() }
-        } else {
-            open(db, write, audience, plain.schema_version, current, &needs, &creators)?
-        };
-        evidence.push(WriteEvidence {
-            write,
-            prefix: original.prefix,
-            header: original.header,
-            roots: original.roots,
-            signature: original.signature,
-            proof,
-        });
+    let (mut kept, leaves): (Vec<_>, Vec<_>) = held(db, audience)?.into_iter().unzip();
+    // The openings this device keeps, by the write and row each names.
+    let mut openings = BTreeMap::<(WriteId, &[u8]), Vec<(usize, usize)>>::new();
+    for (at, leaves) in leaves.iter().enumerate() {
+        for (position, attested) in leaves.iter().enumerate() {
+            openings
+                .entry((attested.write, attested.leaf.row().key.as_slice()))
+                .or_default()
+                .push((at, position));
+        }
     }
-    Ok(evidence)
+    let mut writes = BTreeMap::<WriteId, Claims>::new();
+    let mut fresh = Vec::new();
+    'claims: for (write, since, claim) in claims {
+        if attester.is_some_and(|attester| since > attester.after) {
+            fresh.push(AttestedLeaf { write, leaf: claim.leaf() });
+            continue;
+        }
+        if let Some(candidates) = openings.get(&(write, claim.row.key.as_slice())) {
+            for &(at, position) in candidates {
+                let raise = &mut kept[at];
+                if gave(since, raise.after, raise.version)
+                    && proves(db, raise.version, current, &leaves[at][position].leaf, &claim)?
+                {
+                    raise.keep[position] = true;
+                    continue 'claims;
+                }
+            }
+        }
+        writes.entry(write).or_default().add(claim);
+    }
+    let mut records = Vec::new();
+    for (write, claims) in writes {
+        let original = header(db, write)?.ok_or_else(|| missing(write))?;
+        let plain = written(db, write)?.ok_or_else(|| missing(write))?;
+        let proofs = if plain.disposition == WriteDisposition::Migration {
+            vec![Multiproof { leaves: 0, revealed: Vec::new(), hidden: Vec::new() }]
+        } else {
+            let version = plain.schema_version;
+            open(db, &Signed { schema, audience, version, current }, write, &claims)?
+        };
+        records.extend(proofs.into_iter().map(|proof| {
+            Evidence::Write(WriteEvidence {
+                write,
+                prefix: original.prefix.clone(),
+                header: original.header.clone(),
+                roots: original.roots.clone(),
+                signature: original.signature,
+                proof,
+            })
+        }));
+    }
+    let mut attestations: Vec<_> = kept
+        .into_iter()
+        .filter(|raise| raise.keep.contains(&true))
+        .map(|raise| Attestation {
+            proof: raise.proof.retain_opened(&raise.hashes, &raise.keep),
+            snapshot: raise.snapshot,
+            key: raise.key,
+        })
+        .collect();
+    let mut attests = None;
+    if let Some(attester) = attester.filter(|_| !fresh.is_empty()) {
+        let encoded = fresh.iter().map(AttestedLeaf::encode).collect::<Result<Vec<_>, _>>()?;
+        let hashes: Vec<_> = encoded.iter().map(|leaf| attester.hasher.leaf(leaf)).collect();
+        attests = Some(coven_format::authorship::root_of_hashes(&hashes));
+        let proofs = Multiproof::split(&hashes, encoded.into_iter().map(Some).collect());
+        attestations.extend(proofs.into_iter().map(|proof| Attestation {
+            snapshot: id.clone(),
+            key: attester.key,
+            proof,
+        }));
+    }
+    // Stable: one raise's records stay in the order of their leaves.
+    attestations.sort_by_key(|a| (a.snapshot.device, a.snapshot.number));
+    records.extend(attestations.into_iter().map(Evidence::Attestation));
+    Ok(SnapshotEvidence { records, attests })
 }
 
-/// Open the needed leaves of one part: from its kept records and retained
-/// leaf hashes when held whole, or pruning a loaded snapshot's authenticated
-/// openings. A cell kept as a digest opens as the needed cell whose value it
-/// digests (D7.3).
-pub fn open(
+/// Open the needed leaves of one part. A part kept as leaf hashes opens the
+/// leaf of each claim from its kept records, a cell kept as a digest as the
+/// claimed cell whose value it digests (D7.3). A part kept as openings, one a
+/// loaded snapshot proved or whose late write converts, prunes those.
+fn open(
     db: &StoreSql,
+    signed: &Signed<'_>,
     write: WriteId,
-    audience: &Audience,
-    version: u32,
-    current: u32,
-    needs: &Needs,
-    creators: &BTreeMap<RowId, Option<coven_format::write_sources::ChangeId>>,
-) -> Result<Multiproof, DbError> {
+    claims: &Claims,
+) -> Result<Vec<Multiproof>, DbError> {
+    let &Signed { schema, audience, version, current } = signed;
     let id = encoded(merge_fields::encode_write_id(&write))?;
     let hashes: Option<Vec<u8>> = db.query_row(
         "SELECT (SELECT hashes FROM _coven_part_leaves WHERE write_id=?1 AND audience=?2)",
         params![id, audience],
         |r| r.get(0),
     )?;
-    if let Some(hashes) = hashes {
+    let kept = db.query(
+        "SELECT proof,hashes FROM _coven_part_proofs WHERE write_id=?1 AND audience=?2 ORDER BY first",
+        params![id, audience],
+        |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
+    )?;
+    // A converting write's kept records digest the values it wrote, which
+    // the converter needs whole, so its openings serve it.
+    let converts = received_migration::converts(&schema.conversions, version);
+    if let Some(hashes) = hashes.filter(|_| !converts || kept.is_empty()) {
         let hashes = hash_list(&hashes)?;
         let mut leaves = Vec::new();
         db.for_each::<_, DbError>(
@@ -394,80 +779,150 @@ pub fn open(
         if leaves.len() != hashes.len() {
             return Err(DbError::DamagedDatabase);
         }
-        let mut opened = Vec::with_capacity(leaves.len());
-        for leaf in &leaves {
-            opened.push(opening(db, version, current, leaf, needs, creators)?);
+        let mut opened = Openings { total: hashes.len() as u64, ..Openings::default() };
+        let mut bytes = vec![None; hashes.len()];
+        for (at, leaf) in leaves.iter().enumerate() {
+            if let Some(leaf) = opening(db, version, current, leaf, claims)? {
+                bytes[at] = Some(leaf.encode()?);
+                opened.add(at as u64, leaf);
+            }
         }
-        return Ok(Multiproof::from_hashes(&hashes, opened));
+        for claim in claims.0.values().flatten() {
+            if support(db, signed, &opened, claim)?.is_none() {
+                return Err(unproven(write, &claim.row));
+            }
+        }
+        return Ok(Multiproof::split(&hashes, bytes));
     }
-    let (proof, hashes) = db
-        .query(
-            "SELECT proof,hashes FROM _coven_part_proofs WHERE write_id=?1 AND audience=?2",
-            params![id, audience],
-            |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
-        )?
-        .pop()
-        .ok_or_else(|| missing(write))?;
-    let proof = decoded(merge_fields::decode_multiproof(&proof))?;
-    let hashes = hash_list(&hashes)?;
-    let keep = proof
-        .opened()?
-        .iter()
-        .map(|leaf| proves(db, version, current, leaf, needs, creators))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(proof.retain_opened(&hashes, &keep))
+    if kept.is_empty() {
+        return Err(missing(write));
+    }
+    let mut proofs = Vec::with_capacity(kept.len());
+    let mut opened = Openings::default();
+    for (proof, hashes) in kept {
+        let proof = decoded(merge_fields::decode_multiproof(&proof))?;
+        opened.add_proof(&proof, proof.opened()?);
+        proofs.push((proof, hash_list(&hashes)?));
+    }
+    let mut needed = BTreeSet::new();
+    for claim in claims.0.values().flatten() {
+        let positions = support(db, signed, &opened, claim)?;
+        needed.extend(positions.ok_or_else(|| unproven(write, &claim.row))?);
+    }
+    Ok(proofs
+        .into_iter()
+        .map(|(proof, hashes)| {
+            let keep: Vec<_> = proof.revealed.iter().map(|(at, _)| needed.contains(at)).collect();
+            proof.retain_opened(&hashes, &keep)
+        })
+        .filter(|proof| !proof.revealed.is_empty())
+        .collect())
 }
 
-/// The opening of one kept leaf, if it proves a need: a leaf kept whole as
-/// it is, a cell kept as a digest as each needed cell its value matches.
-pub fn opening(
+/// The opening of one kept leaf, if it names a claim: a leaf kept whole as it
+/// is, a cell kept as a digest as each claimed cell its value matches.
+fn opening(
     db: &StoreSql,
     version: u32,
     current: u32,
     leaf: &KeptLeaf,
-    needs: &Needs,
-    creators: &BTreeMap<RowId, Option<coven_format::write_sources::ChangeId>>,
-) -> Result<Option<Vec<u8>>, DbError> {
+    claims: &Claims,
+) -> Result<Option<Leaf>, DbError> {
     let candidates = match leaf {
         KeptLeaf::Known(leaf) => vec![leaf.clone()],
-        KeptLeaf::Digest { .. } => {
+        KeptLeaf::Digest { row, .. } => {
             let mut candidates = Vec::new();
-            for (_, _, value, _) in &needs.cells {
-                candidates.extend(leaf.with_value(value)?);
+            for claim in claims.of_row(&row.key) {
+                if let Made::Cell { value, .. } = &claim.made {
+                    candidates.extend(leaf.with_value(value)?);
+                }
             }
             candidates
         }
         KeptLeaf::Step => Vec::new(),
     };
     for candidate in candidates {
-        if proves(db, version, current, &candidate, needs, creators)? {
-            return Ok(Some(candidate.encode()?));
+        for claim in claims.of_row(&candidate.row().key) {
+            if proves(db, version, current, &candidate, claim)? {
+                return Ok(Some(candidate));
+            }
         }
     }
     Ok(None)
 }
 
-/// Authenticate one write's evidence in a loaded snapshot of `audience`: its
-/// header signature, then its opening against that part's signed root. Keep
-/// both for snapshots this device writes later.
-pub struct AuthenticatedEvidence {
+/// One evidence record of a loaded snapshot, checked against its signed root.
+pub enum Authenticated {
+    /// A write's header and openings.
+    Write {
+        /// The record.
+        evidence: WriteEvidence,
+        /// What its header and openings showed.
+        verified: AuthenticatedWrite,
+    },
+    /// Openings of what a raise's signer attested.
+    Raise {
+        /// The record.
+        attestation: Attestation,
+        /// Its opened leaves.
+        leaves: Vec<AttestedLeaf>,
+        /// Their hashes, in the same order.
+        hashes: Vec<[u8; 32]>,
+        /// The version the raise selects.
+        version: u32,
+        /// The version the audience had reached before it.
+        after: u32,
+        /// An applied raise entry names its snapshot.
+        applied: bool,
+    },
+}
+
+/// What a write's evidence showed once authenticated.
+pub struct AuthenticatedWrite {
     pub(crate) opened: WriteHeaderFrame,
     pub(crate) leaves: Vec<Leaf>,
     pub(crate) hashes: Vec<[u8; 32]>,
     pub(crate) part: bool,
 }
 
-/// Check `evidence` against the store's history for `audience`.
+/// Check one record of the snapshot `loading` against the store's history:
+/// a write's header signature and its opening against that part's signed
+/// root, or an attestation's opening against the root its raise announced.
+/// An attestation counts once its raise applied, or in the raise's own
+/// snapshot.
 pub fn authenticate(
     authorship: &dyn Authorship,
-    audience: &Audience,
-    evidence: &WriteEvidence,
-) -> Result<AuthenticatedEvidence, DbError> {
-    let opened = authorship.header(evidence)?;
+    loading: &SnapshotId,
+    evidence: Evidence,
+) -> Result<Authenticated, DbError> {
+    let invalid = coven_database_base::snapshot_error::invalid;
+    let audience = &loading.audience;
+    let evidence = match evidence {
+        Evidence::Write(evidence) => evidence,
+        Evidence::Attestation(attestation) => {
+            let raise = authorship
+                .raise(&attestation.snapshot)?
+                .filter(|raise| raise.applied || attestation.snapshot == *loading)
+                .ok_or_else(|| invalid("attestation names no applied raise"))?;
+            let hasher = authorship.hasher(audience, attestation.key)?;
+            let (root, hashes) = attestation.proof.root_with_leaf_hashes(&hasher)?;
+            if root != raise.root {
+                return Err(invalid("attestation differs from the root its raise announced"));
+            }
+            let leaves = attestation.proof.attested()?;
+            return Ok(Authenticated::Raise {
+                attestation,
+                leaves,
+                hashes,
+                version: raise.version,
+                after: raise.after,
+                applied: raise.applied,
+            });
+        }
+    };
+    let opened = authorship.header(&evidence)?;
     if opened.header.position != evidence.write {
-        return Err(coven_database_base::snapshot_error::invalid(
-            "write evidence names another write",
-        ));
+        return Err(invalid("write evidence names another write"));
     }
     let prefix = coven_format::sealed_write::WriteObjectPrefix::decode(&evidence.prefix)?;
     let part = opened.parts.iter().position(|part| part.audience == *audience);
@@ -476,36 +931,72 @@ pub fn authenticate(
             let hasher = authorship.hasher(audience, prefix.part_keys[index])?;
             let (root, hashes) = evidence.proof.root_with_leaf_hashes(&hasher)?;
             if root != evidence.roots[index] {
-                return Err(coven_database_base::snapshot_error::invalid(
-                    "write evidence opening differs from its signed root",
-                ));
+                return Err(invalid("write evidence opening differs from its signed root"));
             }
             (evidence.proof.opened()?, hashes)
         }
         None if evidence.proof.leaves == 0 => (Vec::new(), Vec::new()),
-        None => {
-            return Err(coven_database_base::snapshot_error::invalid(
-                "write evidence opens a part the write does not have",
-            ))
-        }
+        None => return Err(invalid("write evidence opens a part the write does not have")),
     };
-    Ok(AuthenticatedEvidence { opened, leaves, hashes, part: part.is_some() })
+    let verified = AuthenticatedWrite { opened, leaves, hashes, part: part.is_some() };
+    Ok(Authenticated::Write { evidence, verified })
 }
 
-/// Retain already authenticated evidence for snapshots this device writes
-/// later: the plaintext header always, the header evidence and opening only
-/// for another member's write ([`keeps_evidence`]).
+/// Forget what this device kept of `audience`'s attestations, before a loaded
+/// snapshot supplies those its rows need.
+pub fn clear_attestations(db: &StoreSql, audience: &Audience) -> Result<(), DbError> {
+    db.execute("DELETE FROM _coven_attestations WHERE audience=?1", [audience])?;
+    Ok(())
+}
+
+/// Keep an attestation's openings for the snapshots this device writes later.
+fn retain_attestation(
+    db: &StoreSql,
+    attestation: &Attestation,
+    hashes: &[[u8; 32]],
+    version: u32,
+    after: u32,
+) -> Result<(), DbError> {
+    db.execute(
+        "INSERT INTO _coven_attestations(audience,device,number,first,version,after,key,proof,hashes)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(audience,device,number,first) DO UPDATE SET
+         version=excluded.version,after=excluded.after,key=excluded.key,proof=excluded.proof,hashes=excluded.hashes",
+        params![
+            &attestation.snapshot.audience,
+            attestation.snapshot.device,
+            attestation.snapshot.number.to_be_bytes().as_slice(),
+            first(&attestation.proof)?,
+            version,
+            after,
+            attestation.key,
+            encoded(merge_fields::encode_multiproof(&attestation.proof))?,
+            hash_bytes(hashes)
+        ],
+    )?;
+    Ok(())
+}
+
+/// Retain already authenticated evidence of a snapshot of `audience`, for
+/// snapshots this device writes later. `replaced` holds the writes whose kept
+/// openings this load has already replaced. An attestation is kept once its
+/// raise applied: a rebuild's own is for loading it alone, since the raise
+/// that follows attests again.
 pub fn load(
     db: &StoreSql,
-    call: &StoreCall<'_>,
     audience: &Audience,
-    evidence: &WriteEvidence,
-    verified: &AuthenticatedEvidence,
+    evidence: &Authenticated,
+    replaced: &mut BTreeSet<WriteId>,
 ) -> Result<(), DbError> {
+    let (evidence, verified) = match evidence {
+        Authenticated::Write { evidence, verified } => (evidence, verified),
+        Authenticated::Raise { attestation, hashes, version, after, applied, .. } => {
+            if *applied {
+                retain_attestation(db, attestation, hashes, *version, *after)?;
+            }
+            return Ok(());
+        }
+    };
     coven_database_base::write_headers::retain(db, &verified.opened)?;
-    if !keeps_evidence(db, call, evidence.write)? {
-        return Ok(());
-    }
     retain_header(
         db,
         evidence.write,
@@ -517,58 +1008,105 @@ pub fn load(
         },
     )?;
     if verified.part {
-        let hashes = hash_bytes(&verified.hashes);
-        db.execute(
-            "INSERT INTO _coven_part_proofs(write_id,audience,proof,hashes) VALUES(?1,?2,?3,?4) ON CONFLICT(write_id,audience) DO UPDATE SET proof=excluded.proof,hashes=excluded.hashes",
-            params![
-                encoded(merge_fields::encode_write_id(&evidence.write))?,
-                audience,
-                encoded(merge_fields::encode_multiproof(&evidence.proof))?,
-                hashes
-            ],
-        )?;
+        if replaced.insert(evidence.write) {
+            forget_openings(db, evidence.write, audience)?;
+        }
+        retain_opening(db, evidence.write, audience, &evidence.proof, &verified.hashes)?;
     }
     Ok(())
 }
 
-/// Refuse a loaded snapshot of `audience` by `author` that names another
-/// member as creating an owned row, or setting one of its present cells,
-/// without that write's authenticated opening (§9.6, §16.2).
+/// Refuse a loaded snapshot of `audience`, written at schema
+/// `snapshot_version`, that claims an owned row's creation or one of its
+/// present cells without evidence among `evidence` (§9.6, §16.2). A table
+/// has owners only from the version that gave them.
 pub fn check(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
     audience: &Audience,
-    author: Author,
-    authenticated: &BTreeMap<WriteId, AuthenticatedEvidence>,
+    snapshot_version: u32,
+    evidence: &[Authenticated],
 ) -> Result<(), DbError> {
     let current = coven_database_base::transaction_constants::schema_version(db, call)?;
     let refused = || {
         coven_database_base::snapshot_error::invalid(
-            "snapshot names another member's authorship without its write's evidence",
+            "snapshot claims an owned row's authorship without evidence of it",
         )
     };
-    let other = |write: WriteId| by_another_member(db, author, write);
-    let mut needs = BTreeMap::<WriteId, Needs>::new();
-    let mut creators = BTreeMap::new();
-    crate::store::ownership::visit::<DbError>(db, audience, |row, creation| {
-        if crate::store::ownership::owner_table(schema, &row.table) && other(creation.write)? {
-            let claim =
-                (creation.creator.write != creation.write).then(|| creation.creator.clone());
-            creators.insert(row.clone(), claim);
-            needs.entry(creation.write).or_default().creations.insert(row);
+    // A leaf's position follows from the size its proof claims for the tree,
+    // and the root does not fix that size.
+    let resized = || {
+        coven_database_base::snapshot_error::invalid(
+            "snapshot's records of one tree claim different sizes of it",
+        )
+    };
+    // The version from which the table's claims need evidence here.
+    let needs = |table: &str| schema.owned_since(table).filter(|since| *since <= snapshot_version);
+    let mut writes = BTreeMap::<WriteId, (&AuthenticatedWrite, Openings)>::new();
+    let mut raises = BTreeMap::<(DeviceId, u64), u64>::new();
+    let mut attested = BTreeMap::<(WriteId, &[u8]), Vec<(&Leaf, u32, u32)>>::new();
+    for record in evidence {
+        match record {
+            Authenticated::Write { evidence, verified } => {
+                let (_, opened) = writes.entry(evidence.write).or_insert_with(|| {
+                    let opened = Openings { total: evidence.proof.leaves, ..Openings::default() };
+                    (verified, opened)
+                });
+                if opened.total != evidence.proof.leaves {
+                    return Err(resized());
+                }
+                opened.add_proof(&evidence.proof, verified.leaves.clone());
+            }
+            Authenticated::Raise { attestation, leaves, version, after, .. } => {
+                let raise = (attestation.snapshot.device, attestation.snapshot.number);
+                let size = *raises.entry(raise).or_insert(attestation.proof.leaves);
+                if size != attestation.proof.leaves {
+                    return Err(resized());
+                }
+                for leaf in leaves {
+                    attested
+                        .entry((leaf.write, leaf.leaf.row().key.as_slice()))
+                        .or_default()
+                        .push((&leaf.leaf, *version, *after));
+                }
+            }
         }
-        Ok(())
+    }
+    let prove = |write: WriteId, since: u32, claim: &Claim| -> Result<(), DbError> {
+        let key = claim.row.key.as_slice();
+        for &(leaf, version, after) in attested.get(&(write, key)).into_iter().flatten() {
+            if gave(since, after, version) && proves(db, version, current, leaf, claim)? {
+                return Ok(());
+            }
+        }
+        let (verified, opened) = writes.get(&write).ok_or_else(refused)?;
+        if verified.opened.header.disposition == WriteDisposition::Migration {
+            return Ok(());
+        }
+        let version = verified.opened.header.schema_version;
+        match support(db, &Signed { schema, audience, version, current }, opened, claim)? {
+            Some(_) => Ok(()),
+            None => Err(refused()),
+        }
+    };
+    crate::store::ownership::visit::<DbError>(db, audience, |row, creation| {
+        match needs(&row.table) {
+            Some(since) => {
+                let claim = Claim::creation(row, creation.write, &creation.creator);
+                prove(creation.write, since, &claim)
+            }
+            None => Ok(()),
+        }
     })?;
     // The loaded rows are still the snapshot's staged values.
     let loaded = BTreeSet::from([audience.clone()]);
     let store =
         crate::merge::merge_store::MergeStore::from_snapshot(db, call, &schema.schema, &loaded);
-    for declaration in schema
-        .declarations
-        .iter()
-        .filter(|d| d.permission == coven_database_base::WritePermission::Owner)
-    {
+    for declaration in &schema.declarations {
+        let Some(since) = needs(&declaration.name) else {
+            continue;
+        };
         let rows = db.query(
             "SELECT DISTINCT table_name,key,audience FROM _coven_rows WHERE audience=?1 AND table_name=?2",
             params![audience, declaration.name],
@@ -580,44 +1118,12 @@ pub fn check(
                 continue;
             }
             for (column, cell) in state.cells() {
-                if other(cell.write)? {
-                    needs.entry(cell.write).or_default().cells.push((
-                        row.clone(),
-                        column.clone(),
-                        cell.value.clone(),
-                        state.generation(),
-                    ));
-                }
-            }
-        }
-    }
-    for (write, needs) in needs {
-        let Some(verified) = authenticated.get(&write) else {
-            return Err(refused());
-        };
-        if verified.opened.header.disposition == WriteDisposition::Migration {
-            continue;
-        }
-        let version = verified.opened.header.schema_version;
-        let leaves = &verified.leaves;
-        for row in &needs.creations {
-            let single = Needs { creations: BTreeSet::from([row.clone()]), cells: Vec::new() };
-            let mut found = false;
-            for leaf in leaves {
-                found |= proves(db, version, current, leaf, &single, &creators)?;
-            }
-            if !found {
-                return Err(refused());
-            }
-        }
-        for cell in &needs.cells {
-            let single = Needs { creations: BTreeSet::new(), cells: vec![cell.clone()] };
-            let mut found = false;
-            for leaf in leaves {
-                found |= proves(db, version, current, leaf, &single, &creators)?;
-            }
-            if !found {
-                return Err(refused());
+                let made = Made::Cell {
+                    column: column.clone(),
+                    value: cell.value.clone(),
+                    incarnation: state.generation(),
+                };
+                prove(cell.write, since, &Claim { row: row.clone(), made })?;
             }
         }
     }
@@ -662,9 +1168,10 @@ impl PartRoot {
 #[cfg(any(test, feature = "test-utils"))]
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
-        "INSERT INTO _coven_write_evidence SELECT CAST(device || n AS BLOB),x'00',x'00',x'',zeroblob(64) FROM fixture;
+        "INSERT INTO _coven_attestations SELECT audience,device,n,0,2,1,zeroblob(16),x'00',zeroblob(32) FROM fixture;
+         INSERT INTO _coven_write_evidence SELECT CAST(device || n AS BLOB),x'00',x'00',x'',zeroblob(64) FROM fixture;
          INSERT INTO _coven_part_leaves SELECT CAST(device || n AS BLOB),audience,zeroblob(32) FROM fixture;
-         INSERT INTO _coven_part_proofs SELECT CAST(device || n AS BLOB),audience,x'00',zeroblob(32) FROM fixture;",
+         INSERT INTO _coven_part_proofs SELECT CAST(device || n AS BLOB),audience,0,x'00',zeroblob(32) FROM fixture;",
     )
     .unwrap();
 }

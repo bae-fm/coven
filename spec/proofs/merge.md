@@ -1115,19 +1115,37 @@ the writer, a non-admin's copy of an admin table's row included.
 sender proposes, and its loss names the original owner; `admitted_permitted`
 proves admitted copies mean a permitted move.
 
-**Authorship a snapshot carries.** `OwnerSnapshotAuthors.lean` models what a
-loader knows about a snapshot's author: its device, the key its signature
-verified with and, once registered, the device's member. A device belongs to
-one member for good and its authenticated key history is retained (§10, §10.4). D7 section 6
-needs evidence for a write unless it is from the snapshot's own device or,
-with the signer's member known, from that member's device.
-`own_writes_signers` proves such a write's author is the snapshot's signer and
-its signing key binds that same member, also when it differs from the
-snapshot's key after a replacement (`Replaced.own_write_after_replacement`).
-`owner_true` proves the owner a loader computes for an accepted creation is
-the write's true author, and unless that owner is the signer, the write's
-signed body contains this row's creation (`owned_row_true_author`). A snapshot
-can attribute rows without evidence only to its own signer.
+**Authorship a snapshot carries.** `OwnerSnapshotAuthors.lean` models the
+evidence behind a snapshot's claims that a write created a row or set a present
+cell (§9.6, format D7.5). A claim in a table with owners must be read from
+leaves opened from trees whose roots signed history fixes: a write's, from its
+signed header, or a schema raise's, from its announcement. A write proves its
+own claims, and a raise the claims of the tables it gave owners. Nothing exempts
+the claims of the snapshot's signer, so the model has no notion of who signed a
+snapshot. How leaves show a claim is a parameter: one leaf that names it, or the
+leaves of a late write's change that the app's converters make it from. One
+tree's leaves may be opened in several multiproofs.
+
+A device's openings come from the snapshot it loaded, the writes it received,
+its own included, and the raises it made; it may forget those whose source
+speaks for no claim it still makes (§16.7). `device_proves` shows that such a
+device can prove every claim it makes in a table with owners, and
+`loaded_device_writes_next` that the snapshot it writes, pruned to one support of
+each claim, is accepted. `attestation_proves` covers a table that got its owners
+at a raise, whatever wrote its rows before. `owner_true` shows that a claim a
+loader accepts is read from leaves of one tree that the write it names signed, or
+that the signer of a raise that gave the table its owners attested.
+`bounded_run_is_whole` shows that a run of one change's leaves with no leaf of
+the change beside it is the whole change, which a loader requires before it
+converts one. A loader reads positions in the tree size its records claim, which
+the root does not fix, so it requires the records of one tree to claim one size;
+`claimed_run_is_whole` shows that such a run of claimed positions stands for the
+whole change in the signed tree.
+
+These results assume unforgeable roots, one root for each source, and that each
+present cell shows what a raise attested or what a loader reads from what its
+write signed. They don't model the bytes of an attestation, what a converter
+computes, or how a loader learns which raise gave a table its owners.
 
 **Retained guarantees and scope.** `Ownership.value_accounted` extends B14
 to every original setter: it has an ordinary accounting outcome or its original

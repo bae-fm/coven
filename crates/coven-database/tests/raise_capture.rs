@@ -1,19 +1,31 @@
 //! What a breaking migration captures of the writes waiting in the queue, and how a
 //! device judges, reloads and republishes them (§18).
 
+use coven_crypto::AuthorshipHasher;
 use coven_database::test_support::migrations::connect;
-use coven_database::test_support::snapshots::{decode, prefix, SnapshotFrames};
+use coven_database::test_support::snapshots::{decode, load_one_by, prefix, SnapshotFrames};
 use coven_database::test_support::{notes, records, sql, MadeStores, TestStore, NOTES};
-use coven_database::StoreDatabase;
-use coven_database_base::DbError;
+use coven_database::test_utils::TestAuthorship;
+use coven_database::{AttestingRaise, Authorship, StoreDatabase};
+use coven_database_base::{DbError, SyncedTable};
 use coven_database_transactions::Migration;
 use coven_format::admin::SnapshotId;
-use coven_format::snapshot::SnapshotRecord;
+use coven_format::authorship::WriteEvidence;
+use coven_format::snapshot::{SnapshotEncoder, SnapshotRecord};
 use coven_format::value::Value;
 use coven_format::write::WriteDisposition;
-use coven_foundation::id_source::SequentialIds;
+use coven_format::write_stream::WriteHeaderFrame;
+use coven_foundation::id_source::{KeyId, SequentialIds};
 use coven_merge::{Audience, WriteId};
+use std::io::Cursor;
 use std::sync::{Arc, Mutex};
+
+/// The audience key a raise's signer attests with.
+const KEY: KeyId = KeyId(uuid::Uuid::from_u128(1));
+
+fn hasher() -> coven_crypto::AuthorshipHasher {
+    coven_database::test_utils::TestAuthorship::key().derive().authorship_hasher()
+}
 
 fn initial() -> Migration {
     Migration::addition(1, "notes", NOTES)
@@ -42,7 +54,12 @@ fn queue(db: &StoreDatabase) -> Vec<(u64, Vec<u8>, Option<Vec<u8>>)> {
     })
 }
 
-async fn raise_frames(db: &StoreDatabase, number: u64, version: u32) -> SnapshotFrames {
+/// The raise's snapshot, and what its announcement signs of it.
+async fn raise_frames(
+    db: &StoreDatabase,
+    number: u64,
+    version: u32,
+) -> (SnapshotFrames, Option<[u8; 32]>) {
     let through = db.raise_captures().await.unwrap()[0].through.number;
     coven_database::test_support::publish_through(db, through).await.unwrap();
     db.prepare_raise_capture(Audience::Store, version).await.unwrap();
@@ -50,23 +67,26 @@ async fn raise_frames(db: &StoreDatabase, number: u64, version: u32) -> Snapshot
     let metadata = Arc::new(Mutex::new(None));
     let (output, start) = (frames.clone(), metadata.clone());
     let device = coven_database::test_support::local_device(db);
-    db.write_raise_snapshot(
-        SnapshotId { audience: Audience::Store, device, number },
-        version,
-        move |header| {
-            *start.lock().unwrap() = Some(prefix(header));
-            Ok::<_, std::convert::Infallible>(())
-        },
-        move |frame| {
-            output.lock().unwrap().push(frame);
-            Ok(())
-        },
-    )
-    .await
-    .unwrap();
+    let written = db
+        .write_raise_snapshot(
+            SnapshotId { audience: Audience::Store, device, number },
+            version,
+            KEY,
+            hasher(),
+            move |header| {
+                *start.lock().unwrap() = Some(prefix(header));
+                Ok::<_, std::convert::Infallible>(())
+            },
+            move |frame| {
+                output.lock().unwrap().push(frame);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
     let prefix = metadata.lock().unwrap().take().unwrap();
     let frames = std::mem::take(&mut *frames.lock().unwrap());
-    SnapshotFrames { prefix, frames }
+    (SnapshotFrames { prefix, frames }, written.attests)
 }
 
 #[tokio::test]
@@ -127,7 +147,7 @@ async fn the_capture_stops_at_the_marker_and_later_app_writes_stay_outside() {
     assert_eq!(capture.through, WriteId { device, number: 2 });
     assert_eq!(capture.covers, 1);
     // Sealing names the published identity; the rows are the captured ones.
-    let (header, records) = decode(&raise_frames(&db, 7, 2).await);
+    let (header, records) = decode(&raise_frames(&db, 7, 2).await.0);
     assert_eq!(header.id.number, 7);
     assert_eq!(header.covers, db.applied_slot().await.unwrap());
     let titles: Vec<_> = records
@@ -143,6 +163,8 @@ async fn the_capture_stops_at_the_marker_and_later_app_writes_stay_outside() {
         .write_raise_snapshot(
             SnapshotId { audience: Audience::Store, device, number: 8 },
             3,
+            KEY,
+            hasher(),
             |_| Ok::<_, std::convert::Infallible>(()),
             |_| Ok(())
         )
@@ -234,7 +256,7 @@ async fn a_migrated_device_judges_received_writes_under_its_capture() {
     let again = db.prepare_raise_capture(Audience::Store, 2).await.unwrap().unwrap();
     assert_eq!(again.covers, remote);
     assert_eq!(again.through, capture.through);
-    let (header, records) = decode(&raise_frames(&db, 3, 2).await);
+    let (header, records) = decode(&raise_frames(&db, 3, 2).await.0);
     assert_eq!(header.covers, again.covers);
     assert!(records.iter().any(|record| matches!(
         record,
@@ -257,7 +279,7 @@ async fn refreshing_coverage_preserves_the_original_captured_prefix() {
     assert_eq!(queue(&db).len(), 1);
     assert_eq!(db.unconfirmed_own_prefix(again.through).await.unwrap(), None);
     assert_eq!(db.prepare_raise_capture(Audience::Store, 3).await.unwrap(), None);
-    let (_, records) = decode(&raise_frames(&db, 3, 2).await);
+    let (_, records) = decode(&raise_frames(&db, 3, 2).await.0);
     assert!(records.iter().any(|r|matches!(r,SnapshotRecord::Merge(row) if row.state.cells()["title"].value.value==Value::Text("title".into()))));
     assert_eq!(title(&db).await, "after the marker");
     db.close().await.unwrap();
@@ -319,7 +341,7 @@ async fn a_second_breaking_migration_captures_the_writes_between_its_markers() {
     assert_eq!(queue(&db).len(), 1);
     assert_eq!(queue(&db)[0].0, 5);
     assert_eq!(db.sendable_through().await.unwrap(), Some(4));
-    let (header, _) = decode(&raise_frames(&db, 6, 3).await);
+    let (header, _) = decode(&raise_frames(&db, 6, 3).await.0);
     assert_eq!(header.schema_version, 3);
     assert!(db.lost_values().await.unwrap().is_empty());
     db.close().await.unwrap();
@@ -346,8 +368,16 @@ async fn a_raise_snapshot_after_another_slot_applies_fails_as_capture_changed() 
     coven_database::test_support::publish_through(&db, capture.through.number).await.unwrap();
     let device = coven_database::test_support::local_device(&db);
     let id = SnapshotId { audience: Audience::Store, device, number: 3 };
-    let refused =
-        db.write_raise_snapshot(id, 2, |_| Ok::<_, std::convert::Infallible>(()), |_| Ok(())).await;
+    let refused = db
+        .write_raise_snapshot(
+            id,
+            2,
+            KEY,
+            hasher(),
+            |_| Ok::<_, std::convert::Infallible>(()),
+            |_| Ok(()),
+        )
+        .await;
     assert!(
         matches!(
             refused,
@@ -374,7 +404,7 @@ async fn an_addition_moves_a_waiting_raise_to_its_version() {
     assert_eq!(moved.len(), 1);
     assert_eq!((moved[0].version, moved[0].through), (3, before.through));
     assert_eq!(db.raise_captures().await.unwrap().first().map_or(0, |c| c.version), 3);
-    let (header, _) = decode(&raise_frames(&db, 1, 3).await);
+    let (header, _) = decode(&raise_frames(&db, 1, 3).await.0);
     assert_eq!(header.schema_version, 3);
     // Its raise published, a later addition raises nothing.
     db.discard_raise_capture(Audience::Store, 3).await.unwrap();
@@ -422,7 +452,7 @@ async fn an_adopted_raise_replaces_an_unpublished_migrations_setters() {
     }
     let (a, b) = (&migrated[0], &migrated[1]);
     let marker = records(a).pop().unwrap().header.position;
-    let raise = raise_frames(a, 1, 2).await;
+    let raise = raise_frames(a, 1, 2).await.0;
     let own = records(b).pop().unwrap().header;
     assert_eq!(own.disposition, WriteDisposition::Migration);
     assert_ne!(own.position, marker);
@@ -576,7 +606,7 @@ async fn a_file_write_after_the_marker_survives_another_devices_raise() {
     let (a, b) = (&migrated[0], &migrated[1]);
     complete_uploads(a).await;
     let completion = records(a).pop().unwrap();
-    let raise = raise_frames(b, 1, 2).await;
+    let raise = raise_frames(b, 1, 2).await.0;
     coven_database::test_support::snapshots::load_one(
         a,
         decode(&raise).0.id,
@@ -593,6 +623,146 @@ async fn a_file_write_after_the_marker_survives_another_devices_raise() {
     );
     assert_eq!(records(a).pop().unwrap().header, completion.header);
     for db in migrated {
+        db.close().await.unwrap();
+    }
+}
+
+/// Version 2 of the app declares that notes have owners.
+fn owned_at_two() -> Vec<Migration> {
+    let declare = Migration::breaking(
+        2,
+        "owners",
+        "CREATE INDEX titles ON notes(title)",
+        coven_database_base::OldWrites::Drop,
+        notes(),
+    );
+    vec![initial(), declare]
+}
+
+fn owned_notes() -> Vec<SyncedTable> {
+    notes().into_iter().map(SyncedTable::owner_only).collect()
+}
+
+/// A history that holds the announcement of the raise snapshot `snapshot`.
+struct Announced {
+    snapshot: SnapshotId,
+    raise: AttestingRaise,
+}
+
+impl Authorship for Announced {
+    fn header(&self, evidence: &WriteEvidence) -> Result<WriteHeaderFrame, DbError> {
+        TestAuthorship.header(evidence)
+    }
+
+    fn hasher(&self, audience: &Audience, key: KeyId) -> Result<AuthorshipHasher, DbError> {
+        TestAuthorship.hasher(audience, key)
+    }
+
+    fn raise(&self, snapshot: &SnapshotId) -> Result<Option<AttestingRaise>, DbError> {
+        Ok((*snapshot == self.snapshot).then_some(self.raise))
+    }
+}
+
+/// Load `bytes` of the snapshot `frames` into a new install of version 2, whose
+/// history is `announced`.
+async fn load_attested(
+    frames: &SnapshotFrames,
+    bytes: Vec<u8>,
+    announced: Announced,
+) -> (TestStore, StoreDatabase, Result<(), DbError>) {
+    // Its own migration marker is not the snapshot's writer's.
+    let ids = SequentialIds::new();
+    ids.skip_to(500);
+    let store = TestStore::with_ids(&ids);
+    let target = store.builder(owned_notes(), owned_at_two()).open().await.unwrap();
+    let (id, prefix, _) = frames.input();
+    let result = load_one_by(&target, id, prefix, Cursor::new(bytes), Arc::new(announced)).await;
+    (store, target, result)
+}
+
+fn refused(result: Result<(), DbError>) -> &'static str {
+    match result {
+        Err(DbError::Snapshot(coven_database_base::SnapshotError::Inconsistent(reason))) => reason,
+        other => panic!("expected an inconsistent snapshot, got {other:?}"),
+    }
+}
+
+/// The raise that gives notes their owners attests who made each one. A
+/// loader takes that statement against the root its raise announced, for the
+/// tables that raise gave owners, and only for the write it names; in a later
+/// snapshot, only once the raise has applied (D7.5).
+#[tokio::test]
+async fn an_attestation_counts_only_as_its_raise_announced_it() {
+    let store = TestStore::new();
+    let db = store.schema(notes(), NOTES).await.unwrap();
+    connect(&db).await;
+    sql(&db, "INSERT INTO notes VALUES('m','first','body')").await.unwrap();
+    sql(&db, "INSERT INTO notes VALUES('n','second','body')").await.unwrap();
+    db.close().await.unwrap();
+    let db = store.builder(owned_notes(), owned_at_two()).open().await.unwrap();
+    let (frames, attests) = raise_frames(&db, 7, 2).await;
+    let snapshot = decode(&frames).0.id;
+    let raise = AttestingRaise { root: attests.unwrap(), version: 2, after: 1, applied: true };
+    let announced = |raise| Announced { snapshot: snapshot.clone(), raise };
+    let (_store, target, loaded) = load_attested(&frames, frames.concat(), announced(raise)).await;
+    loaded.unwrap();
+    // The device that loaded it passes the statement on.
+    let later = coven_database::test_support::snapshots::capture(
+        &target,
+        coven_database::test_support::snapshots::id(Audience::Store),
+    )
+    .await;
+    let unproven = "snapshot claims an owned row's authorship without evidence of it";
+    let cases = [
+        (
+            &frames,
+            AttestingRaise { root: [0; 32], ..raise },
+            Some("attestation differs from the root its raise announced"),
+        ),
+        // Notes had their owners before a raise from 2.
+        (&frames, AttestingRaise { after: 2, ..raise }, Some(unproven)),
+        // The raise's own snapshot, which the raise entry names.
+        (&frames, AttestingRaise { applied: false, ..raise }, None),
+        (&later, raise, None),
+        (
+            &later,
+            AttestingRaise { applied: false, ..raise },
+            Some("attestation names no applied raise"),
+        ),
+    ];
+    for (frames, raise, refusal) in cases {
+        let (_store, loader, loaded) =
+            load_attested(frames, frames.concat(), announced(raise)).await;
+        match refusal {
+            Some(reason) => assert_eq!(refused(loaded), reason),
+            None => loaded.unwrap(),
+        }
+        loader.close().await.unwrap();
+    }
+    // The statement names the write that made each note: claiming the other
+    // one is claiming what nobody stated.
+    let (header, mut records) = decode(&frames);
+    let written: Vec<_> = records
+        .iter()
+        .filter_map(|record| match record {
+            SnapshotRecord::Creation(creation) => Some(creation.write),
+            _ => None,
+        })
+        .collect();
+    for record in &mut records {
+        if let SnapshotRecord::Creation(creation) = record {
+            creation.write = written[1];
+            creation.creator.write = written[1];
+        }
+    }
+    let (mut encoder, mut bytes) = SnapshotEncoder::start(header).unwrap();
+    for record in records {
+        bytes.extend(encoder.record(record).unwrap());
+    }
+    bytes.extend(encoder.finish().unwrap());
+    let (_store, loader, loaded) = load_attested(&frames, bytes, announced(raise)).await;
+    assert_eq!(refused(loaded), unproven);
+    for db in [db, target, loader] {
         db.close().await.unwrap();
     }
 }

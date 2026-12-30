@@ -2,6 +2,7 @@
 
 use super::StoreDatabase;
 use coven_database_base::DbError;
+use coven_database_domains::history::authorship::Attester;
 use coven_foundation::progress::ProgressReport;
 
 impl StoreDatabase {
@@ -87,7 +88,6 @@ impl StoreDatabase {
         &self,
         id: coven_format::admin::SnapshotId,
         staging: crate::SnapshotStaging,
-        author: coven_foundation::id_source::MemberId,
         authorship: std::sync::Arc<dyn coven_database_domains::Authorship>,
     ) -> Result<
         std::collections::BTreeSet<(
@@ -136,8 +136,7 @@ impl StoreDatabase {
                             call,
                             schema,
                             prepared,
-                            Some(author),
-                            &mut progress,
+                                                        &mut progress,
                         )
                         .map_err(&body)?;
                         coven_database_transactions::snapshots::file_candidates::snapshot_references(
@@ -186,9 +185,11 @@ impl StoreDatabase {
                     call,
                     &inner.access.write_schema,
                     id,
+                    None,
                     begin,
                     emit,
                 )
+                .map(|written| written.breaking_version)
             })
         })
         .await
@@ -196,13 +197,21 @@ impl StoreDatabase {
 
     /// Stream an audience's plaintext frames as [`Self::write_snapshot`] does,
     /// without refusing while a raise of the audience waits: a rebuild's store
-    /// holds such raises and writes the circle's state it counted (§18.3).
+    /// holds such raises and writes the circle's state it counted (§18.3). Its
+    /// snapshot attests who made each creation and cell of the tables the
+    /// raise that follows gives owners, hashed by `hasher` of the audience key
+    /// `key`, and returns what loading it checks that against.
     pub(crate) async fn write_counted_snapshot<B, F, E>(
         &self,
         id: coven_format::admin::SnapshotId,
+        key: coven_foundation::id_source::KeyId,
+        hasher: coven_crypto::AuthorshipHasher,
         begin: B,
         emit: F,
-    ) -> Result<u32, coven_database_transactions::SnapshotWriteError<E>>
+    ) -> Result<
+        Option<coven_database_domains::AttestingRaise>,
+        coven_database_transactions::SnapshotWriteError<E>,
+    >
     where
         B: FnOnce(&coven_format::snapshot::SnapshotHeader) -> Result<(), E> + Send + 'static,
         F: FnMut(Vec<u8>) -> Result<(), E> + Send + 'static,
@@ -210,14 +219,27 @@ impl StoreDatabase {
     {
         self.call(move |inner| {
             inner.access.with_committed(|reader, call| {
-                coven_database_transactions::snapshots::snapshot_write::write(
+                // The raise that follows the rebuild selects the version this
+                // store is at, so the audience has not reached it yet.
+                let after = coven_database_domains::store::store_state_tables::read(reader)?
+                    .reached(&id.audience);
+                let version =
+                    coven_database_base::transaction_constants::schema_version(reader, call)?;
+                let written = coven_database_transactions::snapshots::snapshot_write::write(
                     reader,
                     call,
                     &inner.access.write_schema,
                     id,
+                    Some(&Attester { after, key, hasher }),
                     begin,
                     emit,
-                )
+                )?;
+                Ok(written.attests.map(|root| coven_database_domains::AttestingRaise {
+                    root,
+                    version,
+                    after,
+                    applied: false,
+                }))
             })
         })
         .await
@@ -294,14 +316,22 @@ impl StoreDatabase {
     }
 
     /// Stream an audience's captured raise snapshot under its published
-    /// identity, like `write_snapshot` but from the migration's capture.
+    /// identity, like `write_snapshot` but from the migration's capture. The
+    /// snapshot attests who made each creation and cell of the tables the
+    /// raise gives owners, hashed by `hasher` of the audience key `key`
+    /// (§9.6).
     pub async fn write_raise_snapshot<B, F, E>(
         &self,
         id: coven_format::admin::SnapshotId,
         version: u32,
+        key: coven_foundation::id_source::KeyId,
+        hasher: coven_crypto::AuthorshipHasher,
         begin: B,
         emit: F,
-    ) -> Result<u32, coven_database_transactions::SnapshotWriteError<E>>
+    ) -> Result<
+        coven_database_transactions::Written,
+        coven_database_transactions::SnapshotWriteError<E>,
+    >
     where
         B: FnOnce(&coven_format::snapshot::SnapshotHeader) -> Result<(), E> + Send + 'static,
         F: FnMut(Vec<u8>) -> Result<(), E> + Send + 'static,
@@ -312,11 +342,14 @@ impl StoreDatabase {
                 coven_database_transactions::migrations::raise_capture::check(
                     reader, &id, version,
                 )?;
+                let after = coven_database_domains::store::store_state_tables::read(reader)?
+                    .reached(&id.audience);
                 coven_database_transactions::snapshots::snapshot_write::write(
                     reader,
                     call,
                     &inner.access.write_schema,
                     id,
+                    Some(&Attester { after, key, hasher }),
                     begin,
                     emit,
                 )
@@ -418,12 +451,11 @@ impl StoreDatabase {
             .snapshots
             .into_iter()
             .map(|source| match source {
-                coven_database_transactions::SnapshotSource::Stored { id, input, author } => {
+                coven_database_transactions::SnapshotSource::Stored { id, input } => {
                     stagings.push(input);
                     coven_database_transactions::SnapshotSource::Stored {
                         id,
                         input: stagings.len() - 1,
-                        author,
                     }
                 }
                 coven_database_transactions::SnapshotSource::Empty(audience, covers) => {
@@ -450,7 +482,6 @@ impl StoreDatabase {
                             coven_database_transactions::SnapshotSource::Stored {
                                 id,
                                 input,
-                                author,
                             } => {
                                 let input = super::input_database::staging::prepare_staged(
                                     &mut stagings[input],
@@ -464,7 +495,7 @@ impl StoreDatabase {
                                         staged: None,
                                     }
                                 })?;
-                                coven_database_transactions::SnapshotSource::Stored { id, input, author }
+                                coven_database_transactions::SnapshotSource::Stored { id, input }
                             }
                             coven_database_transactions::SnapshotSource::Empty(audience, covers) => {
                                 coven_database_transactions::SnapshotSource::Empty(audience, covers)

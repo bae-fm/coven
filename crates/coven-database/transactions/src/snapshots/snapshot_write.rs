@@ -6,6 +6,7 @@ use coven_database_base::write_encoding::{counter, decoded, slot_counter};
 use coven_database_base::write_failure::{hosted, Hosted};
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::history::authorship::Attester;
 use coven_format::{
     admin::SnapshotId,
     merge_fields,
@@ -41,16 +42,28 @@ impl<E: coven_foundation::task::CarriesBug> coven_foundation::task::CarriesBug
     }
 }
 
-/// Returns the snapshot's breaking version, read in the transaction that
-/// reads its schema version (§16.3).
+/// What a written snapshot's announcement and writer need of it.
+#[derive(Debug)]
+pub struct Written {
+    /// Its breaking version, read in the transaction that reads its schema
+    /// version (§16.3).
+    pub breaking_version: u32,
+    /// The root of what its signer attested in it, which its announcement
+    /// signs (D7.5).
+    pub attests: Option<[u8; 32]>,
+}
+
+/// Write the snapshot `id`. `attester` is given for a raise's snapshot, whose
+/// signer attests the claims of the tables the raise gives owners.
 pub fn write<E>(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
     id: SnapshotId,
+    attester: Option<&Attester>,
     begin: impl FnOnce(&SnapshotHeader) -> Result<(), E>,
     mut emit: impl FnMut(Vec<u8>) -> Result<(), E>,
-) -> Result<u32, SnapshotWriteError<E>> {
+) -> Result<Written, SnapshotWriteError<E>> {
     let covers = coven_database_base::sequence::applied(db)?;
     let audience = id.audience.clone();
     let removals = coven_database_domains::history::published::removals(
@@ -98,19 +111,9 @@ pub fn write<E>(
         counts[section::CREATION] += 1;
         Ok::<_, DbError>(())
     })?;
-    let evidence = coven_database_domains::history::authorship::evidence(
-        db,
-        call,
-        schema,
-        &audience,
-        coven_database_domains::history::authorship::Author {
-            device: id.device,
-            member: coven_database_domains::store::store_state_tables::device_member(
-                db, id.device,
-            )?,
-        },
-    )?;
-    counts[section::EVIDENCE] = evidence.len() as u64;
+    let evidence =
+        coven_database_domains::history::authorship::evidence(db, call, schema, &id, attester)?;
+    counts[section::EVIDENCE] = evidence.records.len() as u64;
     if audience == Audience::Store {
         for (at, kind) in [
             (section::ADMIN, "admin"),
@@ -159,7 +162,7 @@ pub fn write<E>(
     coven_database_domains::history::snapshot_view::creations(db, &audience, |creation| {
         record(SnapshotRecord::Creation(creation))
     })?;
-    for evidence in evidence {
+    for evidence in evidence.records {
         record(SnapshotRecord::Evidence(evidence))?;
     }
     if audience == Audience::Store {
@@ -174,7 +177,7 @@ pub fn write<E>(
         record(SnapshotRecord::Claim(claim))?;
     }
     emit(encoder.finish()?).map_err(SnapshotWriteError::Output)?;
-    Ok(breaking)
+    Ok(Written { breaking_version: breaking, attests: evidence.attests })
 }
 
 /// The applied write `r` holds.

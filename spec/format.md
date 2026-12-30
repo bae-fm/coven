@@ -91,7 +91,7 @@ spaces only separate fields for reading. Example times are UTC.
 | · writes slot | | one device's queued writes, each an inner write | D5, D9 |
 | · key copy slot | | one audience key sealed to one member | D9, D11 |
 | · admission slot | | an admin entry admitting a member, registering their first device and making their circle, with that member's key copies and their own circle's copy, or creating the store, with that member's key copies | D6, D9, D11 |
-| · snapshot announcement slot | | a snapshot's id, coverage, breaking version, purpose and hash | D9 |
+| · snapshot announcement slot | | a snapshot's id, coverage, breaking version, purpose, hash and, for a raise, what its signer attests | D9 |
 | Inner write | inside a writes slot | one write: a header, then one part per audience | D5, D9 |
 | Floor pointer | `<store>/floor` | the first kept slot, and the newest floor body's writer, number and digest | D8, D9 |
 | Floor body | `<store>/floors/<device>/<n>` | the first kept slot, one snapshot per audience, and the original key copies a new device needs | D8, D9 |
@@ -1108,7 +1108,7 @@ as shown. Empty sections emit nothing.
 | 3 | Loss: `row:RowId \| generation:u64 \| frozen:bool \| values \| cause` | identity, below |
 | 4 | Authored change: `header:WriteHeader \| change:record \| verdict \| stop:Option<Slot>` | `ChangeId` |
 | 5 | Creation: `row:RowId \| write:WriteId \| creator:ChangeId` | `RowId` |
-| 6 | Write evidence: `write:WriteId \| prefix:bytes \| header:bytes \| roots:[32 bytes] \| header_signature:64 bytes \| proof:Multiproof` | `WriteId` |
+| 6 | Write evidence: `tag:u8 \| record` (D7.5) | write evidence by `WriteId`, then attestations by `device` and `number`; records of one tree by their first opened leaf |
 | 7 | Original admin or admission slot: `slot:Slot \| object:bytes` | slot |
 | 8 | Original key-copy slot: `slot:Slot \| object:bytes` | slot |
 | 9 | Original announcement slot: `slot:Slot \| object:bytes` | slot |
@@ -1437,13 +1437,30 @@ must survive deletion and reloads. Section 5 holds each row's selected creation.
 
 A snapshot carries only one audience's rows, but owner checks need proof of who
 wrote them. Carol's snapshot can't simply claim that Ana created an owned row:
-it must carry Ana's signed evidence. Section 6 lets the snapshot carry another
-member's authorship without that write's parts.
+it must carry signed evidence. Section 6 lets the snapshot prove authorship
+without the writes' parts.
 
-**What it holds.** For every creation of an `owner_only()` row, and every cell of
-a present owned row, set by a write whose device's member is not the snapshot's
-signer, section 6 holds that write's evidence. Writes of the snapshot's own
-device are its signer's.
+The snapshot's own signer gets no exception. Ana's signature on her snapshot
+proves nothing about her rows to a device that loads a later snapshot from Dan.
+So Ana's snapshot carries evidence for her own rows too: Dan's device keeps that
+evidence, and his snapshot carries it
+([coven.md §9.6](coven.md#96-owner-and-admin-tables)).
+
+**What it holds.** For every creation of an `owner_only()` row, and every cell
+of a present owned row, section 6 holds an opening that proves it. Each record
+starts with its tag:
+
+| Tag | Record |
+| --- | --- |
+| 0 | write evidence: a write's signed header, with openings of its leaves |
+| 1 | attestation: openings of what the signer of a schema raise attested |
+
+**Write evidence** is:
+
+```
+write:WriteId | prefix:bytes | header:bytes | roots:[32 bytes]
+  | header_signature:64 bytes | proof:Multiproof
+```
 
 | Field | Meaning |
 | --- | --- |
@@ -1463,42 +1480,115 @@ Multiproof = leaves:u64 | opened:[index:u64 | leaf:bytes] | hidden:[32 bytes]
 - `opened` is in increasing index order.
 - `hidden` has one root for each maximal subtree with no opened leaf, left to
   right.
-- An overwritten value is never opened. Its subtree's hash stands in for it.
+- An overwritten value is never opened, and its subtree's hash stands in for
+  it, unless it belongs to a converted change that a claim is read from.
 - A migration write sets no leaves. Its evidence has an empty proof, and its
-  authenticated header's disposition shows it is one.
+  authenticated header's disposition shows it is one. A loader takes a claim
+  that names a migration write on that header alone.
 
 *Example.* Ana's write 3's part has four leaves (D11): note 42's title, its step,
 the tag's delete, and its step. To prove the title alone: `leaves` is 4,
 `opened` holds leaf 0, and `hidden` holds leaf 1's hash and the hash of the
 subtree over leaves 2 and 3.
 
+**A converted late write.** The app's converters change a late write in an old
+shape as each device receives it (coven.md §18.6), so a row can show a value
+that its author never signed. The snapshot proves such a value from what the
+converters read: it opens every creation and cell leaf of the row's change, and
+the leaf on each side of them, so that a loader sees that none of the change's
+leaves is missing
+([`claimed_run_is_whole`](proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean)).
+The loader converts those leaves with the same converters. It does not know
+which raise judged the write, so it accepts the value they give up to any
+breaking step they reach from the write's version, read through the renames
+after that step. A converter's failure refuses the snapshot, with that error,
+only when nothing else proves the claim.
+
+**A large opening.** One record's proof has at most 32,768 opened leaves and
+hidden hashes together, and at most 4 MiB of them, unless it opens one leaf. A
+tree with more to open gets several records, each a multiproof of that tree.
+
+**Attestations.** Ana's app version 2 declares notes `owner_only()`. Before it,
+any member could change a note, and a device that loaded an older snapshot holds
+no evidence of who made each one. The signer of the
+raise that declares the owners attests them
+([coven.md §9.6](coven.md#96-owner-and-admin-tables)). The raise's snapshot
+hashes a tree with one *attested leaf* for each creation and each present cell
+of the tables that raise gives owners:
+
+```
+AttestedLeaf = write:WriteId | leaf:D11 leaf
+```
+
+- `write` is the write that created the row or set the cell.
+- `leaf` is D11's creation leaf, or a cell leaf of kind 1 whose generation is
+  the row's, with its table and column named as the raise's schema version names
+  them.
+- The tree is D11's, keyed with the authorship key of the audience key that
+  seals the raise's snapshot. Its root is the announcement's `attests` (D9).
+
+An attestation record is
+`snapshot:SnapshotId | key:KeyId | proof:Multiproof`:
+
+| Field | Meaning |
+| --- | --- |
+| `snapshot` | the raise's snapshot, in this audience |
+| `key` | the audience key that hashes the leaves |
+| `proof` | a multiproof that opens the attested leaves this snapshot needs |
+
+A rebuild's snapshot (coven.md §18.3) attests the same way. Nothing announces
+it: the device that writes it loads it itself, and takes the root from its own
+capture.
+
 **Loading.**
+
+For write evidence:
 
 1. Open the header with the store key its prefix names.
 2. Verify the header signature with the signing key of the write device's owner,
    as of the header's `read_through`.
-3. Check `proof` against the root of this audience's part. A key not yet held
-   waits; any other failure refuses the snapshot.
-4. Every creation and present cell the snapshot attributes to another member
-   must be among the opened leaves, at the row, incarnation, column and value it
-   claims.
+3. Check `proof` against the root of this audience's part.
 
-So a snapshot can't name another member as an owned row's creator or setter
-without their evidence.
+For an attestation:
 
-**What a device keeps.** A device keeps the header evidence of each write by a
-member other than its own, received or loaded, with that write's leaf hashes
-for a part it held whole and its openings for a part a loaded snapshot proved.
-Its own later snapshot reuses the openings for the same writes, so it can carry
-evidence for parts it never held. A write by its own member needs none: every
-snapshot it writes is its member's, which carries no evidence for that
-member's writes, and a device's member never changes. While its member is
-unknown, it keeps every other device's.
+1. Find the raise announcement of `snapshot` that has `attests`. An applied
+   raise entry must name it, unless `snapshot` is the snapshot being loaded.
+   When `snapshot` is announced more than once, the announcement an applied
+   raise names counts.
+2. Check `proof` against `attests` with the audience key `key`.
 
-The narrowing is by member, not by table. Declaring a table `owner_only()`, or
-dropping the declaration, is a breaking change (coven.md §18.1). The raise
-snapshot after it carries evidence for every row of that table another member
-created under the old schema, whatever the table was then.
+A leaf's position follows from the tree size its proof claims, `leaves`, and the
+root does not fix that size. So the records that open one tree, a write's part
+or a raise's attestation, must claim one size, and then their opened leaves keep
+the signed tree's order, neighbours and ends
+([`claimed_run_is_whole`](proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean)).
+
+A key not yet held waits, and any other failure refuses the snapshot. Then every
+creation and present cell the snapshot holds in an owned table must be read, at
+the row, incarnation, column and value it claims, from opened leaves: of its
+write's evidence, or of an attestation whose raise gave the table its owners. A
+leaf that names the claim shows it, and so do the leaves of a whole change that
+the app's converters make it from. A leaf names tables and columns, its
+references' included, as its write or raise did, and a loader reads them through
+later renames. A raise gave a table its owners when the table had none at the
+version the audience had reached by the raise snapshot's coverage, and has them
+at the version the raise selects; the app's migrations show which (coven.md
+§18.1). A table needs evidence only in a snapshot at or after the version that
+gave it owners.
+
+So a snapshot can't name a member as an owned row's creator or setter without
+that member's signature on what the claim is read from, or the statement of the
+signer of the raise that gave the table its owners.
+
+**What a device keeps.** A device keeps the header evidence of each write,
+received or loaded, its own included, with the write's leaf hashes for a part it
+held whole and its openings for a part a loaded snapshot proved. For a part the
+app's converters change it also keeps every leaf it received. It keeps the
+openings of each applied raise's attestation that it loads from a snapshot. Its
+own later snapshot reuses them, so it can carry evidence for parts it never held
+and for rows written before their table had owners. A load replaces the openings
+the device kept of each write's part it has evidence for, and the audience's
+attestations, with the snapshot's.
 
 ### D7.6 Original slots (sections 7 to 9)
 
@@ -1835,7 +1925,7 @@ Every member can read the device and claim number; the provider can't.
 | admission | one D6 frame: admit-member, recover-member or create-store, and no other |
 | writes | `count:u64`, at least 1, then `length:u64 \| inner write` for each queued write, the length positive and within the body: in strictly increasing write-number order, all by the header's device, with no omitted unconfirmed predecessor |
 | key copy | one empty kind-16 frame |
-| announcement | one kind-15 frame: `snapshot:SnapshotId \| covers:u64 \| breaking_version:u32 \| purpose:Purpose \| digest:32 bytes` |
+| announcement | one kind-15 frame: `snapshot:SnapshotId \| covers:u64 \| breaking_version:u32 \| purpose:Purpose \| digest:32 bytes \| attests:Option<32 bytes>` |
 
 **Announcements.**
 
@@ -1847,6 +1937,9 @@ Every member can read the device and claim number; the provider can't.
   create-circle's `breaking_version`. A raise's announcement may name up to the
   version it raises to (§16.3).
 - The digest is the SHA-256 of the complete snapshot.
+- `attests` is the root of what a raise's signer attests of the tables the raise
+  gives owners (D7.5). Only a raise's announcement has one, and only when those
+  tables hold a row.
 - Applying the announcement uses only these signed fields. A reader that loads
   the body checks it against the digest, and checks the snapshot's prefix against
   the announced coverage and purpose.

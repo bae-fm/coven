@@ -10,6 +10,7 @@
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_encoding::{counter, decoded, encoded};
+use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_format::merge_fields;
 use coven_foundation::id_source::DeviceId;
@@ -164,7 +165,12 @@ pub fn none_current(
 /// (`forget_entries`). Run in the transaction that applies a slot, after its
 /// writes are judged; it deletes only what nothing can name, so no state is
 /// wrong before it runs.
-pub fn forget(db: &StoreSql, call: &StoreCall<'_>, writers: &Writers) -> Result<(), DbError> {
+pub fn forget(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &WriteSchema,
+    writers: &Writers,
+) -> Result<(), DbError> {
     let mut reads = BTreeMap::new();
     for device in writers.devices() {
         if let Some(read) = coven_database_base::write_metadata::last_landed_read(db, device)? {
@@ -202,7 +208,7 @@ pub fn forget(db: &StoreSql, call: &StoreCall<'_>, writers: &Writers) -> Result<
         parts.entry((write, audience)).or_default().push((table, key));
     }
     for ((write, audience), records) in parts {
-        forget_in_part(db, call, &write, &audience, records, through)?;
+        forget_in_part(db, call, schema, &write, &audience, records, through)?;
     }
     let newest = crate::history::forget_entries::passed(db, from, through, newest)?;
     db.execute(
@@ -214,13 +220,14 @@ pub fn forget(db: &StoreSql, call: &StoreCall<'_>, writers: &Writers) -> Result<
 }
 
 /// Forget the `candidates` of one part that may go once every write still to
-/// be judged has read `through`. Another member's creation that this device
-/// lists proves that member's authorship in its snapshots (format D7.5), so
-/// it stays; a part received whole opens its leaves by their place among all
-/// its records, so its records go together, with its leaf hashes, or stay.
+/// be judged has read `through`. A listed creation of a row in a table with
+/// owners proves who made the row in this device's snapshots (format D7.5),
+/// so it stays; a part received whole opens its leaves by their place among
+/// all its records, so its records go together, with its leaf hashes, or stay.
 pub fn forget_in_part(
     db: &StoreSql,
     call: &StoreCall<'_>,
+    schema: &WriteSchema,
     write: &[u8],
     audience: &Audience,
     candidates: Vec<(String, Vec<u8>)>,
@@ -231,11 +238,7 @@ pub fn forget_in_part(
         coven_database_base::transaction_constants::authored_part(db, call, write, audience)?
             .ok_or(DbError::DamagedDatabase)?;
     let version = merge_fields::decode_write_header(&header)?.schema_version;
-    let evidence = crate::history::authorship::keeps_evidence(db, call, id)?;
     let protected = |table: &str, key: &[u8]| -> Result<bool, DbError> {
-        if !evidence {
-            return Ok(false);
-        }
         let Some(table) = coven_database_base::source_names::table(
             db,
             version,
@@ -245,6 +248,9 @@ pub fn forget_in_part(
         else {
             return Ok(false);
         };
+        if !crate::store::ownership::owner_table(schema, &table) {
+            return Ok(false);
+        }
         let row = RowId { table, key: key.to_vec(), audience: audience.clone() };
         Ok(crate::store::ownership::creation(db, &row)?
             .is_some_and(|creation| creation.write == id))
@@ -291,9 +297,7 @@ pub fn forget_in_part(
     )?;
     if emptied > 0 {
         call.forget_authored_part(write, audience);
-        if leaves {
-            crate::history::authorship::forget_part(db, id, audience)?;
-        }
+        crate::history::authorship::forget_part(db, id, audience)?;
     }
     Ok(())
 }

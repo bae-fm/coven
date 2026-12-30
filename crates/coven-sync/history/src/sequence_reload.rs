@@ -675,13 +675,11 @@ impl SequenceHistory {
         let reading = self.clock.elapsed() - started;
         let authenticating = self.clock.elapsed();
         // Each start's signer, in the starts' order; only stored starts have one.
-        let authors = starts
-            .iter()
-            .map(|start| match start {
-                ReloadStart::Stored(selected) => selected.authenticate(&history).map(Some),
-                ReloadStart::Current(_) | ReloadStart::Empty(..) => Ok(None),
-            })
-            .collect::<Result<Vec<_>, SyncError>>()?;
+        for start in starts.iter() {
+            if let ReloadStart::Stored(selected) = start {
+                selected.authenticate(&history)?;
+            }
+        }
         self.follow_person_entries(session.history(), &at_target, member)?;
         self.keys.persist(ring)?;
         // A failure in a stored start's body is judged at its object, once a
@@ -697,16 +695,10 @@ impl SequenceHistory {
             .collect();
         let sources = std::mem::take(starts)
             .into_iter()
-            .zip(authors)
-            .map(|(start, author)| match (start, author) {
-                (ReloadStart::Current(audience), _) => SnapshotSource::Current(audience),
-                (ReloadStart::Empty(audience, covers), _) => {
-                    SnapshotSource::Empty(audience, covers)
-                }
-                (ReloadStart::Stored(selected), Some(author)) => selected.into_source(author),
-                (ReloadStart::Stored(_), None) => {
-                    unreachable!("every stored start authenticated above")
-                }
+            .map(|start| match start {
+                ReloadStart::Current(audience) => SnapshotSource::Current(audience),
+                ReloadStart::Empty(audience, covers) => SnapshotSource::Empty(audience, covers),
+                ReloadStart::Stored(selected) => selected.into_source(),
             })
             .collect();
         let authenticating = self.clock.elapsed() - authenticating;
@@ -715,6 +707,7 @@ impl SequenceHistory {
             store: self.store(),
             history: history.clone(),
             ring: ring.clone(),
+            rebuilt: None,
         });
         let loaded = self
             .database

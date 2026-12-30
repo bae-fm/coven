@@ -313,11 +313,14 @@ fn creations_name_their_own_insert_or_a_copy_from_another_audience() {
 
 #[test]
 fn write_evidence_has_one_root_per_part_key_and_decodable_openings() {
-    round_trip(SnapshotRecord::Evidence(test_utils::write_evidence()), Audience::Store);
+    round_trip(
+        SnapshotRecord::Evidence(Evidence::Write(test_utils::write_evidence())),
+        Audience::Store,
+    );
     let refused = |evidence: crate::authorship::WriteEvidence| {
         let (mut writer, _) =
             SnapshotEncoder::start(single_header(section::EVIDENCE, Audience::Store, 1)).unwrap();
-        let record = SnapshotRecord::Evidence(evidence);
+        let record = SnapshotRecord::Evidence(Evidence::Write(evidence));
         assert!(writer
             .record(record.clone())
             .and_then(|_| record.validate_coverage(writer.header().covers, &test_utils::oracle()))
@@ -570,4 +573,49 @@ fn a_kept_record_holds_references_in_full_and_digests_the_rest() {
     assert!(kept.conforms(reference));
     assert!(!kept.conforms(|_| true));
     assert_eq!(KeptRecord::decode(&kept.encode().unwrap()).unwrap(), kept);
+}
+
+/// An attestation opens creations and cells, each with its write, in the
+/// snapshot's own audience (D7.5).
+#[test]
+fn attestations_open_creations_and_cells_of_their_audience() {
+    let creation = crate::authorship::AttestedLeaf {
+        write: test_utils::position(),
+        leaf: crate::authorship::Leaf::Creation {
+            row: test_utils::row(),
+            generation: 0,
+            creator: None,
+        },
+    };
+    let attestation = |leaf: &crate::authorship::AttestedLeaf| crate::authorship::Attestation {
+        snapshot: test_utils::snapshot_header().id,
+        key: coven_foundation::id_source::KeyId(Uuid::from_bytes([1; 16])),
+        proof: crate::authorship::Multiproof {
+            leaves: 1,
+            revealed: vec![(0, leaf.encode().unwrap())],
+            hidden: Vec::new(),
+        },
+    };
+    let sound = attestation(&creation);
+    assert_eq!(sound.proof.attested().unwrap(), std::slice::from_ref(&creation));
+    let audience = sound.snapshot.audience.clone();
+    round_trip(SnapshotRecord::Evidence(Evidence::Attestation(sound.clone())), audience.clone());
+    let refused = |attestation: crate::authorship::Attestation, audience: Audience| {
+        let (mut writer, _) =
+            SnapshotEncoder::start(single_header(section::EVIDENCE, audience, 1)).unwrap();
+        assert!(writer
+            .record(SnapshotRecord::Evidence(Evidence::Attestation(attestation)))
+            .is_err());
+    };
+    let mut elsewhere = sound.clone();
+    elsewhere.snapshot.audience = Audience::Circle(CircleId(Uuid::from_bytes([9; 16])));
+    refused(elsewhere, audience.clone());
+    let mut unreadable = sound;
+    unreadable.proof.revealed[0].1 = creation.leaf.encode().unwrap();
+    refused(unreadable, audience);
+    let deletion = crate::authorship::AttestedLeaf {
+        leaf: crate::authorship::Leaf::Deletion { row: test_utils::row(), generation: 0 },
+        ..creation
+    };
+    assert!(deletion.encode().is_err());
 }

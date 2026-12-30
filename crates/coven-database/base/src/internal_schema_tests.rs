@@ -93,6 +93,7 @@ fn only_the_spec_tables_are_created() {
             [
                 "_coven_absent_snapshots",
                 "_coven_app_operations",
+                "_coven_attestations",
                 "_coven_authored_admissions",
                 "_coven_authored_changes",
                 "_coven_authored_parts",

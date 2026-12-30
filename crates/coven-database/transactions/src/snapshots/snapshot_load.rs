@@ -12,7 +12,7 @@ use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
 use coven_format::snapshot::{section, SnapshotHeader, SnapshotRecord};
 use coven_foundation::progress::ProgressReport;
 use sqlive::rusqlite::params;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// A circle installed from this device's own rebuild of it (§18.3).
 pub struct Rebuilt<'a> {
@@ -111,15 +111,17 @@ pub fn load<P: coven_database_base::PendingValue>(
                 crate::SnapshotSource::Current(audience) => {
                     coverage.loaded(audience, current)?;
                 }
-                crate::SnapshotSource::Stored { id, input, author } => {
+                crate::SnapshotSource::Stored { id, input } => {
                     if !selected.insert(id.audience.clone()) {
                         return Err(invalid("reload repeats an audience"));
                     }
-                    let header = read(database, call, schema, input, Some(author), progress)
-                        .map_err(|error| SnapshotError::Body {
-                            snapshot: id.clone(),
-                            error: Box::new(error),
-                            staged: None,
+                    let header =
+                        read(database, call, schema, input, progress).map_err(|error| {
+                            SnapshotError::Body {
+                                snapshot: id.clone(),
+                                error: Box::new(error),
+                                staged: None,
+                            }
                         })?;
                     coven_database_domains::staging::staged_rows::replace(database, &id.audience)?;
                     let files = crate::snapshots::file_candidates::snapshot_references(
@@ -145,6 +147,9 @@ pub fn load<P: coven_database_base::PendingValue>(
                     }
                     coven_database_domains::history::snapshot_state::begin(database, &audience)?;
                     coven_database_domains::store::ownership::clear_audience(database, &audience)?;
+                    coven_database_domains::history::authorship::clear_attestations(
+                        database, &audience,
+                    )?;
                     coven_database_domains::staging::staged_rows::replace(database, &audience)?;
                     coverage.loaded(audience, covers)?;
                 }
@@ -247,7 +252,6 @@ pub fn read(
     call: &StoreCall<'_>,
     schema: &WriteSchema,
     mut prepared: PreparedSnapshot<'_>,
-    author: Option<coven_foundation::id_source::MemberId>,
     progress: &mut ProgressReport<LoadStep>,
 ) -> Result<SnapshotHeader, DbError> {
     let header = prepared.header().clone();
@@ -256,6 +260,7 @@ pub fn read(
     let layout = SnapshotLayout::new(schema);
     coven_database_domains::history::snapshot_state::begin(database, audience)?;
     coven_database_domains::store::ownership::clear_audience(database, audience)?;
+    coven_database_domains::history::authorship::clear_attestations(database, audience)?;
     let metadata = SnapshotMetadata::new(database);
     prepared.each(
         &format!("{STAGED_WRITES} ORDER BY device,number"),
@@ -303,18 +308,18 @@ pub fn read(
     crate::snapshots::snapshot_install::sources(database, &prepared, audience)?;
     prepared.refuse(section::CREATION)?;
     crate::snapshots::snapshot_install::creations(database, &prepared)?;
-    let mut authenticated = BTreeMap::new();
+    let mut authenticated = Vec::new();
+    let mut replaced = BTreeSet::new();
     prepared.frames(section::EVIDENCE..=section::CLAIM, &metadata, |record| {
         match record {
             SnapshotRecord::Evidence(evidence) => {
                 coven_database_domains::history::authorship::load(
                     database,
-                    call,
                     audience,
-                    &evidence.original,
-                    &evidence.verified,
+                    &evidence,
+                    &mut replaced,
                 )?;
-                authenticated.insert(evidence.original.write, evidence.verified);
+                authenticated.push(evidence);
             }
             SnapshotRecord::Admin(original) => {
                 crate::slots::sequence_apply::retain(database, "admin", &original)?
@@ -348,10 +353,7 @@ pub fn read(
         call,
         schema,
         audience,
-        coven_database_domains::history::authorship::Author {
-            device: expected.device,
-            member: author,
-        },
+        header.schema_version,
         &authenticated,
     )?;
     database.batch(

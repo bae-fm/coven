@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support::migrations::connect;
-use crate::test_support::snapshots::{author, frames, SnapshotFrames};
+use crate::test_support::snapshots::{frames, SnapshotFrames};
 use crate::test_support::{count, sql};
 use crate::test_support::{MadeStores, TestStore};
 use coven_database_base::{OldWrites, RowIdentity, SyncedTable};
@@ -105,7 +105,7 @@ async fn copy_version_one(
 }
 
 async fn stage(rebuild: &RebuildDatabase, snapshot: &SnapshotFrames) -> crate::SnapshotStaging {
-    let (id, prefix, _, _) = snapshot.input();
+    let (id, prefix, _) = snapshot.input();
     let mut staging = rebuild.stage_snapshot(id, prefix).await.unwrap();
     for chunk in snapshot.concat().chunks(coven_format::chunks::CHUNK_SIZE) {
         staging.stage(chunk.to_vec()).await.unwrap();
@@ -143,11 +143,10 @@ async fn snapshots_of_version_one_load_into_it() {
     let target = circle.prefix.covers.max(store_frames.prefix.covers);
     let mut snapshots = Vec::new();
     for snapshot in [&store_frames, &circle] {
-        let (id, _, _, _) = snapshot.input();
+        let (id, _, _) = snapshot.input();
         snapshots.push(coven_database_transactions::SnapshotSource::Stored {
             id,
             input: stage(&rebuild, snapshot).await,
-            author: author(),
         });
     }
     rebuild
@@ -251,13 +250,7 @@ pub(crate) async fn reload_into(
     coven_database_transactions::DownloadedWriteStream<std::io::Cursor<Vec<u8>>>,
 > {
     let scratch = rebuild.database.as_ref().unwrap();
-    let inputs = snapshots
-        .iter()
-        .map(|snapshot| {
-            let (id, prefix, input, author) = snapshot.input();
-            (id, prefix, input, author)
-        })
-        .collect();
+    let inputs = snapshots.iter().map(|snapshot| snapshot.input()).collect();
     let mut reload = crate::test_support::reload(
         scratch,
         inputs,

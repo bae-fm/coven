@@ -70,13 +70,9 @@ impl SelectedSnapshot {
     pub(crate) fn path(&self) -> &coven_storage::ObjectPath {
         self.read.object.path()
     }
-    /// What the load reads: the snapshot's identity, its staging and the
-    /// member `author` whose key signed it.
-    pub(crate) fn into_source(
-        self,
-        author: coven_foundation::id_source::MemberId,
-    ) -> SnapshotSource<SnapshotStaging> {
-        SnapshotSource::Stored { id: self.read.announcement.snapshot, input: self.staging, author }
+    /// What the load reads: the snapshot's identity and its staging.
+    pub(crate) fn into_source(self) -> SnapshotSource<SnapshotStaging> {
+        SnapshotSource::Stored { id: self.read.announcement.snapshot, input: self.staging }
     }
     /// Remove its staged records.
     pub(crate) async fn discard(self) -> Result<(), SyncError> {

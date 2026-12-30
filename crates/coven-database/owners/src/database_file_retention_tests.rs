@@ -225,13 +225,12 @@ async fn checked_snapshots_protect_files_named_only_by_losses() {
     let (db, file) =
         frozen_loss(&store, db, vec![files_table()], "CREATE INDEX t_file ON t(file)").await;
     let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
-    let (id, prefix, input, author) = snapshot.input();
+    let (id, prefix, input) = snapshot.input();
     let references = crate::test_support::snapshots::validate_one(
         &db,
         id,
         prefix,
         input,
-        author,
         std::sync::Arc::new(crate::test_utils::TestAuthorship),
     )
     .await
@@ -245,13 +244,12 @@ async fn frozen_losses_keep_file_paths_after_the_apps_declaration_is_removed() {
     let (db, file) = frozen_loss(&store, db, Vec::new(), "DROP TABLE t").await;
     assert!(db.retained_files().await.unwrap().references.contains(&(DeviceId(4), file)));
     let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
-    let (id, prefix, input, author) = snapshot.input();
+    let (id, prefix, input) = snapshot.input();
     assert!(crate::test_support::snapshots::validate_one(
         &db,
         id,
         prefix,
         input,
-        author,
         std::sync::Arc::new(crate::test_utils::TestAuthorship)
     )
     .await

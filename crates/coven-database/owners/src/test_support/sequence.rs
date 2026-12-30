@@ -330,17 +330,16 @@ pub async fn reload<R: std::io::Read, W>(
         coven_format::admin::SnapshotId,
         coven_format::sealed_snapshot::SnapshotObjectPrefix,
         R,
-        coven_foundation::id_source::MemberId,
     )>,
     writes: Vec<DownloadedWriteStream<W>>,
     authorship: std::sync::Arc<dyn coven_database_domains::Authorship>,
 ) -> coven_database_transactions::SnapshotReload<crate::SnapshotStaging, DownloadedWriteStream<W>> {
     let mut staged = Vec::new();
-    for (id, prefix, input, author) in snapshots {
+    for (id, prefix, input) in snapshots {
         let covers = prefix.covers;
         let snapshot =
             crate::test_utils::stage_plaintext(db, id.clone(), prefix, input).await.unwrap();
-        staged.push((id, covers, snapshot, author));
+        staged.push((id, covers, snapshot));
     }
     let (applied, state, boundaries) = db.inspect_writer(|db, _| {
         (
@@ -365,9 +364,9 @@ pub async fn reload<R: std::io::Read, W>(
                 .collect(),
         )
     });
-    let first = staged.iter().map(|(_, covers, _, _)| *covers).min().unwrap_or(0);
+    let first = staged.iter().map(|(_, covers, _)| *covers).min().unwrap_or(0);
     let target = applied
-        .max(staged.iter().map(|(_, covers, _, _)| *covers).max().unwrap_or(0))
+        .max(staged.iter().map(|(_, covers, _)| *covers).max().unwrap_or(0))
         .max(first + writes.len() as u64);
     let slots = writes
         .into_iter()
@@ -397,11 +396,7 @@ pub async fn reload<R: std::io::Read, W>(
     coven_database_transactions::SnapshotReload {
         snapshots: staged
             .into_iter()
-            .map(|(id, _, input, author)| coven_database_transactions::SnapshotSource::Stored {
-                id,
-                input,
-                author,
-            })
+            .map(|(id, _, input)| coven_database_transactions::SnapshotSource::Stored { id, input })
             .collect(),
         slots,
         target,

@@ -258,6 +258,7 @@ pub fn announcement() -> crate::sequence::SnapshotAnnouncement {
         breaking_version: 0,
         purpose: crate::sequence::Purpose::Ordinary,
         digest: [0x99; 32],
+        attests: None,
     }
 }
 /// An oracle of applied metadata that tests may populate from streamed records.
@@ -378,7 +379,7 @@ pub fn snapshot_records() -> Vec<SnapshotRecord> {
     );
     records.extend(authored_records().into_iter().map(SnapshotRecord::Authored));
     records.push(SnapshotRecord::Creation(creation()));
-    records.push(SnapshotRecord::Evidence(write_evidence()));
+    records.push(SnapshotRecord::Evidence(crate::authorship::Evidence::Write(write_evidence())));
     records.push(SnapshotRecord::Admin(crate::floor::OriginalSlot {
         slot: slot(1),
         object: creation_slot(),

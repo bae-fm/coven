@@ -271,7 +271,7 @@ async fn snapshots_carry_verdicts_and_refusals() {
     receive(&devices.carol, &forged).await;
     let snapshot =
         coven_database::test_support::snapshots::frames(&devices.carol, Audience::Store).await;
-    let (id, prefix, input, _) = snapshot.input();
+    let (id, prefix, input) = snapshot.input();
     coven_database::test_support::snapshots::load_one(&devices.dan, id, prefix, input)
         .await
         .unwrap();
@@ -415,20 +415,12 @@ impl Receipt for LoadedAlike {
     async fn receive(&mut self, devices: &Devices, to: &StoreDatabase, record: &WriteRecord) {
         let (_store, fresh) = devices.fresh().await;
         // The device holding the history writes the snapshot as its own, as
-        // every device does: it keeps evidence only for other members' writes.
+        // every device does.
         let device = coven_database::test_support::local_device(to);
-        let member = to
-            .inspect_writer(|db, _| {
-                coven_database_domains::store::store_state_tables::device_member(db, device)
-            })
-            .unwrap()
-            .expect("the device holding the history is registered");
         let id = coven_format::admin::SnapshotId { device, number: 1, audience: Audience::Store };
         let snapshot = coven_database::test_support::snapshots::frames_for(to, id).await;
-        let (id, prefix, input, _) = snapshot.input();
-        coven_database::test_support::snapshots::load_one_by(&fresh, id, prefix, input, member)
-            .await
-            .unwrap();
+        let (id, prefix, input) = snapshot.input();
+        coven_database::test_support::snapshots::load_one(&fresh, id, prefix, input).await.unwrap();
         receive(to, record).await;
         receive(&fresh, record).await;
         for row in record.parts.iter().flat_map(|part| part.records()).map(|r| r.row().clone()) {

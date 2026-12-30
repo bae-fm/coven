@@ -1,6 +1,6 @@
 //! Staging and installing a snapshot decode and check its records outside the application writer.
 use coven_database::test_support;
-use coven_database::test_support::snapshots::{author, frames, id, load_one};
+use coven_database::test_support::snapshots::{frames, id, load_one};
 use coven_database::test_support::TestStore;
 use coven_database::test_support::{notes, sql, NOTES};
 use coven_foundation::clock::HANG_GUARD;
@@ -50,7 +50,6 @@ async fn staging_a_snapshot_leaves_the_application_writer_available(validating: 
                 id(Audience::Store),
                 snapshot.prefix,
                 input,
-                author(),
                 std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
             )
             .await

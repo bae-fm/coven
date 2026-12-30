@@ -19,7 +19,7 @@ pub use files::file_queue::{
 pub use files::file_ref::{FilePlace, FileRef, LocalFileError, LocalFileStream, Located};
 pub use files::folder_copies::{CopyDownload, FolderCopy};
 pub use files::prepared_pin::PreparedPin;
-pub use history::authorship::{Authorship, HeaderEvidence};
+pub use history::authorship::{AttestingRaise, Authorship, HeaderEvidence};
 pub use history::forget_records::Writers;
 pub use sending::claim::{
     Claim, ClaimAttempt, ClaimBytes, ClaimRead, ClaimSettlement, ClaimUpload, ClaimWork,

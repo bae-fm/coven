@@ -116,7 +116,7 @@ async fn snapshots_carry_creations_through_reload() {
     let snapshot = frames(&source, Audience::Store).await;
     let target_store = TestStore::new();
     let target = target_store.schema(owned(), SCHEMA).await.unwrap();
-    let (id, prefix, input, _) = snapshot.input();
+    let (id, prefix, input) = snapshot.input();
     load_one(&target, id, prefix, input).await.unwrap();
     assert_eq!(selected(&target, &row(0)), selected(&source, &row(0)));
     assert_eq!(selected(&target, &row(0)), Some(own(insert(1, 0).header.position, row(0))));

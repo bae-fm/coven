@@ -235,4 +235,11 @@ impl coven_database_domains::Authorship for TestAuthorship {
     ) -> Result<coven_crypto::AuthorshipHasher, coven_database_base::DbError> {
         Ok(Self::key().derive().authorship_hasher())
     }
+
+    fn raise(
+        &self,
+        _snapshot: &coven_format::admin::SnapshotId,
+    ) -> Result<Option<coven_database_domains::AttestingRaise>, coven_database_base::DbError> {
+        Ok(None)
+    }
 }

@@ -4,7 +4,7 @@ use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_format::write::{WriteHeader, WritePart};
-use coven_merge::{Audience, ColumnValue, ConstraintColumns, ForeignKey, Operation};
+use coven_merge::{Audience, Operation};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// All local originals through the migration marker follow the migrated schema,
@@ -32,54 +32,6 @@ pub fn audiences(db: &StoreSql, header: &WriteHeader) -> Result<Vec<Audience>, D
     )?)
 }
 
-/// The value of column `old` at version `from` as column `new` at version `to`
-/// holds it.
-pub fn column(
-    db: &StoreSql,
-    from: u32,
-    to: u32,
-    old: &str,
-    new: &str,
-    name: String,
-    mut value: ColumnValue<coven_format::value::Value>,
-) -> Result<Option<(String, ColumnValue<coven_format::value::Value>)>, DbError> {
-    let Some(name) = coven_database_base::source_names::column(db, from, old, &name, to, new)?
-    else {
-        return Ok(None);
-    };
-    let mut parents = BTreeMap::new();
-    for (key, mut parent) in value.parents {
-        let Some(target) = coven_database_base::source_names::table(db, from, &key.parent, to)?
-        else {
-            continue;
-        };
-        let own = key
-            .columns
-            .0
-            .iter()
-            .map(|name| coven_database_base::source_names::column(db, from, old, name, to, new))
-            .collect::<Result<Option<Vec<_>>, DbError>>()?;
-        let other = key
-            .parent_columns
-            .0
-            .iter()
-            .map(|name| {
-                coven_database_base::source_names::column(db, from, &key.parent, name, to, &target)
-            })
-            .collect::<Result<Option<Vec<_>>, DbError>>()?;
-        let (Some(own), Some(other)) = (own, other) else {
-            continue;
-        };
-        parent.row.table = target.clone();
-        parents.insert(
-            ForeignKey::new(ConstraintColumns(own), target, ConstraintColumns(other)),
-            parent,
-        );
-    }
-    value.parents = parents;
-    Ok(Some((name, value)))
-}
-
 /// Rewrite `part` in the columns of the captured rows.
 pub fn project(
     db: &StoreSql,
@@ -98,8 +50,9 @@ pub fn project(
         if let Operation::Insert(values) | Operation::Update(values) = &mut row.change.operation {
             let mut mapped = BTreeMap::new();
             for (name, value) in std::mem::take(values) {
-                if let Some((name, mut value)) = column(db, from, current, &old, &new, name, value)?
-                {
+                if let Some((name, mut value)) = coven_database_base::source_names::value(
+                    db, from, current, &old, &new, name, value,
+                )? {
                     let table = schema.table(&new);
                     value.parents.retain(|key, _| {
                         table.foreign_keys.iter().any(|fk| schema.foreign_key(table, fk) == *key)

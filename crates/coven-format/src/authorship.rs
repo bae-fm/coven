@@ -466,9 +466,58 @@ impl Multiproof {
         proof
     }
 
-    /// Every opened leaf, decoded.
+    /// Open the leaves given with their bytes in as many proofs of one tree as
+    /// keep each within a snapshot record (D7.5): a run of the openings each,
+    /// halved until its openings and hashes number at most
+    /// [`Self::RECORD_ITEMS`] and fill at most [`Self::RECORD_BYTES`], or it
+    /// holds one leaf.
+    pub fn split(hashes: &[[u8; 32]], mut opened: Vec<Option<Vec<u8>>>) -> Vec<Self> {
+        let positions: Vec<usize> = (0..opened.len()).filter(|at| opened[*at].is_some()).collect();
+        let mut proofs = Vec::new();
+        let mut runs = vec![positions.as_slice()];
+        while let Some(run) = runs.pop() {
+            let mut openings = vec![None; hashes.len()];
+            for &at in run {
+                openings[at] = opened[at].take();
+            }
+            let proof = Self::from_hashes(hashes, openings);
+            let items = proof.revealed.len() + proof.hidden.len();
+            let bytes = proof.revealed.iter().map(|(_, leaf)| leaf.len()).sum::<usize>()
+                + 32 * proof.hidden.len();
+            if run.len() > 1 && (items > Self::RECORD_ITEMS || bytes > Self::RECORD_BYTES) {
+                for (at, leaf) in proof.revealed {
+                    opened[at as usize] = Some(leaf);
+                }
+                let (first, rest) = run.split_at(run.len() / 2);
+                runs.push(rest);
+                runs.push(first);
+            } else {
+                proofs.push(proof);
+            }
+        }
+        proofs
+    }
+
+    /// The most openings and hashes one record's proof carries, half a frame's
+    /// items (D2), when it opens more than one leaf.
+    pub const RECORD_ITEMS: usize = crate::wire::MAX_ITEMS / 2;
+    /// The most bytes one record's proof carries when it opens more than one
+    /// leaf.
+    pub const RECORD_BYTES: usize = crate::wire::MAX_OBJECT / 4;
+
+    /// The position of the first opened leaf, which orders a tree's records.
+    pub(crate) fn first(&self) -> u64 {
+        self.revealed.first().map_or(0, |(at, _)| *at)
+    }
+
+    /// Every opened leaf of a write part, decoded.
     pub fn opened(&self) -> Result<Vec<Leaf>, Error> {
         self.revealed.iter().map(|(_, leaf)| Leaf::decode(leaf)).collect()
+    }
+
+    /// Every opened leaf of a raise's attestation, decoded.
+    pub fn attested(&self) -> Result<Vec<AttestedLeaf>, Error> {
+        self.revealed.iter().map(|(_, leaf)| AttestedLeaf::decode(leaf)).collect()
     }
 
     /// The root these openings and hashes reconstruct. Positions must be in
@@ -499,9 +548,6 @@ impl Multiproof {
             "multiproof positions",
             Rule::Order,
         )?;
-        for (_, leaf) in &self.revealed {
-            Leaf::decode(leaf)?;
-        }
         if self.leaves == 0 {
             require(
                 self.revealed.is_empty() && self.hidden.is_empty(),
@@ -637,7 +683,106 @@ fn rebuild<'a>(
     Ok(authorship_node(&left_hash, &right_hash))
 }
 
-/// A write's evidence for its part in one audience (D7 section 7): the
+/// One claim a raise's signer attests (D7.5): a row's creation or a present
+/// cell, as the leaf a write would have, and the write that made it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttestedLeaf {
+    /// The write that created the row or set the cell.
+    pub write: coven_merge::WriteId,
+    /// The creation or cell, under the names of the raise's schema version.
+    pub leaf: Leaf,
+}
+wire_struct!(AttestedLeaf, write, leaf);
+impl AttestedLeaf {
+    /// The leaf's canonical bytes, the input of its keyed hash.
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        self.validate()?;
+        let mut out = Encoder::new();
+        self.put(&mut out)?;
+        Ok(out.bytes)
+    }
+
+    /// Decode exactly one leaf.
+    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
+        let mut input = Decoder::new(bytes)?;
+        let leaf = Self::get(&mut input)?;
+        input.finish()?;
+        leaf.validate()?;
+        Ok(leaf)
+    }
+
+    fn validate(&self) -> Result<(), Error> {
+        crate::value::positive(self.write.number)?;
+        require(
+            matches!(self.leaf, Leaf::Creation { .. } | Leaf::Cell { .. }),
+            "attested leaf",
+            Rule::Required,
+        )?;
+        self.leaf.validate()
+    }
+}
+
+/// What a raise's signer attested, opened for one snapshot (D7.5): the
+/// claims of the tables the raise gave owners.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attestation {
+    /// The raise's snapshot, whose announcement holds the root.
+    pub snapshot: crate::admin::SnapshotId,
+    /// The audience key that hashes the leaves.
+    pub key: coven_foundation::id_source::KeyId,
+    /// The openings.
+    pub proof: Multiproof,
+}
+wire_struct!(Attestation, snapshot, key, proof);
+impl Attestation {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        crate::value::positive(self.snapshot.number)?;
+        for (_, leaf) in &self.proof.revealed {
+            AttestedLeaf::decode(leaf)?;
+        }
+        Ok(())
+    }
+}
+
+/// One record of a snapshot's write evidence section (D7.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Evidence {
+    /// A write's signed header and openings of its leaves.
+    Write(WriteEvidence),
+    /// Openings of what a raise's signer attested.
+    Attestation(Attestation),
+}
+impl Wire for Evidence {
+    fn put(&self, out: &mut Encoder) -> Result<(), Error> {
+        match self {
+            Self::Write(evidence) => {
+                0u8.put(out)?;
+                evidence.put(out)
+            }
+            Self::Attestation(attestation) => {
+                1u8.put(out)?;
+                attestation.put(out)
+            }
+        }
+    }
+    fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
+        match u8::get(input)? {
+            0 => Ok(Self::Write(Wire::get(input)?)),
+            1 => Ok(Self::Attestation(Wire::get(input)?)),
+            tag => Err(Error::UnknownTag { field: "snapshot evidence", tag }),
+        }
+    }
+}
+impl Evidence {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        match self {
+            Self::Write(evidence) => evidence.validate(),
+            Self::Attestation(attestation) => attestation.validate(),
+        }
+    }
+}
+
+/// A write's evidence for its part in one audience (D7.5): the
 /// cleartext prefix, the sealed header chunk, every part root, the header
 /// signature and a multiproof of that part's needed leaves.
 #[derive(Clone, Debug, PartialEq, Eq)]

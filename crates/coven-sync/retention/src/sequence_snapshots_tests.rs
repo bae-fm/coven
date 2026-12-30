@@ -392,6 +392,7 @@ fn announcement_by(
             breaking_version: 0,
             purpose: coven_format::sequence::Purpose::Ordinary,
             digest: [7; 32],
+            attests: None,
         },
         coven_format::sequence::SlotHeader {
             device: ben.device,

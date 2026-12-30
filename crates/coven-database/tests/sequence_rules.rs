@@ -636,6 +636,12 @@ impl Authorship for NoSnapshotEvidence {
     ) -> Result<coven_crypto::AuthorshipHasher, DbError> {
         panic!("empty prefixes carry no evidence")
     }
+    fn raise(
+        &self,
+        _: &coven_format::admin::SnapshotId,
+    ) -> Result<Option<coven_database::AttestingRaise>, DbError> {
+        panic!("empty prefixes carry no evidence")
+    }
 }
 
 #[tokio::test]
@@ -682,11 +688,7 @@ async fn snapshot_claim_digests_survive_loading_and_writing() {
         .unwrap();
         db.load_snapshots::<Pending, std::io::Empty>(
             SnapshotReload {
-                snapshots: vec![SnapshotSource::Stored {
-                    id: id.clone(),
-                    input: staged,
-                    author: member(99),
-                }],
+                snapshots: vec![SnapshotSource::Stored { id: id.clone(), input: staged }],
                 slots: vec![],
                 target: 2,
                 state: StoreState::default(),

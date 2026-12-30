@@ -34,6 +34,8 @@ pub struct SnapshotArtifact {
     pub(crate) covers: u64,
     /// The newest breaking migration the body went through (§16.3).
     pub(crate) breaking_version: u32,
+    /// The root of what a raise's signer attests in the body (§9.6).
+    pub(crate) attests: Option<[u8; 32]>,
     pub(crate) digest: [u8; 32],
     pub(crate) size: u64,
     pub(crate) session: Option<coven_storage::UploadSession>,
@@ -46,6 +48,7 @@ impl SnapshotArtifact {
             breaking_version: self.breaking_version,
             purpose: self.capture.purpose,
             digest: self.digest,
+            attests: self.attests,
         }
     }
 }
@@ -163,6 +166,8 @@ impl Operations {
         let writer = self.artifact_writer(&capture.name)?;
         let path = coven_sync_objects::snapshot_object::path(self.history.store(), &capture.id)?;
         let key = coven_sync_base::write_seal::derive(ring, &capture.id.audience, capture.key)?;
+        // A raise's signer attests with the key its snapshot is sealed with.
+        let hasher = key.authorship_hasher();
         let (sender, receiver) = tokio::sync::mpsc::channel(1);
         let (header_sender, header_receiver) = tokio::sync::oneshot::channel();
         let key_id = capture.key;
@@ -185,29 +190,36 @@ impl Operations {
         let produce = async {
             match capture.purpose {
                 Purpose::Raise(version) => {
+                    let id = capture.id.clone();
                     self.database
-                        .write_raise_snapshot(capture.id.clone(), version, begin, emit)
+                        .write_raise_snapshot(id, version, capture.key, hasher, begin, emit)
                         .await
+                        .map(|written| (written.breaking_version, written.attests))
                 }
-                _ => self.database.write_snapshot(capture.id.clone(), begin, emit).await,
+                _ => self
+                    .database
+                    .write_snapshot(capture.id.clone(), begin, emit)
+                    .await
+                    .map(|breaking_version| (breaking_version, None)),
             }
         };
         let consume = seal_frames(writer, header_receiver, receiver, &path, key, member);
         let (produced, consumed) = tokio::join!(produce, consume);
-        let breaking_version = match produced {
+        let (breaking_version, attests) = match produced {
             Err(coven_database::SnapshotWriteError::Database(error)) => return Err(error.into()),
             Err(coven_database::SnapshotWriteError::Format(error)) => return Err(error.into()),
             Err(coven_database::SnapshotWriteError::Output(error)) => {
                 consumed?;
                 return Err(SyncError::disk(error));
             }
-            Ok(breaking_version) => breaking_version,
+            Ok(written) => written,
         };
         let (covers, digest, size) = consumed?;
         Ok(Some(SnapshotArtifact {
             capture: capture.clone(),
             covers,
             breaking_version,
+            attests,
             digest,
             size,
             session: None,

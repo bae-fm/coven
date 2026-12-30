@@ -95,20 +95,10 @@ impl SnapshotFrames {
     }
     pub fn input(
         &self,
-    ) -> (
-        SnapshotId,
-        coven_format::sealed_snapshot::SnapshotObjectPrefix,
-        std::io::Cursor<Vec<u8>>,
-        coven_foundation::id_source::MemberId,
-    ) {
-        (decode(self).0.id, self.prefix.clone(), std::io::Cursor::new(self.concat()), author())
+    ) -> (SnapshotId, coven_format::sealed_snapshot::SnapshotObjectPrefix, std::io::Cursor<Vec<u8>>)
+    {
+        (decode(self).0.id, self.prefix.clone(), std::io::Cursor::new(self.concat()))
     }
-}
-
-/// The member signing test snapshots: no fixture device belongs to it, so
-/// every write a snapshot carries is another member's.
-pub fn author() -> coven_foundation::id_source::MemberId {
-    coven_foundation::id_source::MemberId(uuid::Uuid::from_bytes([0xa1; 16]))
 }
 
 pub fn prefix(header: &SnapshotHeader) -> coven_format::sealed_snapshot::SnapshotObjectPrefix {
@@ -205,7 +195,6 @@ pub async fn validate_one<R: std::io::Read + Send + 'static>(
     id: SnapshotId,
     prefix: coven_format::sealed_snapshot::SnapshotObjectPrefix,
     plaintext: R,
-    author: coven_foundation::id_source::MemberId,
     authorship: Arc<dyn coven_database_domains::Authorship>,
 ) -> Result<
     std::collections::BTreeSet<(
@@ -216,7 +205,7 @@ pub async fn validate_one<R: std::io::Read + Send + 'static>(
 > {
     let staged =
         crate::test_utils::stage_plaintext(database, id.clone(), prefix, plaintext).await?;
-    database.validate_snapshot(id, staged, author, authorship).await
+    database.validate_snapshot(id, staged, authorship).await
 }
 
 /// Stage and load one snapshot. A failure of its body is returned as the
@@ -228,16 +217,17 @@ pub async fn load_one<R: std::io::Read + Send + 'static>(
     prefix: coven_format::sealed_snapshot::SnapshotObjectPrefix,
     plaintext: R,
 ) -> Result<(), coven_database_base::DbError> {
-    load_one_by(database, expected, prefix, plaintext, author()).await
+    let authorship = std::sync::Arc::new(crate::test_utils::TestAuthorship);
+    load_one_by(database, expected, prefix, plaintext, authorship).await
 }
 
-/// [`load_one`] of a snapshot signed by member `author`.
+/// [`load_one`], authenticating the snapshot's evidence by `authorship`.
 pub async fn load_one_by<R: std::io::Read + Send + 'static>(
     database: &StoreDatabase,
     expected: SnapshotId,
     prefix: coven_format::sealed_snapshot::SnapshotObjectPrefix,
     plaintext: R,
-    author: coven_foundation::id_source::MemberId,
+    authorship: Arc<dyn coven_database_domains::Authorship>,
 ) -> Result<(), coven_database_base::DbError> {
     let target = prefix.covers;
     let staged =
@@ -249,7 +239,6 @@ pub async fn load_one_by<R: std::io::Read + Send + 'static>(
                 snapshots: vec![coven_database_transactions::SnapshotSource::Stored {
                     id: expected.clone(),
                     input: staged,
-                    author,
                 }],
                 slots: vec![],
                 state: database.store_state().await.unwrap(),
@@ -258,7 +247,7 @@ pub async fn load_one_by<R: std::io::Read + Send + 'static>(
                 boundaries: vec![],
                 operation: None,
                 rebuilds: Vec::new(),
-                authorship: std::sync::Arc::new(crate::test_utils::TestAuthorship),
+                authorship,
             },
             None,
         )

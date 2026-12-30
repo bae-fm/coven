@@ -461,6 +461,12 @@ impl DatabaseBuilder {
                         db,
                         &migrations,
                     )?;
+                write_schema.owners_since =
+                    coven_database_transactions::migrations::migration_receive::owners_since(
+                        &write_schema.declarations,
+                        &migrations,
+                        &write_schema.conversions,
+                    )?;
                 write_schema.namespaces = self.namespaces;
                 coven_database_base::write_schema::prepare_evaluators(db, &write_schema)?;
                 let migrated = clock.elapsed();

@@ -11,6 +11,7 @@ fn announced(audience: Audience, number: u64, covers: u64, version: u32) -> Snap
         breaking_version: version,
         purpose: Purpose::Ordinary,
         digest: [number as u8; 32],
+        attests: None,
     }
 }
 

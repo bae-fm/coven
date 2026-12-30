@@ -180,11 +180,15 @@ async fn own_id(handle: &CovenHandle) -> MemberId {
 }
 
 async fn title(handle: &CovenHandle) -> String {
+    title_of(handle, "carol").await
+}
+
+async fn title_of(handle: &CovenHandle, id: &'static str) -> String {
     handle
-        .read(|sql| {
+        .read(move |sql| {
             Ok::<_, CovenError>(sql.query_row(
-                "SELECT title FROM notes WHERE id='carol'",
-                [],
+                "SELECT title FROM notes WHERE id=?1",
+                [id],
                 |r| r.get(0),
             )?)
         })
@@ -193,12 +197,26 @@ async fn title(handle: &CovenHandle) -> String {
 }
 
 async fn rename(handle: &CovenHandle, title: &'static str) -> CovenResult<()> {
+    rename_of(handle, "carol", title).await
+}
+
+async fn rename_of(handle: &CovenHandle, id: &'static str, title: &'static str) -> CovenResult<()> {
     handle
         .write(move |sql| {
-            sql.execute("UPDATE notes SET title=?1 WHERE id='carol'", [title])?;
+            sql.execute("UPDATE notes SET title=?1 WHERE id=?2", [title, id])?;
             Ok(())
         })
         .await
+}
+
+async fn insert_note(handle: &CovenHandle, id: &'static str, title: String) {
+    handle
+        .write(move |sql| {
+            sql.execute("INSERT INTO notes(id,title) VALUES(?1,?2)", [id, title.as_str()])?;
+            Ok::<_, CovenError>(())
+        })
+        .await
+        .unwrap();
 }
 
 /// The refusal of a direct edit names the row's owner.
@@ -299,5 +317,207 @@ async fn a_snapshot_carries_another_members_ownership_to_a_new_device() {
     assert_eq!(title(dan).await, "first");
     refused_naming(rename(dan, "dan's").await, carol);
     refused_naming(rename(&network.devices[0].handle, "ana's").await, carol);
+    network.close().await;
+}
+
+/// Ana's device snapshots the store holding her own note, and every slot it
+/// covers is deleted. Dan joins and has only that snapshot. His device then
+/// writes enough that it snapshots the store itself, carrying Ana's ownership
+/// on: a second device of Dan's, which loads his snapshot alone, refuses to
+/// edit Ana's note, naming her (§9.6, §16.2, D7.5).
+#[tokio::test]
+async fn a_member_who_loaded_a_snapshot_writes_the_next_one() {
+    let mut network = owned_notes(1).await;
+    let ana = own_id(&network.devices[0].handle).await;
+    let store = network.devices[0].store;
+    let month = std::time::Duration::from_secs(31 * 24 * 3600);
+    insert_note(&network.devices[0].handle, "ana", "x".repeat(1024 * 1024 + 1)).await;
+    network.sync(0).await;
+    network.clock.set(network.clock.now() + month);
+    network.sync(0).await;
+    let first_slot = coven_storage::ObjectPath::slot(store, 1.try_into().unwrap());
+    assert!(network.devices[0].storage.status(&first_slot).await.unwrap().is_none());
+    network.join_as(1, MemberRole::Member).await;
+    insert_note(&network.devices[1].handle, "dan", "y".repeat(2 * 1024 * 1024)).await;
+    network.sync(1).await;
+    network.sync(1).await;
+    let dans = network.devices[1].handle.members().await.unwrap();
+    let dan_device = dans.iter().find(|m| m.is_self).unwrap().devices[0].id;
+    let storage = &network.devices[0].storage;
+    assert!(snapshots(storage, store).await.iter().any(|object| object
+        .path
+        .snapshot_id()
+        .unwrap()
+        .device
+        == dan_device));
+    network.clock.set(network.clock.now() + month);
+    network.sync(1).await;
+    network.sync(0).await;
+    network.restore_from(2, 1).await;
+    let second = &network.devices[2].handle;
+    assert_eq!(title_of(second, "ana").await.len(), 1024 * 1024 + 1);
+    refused_naming(rename_of(second, "ana", "dan's").await, ana);
+    network.close().await;
+}
+
+/// Ana's notes before they had owners. The `draft` column is there for
+/// version 2 to drop, so that an install that starts at version 2 finds its
+/// migration breaking.
+const DRAFTED_NOTES: &str =
+    "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL, draft TEXT)";
+
+/// Ana's store of notes any member may change, holding her note, and Dan's or
+/// her own second device, which has only a snapshot of it: every slot the
+/// snapshot covers is deleted. Then the app's version 2 makes notes owned.
+async fn loaded_before_notes_had_owners(second: Option<MemberRole>) -> Network {
+    static ANAS: MadeNetwork = MadeNetwork::new();
+    let tables = || vec![SyncedTable::new("notes", RowIdentity::SharedKey)];
+    let initial = || Migration::addition(1, "notes", DRAFTED_NOTES);
+    let (mut network, ()) = ANAS
+        .copy(|| async {
+            let network = Network::with_schema(CloudProvider::S3, tables(), vec![initial()]).await;
+            let store = network.devices[0].store;
+            insert_note(&network.devices[0].handle, "ana", "x".repeat(1024 * 1024 + 1)).await;
+            network.sync(0).await;
+            network.move_clock(std::time::Duration::from_secs(31 * 24 * 3600));
+            network.sync(0).await;
+            let first_slot = coven_storage::ObjectPath::slot(store, 1.try_into().unwrap());
+            assert!(network.devices[0].storage.status(&first_slot).await.unwrap().is_none());
+            (network, ())
+        })
+        .await;
+    match second {
+        Some(role) => network.join_as(1, role).await,
+        None => network.restore_from(1, 0).await,
+    }
+    network.update_app(vec![
+        initial(),
+        Migration::breaking(
+            2,
+            "owners",
+            "ALTER TABLE notes DROP COLUMN draft",
+            OldWrites::Drop,
+            tables(),
+        ),
+    ]);
+    network.update_tables(vec![SyncedTable::new("notes", RowIdentity::SharedKey).owner_only()]);
+    network
+}
+
+/// The ids of the store snapshots that the device of `handle` has written.
+async fn own_snapshots(network: &Network, index: usize) -> Vec<coven_format::admin::SnapshotId> {
+    let members = network.devices[index].handle.members().await.unwrap();
+    let device = members.iter().find(|m| m.is_self).unwrap().devices.iter().find(|d| d.is_self);
+    let device = device.unwrap().id;
+    let store = network.devices[0].store;
+    snapshots(&network.devices[0].storage, store)
+        .await
+        .iter()
+        .map(|object| object.path.snapshot_id().unwrap())
+        .filter(|id| id.device == device && id.audience == coven_merge::Audience::Store)
+        .collect()
+}
+
+/// The second device of a one-member store loaded Ana's note from a snapshot
+/// written before notes had owners. Its update raises the store: the raise's
+/// snapshot says Ana created the note, and her first device loads it. The
+/// raiser's next snapshot passes that statement on.
+#[tokio::test]
+async fn a_one_member_stores_second_device_raises_notes_to_owned() {
+    let mut network = loaded_before_notes_had_owners(None).await;
+    network.update(1).await;
+    network.sync(1).await;
+    let raised = own_snapshots(&network, 1).await;
+    network.update(0).await;
+    network.sync(0).await;
+    rename_of(&network.devices[0].handle, "ana", "still hers").await.unwrap();
+    insert_note(&network.devices[1].handle, "more", "y".repeat(2 * 1024 * 1024)).await;
+    network.sync(1).await;
+    network.sync(1).await;
+    assert!(own_snapshots(&network, 1).await.iter().any(|id| !raised.contains(id)));
+    network.close().await;
+}
+
+/// Dan's device loaded Ana's note from a snapshot written before notes had
+/// owners, and raises the store that declares them: Dan's signature on the
+/// raise's snapshot says Ana created the note. Ana's device loads it and
+/// refuses nothing of hers, and Dan's edit of her note is refused naming her.
+/// Ana's next snapshot passes Dan's statement on: a new device of Dan's loads
+/// it with Dan's raise snapshot gone, and refuses the edit too.
+#[tokio::test]
+async fn a_member_raises_another_members_rows_to_owned() {
+    let mut network = loaded_before_notes_had_owners(Some(MemberRole::Member)).await;
+    let store = network.devices[0].store;
+    let ana = own_id(&network.devices[0].handle).await;
+    network.update(1).await;
+    network.sync(1).await;
+    refused_naming(rename_of(&network.devices[1].handle, "ana", "dan's").await, ana);
+    network.update(0).await;
+    network.sync(0).await;
+    insert_note(&network.devices[0].handle, "more", "y".repeat(2 * 1024 * 1024)).await;
+    network.sync(0).await;
+    network.sync(0).await;
+    // The floor moves on to Ana's snapshot, so that a new device starts there.
+    for _ in 0..2 {
+        network.move_clock(std::time::Duration::from_secs(31 * 24 * 3600));
+        network.sync(1).await;
+        network.sync(0).await;
+    }
+    // The floor names the newest snapshot, so Ana writes one after Dan's.
+    insert_note(&network.devices[0].handle, "last", "z".repeat(2 * 1024 * 1024)).await;
+    network.sync(0).await;
+    network.sync(0).await;
+    let members = network.devices[1].handle.members().await.unwrap();
+    let dan_device = members.iter().find(|m| m.is_self).unwrap().devices[0].id;
+    let storage = &network.devices[0].storage;
+    for object in snapshots(storage, store).await {
+        let snapshot = object.path.snapshot_id().unwrap();
+        if snapshot.device == dan_device && snapshot.audience == coven_merge::Audience::Store {
+            storage.delete(&object.path).await.unwrap();
+        }
+    }
+    network.restore_from(2, 1).await;
+    refused_naming(rename_of(&network.devices[2].handle, "ana", "dan's").await, ana);
+    network.close().await;
+}
+
+/// Ana's note names an album, in a table with owners. Version 2 renames the
+/// albums table. The write that made the note signed the old name, and still
+/// proves the reference, so the raise's snapshot loads (format D7.5).
+#[tokio::test]
+async fn a_signed_reference_proves_its_cell_after_its_table_is_renamed() {
+    const SCHEMA: &str = "CREATE TABLE albums(id TEXT NOT NULL PRIMARY KEY);
+        CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, album TEXT REFERENCES albums(id))";
+    let notes = || SyncedTable::new("notes", RowIdentity::SharedKey).owner_only();
+    let albums = |name| SyncedTable::new(name, RowIdentity::SharedKey);
+    let mut network = Network::with_schema(
+        CloudProvider::S3,
+        vec![albums("albums"), notes()],
+        vec![Migration::addition(1, "notes", SCHEMA)],
+    )
+    .await;
+    network.devices[0]
+        .handle
+        .write(|sql| {
+            sql.execute("INSERT INTO albums VALUES('a')", [])?;
+            sql.execute("INSERT INTO notes VALUES('n','a')", [])?;
+            Ok::<_, CovenError>(())
+        })
+        .await
+        .unwrap();
+    network.sync(0).await;
+    network.update_app(vec![
+        Migration::addition(1, "notes", SCHEMA),
+        Migration::breaking(
+            2,
+            "discs",
+            "ALTER TABLE albums RENAME TO discs",
+            OldWrites::Drop,
+            vec![albums("albums"), notes()],
+        ),
+    ]);
+    network.update_tables(vec![albums("discs"), notes()]);
+    network.update(0).await;
+    network.sync(0).await;
     network.close().await;
 }

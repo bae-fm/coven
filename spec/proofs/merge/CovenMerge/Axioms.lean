@@ -343,10 +343,14 @@ open CovenMerge
 #print axioms Ownership.Moves.copy_denied
 #print axioms Ownership.Moves.admitted_permitted
 #print axioms Ownership.Moves.Album.foreign_track_refuses
-#print axioms Ownership.SnapshotAuthors.own_writes_signers
+#print axioms Ownership.SnapshotAuthors.proven_mono
+#print axioms Ownership.SnapshotAuthors.whole_tree_proves
+#print axioms Ownership.SnapshotAuthors.attestation_proves
+#print axioms Ownership.SnapshotAuthors.device_proves
+#print axioms Ownership.SnapshotAuthors.loaded_device_writes_next
 #print axioms Ownership.SnapshotAuthors.owner_true
-#print axioms Ownership.SnapshotAuthors.Replaced.valid
-#print axioms Ownership.SnapshotAuthors.Replaced.own_write_after_replacement
+#print axioms Ownership.SnapshotAuthors.bounded_run_is_whole
+#print axioms Ownership.SnapshotAuthors.claimed_run_is_whole
 #print axioms LocalUpdate.rename_holds
 #print axioms LocalUpdate.follow_holds
 #print axioms LocalUpdate.chain_holds

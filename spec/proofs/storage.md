@@ -525,7 +525,15 @@ roots and openings of original row changes. `revealed_authentic`,
 `snapshot_authorship`, `owned_row_true_author` and `cell_true_author` connect
 accepted openings to their original author and values. `multiproof_complete`,
 `prune_covers`, `multiproof_minimal` and `hashes_le_absent` cover retained
-openings and hashes needed for absent subtrees.
+openings and hashes needed for absent subtrees. `retain_root` and
+`retain_revealed` cover a device that holds only an opening: pruning it again
+keeps its root and the kept leaves it had open.
+
+A proof names each opened leaf by its position in the tree size it claims, and
+the root does not fix that size. `opened_stands`, `stands_first`, `stands_next`
+and `stands_last` show that openings which claim one tree shape and reach the
+signed root keep the signed tree's order of their leaves, its neighbours and its
+ends, so a loader requires one shape of the records of one tree.
 
 [CellProof.lean](storage/CovenStorage/CellProof.lean) separates creation
 identity from per-cell values. `creation_complete`, `cell_complete`,

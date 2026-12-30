@@ -132,20 +132,20 @@ impl SequenceHistory {
             number: self.database.reserve_snapshot_number().await?.get(),
         };
         let key = session.history().sending_key(&ring, member.member(), &audience)?;
-        let staging = rebuild.export(id.clone(), key, &self.database).await.map_err(failed)?;
+        let hasher =
+            coven_sync_base::write_seal::derive(&ring, &audience, key)?.authorship_hasher();
+        let (staging, raise) =
+            rebuild.export(id.clone(), key, hasher, &self.database).await.map_err(failed)?;
         let authorship = Arc::new(SnapshotAuthorship {
             store: self.store(),
             history: session.history().clone(),
             ring: ring.clone(),
+            rebuilt: raise.map(|raise| (id.clone(), raise)),
         });
         self.database
             .install_rebuilt::<PendingRecord, coven_sync_objects::chunk_reader::PartPlaintext>(
                 SnapshotReload {
-                    snapshots: vec![SnapshotSource::Stored {
-                        id,
-                        input: staging,
-                        author: member.member(),
-                    }],
+                    snapshots: vec![SnapshotSource::Stored { id, input: staging }],
                     slots: Vec::new(),
                     target: session.through(),
                     state: session.history().state.clone(),
@@ -249,6 +249,7 @@ impl SequenceHistory {
                 store: self.store(),
                 history: session.history().clone(),
                 ring: ring.clone(),
+                rebuilt: None,
             }),
         };
         rebuild
@@ -279,14 +280,11 @@ impl SequenceHistory {
             Some(announcement) => {
                 let snapshot =
                     self.select_into(announcement.clone(), ring, None, Some(rebuild)).await?;
-                let author = match snapshot.authenticate(session.history()) {
-                    Ok(author) => author,
-                    Err(error) => {
-                        return release(vec![ReloadStart::Stored(snapshot)], Err(error)).await
-                    }
-                };
+                if let Err(error) = snapshot.authenticate(session.history()) {
+                    return release(vec![ReloadStart::Stored(snapshot)], Err(error)).await;
+                }
                 stored.push((snapshot.announcement().clone(), snapshot.path().clone()));
-                snapshots.push(snapshot.into_source(author));
+                snapshots.push(snapshot.into_source());
             }
             None => snapshots.push(SnapshotSource::Empty(audience.clone(), covers)),
         }
@@ -319,6 +317,7 @@ impl SequenceHistory {
                 store: self.store(),
                 history: session.history().clone(),
                 ring: ring.clone(),
+                rebuilt: None,
             }),
         };
         if let Err(error) = rebuild.load::<PendingRecord, _>(reload, starts.store_through).await {
@@ -387,13 +386,11 @@ impl SequenceHistory {
             &mut slots,
         )
         .await?;
-        let authors = selected
-            .iter()
-            .map(|start| match start {
-                ReloadStart::Stored(snapshot) => snapshot.authenticate(session.history()).map(Some),
-                ReloadStart::Current(_) | ReloadStart::Empty(..) => Ok(None),
-            })
-            .collect::<Result<Vec<_>, SyncError>>()?;
+        for start in selected.iter() {
+            if let ReloadStart::Stored(snapshot) = start {
+                snapshot.authenticate(session.history())?;
+            }
+        }
         let mut snapshots = Vec::new();
         if starts.store.is_none() {
             snapshots.push(SnapshotSource::Empty(Audience::Store, 0));
@@ -401,12 +398,10 @@ impl SequenceHistory {
         if starts.circle.is_none() && *audience != Audience::Store {
             snapshots.push(SnapshotSource::Empty(audience.clone(), circle_covers));
         }
-        for (start, author) in std::mem::take(selected).into_iter().zip(authors) {
-            match (start, author) {
-                (ReloadStart::Stored(snapshot), Some(author)) => {
-                    snapshots.push(snapshot.into_source(author));
-                }
-                _ => unreachable!("every selected start is stored and authenticated"),
+        for start in std::mem::take(selected) {
+            match start {
+                ReloadStart::Stored(snapshot) => snapshots.push(snapshot.into_source()),
+                _ => unreachable!("every selected start is stored"),
             }
         }
         // The starts were taken; a failure from here on has nothing to release.
@@ -424,6 +419,7 @@ impl SequenceHistory {
                 store: self.store(),
                 history: session.history().clone(),
                 ring: ring.clone(),
+                rebuilt: None,
             }),
         };
         Ok((reload, at))

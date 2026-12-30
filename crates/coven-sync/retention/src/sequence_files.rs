@@ -451,28 +451,23 @@ impl Retention {
                 return Err(self.history.end_staged(error, staging, announcement, ring).await)
             }
         };
-        let author = match object.authenticate(
-            history,
-            &announcement.snapshot,
-            &body.digest,
-            &announcement.digest,
-        ) {
-            Ok(author) => author,
-            Err(error) => {
-                return Err(match staging.discard().await {
-                    Ok(()) => error,
-                    Err(cleanup) => SyncError::cleanup(error, cleanup.into()),
-                })
-            }
-        };
+        if let Err(error) =
+            object.authenticate(history, &announcement.snapshot, &body.digest, &announcement.digest)
+        {
+            return Err(match staging.discard().await {
+                Ok(()) => error,
+                Err(cleanup) => SyncError::cleanup(error, cleanup.into()),
+            });
+        }
         let authorship = Arc::new(SnapshotAuthorship {
             store: self.history.store(),
             history: history.clone(),
             ring: ring.clone(),
+            rebuilt: None,
         });
         match self
             .database
-            .validate_snapshot(announcement.snapshot.clone(), staging, author, authorship)
+            .validate_snapshot(announcement.snapshot.clone(), staging, authorship)
             .await
         {
             Ok(files) => Ok(files),

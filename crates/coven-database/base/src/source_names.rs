@@ -2,7 +2,9 @@
 
 use crate::sqlite::StoreSql;
 use crate::{migration_names::MigrationMatch, schema::Schema, DbError};
+use coven_merge::{ColumnValue, ConstraintColumns, ForeignKey};
 use sqlive::rusqlite::params;
+use std::collections::BTreeMap;
 
 /// Record where each table and column of version `version` came from in
 /// `previous`.
@@ -100,6 +102,51 @@ pub fn column(
         return Ok((table == target).then(|| name.to_owned()));
     }
     Ok(db.query_row("SELECT (SELECT target.name FROM _coven_column_origins source JOIN _coven_column_origins target ON target.origin_version=source.origin_version AND target.origin_table=source.origin_table AND target.origin_name=source.origin_name WHERE source.version=?1 AND source.table_name=?2 AND source.name=?3 AND target.version=?4 AND target.table_name=?5)",params![from,table,name,to,target],|r| r.get(0))?)
+}
+
+/// The value `value` of column `name` of table `old` at version `from`, as
+/// table `new` holds it at version `to`: under the column's name there, with
+/// its references' tables and columns renamed. None when the column is gone.
+pub fn value(
+    db: &StoreSql,
+    from: u32,
+    to: u32,
+    old: &str,
+    new: &str,
+    name: String,
+    mut value: ColumnValue<coven_format::value::Value>,
+) -> Result<Option<(String, ColumnValue<coven_format::value::Value>)>, DbError> {
+    let Some(name) = column(db, from, old, &name, to, new)? else {
+        return Ok(None);
+    };
+    let mut parents = BTreeMap::new();
+    for (key, mut parent) in value.parents {
+        let Some(target) = table(db, from, &key.parent, to)? else {
+            continue;
+        };
+        let own = key
+            .columns
+            .0
+            .iter()
+            .map(|name| column(db, from, old, name, to, new))
+            .collect::<Result<Option<Vec<_>>, DbError>>()?;
+        let other = key
+            .parent_columns
+            .0
+            .iter()
+            .map(|name| column(db, from, &key.parent, name, to, &target))
+            .collect::<Result<Option<Vec<_>>, DbError>>()?;
+        let (Some(own), Some(other)) = (own, other) else {
+            continue;
+        };
+        parent.row.table = target.clone();
+        parents.insert(
+            ForeignKey::new(ConstraintColumns(own), target, ConstraintColumns(other)),
+            parent,
+        );
+    }
+    value.parents = parents;
+    Ok(Some((name, value)))
 }
 
 /// Fill this domain's tables from the rows of the plan audit's `fixture`

@@ -52,18 +52,8 @@ async fn store_at_4_and_circle_at_2_replay_only_the_circles_missing_parts() {
     let store = frames(&a, Audience::Store).await;
     let snapshots = || {
         vec![
-            (
-                id(Audience::Store),
-                store.prefix.clone(),
-                Cursor::new(store.concat()),
-                test_support::snapshots::author(),
-            ),
-            (
-                id(circle.clone()),
-                gifts.prefix.clone(),
-                Cursor::new(gifts.concat()),
-                test_support::snapshots::author(),
-            ),
+            (id(Audience::Store), store.prefix.clone(), Cursor::new(store.concat())),
+            (id(circle.clone()), gifts.prefix.clone(), Cursor::new(gifts.concat())),
         ]
     };
     let original = contents(&b);
@@ -559,12 +549,7 @@ async fn reloading_keeps_uploaded_own_history_before_authoring_another() {
     db.load_snapshots::<test_support::pending::Record, _>(
         test_support::reload(
             &db,
-            vec![(
-                id(Audience::Store),
-                snapshot.prefix.clone(),
-                Cursor::new(snapshot.concat()),
-                test_support::snapshots::author(),
-            )],
+            vec![(id(Audience::Store), snapshot.prefix.clone(), Cursor::new(snapshot.concat()))],
             vec![stream(&uploaded[1])],
             std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
         )
@@ -801,12 +786,7 @@ async fn a_waiting_change_replays_after_its_missing_own_predecessor(
         db.load_snapshots::<test_support::pending::Record, _>(
             test_support::reload(
                 &db,
-                vec![(
-                    id(Audience::Store),
-                    old_prefix.clone(),
-                    Cursor::new(old.clone()),
-                    test_support::snapshots::author(),
-                )],
+                vec![(id(Audience::Store), old_prefix.clone(), Cursor::new(old.clone()))],
                 vec![stream(&missing)],
                 std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
             )
@@ -852,12 +832,7 @@ async fn an_edit_after_reload_reads_the_generation_from_the_newer_snapshot() {
         test_support::reload(
             &b,
             vec![
-                (
-                    id(circle),
-                    empty_prefix.clone(),
-                    Cursor::new(empty),
-                    test_support::snapshots::author(),
-                ),
+                (id(circle), empty_prefix.clone(), Cursor::new(empty)),
                 frames(&a, Audience::Store).await.input(),
             ],
             vec![stream(&records(&a)[0])],

@@ -150,6 +150,7 @@ fn activating_a_preparation_checks_coverage_against_later_announcements() {
         breaking_version: 0,
         purpose: Purpose::Reset,
         digest: [number as u8; 32],
+        attests: None,
     };
     let announcements = [(slot(4), snapshot(1, 3)), (slot(6), snapshot(2, 5))].into();
     assert!(checked_change(
@@ -174,6 +175,7 @@ fn announced(number: u64, covers: u64, purpose: Purpose) -> SnapshotAnnouncement
         breaking_version: 0,
         purpose,
         digest: [number as u8; 32],
+        attests: None,
     }
 }
 
@@ -261,6 +263,7 @@ fn only_an_admin_resets_the_store_and_only_a_circle_member_resets_its_circle() {
         breaking_version: 0,
         purpose: Purpose::Reset,
         digest: [1; 32],
+        attests: None,
     };
     let reset = |author: u64, audience: Audience| {
         checked_change(

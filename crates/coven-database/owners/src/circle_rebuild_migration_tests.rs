@@ -336,6 +336,8 @@ async fn counted_frames(db: &StoreDatabase, audience: Audience) -> SnapshotFrame
         coven_format::admin::SnapshotId { audience, device: db.local_device().unwrap(), number: 1 };
     db.write_counted_snapshot(
         id,
+        KeyId(uuid::Uuid::from_u128(7)),
+        crate::test_utils::TestAuthorship::key().derive().authorship_hasher(),
         move |header| {
             *start.lock().unwrap() = Some(crate::test_support::snapshots::prefix(header));
             Ok(())
@@ -589,14 +591,19 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
     }
     let (store, app) = rebuilding_app(&holder, FILL, OldWrites::Drop).await;
     let rebuild = rebuilt_to_the_end(&app, &holder, &marker, &next).await;
-    let staging = rebuild
-        .export(circle_snapshot_id(&holder), KeyId(uuid::Uuid::from_u128(7)), &app)
+    let (staging, _) = rebuild
+        .export(
+            circle_snapshot_id(&holder),
+            KeyId(uuid::Uuid::from_u128(7)),
+            crate::test_utils::TestAuthorship::key().derive().authorship_hasher(),
+            &app,
+        )
         .await
         .unwrap();
     assert!(!rebuild_folder(&store).exists(), "exporting removes the rebuild");
     // The store's rows beside it, from the holder's own snapshot.
     let store_frames = counted_frames(&holder.db, Audience::Store).await;
-    let (store_id, store_prefix, store_input, _) = store_frames.input();
+    let (store_id, store_prefix, store_input) = store_frames.input();
     let store_staging =
         crate::test_utils::stage_plaintext(&app, store_id.clone(), store_prefix, store_input)
             .await
@@ -608,12 +615,10 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
                 coven_database_transactions::SnapshotSource::Stored {
                     id: store_id,
                     input: store_staging,
-                    author: crate::test_support::member(1),
                 },
                 coven_database_transactions::SnapshotSource::Stored {
                     id: circle_snapshot_id(&holder),
                     input: staging,
-                    author: crate::test_support::member(1),
                 },
             ],
             slots: vec![],
@@ -652,7 +657,12 @@ async fn a_failed_export_leaves_no_folder_and_no_staged_records() {
     let rebuild = rebuilt_to_the_end(&app, &holder, &marker, &next).await;
     app.damage_staged_finishes(crate::StagedDamage::Writes, 1).await.unwrap();
     let error = rebuild
-        .export(circle_snapshot_id(&holder), KeyId(uuid::Uuid::from_u128(7)), &app)
+        .export(
+            circle_snapshot_id(&holder),
+            KeyId(uuid::Uuid::from_u128(7)),
+            crate::test_utils::TestAuthorship::key().derive().authorship_hasher(),
+            &app,
+        )
         .await
         .err()
         .expect("the staged body is refused");

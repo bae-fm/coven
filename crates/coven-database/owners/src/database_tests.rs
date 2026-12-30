@@ -659,18 +659,17 @@ async fn a_snapshot_checks_failed_rollback_fails_the_handle(valid: bool) {
     .await
     .unwrap();
     let snapshot = crate::test_support::snapshots::frames(&db, coven_merge::Audience::Store).await;
-    let (id, prefix, input, author) = snapshot.input();
+    let (id, prefix, input) = snapshot.input();
     crate::test_support::snapshots::validate_one(
         &db,
         id,
         prefix,
         input,
-        author,
         std::sync::Arc::new(crate::test_utils::TestAuthorship),
     )
     .await
     .unwrap();
-    let (id, prefix, input, author) = snapshot.input();
+    let (id, prefix, input) = snapshot.input();
     let input = if valid {
         input
     } else {
@@ -692,7 +691,6 @@ async fn a_snapshot_checks_failed_rollback_fails_the_handle(valid: bool) {
         id,
         prefix,
         input,
-        author,
         std::sync::Arc::new(crate::test_utils::TestAuthorship),
     )
     .await

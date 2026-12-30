@@ -95,7 +95,7 @@ impl SigningKey {
 
     /// Verify a write's header signature without its part chunks (D9): the
     /// exact cleartext prefix, the complete sealed header chunk and the part
-    /// roots. Snapshots carry these to authenticate another member's leaves.
+    /// roots. Snapshots carry these to authenticate a write's leaves.
     /// Panics if the storage path is empty.
     pub fn verify_write_header(
         &self,
@@ -2166,11 +2166,11 @@ pub enum SnapshotError {
     KeyUnavailable { audience: Audience, key: KeyId },
     /// Individually valid records disagree with one another or the schema.
     Inconsistent(&'static str),
-    /// Another member's write the snapshot carries does not authenticate:
+    /// A write the snapshot carries does not authenticate:
     /// its header does not open with the key its prefix names, or its
     /// signature does not verify (D9).
     Unauthentic(CryptoError),
-    /// Another member's write the snapshot carries names a device whose
+    /// A write the snapshot carries names a device whose
     /// member, at the write's read-through, could not write every part it
     /// has (D9).
     Unauthorized,
@@ -11393,6 +11393,9 @@ pub struct CircleMemberInfo {
   it removes: an update carries no value it replaced (format D5.5), so a column
   a conversion adds to an update needs only the value it writes. A conversion
   that depends on a replaced value can't be written.
+- A released converter keeps giving the same result for the same change: a
+  snapshot's loader runs it again, and refuses a snapshot whose value it
+  doesn't give (coven.md §18.6).
 - A converted change keeps the references its columns carried, renamed
   with them. Changing a reference's value, or adding a column that is a
   reference, fails conversion and leaves application pending without a

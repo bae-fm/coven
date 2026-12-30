@@ -70,7 +70,7 @@ impl SigningKey {
 
     /// Verify a write's header signature without its part chunks (D9): the
     /// exact cleartext prefix, the complete sealed header chunk and the part
-    /// roots. Snapshots carry these to authenticate another member's leaves.
+    /// roots. Snapshots carry these to authenticate a write's leaves.
     /// Panics if the storage path is empty.
     pub fn verify_write_header(
         &self,

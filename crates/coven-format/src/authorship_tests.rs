@@ -245,9 +245,12 @@ fn malformed_multiproofs_are_refused() {
     garbage.revealed[0].1 = vec![9];
     let mut shorter = proof.clone();
     shorter.leaves = 4;
-    for bad in [extra, missing, unordered, outside, garbage] {
+    for bad in [extra, missing, unordered, outside] {
         assert!(bad.root(&hasher).is_err());
     }
+    // The hashes cover a leaf's bytes; reading the leaf refuses these.
+    assert!(garbage.opened().is_err());
+    assert!(garbage.attested().is_err());
     // A different tree size reconstructs a different root, not the signed one.
     assert_ne!(shorter.root(&hasher).ok(), Some(root(&hasher, &leaves).unwrap()));
     // An opened leaf cannot be replaced while keeping the root.

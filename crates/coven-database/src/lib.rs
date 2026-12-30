@@ -36,11 +36,11 @@ pub use coven_database_base::{
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database_domains::UploadReadError;
 pub use coven_database_domains::{
-    Authorship, Circle, CircleMemberInfo, Claim, ClaimAttempt, ClaimBytes, ClaimRead,
-    ClaimSettlement, ClaimUpload, ClaimWork, CommitSql, CopyDownload, Determinism, DeviceInfo,
-    FilePlace, FileRef, FileUpload, FolderCopy, FunctionArguments, HeaderEvidence, LocalFileError,
-    LocalFileStream, Located, MemberInfo, NewOperation, OperationRecord, OperationUpdate,
-    PinRequest, PreparedPin, PreparedUploads, PrerequisiteRows, ProviderAccess,
+    AttestingRaise, Authorship, Circle, CircleMemberInfo, Claim, ClaimAttempt, ClaimBytes,
+    ClaimRead, ClaimSettlement, ClaimUpload, ClaimWork, CommitSql, CopyDownload, Determinism,
+    DeviceInfo, FilePlace, FileRef, FileUpload, FolderCopy, FunctionArguments, HeaderEvidence,
+    LocalFileError, LocalFileStream, Located, MemberInfo, NewOperation, OperationRecord,
+    OperationUpdate, PinRequest, PreparedPin, PreparedUploads, PrerequisiteRows, ProviderAccess,
     ProviderAccessChange, ProviderAccessRequest, QueueFacts, SqlFunctions, SqlRead, SyncFacts,
     SyncFunctions, SyncStateRow, TransferHolds, UnsentWork, UploadBytes, UploadCompletion,
     UploadFacts, UploadParts, UploadPhaseFacts, UploadPhaseRow, UploadPlaintext, UploadProgress,
@@ -61,7 +61,7 @@ pub use coven_database_transactions::{
     newest_breaking_version, AdminEffect, BoundaryCoverage, DeviceOnlyCopy, DownloadedPartStream,
     DownloadedWriteStream, IncomingSlot, Joining, JoiningWrite, Journal, LoadedSnapshot, Migration,
     MigrationContext, MigrationOutcome, MoveFile, RaiseCapture, SlotContent, SnapshotReload,
-    SnapshotSource, SnapshotWriteError, StagedFiles, WriteAuthorship,
+    SnapshotSource, SnapshotWriteError, StagedFiles, WriteAuthorship, Written,
 };
 // SQL values, parameters and callback results are public. Connections remain private.
 pub use coven_database_base::{

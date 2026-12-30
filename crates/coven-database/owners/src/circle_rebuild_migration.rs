@@ -99,20 +99,23 @@ impl RebuildDatabase {
     /// remove the rebuild (§18.3). The rows are the circle's, migrated, as
     /// a device that held the circle and migrated would write them; the
     /// raise captures the rebuild's store made are not consulted, since it
-    /// sends nothing. Returns the staging, finished, for the caller to load;
-    /// on a failure the rebuild is removed, nothing stays staged in `into`
+    /// sends nothing. Returns the staging, finished, for the caller to load,
+    /// and what the snapshot attests of the tables the raise that follows
+    /// gives owners, which the install checks it against; on a failure the rebuild is removed, nothing stays staged in `into`
     /// and the failure is returned.
     pub async fn export(
         mut self,
         id: coven_format::admin::SnapshotId,
         key: KeyId,
+        hasher: coven_crypto::AuthorshipHasher,
         into: &StoreDatabase,
-    ) -> Result<SnapshotStaging, RebuildError> {
-        let exported = self.stage_export(id, key, into).await;
+    ) -> Result<(SnapshotStaging, Option<coven_database_domains::AttestingRaise>), RebuildError>
+    {
+        let exported = self.stage_export(id, key, hasher, into).await;
         let removed = self.discard_inner().await;
         match (exported, removed) {
-            (Ok(staging), Ok(())) => Ok(staging),
-            (Ok(staging), Err(error)) => Err(refused(staging, error).await),
+            (Ok(exported), Ok(())) => Ok(exported),
+            (Ok((staging, _)), Err(error)) => Err(refused(staging, error).await),
             (Err(error), Ok(())) => Err(error),
             (Err(error), Err(cleanup)) => Err(RebuildError::Cleanup {
                 operation: Box::new(error),
@@ -125,8 +128,10 @@ impl RebuildDatabase {
         &self,
         id: coven_format::admin::SnapshotId,
         key: KeyId,
+        hasher: coven_crypto::AuthorshipHasher,
         into: &StoreDatabase,
-    ) -> Result<SnapshotStaging, RebuildError> {
+    ) -> Result<(SnapshotStaging, Option<coven_database_domains::AttestingRaise>), RebuildError>
+    {
         let Some(database) = &self.database else {
             return Err(DbError::StoreClosed.into());
         };
@@ -135,6 +140,8 @@ impl RebuildDatabase {
         let (frames, mut received) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
         let writing = database.write_counted_snapshot(
             id.clone(),
+            key,
+            hasher,
             move |header| {
                 let prefix = coven_format::sealed_snapshot::SnapshotObjectPrefix {
                     audience,
@@ -175,7 +182,7 @@ impl RebuildDatabase {
         };
         let (written, staged) = tokio::join!(writing, staging);
         match (written, staged) {
-            (Ok(_), Ok(Some(staging))) => Ok(staging),
+            (Ok(raise), Ok(Some(staging))) => Ok((staging, raise)),
             (Ok(_), Ok(None)) => Err(DbError::Invariant {
                 what: "a snapshot's writer names its prefix before its first frame",
             }

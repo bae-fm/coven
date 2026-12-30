@@ -338,6 +338,33 @@ impl Network {
         self.sync(index).await;
         Ok(())
     }
+    /// Restore device `index` as another device of device `of`'s member, from
+    /// the restore code device `of` shows. It reaches storage with the S3 key
+    /// that member's devices use.
+    pub async fn restore_from(&mut self, index: usize, of: usize) {
+        let code = self.devices[of].handle.restore_code().await.unwrap();
+        let store = self.devices[0].store;
+        let app = self.app(index);
+        let storage = Arc::new(self.devices[0].storage.for_device());
+        let connector = Connector::new(storage.clone());
+        let key = coven_storage::S3Credentials {
+            access_key_id: match of {
+                0 => "owner-key".into(),
+                joined => format!("member-{joined}"),
+            },
+            secret_access_key: SecretText::new("secret".into()),
+        };
+        let (_, cancel) = tokio::sync::watch::channel(false);
+        let builder = self.builder(&app, connector.clone());
+        let name = format!("Device {index}");
+        let handle = crate::restore_from_code(builder, &code, Some(key), &name, |_| {}, &cancel)
+            .await
+            .unwrap();
+        handle.start_sync().await.unwrap();
+        let installation = DeviceInstallation { app, store, storage, connector };
+        self.devices.push(Device { installation, handle });
+        self.sync(index).await;
+    }
     pub async fn sync(&self, index: usize) {
         let handle = &self.devices[index].handle;
         self.pass(index).await;
@@ -453,6 +480,20 @@ impl Network {
             let value = device.handle.test_sync_status().latest().await;
             assert_eq!(value.state, SyncState::Synced, "device {i}: {value:?}");
         }
+    }
+    /// Open later joins and reopens with `tables`, as an updated app that
+    /// declares them differently does.
+    pub fn update_tables(&mut self, tables: Vec<SyncedTable>) {
+        self.schema.0 = tables;
+    }
+    /// Close device `index` and open it again with the app as it is now,
+    /// its sync started.
+    pub async fn update(&mut self, index: usize) {
+        let device = &self.devices[index];
+        device.handle.close().await.unwrap();
+        let handle = self.reopen(device).open(device.store, |_| ()).await.unwrap();
+        handle.start_sync().await.unwrap();
+        self.devices[index].handle = handle;
     }
     /// Open later joins and reopens with `migrations`, as an updated app does.
     pub fn update_app(&mut self, migrations: Vec<Migration>) {

@@ -48,7 +48,6 @@ fn reload(
             .map(|snapshot| coven_database_transactions::SnapshotSource::Stored {
                 id: id(Audience::Store),
                 input: snapshot,
-                author: crate::test_support::snapshots::author(),
             })
             .collect(),
         slots: vec![],

@@ -39,6 +39,15 @@ pub fn available(steps: &BTreeMap<u32, ReceivedMigration>, from: u32, to: u32) -
         .all(|(_, step)| matches!(step.old_writes, OldWrites::Convert(_)))
 }
 
+/// Whether a late write at `version` converts: the first breaking step after it
+/// has a converter.
+pub fn converts(steps: &BTreeMap<u32, ReceivedMigration>, version: u32) -> bool {
+    steps
+        .range((std::ops::Bound::Excluded(version), std::ops::Bound::Unbounded))
+        .next()
+        .is_some_and(|(_, step)| matches!(step.old_writes, OldWrites::Convert(_)))
+}
+
 /// Convert `part`, written at version `from`, through each breaking step up to
 /// `to`.
 pub fn convert(

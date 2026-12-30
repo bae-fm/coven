@@ -1,5 +1,6 @@
-//! The authorship evidence of other members' writes (§9.6, D7, D9): each
-//! write's signed header and roots, and each audience part's leaves and proof.
+//! The authorship evidence a snapshot carries (§9.6, D7.5, D9): each
+//! write's signed header and roots, each audience part's leaves and proof,
+//! and what each raise's signer attested.
 
 macro_rules! coven_authorship_tables {
     ($visit:ident) => {
@@ -32,9 +33,27 @@ macro_rules! coven_authorship_tables {
             CREATE TABLE _coven_part_proofs (
                 write_id BLOB NOT NULL CHECK(length(write_id)=16),
                 audience TEXT NOT NULL,
+                first INTEGER NOT NULL,
                 proof BLOB NOT NULL,
                 hashes BLOB NOT NULL CHECK(length(hashes)%32=0),
-                PRIMARY KEY(write_id,audience)
+                PRIMARY KEY(write_id,audience,first)
+            ) STRICT, WITHOUT ROWID;
+        "
+        );
+        $visit!(
+            _coven_attestations,
+            "
+            CREATE TABLE _coven_attestations (
+                audience TEXT NOT NULL,
+                device BLOB NOT NULL CHECK(length(device)=8),
+                number BLOB NOT NULL CHECK(length(number)=8),
+                first INTEGER NOT NULL,
+                version INTEGER NOT NULL,
+                after INTEGER NOT NULL,
+                key BLOB NOT NULL CHECK(length(key)=16),
+                proof BLOB NOT NULL,
+                hashes BLOB NOT NULL CHECK(length(hashes)%32=0),
+                PRIMARY KEY(audience,device,number,first)
             ) STRICT, WITHOUT ROWID;
         "
         );

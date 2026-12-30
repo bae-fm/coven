@@ -65,12 +65,7 @@ async fn loading_reports_its_tables_then_its_slots() {
     clock.watch(watch);
     let reload = crate::test_support::reload(
         &b,
-        vec![(
-            id(Audience::Store),
-            prefix,
-            Cursor::new(snapshot.concat()),
-            crate::test_support::snapshots::author(),
-        )],
+        vec![(id(Audience::Store), prefix, Cursor::new(snapshot.concat()))],
         vec![stream(&after)],
         Arc::new(crate::test_utils::TestAuthorship),
     )

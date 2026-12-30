@@ -2,6 +2,7 @@
 //! The caller stages records and supplies the applied write metadata to merge.
 
 use crate::admin::SnapshotId;
+use crate::authorship::Evidence;
 use crate::encode_frame_with;
 use crate::error::{require, Error, Rule};
 use crate::kinds;
@@ -91,7 +92,7 @@ pub fn frame_section(frame: &[u8]) -> Option<usize> {
 
 /// One bounded record in a snapshot, using the owners' logical identities.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SnapshotRecord<E = crate::authorship::WriteEvidence> {
+pub enum SnapshotRecord<E = crate::authorship::Evidence> {
     /// Applied write metadata, before any row needing it is decoded.
     Write(AppliedWrite),
     /// A synced column.
@@ -106,7 +107,8 @@ pub enum SnapshotRecord<E = crate::authorship::WriteEvidence> {
     Authored(AuthoredRecord),
     /// A row's selected original creation (§9.6).
     Creation(crate::authorship::Creation),
-    /// Another member's write header, roots and openings in this audience.
+    /// A write's header, roots and openings in this audience, or openings of
+    /// what a raise's signer attested.
     Evidence(E),
     /// Original signed admin slots, including creation; store snapshots only.
     Admin(crate::floor::OriginalSlot),
@@ -143,7 +145,7 @@ impl SnapshotRecord {
     /// Retain decoded records while replacing wire evidence with its checked form.
     pub fn try_map_evidence<E, X>(
         self,
-        prepare: impl FnOnce(crate::authorship::WriteEvidence) -> Result<E, X>,
+        prepare: impl FnOnce(crate::authorship::Evidence) -> Result<E, X>,
     ) -> Result<SnapshotRecord<E>, X> {
         Ok(match self {
             Self::Write(value) => SnapshotRecord::Write(value),
@@ -259,7 +261,7 @@ impl SnapshotRecord {
     /// within `part`, the part record before it.
     fn key(&self, part: Option<&crate::write::WriteHeader>) -> Result<RecordKey, Error> {
         Ok(match self {
-            Self::Write(v) => RecordKey::Write(v.id),
+            Self::Write(v) => RecordKey::Write(v.id, 0),
             Self::Column(v) => RecordKey::Column(v.clone()),
             Self::Merge(v) => RecordKey::Row(v.state.row().clone()),
             Self::Loss(v) => RecordKey::Loss(v.key()),
@@ -272,7 +274,10 @@ impl SnapshotRecord {
                 RecordKey::Authored(part.position, Some(v.record.row().clone()))
             }
             Self::Creation(v) => RecordKey::Row(v.row.clone()),
-            Self::Evidence(v) => RecordKey::Write(v.write),
+            Self::Evidence(Evidence::Write(v)) => RecordKey::Write(v.write, v.proof.first()),
+            Self::Evidence(Evidence::Attestation(v)) => {
+                RecordKey::Attestation(v.snapshot.device, v.snapshot.number, v.proof.first())
+            }
             Self::Admin(v) | Self::KeyCopy(v) | Self::Announcement(v) => RecordKey::Slot(v.slot),
             Self::Claim(v) => RecordKey::Device(v.device),
         })
@@ -284,7 +289,10 @@ impl SnapshotRecord {
             Self::Write(v) => {
                 require(v.slot.get() <= h.covers, "snapshot write slot", Rule::Coverage)
             }
-            Self::Column(_) | Self::Evidence(_) | Self::Claim(_) => Ok(()),
+            Self::Column(_) | Self::Claim(_) | Self::Evidence(Evidence::Write(_)) => Ok(()),
+            Self::Evidence(Evidence::Attestation(v)) => {
+                require(v.snapshot.audience == h.id.audience, "snapshot audience", Rule::Audience)
+            }
             Self::Loss(v) => {
                 audience(&v.row)?;
                 if let LossCause::Excluded { version, .. } = v.cause {
@@ -375,7 +383,9 @@ impl SnapshotRecord {
                 Vec::new(),
             ),
             Self::Creation(v) => (Vec::new(), vec![v.write, v.creator.write]),
-            Self::Evidence(v) => (Vec::new(), vec![v.write]),
+            Self::Evidence(Evidence::Write(v)) => (Vec::new(), vec![v.write]),
+            // Its leaves name writes the merge rows and creations name.
+            Self::Evidence(Evidence::Attestation(_)) => (Vec::new(), Vec::new()),
             Self::Authored(AuthoredRecord::Part(v)) => (Vec::new(), vec![v.header.position]),
             Self::Authored(AuthoredRecord::Change(v)) => {
                 let verdict = match &v.verdict {
@@ -400,7 +410,11 @@ impl SnapshotRecord {
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum RecordKey {
     Row(RowId),
-    Write(WriteId),
+    /// An applied write, or one of its evidence records by the first leaf it
+    /// opens.
+    Write(WriteId, u64),
+    /// An attestation's record by its raise snapshot and first opened leaf.
+    Attestation(coven_foundation::id_source::DeviceId, u64, u64),
     Column(SyncedColumn),
     Loss((RowId, u64, LossIdentity, bool, u8, Option<WriteId>)),
     /// A part by its write, then each of its changes by row.

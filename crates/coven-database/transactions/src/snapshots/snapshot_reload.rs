@@ -3,7 +3,7 @@ use crate::{BoundaryCoverage, IncomingSlot};
 use coven_database_base::StoreState;
 use coven_database_domains::OperationUpdate;
 use coven_format::admin::{SnapshotId, StoreChange};
-use coven_foundation::id_source::{DeviceId, MemberId, ObjectId};
+use coven_foundation::id_source::{DeviceId, ObjectId};
 use coven_merge::{Audience, Slot};
 use std::collections::BTreeSet;
 
@@ -15,8 +15,6 @@ pub enum SnapshotSource<R> {
         id: SnapshotId,
         /// Its staged records, from a body that authenticated (§16.2).
         input: R,
-        /// Member whose key signed the body.
-        author: MemberId,
     },
     /// History starts empty after the slot given: slot zero, or a floor's `at`
     /// for a circle the floor leaves unnamed because it holds no part (§16.4).
@@ -57,6 +55,6 @@ pub struct SnapshotReload<R, W> {
     /// it (§18.3). The slot beside each is the one its rows are counted
     /// through: the coverage of the snapshot the load leaves unloaded.
     pub rebuilds: Vec<(Audience, u64)>,
-    /// Authentication of other members' write evidence.
+    /// Authentication of the snapshots' evidence.
     pub authorship: std::sync::Arc<dyn coven_database_domains::Authorship>,
 }

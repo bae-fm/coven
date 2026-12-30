@@ -3661,6 +3661,34 @@ member who created the row, never from an app column the app could change.
   value, schema conversion and snapshots. Renaming a table or key doesn't make the
   migration's author the row's creator.
 
+**A snapshot proves it.** A device that loads a snapshot has no writes to check,
+so the snapshot carries signed evidence of who created each row of an owner
+table and who set each of its present cells ([format.md
+D7.5](format.md#d75-write-evidence-section-6)). The snapshot's signer gets no
+exception, not even for their own rows. Dan joins the Household from Ana's
+snapshot, after the slots it covers are gone, and later writes the next snapshot
+himself. Dan can prove what Ana made only because her snapshot carried the
+evidence. A device that loaded a snapshot can write one that loads, as long as
+each present cell shows what a raise attested, or what its write signed, read
+through later renames and the app's converters (§18.6)
+([`loaded_device_writes_next`](proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean)).
+
+**A table that gets owners later.** Ana's app version 2 declares notes
+`owner_only()`, a breaking change (§18.1). Before it, any member could change a
+note, and Dan's phone, which loaded an old snapshot, has no signed evidence of
+who made each one. A loader of a later snapshot of the raised store would refuse
+it without a statement it can check. So the member whose device raises the store
+states it: the raise's snapshot says who created each note and set each cell so
+far, and the raise's announcement, which they sign, fixes that statement.
+Members trust the signer of a raise for exactly this: who created each row and
+set each present cell of the tables the raise gives owners, as of the raise's
+snapshot. That signer can name any member there, themselves included, and every
+device takes it. They can't change the statement afterwards, and it says nothing
+about a table that already had owners. Each later snapshot carries it on, and a
+loader checks it against the announcement, so a later snapshot's signer can't
+change it either
+([`owner_true`](proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean)).
+
 **Who counts as an admin.** A write's author counts as an admin when their
 member holds the admin role in the state just before the write's slot: the state
 that admin entries are judged against (§10.2), not the state the author had
@@ -7015,7 +7043,9 @@ consumed without effect, such as refused writes. A snapshot holds:
   back, or refused data could become an accepted source. The values a change
   replaced, and the sources it named, are not kept: only judging it read them.
   A record no write can still name is forgotten, and no snapshot holds it
-  (§16.7).
+  (§16.7);
+- for owner tables, the evidence of who created each row and set each present
+  cell, whoever signs the snapshot (§9.6).
 
 A store snapshot also holds the signed admin entries, key copies and
 announcements needed to know who was a member when, which keys exist, and which
@@ -7054,7 +7084,8 @@ A snapshot becomes usable in three steps, each one recorded before it happens:
 2. it uploads the snapshot's fixed bytes;
 3. it claims a slot announcing it, naming its path, its coverage, its breaking
    version (§16.3) and its purpose: ordinary, a schema raise (§18.3) or a reset
-   (§19.4).
+   (§19.4). A raise's also names the root of what its signer attests of the
+   tables the raise gives owners (§9.6).
 
 So an announcement that counts always names a body already in storage. An upload
 never announced supplies no coverage. If the operation that made it can't
@@ -7830,10 +7861,12 @@ has a stop slot, say 31, and:
   Stored files leave the device out, since its queued writes protect what they
   name locally; here its queued writes will be judged on this device when
   they land, so they count;
-- the change isn't another member's creation of a row that section 5 lists
+- the change isn't the creation of a row of an owner table that section 5 lists
   ([format.md D7.4](format.md#d74-creations-section-5)): a snapshot proves
-  that member's authorship of an owned row from it
-  ([D7.5](format.md#d75-write-evidence-section-6)).
+  who made an owned row from it
+  ([D7.5](format.md#d75-write-evidence-section-6)). Ana creates note 42 and
+  later deletes it: once every device has written past the delete, the records
+  of her edits go, and the record of her creating it stays.
 
 The reason: a device's writes land in the order it numbered them, and reads
 never go back (§7.1). Once Ben's phone has landed a write that read through
@@ -7848,8 +7881,8 @@ or not, or never names the change
 [`genuine_names_no_stopped`](proofs/merge/CovenMerge/ForgetEdits.lean)).
 
 **What goes with it.** The change's verdict goes with its record. A write's
-part header goes once its last kept record in that audience has gone, and
-another member's write loses its signed header once no part of it is held.
+part header goes once its last kept record in that audience has gone, and a
+write loses its signed header once no part of it is held.
 
 A write's applied-write entry, which holds its timestamp, slot and
 `read_through`, and its plaintext header go on their own test. Most things
@@ -7897,11 +7930,11 @@ still gets a verdict naming write 7, and a snapshot carrying that verdict
 covers write 7 by Ana's write 8 in its section 0
 ([format.md D7.1](format.md#d71-writes-and-merge-records-sections-0-to-2)).
 
-A part of another member's write that this device received whole keeps its
-leaf hashes, and a snapshot opens a leaf by its place among the part's
-records ([format.md D7.5](format.md#d75-write-evidence-section-6)). So that
-part's records go together, once every one of them
-can, and its leaf hashes with them.
+A part that this device received whole keeps its leaf hashes, and a snapshot
+opens a leaf by its place among the part's records
+([format.md D7.5](format.md#d75-write-evidence-section-6)). So that part's
+records go together, once every one of them can, and its leaf hashes with
+them.
 
 **Where it runs.** In the transaction that applies a slot, after its writes are
 judged. It deletes only what no write can still name, so no state is wrong
@@ -10732,6 +10765,14 @@ old-schema write 9, already tried, arrives after the raise and creates a note.
   Ben's write 11, made after his reload, uses the announced state; having read 9
   and 10 doesn't exclude it.
 
+**A converted value in a later snapshot.** The note that converter made from 9
+can show values Ben never signed. A snapshot of an owner table proves such a
+value by opening the signed leaves of the change the converter read, and its
+loader converts them again
+([format.md D7.5](format.md#d75-write-evidence-section-6)). So a released
+converter keeps giving the same result for the same change: a loader whose
+converter gives another value refuses the snapshot.
+
 Loading the established snapshot replaces values another device's local
 migration computed; those never become shared lost values. Ordinary excluded
 writes keep their original values as lost values, judged the same way by every
@@ -13250,9 +13291,10 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_authored_admissions` | this device's verdict on each original change it keeps as source evidence, once it has judged it (§9.5) |
 | `_coven_forgotten` | the slot through which this device has looked at every kept record that stopped being current and every applied-write entry, so each slot looks only at those past it, and the latest stamped entry at or below it, which stays; a reload or a dropped table or column clears it, since records and entries it passed can come back or lose what kept them (§16.7) |
 | `_coven_unnamed_writes` | the applied writes something stopped naming since the last applied slot: a merge row's cell or generation that moved to another write, a lost value that went, the counted state let go, a device's last landed write a later one replaced. The next applied slot looks at each again (§16.7) |
-| `_coven_write_evidence` | each write's signed header evidence, its cleartext prefix, sealed header chunk, part roots and header signature, for a write by a member other than this device's own: a snapshot this device writes proves another member's authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-6)). Its own member's writes keep none. The narrowing is by member, not by `owner_only()` table: declaring one is a breaking change, whose raise snapshot carries evidence for rows another member created before it (§18.1) |
-| `_coven_part_leaves` | the leaf hashes of each part this device received whole, for the same writes, so a later snapshot opens the leaves it needs ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
-| `_coven_part_proofs` | each opening a loaded snapshot proved for the same writes, with its leaf hashes, which this device's own later snapshot prunes and carries on ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
+| `_coven_write_evidence` | each write's signed header evidence, its cleartext prefix, sealed header chunk, part roots and header signature, this device's own member's writes included: a snapshot this device writes proves authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
+| `_coven_part_leaves` | the leaf hashes of each part this device received whole, so a later snapshot opens the leaves it needs ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
+| `_coven_part_proofs` | each opening a loaded snapshot proved, and every leaf of a received late write's part that the app's converters change, with the hashes to check them, which this device's own later snapshot prunes and carries on ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
+| `_coven_attestations` | the openings of each applied raise's attestation that this device loaded from a snapshot, with their leaf hashes, the key that hashes them and the versions the raise moved between, which its later snapshots prune and carry on (§9.6). The next loaded snapshot of the audience replaces them |
 | `_coven_migration_records` | this device's own migration write's row changes, whole, which its marker's slot applies, since the marker carries none (§18.4), until a loaded snapshot replaces them (§18.5) |
 | `_coven_slot_records` | the original signed admin, admission and key-copy slots, and each announcement slot this device accepted and still keeps, which store snapshots carry and history is rebuilt from when the store opens ([format.md D7.6](format.md#d76-original-slots-sections-7-to-9)). A refused announcement has none (§16.1), and a forgotten one's goes (§16.8) |
 | `_coven_absent_snapshots` | each snapshot whose body this device confirmed absent, by its deletion or by a read that found nothing, while an announcement it keeps names it: retention and file deletion skip it (§16.6, §17.10). The row goes with its last announcement (§16.8) |
@@ -15673,6 +15715,12 @@ Write-ups explain each model and state its assumptions:
 | Reset, breaking-raise and newly-readable-circle reloads refuse a commit containing the affected audience's part; an ordinary reload admits commits to followed audiences | `affected_commit_refused`, `ordinary_commit_allowed` | `proofs/sequence/CovenSequence/QueueReload.lean` | §2.1, §16.5 |
 | The queue model refuses commits during reset, breaking-raise and newly-readable-circle reloads; ordinary reloads accept them | `reloading_blocks_commit`, `ordinary_reload_accepts` | `proofs/queue/CovenQueue/Verdicts.lean` | §16.5 |
 | *Body.* Keeping queued writes and applying the eligible ones once doesn't make their outcome equal to writes made after the reload installs: an unread reset ignores them, a breaking migration can bring a conflicting key, a newly readable circle changes authorization and key checks | `reset_counterexample`, `breaking_raise_counterexample`, `newly_readable_counterexample` | `proofs/sequence/CovenSequence/QueueReloadExamples.lean` | §2.1, §16.5 |
+| *Body.* A device that loaded an accepted snapshot writes one that loads, whoever signed the one it loaded, after it received writes, forgot records and raised, and whenever a table got its owners, assuming each present cell shows what a raise attested or what a loader reads from what its write signed | `loaded_device_writes_next`, `device_proves`, `attestation_proves` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §9.6, §16.2, §16.7 |
+| *Body.* A claim a loader accepts in a table with owners is read from leaves of one tree that the write it names signed, or that the signer of a raise that gave the table its owners attested, with unforgeable roots assumed | `owner_true` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §9.6, §16.2 |
+| *Body.* A run of one change's leaves with no leaf of that change beside it is the whole change | `bounded_run_is_whole` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §18.6 |
+| *Body.* In openings that claim one tree shape, a run of positions of one change's leaves, bounded by an end of the claimed tree or a position of no such change, is the whole change in the signed tree | `claimed_run_is_whole` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §18.6 |
+| Pruning a multiproof a device holds keeps its root and leaves open exactly the kept leaves it had open | `retain_root`, `retain_revealed` | `proofs/storage/CovenStorage/RowAuthorship.lean` | §16.2 |
+| Multiproofs that claim one tree shape and reach the signed root keep the signed tree's order of their opened leaves, its neighbours and its ends | `opened_stands`, `stands_first`, `stands_next`, `stands_last` | `proofs/storage/CovenStorage/RowAuthorship.lean` | §16.2 |
 | Installing a snapshot and running the removal rules only over the rows with a reason of their own, both rows of each rival claim and the rows referencing those, gives the merged state, rows shown and taken out, and lost-value records that applying every write from the start gives; a region without the earlier of two rival claims shows the later one, which the rules take out | `install_removal`, `install_view`, `install_replays`, `install_entry_replays`, `Releases.without_rival`; write-up B20 | `proofs/merge/CovenMerge/Install.lean`; [`proofs/merge.md`](proofs/merge.md#b20-installing-a-snapshot) | §8.4, §16.5 |
 | *Body.* A region without a file row whose track is taken out, a row with no reason of its own, shows it | `Releases.without_children` | `proofs/merge/CovenMerge/Install.lean` | §16.5 |
 | *Body.* A region without a row that a part of its schema fails on with an SQL error shows it | `Unanswered.without_unanswered` | `proofs/merge/CovenMerge/Install.lean` | §16.5 |

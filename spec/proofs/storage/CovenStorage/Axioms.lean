@@ -131,6 +131,13 @@ import CovenStorage
 #print axioms CovenStorage.RowAuthorship.revealed_authentic
 #print axioms CovenStorage.RowAuthorship.snapshot_authorship
 #print axioms CovenStorage.RowAuthorship.prune_root
+#print axioms CovenStorage.RowAuthorship.retain_root
+#print axioms CovenStorage.RowAuthorship.retain_revealed
+#print axioms CovenStorage.RowAuthorship.opened_bounded
+#print axioms CovenStorage.RowAuthorship.opened_stands
+#print axioms CovenStorage.RowAuthorship.stands_first
+#print axioms CovenStorage.RowAuthorship.stands_last
+#print axioms CovenStorage.RowAuthorship.stands_next
 #print axioms CovenStorage.RowAuthorship.multiproof_complete
 #print axioms CovenStorage.RowAuthorship.prune_covers
 #print axioms CovenStorage.RowAuthorship.multiproof_minimal

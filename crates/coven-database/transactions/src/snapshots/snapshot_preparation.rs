@@ -4,16 +4,10 @@ use coven_database_base::snapshot_error::invalid;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_metadata::MetadataFailure;
 use coven_database_base::DbError;
-use coven_database_domains::history::authorship::Authorship;
+use coven_database_domains::history::authorship::{Authenticated, Authorship};
 use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
 use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
 use std::collections::VecDeque;
-
-/// What a snapshot keeps of the writes its rows name.
-pub struct PreparedEvidence {
-    pub(crate) original: coven_format::authorship::WriteEvidence,
-    pub(crate) verified: coven_database_domains::history::authorship::AuthenticatedEvidence,
-}
 
 /// A staged snapshot ready to install. Its evidence is authenticated, in
 /// staged order; its other records stay on the input connection.
@@ -21,7 +15,7 @@ pub struct PreparedSnapshot<'a> {
     db: &'a StoreSql,
     staging: i64,
     header: SnapshotHeader,
-    evidence: VecDeque<PreparedEvidence>,
+    evidence: VecDeque<Authenticated>,
     /// The first record staging found failing the loader's checks, and its
     /// section.
     refusal: Option<(usize, DbError)>,
@@ -52,12 +46,9 @@ pub fn prepare<'a>(
             let SnapshotRecord::Evidence(original) = record else {
                 return Err(invalid("staged evidence is another record"));
             };
-            let verified = coven_database_domains::history::authorship::authenticate(
-                authorship,
-                &header.id.audience,
-                &original,
-            )?;
-            evidence.push_back(PreparedEvidence { original, verified });
+            evidence.push_back(coven_database_domains::history::authorship::authenticate(
+                authorship, &header.id, original,
+            )?);
             Ok::<_, DbError>(())
         },
     )?;
@@ -110,7 +101,7 @@ impl PreparedSnapshot<'_> {
         &mut self,
         sections: std::ops::RangeInclusive<usize>,
         oracle: &SnapshotMetadata<'_>,
-        mut consume: impl FnMut(SnapshotRecord<PreparedEvidence>) -> Result<(), DbError>,
+        mut consume: impl FnMut(SnapshotRecord<Authenticated>) -> Result<(), DbError>,
     ) -> Result<(), DbError> {
         let evidence = &mut self.evidence;
         self.db.for_each(

@@ -815,6 +815,7 @@ fn a_raise_or_reset_of_a_deleted_circle_finds_its_target_gone() {
                 breaking_version: 0,
                 purpose,
                 digest: [slot.get() as u8; 32],
+                attests: None,
             },
         );
         slot
@@ -834,6 +835,38 @@ fn a_raise_or_reset_of_a_deleted_circle_finds_its_target_gone() {
     }
 }
 
+/// One snapshot id announced twice: the statement of the announcement an
+/// applied raise names is the one that counts (format D7.5).
+#[test]
+fn the_applied_raises_announcement_of_a_snapshot_counts() {
+    let mut history = History::default();
+    let snapshot = coven_format::admin::SnapshotId {
+        audience: Audience::Store,
+        device: DeviceId(1),
+        number: 1,
+    };
+    for (at, root) in [(4, 1), (5, 2)] {
+        history.announcements.insert(
+            slot(at),
+            SnapshotAnnouncement {
+                snapshot: snapshot.clone(),
+                covers: 3,
+                breaking_version: 2,
+                purpose: Purpose::Raise(2),
+                digest: [7; 32],
+                attests: Some([root; 32]),
+            },
+        );
+    }
+    let root = |history: &History| {
+        let raise = history.attesting_raise(&snapshot).unwrap().unwrap();
+        (raise.root[0], raise.applied)
+    };
+    assert_eq!(root(&history), (1, false));
+    history.activated.insert(slot(5));
+    assert_eq!(root(&history), (2, true));
+}
+
 #[test]
 fn a_floor_keeps_the_schema_and_reset_selected_at_its_own_prefix() {
     let mut history = History::default();
@@ -847,6 +880,7 @@ fn a_floor_keeps_the_schema_and_reset_selected_at_its_own_prefix() {
         covers: 10,
         breaking_version: 0,
         digest: [7; 32],
+        attests: None,
     };
     let prepared = SnapshotAnnouncement {
         snapshot: coven_format::admin::SnapshotId { number: 2, ..ordinary.snapshot.clone() },
@@ -854,6 +888,7 @@ fn a_floor_keeps_the_schema_and_reset_selected_at_its_own_prefix() {
         covers: 12,
         breaking_version: 0,
         digest: [8; 32],
+        attests: None,
     };
     history.boundaries.push(coven_database::BoundaryCoverage {
         boundary: coven_database::Boundary::Reset {

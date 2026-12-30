@@ -25,6 +25,10 @@ pub struct WriteSchema {
     pub conversions: BTreeMap<u32, crate::received_migration::ReceivedMigration>,
     /// The file namespaces this open declares (§17.1).
     pub namespaces: Vec<crate::Namespace>,
+    /// For each `owner_only()` table that had none before a breaking
+    /// migration, by its name now, the newest version that gave it its
+    /// owners (§18.1).
+    pub owners_since: BTreeMap<String, u32>,
 }
 
 impl WriteSchema {
@@ -67,6 +71,7 @@ impl WriteSchema {
             rules,
             conversions: BTreeMap::new(),
             namespaces: Vec::new(),
+            owners_since: BTreeMap::new(),
         };
         Ok(result)
     }
@@ -109,6 +114,14 @@ impl WriteSchema {
             .iter()
             .find(|d| d.name.eq_ignore_ascii_case(table))
             .map_or(crate::WritePermission::Anyone, |d| d.permission)
+    }
+
+    /// The schema version from which `table`'s rows have owners, when it is
+    /// an `owner_only()` table: zero for one that has had them since it
+    /// began to sync.
+    pub fn owned_since(&self, table: &str) -> Option<u32> {
+        (self.permission(table) == crate::WritePermission::Owner)
+            .then(|| self.owners_since.get(table).copied().unwrap_or(0))
     }
 
     /// A declared namespace by name.

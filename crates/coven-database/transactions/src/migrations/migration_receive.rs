@@ -7,6 +7,7 @@ use coven_database_base::received_migration::ReceivedMigration;
 use coven_database_base::schema::Schema;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
+use coven_database_base::{SyncedTable, WritePermission};
 use sqlive::rusqlite::params;
 use std::collections::BTreeMap;
 
@@ -63,6 +64,48 @@ pub fn read(
             ))
         })
         .collect()
+}
+
+/// For each `owner_only()` table of `tables` that had no owners before one of
+/// the breaking steps, by its name in `tables`, the newest version that gave
+/// it its owners: the step before which `starts_from` declares it without
+/// `owner_only()`. A table absent there began to sync at that step or later,
+/// and each of its rows was written with the owners it has.
+pub fn owners_since(
+    tables: &[SyncedTable],
+    migrations: &[Migration],
+    steps: &BTreeMap<u32, ReceivedMigration>,
+) -> Result<BTreeMap<String, u32>, DbError> {
+    let mut since = BTreeMap::new();
+    for table in tables.iter().filter(|t| t.permission == WritePermission::Owner) {
+        let mut name = table.name.clone();
+        for (version, step) in steps.iter().rev() {
+            let Some((before, _)) =
+                step.names.tables.iter().find(|(_, after)| after.eq_ignore_ascii_case(&name))
+            else {
+                break;
+            };
+            let migration = migrations
+                .iter()
+                .find(|m| m.version == *version)
+                .ok_or(DbError::DamagedDatabase)?;
+            match migration
+                .starts_from
+                .iter()
+                .find(|declared| declared.name.eq_ignore_ascii_case(before))
+            {
+                Some(declared) if declared.permission == WritePermission::Owner => {
+                    name.clone_from(before);
+                }
+                Some(_) => {
+                    since.insert(table.name.clone(), *version);
+                    break;
+                }
+                None => break,
+            }
+        }
+    }
+    Ok(since)
 }
 
 /// Fill this domain's tables from the rows of the plan audit's `fixture`

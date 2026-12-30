@@ -4,8 +4,10 @@ use coven_database::{
     *,
 };
 use coven_format::{
+    authorship::{Evidence, Leaf},
     merge_fields,
     sequence::SlotHeader,
+    snapshot::SnapshotRecord,
     snapshot_rows::{AuthoredRecord, ChangeVerdict},
     value::Value as Scalar,
     write::WriteRecord,
@@ -397,7 +399,7 @@ async fn a_forgotten_write_is_still_known_by_number() {
     )
     .await;
     let (_target_store, target) = store().await;
-    let (expected, prefix, plaintext, _) = snapshot.input();
+    let (expected, prefix, plaintext) = snapshot.input();
     coven_database::test_support::snapshots::load_one(&target, expected, prefix, plaintext)
         .await
         .unwrap();
@@ -440,13 +442,86 @@ async fn a_record_outlives_its_writes_entry() {
     )
     .await;
     let (_target_store, target) = store().await;
-    let (expected, prefix, plaintext, _) = snapshot.input();
+    let (expected, prefix, plaintext) = snapshot.input();
     coven_database::test_support::snapshots::load_one(&target, expected, prefix, plaintext)
         .await
         .unwrap();
     assert_eq!(kept(&target, id(BEN, 2))[0], 1);
     target.close().await.unwrap();
     db.close().await.unwrap();
+}
+
+/// Ben makes row 1, edits it and deletes it, and Ben and Cleo both write past
+/// the delete.
+async fn created_and_deleted(db: &StoreDatabase) {
+    let writers = &[BEN, CLEO];
+    let created = id(BEN, 1);
+    land(db, 1, insert(created, 1, 0, 1), writers).await;
+    land(db, 2, update(id(BEN, 2), 2, 1, created, created), writers).await;
+    land(db, 3, delete(id(BEN, 3), 3, 2, created, id(BEN, 2)), writers).await;
+    land(db, 4, insert(id(BEN, 4), 4, 3, 2), writers).await;
+    land(db, 5, insert(id(CLEO, 1), 5, 4, 3), writers).await;
+}
+
+/// In a table with no owners no snapshot proves who made a row, so the record
+/// of a deleted row's creation goes with the rest (§16.7).
+#[tokio::test]
+async fn a_deleted_rows_creation_is_forgotten_in_a_table_without_owners() {
+    let (_store, db) = store().await;
+    created_and_deleted(&db).await;
+    assert_eq!(kept(&db, id(BEN, 1)), [0; 5]);
+    db.close().await.unwrap();
+}
+
+/// This device is Ben's member's too. Ben's device makes row 1 in an owner
+/// table, edits it and deletes it, and both writers write past the delete. No
+/// write is current in the first insert any more, but its record proves who
+/// made the row, so it stays, and the next snapshot this device writes shows
+/// the creation (format D7.5).
+#[tokio::test]
+async fn an_own_creation_keeps_its_record_after_its_cells_are_gone() {
+    let store = TestStore::new();
+    let owned = || vec![SyncedTable::new("rows", RowIdentity::SharedKey).owner_only()];
+    let db = store.schema(owned(), SCHEMA).await.unwrap();
+    register(&db);
+    TestStore::register(&db, store.device(), 2);
+    let created = id(BEN, 1);
+    created_and_deleted(&db).await;
+    // The edit's record goes; the creating write's stays with its evidence.
+    assert_eq!(kept(&db, id(BEN, 2)), [0; 5]);
+    assert_eq!(kept(&db, created), [1; 5]);
+    let snapshot = coven_database::test_support::snapshots::capture(
+        &db,
+        coven_database::test_support::snapshots::id(Audience::Store),
+    )
+    .await;
+    let proven =
+        coven_database::test_support::snapshots::decode(&snapshot).1.into_iter().any(|record| {
+            match record {
+                SnapshotRecord::Evidence(Evidence::Write(evidence))
+                    if evidence.write == created =>
+                {
+                    evidence
+                        .proof
+                        .opened()
+                        .unwrap()
+                        .iter()
+                        .any(|leaf| matches!(leaf, Leaf::Creation { .. }))
+                }
+                _ => false,
+            }
+        });
+    assert!(proven);
+    let target_store = TestStore::new();
+    let target = target_store.schema(owned(), SCHEMA).await.unwrap();
+    register(&target);
+    let (expected, prefix, plaintext) = snapshot.input();
+    coven_database::test_support::snapshots::load_one(&target, expected, prefix, plaintext)
+        .await
+        .unwrap();
+    for db in [db, target] {
+        db.close().await.unwrap();
+    }
 }
 
 /// Ben's and Cleo's writes, each with the slot it lands in: Cleo replaces
