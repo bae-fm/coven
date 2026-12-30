@@ -117,8 +117,8 @@ pub struct SnapshotAnnouncement {
     pub purpose: Purpose,
     /// SHA-256 of the complete sealed snapshot object.
     pub digest: [u8; 32],
-    /// The root of what a raise's signer attests of the tables the raise
-    /// gives owners (D7.5); absent when it attests nothing.
+    /// The root of what a raise's signer attests (D7.5); absent when it
+    /// attests nothing.
     pub attests: Option<[u8; 32]>,
 }
 wire_struct!(SnapshotAnnouncement, snapshot, covers, breaking_version, purpose, digest, attests);

@@ -54,7 +54,8 @@ pub struct Written {
 }
 
 /// Write the snapshot `id`. `attester` is given for a raise's snapshot, whose
-/// signer attests the claims of the tables the raise gives owners.
+/// signer attests the claims of the tables the raise gives owners and those of
+/// its own migration writes.
 pub fn write<E>(
     db: &StoreSql,
     call: &StoreCall<'_>,

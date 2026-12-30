@@ -17,6 +17,9 @@ use coven_sync::test_support::app_updates;
 use coven_sync::test_support::group::{Device, Group};
 use coven_sync_sequence::test_support::MadeStores;
 
+#[path = "owned_rows_in_migrations/later_snapshots.rs"]
+mod later_snapshots;
+
 /// The titles in the owner table, and those in the admin table.
 const CARDS: &str = "SELECT title FROM cards ORDER BY id";
 const RULES: &str = "SELECT title FROM rules ORDER BY id";
@@ -35,14 +38,8 @@ fn tables() -> Vec<SyncedTable> {
 /// A breaking migration that changes a cell of each row.
 const UPPER: &str = "UPDATE cards SET title=upper(title); UPDATE rules SET title=upper(title)";
 
-/// Open the installation in `temp` with the app before the breaking migration
-/// `breaking`, or with the one that runs it.
-async fn open(
-    group: &Group,
-    temp: tempfile::TempDir,
-    identity: coven_crypto::MemberIdentity,
-    breaking: Option<&'static str>,
-) -> Device {
+/// The app's migrations, with the breaking one `breaking` once it runs it.
+fn migrations(breaking: Option<&'static str>) -> Vec<Migration> {
     let mut migrations = vec![
         Migration::addition(
             1,
@@ -61,12 +58,23 @@ async fn open(
     if let Some(sql) = breaking {
         migrations.push(Migration::breaking(3, "breaking", sql, OldWrites::Drop, tables()));
     }
+    migrations
+}
+
+/// Open the installation in `temp` with the app before the breaking migration
+/// `breaking`, or with the one that runs it.
+async fn open(
+    group: &Group,
+    temp: tempfile::TempDir,
+    identity: coven_crypto::MemberIdentity,
+    breaking: Option<&'static str>,
+) -> Device {
     let directory =
         StoreDirectories::new(temp.path().into(), HeardBugs::shared()).store_dir(&group.store);
     let database = DatabaseBuilder::new(directory, coven_database::test_utils::BUILD)
         .sync_functions(coven_sync_base::sync_functions())
         .synced_tables(tables())
-        .migrations(migrations)
+        .migrations(migrations(breaking))
         .open()
         .await
         .unwrap();

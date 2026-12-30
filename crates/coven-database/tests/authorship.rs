@@ -1,7 +1,7 @@
 //! Who authored each change, and how a snapshot's authorship evidence is checked.
 use coven_database::test_support::lean::{insert, SCHEMA};
 use coven_database::test_support::snapshots::{
-    decode, frames, frames_for, id, load_one, load_raised, stream, SnapshotFrames,
+    decode, frames, frames_for, id, load_one, stream, SnapshotFrames,
 };
 use coven_database::test_support::TestStore;
 use coven_database::test_utils::TestAuthorship;
@@ -568,65 +568,6 @@ async fn a_reloaded_device_carries_the_same_evidence_on() {
     assert_eq!(evidence(&again), evidence(&snapshot));
     load(&again, again.concat()).await.unwrap();
     middle.close().await.unwrap();
-}
-
-/// A migration sets a cell of an owned row, and its changes have no leaves. A
-/// device that loaded the raise and then loads a circle alone still proves the
-/// cell in its own snapshot of the store.
-#[tokio::test]
-async fn a_load_of_a_circle_keeps_the_evidence_of_a_migrated_store() {
-    let migrations = || {
-        vec![
-            Migration::addition(1, "rows", SCHEMA),
-            Migration::breaking(
-                2,
-                "upper",
-                "UPDATE rows SET a=upper(a)",
-                coven_database_base::OldWrites::Drop,
-                owned(),
-            ),
-        ]
-    };
-    let ids = SequentialIds::new();
-    let stores: Vec<_> = (0..3).map(|_| TestStore::with_ids(&ids)).collect();
-    let migrating = source(&stores[0], &[insert(0, 0)]).await;
-    migrating.close().await.unwrap();
-    let migrating = stores[0].builder(owned(), migrations()).open().await.unwrap();
-    TestStore::register(&migrating, stores[0].device(), 1);
-    let raise = frames(&migrating, Audience::Store).await;
-    let loaded = stores[1].builder(owned(), migrations()).loading_store().open().await.unwrap();
-    load_raised(&loaded, &raise).await;
-    let circle = coven_foundation::id_source::CircleId(uuid::Uuid::from_u128(11));
-    stores[1].join_circle(&loaded, circle);
-    let mut reload = coven_database::test_support::reload::<Cursor<Vec<u8>>, std::io::Empty>(
-        &loaded,
-        vec![],
-        vec![],
-        std::sync::Arc::new(TestAuthorship),
-    )
-    .await;
-    reload.snapshots = vec![
-        coven_database_transactions::SnapshotSource::Current(Audience::Store),
-        coven_database_transactions::SnapshotSource::Empty(Audience::Circle(circle), reload.target),
-    ];
-    loaded
-        .load_snapshots::<coven_database::test_support::pending::Record, _>(reload, None)
-        .await
-        .unwrap();
-    let again = frames(&loaded, Audience::Store).await;
-    assert_eq!(evidence(&again), evidence(&raise));
-    let joined = stores[2].builder(owned(), migrations()).loading_store().open().await.unwrap();
-    load_raised(&joined, &again).await;
-    let shown = joined
-        .read(|sql| {
-            Ok::<_, DbError>(sql.query("SELECT a FROM rows", [], |r| r.get::<_, String>(0))?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(shown, ["A0"]);
-    for database in [migrating, loaded, joined] {
-        database.close().await.unwrap();
-    }
 }
 
 #[tokio::test]

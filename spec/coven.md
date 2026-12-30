@@ -3803,13 +3803,19 @@ snapshot's signer can't change it either
 
 **What else members trust that signer for.** In a table that already had owners,
 and in an admin table, the raise's signer tells the other members what the
-migration did to the rows. A signer who lies could put values of their own into
-Ana's note 42. A loader accepts a claim that a migration write made a change
-from that write's signed header alone ([format.md
-D7.5](format.md#d75-write-evidence-section-6)), whichever member wrote it. So the
-signer could also name Ana's own migration write as the one that set the values,
-or theirs as the one that created the note, and so could the signer of a later
-snapshot. No snapshot proves who set a value in an admin table.
+migration did to the rows. Those changes are in the signer's migration writes,
+which sign no rows. So for an owner table the raise's snapshot attests each
+creation and present cell that names one of them, and a loader takes such a
+claim only from the attestation of a raise that the write's own device signed
+([format.md D7.5](format.md#d75-write-evidence-section-6)). A signer who lies
+could put values of their own into Ana's note 42, or say that their migration
+created it and so make themselves, or any member, its owner, once for each raise
+that follows a breaking migration of theirs. They can't say that another
+member's write set a value, and a later snapshot's signer can't change what a
+raise attested or add a claim to it
+([`migration_claim_attested`, `attested_before_owners_is_signers_migration`](proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean)).
+No snapshot proves who set a value in an admin table, or who deleted a row of an
+owner table.
 
 **Who counts as an admin.** A write's author counts as an admin when their
 member holds the admin role in the state just before the write's slot: the state
@@ -7449,8 +7455,9 @@ A snapshot becomes usable in three steps, each one recorded before it happens:
 2. it uploads the snapshot's fixed bytes;
 3. it claims a slot announcing it, naming its path, its coverage, its breaking
    version (§16.3) and its purpose: ordinary, a schema raise (§18.3) or a reset
-   (§19.4). A raise's also names the root of what its signer attests of the
-   tables the raise gives owners (§9.6).
+   (§19.4). A raise's also names the root of what its signer attests: who made
+   the rows of the tables the raise gives owners, and what its own migration did
+   in tables that had owners (§9.6).
 
 So an announcement that counts always names a body already in storage. An upload
 never announced supplies no coverage. If the operation that made it can't
@@ -8335,10 +8342,27 @@ creation's leaf while the creation is listed
 deletes it: the leaves of its cells go, and the leaf of her creating it stays.
 An entry that the queue gave releases no leaf, since the shared rows still show
 the cell. A part's leaf hashes go with the last leaf kept of it, and a write's
-signed header with its last part. A migration write has no leaves, and a device
-with a table that has owners keeps its signed header. To learn that no row names
-the write any more, the device would read each row of those tables, and a device
-makes one such write for each breaking version.
+signed header with its last part.
+
+**A migration write's signed header.** A migration write has no leaves, and a
+snapshot carries its header beside the attested claims that need it
+([format.md D7.5](format.md#d75-write-evidence-section-6)). A device keeps the
+header:
+
+- while an attestation that it keeps, of any audience, opens a leaf that names
+  the write;
+- for a migration write of its own, while an audience that it migrated is in its
+  own state (§18.5). Until that audience's raise is loaded no attestation names
+  the write, and the raise's snapshot has to carry the header. One migration
+  write covers the store and the circles, so Ben's phone still needs it for
+  Garden's raise after it has loaded the store's. A rebuild's marker is such a
+  write, and its device keeps no attestation from the rebuild itself.
+
+A load forgets each header that neither of these keeps. When Ben's raises land
+first, Ana's phone loads them and drops the header of her own migration write,
+which no history holds (§18.8). Another device's migration write arrives in its
+slot with no row changes, and a device keeps no header of it then: the raise's
+snapshot brings it.
 
 A write's applied-write entry, which holds its timestamp, slot and
 `read_through`, and its plaintext header go on their own test. Most things
@@ -11909,7 +11933,9 @@ devices only in her raise's snapshot (§18.4), which is never published, and
 loading Ben's snapshot replaces them on her phone. No history holds them, so a
 source in them counts as dropped (§9.5). Her edit becomes a lost value on every
 device, with her migration write as its dropped source. Waiting instead would
-stop her phone and every receiver for evidence no device has.
+stop her phone and every receiver for evidence no device has. No row on her
+phone names her migration write once it has loaded Ben's snapshot, so its later
+snapshots prove what Ben's raise attested (§9.6).
 
 Carol's new phone can join from a snapshot taken after Ana's marker landed and
 before her edit did. It holds neither the marker's header nor its changes: the
@@ -14355,11 +14381,12 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_migration_writes` | each migration write that landed or waits in this device's queue, with its `read_through` and its app's schema version: they tell what a write had read of an audience (§18.5) |
 | `_coven_forgotten_entries` | the slot through which this device has looked at every applied-write entry, and the latest stamped entry at or below it, which stays; a reload or a dropped table or column clears it, since entries it passed can come back or lose what kept them (§16.7) |
 | `_coven_unnamed_writes` | the applied writes something stopped naming since the last applied slot: a merge row's cell or generation that moved to another write, a lost value that went, the counted state let go, a device's last landed write a later one replaced. The next applied slot looks at each again (§16.7) |
-| `_coven_write_evidence` | the signed header evidence of each write that has a row in `_coven_part_leaves` or `_coven_part_proofs`, this device's own member's writes included: its cleartext prefix, sealed header chunk, part roots and header signature, its schema version, and whether it is a migration write. The row goes with the last of those rows. A device with a table that has owners also keeps the row of each migration write (§16.7). A snapshot this device writes proves authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
+| `_coven_write_evidence` | the signed header evidence of each write that has a row in `_coven_part_leaves` or `_coven_part_proofs`, this device's own member's writes included: its cleartext prefix, sealed header chunk, part roots and header signature, its schema version, and whether it is a migration write. The row goes with the last of those rows. A migration write has none of them, and its row stays while a claim of it can need it (§16.7). A snapshot this device writes proves authorship with it ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
 | `_coven_part_leaves` | the leaf hashes of each part this device received whole that has a leaf in `_coven_kept_leaves`, so a later snapshot opens the leaves it needs ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
 | `_coven_kept_leaves` | what each leaf of such a part is that a snapshot can need: a listed creation of an owned row, or a cell of a change that holds something of one (§16.7) |
 | `_coven_part_proofs` | each opening a loaded snapshot proved, and every leaf of a received late write's part that the app's converters change, with the hashes to check them, which this device's own later snapshot prunes and carries on ([format.md D7.5](format.md#d75-write-evidence-section-6)) |
 | `_coven_attestations` | the openings of each applied raise's attestation that this device loaded from a snapshot, with their leaf hashes, the key that hashes them and the versions the raise moved between, which its later snapshots prune and carry on (§9.6). The next loaded snapshot of the audience replaces them |
+| `_coven_attested_migrations` | the migration writes that the openings in `_coven_attestations` name, for each audience: the header of each stays in `_coven_write_evidence` (§16.7). Replaced with those openings |
 | `_coven_migration_records` | this device's own migration write's row changes, whole, which its marker's slot applies, since the marker carries none (§18.4), until a loaded snapshot replaces them (§18.5) |
 | `_coven_slot_records` | the original signed admin, admission and key-copy slots, and each announcement slot this device accepted and still keeps, which store snapshots carry and history is rebuilt from when the store opens ([format.md D7.6](format.md#d76-original-slots-sections-7-to-9)). A refused announcement has none (§16.1), and a forgotten one's goes (§16.8) |
 | `_coven_absent_snapshots` | each snapshot whose body this device confirmed absent, by its deletion, by a read that found nothing or by storage's answer that there is no object, while an announcement it keeps names it: retention and file deletion skip it (§16.6, §17.10). The row goes with its last announcement (§16.8) |
@@ -16800,8 +16827,9 @@ Write-ups explain each model and state its assumptions:
 | Reset, breaking-raise and newly-readable-circle reloads refuse a commit containing the affected audience's part; an ordinary reload admits commits to followed audiences | `affected_commit_refused`, `ordinary_commit_allowed` | `proofs/sequence/CovenSequence/QueueReload.lean` | §2.1, §16.5 |
 | The queue model refuses commits during reset, breaking-raise and newly-readable-circle reloads, and during a rebuild after a changed verdict, and doesn't model a bound upload's completion, which that rebuild's wait accepts; ordinary reloads accept commits | `reloading_blocks_commit`, `ordinary_reload_accepts` | `proofs/queue/CovenQueue/Verdicts.lean` | §16.5 |
 | *Body.* Keeping queued writes and applying the eligible ones once doesn't make their outcome equal to writes made after the reload installs: an unread reset ignores them, a breaking migration can bring a conflicting key, a newly readable circle changes authorization and key checks | `reset_counterexample`, `breaking_raise_counterexample`, `newly_readable_counterexample` | `proofs/sequence/CovenSequence/QueueReloadExamples.lean` | §2.1, §16.5 |
-| *Body.* A device that loaded an accepted snapshot writes one that loads, whoever signed the one it loaded, after it received writes, forgot records and raised, and whenever a table got its owners, assuming each present cell shows what a raise attested or what a loader reads from what its write signed | `loaded_device_writes_next`, `device_proves`, `attestation_proves` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §9.6, §16.2, §16.7 |
-| *Body.* A claim a loader accepts in a table with owners is read from leaves of one tree that the write it names signed, or that the signer of a raise that gave the table its owners attested, with unforgeable roots assumed | `owner_true` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §9.6, §16.2 |
+| *Body.* A device that loaded an accepted snapshot writes one that loads, whoever signed the one it loaded, after it received writes, forgot records, migrated and raised, and whenever a table got its owners, once no claim of its own migration writes waits for a raise, assuming each present cell shows what a raise attested or what a loader reads from what its write signed | `loaded_device_writes_next`, `device_proves`, `attestation_proves` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §9.6, §16.2, §16.7 |
+| *Body.* A claim a loader accepts in a table with owners is read from leaves of one tree that the write it names signed, or that the signer of a raise that speaks for the claim attested, with unforgeable roots assumed | `owner_true` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §9.6, §16.2 |
+| *Body.* A claim of a migration write that a loader accepts was attested by the signer of a raise, and a raise speaks for a claim of a table that it didn't give its owners only when the claim is of a migration write of its signer's device | `migration_claim_attested`, `attested_before_owners_is_signers_migration` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §9.6 |
 | *Body.* A run of one change's leaves with no leaf of that change beside it is the whole change | `bounded_run_is_whole` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §18.6 |
 | *Body.* In openings that claim one tree shape, a run of positions of one change's leaves, bounded by an end of the claimed tree or a position of no such change, is the whole change in the signed tree | `claimed_run_is_whole` | `proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean` | §18.6 |
 | Pruning a multiproof a device holds keeps its root and leaves open exactly the kept leaves it had open | `retain_root`, `retain_revealed` | `proofs/storage/CovenStorage/RowAuthorship.lean` | §16.2 |

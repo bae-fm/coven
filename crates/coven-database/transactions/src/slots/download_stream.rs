@@ -199,21 +199,30 @@ pub fn stage_selected(
     let original_header = write.header.clone();
     let boundaries = crate::slots::write_boundary::WriteBoundary::judging(database)?;
     let mut dismissed = Vec::new();
-    read_authenticated(database, schema, write, refused, &selected, |header, audience, frame| {
-        if let WriteFrame::Dismissal(dismissal) = &frame {
-            dismissed.push(dismissal.row.clone());
-        }
-        // A refused write changes nothing, but this device's queue may have
-        // folded it: its records name the rows to put back.
-        let ignored = refused
-            || crate::slots::write_boundary::WriteBoundary::ignore(
-                &boundaries,
-                header,
-                audience,
-                Some(slot),
-            );
-        crate::slots::download_stage::frame(database, header, ignored, frame)
-    })?;
+    let device = call.local_device();
+    read_authenticated(
+        database,
+        schema,
+        device,
+        write,
+        refused,
+        &selected,
+        |header, audience, frame| {
+            if let WriteFrame::Dismissal(dismissal) = &frame {
+                dismissed.push(dismissal.row.clone());
+            }
+            // A refused write changes nothing, but this device's queue may have
+            // folded it: its records name the rows to put back.
+            let ignored = refused
+                || crate::slots::write_boundary::WriteBoundary::ignore(
+                    &boundaries,
+                    header,
+                    audience,
+                    Some(slot),
+                );
+            crate::slots::download_stage::frame(database, header, ignored, frame)
+        },
+    )?;
     if let Some(reach) = reach {
         crate::slots::queued_writes::put_back(
             database,
@@ -249,12 +258,14 @@ pub fn stage_selected(
 /// Hand the prepared records of each opened part that `selected` admits to
 /// `consume`. Unless the write is `refused`, keep the parts' leaves that a
 /// snapshot can need to open, their leaf hashes and the write's header
-/// evidence (format D7.5), and keep its plaintext header. A late write that
+/// evidence (format D7.5), and keep its plaintext header. `device` is this one,
+/// which keeps the header evidence of its own migration writes. A late write that
 /// converts keeps its parts' leaves whole, which its converter's input is made
 /// of.
 pub fn read_authenticated(
     database: &StoreSql,
     schema: &coven_database_base::write_schema::WriteSchema,
+    device: Option<coven_foundation::id_source::DeviceId>,
     write: &PreparedWrite<'_>,
     refused: bool,
     selected: impl Fn(&coven_merge::Audience) -> bool,
@@ -268,8 +279,7 @@ pub fn read_authenticated(
     let own = &write.header.header;
     let converts =
         coven_database_base::received_migration::converts(&schema.conversions, own.schema_version);
-    let mut evidence =
-        own.disposition == coven_format::write::WriteDisposition::Migration && schema.has_owners();
+    let mut evidence = schema.has_owners() && authorship::made_own_state(database, device, own)?;
     for (header, part) in write.header.parts.iter().zip(&write.parts) {
         let Some(part) = part.as_ref().filter(|_| selected(&header.audience)) else {
             continue;

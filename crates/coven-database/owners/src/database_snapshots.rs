@@ -124,9 +124,9 @@ impl StoreDatabase {
     /// Stream an audience's plaintext frames as [`Self::write_snapshot`] does,
     /// without refusing while a raise of the audience waits: a rebuild's store
     /// holds such raises and writes the circle's state it counted (§18.3). Its
-    /// snapshot attests who made each creation and cell of the tables the
-    /// raise that follows gives owners, hashed by `hasher` of the audience key
-    /// `key`, and returns what loading it checks that against.
+    /// snapshot attests what the raise that follows will (D7.5), hashed by
+    /// `hasher` of the audience key `key`, and returns what loading it checks
+    /// that against.
     pub(crate) async fn write_counted_snapshot<B, F, E>(
         &self,
         id: coven_format::admin::SnapshotId,
@@ -255,7 +255,8 @@ impl StoreDatabase {
     /// Stream an audience's captured raise snapshot under its published
     /// identity, like `write_snapshot` but from the migration's capture. The
     /// snapshot attests who made each creation and cell of the tables the
-    /// raise gives owners, hashed by `hasher` of the audience key `key`
+    /// raise gives owners, and what this device's migration writes did in
+    /// tables that had owners, hashed by `hasher` of the audience key `key`
     /// (§9.6).
     pub async fn write_raise_snapshot<B, F, E>(
         &self,

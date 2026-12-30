@@ -356,6 +356,8 @@ open CovenMerge
 #print axioms Ownership.SnapshotAuthors.device_proves
 #print axioms Ownership.SnapshotAuthors.loaded_device_writes_next
 #print axioms Ownership.SnapshotAuthors.owner_true
+#print axioms Ownership.SnapshotAuthors.migration_claim_attested
+#print axioms Ownership.SnapshotAuthors.attested_before_owners_is_signers_migration
 #print axioms Ownership.SnapshotAuthors.bounded_run_is_whole
 #print axioms Ownership.SnapshotAuthors.claimed_run_is_whole
 #print axioms LocalUpdate.rename_holds

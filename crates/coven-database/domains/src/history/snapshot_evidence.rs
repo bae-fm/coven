@@ -5,12 +5,13 @@
 //! snapshot shows who made it, its own signer's included, so that the signer
 //! cannot invent it and any device that loads the snapshot can write the
 //! next. It carries either the write's signed header with that leaf opened,
-//! or, for a row that got its owners after it was written, an opening of what
-//! the signer of the raise that declared them attested. A cell that a late
-//! write's converter made shows a value nobody signed, so the snapshot opens
-//! the leaves of the change it converted, and a loader converts them again. A
-//! migration write's changes have no leaves; its authenticated header shows it
-//! is one.
+//! or an opening of what a raise's signer attested: of a row that got its
+//! owners after it was written, or of what a migration write of the signer's
+//! own did. A cell that a late write's converter made shows a value nobody
+//! signed, so the snapshot opens the leaves of the change it converted, and a
+//! loader converts them again. A migration write's changes have no leaves, so
+//! nothing but an attestation proves them; the snapshot carries the write's
+//! header beside it, which shows that it is a migration write.
 
 use crate::history::authorship::{
     first, forget_openings, hash_bytes, hash_list, header, kept_leaves, retain_header,
@@ -115,10 +116,52 @@ fn held(db: &StoreSql, audience: &Audience) -> Result<Vec<(Held, Vec<AttestedLea
     Ok(all)
 }
 
-/// Whether a raise of `after` to `version` gave owners to a table that has
-/// them since `since`.
-fn gave(since: u32, after: u32, version: u32) -> bool {
-    after < since && since <= version
+/// What of a raise says which claims its attestation proves (D7.5).
+#[derive(Clone, Copy)]
+struct Reach {
+    /// The device that signed the raise.
+    signer: DeviceId,
+    /// The version the audience had reached before the raise.
+    after: u32,
+    /// The version the raise selects.
+    version: u32,
+}
+
+impl Reach {
+    /// The raise gave owners to a table that has them since `since`, so it
+    /// proves each claim of the table.
+    fn gave(self, since: u32) -> bool {
+        self.after < since && since <= self.version
+    }
+
+    /// The table has had its owners, since `since`, from before the raise,
+    /// and `write` is by the raise's signer: the raise proves a claim of it
+    /// if it is a migration write.
+    fn of_signer(self, since: u32, write: WriteId) -> bool {
+        since <= self.after && write.device == self.signer
+    }
+}
+
+impl Held {
+    fn reach(&self) -> Reach {
+        Reach { signer: self.snapshot.device, after: self.after, version: self.version }
+    }
+}
+
+/// Whether the kept header of `write` says it is a migration write, read once
+/// for each write into `read`. A write with no kept header is none: a claim of
+/// it then finds no evidence.
+fn is_migration(
+    db: &StoreSql,
+    read: &mut BTreeMap<WriteId, bool>,
+    write: WriteId,
+) -> Result<bool, DbError> {
+    if let Some(migration) = read.get(&write) {
+        return Ok(*migration);
+    }
+    let migration = header(db, write)?.is_some_and(|(_, _, migration)| migration);
+    read.insert(write, migration);
+    Ok(migration)
 }
 
 /// The signer's side of a raise: what its snapshot's attestation is keyed
@@ -144,7 +187,8 @@ pub struct SnapshotEvidence {
 /// every cell of a present owned row, an opening of what a raise's signer
 /// attested, or else of the leaves its write signed. `attester` is given for a
 /// raise's snapshot, whose signer attests the claims of the tables the raise
-/// gives owners.
+/// gives owners, and those of its own migration writes that no earlier raise
+/// proves.
 pub fn evidence(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -190,6 +234,10 @@ pub fn evidence(
     }
     let mut writes = BTreeMap::<WriteId, Claims>::new();
     let mut fresh = Vec::new();
+    let mut migrations = BTreeMap::new();
+    // The migration writes that an attested leaf counts for only as migration
+    // writes: a loader learns that from their headers.
+    let mut headers = BTreeSet::new();
     'claims: for (write, since, claim) in claims {
         if attester.is_some_and(|attester| since > attester.after) {
             fresh.push(AttestedLeaf { write, leaf: claim.leaf() });
@@ -198,30 +246,47 @@ pub fn evidence(
         if let Some(candidates) = openings.get(&(write, claim.row.key.as_slice())) {
             for &(at, position) in candidates {
                 let raise = &mut kept[at];
-                if gave(since, raise.after, raise.version)
-                    && proves(
-                        db,
-                        &schema.schema,
-                        raise.version,
-                        current,
-                        &leaves[at][position].leaf,
-                        &claim,
-                    )?
+                let reach = raise.reach();
+                let gave = reach.gave(since);
+                if !(gave
+                    || reach.of_signer(since, write) && is_migration(db, &mut migrations, write)?)
                 {
+                    continue;
+                }
+                let leaf = &leaves[at][position].leaf;
+                if proves(db, &schema.schema, reach.version, current, leaf, &claim)? {
                     raise.keep[position] = true;
+                    if !gave {
+                        headers.insert(write);
+                    }
                     continue 'claims;
                 }
             }
         }
+        if is_migration(db, &mut migrations, write)? {
+            // Only a raise by the write's own device can attest the claim, and
+            // no earlier one did.
+            if attester.is_none() || write.device != id.device {
+                return Err(unproven(write, &claim.row));
+            }
+            headers.insert(write);
+            fresh.push(AttestedLeaf { write, leaf: claim.leaf() });
+            continue;
+        }
         writes.entry(write).or_default().add(claim);
     }
+    // A migration write signs no leaves: its evidence is its header alone.
+    let mut evidenced: BTreeMap<WriteId, Option<Claims>> =
+        writes.into_iter().map(|(write, claims)| (write, Some(claims))).collect();
+    evidenced.extend(headers.into_iter().map(|write| (write, None)));
     let mut records = Vec::new();
-    for (write, claims) in writes {
-        let (original, version, migration) = header(db, write)?.ok_or_else(|| missing(write))?;
-        let proofs = if migration {
-            vec![Multiproof { leaves: 0, revealed: Vec::new(), hidden: Vec::new() }]
-        } else {
-            open(db, &Signed { schema, audience, version, current }, write, &claims)?
+    for (write, claims) in evidenced {
+        let (original, version, _) = header(db, write)?.ok_or_else(|| missing(write))?;
+        let proofs = match claims {
+            Some(claims) => {
+                open(db, &Signed { schema, audience, version, current }, write, &claims)?
+            }
+            None => vec![Multiproof { leaves: 0, revealed: Vec::new(), hidden: Vec::new() }],
         };
         records.extend(proofs.into_iter().map(|proof| {
             Evidence::Write(WriteEvidence {
@@ -424,6 +489,7 @@ pub fn authenticate(
 /// snapshot supplies those its rows need.
 pub fn clear_attestations(db: &StoreSql, audience: &Audience) -> Result<(), DbError> {
     db.execute("DELETE FROM _coven_attestations WHERE audience=?1", [audience])?;
+    db.execute("DELETE FROM _coven_attested_migrations WHERE audience=?1", [audience])?;
     Ok(())
 }
 
@@ -454,6 +520,25 @@ fn retain_attestation(
     Ok(())
 }
 
+/// Keep which of the migration writes whose headers this device keeps the
+/// opened `leaves` of an attestation of `audience` name, so that their headers
+/// stay (§16.7).
+fn retain_named_migrations(
+    db: &StoreSql,
+    audience: &Audience,
+    leaves: &[AttestedLeaf],
+) -> Result<(), DbError> {
+    for write in leaves.iter().map(|leaf| leaf.write).collect::<BTreeSet<_>>() {
+        db.execute(
+            "INSERT INTO _coven_attested_migrations(write_id,audience)
+             SELECT write_id,?2 FROM _coven_write_evidence WHERE write_id=?1 AND migration=1
+             ON CONFLICT DO NOTHING",
+            params![encoded(merge_fields::encode_write_id(&write))?, audience],
+        )?;
+    }
+    Ok(())
+}
+
 /// Retain already authenticated evidence of a snapshot of `audience`, for
 /// snapshots this device writes later. `replaced` holds the writes whose kept
 /// openings this load has already replaced. An attestation is kept once its
@@ -469,9 +554,11 @@ pub fn load(
 ) -> Result<(), DbError> {
     let (evidence, verified) = match evidence {
         Authenticated::Write { evidence, verified } => (evidence, verified),
-        Authenticated::Raise { attestation, hashes, version, after, applied, .. } => {
+        Authenticated::Raise { attestation, leaves, hashes, version, after, applied } => {
             if *applied {
                 retain_attestation(db, attestation, hashes, *version, *after)?;
+                // A snapshot's write evidence comes before its attestations.
+                retain_named_migrations(db, audience, leaves)?;
             }
             return Ok(());
         }
@@ -565,7 +652,7 @@ pub fn check(
     let needs = |table: &str| schema.owned_since(table).filter(|since| *since <= snapshot_version);
     let mut writes = BTreeMap::<WriteId, (&AuthenticatedWrite, Openings)>::new();
     let mut raises = BTreeMap::<(DeviceId, u64), u64>::new();
-    let mut attested = BTreeMap::<(WriteId, &[u8]), Vec<(&Leaf, u32, u32)>>::new();
+    let mut attested = BTreeMap::<(WriteId, &[u8]), Vec<(&Leaf, Reach)>>::new();
     for record in evidence {
         match record {
             Authenticated::Write { evidence, verified } => {
@@ -584,28 +671,33 @@ pub fn check(
                 if size != attestation.proof.leaves {
                     return Err(resized());
                 }
+                let signer = attestation.snapshot.device;
+                let reach = Reach { signer, after: *after, version: *version };
                 for leaf in leaves {
                     attested
                         .entry((leaf.write, leaf.leaf.row().key.as_slice()))
                         .or_default()
-                        .push((&leaf.leaf, *version, *after));
+                        .push((&leaf.leaf, reach));
                 }
             }
         }
     }
     let prove = |write: WriteId, since: u32, claim: &Claim| -> Result<(), DbError> {
         let key = claim.row.key.as_slice();
-        for &(leaf, version, after) in attested.get(&(write, key)).into_iter().flatten() {
-            if gave(since, after, version)
-                && proves(db, &schema.schema, version, current, leaf, claim)?
+        let written = writes.get(&write);
+        // The write's signed header says whether it is a migration write.
+        let migration = written.is_some_and(|(verified, _)| {
+            verified.opened.header.disposition == WriteDisposition::Migration
+        });
+        for &(leaf, reach) in attested.get(&(write, key)).into_iter().flatten() {
+            if (reach.gave(since) || migration && reach.of_signer(since, write))
+                && proves(db, &schema.schema, reach.version, current, leaf, claim)?
             {
                 return Ok(());
             }
         }
-        let (verified, opened) = writes.get(&write).ok_or_else(refused)?;
-        if verified.opened.header.disposition == WriteDisposition::Migration {
-            return Ok(());
-        }
+        // A migration write signs nothing that proves a claim of it.
+        let (verified, opened) = written.filter(|_| !migration).ok_or_else(refused)?;
         let version = verified.opened.header.schema_version;
         match support(db, &Signed { schema, audience, version, current }, opened, claim)? {
             Some(_) => Ok(()),

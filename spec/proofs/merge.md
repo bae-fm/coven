@@ -1153,21 +1153,30 @@ evidence behind a snapshot's claims that a write created a row or set a present
 cell (§9.6, format D7.5). A claim in a table with owners must be read from
 leaves opened from trees whose roots signed history fixes: a write's, from its
 signed header, or a schema raise's, from its announcement. A write proves its
-own claims, and a raise the claims of the tables it gave owners. Nothing exempts
-the claims of the snapshot's signer, so the model has no notion of who signed a
-snapshot. How leaves show a claim is a parameter: one leaf that names it, or the
-leaves of a late write's change that the app's converters make it from. One
-tree's leaves may be opened in several multiproofs.
+own claims, unless it is a migration write. A raise proves the claims of the
+tables it gave owners, and, in a table that had owners before it, those of a
+migration write of its signer's device. Nothing exempts the claims of the
+snapshot's signer, so the model has no notion of who signed a snapshot. How
+leaves show a claim is a parameter: one leaf that names it, or the leaves of a
+late write's change that the app's converters make it from. One tree's leaves
+may be opened in several multiproofs. Which write is a migration write, and
+which device signed a raise, are facts of history: a loader reads the first from
+the write's signed header.
 
 A device's openings come from the snapshot it loaded, the writes it received,
 its own included, and the raises it made; it may forget those whose source
-speaks for no claim it still makes (§16.7). `device_proves` shows that such a
-device can prove every claim it makes in a table with owners, and
-`loaded_device_writes_next` that the snapshot it writes, pruned to one support of
-each claim, is accepted. `attestation_proves` covers a table that got its owners
-at a raise, whatever wrote its rows before. `owner_true` shows that a claim a
-loader accepts is read from leaves of one tree that the write it names signed, or
-that the signer of a raise that gave the table its owners attested.
+speaks for no claim it still makes (§16.7). A migration it runs makes claims
+that nothing proves yet: they wait until its raise attests them.
+`device_proves` shows that such a device can prove every claim it makes in a
+table with owners that waits for no raise, and `loaded_device_writes_next` that
+once none waits, the snapshot it writes, pruned to one support of each claim, is
+accepted. `attestation_proves` covers the claims a raise speaks for, whatever
+wrote the rows before. `owner_true` shows that a claim a loader accepts is read
+from leaves of one tree that a source that speaks for it signed.
+`migration_claim_attested` shows that an accepted claim of a migration write is
+a raise signer's statement, and
+`attested_before_owners_is_signers_migration` that in a table that had owners a
+raise speaks only for a migration write of its signer's device.
 `bounded_run_is_whole` shows that a run of one change's leaves with no leaf of
 the change beside it is the whole change, which a loader requires before it
 converts one. A loader reads positions in the tree size its records claim, which

@@ -16,6 +16,7 @@ use coven_database_base::DbError;
 use coven_format::authorship::{KeptLeaf, Leaf, Multiproof};
 use coven_format::merge_fields;
 use coven_format::write::{PartRecord, WriteDisposition, WriteHeader};
+use coven_foundation::id_source::DeviceId;
 use coven_merge::{Audience, RowId, WriteId};
 use sqlive::rusqlite::params;
 use std::collections::BTreeSet;
@@ -317,9 +318,8 @@ pub fn settle(
 
 /// The leaf hashes and openings of the part of `write` in `audience` go once
 /// no leaf of it is kept, and then the write's header evidence once no part
-/// has either. A migration write has no leaves, so its evidence stays: to tell
-/// that no row of a table with owners names it any more would take a read of
-/// each such row.
+/// has either. A migration write's header goes by its own rule
+/// ([`forget_migration_headers`]).
 fn forget_part(db: &StoreSql, write: &[u8], audience: &Audience) -> Result<(), DbError> {
     let mut gone = 0;
     for table in ["_coven_part_leaves", "_coven_part_proofs"] {
@@ -393,7 +393,8 @@ pub(crate) fn kept_leaves(
 /// Every leaf of `audience` is forgotten, as a load replaces its rows: the
 /// leaf hashes and openings go, and the header evidence of each write no part
 /// of which keeps either. The loaded snapshot supplies those its rows need. A
-/// migration write has neither, and its evidence stays (`forget_part`).
+/// migration write has neither, and its header stays until the load has
+/// installed every audience ([`forget_migration_headers`]).
 pub fn forget_audience(db: &StoreSql, audience: &Audience) -> Result<(), DbError> {
     db.execute("DELETE FROM _coven_kept_leaves WHERE audience=?1", [audience])?;
     db.execute("DELETE FROM _coven_part_leaves WHERE audience=?1", [audience])?;
@@ -403,6 +404,37 @@ pub fn forget_audience(db: &StoreSql, audience: &Audience) -> Result<(), DbError
          AND NOT EXISTS(SELECT 1 FROM _coven_part_leaves l WHERE l.write_id=_coven_write_evidence.write_id)
          AND NOT EXISTS(SELECT 1 FROM _coven_part_proofs p WHERE p.write_id=_coven_write_evidence.write_id)",
         [],
+    )?;
+    Ok(())
+}
+
+/// Whether this device, `device`, keeps the signed header of the write that
+/// `header` heads for the claims of it, as the write arrives: a migration write
+/// of its own that made an own state it still has. A migration write of another
+/// device arrives with no row changes, and the snapshot of its raise brings its
+/// header (§16.7).
+pub fn made_own_state(
+    db: &StoreSql,
+    device: Option<DeviceId>,
+    header: &WriteHeader,
+) -> Result<bool, DbError> {
+    Ok(header.disposition == WriteDisposition::Migration
+        && device == Some(header.position.device)
+        && crate::history::own_states::made_by(db, header.position.number)?)
+}
+
+/// Forget each migration write's header that nothing keeps (§16.7): no
+/// attestation that this device, `device`, keeps names the write, and it is no
+/// write of this device that made an own state it still has, whose raise's
+/// snapshot has yet to carry the header. A load calls it once it has installed
+/// every audience.
+pub fn forget_migration_headers(db: &StoreSql, device: DeviceId) -> Result<(), DbError> {
+    db.execute(
+        "DELETE FROM _coven_write_evidence WHERE migration=1
+         AND NOT EXISTS(SELECT 1 FROM _coven_attested_migrations a WHERE a.write_id=_coven_write_evidence.write_id)
+         AND NOT (substr(_coven_write_evidence.write_id,1,8)=?1 AND EXISTS(
+             SELECT 1 FROM _coven_own_states o WHERE o.marker<=substr(_coven_write_evidence.write_id,9,8)))",
+        params![device],
     )?;
     Ok(())
 }
@@ -455,6 +487,14 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
         {
             Some("a load looks once at the header evidence of every write whose part it replaced")
         }
+        ("authorship.rs", "o") => {
+            Some("the table has one row for each audience in this device's own state")
+        }
+        ("snapshot_evidence.rs", "_coven_attested_migrations")
+            if template.ends_with("WHERE audience=?1") =>
+        {
+            Some("a load replaces every attestation of its audience once")
+        }
         ("authorship.rs", "_coven_write_evidence" | "_coven_kept_leaves")
             if template.contains("DISTINCT schema_version") || template.contains("RETURNING") =>
         {
@@ -471,6 +511,7 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
         "INSERT INTO _coven_attestations SELECT audience,device,n,0,2,1,zeroblob(16),x'00',zeroblob(32) FROM fixture;
          INSERT INTO _coven_write_evidence SELECT CAST(device || n AS BLOB),x'00',x'00',x'',zeroblob(64),1,0 FROM fixture;
+         INSERT INTO _coven_attested_migrations SELECT CAST(device || n AS BLOB),audience FROM fixture;
          INSERT INTO _coven_kept_leaves SELECT CAST(device || n AS BLOB),audience,tab,key,i,i%2,x'00' FROM fixture;
          INSERT INTO _coven_part_leaves SELECT CAST(device || n AS BLOB),audience,zeroblob(32) FROM fixture;
          INSERT INTO _coven_part_proofs SELECT CAST(device || n AS BLOB),audience,0,x'00',zeroblob(32) FROM fixture;",

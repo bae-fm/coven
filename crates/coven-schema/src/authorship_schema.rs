@@ -1,6 +1,7 @@
 //! The authorship evidence a snapshot carries (§9.6, D7.5, D9): each
 //! write's signed header and roots, each audience part's leaf hashes, kept
-//! leaves and proofs, and what each raise's signer attested.
+//! leaves and proofs, what each raise's signer attested, and the migration
+//! writes it named.
 
 macro_rules! coven_authorship_tables {
     ($visit:ident) => {
@@ -75,6 +76,18 @@ macro_rules! coven_authorship_tables {
                 proof BLOB NOT NULL,
                 hashes BLOB NOT NULL CHECK(length(hashes)%32=0),
                 PRIMARY KEY(audience,device,number,first)
+            ) STRICT, WITHOUT ROWID;
+        "
+        );
+        // The migration writes that a kept attestation of an audience names,
+        // whose headers stay in `_coven_write_evidence` for it.
+        $visit!(
+            _coven_attested_migrations,
+            "
+            CREATE TABLE _coven_attested_migrations (
+                write_id BLOB NOT NULL CHECK(length(write_id)=16),
+                audience TEXT NOT NULL,
+                PRIMARY KEY(write_id,audience)
             ) STRICT, WITHOUT ROWID;
         "
         );

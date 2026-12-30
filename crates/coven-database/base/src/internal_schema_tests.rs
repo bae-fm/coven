@@ -94,6 +94,7 @@ fn only_the_spec_tables_are_created() {
                 "_coven_absent_snapshots",
                 "_coven_app_operations",
                 "_coven_attestations",
+                "_coven_attested_migrations",
                 "_coven_bound_keys",
                 "_coven_boundaries",
                 "_coven_cache",

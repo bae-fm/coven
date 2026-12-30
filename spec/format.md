@@ -1397,8 +1397,9 @@ evidence, and his snapshot carries it
 ([coven.md §9.6](coven.md#96-owner-and-admin-tables)).
 
 **What it holds.** For every creation of an `owner_only()` row, and every cell
-of a present owned row, section 6 holds an opening that proves it. Each record
-starts with its tag:
+of a present owned row, section 6 holds an opening that proves it, and the
+header of each migration write that such an opening needs. Each record starts
+with its tag:
 
 | Tag | Record |
 | --- | --- |
@@ -1433,8 +1434,8 @@ Multiproof = leaves:u64 | opened:[index:u64 | leaf:bytes] | hidden:[32 bytes]
 - An overwritten value is never opened, and its subtree's hash stands in for
   it, unless it belongs to a converted change that a claim is read from.
 - A migration write sets no leaves. Its evidence has an empty proof, and its
-  authenticated header's disposition shows it is one. A loader takes a claim
-  that names a migration write on that header alone.
+  authenticated header's disposition shows that it is one. That header proves
+  no claim of the write: an attested leaf does (below).
 
 *Example.* Ana's write 3's part has four leaves (D11): note 42's title, its step,
 the tag's delete, and its step. To prove the title alone: `leaves` is 4,
@@ -1458,17 +1459,30 @@ only when nothing else proves the claim.
 hidden hashes together, and at most 4 MiB of them, unless it opens one leaf. A
 tree with more to open gets several records, each a multiproof of that tree.
 
-**Attestations.** Ana's app version 2 declares notes `owner_only()`. Before it,
-any member could change a note, and a device that loaded an older snapshot holds
-no evidence of who made each one. The signer of the
-raise that declares the owners attests them
-([coven.md §9.6](coven.md#96-owner-and-admin-tables)). The raise's snapshot
-hashes a tree with one *attested leaf* for each creation and each present cell
-of the tables that raise gives owners:
+**Attestations.** A raise's signer states what no write signed
+([coven.md §9.6](coven.md#96-owner-and-admin-tables)). Ana's app version 2
+declares notes `owner_only()`. Before it, any member could change a note, and a
+device that loaded an older snapshot holds no evidence of who made each one.
+The signer of the raise that declares the owners attests them. A migration write
+signs no leaves either, so what a migration did to a table that had owners is
+the signer's statement too. The raise's snapshot hashes a tree with one
+*attested leaf* for each of:
+
+- each creation and each present cell of the tables that the raise gives owners;
+- each creation and each present cell, of a table that had owners before the
+  raise, that names a migration write of the signer's device and that no
+  attestation of an earlier applied raise proves.
 
 ```
 AttestedLeaf = write:WriteId | leaf:D11 leaf
 ```
+
+The signer finds the second kind by the write that each one names. A raise can
+carry several migration writes: after a second breaking migration before it
+(coven.md §18.5), the cells that the second one left still name the first. A
+raise with no claim of either kind attests nothing. Nobody attests a deleted
+row's generations or who set a value in an admins' table: a loader checks
+neither.
 
 - `write` is the write that created the row or set the cell.
 - `leaf` is D11's creation leaf, or a cell leaf of kind 1 whose generation is
@@ -1488,7 +1502,8 @@ An attestation record is
 
 A rebuild's snapshot (coven.md §18.3) attests the same way. Nothing announces
 it: the device that writes it loads it itself, and takes the root from its own
-capture.
+capture. It doesn't keep that attestation, since the raise that follows attests
+the same claims again.
 
 **Loading.**
 
@@ -1515,20 +1530,33 @@ the signed tree's order, neighbours and ends
 
 A key not yet held waits, and any other failure refuses the snapshot. Then every
 creation and present cell the snapshot holds in an owned table must be read, at
-the row, incarnation, column and value it claims, from opened leaves: of its
-write's evidence, or of an attestation whose raise gave the table its owners. A
-leaf that names the claim shows it, and so do the leaves of a whole change that
-the app's converters make it from. A leaf names tables and columns, its
+the row, incarnation, column and value it claims, from opened leaves of one of
+these:
+
+- its write's evidence, when the write's header doesn't say that it is a
+  migration write;
+- an attestation whose raise gave the table its owners;
+- an attestation whose raise found the table with owners, when the claim names
+  a migration write of the device that signed the raise: the `device` of the
+  attestation's `SnapshotId`. The write's evidence, with its header, shows that
+  it is a migration write. The migration writes of D7.8 don't: they are the
+  snapshot signer's word alone, and a circle's snapshot lists none.
+
+A leaf that names the claim shows it, and so do the leaves of a whole change
+that the app's converters make it from. A leaf names tables and columns, its
 references' included, as its write or raise did, and a loader reads them through
 later renames. A raise gave a table its owners when the table had none at the
 version the audience had reached by the raise snapshot's coverage, and has them
-at the version the raise selects; the app's migrations show which (coven.md
-§18.1). A table needs evidence only in a snapshot at or after the version that
-gave it owners.
+at the version the raise selects. It found the table with owners when the table
+had them at the version reached by that coverage. The app's migrations show
+which (coven.md §18.1). A table needs evidence only in a snapshot at or after
+the version that gave it owners.
 
 So a snapshot can't name a member as an owned row's creator or setter without
-that member's signature on what the claim is read from, or the statement of the
-signer of the raise that gave the table its owners.
+that member's signature on what the claim is read from, or the statement of a
+raise's signer about the tables that raise gave owners or about its own
+migration writes
+([`owner_true`, `migration_claim_attested`](proofs/merge/CovenMerge/OwnerSnapshotAuthors.lean)).
 
 **What a device keeps.** For a part it held whole, a device keeps what each leaf
 is that a snapshot can need: a creation or a cell of a row in a table that has
@@ -1539,8 +1567,8 @@ when its change stops holding anything of the row, and a creation's when section
 5 doesn't list it. A write of tables without owners leaves no evidence. For a
 part that a loaded snapshot proved it keeps the openings, and for a part the
 app's converters change it keeps each leaf it received, until no leaf of the
-part can be needed. While a table has owners it keeps the header of each
-migration write it receives, which has no leaves (coven.md §16.7). It keeps the
+part can be needed. A migration write has no leaves, and a device keeps its
+header only while a claim of it can need one (coven.md §16.7). It keeps the
 openings of each applied raise's attestation that it loads from a snapshot. Its
 own later snapshot reuses them, so it can carry evidence for parts it never held
 and for rows written before their table had owners. A load replaces the openings
@@ -1915,9 +1943,8 @@ Every member can read the device and claim number; the provider can't.
   slot that made it gave it (coven.md §15.5). A raise's announcement may name
   up to the version it raises to (§16.3).
 - The digest is the SHA-256 of the complete snapshot.
-- `attests` is the root of what a raise's signer attests of the tables the raise
-  gives owners (D7.5). Only a raise's announcement has one, and only when those
-  tables hold a row.
+- `attests` is the root of what a raise's signer attests (D7.5). Only a raise's
+  announcement has one, and only when the signer attests some claim.
 - Applying the announcement uses only these signed fields. A reader that loads
   the body checks it against the digest, and checks the snapshot's prefix against
   the announced coverage and purpose.

@@ -21,14 +21,15 @@
 //! RETURNING, which EXPLAIN QUERY PLAN includes alongside explicit lookups.
 
 /// The version of coven's own schema.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 pub use coven_schema::{CACHE_COMPLETE_FILE, CACHE_HEADER, FOLLOWED, WRITE_DEVICE_SQL};
 /// Coven's tables no live query reads: the merge state, authorship, creation,
 /// publication and claim records each write keeps beside its rows. A write records no
 /// change to them, and recording one costs as much as an app row's (§4); a
 /// live query that read one would be a bug coven refuses at once.
-pub const UNRECORDED: [&str; 24] = [
+pub const UNRECORDED: [&str; 25] = [
     "_coven_attestations",
+    "_coven_attested_migrations",
     "_coven_cells",
     "_coven_claims",
     "_coven_creations",

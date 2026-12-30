@@ -305,6 +305,12 @@ fn load_once<P: coven_database_base::PendingValue>(
             )?;
         }
         coven_database_domains::history::own_states::forget_captured(database)?;
+        // Each audience's attestations and own state are those the load leaves.
+        coven_database_domains::history::authorship::forget_migration_headers(
+            database,
+            call.local_device()
+                .ok_or(DbError::Invariant { what: "a writer connection observes this device" })?,
+        )?;
         // The removal rules run only where they can reach; every other
         // installed row shows its merged values (§8.4).
         let deleted = coven_database_domains::store::store_state_tables::deleted_circles(database)?;

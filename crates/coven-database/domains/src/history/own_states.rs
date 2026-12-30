@@ -222,6 +222,16 @@ pub fn turned(db: &StoreSql) -> Result<Vec<Audience>, DbError> {
     )?)
 }
 
+/// Whether this device's migration write `number` can be one that made an own
+/// state it has: a state holds those from its marker on.
+pub fn made_by(db: &StoreSql, number: u64) -> Result<bool, DbError> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM _coven_own_states WHERE marker<=?1)",
+        [number.to_be_bytes().as_slice()],
+        |r| r.get(0),
+    )?)
+}
+
 /// Whether `audience` is in this device's own state.
 pub fn holds(db: &StoreSql, audience: &Audience) -> Result<bool, DbError> {
     Ok(db.query_row(

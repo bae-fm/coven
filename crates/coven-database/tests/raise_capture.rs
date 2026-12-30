@@ -23,6 +23,9 @@ use std::sync::{Arc, Mutex};
 #[path = "raise_capture/a_table_the_last_open_did_not_declare.rs"]
 mod a_table_the_last_open_did_not_declare;
 
+#[path = "raise_capture/a_claim_of_a_migration_write.rs"]
+mod a_claim_of_a_migration_write;
+
 /// The audience key a raise's signer attests with.
 const KEY: KeyId = KeyId(uuid::Uuid::from_u128(1));
 
@@ -683,11 +686,23 @@ async fn load_attested(
     bytes: Vec<u8>,
     announced: Announced,
 ) -> (TestStore, StoreDatabase, Result<(), DbError>) {
+    load_new(500, owned_at_two(), frames, bytes, announced).await
+}
+
+/// [`load_attested`] into the install of the app with `migrations` whose ids
+/// start after `ids_after`.
+async fn load_new(
+    ids_after: u64,
+    migrations: Vec<Migration>,
+    frames: &SnapshotFrames,
+    bytes: Vec<u8>,
+    announced: Announced,
+) -> (TestStore, StoreDatabase, Result<(), DbError>) {
     // Its own migration marker is not the snapshot's writer's.
     let ids = SequentialIds::new();
-    ids.skip_to(500);
+    ids.skip_to(ids_after);
     let store = TestStore::with_ids(&ids);
-    let target = store.builder(owned_notes(), owned_at_two()).open().await.unwrap();
+    let target = store.builder(owned_notes(), migrations).open().await.unwrap();
     let (id, prefix, _) = frames.input();
     let result = load_one_by(&target, id, prefix, Cursor::new(bytes), Arc::new(announced)).await;
     (store, target, result)
