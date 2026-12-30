@@ -146,18 +146,13 @@ pub async fn publish_through(db: &StoreDatabase, through: u64) -> Result<(), DbE
 /// The write `record` as a device of `member` downloads it while the store is
 /// at `state`.
 fn downloaded(record: WriteRecord, state: &StoreState, member: &MemberId) -> DownloadedWrite {
-    let mut write = DownloadedWrite::from(record);
-    for part in &mut write.parts {
-        let DownloadedPart::Opened(opened) = part else {
-            continue;
-        };
-        if let Audience::Circle(circle) = opened.audience {
-            if !state.reads_circle(circle, member) {
-                *part = DownloadedPart::Skipped(Audience::Circle(circle));
-            }
+    let parts = record.parts.into_iter().map(|part| match part.audience {
+        Audience::Circle(circle) if !state.reads_circle(circle, member) => {
+            DownloadedPart::Skipped(part.audience)
         }
-    }
-    write
+        _ => DownloadedPart::Opened(part),
+    });
+    DownloadedWrite { header: record.header, parts: parts.collect() }
 }
 
 #[doc(hidden)]
