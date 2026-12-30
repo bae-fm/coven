@@ -19,9 +19,9 @@ pub enum LoadStep {
     /// reads. Done and total count bytes of the snapshot's object.
     Streaming(Audience),
     /// Installing the staged snapshots' rows. Done and total count tables:
-    /// installing passes over each snapshot's tables six times, to copy
-    /// their rows, check them three ways, write their merge records and
-    /// check that every row has one, and each table counts once in each pass.
+    /// installing passes over each snapshot's tables twice, to copy their
+    /// rows and to write their merge records, and each table counts once in
+    /// each pass.
     Installing,
     /// Applying the slots from the snapshots' coverage to the load's target,
     /// in the same transaction. Done and total count slots.

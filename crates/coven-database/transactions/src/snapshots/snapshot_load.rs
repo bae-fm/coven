@@ -215,6 +215,7 @@ fn load_once<P: coven_database_base::PendingValue>(
             .filter(|source| matches!(source, crate::SnapshotSource::Stored { .. }))
             .count();
         begin_installing(schema, stored, progress);
+        let mut installed = Vec::new();
         for source in snapshots {
             match source {
                 // The parts of an audience that waits pass unread, as when a
@@ -241,13 +242,9 @@ fn load_once<P: coven_database_base::PendingValue>(
                         .get_mut(*input)
                         .and_then(Option::take)
                         .ok_or(DbError::Invariant { what: "a load reads each staging once" })?;
-                    let header = read(database, call, schema, input, pending, progress).map_err(
-                        |error| SnapshotError::Body {
-                            snapshot: id.clone(),
-                            error: Box::new(error),
-                            staged: None,
-                        },
-                    )?;
+                    let header = read(database, call, schema, input, pending, progress)
+                        .map_err(|error| refused(id.clone(), error))?;
+                    installed.push(id.clone());
                     coven_database_domains::staging::staged_rows::replace(database, &id.audience)?;
                     coverage.loaded(id.audience.clone(), header.covers)?;
                     crate::migrations::raise_capture::loaded(
@@ -355,7 +352,13 @@ fn load_once<P: coven_database_base::PendingValue>(
             touched,
             crate::slots::download_stage::Judging::All,
         )?;
-        crate::snapshots::snapshot_materialize::materialize(database, schema, &region, files)?;
+        crate::snapshots::snapshot_materialize::reached(database, &region)?;
+        let layout = SnapshotLayout::new(schema);
+        for id in installed {
+            crate::snapshots::snapshot_install::stored_cells(database, &layout, &id.audience)
+                .map_err(|error| refused(id, error))?;
+        }
+        crate::snapshots::snapshot_materialize::materialize(database, schema, &layout, files)?;
         files.retain_rows(
             region.into_iter().map(|row| (row.table, row.key)).collect(),
             &coven_database_domains::merge::file_protection::Merged::new(),
@@ -375,6 +378,11 @@ fn load_once<P: coven_database_base::PendingValue>(
         coven_database_domains::sending::operation::end_on_stop(database)?;
         Ok(((), true))
     })
+}
+
+/// The failure `error` of the snapshot `snapshot`'s body.
+fn refused(snapshot: coven_format::admin::SnapshotId, error: DbError) -> SnapshotError {
+    SnapshotError::Body { snapshot, error: Box::new(error), staged: None }
 }
 
 /// Begin the `Installing` step for `stored` snapshots, each counting every
@@ -522,7 +530,6 @@ pub fn read(
         }
         Ok(())
     })?;
-    crate::snapshots::snapshot_install::finish(database, &layout, audience, progress)?;
     coven_database_domains::history::snapshot_evidence::check(
         database,
         call,

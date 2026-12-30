@@ -11,9 +11,7 @@ use coven_database_domains::history::snapshot_metadata::STAGED_WRITES;
 use coven_database_domains::staging::snapshot_layout::staged_table_name;
 
 /// Read back every record `tables` hold and digest them, each table's rows in
-/// the order in which staging put them there. Staging refuses a record that
-/// doesn't come after the one before it, so two stagings of one body have the
-/// same rows in the same order.
+/// the order of its key, so two stagings of one body have one digest.
 pub(super) fn digest(db: &StoreSql, tables: &StagedTables) -> Result<StagedDigest, DbError> {
     let mut hasher = coven_crypto::ContentHasher::new();
     let mut table = |name: &str, select: &str, params: &[&dyn sqlive::rusqlite::ToSql]| {
@@ -135,7 +133,7 @@ pub(super) fn damage(db: &StoreSql, staging: i64, damage: StagedDamage) -> Resul
             let records = staged_table_name(staging, "records");
             db.execute(
                 &format!(
-                    "UPDATE {records} SET record=substr(record,1,1) WHERE rowid=(SELECT min(rowid) FROM {records})"
+                    "UPDATE {records} SET record=substr(record,1,1) WHERE (section,position)=(SELECT section,position FROM {records} ORDER BY section,position LIMIT 1)"
                 ),
                 [],
             )?
@@ -157,9 +155,15 @@ pub(super) fn damage(db: &StoreSql, staging: i64, damage: StagedDamage) -> Resul
             )?;
             let mut changed = 0;
             for name in rows.into_iter().filter(|name| !others.contains(name)) {
+                let key: String = db.query_row(
+                    "SELECT name FROM pragma_table_info(?1,'temp') WHERE pk=1",
+                    [&name],
+                    |row| row.get(0),
+                )?;
+                let key = sqlive::sql::identifier(&key);
                 let name = format!("temp.{}", sqlive::sql::identifier(&name));
                 changed = db.execute(
-                    &format!("DELETE FROM {name} WHERE rowid=(SELECT min(rowid) FROM {name})"),
+                    &format!("DELETE FROM {name} WHERE {key}=(SELECT min({key}) FROM {name})"),
                     [],
                 )?;
                 if changed > 0 {

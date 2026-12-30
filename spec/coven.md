@@ -6624,16 +6624,15 @@ everything is encrypted.
      first and then each circle's, counted in the snapshot's bytes. Its rows
      are staged as they arrive, so streaming and staging are one step;
   3. installing their rows, counted in tables. Installing passes over each
-     snapshot's tables three times: it copies their rows, writes their merge
-     records and checks that the rows that show fit their tables. Each pass
-     counts each table once;
+     snapshot's tables twice: it copies their rows and writes their merge
+     records. Each pass counts each table once;
   4. applying, in that same transaction, the slots from the snapshots'
      coverage to the common target (§16.5), counted in slots;
   5. reading the slots after the target, counted in slots;
   6. applying those, one transaction each, counted in slots.
 
   Dan's phone can show "Streaming the store, 0 of 2.4 MB" through "2.4 of 2.4 MB",
-  then Gifts', "Installing, 0 of 18" through "18 of 18", and on to "Applying,
+  then Gifts', "Installing, 0 of 12" through "12 of 12", and on to "Applying,
   120 of 120". Before reading, the phone finds where the sequence ends with the
   existence checks of §6.1, so reading has a total; a slot Ana adds meanwhile
   raises it. Finding keys finds the end the same way once it has read its
@@ -7751,22 +7750,23 @@ on iCloud would otherwise move up to 16 MiB more than its size, and a snapshot
 of up to 8 MiB, held whole in its record, up to three times its size.
 
 Each record is staged as the fields loading needs, so loading never decodes it
-again. A row's merge record becomes one row of a table for the row's table,
-with a column for each of its values, its cells' setters and their references'
-parents. The entries of past changes and of past references, and the creations,
-have tables of their own. Only the few records loading handles one at a time
-keep their frames: lost values, write evidence, history and claims. Checks that
-need nothing but the schema run as each record stages; the first record that
-fails one is remembered, and loading refuses the body with that reason when it
-reaches that record's section, as it would had it met the record there.
-Loading copies each staged row to the writer once, runs the checks that need
-SQLite's own reading of the values as SQL over the copies, and writes the merge
+again. A row's merge record becomes one row of a table for the row's table, with
+a column for each of its values, its cells' setters and their references'
+parents, sorted by the row's key. The entries of past changes and of past
+references, and the creations, have tables of their own, sorted by row. Only the
+few records loading handles one at a time keep their frames: lost values, write
+evidence, history and claims. Checks that need nothing but the schema run as
+each record stages; the first record that fails one is remembered, and loading
+refuses the body with that reason when it reaches that record's section, as it
+would had it met the record there. Loading copies each staged row to the writer
+once, judges the copies by their tables' schemas in SQL, and writes the merge
 records from them a table at a time. The slots after the snapshot and the
 device's unsent writes then apply over those merge records, reading a row's
-values from its copy, and the load drops the staging's tables as it commits.
-A record stages with one statement and copies with one; reading the records
-back one at a time and writing each row's merge records through the merge took
-32 statements a row for Ana's library.
+values from its copy. Once the removal rules have run, loading checks that the
+cells of the rows they don't reach are what SQLite stores (§16.5), and it drops
+the staging's tables as it commits. A record stages with one statement and copies with one;
+reading the records back one at a time and writing each row's merge records
+through the merge took 32 statements a row for Ana's library.
 
 - **A changed body is refused for its hash.** A body whose chunk fails to open,
   or whose records fail their checks, is still read to its end. If its hash
@@ -8071,10 +8071,14 @@ merge state; the device runs the removal rules over it itself (§8.4). A row is
 taken out only for a reason of its own or of a row it depends on, so the rules
 start from the rows that have one: a reference to a parent generation that isn't
 current, values that fail the row's schema (§9.3), a deleted circle, a key
-another audience has, a unique value two rows hold or a row with another key
-shows now, and a row the snapshot's author took out. Whether a row's values pass
-its schema depends on that row alone, so a row that one part fails on with an SQL
-error goes among them and stops nothing for the others
+another audience has, and a unique value two rows hold or a row with another key
+shows now. A snapshot also lists the rows its author took out. Coven checks each
+of them against the row's merged state and doesn't start from them: Ben's phone
+takes such a row out when it finds a reason itself. It finds none when a slot
+after the snapshot ended the reason, or when the reason is a row in a circle
+that Ben can't read. Whether a row's values pass its schema depends on that row alone, so
+a row that one part fails on with an SQL error goes among them and stops nothing
+for the others
 ([`Unanswered.without_unanswered`](proofs/merge/CovenMerge/Install.lean)). A
 replaced row changes another audience's rows only through a reference to it or a
 key they share, so the rules also start from each row of another audience they
@@ -8088,17 +8092,28 @@ children: without them, it would stay shown
 ([`Releases.without_children`](proofs/merge/CovenMerge/Install.lean)). Every
 other row the snapshot holds shows its merged values: a new device inserts them
 a table at a time, parents first, and in a large load makes a table's indexes
-once its rows are in (*Indexes after the rows*, below); a device that had rows updates in place each
-one it shows differently, then deletes, children first, each one the snapshot no
-longer has. What those rows protect (§17.10), the files they reference and the
-stored files their records name, is brought up to date the same way, a table at
-a time, for each row shown differently and each whose lost values the snapshot
-replaced; a row with a lost value, a row in an audience the reload keeps, or one
-the rules reach is brought up to date one at a time. A table whose references
-lead back to itself, as a folder inside a folder does, has its rows put in order
-with those the rules reach, one at a time. Ana's 81,000 consistent rows give the
-rules none to start from. Running them over every row would hold facts for each
-row of the store in memory.
+once its rows are in (*Indexes after the rows*, below); a device that had rows
+updates in place each one it shows differently, then deletes, children first,
+each one the snapshot no longer has. What those rows protect (§17.10), the files
+they reference and the stored files their records name, is brought up to date
+the same way, a table at a time, for each row shown differently and each whose
+lost values the snapshot replaced; a row with a lost
+value, a row in an audience the reload keeps, or one the rules reach is brought
+up to date one at a time. A table whose references lead back to itself, as a
+folder inside a folder does, has its rows put in order with those the rules
+reach, one at a time. Ana's 81,000 consistent rows give the rules none to start
+from. Running them over every row would hold facts for each row of the store in
+memory.
+
+**Only a row the rules don't reach has to fit its table.** Once the rules have
+run, coven checks that each cell of the other rows is what SQLite stores for its
+column, and refuses the snapshot when one isn't. The rules work out the values of
+a row they reach with SQLite, which converts each cell, so such a row isn't
+checked. Ana's snapshot takes out track 7, whose position is the text "3" in an
+integer column. A slot after it deletes the track that had position 3, and track
+7 shows on Ben's new phone at position 3, as it does on Ana's laptop. So a
+cell that doesn't fit, in a row the rules reach, doesn't show that the snapshot
+is wrong.
 
 **Indexes after the rows.** When a load brings 50,000 rows or more to a table
 that has fewer rows than the load brings, coven drops the table's indexes,

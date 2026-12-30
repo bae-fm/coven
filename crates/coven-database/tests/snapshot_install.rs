@@ -299,8 +299,9 @@ async fn inconsistent_library_snapshots_are_refused_with_their_reason_and_change
         (
             "cell values disagree with their schema",
             Box::new(|_, records| {
-                edit_track(records, "t1", |cells| {
-                    cells.get_mut("position").unwrap().value.value = Value::Text("1".into());
+                // No rule reaches t2, as one does t1, whose cover is gone.
+                edit_track(records, "t2", |cells| {
+                    cells.get_mut("position").unwrap().value.value = Value::Text("7".into());
                 });
             }),
         ),
@@ -349,8 +350,8 @@ async fn inconsistent_library_snapshots_are_refused_with_their_reason_and_change
     }
 }
 
-/// A row its author took out keeps its cells as written, so nothing compares
-/// them with what its table stores: only a row that shows has to fit it.
+/// A row its author took out keeps its cells as written, and only a
+/// row that the removal rules don't reach has to fit its table.
 #[tokio::test]
 async fn a_row_its_author_took_out_need_not_fit_its_table() {
     use coven_format::{loss::LossCause, loss::LossValues, value::Value};
@@ -379,6 +380,64 @@ async fn a_row_its_author_took_out_need_not_fit_its_table() {
         });
     });
     load_one(&c, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(bytes)).await.unwrap();
+    for db in [a, b, c] {
+        db.close().await.unwrap();
+    }
+}
+
+/// A slot after the snapshot brings back a row its author took out, by
+/// deleting the track that had its position. The row's cell isn't what its
+/// column stores, and it shows as a device that read the slots shows it.
+#[tokio::test]
+async fn a_slot_brings_back_a_row_that_need_not_fit_its_table() {
+    use coven_format::{loss::LossCause, loss::LossValues, value::Value};
+    let ids = SequentialIds::new();
+    let (_stores, [a, b]) = concurrent_devices(&ids).await;
+    let c_store = TestStore::with_ids(&ids);
+    let c = open(&c_store).await;
+    let snapshot = frames(&a, Audience::Store).await;
+    // Tracks t3 and t4 both claim position 3, and one of them is taken out.
+    let shown = |db: &StoreDatabase, track: &str| {
+        let shown = app_rows(db)["tracks"]
+            .iter()
+            .any(|row| row[0] == coven_database_base::types::Value::Text(track.to_owned()));
+        shown
+    };
+    let (out, rival) = if shown(&a, "t3") { ("t4", "t3") } else { ("t3", "t4") };
+    assert!(shown(&a, rival) && !shown(&a, out));
+    let unfitting = Value::Text("3".into());
+    let bytes = edited(&snapshot, |_, records| {
+        for record in records.iter_mut() {
+            if let SnapshotRecord::Loss(loss) = record {
+                if loss.row.key == test_support::text_key(out)
+                    && matches!(loss.cause, LossCause::Rules(_))
+                {
+                    let LossValues::Row(cells) = &mut loss.values else { panic!("a removed row") };
+                    cells.get_mut("position").unwrap().value.value = unfitting.clone();
+                }
+            }
+        }
+        edit_track(records, out, |cells| {
+            cells.get_mut("position").unwrap().value.value = unfitting.clone();
+        });
+    });
+    sql(&a, format!("DELETE FROM tracks WHERE id='{rival}'").leak()).await.unwrap();
+    let deletion = records(&a).pop().unwrap();
+    publish(&a, &[&a]).await;
+    assert!(shown(&a, out));
+    c.load_snapshots::<test_support::pending::Record, _>(
+        test_support::reload(
+            &c,
+            vec![(id(Audience::Store), snapshot.prefix.clone(), Cursor::new(bytes))],
+            vec![test_support::snapshots::stream(&deletion)],
+            std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
+        )
+        .await,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(app_rows(&c), app_rows(&a));
     for db in [a, b, c] {
         db.close().await.unwrap();
     }

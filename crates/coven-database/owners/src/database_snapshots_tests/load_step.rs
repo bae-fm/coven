@@ -44,7 +44,7 @@ fn at(step: LoadStep, done: u64, total: u64) -> Progress<LoadStep> {
 
 /// Ben's laptop loads Ana's store snapshot and the slot after it in one
 /// transaction. It reports installing the snapshot's rows, one table at a
-/// time in each of installing's six passes, then the slot it applies in
+/// time in each of installing's two passes, then the slot it applies in
 /// that transaction: each step from its start to its end, one unit at a
 /// time, `done` never passing its total.
 #[tokio::test]
@@ -78,7 +78,7 @@ async fn loading_reports_its_tables_then_its_slots() {
     .unwrap();
 
     let seen = clock.seen();
-    // Each of the six passes counts every table once.
+    // Each of the two passes counts every table once.
     let passes = seen.first().map_or(0, |first| first.total);
     assert!(
         passes > 0

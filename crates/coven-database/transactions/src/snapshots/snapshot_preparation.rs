@@ -6,7 +6,7 @@ use coven_database_base::write_metadata::MetadataFailure;
 use coven_database_base::DbError;
 use coven_database_domains::history::snapshot_evidence::{Authenticated, Authorship};
 use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
-use coven_format::snapshot::{SnapshotHeader, SnapshotRecord};
+use coven_format::snapshot::{section, SnapshotHeader, SnapshotRecord};
 use std::collections::VecDeque;
 
 /// A staged snapshot ready to install. Its evidence is authenticated, in
@@ -36,10 +36,10 @@ pub fn prepare<'a>(
     let mut evidence = VecDeque::new();
     db.for_each(
         &format!(
-            "SELECT record FROM {} WHERE evidence=1 ORDER BY rowid",
+            "SELECT record FROM {} WHERE section=?1 ORDER BY position",
             coven_database_domains::staging::snapshot_layout::staged_table_name(staging, "records")
         ),
-        [],
+        [section::EVIDENCE as i64],
         |row| {
             let record = SnapshotRecord::decode_checked(&row.get::<_, Vec<u8>>(0)?, &oracle)
                 .map_err(MetadataFailure::snapshot)?;
@@ -106,7 +106,7 @@ impl PreparedSnapshot<'_> {
         let evidence = &mut self.evidence;
         self.db.for_each(
             &format!(
-                "SELECT evidence,record FROM {} WHERE section BETWEEN ?1 AND ?2 ORDER BY rowid",
+                "SELECT section,record FROM {} WHERE section BETWEEN ?1 AND ?2 ORDER BY section,position",
                 coven_database_domains::staging::snapshot_layout::staged_table_name(
                     self.staging,
                     "records"
@@ -114,7 +114,7 @@ impl PreparedSnapshot<'_> {
             ),
             [*sections.start() as i64, *sections.end() as i64],
             |row| {
-                if row.get::<_, bool>(0)? {
+                if row.get::<_, i64>(0)? == section::EVIDENCE as i64 {
                     let prepared = evidence
                         .pop_front()
                         .ok_or_else(|| invalid("staged evidence was not prepared"))?;
@@ -122,7 +122,7 @@ impl PreparedSnapshot<'_> {
                 }
                 let record = SnapshotRecord::decode_checked(&row.get::<_, Vec<u8>>(1)?, oracle)
                     .map_err(MetadataFailure::snapshot)?;
-                consume(record.try_map_evidence(|_| Err(invalid("staged evidence is unmarked")))?)
+                consume(record.try_map_evidence(|_| Err(invalid("staged evidence is in another section")))?)
             },
         )
     }

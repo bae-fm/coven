@@ -1123,11 +1123,13 @@ value it set.
 These sections are the audience's state, in the shape of coven's merge records
 (Appendix B.1). A row's values are its merge row's cells, and nothing else
 holds them again: a 4 MiB note's value is in its merge row, not also in a record
-of the rows the app sees. Those rows follow from the merge rows and the lost
-values, so a device works them out on loading:
+of the rows the app sees. Those rows follow from the merge rows, so a device
+works them out on loading:
 
-- **A row shows** when its merge row is present and has no active removed-row
-  lost value.
+- **A row shows** when its merge row is present and the loading device's removal
+  rules don't take it out (coven.md §16.5). An active removed-row lost value
+  says that the rules of the snapshot's author took the row out. A loader checks
+  it against the merge row and doesn't decide by it.
 - **Its values** are its cells, as written, and each column no cell sets holds
   the column's default. A column added after the row was written has no cell.
 - These values can differ from what the app's tables show: when a nullable
@@ -1171,9 +1173,9 @@ The sections:
   Its references obey merge's written-parent checks.
 - A present merge row has a cell for every key and reference column, and its
   key cells give its key.
-- Each cell of a row that shows holds what SQLite stores for its column. A row
-  removal rules took out keeps its cells as written, whatever the columns became
-  since.
+- Each cell of a row that the loading device's removal rules don't reach holds
+  what SQLite stores for its column (coven.md §16.5). A row removal rules took
+  out keeps its cells as written, whatever the columns became since.
 - A row deleted by a migration still carries its advanced even generation in
   section 2 (§18.7).
 

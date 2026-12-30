@@ -323,9 +323,14 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
     let c = c_store.schema(tables(), SCHEMA).await.unwrap();
     let circle = Audience::Circle(CircleId(uuid::Uuid::from_u128(10)));
     b_store.join_circle(&b, CircleId(uuid::Uuid::from_u128(10)));
-    sql(&a, "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001','store','store')")
-        .await
-        .unwrap();
+    // The store has another note too, which no rule reaches.
+    sql(
+        &a,
+        "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000000','store','alone'),
+           ('00000000-0000-4000-8000-000000000001','store','store')",
+    )
+    .await
+    .unwrap();
     sql(&b, "INSERT INTO notes VALUES('00000000-0000-4000-8000-000000000001','00000000-0000-0000-0000-00000000000a','circle')").await.unwrap();
     let store_frames = frames(&a, Audience::Store).await;
     let store_prefix = store_frames.prefix.clone();
@@ -347,8 +352,8 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
     .await
     .is_err());
     assert_eq!(contents(&c), original);
-    // Both bodies stage, and installing the store's fails after the circle's
-    // installed: a cell isn't what SQLite stores for its column. The whole
+    // Both bodies stage and install, and then the load refuses the store's: a
+    // cell of its first note isn't what SQLite stores for its column. The whole
     // load rolls back, so neither audience changes.
     let (header, mut records) = test_support::snapshots::decode(&store_frames);
     test_support::snapshots::unstored_title(&mut records);

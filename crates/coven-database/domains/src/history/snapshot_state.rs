@@ -52,7 +52,9 @@ pub fn create_tables(database: &StoreSql) -> Result<(), DbError> {
     crate::history::snapshot_metadata::create_table(database)
 }
 
-/// Validate live losses against the merged row before storing the common record.
+/// Validate a live loss against the merged row, then store the common record.
+/// The rows that the removal rules took out for the snapshot's author aren't
+/// stored: this device's rules work out which rows go (§16.5).
 pub fn loss(
     database: &StoreSql,
     call: &StoreCall<'_>,
@@ -104,6 +106,9 @@ pub fn loss(
                     && state.generation() == loss.generation
                     && state.cells() == cells => {}
             _ => return Err(invalid("active loss disagrees with merge state")),
+        }
+        if matches!(loss.cause, LossCause::Rules(_)) {
+            return Ok(());
         }
     }
     crate::merge::file_protection::keep_loss(database, call, schema, &loss)

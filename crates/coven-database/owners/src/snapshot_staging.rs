@@ -20,7 +20,7 @@ use coven_format::{
     admin::SnapshotId,
     merge_fields,
     sealed_snapshot::SnapshotObjectPrefix,
-    snapshot::{section, SnapshotHeader, SnapshotRecord},
+    snapshot::{SnapshotHeader, SnapshotRecord},
     snapshot_rows::{MergeRow, PastChange},
     snapshot_stream::SnapshotChunkDecoder,
     value::Value,
@@ -54,6 +54,10 @@ use damage::with_staged_digest;
 #[cfg(any(test, feature = "test-utils"))]
 pub use damage::StagedDamage;
 
+/// Each table is sorted by the row, or the section, that its records are of,
+/// and none has a column for the audience: a staging has one, its header's. A
+/// past change's own entry has an empty column name and foreign key, and the
+/// entries of its references have theirs.
 fn create_staged(
     db: &StoreSql,
     layout: &SnapshotLayout,
@@ -66,11 +70,11 @@ fn create_staged(
     }
     let name = |name: &str| staged_table_name(staging, name).trim_start_matches("temp.").to_owned();
     db.batch(&format!(
-        "CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,generation BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL);
+        "CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,generation BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL,PRIMARY KEY(table_name,key,generation)) WITHOUT ROWID;
          CREATE TEMP TABLE {}(table_name TEXT NOT NULL,column_name TEXT NOT NULL,PRIMARY KEY(table_name,column_name)) WITHOUT ROWID;
-         CREATE TEMP TABLE {}(device BLOB NOT NULL,number BLOB NOT NULL,table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,ended BLOB NOT NULL,column_name TEXT,foreign_key BLOB,incarnation BLOB,reference BLOB);
-         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,write_id BLOB NOT NULL,creator BLOB);
-         CREATE TEMP TABLE {}(section INTEGER NOT NULL,evidence INTEGER NOT NULL CHECK(evidence IN (0,1)),record BLOB NOT NULL);",
+         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL,column_name TEXT NOT NULL,foreign_key BLOB NOT NULL,ended BLOB NOT NULL,incarnation BLOB,reference BLOB,PRIMARY KEY(table_name,key,device,number,column_name,foreign_key)) WITHOUT ROWID;
+         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,write_id BLOB NOT NULL,creator BLOB,PRIMARY KEY(table_name,key)) WITHOUT ROWID;
+         CREATE TEMP TABLE {}(section INTEGER NOT NULL,position INTEGER NOT NULL,record BLOB NOT NULL,PRIMARY KEY(section,position)) WITHOUT ROWID;",
         name("generations"),
         name("columns"),
         name("past"),
@@ -122,8 +126,8 @@ impl Inserts {
                 format!(
                     "INSERT INTO {}({}) VALUES({})",
                     table.staged(staging),
-                    table.names().join(","),
-                    vec!["?"; table.width()].join(",")
+                    table.staged_names().join(","),
+                    vec!["?"; table.width() - 1].join(",")
                 )
             })
             .collect();
@@ -138,14 +142,14 @@ impl Inserts {
         Self {
             layout,
             rows,
-            generations: insert("generations", "table_name,key,audience,generation,device,number"),
+            generations: insert("generations", "table_name,key,generation,device,number"),
             columns: insert("columns", "table_name,column_name"),
             past: insert(
                 "past",
-                "device,number,table_name,key,audience,ended,column_name,foreign_key,incarnation,reference",
+                "table_name,key,device,number,column_name,foreign_key,ended,incarnation,reference",
             ),
-            creations: insert("creations", "table_name,key,audience,write_id,creator"),
-            records: insert("records", "section,evidence,record"),
+            creations: insert("creations", "table_name,key,write_id,creator"),
+            records: insert("records", "section,position,record"),
         }
     }
 }
@@ -615,7 +619,7 @@ fn stage(
         if refusal.is_some() {
             continue;
         }
-        let staged = RecordStaging { db, schema, inserts };
+        let staged = RecordStaging { db, schema, inserts, position: *records };
         let section = record.section();
         if let Err(refused) = staged.record(record, decoder.frame(), columns)? {
             *refusal = Some((section, refused));
@@ -628,6 +632,8 @@ struct RecordStaging<'a> {
     db: &'a StoreSql,
     schema: &'a WriteSchema,
     inserts: &'a Inserts,
+    /// The record's place in the body, counted from 1.
+    position: i64,
 }
 
 /// A record the loader's checks accept, or the error refusing it.
@@ -663,7 +669,6 @@ impl RecordStaging<'_> {
                     params![
                         creation.row.table,
                         creation.row.key,
-                        &creation.row.audience,
                         encoded(merge_fields::encode_write_id(&creation.write))?,
                         coven_database_domains::store::ownership::stored_creator(
                             &creation.row,
@@ -682,9 +687,10 @@ impl RecordStaging<'_> {
             | SnapshotRecord::Claim(_)
             | SnapshotRecord::Migration(_) => {}
         }
-        let section = record.section();
-        let evidence = section == section::EVIDENCE;
-        self.db.execute(&self.inserts.records, params![section as i64, evidence, frame])?;
+        self.db.execute(
+            &self.inserts.records,
+            params![record.section() as i64, self.position, frame],
+        )?;
         Ok(Ok(()))
     }
 
@@ -705,7 +711,6 @@ impl RecordStaging<'_> {
         let writer = state.generations()[&generation];
         let mut values = vec![sqlive::rusqlite::types::Value::Null; layout.width()];
         values[TableLayout::KEY] = row.key.clone().into();
-        values[TableLayout::AUDIENCE] = (&row.audience).into();
         values[TableLayout::PRESENT] = state.present().into();
         values[TableLayout::GENERATION] = generation.to_be_bytes().to_vec().into();
         values[TableLayout::DEVICE] = writer.device.0.to_be_bytes().to_vec().into();
@@ -720,6 +725,7 @@ impl RecordStaging<'_> {
         put_parents(layout, &mut values, |j| {
             state.cells().get(&layout.columns[j]).map(|cell| &cell.value)
         });
+        values.remove(TableLayout::AUDIENCE);
         self.db.execute(&self.inserts.rows[at], params_from_iter(values))?;
         for (earlier, write) in state.generations() {
             if *earlier == generation {
@@ -730,7 +736,6 @@ impl RecordStaging<'_> {
                 params![
                     row.table,
                     row.key,
-                    &row.audience,
                     earlier.to_be_bytes().as_slice(),
                     write.device,
                     write.number.to_be_bytes().as_slice()
@@ -758,14 +763,13 @@ impl RecordStaging<'_> {
         self.db.execute(
             &self.inserts.past,
             params![
-                device,
-                number.to_be_bytes().as_slice(),
                 row.table,
                 row.key,
-                &row.audience,
+                device,
+                number.to_be_bytes().as_slice(),
+                past.reference.as_ref().map_or("", |lost| lost.column.as_str()),
+                foreign_key.unwrap_or_default(),
                 coven_database_domains::history::forget_records::stop_bytes(past.ended),
-                past.reference.as_ref().map(|lost| &lost.column),
-                foreign_key,
                 past.reference.as_ref().map(|lost| lost.incarnation.to_be_bytes().to_vec()),
                 written
             ],

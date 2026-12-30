@@ -1,4 +1,4 @@
-use crate::test_support::snapshots::{frames, id, SnapshotFrames};
+use crate::test_support::snapshots::{decode, frames, id, SnapshotFrames};
 use crate::test_support::{notes, sql, NOTES};
 use crate::test_support::{MadeStores, TestStore};
 use crate::{SnapshotStaging, StoreDatabase};
@@ -100,6 +100,55 @@ async fn two_stagings_of_one_body_have_one_digest() {
     assert_eq!(first.digest().await.unwrap(), second.digest().await.unwrap());
     drop((first, second));
     db.close().await.unwrap();
+}
+
+/// A creation that names a write one above its device's last is refused as it
+/// stages, whether section 0 is in its batch, `together`, or in one before it,
+/// whose device numbers this batch reads from the staged writes (§16.2).
+async fn a_creation_by_a_write_that_never_landed_is_refused(together: bool) {
+    use coven_format::snapshot::{SnapshotEncoder, SnapshotRecord};
+    let (_store, db, snapshot) = fixture().await;
+    let (header, mut records) = decode(&snapshot);
+    let creation = records
+        .iter()
+        .position(|record| matches!(record, SnapshotRecord::Creation(_)))
+        .expect("the note has a creation");
+    let last = records
+        .iter()
+        .filter_map(|record| match record {
+            SnapshotRecord::Write(write) => Some(write.id),
+            _ => None,
+        })
+        .max()
+        .expect("the note's write landed");
+    let SnapshotRecord::Creation(created) = &mut records[creation] else { unreachable!() };
+    created.write = coven_merge::WriteId { number: last.number + 1, ..last };
+    created.creator.write = created.write;
+    let (mut encoder, mut bytes) = SnapshotEncoder::start(header).unwrap();
+    let mut before = 0;
+    for (n, record) in records.into_iter().enumerate() {
+        if n == creation {
+            before = bytes.len();
+        }
+        bytes.extend(encoder.record(record).unwrap());
+    }
+    bytes.extend(encoder.finish().unwrap());
+    let mut staging =
+        db.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await.unwrap();
+    if !together {
+        staging.stage(bytes.drain(..before).collect()).await.unwrap();
+    }
+    let refused = staging.stage(bytes).await.unwrap_err();
+    assert!(refused.to_string().contains("snapshot write coverage"), "{refused:?}");
+    drop(staging);
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_creation_by_a_write_that_never_landed_is_refused;
+    a_creation_beside_its_devices_writes_is_checked(true);
+    a_creation_in_a_later_batch_is_checked(false);
 }
 
 /// The digest of a staging of the store's one note, before and after `change`,

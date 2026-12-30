@@ -10313,7 +10313,7 @@ pub enum LoadStep {
     /// Counted in the snapshot's bytes.
     Streaming(Audience),
     /// Installing the staged snapshots' rows. Counted in tables, once in each
-    /// of installing's six passes over each snapshot's tables.
+    /// of installing's two passes over each snapshot's tables.
     Installing,
     /// Applying, in the same transaction, the slots from the snapshots'
     /// coverage to the load's target. Counted in slots.

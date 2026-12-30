@@ -21,9 +21,9 @@ use sqlive::sql::identifier;
 use std::collections::BTreeSet;
 
 /// The passes installing makes over each snapshot's tables, one table at a
-/// time: `copy_rows`, `persist_rows` and `finish`. Each table counts once in
-/// each pass toward the `Installing` step (§13.4).
-pub const TABLE_PASSES: u64 = 3;
+/// time: `copy_rows` and `persist_rows`. Each table counts once in each pass
+/// toward the `Installing` step (§13.4).
+pub const TABLE_PASSES: u64 = 2;
 
 /// The writer's tables for the snapshots one reload installs: each synced
 /// table's rows, their earlier generations, and their past changes; and
@@ -65,13 +65,14 @@ pub fn drop_tables(db: &StoreSql, schema: &WriteSchema) -> Result<(), DbError> {
 
 /// Copy `select`'s rows from the staged tables into the writer with
 /// `insert`, which takes each row's columns as its parameters, in order.
+/// `select` gives the snapshot's audience, its parameter, as a column.
 pub fn copy(
     db: &StoreSql,
     prepared: &PreparedSnapshot<'_>,
     select: &str,
     insert: &str,
 ) -> Result<(), DbError> {
-    prepared.each(select, [], |row| {
+    prepared.each(select, [&prepared.header().id.audience], |row| {
         let count = row.as_ref().column_count();
         let values = (0..count)
             .map(|i| row.get_ref(i).map(ToSqlOutput::Borrowed))
@@ -93,6 +94,8 @@ pub fn copy_rows(
 ) -> Result<(), DbError> {
     for table in &layout.tables {
         let names = table.names();
+        let mut staged = names.clone();
+        staged[TableLayout::AUDIENCE] = "?1".to_owned();
         let mut columns = names.clone();
         let mut values: Vec<String> = (1..=names.len()).map(|i| format!("?{i}")).collect();
         for (j, name) in table.columns.iter().enumerate() {
@@ -107,9 +110,10 @@ pub fn copy_rows(
             db,
             prepared,
             &format!(
-                "SELECT {} FROM {} ORDER BY 1,2",
-                names.join(","),
-                table.staged(prepared.staging())
+                "SELECT {} FROM {} ORDER BY {}",
+                staged.join(","),
+                table.staged(prepared.staging()),
+                table.column("key")
             ),
             &format!(
                 "INSERT INTO {}({}) VALUES({})",
@@ -125,7 +129,7 @@ pub fn copy_rows(
         db,
         prepared,
         &format!(
-            "SELECT table_name,key,audience,generation,device,number FROM {} ORDER BY rowid",
+            "SELECT table_name,key,?1,generation,device,number FROM {} ORDER BY table_name,key,generation",
             prepared.table("generations")
         ),
         "INSERT INTO temp._coven_install_generations(table_name,key,audience,generation,device,number) VALUES(?1,?2,?3,?4,?5,?6)",
@@ -426,14 +430,16 @@ fn store_sets(
     Ok(edited.into_iter().collect())
 }
 
-/// Each cell of a row the snapshot's author shows holds what SQLite stores for
-/// its column. A row its author took out, with a live rules loss, keeps its
-/// cells as written, whatever the columns became since.
-pub fn finish(
+/// Each cell of the audience's rows that the removal rules don't reach holds
+/// what SQLite stores for its column. The rules work out the values of a row
+/// they reach with SQLite, which converts each cell, and a row they take out
+/// keeps its cells as written, whatever the columns became since. No check can
+/// tell a wrong snapshot by such a row: its author may have taken it out, and
+/// a slot after the snapshot may have brought it back (§16.5).
+pub fn stored_cells(
     db: &StoreSql,
     layout: &SnapshotLayout,
     audience: &Audience,
-    progress: &mut ProgressReport<LoadStep>,
 ) -> Result<(), DbError> {
     for table in &layout.tables {
         let stored: Vec<_> = table
@@ -454,20 +460,17 @@ pub fn finish(
         let refused = exists(
             db,
             &format!(
-                "SELECT EXISTS(SELECT 1 FROM {installed} AS i WHERE i.{audience_column}=?1 AND i.{present}=1 AND ({stored})
-                   AND NOT EXISTS(SELECT 1 FROM _coven_lost l WHERE l.table_name=?2 AND l.key=i.{key} AND l.audience=i.{audience_column} AND l.frozen=0 AND l.replacement_kind='rules'))",
+                "SELECT EXISTS(SELECT 1 FROM {installed} AS i WHERE {clean} AND i.{audience_column}=?2 AND ({stored}))",
                 installed = table.installed(),
+                clean = crate::snapshots::snapshot_materialize::clean(table),
                 audience_column = table.column("audience"),
-                present = table.column("present"),
-                key = table.column("key"),
                 stored = stored.join(" OR "),
             ),
-            params![audience, table.table],
+            params![table.table, audience],
         )?;
         if refused {
             return Err(invalid("cell values disagree with their schema"));
         }
-        progress.advance();
     }
     Ok(())
 }
@@ -484,7 +487,7 @@ pub fn past_changes(
         db,
         prepared,
         &format!(
-            "SELECT device,number,table_name,key,audience,ended,column_name,foreign_key,incarnation,reference FROM {} ORDER BY rowid",
+            "SELECT device,number,table_name,key,?1,ended,nullif(column_name,''),nullif(foreign_key,x''),incarnation,reference FROM {} ORDER BY table_name,key,device,number,column_name,foreign_key",
             prepared.table("past")
         ),
         "INSERT INTO temp._coven_install_past(device,number,table_name,key,audience,ended,column_name,foreign_key,incarnation,reference) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
@@ -499,7 +502,7 @@ pub fn creations(db: &StoreSql, prepared: &PreparedSnapshot<'_>) -> Result<(), D
         db,
         prepared,
         &format!(
-            "SELECT table_name,key,audience,write_id,creator FROM {} ORDER BY rowid",
+            "SELECT table_name,key,?1,write_id,creator FROM {} ORDER BY table_name,key",
             prepared.table("creations")
         ),
         coven_database_domains::store::ownership::LOADED,
@@ -520,9 +523,6 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
         || sql.starts_with("INSERT INTO _coven_cells(")
         || sql.starts_with("INSERT INTO _coven_references(") =>
     Some("installing writes the merge records of every row of the snapshot, one statement per table, column and reference; each lookup is indexed"),
-("snapshot_install.rs", sql, "i")
-    if sql.starts_with("SELECT EXISTS(SELECT 1 FROM {installed} AS i") =>
-    Some("installing checks every row of the snapshot once; its loss lookup is indexed"),
         _ => None,
     }
 }

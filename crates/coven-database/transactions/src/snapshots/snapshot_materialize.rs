@@ -20,20 +20,26 @@ use sqlive::rusqlite::{params, params_from_iter};
 use sqlive::sql::identifier;
 use std::collections::BTreeSet;
 
-/// Write the rows of `region` from the merge into the app's tables.
-pub fn materialize(
-    db: &StoreSql,
-    schema: &WriteSchema,
-    region: &BTreeSet<RowId>,
-    files: &crate::local::file_write::FileWrite<'_>,
-) -> Result<(), DbError> {
+/// Keep the rows the removal rules reached, by which [`clean`] tells the
+/// others.
+pub fn reached(db: &StoreSql, region: &BTreeSet<RowId>) -> Result<(), DbError> {
     for row in region {
         db.execute(
             "INSERT INTO temp._coven_install_region(table_name,key,audience) VALUES(?1,?2,?3)",
             params![row.table, row.key, &row.audience],
         )?;
     }
-    let layout = SnapshotLayout::new(schema);
+    Ok(())
+}
+
+/// Write the installed rows that the rules didn't reach into the app's
+/// tables.
+pub fn materialize(
+    db: &StoreSql,
+    schema: &WriteSchema,
+    layout: &SnapshotLayout,
+    files: &crate::local::file_write::FileWrite<'_>,
+) -> Result<(), DbError> {
     let order = crate::snapshots::snapshot_conflicts::parents_first(schema);
     coven_database_domains::apply::removal::applying(db, |db| {
         for name in &order {
@@ -47,7 +53,7 @@ pub fn materialize(
         }
         Ok(())
     })?;
-    crate::snapshots::snapshot_files::protect(db, schema, &layout, files)
+    crate::snapshots::snapshot_files::protect(db, schema, layout, files)
 }
 
 /// The installed row in `i` is one the rules didn't reach.

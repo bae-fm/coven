@@ -102,6 +102,61 @@ fn duplicate_identity_and_uncovered_writes_are_rejected() {
     reader.frame(&writer.finish().unwrap(), &oracle).unwrap();
     reader.finish().unwrap();
 }
+/// A section's records go up in key order with none repeated: `accept` refuses
+/// the record it just took and the one before it, and takes the later one.
+fn a_section_takes_its_records_once_in_order(section: usize) {
+    let mut records = test_utils::snapshot_records();
+    records.retain(|record| record.section() == section);
+    let earlier = records.remove(0);
+    let later = records.pop().unwrap_or_else(|| later(&earlier));
+    let mut state = SnapshotStreamState::new(single_header(section, Audience::Store, 3));
+    let refused = Err(Error::Invalid { field: "snapshot record order", rule: Rule::Order });
+    state.accept(&earlier).unwrap();
+    assert_eq!(state.accept(&earlier), refused);
+    state.accept(&later).unwrap();
+    assert_eq!(state.accept(&earlier), refused);
+    assert_eq!(state.accept(&later), refused);
+}
+
+/// A record of `record`'s section whose key is after its key.
+fn later(record: &SnapshotRecord) -> SnapshotRecord {
+    let row = RowId { key: vec![0xff], ..test_utils::row() };
+    let mut later = record.clone();
+    match &mut later {
+        SnapshotRecord::Column(column) => column.column.push('z'),
+        SnapshotRecord::Merge(merge) => *merge = test_utils::merge_row_of(row, Value::Null),
+        SnapshotRecord::Creation(creation) => creation.row = row,
+        SnapshotRecord::Evidence(crate::authorship::Evidence::Write(evidence)) => {
+            evidence.write.number += 1;
+        }
+        SnapshotRecord::Admin(slot)
+        | SnapshotRecord::KeyCopy(slot)
+        | SnapshotRecord::Announcement(slot) => {
+            slot.slot = coven_merge::slot(slot.slot.get() + 1);
+        }
+        SnapshotRecord::Migration(migration) => migration.write.number += 1,
+        other => panic!("the sample has two records like {other:?}"),
+    }
+    later
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_section_takes_its_records_once_in_order;
+    applied_writes_come_once_in_order(section::WRITE);
+    columns_come_once_in_order(section::COLUMN);
+    merge_rows_come_once_in_order(section::MERGE);
+    losses_come_once_in_order(section::LOSS);
+    past_changes_come_once_in_order(section::PAST_CHANGE);
+    creations_come_once_in_order(section::CREATION);
+    evidence_comes_once_in_order(section::EVIDENCE);
+    admin_slots_come_once_in_order(section::ADMIN);
+    key_copies_come_once_in_order(section::KEY_COPY);
+    announcements_come_once_in_order(section::ANNOUNCEMENT);
+    claims_come_once_in_order(section::CLAIM);
+    migration_writes_come_once_in_order(section::MIGRATION);
+}
+
 #[test]
 fn a_snapshot_larger_than_the_frame_bound_is_streamed_in_key_order() {
     let (mut writer, first) =

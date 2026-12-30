@@ -134,6 +134,42 @@ async fn checking_a_snapshots_writes_takes_steps_in_proportion_to_them() {
     assert!(steps < 50 * WRITES as i64, "{steps} steps checking {WRITES} writes");
 }
 
+/// A write named only as an identity has landed when its device has an applied
+/// write numbered at or above it, whichever of the device's writes was asked
+/// for first.
+async fn a_landed_write_is_known(first: u64) {
+    let writes = [write(1, 3, 1, 0, 1_000), write(1, 5, 2, 0, 2_000)];
+    staged(&writes, |db, _| {
+        let metadata = SnapshotMetadata::staged(db, 1);
+        for number in [first, 1, 5, 6] {
+            let id = WriteId { device: DeviceId(1), number };
+            assert_eq!(metadata.landed(id).unwrap(), number <= 5, "{number}");
+        }
+    })
+    .await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_landed_write_is_known;
+    a_landed_write_is_known_after_an_earlier_one(4);
+    a_landed_write_is_known_after_the_last_one(5);
+    a_landed_write_is_known_after_one_that_did_not_land(6);
+}
+
+/// No write of a device without an applied one has landed, the second time
+/// the device is asked for as the first.
+#[tokio::test]
+async fn a_device_without_writes_has_landed_none() {
+    staged(&[write(1, 1, 1, 0, 1_000)], |db, _| {
+        let metadata = SnapshotMetadata::staged(db, 1);
+        let other = WriteId { device: DeviceId(2), number: 1 };
+        assert!(!metadata.landed(other).unwrap());
+        assert!(!metadata.landed(other).unwrap());
+    })
+    .await;
+}
+
 /// A staged write whose metadata cannot be read fails with SQLite's error,
 /// not as a write the snapshot lacks.
 #[tokio::test]
@@ -147,6 +183,7 @@ async fn a_failed_read_of_a_staged_write_keeps_its_error() {
             metadata.timestamp(writes[0].id).map(drop),
             metadata.slot(writes[0].id).map(drop),
             metadata.had_read(writes[0].id, writes[0].id).map(drop),
+            metadata.landed(writes[0].id).map(drop),
         ] {
             match result.map_err(MetadataFailure::snapshot) {
                 Err(DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(..))) => {}

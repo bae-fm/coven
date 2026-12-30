@@ -167,8 +167,8 @@ pub fn rows(
             }
         }
     }
-    // A row the rules take out now: one the snapshot's author took out, or
-    // one of another audience, which a replaced row can bring back.
+    // A row of another audience that the rules take out now, which a replaced
+    // row can bring back.
     db.execute(
         "INSERT INTO temp._coven_install_conflicts(table_name,key,audience)
          SELECT DISTINCT table_name,key,audience FROM _coven_lost WHERE frozen=0 AND replacement_kind='rules'

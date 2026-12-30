@@ -25,6 +25,10 @@ pub struct SnapshotMetadata<'a> {
     /// holds at most the snapshot's writes, a few counters each; staging
     /// makes one oracle per batch.
     read: RefCell<BTreeMap<WriteId, AppliedWrite>>,
+    /// The number of the last applied write of each device asked for so far,
+    /// or none for a device that has none. Section 0 ends before the first
+    /// record that asks for one, so a number read here stays the last.
+    last: RefCell<BTreeMap<DeviceId, Option<u64>>>,
 }
 
 /// The applied writes of the snapshot staged as `?1`, as [`applied`] reads
@@ -54,7 +58,12 @@ impl<'a> SnapshotMetadata<'a> {
 
     /// The applied writes of the snapshot staged as `source` (§16.2).
     pub fn staged(database: &'a StoreSql, source: i64) -> Self {
-        Self { database, source, read: RefCell::new(BTreeMap::new()) }
+        Self {
+            database,
+            source,
+            read: RefCell::new(BTreeMap::new()),
+            last: RefCell::new(BTreeMap::new()),
+        }
     }
 
     /// Keep `write`'s metadata.
@@ -91,11 +100,19 @@ impl<'a> SnapshotMetadata<'a> {
     /// device's last write through coverage, and a device's writes land in
     /// the order it numbered them (coven.md §16.7).
     pub fn covers(&self, write: WriteId) -> Result<bool, DbError> {
-        Ok(self.database.query_row(
-            "SELECT EXISTS(SELECT 1 FROM temp._coven_snapshot_writes WHERE source=?1 AND device=?2 AND number>=?3)",
-            params![self.source, write.device, write.number.to_be_bytes().as_slice()],
-            |r| r.get(0),
-        )?)
+        if let Some(last) = self.last.borrow().get(&write.device) {
+            return Ok(*last >= Some(write.number));
+        }
+        let last = self
+            .database
+            .query(
+                "SELECT number FROM temp._coven_snapshot_writes WHERE source=?1 AND device=?2 ORDER BY number DESC LIMIT 1",
+                params![self.source, write.device],
+                |r| counter(r.get(0)?),
+            )?
+            .pop();
+        self.last.borrow_mut().insert(write.device, last);
+        Ok(last >= Some(write.number))
     }
 
     /// Refuse an applied write outside the snapshot's coverage, or one not

@@ -385,10 +385,10 @@ fn without_losses(snapshot: &SnapshotFrames, taken_out: usize) -> Vec<u8> {
 }
 
 /// A device loads Ana's snapshot of rows that fail and ends with the rows and
-/// the losses of the devices that applied the writes. With `unjudged`, every
-/// removal the snapshot's author made is undone, so the loading device's own
-/// rules must find each row.
-async fn a_device_loads_failing_rows(unjudged: bool) {
+/// the losses of the devices that applied the writes: its own rules find each
+/// row that Ana's took out.
+#[tokio::test]
+async fn a_reload_takes_out_the_rows_that_fail_and_shows_the_rest() {
     let ids = SequentialIds::new();
     let (_stores, ana, ben) = devices(&ids, &MANY_TABLES, MANY, SqlFunctions::default()).await;
     concurrently(
@@ -411,29 +411,15 @@ async fn a_device_loads_failing_rows(unjudged: bool) {
     assert_eq!(losses(&ana).len(), 4);
     assert_eq!(losses(&ben), losses(&ana));
     let snapshot = frames(&ana, Audience::Store).await;
-    let body = match unjudged {
-        false => snapshot.concat(),
-        true => without_losses(&snapshot, 4),
-    };
     let store = TestStore::with_ids(&ids);
     let carol = store.schema(tables(&MANY_TABLES), MANY).await.unwrap();
-    load_one(&carol, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(body))
+    load_one(&carol, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(snapshot.concat()))
         .await
         .unwrap();
     assert_eq!(shown(&carol), shown(&ana));
     assert_eq!(losses(&carol), losses(&ana));
     assert_rules_settled(&carol);
     close([ana, ben, carol]).await;
-}
-
-#[tokio::test]
-async fn a_reload_keeps_the_removals_its_snapshot_records() {
-    a_device_loads_failing_rows(false).await;
-}
-
-#[tokio::test]
-async fn a_reload_takes_out_the_rows_that_fail_and_shows_the_rest() {
-    a_device_loads_failing_rows(true).await;
 }
 
 /// A table with a CHECK that can be false, one that can raise, a stored

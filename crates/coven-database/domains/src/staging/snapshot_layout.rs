@@ -149,9 +149,17 @@ impl TableLayout {
         names
     }
 
+    /// [`Self::names`] without the audience, which a staged snapshot's header
+    /// gives for each of its rows.
+    pub fn staged_names(&self) -> Vec<String> {
+        let mut names = self.names();
+        names.remove(Self::AUDIENCE);
+        names
+    }
+
     /// Positions in [`Self::names`].
     pub const KEY: usize = 0;
-    /// The position of the audience in a staged row.
+    /// The position of the audience.
     pub const AUDIENCE: usize = 1;
     /// The position of the generation.
     pub const GENERATION: usize = 2;
@@ -192,14 +200,14 @@ impl TableLayout {
     }
 
     /// The input connection's tables: coven's columns only, untyped, so each
-    /// value keeps the storage class the snapshot gave it.
+    /// value keeps the storage class the snapshot gave it. A table is sorted by
+    /// its rows' keys, the order in which a snapshot has them.
     pub fn create_staged(&self, staging: i64) -> String {
         format!(
-            "CREATE TEMP TABLE {}({},UNIQUE({},{}));",
+            "CREATE TEMP TABLE {}({},PRIMARY KEY({})) WITHOUT ROWID;",
             self.staged(staging).trim_start_matches("temp."),
-            self.names().join(","),
-            self.column("key"),
-            self.column("audience")
+            self.staged_names().join(","),
+            self.column("key")
         )
     }
 

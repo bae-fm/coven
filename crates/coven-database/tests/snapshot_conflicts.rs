@@ -5,7 +5,7 @@
 use coven_database::test_support;
 use coven_database::test_support::library::*;
 use coven_database::test_support::records;
-use coven_database::test_support::snapshots::{frames, id, load_one};
+use coven_database::test_support::snapshots::{decode, frames, id, load_one};
 use coven_database::test_support::{count, sql};
 use coven_database::test_support::{MadeStores, TestStore};
 use coven_database::StoreDatabase;
@@ -20,14 +20,18 @@ use std::io::Cursor;
 /// rows would show it. The loading device's own rules must find them. Also
 /// returns how many rows its author's rules took out.
 fn without_rule_losses(snapshot: &test_support::snapshots::SnapshotFrames) -> (Vec<u8>, usize) {
-    let mut taken_out = 0;
+    let mut removed = 0;
     let bytes = edited(snapshot, |header, records| {
-        let removed = |record: &SnapshotRecord| matches!(record, SnapshotRecord::Loss(loss) if matches!(loss.cause, coven_format::loss::LossCause::Rules(_)));
-        taken_out = records.iter().filter(|record| removed(record)).count();
-        records.retain(|record| !removed(record));
-        header.counts[coven_format::snapshot::section::LOSS] -= taken_out as u64;
+        removed = records.iter().filter(|record| taken_out(record)).count();
+        records.retain(|record| !taken_out(record));
+        header.counts[coven_format::snapshot::section::LOSS] -= removed as u64;
     });
-    (bytes, taken_out)
+    (bytes, removed)
+}
+
+/// Whether `record` is a row that its author's removal rules took out.
+fn taken_out(record: &SnapshotRecord) -> bool {
+    matches!(record, SnapshotRecord::Loss(loss) if matches!(loss.cause, coven_format::loss::LossCause::Rules(_)))
 }
 
 /// The rows a snapshot's author showed are only what its author's rules
@@ -371,15 +375,14 @@ async fn a_table_referencing_itself_installs_parents_first() {
 /// Random concurrent histories of the library on two devices: deletes whose
 /// children the other device kept writing, CHECKs that fail only once both
 /// sides' cells merge, positions and paths two rows claim, covers naming
-/// deleted releases. Each installs on a new device as the snapshot holds it,
-/// and again with every removal its author made undone, so this device's own
-/// seeds (`snapshot_conflicts::rows`) and `recompute`'s closure must find each
-/// row with a reason of its own, both rows of every rival claim, and each row
-/// referencing them (proofs/merge.md B20's `Region`). Every install shows
-/// what its author shows, and running the rules over every row changes
-/// nothing it left. Each of 16 seeds is its own test, so they run in
+/// deleted releases. Each installs on a new device, whose own seeds
+/// (`snapshot_conflicts::rows`) and `recompute`'s closure must find each row
+/// with a reason of its own, both rows of every rival claim, and each row
+/// referencing them (proofs/merge.md B20's `Region`). The install shows what
+/// its author shows, and running the rules over every row changes nothing it
+/// left. Each of 16 seeds is its own test, so they run in
 /// parallel. A seed's history must leave rows the rules take out, or the
-/// comparison of the two installs shows nothing of them. The seeds come from
+/// install shows nothing of them. The seeds come from
 /// the first 20 places of a fixed sequence (a start of 0x853c_49e6_748f_ea9b,
 /// then steps of 0x9e37_79b9_7f4a_7c15), skipping the places whose history
 /// leaves none; each test's name carries its place.
@@ -408,7 +411,7 @@ async fn a_random_history_installs_what_replay_gives(seed: u64) {
             ([a, b], ())
         })
         .await;
-    let [c_store, d_store] = [(); 2].map(|()| TestStore::with_ids(&ids));
+    let c_store = TestStore::with_ids(&ids);
     let a = open(&a_store).await;
     let b = open(&b_store).await;
     for (device, name) in [(&a, "a"), (&b, "b")] {
@@ -450,7 +453,6 @@ async fn a_random_history_installs_what_replay_gives(seed: u64) {
     publish(&a, &[&a]).await;
     publish(&b, &[&a]).await;
     let snapshot = frames(&a, Audience::Store).await;
-    let (undone, taken_out) = without_rule_losses(&snapshot);
     let installed = open(&c_store).await;
     load_one(
         &installed,
@@ -461,15 +463,13 @@ async fn a_random_history_installs_what_replay_gives(seed: u64) {
     .await
     .unwrap();
     assert_installed(&a, &installed, &[Audience::Store]).await;
-    let found = open(&d_store).await;
-    load_one(&found, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(undone))
-        .await
-        .unwrap();
-    assert_installed(&a, &found, &[Audience::Store]).await;
-    for db in [a, b, installed, found] {
+    for db in [a, b, installed] {
         db.close().await.unwrap();
     }
-    assert!(taken_out > 0, "the history left no rows the rules take out");
+    assert!(
+        decode(&snapshot).1.iter().any(taken_out),
+        "the history left no rows the rules take out"
+    );
 }
 
 coven_foundation::test_cases! {

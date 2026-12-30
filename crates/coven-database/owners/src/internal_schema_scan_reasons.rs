@@ -329,7 +329,7 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
             if sql.contains("FROM _coven_lost WHERE frozen=0 AND replacement_kind='rules'") =>
         {
             Some(
-                "a reload visits every row the rules take out, through the index of rules losses: its snapshots' authors took some out, and a replaced row can bring back any other",
+                "a reload visits every row the rules take out, through the index of rules losses: they are of audiences the reload keeps, and a replaced row can bring back any of them",
             )
         }
         ("loss_record.rs", sql, "l" | "named") if sql.contains("_coven_table_origins named") => {
