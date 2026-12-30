@@ -179,6 +179,24 @@ impl History {
         roles
     }
 
+    /// The circles that `member` hasn't left: those that list it, and the
+    /// deleted ones that listed it until their deletion, which empties a
+    /// circle's list.
+    pub fn circles_not_left(&self, member: &MemberId) -> BTreeSet<CircleId> {
+        self.state
+            .circles
+            .iter()
+            .filter(|(id, circle)| {
+                let listed = match self.state.circle_deletions.get(id) {
+                    Some(deletion) => at(&self.circles, id, deletion.get() - 1),
+                    None => Some(*circle),
+                };
+                listed.is_some_and(|circle| circle.members.contains(member))
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     /// Every access a member's state held, with the slot that recorded it.
     pub(crate) fn recorded_access(&self) -> impl Iterator<Item = (MemberId, u64, &MemberAccess)> {
         self.members.iter().flat_map(|(id, changes)| {

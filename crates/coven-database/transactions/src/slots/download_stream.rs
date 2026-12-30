@@ -1,5 +1,6 @@
 //! Incremental write parts supplied by synchronization.
 
+use crate::slots::departed_parts::{self, Departed};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::SnapshotError;
@@ -143,7 +144,11 @@ impl PreparedWrite<'_> {
 /// refused, `reach` puts back the kept rows it reaches beside the queue
 /// (§6.2); a reload passes none, having put back every kept row first.
 /// `replayed` is how a rebuild reads the write, which doesn't wait there for a
-/// newer app (§18.3).
+/// newer app (§18.3). `departed` is given when this is a write of this device
+/// that lands now: its parts in those circles are staged from the queued
+/// record, beside the parts `selected` admits, and judged with them (§15.8). A
+/// migration write's captured lost values are recorded in the audiences that
+/// `losses_in` admits.
 pub fn stage_selected(
     database: &StoreSql,
     call: &StoreCall<'_>,
@@ -153,9 +158,11 @@ pub fn stage_selected(
     refused: bool,
     replayed: &crate::slots::interpretation::Replayed,
     selected: impl Fn(&coven_merge::Audience) -> bool,
+    departed: Option<&Departed>,
+    losses_in: impl Fn(&coven_merge::Audience) -> bool,
     reach: Option<&mut crate::slots::queued_writes::Reach>,
 ) -> Result<(), coven_database_base::DbError> {
-    let opened: Vec<_> = write
+    let mut opened: Vec<_> = write
         .header
         .parts
         .iter()
@@ -163,13 +170,97 @@ pub fn stage_selected(
         .filter(|(part, stream)| selected(&part.audience) && stream.is_some())
         .map(|(part, _)| part.audience.clone())
         .collect();
+    opened.extend(departed.iter().flat_map(|own| own.parts(&write.header.parts)).cloned());
+    let device = call.local_device().ok_or(coven_database_base::DbError::Invariant {
+        what: "a writer connection observes this device",
+    })?;
+    stage_write(
+        database,
+        call,
+        schema,
+        &write.header.header,
+        &opened,
+        slot,
+        refused,
+        replayed,
+        |audience| selected(audience) || departed.is_some_and(|own| own.from(audience)),
+        losses_in,
+        |consume| {
+            read_authenticated(database, schema, device, write, refused, &selected, &mut *consume)?;
+            match departed {
+                Some(own) => departed_parts::read(database, own, consume),
+                None => Ok(()),
+            }
+        },
+        reach,
+    )
+}
+
+/// Stage this device's write `header`, which landed in `slot`, a slot that
+/// this load applies no part of: its parts in the circles of `departed`, from
+/// the queued record. The load's snapshots give what the write changed
+/// elsewhere (§15.8).
+pub fn stage_departed(
+    database: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &coven_database_base::write_schema::WriteSchema,
+    slot: coven_merge::Slot,
+    departed: &Departed,
+) -> Result<(), coven_database_base::DbError> {
+    let header = coven_database_domains::sending::upload::queued(database, departed.write())?
+        .ok_or(coven_database_base::DbError::Invariant {
+            what: "a claimed write is still queued",
+        })?;
+    let opened: Vec<_> = departed.parts(&header.parts).cloned().collect();
+    stage_write(
+        database,
+        call,
+        schema,
+        &header.header,
+        &opened,
+        slot,
+        // No cut-off refuses this device's own queued write (§14.1).
+        false,
+        &crate::slots::interpretation::Replayed::default(),
+        |audience| departed.from(audience),
+        // The loaded audiences have the lost values that their snapshots give.
+        |audience| departed.from(audience),
+        |consume| {
+            departed_parts::read(database, departed, consume)?;
+            coven_database_base::write_headers::retain(database, &header)
+        },
+        None,
+    )
+}
+
+/// Record that the write `header` heads landed in `slot`, then judge and stage
+/// the records that `read` hands over: those of the parts `opened`.
+fn stage_write(
+    database: &StoreSql,
+    call: &StoreCall<'_>,
+    schema: &coven_database_base::write_schema::WriteSchema,
+    header: &coven_format::write::WriteHeader,
+    opened: &[coven_merge::Audience],
+    slot: coven_merge::Slot,
+    refused: bool,
+    replayed: &crate::slots::interpretation::Replayed,
+    selected: impl Fn(&coven_merge::Audience) -> bool,
+    losses_in: impl Fn(&coven_merge::Audience) -> bool,
+    read: impl FnOnce(
+        &mut dyn FnMut(
+            &coven_format::write::WriteHeader,
+            &coven_merge::Audience,
+            WriteFrame,
+        ) -> Result<(), coven_database_base::DbError>,
+    ) -> Result<(), coven_database_base::DbError>,
+    reach: Option<&mut crate::slots::queued_writes::Reach>,
+) -> Result<(), coven_database_base::DbError> {
     // A write the cut-off consumes is never judged, so what it claims to
     // have read decides nothing (§14.1).
     if !refused {
-        coven_database_domains::merge::write_commit::check_reads(database, &write.header.header)?;
+        coven_database_domains::merge::write_commit::check_reads(database, header)?;
         if replayed.ahead.is_none() {
-            if let Some(wait) =
-                coven_database_base::download::prerequisite(database, call, &write.header.header)?
+            if let Some(wait) = coven_database_base::download::prerequisite(database, call, header)?
             {
                 return Err(coven_database_base::DbError::WriteWaiting(wait));
             }
@@ -181,65 +272,37 @@ pub fn stage_selected(
             call,
             &schema.schema,
         )
-        .apply(&coven_format::write::WriteRecord {
-            header: write.header.header.clone(),
-            parts: vec![],
-        })?;
+        .apply(&coven_format::write::WriteRecord { header: header.clone(), parts: vec![] })?;
     }
-    coven_database_domains::history::forget_entries::superseded(
-        database,
-        write.header.header.position,
-    )?;
-    let ordinal = coven_database_domains::merge::write_commit::retain_original(
-        database,
-        &write.header.header,
-        Some(slot),
-    )?;
+    coven_database_domains::history::forget_entries::superseded(database, header.position)?;
+    let ordinal =
+        coven_database_domains::merge::write_commit::retain_original(database, header, Some(slot))?;
     coven_database_domains::history::past_changes::landing(database, ordinal)?;
-    let original_header = write.header.clone();
     let boundaries = crate::slots::write_boundary::WriteBoundary::judging(database)?;
     let mut dismissed = Vec::new();
-    let device = call.local_device().ok_or(coven_database_base::DbError::Invariant {
-        what: "a writer connection observes this device",
+    read(&mut |header, audience, frame| {
+        if let WriteFrame::Dismissal(dismissal) = &frame {
+            dismissed.push(dismissal.row.clone());
+        }
+        // A refused write changes nothing, but this device's queue may have
+        // folded it: its records name the rows to put back.
+        let ignored = refused
+            || crate::slots::write_boundary::WriteBoundary::ignore(
+                &boundaries,
+                header,
+                audience,
+                Some(slot),
+            );
+        crate::slots::download_stage::frame(database, header, ignored, frame)
     })?;
-    read_authenticated(
-        database,
-        schema,
-        device,
-        write,
-        refused,
-        &selected,
-        |header, audience, frame| {
-            if let WriteFrame::Dismissal(dismissal) = &frame {
-                dismissed.push(dismissal.row.clone());
-            }
-            // A refused write changes nothing, but this device's queue may have
-            // folded it: its records name the rows to put back.
-            let ignored = refused
-                || crate::slots::write_boundary::WriteBoundary::ignore(
-                    &boundaries,
-                    header,
-                    audience,
-                    Some(slot),
-                );
-            crate::slots::download_stage::frame(database, header, ignored, frame)
-        },
-    )?;
     if let Some(reach) = reach {
-        crate::slots::queued_writes::put_back(
-            database,
-            call,
-            schema,
-            &original_header.header,
-            reach,
-            dismissed,
-        )?;
+        crate::slots::queued_writes::put_back(database, call, schema, header, reach, dismissed)?;
     }
     if refused {
-        if call.local_device() == Some(original_header.header.position.device) {
+        if call.local_device() == Some(header.position.device) {
             coven_database_domains::history::own_states::judged_refused(
                 database,
-                original_header.header.position.number,
+                header.position.number,
             )?;
         }
     } else {
@@ -247,14 +310,15 @@ pub fn stage_selected(
             database,
             call,
             schema,
-            &original_header.header,
-            &opened,
+            header,
+            opened,
             Some(slot),
             replayed,
             |audience| Ok(selected(audience)),
+            losses_in,
         )?;
     }
-    coven_database_domains::staging::staged_rows::release(database, &original_header.header)
+    coven_database_domains::staging::staged_rows::release(database, header)
 }
 
 /// Hand the prepared records of each opened part that `selected` admits to

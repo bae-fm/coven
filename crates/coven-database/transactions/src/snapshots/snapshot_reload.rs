@@ -3,8 +3,9 @@ use crate::{BoundaryCoverage, IncomingSlot};
 use coven_database_base::StoreState;
 use coven_database_domains::OperationUpdate;
 use coven_format::admin::{MemberRole, SnapshotId, StoreChange};
-use coven_foundation::id_source::MemberId;
+use coven_foundation::id_source::{CircleId, MemberId};
 use coven_merge::{Audience, Slot};
+use std::collections::BTreeSet;
 
 /// A member's role, and whether they are removed, from slot `slot` on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +88,14 @@ pub struct SnapshotReload<R, W> {
     pub target: u64,
     /// Authenticated membership and keys at the target.
     pub state: StoreState,
+    /// The circles that the member reads by the latest history the load has,
+    /// which can be past the target. The load loads no other circle: the member
+    /// has left it, or it is deleted (§15.8).
+    pub reads: BTreeSet<CircleId>,
+    /// The circles that the member hasn't left by that history: those in
+    /// `reads`, and the deleted ones that it was in until their deletion. The
+    /// load realizes the raises and resets of these alone.
+    pub not_left: BTreeSet<CircleId>,
     /// Provider work required by the authenticated state at the fixed target.
     pub provider_access: Vec<coven_database_domains::ProviderAccessChange>,
     /// Counted admin changes introducing cut-offs, including compacted history.

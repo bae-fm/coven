@@ -29,6 +29,7 @@ import CovenSequence.SecondRaise
 import CovenSequence.QueueReload
 import CovenSequence.QueueReloadExamples
 import CovenSequence.QueueFold
+import CovenSequence.DepartedQueue
 import CovenSequence.RaiseQueue
 import CovenSequence.Claims
 import CovenSequence.Membership

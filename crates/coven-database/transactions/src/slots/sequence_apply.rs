@@ -1,5 +1,6 @@
 //! Atomic application of the next shared slot and its provisional queue overlay.
 
+use crate::slots::departed_parts::{Departed, LoadLandings};
 use crate::slots::download_stream::PreparedWrite;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
@@ -393,7 +394,12 @@ pub enum Staging<'a> {
     Next(&'a mut crate::slots::queued_writes::Reach),
     /// A reload's, into only the parts newer than their snapshots. The
     /// reload put back every kept row first.
-    Reload(&'a coven_database_base::snapshot_coverage::SnapshotCoverage),
+    Reload {
+        /// Which slot each loaded audience's snapshot covers.
+        coverage: &'a coven_database_base::snapshot_coverage::SnapshotCoverage,
+        /// This device's queued writes that land in the reload.
+        landing: &'a LoadLandings<'a>,
+    },
 }
 
 /// Ordinary application and reloads use the same ordering, cut-off and original
@@ -418,7 +424,7 @@ pub fn stage_writes<P: coven_database_base::PendingValue>(
     // The parts of a circle awaiting its rebuild pass unread.
     let gated: BTreeSet<_> = match &staging {
         Staging::Next(_) => coven_database_base::reload_gate::rebuilding(db)?.into_keys().collect(),
-        Staging::Reload(_) => BTreeSet::new(),
+        Staging::Reload { .. } => BTreeSet::new(),
     };
     let mut previous = None;
     for write in writes {
@@ -448,7 +454,7 @@ pub fn stage_writes<P: coven_database_base::PendingValue>(
         // write needs (§18.3).
         let schema_version = write.header().header.schema_version;
         let mut replayed = crate::slots::interpretation::Replayed::default();
-        if let Staging::Reload(coverage) = &staging {
+        if let Staging::Reload { coverage, .. } = &staging {
             let header = &write.header().header;
             replayed.left_out = coverage.left_out(header.position);
             if coverage.is_rebuild()
@@ -477,7 +483,7 @@ pub fn stage_writes<P: coven_database_base::PendingValue>(
                 sqlive::rusqlite::params![slot.get().to_be_bytes(), cutoff.get().to_be_bytes()])?;
             coven_database_base::pending::save(db, call, &P::writes_refused(slot, cutoff, cause))?;
         }
-        if let Staging::Reload(coverage) = &staging {
+        if let Staging::Reload { coverage, .. } = &staging {
             for audience in write.unopened_audiences() {
                 if coverage.needs(audience, slot) {
                     return Err(coven_database_base::snapshot_error::invalid(
@@ -486,29 +492,48 @@ pub fn stage_writes<P: coven_database_base::PendingValue>(
                 }
             }
         }
+        let position = write.header().header.position;
         match &mut staging {
-            Staging::Next(reach) => crate::slots::download_stream::stage_selected(
-                db,
-                call,
-                schema,
-                write,
-                slot,
-                cutoff.is_some(),
-                &replayed,
-                |audience| !gated.contains(audience),
-                Some(reach),
-            )?,
-            Staging::Reload(coverage) => crate::slots::download_stream::stage_selected(
-                db,
-                call,
-                schema,
-                write,
-                slot,
-                cutoff.is_some(),
-                &replayed,
-                |audience| coverage.needs(audience, slot),
-                None,
-            )?,
+            Staging::Next(reach) => {
+                let departed = match coven_database_base::write_metadata::landed(db, position)? {
+                    true => None,
+                    false => Departed::in_the_next_slot(db, call, position, header.author)?,
+                };
+                crate::slots::download_stream::stage_selected(
+                    db,
+                    call,
+                    schema,
+                    write,
+                    slot,
+                    cutoff.is_some(),
+                    &replayed,
+                    |audience| !gated.contains(audience),
+                    departed.as_ref(),
+                    |_| true,
+                    Some(reach),
+                )?
+            }
+            Staging::Reload { coverage, landing } => {
+                let departed = landing.departed(position);
+                let merged = |audience: &coven_merge::Audience| coverage.needs(audience, slot);
+                crate::slots::download_stream::stage_selected(
+                    db,
+                    call,
+                    schema,
+                    write,
+                    slot,
+                    cutoff.is_some(),
+                    &replayed,
+                    merged,
+                    departed.as_ref(),
+                    // A write that merged before the reload left its lost
+                    // values in the audiences that this slot merges nothing in.
+                    |audience| {
+                        merged(audience) || departed.as_ref().is_some_and(|own| own.from(audience))
+                    },
+                    None,
+                )?
+            }
         }
     }
     Ok(())

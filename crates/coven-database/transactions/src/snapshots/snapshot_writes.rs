@@ -1,4 +1,5 @@
 //! Fold every retained slot needed by the selected audience prefixes.
+use crate::slots::departed_parts::LoadLandings;
 use crate::slots::download_stream::PreparedWrite;
 use crate::{IncomingSlot, RoleChange, SlotContent};
 use coven_database_base::snapshot_coverage::SnapshotCoverage;
@@ -7,10 +8,13 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, LoadStep};
+use coven_database_domains::sending::claim::{self, ClaimWork};
+use coven_database_domains::sending::upload;
 use coven_foundation::progress::ProgressReport;
 /// Apply a snapshot reload's `slots`, each with the members' roles just before
 /// it, which `roles` gives in slot order. The target's state is installed
-/// already, and the last slot brings the roles to it.
+/// already, and the last slot brings the roles to it. `landing` are this
+/// device's queued writes that land in the reload.
 pub fn apply<P: coven_database_base::PendingValue>(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -18,6 +22,7 @@ pub fn apply<P: coven_database_base::PendingValue>(
     slots: &[IncomingSlot<PreparedWrite<'_>>],
     roles: &[RoleChange],
     coverage: &SnapshotCoverage,
+    landing: &LoadLandings<'_>,
     progress: &mut ProgressReport<LoadStep>,
 ) -> Result<(), DbError> {
     let mut applied = coverage.first()?;
@@ -34,6 +39,21 @@ pub fn apply<P: coven_database_base::PendingValue>(
         }
         Ok(())
     };
+    // A claim of writes that landed in a slot this load applies no part of:
+    // what they changed in the circles the member has left merges from the
+    // queued record (§15.8).
+    if let Some((claim, slot)) = claim::landed_claim(db)? {
+        if matches!(claim.work, ClaimWork::Writes(_)) && slot.get() <= applied {
+            roles_through(slot.get() - 1)?;
+            for write in upload::claimed(db, claim.device, claim.number)? {
+                if let Some(departed) = landing.departed(write) {
+                    crate::slots::download_stream::stage_departed(
+                        db, call, schema, slot, &departed,
+                    )?;
+                }
+            }
+        }
+    }
     roles_through(applied)?;
     if !slots.is_empty() {
         progress.begin(LoadStep::InstallingSlots, slots.len() as u64);
@@ -55,7 +75,7 @@ pub fn apply<P: coven_database_base::PendingValue>(
                     &incoming.header,
                     *size,
                     writes,
-                    crate::slots::sequence_apply::Staging::Reload(coverage),
+                    crate::slots::sequence_apply::Staging::Reload { coverage, landing },
                 )?
             }
             SlotContent::Admin { original, .. } => {

@@ -418,6 +418,8 @@ pub async fn reload<R: std::io::Read, W>(
             .collect(),
         slots,
         target,
+        reads: state.readable_circles(&crate::test_support::member(1)),
+        not_left: state.readable_circles(&crate::test_support::member(1)),
         state,
         roles: Vec::new(),
         cutoffs: vec![],

@@ -100,7 +100,8 @@ fn validate(
 /// each audience whose own state they made that `selected` admits, since a
 /// reload replays its slots only into the audiences it loads (§18.4).
 ///
-/// `replayed` is how a rebuild reads the write.
+/// `replayed` is how a rebuild reads the write. A migration write's captured
+/// lost values are recorded in the audiences that `losses_in` admits.
 ///
 /// Each accepted change that then holds nothing of its row gets an entry
 /// (§9.5), ending where a write landing in `slot` ends one, or, for a queued
@@ -114,6 +115,7 @@ pub fn stage(
     slot: Option<coven_merge::Slot>,
     replayed: &crate::slots::interpretation::Replayed,
     selected: impl Fn(&Audience) -> Result<bool, DbError>,
+    losses_in: impl Fn(&Audience) -> bool,
 ) -> Result<(), DbError> {
     validate(database, call, header, opened)?;
     let mut captured = Vec::new();
@@ -234,7 +236,7 @@ pub fn stage(
             }
         }
     }
-    crate::migrations::captured_changes::losses(database, call, schema, header)?;
+    crate::migrations::captured_changes::losses(database, call, schema, header, losses_in)?;
     let dismissals = database.query(
         "SELECT record FROM temp._coven_download_dismissals ORDER BY id",
         [],

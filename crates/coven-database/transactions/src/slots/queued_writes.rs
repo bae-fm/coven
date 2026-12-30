@@ -35,20 +35,15 @@ pub fn stage(
             return Ok(());
         }
         let mut opened = Vec::new();
-        for (part, mut bytes) in parts {
+        for (part, bytes) in parts {
             if coven_database_base::reload_gate::reloading(db, &part.audience)? {
                 continue;
             }
             let audience = part.audience.clone();
             let ignored = crate::slots::download_stage::ignored(db, &header.header, &audience)?;
-            coven_format::write_stream::visit_part::<DbError>(
+            coven_database_domains::sending::upload::part_frames::<DbError>(
                 part,
-                |chunk| {
-                    let bytes =
-                        bytes.next().expect("queued plaintext contains the counted part")?;
-                    chunk.copy_from_slice(&bytes);
-                    Ok(())
-                },
+                bytes,
                 |frame| crate::slots::download_stage::frame(db, &header.header, ignored, frame),
             )?;
             opened.push(audience);
@@ -76,6 +71,7 @@ pub fn stage(
             None,
             &crate::slots::interpretation::Replayed::default(),
             |audience| Ok(!coven_database_base::reload_gate::reloading(db, audience)?),
+            |_| true,
         )?;
         coven_database_domains::staging::staged_rows::release(db, &header.header)
     })

@@ -199,7 +199,11 @@ new Gifts data, so he can't read anything written after.
 
 Edits Ben made before he read his removal still count: he may send Gifts parts
 he queued earlier, sealed with the old key he already held, which shows him no
-new data. Once his device reads the removal, new writes into Gifts fail with
+new data. His device goes on showing those edits after it has sent them. Ben's
+device reads no Gifts part from storage, so it merges each edit into the rows it
+keeps, from its own record of the write. If someone resets Gifts or raises its
+schema after Ben left, his device still shows those edits. Once his device reads
+the removal, new writes into Gifts fail with
 `NotInCircle`. Removing Ben from the store, rather than from the circle, applies
 the full [cut-off](/docs/sharing#the-cut-off).
 
@@ -209,9 +213,10 @@ was removed from the store.
 ## Deleting a circle
 
 Any member of a circle can delete it with one admin entry. From that slot on,
-its rows are taken out on every device that read them, including late edits
-made before the deletion that arrive afterwards. Their lost values name the
-deletion entry (`RemovalRule::DeletedCircle`), so the app can offer their values
+every device that read its rows takes them out. A late edit, made before the
+deletion, can arrive afterwards: the device that made it merges it, takes it out
+and keeps its lost value, and other devices pass it unopened. Lost values name
+the deletion entry (`RemovalRule::DeletedCircle`), so the app can offer their values
 in another audience, keeping their keys. A new local write into the circle
 fails with `DbError::DeletedCircle`. A deletion is never reversed; making
 another circle gives it a fresh id.

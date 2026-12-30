@@ -56,6 +56,8 @@ fn reload(
         state: db.inspect_writer(|db, _| {
             coven_database_domains::store::store_state_tables::read(db).unwrap()
         }),
+        reads: Default::default(),
+        not_left: Default::default(),
         roles: Vec::new(),
         cutoffs: vec![],
         provider_access: Vec::new(),

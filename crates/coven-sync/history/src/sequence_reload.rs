@@ -773,6 +773,10 @@ impl SequenceHistory {
                     slots,
                     target,
                     state: at_target.state.clone(),
+                    // As the starts were selected: a circle that the member
+                    // leaves after the target is not loaded either.
+                    reads: history.state.readable_circles(&member.member()),
+                    not_left: history.circles_not_left(&member.member()),
                     roles: at_target.roles(),
                     cutoffs: at_target
                         .cutoffs

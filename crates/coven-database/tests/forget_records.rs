@@ -637,6 +637,8 @@ async fn reload_from_empty(db: &StoreDatabase, history: Vec<(u64, WriteRecord)>)
         slots,
         target,
         state: db.store_state().await.unwrap(),
+        reads: Default::default(),
+        not_left: Default::default(),
         provider_access: Vec::new(),
         roles: Vec::new(),
         cutoffs: vec![],

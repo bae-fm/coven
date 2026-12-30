@@ -155,6 +155,8 @@ async fn snapshots_of_version_one_load_into_it() {
                 snapshots,
                 slots: vec![],
                 target,
+                reads: state.readable_circles(&crate::test_support::member(1)),
+                not_left: state.readable_circles(&crate::test_support::member(1)),
                 state,
                 provider_access: Vec::new(),
                 roles: Vec::new(),

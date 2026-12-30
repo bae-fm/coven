@@ -48,40 +48,51 @@ pub fn record(database: &StoreSql, boundary: &Boundary) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Keep a boundary with its authenticated coverage and realize it in the
-/// data view: whether this applied it, which a boundary already applied
-/// does not. Coverage once checked never changes.
-pub fn record_coverage(database: &StoreSql, coverage: &BoundaryCoverage) -> Result<bool, DbError> {
+/// Keep a boundary with its authenticated coverage, without realizing it.
+/// Coverage once checked never changes.
+fn keep_coverage(database: &StoreSql, coverage: &BoundaryCoverage) -> Result<(), DbError> {
     record(database, &coverage.boundary)?;
-    let previous: (Option<Vec<u8>>, bool) = database.query_row(
-        "SELECT included,applied FROM _coven_boundaries WHERE slot=?1",
-        [coverage.boundary.entry().get().to_be_bytes().as_slice()],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+    let slot = coverage.boundary.entry().get().to_be_bytes();
+    let previous: Option<Vec<u8>> = database.query_row(
+        "SELECT included FROM _coven_boundaries WHERE slot=?1",
+        [slot.as_slice()],
+        |row| row.get(0),
     )?;
     let included = coverage.included.to_be_bytes().to_vec();
-    if let Some(checked) = previous.0 {
-        if checked != included {
-            return Err(coven_database_base::snapshot_error::invalid(
-                "checked boundary coverage changed",
-            ));
-        }
-    }
-    if previous.1 {
-        return Ok(false);
+    if previous.is_some_and(|checked| checked != included) {
+        return Err(coven_database_base::snapshot_error::invalid(
+            "checked boundary coverage changed",
+        ));
     }
     database.execute(
-        "UPDATE _coven_boundaries SET included=?2,applied=1 WHERE slot=?1",
-        params![coverage.boundary.entry().get().to_be_bytes().as_slice(), included],
+        "UPDATE _coven_boundaries SET included=?2 WHERE slot=?1",
+        params![slot.as_slice(), included],
     )?;
-    Ok(true)
+    Ok(())
 }
 
-/// Install the reload's effective readable boundaries, retaining every
-/// checked coverage fact. The applied bit records the committed data view,
-/// not slot selection. It also distinguishes a repeated reset reload.
+/// Keep a boundary with its authenticated coverage and realize it in the
+/// data view: whether this applied it, which a boundary already applied
+/// does not.
+pub fn record_coverage(database: &StoreSql, coverage: &BoundaryCoverage) -> Result<bool, DbError> {
+    keep_coverage(database, coverage)?;
+    let applied = database.execute(
+        "UPDATE _coven_boundaries SET applied=1 WHERE slot=?1 AND applied=0",
+        [coverage.boundary.entry().get().to_be_bytes().as_slice()],
+    )?;
+    Ok(applied == 1)
+}
+
+/// Install the reload's effective boundaries, retaining every checked
+/// coverage fact. The applied bit records the committed data view, not slot
+/// selection, and it also distinguishes a repeated reset reload. `realizes`
+/// says which audiences the member hasn't left: a boundary of another one
+/// stays as realized as it was (§15.8). Returns the slots of the resets that
+/// this realizes.
 pub fn replace(
     database: &StoreSql,
     boundaries: Vec<BoundaryCoverage>,
+    realizes: impl Fn(&Audience) -> bool,
 ) -> Result<Vec<Slot>, DbError> {
     let mut ids = BTreeSet::new();
     for boundary in &boundaries {
@@ -92,7 +103,7 @@ pub fn replace(
         }
     }
     let previous: BTreeSet<_> = database
-        .query("SELECT slot FROM _coven_boundaries WHERE applied=1 AND kind='reset'", [], |row| {
+        .query("SELECT slot FROM _coven_boundaries WHERE applied=1", [], |row| {
             coven_database_domains::store::store_state_tables::slot(row, 0)
         })?
         .into_iter()
@@ -100,7 +111,9 @@ pub fn replace(
     let changed_resets = boundaries
         .iter()
         .filter_map(|coverage| match &coverage.boundary {
-            Boundary::Reset { entry, .. } if ids.contains(entry) && !previous.contains(entry) => {
+            Boundary::Reset { entry, snapshot, .. }
+                if !previous.contains(entry) && realizes(&snapshot.audience) =>
+            {
                 Some(*entry)
             }
             _ => None,
@@ -108,7 +121,13 @@ pub fn replace(
         .collect();
     database.execute("DELETE FROM _coven_boundaries", [])?;
     for boundary in &boundaries {
-        record_coverage(database, boundary)?;
+        if previous.contains(&boundary.boundary.entry())
+            || realizes(&boundary.boundary.snapshot().audience)
+        {
+            record_coverage(database, boundary)?;
+        } else {
+            keep_coverage(database, boundary)?;
+        }
     }
     Ok(changed_resets)
 }

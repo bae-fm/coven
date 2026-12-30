@@ -164,7 +164,9 @@ The device writes a snapshot of what it has, announces it, and claims a reset
 entry naming it. Every device reloads from that snapshot when it applies the
 entry, the resetting device included. From then on, only two things count for
 that audience: the snapshot, and later writes whose `read_through` includes the
-reset slot.
+reset slot. A device whose member had left a circle doesn't load a reset of it,
+and keeps its own earlier edits there (see
+[Circles](/docs/circles#leaving-a-circle)).
 
 Ana resets the store from her phone's snapshot, which covers Ben's writes
 through 8. Ben's laptop made writes 9 and 10 without reading the reset. Ben

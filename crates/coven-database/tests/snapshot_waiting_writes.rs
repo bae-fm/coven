@@ -547,6 +547,8 @@ async fn a_reload_keeps_no_refused_announcements_original() {
             slots: vec![announcement(1, false), announcement(2, true)],
             target: 2,
             state,
+            reads: Default::default(),
+            not_left: Default::default(),
             provider_access: Vec::new(),
             roles: Vec::new(),
             cutoffs: vec![],

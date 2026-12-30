@@ -77,13 +77,10 @@ async fn delete(device: &Device, id: &'static str) {
         .unwrap();
 }
 
-/// Two rows of Gifts name one photo. Ana and Ben each delete one, neither
-/// seeing the other's delete. Both deletes land, and Ana removes Ben from Gifts
-/// before his device reads hers. Ben's device then has a record of a file with no
-/// reference that it may not delete, and goes on syncing. Ana's device
-/// deletes the record.
-#[tokio::test]
-async fn a_removed_members_device_goes_on_syncing_past_a_file_with_no_reference() {
+/// Ana's device and Ben's, with Gifts, which has two rows that name one photo.
+/// Ana and Ben each delete one, neither seeing the other's delete, and neither
+/// has sent it.
+async fn two_deletes() -> (Group, Device, Device, CircleId, FileId) {
     let group = Group::new();
     let ana = device(&group, 1).await;
     let ben = device(&group, 2).await;
@@ -100,15 +97,24 @@ async fn a_removed_members_device_goes_on_syncing_past_a_file_with_no_reference(
     ana.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();
     assert!(has_record(ben.database(), file));
-
     delete(&ben, SECOND).await;
     delete(&ana, FIRST).await;
-    // Ben's delete lands before he reads his removal.
-    ben.sync.pass().await.unwrap();
-    ana.sync.pass().await.unwrap();
-    ana.sync.keys().remove_circle_member(gifts, ben.identity.member()).await.unwrap();
-    ben.sync.pass().await.unwrap();
+    (group, ana, ben, gifts, file)
+}
 
+/// The text of each row that `sql` selects on `device`.
+async fn shown(device: &Device, sql: &'static str) -> Vec<String> {
+    device
+        .database()
+        .read(move |db| Ok::<_, DbError>(db.query(sql, [], |r| r.get::<_, String>(0))?))
+        .await
+        .unwrap()
+}
+
+/// Ana writes to the store and runs `passes` passes, after which her device has
+/// deleted the file's record. Ben's device has read her write, keeps its record,
+/// which it may not delete, and shows neither row.
+async fn both_go_on(ana: Device, ben: Device, file: FileId, passes: usize) {
     ana.database()
         .write(|db| {
             db.execute("INSERT INTO notes(id,title) VALUES('after','ana')", [])?;
@@ -116,20 +122,42 @@ async fn a_removed_members_device_goes_on_syncing_past_a_file_with_no_reference(
         })
         .await
         .unwrap();
-    // Ana's device has read Ben's delete, so this pass settles the file.
-    ana.sync.pass().await.unwrap();
+    for _ in 0..passes {
+        ana.sync.pass().await.unwrap();
+    }
     assert!(!has_record(ana.database(), file));
     ben.sync.pass().await.unwrap();
-    let shown = ben
-        .database()
-        .read(|db| {
-            Ok::<_, DbError>(db.query("SELECT title FROM notes", [], |r| r.get::<_, String>(0))?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(shown, ["ana"]);
+    assert_eq!(shown(&ben, "SELECT title FROM notes").await, ["ana"]);
+    assert_eq!(shown(&ben, "SELECT id FROM photos").await, Vec::<String>::new());
     assert!(has_record(ben.database(), file));
     for device in [ana, ben] {
         device.database().close().await.unwrap();
     }
+}
+
+/// Both deletes land, and Ana removes Ben from Gifts before his device reads
+/// hers. Ben's device then has a record of a file with no reference that it may
+/// not delete, and goes on syncing. Ana's device deletes the record.
+#[tokio::test]
+async fn a_removed_members_device_goes_on_syncing_past_a_file_with_no_reference() {
+    let (_group, ana, ben, gifts, file) = two_deletes().await;
+    // Ben's delete lands before he reads his removal.
+    ben.sync.pass().await.unwrap();
+    ana.sync.pass().await.unwrap();
+    ana.sync.keys().remove_circle_member(gifts, ben.identity.member()).await.unwrap();
+    ben.sync.pass().await.unwrap();
+    // Ana's device has read Ben's delete, so one pass settles the file.
+    both_go_on(ana, ben, file, 1).await;
+}
+
+/// The same when Ben's device reads his removal while his delete is still
+/// queued: the delete lands after it, and the row stays deleted on his device.
+#[tokio::test]
+async fn a_delete_sent_after_the_removal_stays_on_the_removed_members_device() {
+    let (_group, ana, ben, gifts, file) = two_deletes().await;
+    ana.sync.pass().await.unwrap();
+    ana.sync.keys().remove_circle_member(gifts, ben.identity.member()).await.unwrap();
+    ben.sync.pass().await.unwrap();
+    // Ana's first pass reads Ben's delete, and her second settles the file.
+    both_go_on(ana, ben, file, 2).await;
 }

@@ -1043,6 +1043,21 @@ A slot that changes membership, cut-offs or boundaries changes how every queued
 write applies; the model leaves it out, and the device folds the whole queue
 again after one.
 
+[`DepartedQueue`](sequence/CovenSequence/DepartedQueue.lean) says what a device
+keeps of a circle that its member has left. The device reads no slot's part of
+the circle. The device keeps the rows as of the slot through which it last read
+the circle, and shows the queue folded over them. When it moves past the slot of a
+queued write, it merges that write into the kept rows from its own record.
+
+- `landed_keeps_shown`, `lands_in_steps`: the rows it shows stay as they were
+  once a write has landed, and a write merges once.
+- `install_keeps_departed`: this holds whichever plan moves the device past the
+  slot, and a later plan that replays the slot leaves the rows.
+- `landed_keeps_taken_out`: of a deleted circle, the rows stay out, and the lost
+  values are the ones that the queued write gave.
+- `dropped_unmerged_loses`: a write that left the queue without merging takes
+  its change out of the rows.
+
 [`RaiseQueue`](sequence/CovenSequence/RaiseQueue.lean) represents capture,
 confirmation, taking the body, its upload, preparation announcement and raise
 activation as separate persisted states. Confirmation means the captured writes slot has

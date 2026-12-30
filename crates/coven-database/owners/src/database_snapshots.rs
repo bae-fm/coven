@@ -426,6 +426,8 @@ impl StoreDatabase {
                     snapshots,
                     target: reload.target,
                     state: reload.state,
+                    reads: reload.reads,
+                    not_left: reload.not_left,
                     provider_access: reload.provider_access,
                     roles: reload.roles,
                     cutoffs: reload.cutoffs,

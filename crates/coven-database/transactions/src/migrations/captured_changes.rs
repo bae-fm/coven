@@ -163,12 +163,13 @@ pub fn loss_rows(db: &StoreSql, header: &WriteHeader) -> Result<Vec<coven_merge:
 }
 
 /// Record the losses that the write of `header` makes against the captured
-/// rows.
+/// rows of the audiences that `within` admits.
 pub fn losses(
     db: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
     header: &WriteHeader,
+    within: impl Fn(&Audience) -> bool,
 ) -> Result<(), DbError> {
     if header.disposition != WriteDisposition::Migration {
         return Ok(());
@@ -183,7 +184,9 @@ pub fn losses(
         [coven_format::merge_fields::encode_write_id(&header.position)?],
         |r| {
             let loss = coven_format::merge_fields::decode_loss(&r.get::<_, Vec<u8>>(0)?)?;
-            if coven_database_domains::merge::loss_record::remove(db, &loss)? {
+            if within(&loss.row.audience)
+                && coven_database_domains::merge::loss_record::remove(db, &loss)?
+            {
                 released.insert((loss.row.table, loss.row.key));
             }
             Ok::<_, DbError>(())
@@ -194,6 +197,9 @@ pub fn losses(
         [coven_format::merge_fields::encode_write_id(&header.position)?],
         |r| {
             let loss = coven_format::merge_fields::decode_loss(&r.get::<_, Vec<u8>>(0)?)?;
+            if !within(&loss.row.audience) {
+                return Ok(());
+            }
             coven_database_domains::merge::file_protection::keep_loss(db, call, schema, &loss)
         },
     )?;

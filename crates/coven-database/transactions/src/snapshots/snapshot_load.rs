@@ -104,6 +104,8 @@ fn load_once<P: coven_database_base::PendingValue>(
             slots,
             target,
             state,
+            reads,
+            not_left,
             provider_access,
             cutoffs,
             roles,
@@ -114,6 +116,16 @@ fn load_once<P: coven_database_base::PendingValue>(
             authorship: _,
         } = reload;
         let target = *target;
+        // Read before the snapshots install, which record writes that landed.
+        let landing = crate::slots::departed_parts::LoadLandings {
+            writes: coven_database_domains::sending::upload::unslotted(
+                database,
+                call.local_device().ok_or(DbError::Invariant {
+                    what: "a writer connection observes this device",
+                })?,
+            )?,
+            reads,
+        };
         let mut inputs: Vec<_> = inputs.into_iter().map(Some).collect();
         let current = coven_database_base::sequence::applied(database)?;
         if target < current {
@@ -147,7 +159,15 @@ fn load_once<P: coven_database_base::PendingValue>(
             return Err(invalid("cut-off exceeds reload target"));
         }
         coven_database_base::sequence::replace_cutoffs(database, cutoffs.clone())?;
-        let resets = crate::slots::write_boundary::replace(database, boundaries.clone())?;
+        // A circle that the member has left keeps its rows, so a raise or a
+        // reset of it judges nothing that it did not judge before (§15.8).
+        let resets =
+            crate::slots::write_boundary::replace(database, boundaries.clone(), |audience| {
+                match audience {
+                    coven_merge::Audience::Store => true,
+                    coven_merge::Audience::Circle(circle) => not_left.contains(circle),
+                }
+            })?;
         if !resets.is_empty() {
             coven_database_base::pending::reset(database)?;
             coven_database_base::reload_gate::forget_failures(database)?;
@@ -268,7 +288,7 @@ fn load_once<P: coven_database_base::PendingValue>(
         }
         coven_database_domains::history::snapshot_state::drop_tables(database)?;
         crate::snapshots::snapshot_writes::apply::<P>(
-            database, call, schema, slots, roles, &coverage, progress,
+            database, call, schema, slots, roles, &coverage, &landing, progress,
         )?;
         for audience in &selected {
             coven_database_base::reload_gate::clear_reload(database, audience)?;

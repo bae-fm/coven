@@ -10,6 +10,7 @@ use coven_format::write_stream::{PartHeader, WriteHeaderFrame};
 use coven_foundation::id_source::DeviceId;
 use coven_merge::WriteId;
 use sqlive::rusqlite::params;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 /// A waiting write's plaintext, fixed at commit, read under one committed
@@ -159,39 +160,49 @@ impl UploadParts<'_> {
         mut hasher: impl FnMut(usize, &PartHeader) -> Result<coven_crypto::AuthorshipHasher, E>,
     ) -> Result<Vec<[u8; 32]>, E> {
         let mut roots = Vec::new();
-        for (index, (header, mut bytes)) in self.clone().enumerate() {
+        for (index, (header, bytes)) in self.clone().enumerate() {
             let hasher = hasher(index, &header)?;
             let mut builder = coven_format::authorship::RootBuilder::new(&hasher);
-            coven_format::write_stream::visit_part::<E>(
-                header,
-                |chunk| {
-                    let plain = bytes.next().ok_or(DbError::DamagedDatabase)??;
-                    if plain.len() != chunk.len() {
-                        return Err(DbError::DamagedDatabase.into());
+            part_frames::<E>(header, bytes, |frame| {
+                let record = match &frame {
+                    coven_format::dismissal::WriteFrame::Change(row) => {
+                        coven_format::write::PartRecord::Change(row)
                     }
-                    chunk.copy_from_slice(&plain);
-                    Ok(())
-                },
-                |frame| {
-                    let record = match &frame {
-                        coven_format::dismissal::WriteFrame::Change(row) => {
-                            coven_format::write::PartRecord::Change(row)
-                        }
-                        coven_format::dismissal::WriteFrame::Execution(execution) => {
-                            coven_format::write::PartRecord::Execution(execution)
-                        }
-                        coven_format::dismissal::WriteFrame::Dismissal(_) => return Ok(()),
-                    };
-                    for leaf in coven_format::authorship::record_leaves(record) {
-                        builder.push(&leaf)?;
+                    coven_format::dismissal::WriteFrame::Execution(execution) => {
+                        coven_format::write::PartRecord::Execution(execution)
                     }
-                    Ok(())
-                },
-            )?;
+                    coven_format::dismissal::WriteFrame::Dismissal(_) => return Ok(()),
+                };
+                for leaf in coven_format::authorship::record_leaves(record) {
+                    builder.push(&leaf)?;
+                }
+                Ok(())
+            })?;
             roots.push(builder.finish());
         }
         Ok(roots)
     }
+}
+
+/// Pass each frame of one queued part, whose stream `header` describes and
+/// `bytes` reads, to `consume`.
+pub fn part_frames<E: From<DbError> + From<coven_format::Error>>(
+    header: PartHeader,
+    mut bytes: UploadBytes<'_>,
+    consume: impl FnMut(coven_format::dismissal::WriteFrame) -> Result<(), E>,
+) -> Result<(), E> {
+    coven_format::write_stream::visit_part::<E>(
+        header,
+        |chunk| {
+            let plain = bytes.next().ok_or(DbError::DamagedDatabase)??;
+            if plain.len() != chunk.len() {
+                return Err(DbError::DamagedDatabase.into());
+            }
+            chunk.copy_from_slice(&plain);
+            Ok(())
+        },
+        consume,
+    )
 }
 
 /// A write waiting in `_coven_uploads`: its row, its id, and the keys its
@@ -438,6 +449,14 @@ pub fn forget_claimed(database: &StoreSql, device: DeviceId, claim: u64) -> Resu
 
 /// The header of this device's write `write` while it waits in the queue.
 pub fn queued(database: &StoreSql, write: WriteId) -> Result<Option<WriteHeaderFrame>, DbError> {
+    Ok(record(database, write)?.map(|record| record.header))
+}
+
+/// The plaintext of this device's write `write` while it waits in the queue.
+pub fn record<'a>(
+    database: &'a StoreSql,
+    write: WriteId,
+) -> Result<Option<UploadPlaintext<'a>>, DbError> {
     let Some(rowid) = database
         .query(
             "SELECT rowid FROM _coven_uploads WHERE device=?1 AND number=?2",
@@ -448,7 +467,31 @@ pub fn queued(database: &StoreSql, write: WriteId) -> Result<Option<WriteHeaderF
     else {
         return Ok(None);
     };
-    Ok(Some(plaintext(database, rowid, write)?.0))
+    Ok(Some(read_plaintext(database, rowid, write)?))
+}
+
+/// The writes that `device`'s claim `claim` carries, oldest first.
+pub fn claimed(database: &StoreSql, device: DeviceId, claim: u64) -> Result<Vec<WriteId>, DbError> {
+    Ok(database.query(
+        "SELECT number FROM _coven_upload_claims WHERE device=?1 AND claim=?2 ORDER BY number",
+        params![device, claim.to_be_bytes().as_slice()],
+        |r| Ok(WriteId { device, number: counter(r.get(0)?)? }),
+    )?)
+}
+
+/// The queued writes of `device` that have no slot.
+pub fn unslotted(database: &StoreSql, device: DeviceId) -> Result<BTreeSet<WriteId>, DbError> {
+    Ok(database
+        .query(
+            &format!(
+                "SELECT u.number FROM _coven_uploads u JOIN _coven_writes w ON {WRITE_DEVICE_SQL}=u.device AND w.number=u.number
+                 WHERE u.device=?1 AND w.slot IS NULL"
+            ),
+            [device],
+            |r| Ok(WriteId { device, number: counter(r.get(0)?)? }),
+        )?
+        .into_iter()
+        .collect())
 }
 
 /// Read every waiting plaintext, including attempted entries.

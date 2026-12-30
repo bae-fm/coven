@@ -319,6 +319,12 @@ import SequenceApply
 #print axioms CovenSequence.QueueFold.refold_reached
 #print axioms CovenSequence.QueueFold.staged_rows_alone_too_small
 #print axioms CovenSequence.QueueFold.filed_row_left_out_keeps_its_value
+#print axioms CovenSequence.DepartedQueue.shown_append
+#print axioms CovenSequence.DepartedQueue.landed_keeps_shown
+#print axioms CovenSequence.DepartedQueue.lands_in_steps
+#print axioms CovenSequence.DepartedQueue.install_keeps_departed
+#print axioms CovenSequence.DepartedQueue.landed_keeps_taken_out
+#print axioms CovenSequence.DepartedQueue.dropped_unmerged_loses
 #print axioms CovenSequence.Reload.newest_mem
 #print axioms CovenSequence.Reload.newest_latest
 #print axioms CovenSequence.QueueReloadExamples.reset_counterexample

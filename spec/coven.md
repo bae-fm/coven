@@ -7312,7 +7312,9 @@ Applying such a slot:
   them;
 - all readable parts apply in one transaction with the slot;
 - parts for audiences this member isn't in are consumed without being opened.
-  Not being a recipient is not a missing key;
+  Not being a recipient is not a missing key. A device's own part is no
+  exception: what it wrote into a circle its member has left since, it merges
+  from its own record of the write (§15.8);
 - a missing key for a part the device should read stops the device at that slot
   (§5.4), unless the scan for the key meets a later slot that takes its member
   out of the part's circle before any copy. The device then consumes that
@@ -7379,6 +7381,38 @@ writes into Gifts fail with `NotInCircle`, and he no longer snapshots Gifts. A
 separate removal of his device or member, or a replacement of his keys, applies
 the full cut-off (§14.1).
 
+**His device keeps those edits too.** Ben renames the Gifts note 'scarf' to 'red
+scarf' and hasn't sent it when Ana removes him. His laptop reads the removal and
+still shows 'red scarf', since his queued write folds over the rows it keeps
+(§6.2). The laptop then sends the write. Ben's laptop opens no slot's Gifts part,
+since it reads no Gifts, so once the write has left its queue, nothing else would
+give the title back. As the laptop moves past the write's slot, it merges the
+write's Gifts changes into the rows it keeps, from its own record of the write.
+The laptop still shows 'red scarf'
+([`landed_keeps_shown`](proofs/sequence/CovenSequence/DepartedQueue.lean)).
+
+- **The merge is the one every write gets.** Cells merge, removals and lost
+  values count, and a later migration converts the rows. The merge refuses the
+  same changes here as elsewhere: one that builds on a dropped source (§9.5), or
+  one of a row that another member owns (§9.6). Slot cut-off never refuses a
+  device's own write (§14.1). The changes of a migration's captured write (§18.3)
+  merge the same way.
+- **The step that moves the device past the slot merges it,** whatever the
+  claim's settlement says by then (§5.1): the slot's own transaction, or a load's
+  (§16.5). A load knows that the write landed from the claim records that it
+  keeps: those of its store snapshot, or, when it loads no store snapshot, those
+  of the store's history. The device keeps its record of the upload until that
+  transaction commits.
+- **A write merges once.** A later reload that replays the slot opens no Gifts
+  part and leaves Gifts' rows as they are.
+- **A reset or raise of Gifts that the device didn't load,** since Ben had left,
+  judges none of his device's writes there (§18.6, §19.4).
+- **Another device's part passes unopened,** one from another device of Ben's
+  included.
+
+When Ben is added again, his laptop loads Gifts as any new member does (§15.7),
+and merges no write a second time.
+
 **A circle left empty is deleted** at that slot, whether its last member left it,
 was removed from the store, or was recovered with new keys (§13.3). The state
 before the slot decides this, and no later operation can add a member to a
@@ -7393,15 +7427,21 @@ Any member of a circle can delete it. The operation claims one admin entry; it
 writes no rows and advances no generation.
 
 From that slot on, Gifts' rows are taken out (§8.4), including late edits made
-before the deletion that arrive afterwards. Their lost values name
-`DeletedCircle` and the entry. A new local write into Gifts fails with
-`DeletedCircle`, and so does a migration whose statements write a row into
-Gifts, failing the open that runs it (§18.4).
+before the deletion that arrive afterwards. A device that made a late edit
+merges it from its own record of the write (§15.8) and then takes it out, so it
+has the edit's lost value. Other devices pass the part unopened (§16.7). Lost
+values name `DeletedCircle` and the entry. A reset or raise of Gifts before the
+deletion judges a member's writes there as it does in a circle that stays, also
+on a device that learns of it together with the deletion and so loads nothing of
+Gifts. A new local write into Gifts fails with `DeletedCircle`, and so does a
+migration whose statements write a row into Gifts, failing the open that runs it
+(§18.4).
 
 Ana queued note 9 in Gifts before Ben's deletion claimed slot 50. If her member
-and device are still active, her later batch is consumed and note 9 is taken out
-with Gifts' other rows. The app can offer its values in another audience,
-keeping its key (§8.4). A deletion is never reversed; making another circle
+and device are still active, her later batch is consumed, and on her device note
+9 is taken out with Gifts' other rows. Her app can offer its values in another
+audience, keeping its key (§8.4). The same holds if Ben had removed her from
+Gifts before he deleted it. A deletion is never reversed; making another circle
 gives it a fresh id.
 
 **Edge cases.**
@@ -8085,11 +8125,16 @@ It uses the queue as it stands at commit, including writes made while loading.
 
 A queued write is *eligible* for an audience when it hasn't been consumed yet, it
 hasn't been refused, it has a part in that audience, and its `read_through`
-reaches that audience's latest reset. Each eligible write is applied over the
-loaded state exactly once. A write already consumed in the loaded state is not
-applied again. A write that isn't eligible stays in the queue anyway, to be
-published as it was. If the device repeats this step, it rebuilds from the loaded
-state again rather than stacking twice.
+reaches the latest reset of that audience that the device has loaded. Each
+eligible write is applied over the loaded state exactly once. A write already
+consumed in the loaded state is not applied again. A write that isn't eligible
+stays in the queue anyway, to be published as it was. If the device repeats this
+step, it rebuilds from the loaded state again rather than stacking twice.
+
+A circle that the member has left is different, since the reload doesn't load it.
+A write of the device's own that the loaded state records as landed merges into
+the rows the device keeps of that circle, from the device's record of the write
+(§15.8). Without that, the write would leave the queue and its change with it.
 
 **When writes into an audience are refused.** Four kinds of reload replace an
 audience with state the device's own writes didn't see: a reset (§19.4), a
@@ -8144,8 +8189,8 @@ and reads the slots up to there, except these:
   rebuild (§18.3).
 - **A circle that the member leaves on the way** takes no part in the load. Its
   snapshot, and its parts after the removal, are under a key that the member never
-  gets. The device keeps the rows that it had of the circle, as after any removal
-  (§15.8).
+  gets. The device keeps the rows that it had of the circle, and merges into them
+  its own writes that landed there, as after any removal (§15.8).
 
 Then each audience is rebuilt from its eligible queued writes. With good storage
 and every audience's key, all of them can be loaded to any target between the
@@ -12037,6 +12082,10 @@ records by the same rule every receiver uses: a write of his that his migration
 had captured goes through the converters then too. Otherwise his late "carol"
 would show as "carol" on his phone and "CAROL" on every other device.
 
+A device whose member had left a circle before a raise of it didn't load that
+raise, so it doesn't judge its own writes there as late ones: they merge into the
+rows it keeps of the circle, in the form those rows have (§15.8).
+
 **What the raise's snapshot supplies.** It supplies the effects of every write it
 covers, with the consumed slots, and the entries of the accepted changes that
 hold nothing of their rows any more (§16.1).
@@ -13009,6 +13058,10 @@ things count for the reset audience:
 - the snapshot's rows and merge records;
 - later writes whose `read_through` includes the reset slot.
 
+The exception is a device that didn't load the reset because its member had left
+the circle: the reset judges none of that device's own writes there, and they
+merge into the rows it keeps (§15.8).
+
 A write outside the snapshot that hadn't read the reset entry is ignored for that
 audience, even if it read every write in the snapshot. It is consumed so the slot
 can advance, but its row changes aren't applied or recorded as lost. That is what
@@ -13018,7 +13071,8 @@ counts: the reset deliberately discards that old history.
 
 A device still uploads its unsent pre-reset writes, keeping their identities,
 sources and the inner bytes it already tried. Like every other device, it ignores
-their effects in the reset audience.
+their effects in the reset audience, unless its member had left the circle and it
+didn't load the reset.
 
 Ana resets from her phone's snapshot, which covers Ben's writes through 8. Ben's
 laptop made writes 9 and 10 without reading the reset; 10 read 9.
@@ -16927,6 +16981,7 @@ Write-ups explain each model and state its assumptions:
 | *Body.* Checked first against the slots before a gap, an honest floor is reported as damaged instead of the gap | `checkFirst_blames_honest_floor` | `proofs/sequence/CovenSequence/ReadPass.lean` | §6.1 |
 | On storage whose slots after the search's start are present exactly up to some slot, no more than 2^64 past it, the end search returns that slot | `locateEnd_finds_end`, `climb_exact`, `narrow_exact` | `proofs/sequence/CovenSequence/ReadPass.lean` | §6.1 |
 | *Body.* The end search answers the same on storage that ends at its answer, so a missing slot its checks land on reads as the end until a later slot is known to exist; one they pass over is found | `end_search_sees_an_end`, `checked_gap_reads_as_end` | `proofs/sequence/CovenSequence/ReadPass.lean` | §6.1 |
+| *Body.* A device whose member has left a circle shows the same rows of it once a queued write of its own has landed, as long as the write merges into the rows it keeps, whichever way the device moves past the slot; a write merges once, a deleted circle's rows stay out with the queued write's lost values, and dropping the write unmerged takes its change out | `landed_keeps_shown`, `lands_in_steps`, `install_keeps_departed`, `landed_keeps_taken_out`, `dropped_unmerged_loses` | `proofs/sequence/CovenSequence/DepartedQueue.lean` | §15.8, §15.9 |
 | *Body.* A slot of writes applied beside the queue changes only the rows its writes change; closed over the queue, those are the only rows to put back, and folding there only the unsent writes that reach them gives what folding the whole queue over the state after the slot gives. The rows the slot's writes change, without the closure, are too few, and so are a write's rows without one under whose name coven keeps a lost value of it | `untouched_rows_keep_their_fold`, `reached_rows_refold_alone`, `refold_reached`, `staged_rows_alone_too_small`, `filed_row_left_out_keeps_its_value` | `proofs/sequence/CovenSequence/QueueFold.lean` | §6.2 |
 | Bookkeeping requests no pass, and no write is lost even when passes race | `write_never_lost`, `racing_passes`, `bookkeeping_retains_none` | `proofs/io/CovenIO/Wakes.lean` | §6.7 |
 | A wait is due when its delay passes or a commit changes the prerequisite it names; a commit changing another prerequisite leaves it waiting, and being woken doesn't reset the backoff. Every start after the first is paid for by a full delay or by such a commit, so a wait nothing changes starts at most 1 + ⌊t / d⌋ times in t seconds, and n of them at most n times that | `evidence_rate`, `unrelated_commit_ignored`, `evidence_keeps_backoff`, `unchanged_rate`, `unchanged_waits_rate` | `proofs/io/CovenIO/WaitingEvidence.lean` | §6.7, §21.2 |

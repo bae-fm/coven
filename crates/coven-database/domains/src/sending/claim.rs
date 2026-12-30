@@ -340,18 +340,13 @@ pub fn settle(db: &StoreSql, read: ClaimRead) -> Result<ClaimSettlement, DbError
     Ok(result)
 }
 
-/// The operation whose open claim the applied slots record as landed,
-/// whatever its settlement says, with the slot its last attempt claimed:
-/// this device's last recorded claim has its number and that attempt's
-/// digest. An unsettled claim of a slot applied since, or compacted under a
-/// loaded floor, is one (§5.1).
-pub fn landed_operation(
-    db: &StoreSql,
-) -> Result<Option<(OperationId, coven_merge::Slot)>, DbError> {
+/// The open claim that the applied slots record as landed, whatever its
+/// settlement says, with the slot its last attempt claimed: this device's
+/// last recorded claim has its number and that attempt's digest. An
+/// unsettled claim of a slot applied since, or compacted under a loaded
+/// floor, is one (§5.1). The claim's `attempts` are left empty.
+pub fn landed_claim(db: &StoreSql) -> Result<Option<(Claim, coven_merge::Slot)>, DbError> {
     let Some(claim) = metadata(db)? else {
-        return Ok(None);
-    };
-    let ClaimWork::Operation(id) = claim.work else {
         return Ok(None);
     };
     let found = db.query(
@@ -374,7 +369,19 @@ pub fn landed_operation(
             e,
         )
     })?;
-    Ok(Some((id, path.slot_number().ok_or(DbError::InvalidClaimCoverage)?)))
+    let slot = path.slot_number().ok_or(DbError::InvalidClaimCoverage)?;
+    Ok(Some((claim, slot)))
+}
+
+/// The operation whose open claim landed, as [`landed_claim`] says, with its
+/// slot.
+pub fn landed_operation(
+    db: &StoreSql,
+) -> Result<Option<(OperationId, coven_merge::Slot)>, DbError> {
+    Ok(match landed_claim(db)? {
+        Some((Claim { work: ClaimWork::Operation(id), .. }, slot)) => Some((id, slot)),
+        _ => None,
+    })
 }
 
 /// Whether the open claim is the operation `id`'s.

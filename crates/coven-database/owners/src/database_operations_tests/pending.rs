@@ -228,6 +228,8 @@ async fn judgments_clear_only_with_a_committed_changed_reset() {
         }],
         target: 1,
         state: state.clone(),
+        reads: Default::default(),
+        not_left: Default::default(),
         roles: Vec::new(),
         cutoffs: vec![],
         boundaries: vec![coven_database_transactions::BoundaryCoverage {
