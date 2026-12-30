@@ -45,6 +45,19 @@ pub struct PolicyAction<'a> {
     pub scope: StatementScope,
 }
 
+/// A table of the main schema that SQLite reports a statement reads or
+/// writes, as it prepares the statement (`HostSql::accesses`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Access {
+    /// The table, lowercase.
+    pub table: String,
+    /// Whether the statement may write it: else it reads it.
+    pub write: bool,
+    /// The trigger or view whose code does it, the innermost one, if any. A
+    /// foreign key's action has no name.
+    pub accessor: Option<String>,
+}
+
 /// What the engine's error asks of the host's failure and refusal types:
 /// errors that cross threads, which the engine finds again inside SQLite's.
 pub trait HostError: std::error::Error + Send + Sync + 'static {}
@@ -295,9 +308,13 @@ struct AuthorizationState<P: Policy> {
     /// build compiled against, which every connection of the database shares:
     /// from then on the authorizer refuses a change to the main schema.
     schema_checked: crate::connection::SchemaChecked,
-    /// Whether the statement drops or makes an index of a table that a write
-    /// fills (`fill_then_index.rs`), which `schema_checked` doesn't refuse.
-    changing_indexes: bool,
+    /// Whether the statement drops or makes an index or a trigger that a
+    /// write fills without (`fill_then_index.rs`), which `schema_checked`
+    /// doesn't refuse.
+    remaking: bool,
+    /// What the statements prepared read and write, while
+    /// [`SqlAuthorization::observe_accesses`] records it.
+    accesses: Option<Vec<Access>>,
     internal: bool,
     writing: bool,
     stepping: bool,
@@ -343,7 +360,8 @@ impl<P: Policy> SqlAuthorization<P> {
         Self {
             state: Arc::new(Mutex::new(AuthorizationState {
                 schema_checked,
-                changing_indexes: false,
+                remaking: false,
+                accesses: None,
                 internal: false,
                 writing: false,
                 stepping: false,
@@ -432,11 +450,20 @@ impl<P: Policy> SqlAuthorization<P> {
         InternalSql { state: &self.state, previous }
     }
 
-    /// The host drops or makes an index of a table that a write fills, until
-    /// the returned scope drops.
-    pub(crate) fn changing_indexes(&self) -> ChangingIndexes<'_, P> {
-        lock_unpoisoned(&self.state).changing_indexes = true;
-        ChangingIndexes(&self.state)
+    /// The host drops or makes an index or a trigger that a write fills
+    /// without, until the returned scope drops.
+    pub(crate) fn remaking(&self) -> Remaking<'_, P> {
+        lock_unpoisoned(&self.state).remaking = true;
+        Remaking(&self.state)
+    }
+
+    /// Record what the statements prepared read and write, until the returned
+    /// scope drops.
+    pub(crate) fn observe_accesses(&self) -> ObservedAccesses<'_, P> {
+        let mut state = lock_unpoisoned(&self.state);
+        assert!(state.accesses.is_none(), "access observation cannot nest");
+        state.accesses = Some(Vec::new());
+        ObservedAccesses(&self.state)
     }
 
     pub(crate) fn observe_reads(&self) -> ObservedReads<'_, P> {
@@ -716,12 +743,28 @@ impl<P: Policy> Drop for WriteSql<'_, P> {
     }
 }
 
-/// The scope in which a fill drops or makes one index; it ends as it drops.
-pub(crate) struct ChangingIndexes<'a, P: Policy>(&'a Mutex<AuthorizationState<P>>);
+/// The scope in which a fill drops or makes one index or trigger; it ends as
+/// it drops.
+pub(crate) struct Remaking<'a, P: Policy>(&'a Mutex<AuthorizationState<P>>);
 
-impl<P: Policy> Drop for ChangingIndexes<'_, P> {
+impl<P: Policy> Drop for Remaking<'_, P> {
     fn drop(&mut self) {
-        lock_unpoisoned(self.0).changing_indexes = false;
+        lock_unpoisoned(self.0).remaking = false;
+    }
+}
+
+/// The scope that records what statements read and write; it ends as it drops.
+pub(crate) struct ObservedAccesses<'a, P: Policy>(&'a Mutex<AuthorizationState<P>>);
+
+impl<P: Policy> ObservedAccesses<'_, P> {
+    pub(crate) fn accesses(&self) -> Vec<Access> {
+        lock_unpoisoned(self.0).accesses.clone().expect("observing accesses")
+    }
+}
+
+impl<P: Policy> Drop for ObservedAccesses<'_, P> {
+    fn drop(&mut self) {
+        lock_unpoisoned(self.0).accesses = None;
     }
 }
 
@@ -806,6 +849,24 @@ impl<P: Policy> AuthorizationState<P> {
                 context.database_name,
             );
         }
+        if let Some(accesses) = &mut self.accesses {
+            let read = match context.action {
+                AuthAction::Read { table_name, .. } if context.database_name == Some("main") => {
+                    Some(table_name.to_ascii_lowercase())
+                }
+                _ => None,
+            };
+            let write = written_table(context.action, context.database_name);
+            let found = read
+                .map(|table| (table, false))
+                .into_iter()
+                .chain(write.map(|table| (table, true)));
+            accesses.extend(found.map(|(table, write)| Access {
+                table,
+                write,
+                accessor: context.accessor.map(str::to_owned),
+            }));
+        }
         if let Some(table) = written_table(context.action, context.database_name) {
             if let Some(tables) = &mut self.bulk {
                 tables.insert(table.clone());
@@ -830,12 +891,15 @@ impl<P: Policy> AuthorizationState<P> {
         let owner = self.owner(context.accessor, policy);
         // The schema a check passed on stays while the database is open, so
         // each compiled footprint holds; the host's own statements are refused
-        // too, but for the indexes that a fill drops and makes again
-        // (SPEC.md section 1).
-        let fills = self.changing_indexes
+        // too, but for the indexes and triggers that a fill drops and makes
+        // again (SPEC.md section 1).
+        let fills = self.remaking
             && matches!(
                 context.action,
-                AuthAction::CreateIndex { .. } | AuthAction::DropIndex { .. }
+                AuthAction::CreateIndex { .. }
+                    | AuthAction::DropIndex { .. }
+                    | AuthAction::CreateTrigger { .. }
+                    | AuthAction::DropTrigger { .. }
             );
         let fixed = self.schema_checked.passed()
             && !fills

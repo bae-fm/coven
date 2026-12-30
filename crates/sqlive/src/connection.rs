@@ -25,6 +25,8 @@ mod pre_update_changes;
 mod rolled_back;
 #[path = "schema_cookie.rs"]
 mod schema_cookie;
+#[path = "statement_accesses.rs"]
+mod statement_accesses;
 #[cfg(any(test, feature = "profiles"))]
 #[path = "statement_profiles.rs"]
 mod statement_profiles;
@@ -46,6 +48,7 @@ mod test_hooks;
 use app_statements::StepsOf;
 pub(crate) use app_statements::{KeptStatements, SchemaChecked};
 pub use event_capture::Operation;
+pub use fill_then_index::{trigger_event, TriggerEvent};
 pub use live_statement::LiveStatement;
 pub use main_tables::{ListedColumn, ListedTable, MainTables, Rowid};
 pub use schema_cookie::CookieScope;

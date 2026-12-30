@@ -1,4 +1,4 @@
-use super::FEWEST_ROWS;
+use super::{trigger_event, TriggerEvent, FEWEST_ROWS};
 use crate::connection::HostSql;
 use crate::sqlite_settings::SqliteSettings;
 use crate::test_database::{options, TestDatabase, TestError, TestOptions, HANG_GUARD};
@@ -413,4 +413,116 @@ fn a_fill_drops_an_index_that_has_statistics() {
         writer.stream_transaction(|db| filled(db, 8)).unwrap();
     });
     db.close();
+}
+
+/// Two triggers that keep `kept` from `t`, and one that keeps `other`.
+const TRIGGERS: &str = "
+CREATE TABLE t(id TEXT NOT NULL PRIMARY KEY);
+CREATE TABLE kept(id TEXT NOT NULL PRIMARY KEY);
+CREATE TABLE other(id TEXT NOT NULL PRIMARY KEY);
+CREATE TRIGGER t_in AFTER INSERT ON t BEGIN INSERT INTO kept VALUES(new.id); END;
+CREATE TRIGGER \"t other\" AFTER INSERT ON t BEGIN INSERT INTO other VALUES(new.id); END;
+CREATE TRIGGER T_Out AFTER DELETE ON t BEGIN DELETE FROM kept WHERE id=old.id; END;";
+
+/// The names and SQL of the triggers of the main schema, in its order.
+fn triggers(db: &HostSql<NoPolicy>) -> Vec<(String, String)> {
+    db.query(
+        "SELECT name,sql FROM main.sqlite_schema WHERE type='trigger' ORDER BY rowid",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap()
+}
+
+fn ids(db: &HostSql<NoPolicy>, table: &str) -> Vec<String> {
+    db.query(&format!("SELECT id FROM {table} ORDER BY id"), [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn dropped_triggers_run_for_no_row_and_come_back() {
+    let db = TestDatabase::open_with(TRIGGERS, TestOptions::default().checking(TRIGGERS));
+    db.host(|writer| {
+        let before = triggers(writer);
+        writer
+            .transaction(|db| {
+                db.without_triggers(&["T_IN", "t_out"], |db| {
+                    let during: Vec<_> = triggers(db).into_iter().map(|(name, _)| name).collect();
+                    assert_eq!(during, ["t other"]);
+                    assert!(matches!(
+                        db.batch("DROP TABLE other"),
+                        Err(Error::StatementForbidden { .. })
+                    ));
+                    db.execute("INSERT INTO t VALUES('a')", [])?;
+                    Ok::<_, TestError>(())
+                })
+            })
+            .unwrap();
+        assert_eq!(ids(writer, "kept"), Vec::<String>::new());
+        assert_eq!(ids(writer, "other"), ["a"]);
+        // `t other` was made after `t_in`, so it is made again after it.
+        assert_eq!(triggers(writer), before);
+        writer
+            .transaction(|db| {
+                db.execute("INSERT INTO t VALUES('b')", [])?;
+                Ok::<_, TestError>(())
+            })
+            .unwrap();
+        assert_eq!(ids(writer, "kept"), ["b"]);
+    });
+    db.close();
+}
+
+#[test]
+fn a_failed_run_without_triggers_ends_the_transaction() {
+    let db = TestDatabase::open(TRIGGERS);
+    db.host(|writer| {
+        let before = triggers(writer);
+        let committed = writer.transaction(|db| {
+            let ran = db.without_triggers(&["t_in"], |db| {
+                db.execute("INSERT INTO t VALUES('a')", [])?;
+                Err::<(), _>(TestError::from(Error::TransactionEnded))
+            });
+            assert!(ran.is_err());
+            Ok::<_, TestError>(())
+        });
+        assert!(committed.is_err());
+        assert_eq!(triggers(writer), before);
+        assert_eq!(ids(writer, "t"), Vec::<String>::new());
+    });
+    db.close();
+}
+
+/// A temporary table of a table's name would take an unqualified trigger.
+#[test]
+fn a_trigger_comes_back_on_the_main_table_that_a_temporary_one_hides() {
+    let db = TestDatabase::open(TRIGGERS);
+    db.host(|writer| {
+        writer.batch("CREATE TEMP TABLE t(id TEXT PRIMARY KEY)").unwrap();
+        writer
+            .transaction(|db| db.without_triggers(&["t_in"], |_| Ok::<_, TestError>(())))
+            .unwrap();
+        writer
+            .transaction(|db| {
+                db.execute("INSERT INTO main.t VALUES('a')", [])?;
+                Ok::<_, TestError>(())
+            })
+            .unwrap();
+        assert_eq!(ids(writer, "kept"), ["a"]);
+    });
+    db.close();
+}
+
+#[test]
+fn an_event_is_read_before_the_triggers_table() {
+    for (sql, event) in [
+        ("CREATE TRIGGER a AFTER INSERT ON t BEGIN SELECT 1; END", TriggerEvent::Insert),
+        ("CREATE TRIGGER a BEFORE UPDATE OF x, y ON t BEGIN SELECT 1; END", TriggerEvent::Update),
+        ("CREATE TRIGGER \"insert\" DELETE ON t BEGIN SELECT 1; END", TriggerEvent::Delete),
+        (
+            "CREATE TRIGGER a INSTEAD OF DELETE ON v BEGIN INSERT INTO t VALUES(1); END",
+            TriggerEvent::Delete,
+        ),
+    ] {
+        assert_eq!(trigger_event(sql).unwrap(), Some(event), "{sql}");
+    }
 }

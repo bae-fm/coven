@@ -81,6 +81,28 @@ impl<P: Policy> HostSql<P> {
         }
     }
 
+    /// Run `run` in a savepoint of the open transaction, which rolls back
+    /// however `run` ends, so nothing `run` changes is kept, its changes of
+    /// the schema included. The transaction goes on, unless `run` ended it.
+    pub fn discarded_savepoint<T, E: From<PolicyError<P>>>(
+        &self,
+        run: impl FnOnce(&Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.require_transaction()?;
+        self.batch("SAVEPOINT _sqlive_discarded")?;
+        let result = run(self);
+        if !self.connection.is_autocommit() {
+            self.forget_schema_cookie();
+            // A savepoint left open would commit what `run` changed.
+            self.rolled_back_unless_done(|| {
+                self.batch("ROLLBACK TO _sqlive_discarded; RELEASE _sqlive_discarded")
+            })?;
+        } else if result.is_ok() {
+            return Err(crate::Error::TransactionEnded.into());
+        }
+        result
+    }
+
     /// Run `change`, which leaves the open write transaction unfit to commit
     /// until it succeeds. When it fails or panics, the transaction rolls back,
     /// so a caller that drops the failure has none to commit.
@@ -117,9 +139,10 @@ impl<P: Policy> HostSql<P> {
     }
 }
 
-/// A read or a discarded transaction, rolled back if its callback panics, or
-/// a write's while its tables lack their indexes, rolled back unless they come
-/// back (`rolled_back_unless_done`).
+/// A read, a discarded transaction or a discarded savepoint, rolled back with
+/// the transaction if its callback panics, or a write's while its tables lack
+/// their indexes or triggers, rolled back unless they come back
+/// (`rolled_back_unless_done`).
 struct SqlTransaction<'a, P: Policy> {
     database: &'a HostSql<P>,
     active: bool,

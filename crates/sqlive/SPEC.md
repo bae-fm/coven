@@ -144,8 +144,9 @@ that creates, drops or alters a table, index, trigger or view of the main
 schema, the host's own statements included, with `StatementForbidden {
 operation: "changing the main schema once the open checked it" }`. A temp
 object and an object of an attached database are allowed. So are the indexes
-that `fill_then_index` drops and makes again in one transaction (section 2),
-which leaves the schema with the objects it had. So are SQLite's own
+and triggers that `fill_then_index` and `without_triggers` drop and make again
+in one transaction (section 2), which leaves the schema with the objects it
+had. So are SQLite's own
 `sqlite_` tables, such as the `sqlite_stat1` that a statistics run fills, and
 `sqlive_statistics_gathered`, which a statistics run creates and drops in one
 transaction (section 10).
@@ -261,7 +262,7 @@ table a live query reads, the changed rows' keys and the values live queries
 read or test, and judges each row's net change as it does for a write. It runs
 the write's lookups (section 7) in the transaction itself, before it commits.
 
-### Filling a table before its indexes
+### Filling a table before its indexes and triggers
 
 SQLite brings each index of a table up to date for each row that goes in. Rows
 that go in by primary key come in no order for the other indexes, so for each
@@ -324,6 +325,35 @@ threads compare entries with the index's collation, so a host's collation is
 
 SQLite forgets the planner's statistics of an index with the index, and the
 thread that keeps them gathers them again after the commit (section 10).
+
+A trigger also runs for each row that goes in. A host may have one statement
+that computes the trigger's rows from the rows already in the table. Such a
+host calls `without_triggers` in its transaction, with the triggers' names and
+the function that puts the rows in and runs that statement. sqlive drops those
+triggers of the main schema, runs the function, and runs the `CREATE TRIGGER`
+of each again, naming the main schema so that a temporary table can't take one.
+sqlive drops and makes the triggers the way it does indexes: when the function
+fails, or a trigger can't be made, the transaction rolls back, so no commit
+leaves a trigger out. SQLite runs the triggers of one table from the newest to
+the oldest, so sqlive keeps their order: it also drops, after the function, and
+makes again each trigger of such a table that was made after a dropped one.
+
+Whether a fill is large enough is one rule, `brings_most_rows`: the rows are
+50,000 or more, and more than the tables that get them have together. A host
+asks it before it drops triggers, as `fill_then_index` does for indexes, since
+the cost of changing the schema is the same. A table with a trigger on INSERT
+keeps its indexes, so without that trigger it fills without them.
+
+A host that checks triggers or a statement before anything runs them asks
+sqlive what SQLite reports as it prepares a statement. `accesses` gives each
+table of the main schema that the statements prepared in it read or write,
+with the trigger or view that does, the innermost one. `trigger_accesses`
+prepares one change of the host's and gives what its triggers and views do,
+with foreign keys off: a foreign key's check reads the other table under the
+name of the trigger whose statement causes it, which would pass for the
+trigger's own read, and a key's action has no name. `discarded_savepoint` runs
+a function in a savepoint of the open transaction and rolls it back, so a
+check can drop triggers and leave the transaction as it found it.
 
 ### Tables live queries can't read
 

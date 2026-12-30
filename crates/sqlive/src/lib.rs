@@ -62,7 +62,7 @@ mod upkeep;
 mod wal_checkpoints;
 
 pub use authorization::{
-    FunctionCall, HostError, LocalSql, Owner, Policy, PolicyAction, PolicyError, Refresh,
+    Access, FunctionCall, HostError, LocalSql, Owner, Policy, PolicyAction, PolicyError, Refresh,
     StatementReads, StatementScope, WriteSql,
 };
 pub use checkpointed_size::CheckpointedSize;
@@ -70,8 +70,8 @@ pub use commit_scope::{committing, enter, CommitScope};
 #[cfg(any(test, feature = "profiles"))]
 pub use connection::ProfiledStatement;
 pub use connection::{
-    CookieScope, HostSql, ListedColumn, ListedTable, LiveStatement, MainTables, Operation,
-    Recorded, Rowid,
+    trigger_event, CookieScope, HostSql, ListedColumn, ListedTable, LiveStatement, MainTables,
+    Operation, Recorded, Rowid, TriggerEvent,
 };
 pub use connection_setup::Setup;
 pub use database::{Database, Options, Reader, SetupFn};

@@ -8309,7 +8309,7 @@ the app's tables. For the tables of the merge rows, cells and references, the
 number that the load brings is its count of merge rows. The table and its
 indexes then have the same entries as if each row had updated them, and the
 load takes less time
-([sqlive's spec, section 2](../crates/sqlive/SPEC.md#filling-a-table-before-its-indexes)).
+([sqlive's spec, section 2](../crates/sqlive/SPEC.md#filling-a-table-before-its-indexes-and-triggers)).
 Ben's new phone inserts 1,600,000 tracks and then makes the two indexes that his
 app has on them. A smaller load keeps each index: dropping one changes the
 schema, so every open screen would prepare its statements again, which a load of
