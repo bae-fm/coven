@@ -12,8 +12,9 @@ use coven_format::snapshot_rows::AuthoredRecord;
 use coven_format::{admin::StoreChange, write::WriteHeader};
 use coven_foundation::{files::StoreDirectories, id_source::CircleId, task::HeardBugs};
 use coven_merge::Audience;
-use coven_storage::{test_utils::Faults, ObjectPath, StorageFailure};
+use coven_storage::{test_utils::Faults, ObjectPath, StorageError, StorageFailure};
 use coven_sync::test_support::group::{refuse_snapshots, Device, Group};
+use coven_sync_base::SyncError;
 use coven_sync_sequence::test_support::{CopiedInstallation, MadeStores};
 use std::sync::Arc;
 
@@ -526,7 +527,18 @@ async fn a_queued_old_edit_counts_after_an_addition_and_its_own_devices_raise() 
     let later = std::time::UNIX_EPOCH + std::time::Duration::from_secs(3600);
     group.clock.set(later);
     refuse_a_raises_entry(&group, &ben).await;
-    let _ = ben.sync.pass().await;
+    // This pass resumes the store's raise, and returns the refusal of its entry.
+    let refused = ben.sync.pass().await;
+    assert!(
+        matches!(
+            refused,
+            Err(SyncError::Storage(StorageError::Provider {
+                failure: StorageFailure::ProviderUnavailable,
+                ..
+            }))
+        ),
+        "{refused:?}"
+    );
     ben.storage.set_faults(Faults::none()).await;
     let history = ben.history().await;
     assert!(history.announcements.values().any(|announcement| {
