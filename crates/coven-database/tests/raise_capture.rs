@@ -78,7 +78,11 @@ async fn audience_raise_frames(
 ) -> (SnapshotFrames, Option<[u8; 32]>) {
     let through = db.raise_captures().await.unwrap()[0].through.number;
     coven_database::test_support::publish_through(db, through).await.unwrap();
-    db.prepare_raise_capture(audience.clone(), version).await.unwrap();
+    let prepared = db.prepare_raise_capture(audience.clone(), version).await.unwrap();
+    assert!(
+        prepared.is_some(),
+        "no capture of {audience:?} at version {version} is ready to raise"
+    );
     let frames = Arc::new(Mutex::new(Vec::new()));
     let metadata = Arc::new(Mutex::new(None));
     let (output, start) = (frames.clone(), metadata.clone());

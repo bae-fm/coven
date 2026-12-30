@@ -213,6 +213,8 @@ async fn rows_are_recorded_as_the_app_shows_them(way: Way) {
     );
     let version = way.migrations().len() as u32;
     let store_raise = raise_frames(&a, 1, version).await.0;
+    // A circle's raise waits until the device has the store's.
+    coven_database::test_support::snapshots::load_raised(&a, &store_raise).await;
     let circle_raise = audience_raise_frames(&a, circle(), 2, version).await.0;
 
     // A second device, with other rows in its table.
@@ -258,6 +260,7 @@ async fn a_table_dropped_and_created_again_shows_no_old_row() {
     assert!(shown(&a).await.is_empty());
     assert!(recorded(&a).is_empty());
     let store_raise = raise_frames(&a, 1, 4).await.0;
+    coven_database::test_support::snapshots::load_raised(&a, &store_raise).await;
     let circle_raise = audience_raise_frames(&a, circle(), 2, 4).await.0;
 
     let b = open(&b_store, all(), migrations()).await;
