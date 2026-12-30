@@ -474,3 +474,39 @@ async fn tables_named_records_and_shown_load_after_a_breaking_migration() {
         db.close().await.unwrap();
     }
 }
+
+/// A trigger's local row can name a synced row that the load inserts later.
+/// The statement that fails the key changed nothing, and runs again in the
+/// same transaction with its keys checked at the commit.
+#[tokio::test]
+async fn a_triggers_row_can_name_one_that_goes_in_later() {
+    const SCHEMA: &str = "
+        CREATE TABLE cards(id TEXT NOT NULL PRIMARY KEY, topic TEXT NOT NULL);
+        CREATE INDEX cards_topic ON cards(topic);
+        CREATE TABLE topics(id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL);
+        CREATE INDEX topics_name ON topics(name);
+        CREATE TABLE shown(card TEXT NOT NULL PRIMARY KEY,
+          topic TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE);
+        CREATE TRIGGER cards_shown AFTER INSERT ON cards
+          BEGIN INSERT INTO shown VALUES(new.id,new.topic); END;";
+    let ids = SequentialIds::new();
+    let stores = [(); 2].map(|()| TestStore::with_ids(&ids));
+    let tables = || {
+        ["cards", "topics"].map(|table| SyncedTable::new(table, RowIdentity::SharedKey)).to_vec()
+    };
+    let author = stores[0].schema(tables(), SCHEMA).await.unwrap();
+    let loaded = stores[1].schema(tables(), SCHEMA).await.unwrap();
+    loaded.inspect_writer(|db, _| db.test_fill_without_indexes_from(0));
+    sql(&author, "INSERT INTO topics VALUES('t','Topic'); INSERT INTO cards VALUES('c','t')")
+        .await
+        .unwrap();
+    let snapshot = frames(&author, Audience::Store).await;
+    load_one(&loaded, id(Audience::Store), snapshot.prefix.clone(), Cursor::new(snapshot.concat()))
+        .await
+        .unwrap();
+    assert_eq!(count(&loaded, "shown"), 1);
+    assert_eq!(count(&loaded, "topics"), 1);
+    for db in [author, loaded] {
+        db.close().await.unwrap();
+    }
+}

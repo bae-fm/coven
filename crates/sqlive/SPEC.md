@@ -143,14 +143,18 @@ schema. So from then until the database closes, sqlive refuses every statement
 that creates, drops or alters a table, index, trigger or view of the main
 schema, the host's own statements included, with `StatementForbidden {
 operation: "changing the main schema once the open checked it" }`. A temp
-object and an object of an attached database are allowed. So are SQLite's own
+object and an object of an attached database are allowed. So are the indexes
+that `fill_then_index` drops and makes again in one transaction (section 2),
+which leaves the schema with the objects it had. So are SQLite's own
 `sqlite_` tables, such as the `sqlite_stat1` that a statistics run fills, and
 `sqlive_statistics_gathered`, which a statistics run creates and drops in one
 transaction (section 10).
 
 `Setup` registers the host's SQL functions, its collations, and the tables it
 keeps in memory (section 3), on every connection as it
-opens and before any statement runs there. A function registered with
+opens and before any statement runs there. A collation is `Sync`, since SQLite
+calls it from several threads at once when helper threads sort an index
+(section 2). A function registered with
 `scalar_function` that panics fails the statement that called it, and the app's
 call fails with `Error::Bug`; the function changed nothing, so the connection
 goes on. A function the host
@@ -174,7 +178,8 @@ panic.
   prepared once for each, and the app's again where the host's policy judges it
   otherwise (`Policy::statement_key`). A schema change prepares every statement
   again. A read or a write changes no schema, so each checks for a change once,
-  not before each statement. A connection keeps its 512 statements run last, so
+  not before each statement; a fill that drops indexes in a write (section 2)
+  has the connection check again. A connection keeps its 512 statements run last, so
   one past those is prepared again. Preparing has effects beyond judging in a
   migration, in a bulk write and as a connection opens, so sqlive prepares the
   app's statements afresh there each time. The host's local scope keeps
@@ -189,12 +194,11 @@ panic.
   (section 4). An app statement whose triggers read a view of six tables took 16 µs
   to prepare and runs from the cache in about 3 µs.
 - **ANALYZE in a write.** App SQL in a write can't run `ANALYZE`, and fails
-  with `StatementForbidden`: a write's capture records every table it admits,
-  `sqlite_stat1` included, so the statistics `ANALYZE` changes would land among
-  the write's changes. Leaving `sqlite_stat1` out of the capture would stop
-  that; sqlive refuses the statement instead. sqlive's own statistics runs
-  happen outside any write (section 10), and a migration may still run
-  `ANALYZE`.
+  with `StatementForbidden`: the statistics aren't data, and sqlive gathers
+  them itself, outside any write (section 10). A migration may still run
+  `ANALYZE`. A write's capture leaves `sqlite_stat1` out, since a fill that
+  drops an index deletes its statistics there (section 2), and sqlive would
+  have no key to tell those rows apart by.
 
 ## 2. Writes and what they capture
 
@@ -256,6 +260,70 @@ transaction's rows change, sqlive notes each table's changed columns and, for a
 table a live query reads, the changed rows' keys and the values live queries
 read or test, and judges each row's net change as it does for a write. It runs
 the write's lookups (section 7) in the transaction itself, before it commits.
+
+### Filling a table before its indexes
+
+SQLite brings each index of a table up to date for each row that goes in. Rows
+that go in by primary key come in no order for the other indexes, so for each
+row SQLite reads and writes a page somewhere in each of those indexes, and the
+time for one row grows with the table. When SQLite makes an index from rows
+that are already in the table, it sorts the entries first and writes each page
+once.
+
+A host that puts many rows into a table calls `fill_then_index` in its
+transaction, with the tables, the number of rows and the function that inserts
+them. The number is the size of the fill, one for all of its tables: a table of
+the fill may get more rows than that, or none. When the fill brings 50,000 rows
+or more, then for each table that has fewer rows than the fill, sqlive drops the
+indexes, runs the function, and runs the `CREATE INDEX` of each again, in the
+order in which the schema listed them. coven loads a snapshot this way. A load
+of 1,600,000 rows, most of them in a table with two indexes, took 48 s with the
+indexes in place and 30 s this way. A table with as many rows as go in keeps
+its indexes, since making them again would read the rows that were there too.
+
+Each drop and each index made again changes the schema, so after the commit
+every connection prepares its statements again, and sqlive reads each footprint
+again (section 4): the screens that are open wait for that. A fill of fewer
+than 50,000 rows therefore keeps each index and leaves the schema alone. With
+two indexes on a table of four columns, going without them saved under 20 ms at
+50,000 rows and 380 ms at 100,000.
+
+These indexes stay in place:
+
+- One that SQLite made for a PRIMARY KEY or UNIQUE constraint, which no
+  statement can drop.
+- One of columns that a foreign key refers to. SQLite looks for the parent
+  key's unique index at each insert into the parent, and refuses the insert
+  without it.
+- One whose first column a foreign key of its table takes its value from, when
+  the key refers to a table of the fill, its own table among them. While such a
+  key is unsatisfied, SQLite searches the referring table by that column for
+  each row that goes into the referred one. A table of folders, where each row
+  names its parent folder and many go in before theirs, takes 3.3 s for 20,000
+  rows without the index on that column and 11 ms with it, and the time grows
+  with the square of the rows.
+- Those of a table with a trigger on INSERT. The trigger runs for each row, and
+  may read the table by one of them.
+- Those of a table that a temporary table or view hides. An index's SQL names
+  its table without a schema, so SQLite would make the index on the other one.
+
+When the function fails while a table lacks an index, or an index can't be
+made, such as a unique one over two rows with one value, sqlive rolls the
+transaction back. A host that drops
+the error then has no transaction to commit, so no commit leaves an index out.
+Other connections see the tables with their indexes throughout, since they read
+the schema as it was committed.
+
+Where the app's settings leave `threads` unset, the sorts run on four helper
+threads, and the connection goes back to none afterwards, also when an index
+fails. An app that set `threads` (`SqliteSettings::threads`) keeps its number,
+0 included: each thread sorts entries in memory of its own, so an app sets a
+low number to limit the memory and the cores that a sort takes. The helper
+threads compare entries with the index's collation, so a host's collation is
+`Sync` (section 1).
+
+SQLite forgets the planner's statistics of an index with the index, and the
+thread that keeps them gathers them again after the commit (section 10).
 
 ### Tables live queries can't read
 
@@ -825,8 +893,8 @@ other entry that the database shows otherwise fails the check with
 `index tracks_release only in the build` or `function fold only in the
 database`. The program's build then compiled its statements against another
 schema, so the host refuses the database rather than run them. Once the check
-passes, the database records it for every connection and keeps the main schema
-as it is (section 1). A compiled statement on a database whose schema no check
+passes, the database records it for every connection and keeps the objects of
+the main schema as they are (section 1). A compiled statement on a database whose schema no check
 passed fails with `CompiledSchemaUnchecked`. The database decodes each footprint
 text once and keeps the footprint for every connection, and a text this sqlive
 can't decode fails the statement with `UndecodableFootprint`.
@@ -2276,7 +2344,7 @@ Every SQLite setting, and who chooses it. Settings marked *host* are fields of
 | `cache_size`, `cache_spill` | host | memory each connection uses, and when a transaction writes changed pages early |
 | `mmap_size` | host | reads through memory-mapped I/O; SQLite caps it |
 | `temp_store` | host | where temporary tables live; set as each connection opens, before the host makes its temporary objects, since changing it drops them |
-| `threads` | host | helper threads for sorting; SQLite caps it |
+| `threads` | host | helper threads for sorting; SQLite caps it; unset, a fill sorts on four (section 2) |
 | `journal_size_limit`, `wal_autocheckpoint` | host | how large the WAL file stays once a checkpoint lets it start over, unset is sqlive's 4 MiB; and how many pages not yet copied the WAL holds before sqlive checkpoints it, off the commit path, unset is 1,000 (`CHECKPOINT_PAGES`); with sqlive's checkpoints off, the WAL grows until the host checkpoints. The writer's own `wal_autocheckpoint`, and that of the connection that keeps the planner's statistics, is always 0, and the readers' holds sqlive's |
 | `automatic_index`, `analysis_limit` | host | query planning; `analysis_limit` bounds every `ANALYZE`, and sqlive's own reads at most 2,000 rows of each index whatever it is |
 | `cell_size_check` | host | extra damage checks as pages are read |

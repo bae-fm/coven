@@ -52,6 +52,7 @@ pub struct SqliteSettings {
     pub temp_store: Option<TempStore>,
     /// Helper threads one statement may use to sort (`PRAGMA threads`), at
     /// most `i32::MAX`. SQLite lowers it to the most it was built to allow.
+    /// Where unset, a fill sorts its indexes on four (`fill_then_index`).
     pub threads: Option<u32>,
     /// The size SQLite truncates the WAL file to at the first commit after
     /// a checkpoint lets the WAL start over (`PRAGMA journal_size_limit`).
@@ -462,6 +463,9 @@ const SMALL_TABLE: i64 = 100;
 /// run leaves the schema as it found it.
 pub(crate) const STATISTICS_GATHERED: &str = "sqlive_statistics_gathered";
 
+/// The table of the planner's statistics, which SQLite keeps.
+pub(crate) const STATISTICS_TABLE: &str = "sqlite_stat1";
+
 impl<P: Policy> HostSql<P> {
     /// Set the settings sqlive fixes, then the app's choices, on a connection
     /// that has run no statement yet. Changing `temp_store` drops temporary
@@ -608,8 +612,7 @@ impl<P: Policy> HostSql<P> {
     }
 
     /// Gather the query planner's statistics where they are missing or stale,
-    /// outside any captured transaction, so none records them
-    /// (SPEC.md section 10). `0x10000` checks every table, not only those this
+    /// outside any write (SPEC.md section 10). `0x10000` checks every table, not only those this
     /// connection read; `0x10` reads at most SQLite's 2,000 rows of each index,
     /// or the app's own lower `analysis_limit`, and fewer in a schema of over
     /// 100 tables and indexes; `0x02` analyzes a table never analyzed, or one

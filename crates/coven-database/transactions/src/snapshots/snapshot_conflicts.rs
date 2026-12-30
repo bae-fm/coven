@@ -17,6 +17,7 @@ use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayo
 use coven_foundation::id_source::CircleId;
 use coven_merge::{Audience, RowId};
 use sqlive::rusqlite::params;
+use sqlive::rusqlite::types::Value;
 use sqlive::sql::identifier;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,6 +35,10 @@ pub fn rows(
         [],
         |r| coven_database_base::write_encoding::audience(r, 0),
     )?;
+    // Each lookup of a row of another audience runs for each installed row, so
+    // it runs only where the store has such an audience.
+    let audiences = audiences_with_rows(db)?;
+    let kept = audiences.iter().any(|audience| !replaced.contains(audience));
     let cyclic = cyclic(schema);
     for table in &layout.tables {
         let rules = &schema.rules[&table.table];
@@ -98,8 +103,9 @@ pub fn rows(
             )?;
             taken(db, schema, table, unique)?;
         }
-        // A key a row of another audience has.
-        db.execute(
+        // A key a row of another audience has, one this reload replaces too.
+        if audiences.len() > 1 {
+            db.execute(
             &format!(
                 "INSERT INTO temp._coven_install_conflicts(table_name,key,audience)
                  SELECT ?1,i.{key},i.{audience_column} FROM {installed} AS i WHERE i.{present}=1
@@ -108,6 +114,10 @@ pub fn rows(
             ),
             params![table.table],
         )?;
+        }
+        if !kept {
+            continue;
+        }
         // A row of another audience whose reference to a replaced row, as
         // the row is now or was before, names a generation that isn't
         // current.
@@ -124,7 +134,8 @@ pub fn rows(
             params![table.table],
         )?;
     }
-    db.execute(
+    if kept {
+        db.execute(
         "INSERT INTO temp._coven_install_conflicts(table_name,key,audience)
          SELECT r.table_name,r.key,r.audience FROM temp._coven_install_before AS b
          CROSS JOIN _coven_references v ON v.parent_table=b.table_name AND v.parent_key=b.key AND v.parent_audience=b.audience
@@ -134,6 +145,7 @@ pub fn rows(
          ON CONFLICT DO NOTHING",
         [],
     )?;
+    }
     // A deleted circle's rows.
     for audience in &replaced {
         if let Audience::Circle(circle) = audience {
@@ -169,6 +181,23 @@ pub fn rows(
         coven_database_base::row_queries::read_identity,
     )?;
     Ok(rows.into_iter().collect())
+}
+
+/// The audiences that have merge rows, found with one lookup for each.
+fn audiences_with_rows(db: &StoreSql) -> Result<Vec<Audience>, DbError> {
+    let mut audiences: Vec<Audience> = Vec::new();
+    loop {
+        let after = audiences.last().map(Value::from).unwrap_or(Value::Text(String::new()));
+        let next = db.query(
+            "SELECT audience FROM _coven_rows WHERE audience>?1 ORDER BY audience LIMIT 1",
+            [after],
+            |r| coven_database_base::write_encoding::audience(r, 0),
+        )?;
+        if next.is_empty() {
+            return Ok(audiences);
+        }
+        audiences.extend(next);
+    }
 }
 
 /// Each of `terms` has a value.

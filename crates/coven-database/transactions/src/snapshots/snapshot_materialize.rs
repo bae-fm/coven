@@ -103,7 +103,9 @@ pub fn insert(db: &StoreSql, schema: &WriteSchema, table: &TableLayout) -> Resul
         columns.iter().map(|column| format!("i.{column}")).collect::<Vec<_>>().join(","),
         table.column("key")
     );
-    let inserted = change_app_rows(db, || Ok(db.execute(&statement, [&table.table])?))?;
+    let inserted = db.fill_then_index(&[&table.table], count.unsigned_abs(), |db| {
+        change_app_rows(db, || Ok(db.execute(&statement, [&table.table])?))
+    })?;
     if inserted as i64 != count {
         return Err(sqlive::rusqlite::Error::StatementChangedRows(inserted).into());
     }

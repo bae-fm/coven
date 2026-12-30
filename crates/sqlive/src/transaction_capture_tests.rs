@@ -34,13 +34,12 @@ fn recorded<P: Policy>(writer: &mut HostSql<P>, sql: &str) -> Vec<String> {
     tables(&changeset)
 }
 
-/// A captured transaction's session records `ANALYZE`'s changes to
-/// `sqlite_stat1`, which SQLite's session keys by its own columns, unlike
-/// the rowid sqlive expects of a table without a primary key; it doesn't
-/// record `sqlite_stat4`. So sqlive runs `PRAGMA optimize` only outside a
-/// captured transaction, and app writes can't analyze (SPEC.md section 1).
+/// A captured transaction's session leaves `sqlite_stat1` out, which SQLite's
+/// session keys by its own columns, unlike the rowid sqlive expects of a table
+/// without a primary key: a fill that drops an index deletes its statistics
+/// there.
 #[test]
-fn a_captured_transaction_records_analyzes_statistics() {
+fn a_captured_transaction_records_no_statistics() {
     let db = TestDatabase::open(
         "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL); CREATE INDEX notes_title ON notes(title)",
     );
@@ -51,7 +50,7 @@ fn a_captured_transaction_records_analyzes_statistics() {
     });
     // The test adds rows, so analyzing again changes the statistics.
     db.commit("INSERT INTO notes VALUES ('3','c'),('4','c')");
-    assert_eq!(db.host(|writer| recorded(writer, "ANALYZE notes")), ["sqlite_stat1"]);
+    assert_eq!(db.host(|writer| recorded(writer, "ANALYZE notes")), Vec::<String>::new());
     db.close();
 }
 

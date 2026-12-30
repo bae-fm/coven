@@ -81,6 +81,19 @@ impl<P: Policy> HostSql<P> {
         }
     }
 
+    /// Run `change`, which leaves the open write transaction unfit to commit
+    /// until it succeeds. When it fails or panics, the transaction rolls back,
+    /// so a caller that drops the failure has none to commit.
+    pub(super) fn rolled_back_unless_done<T, E>(
+        &self,
+        change: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut guard = SqlTransaction { database: self, active: true };
+        let result = change();
+        guard.active = result.is_err();
+        result
+    }
+
     /// Roll back the open transaction unless SQLite already ended it. When
     /// ROLLBACK fails, this connection may still be inside the transaction: a
     /// writer would treat its uncommitted changes as committed and a reader
@@ -104,20 +117,23 @@ impl<P: Policy> HostSql<P> {
     }
 }
 
-/// A read or a discarded transaction, rolled back if its callback panics.
+/// A read or a discarded transaction, rolled back if its callback panics, or
+/// a write's while its tables lack their indexes, rolled back unless they come
+/// back (`rolled_back_unless_done`).
 struct SqlTransaction<'a, P: Policy> {
     database: &'a HostSql<P>,
     active: bool,
 }
 
-// Still active only while a callback's panic unwinds, when a second panic
-// would abort the process. The panic propagates; a failed rollback is logged
-// and fails the handle, so every later call reports it.
+// Still active while a callback's panic unwinds, when a second panic would
+// abort the process, or as a fill fails. The panic or the failure propagates;
+// a failed rollback is logged and fails the handle, so every later call
+// reports it.
 impl<P: Policy> Drop for SqlTransaction<'_, P> {
     fn drop(&mut self) {
         if self.active {
             if let Err(rollback) = self.database.roll_back() {
-                tracing::error!(%rollback, "rolling back a panicking transaction failed");
+                tracing::error!(%rollback, "rolling back a failed or panicking transaction failed");
             }
         }
     }

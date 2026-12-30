@@ -452,7 +452,14 @@ pub fn read(
     )?;
     crate::snapshots::snapshot_install::copy_rows(database, schema, &prepared, &layout, progress)?;
     prepared.refuse(section::MERGE)?;
-    crate::snapshots::snapshot_install::persist_rows(database, call, &layout, audience, progress)?;
+    let rows = header.counts[section::MERGE];
+    database.fill_then_index(
+        &["_coven_rows", "_coven_cells", "_coven_references"],
+        rows,
+        |db| {
+            crate::snapshots::snapshot_install::persist_rows(db, call, &layout, audience, progress)
+        },
+    )?;
     let mut loss_state = None;
     prepared.frames(section::LOSS..=section::LOSS, &metadata, |record| match record {
         SnapshotRecord::Loss(loss) => coven_database_domains::history::snapshot_state::loss(

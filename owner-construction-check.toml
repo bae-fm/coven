@@ -238,8 +238,10 @@ task_types = [
     "coven_storage::setup_waits::SetupWaits",
     # How the authorizer judges the SQL of one scope: coven's own, a
     # write's, a bulk write's, the local scope's, one step's or one read's,
-    # and the reads one statement makes while it is prepared.
+    # the reads one statement makes while it is prepared, and the statement
+    # that drops or makes an index of a table a write fills.
     "sqlive::authorization::InternalSql",
+    "sqlive::authorization::ChangingIndexes",
     # A scope of coven's own work its policy judges differently, and the
     # connection's hold on it while that work runs.
     "coven_database_base::app_policy::CovenScope",

@@ -89,11 +89,13 @@ impl<'a, P: Policy> Setup<'a, P> {
             .create_scalar_function(name, arguments, flags, move |context| function(context))
     }
 
-    /// Register `compare` as the order the collation `name` gives text.
+    /// Register `compare` as the order the collation `name` gives text. SQLite
+    /// calls it from several threads at once when helper threads sort the
+    /// entries of an index.
     pub fn collation(
         &self,
         name: &str,
-        compare: impl Fn(&str, &str) -> Ordering + Send + 'static,
+        compare: impl Fn(&str, &str) -> Ordering + Send + Sync + 'static,
     ) -> rusqlite::Result<()> {
         self.connection.create_collation(name, compare)
     }

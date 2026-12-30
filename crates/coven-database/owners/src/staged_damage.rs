@@ -6,26 +6,27 @@ use super::{Phase, SnapshotStaging, StagedTables};
 use coven_database_base::snapshot_error::{SnapshotError, StagedDigest};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
+use coven_database_domains::history::snapshot_metadata::STAGED_WRITES;
 #[cfg(any(test, feature = "test-utils"))]
 use coven_database_domains::staging::snapshot_layout::staged_table_name;
 
-/// Read back every record `tables` hold and digest them, each table's rows
-/// in the order of their encodings, so the digest is of their values alone.
+/// Read back every record `tables` hold and digest them, each table's rows in
+/// the order in which staging put them there. Staging refuses a record that
+/// doesn't come after the one before it, so two stagings of one body have the
+/// same rows in the same order.
 pub(super) fn digest(db: &StoreSql, tables: &StagedTables) -> Result<StagedDigest, DbError> {
     let mut hasher = coven_crypto::ContentHasher::new();
     let mut table = |name: &str, select: &str, params: &[&dyn sqlive::rusqlite::ToSql]| {
-        let mut rows = Vec::new();
-        db.for_each(select, params, |row| {
-            rows.push(encoded(row)?);
-            Ok::<_, DbError>(())
-        })?;
-        rows.sort_unstable();
         hasher.update(&(name.len() as u64).to_be_bytes());
         hasher.update(name.as_bytes());
-        hasher.update(&(rows.len() as u64).to_be_bytes());
-        for row in rows {
-            hasher.update(&row);
-        }
+        let mut encoding = Vec::new();
+        db.for_each(select, params, |row| {
+            encoding.clear();
+            encode(row, &mut encoding)?;
+            hasher.update(&encoding);
+            Ok::<_, DbError>(())
+        })?;
+        hasher.update(&[END_OF_TABLE]);
         Ok::<_, DbError>(())
     };
     // A table is named for its staging; the digest names it without.
@@ -35,7 +36,7 @@ pub(super) fn digest(db: &StoreSql, tables: &StagedTables) -> Result<StagedDiges
     }
     table(
         "_coven_snapshot_writes",
-        "SELECT device,number,timestamp,read_through,slot FROM temp._coven_snapshot_writes WHERE source=?1",
+        &format!("{STAGED_WRITES} ORDER BY device,number"),
         &[&tables.id],
     )?;
     Ok(StagedDigest(*hasher.finish().as_bytes()))
@@ -55,11 +56,14 @@ pub(super) fn unchanged(db: &StoreSql, staging: &SnapshotStaging) -> Result<(), 
     Ok(())
 }
 
-/// One row's values, each tagged with its type and text or blob lengths
-/// written out, so no two rows share an encoding.
-fn encoded(row: &sqlive::rusqlite::Row<'_>) -> Result<Vec<u8>, DbError> {
+/// Follows a table's last row, where a further row would begin with the tag of
+/// its first value.
+const END_OF_TABLE: u8 = 5;
+
+/// Add one row's values to `bytes`, each tagged with its type and text or blob
+/// lengths written out, so no two rows share an encoding.
+fn encode(row: &sqlive::rusqlite::Row<'_>, bytes: &mut Vec<u8>) -> Result<(), DbError> {
     use sqlive::rusqlite::types::ValueRef;
-    let mut bytes = Vec::new();
     for i in 0..row.as_ref().column_count() {
         match row.get_ref(i)? {
             ValueRef::Null => bytes.push(0),
@@ -71,14 +75,18 @@ fn encoded(row: &sqlive::rusqlite::Row<'_>) -> Result<Vec<u8>, DbError> {
                 bytes.push(2);
                 bytes.extend_from_slice(&value.to_bits().to_be_bytes());
             }
-            ValueRef::Text(value) | ValueRef::Blob(value) => {
-                bytes.push(3);
-                bytes.extend_from_slice(&(value.len() as u64).to_be_bytes());
-                bytes.extend_from_slice(value);
-            }
+            ValueRef::Text(value) => encode_bytes(3, value, bytes),
+            ValueRef::Blob(value) => encode_bytes(4, value, bytes),
         }
     }
-    Ok(bytes)
+    Ok(())
+}
+
+/// Add a text or a blob to `bytes`, under the `tag` of its type.
+fn encode_bytes(tag: u8, value: &[u8], bytes: &mut Vec<u8>) {
+    bytes.push(tag);
+    bytes.extend_from_slice(&(value.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(value);
 }
 
 /// A failure of a staged snapshot's body carries the digest of its staging

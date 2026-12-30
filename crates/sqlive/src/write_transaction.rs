@@ -57,8 +57,8 @@ impl<'a, P: Policy> WriteTransaction<'a, P> {
         Ok(transaction)
     }
 
-    /// Read the schema cookie once in this transaction, which runs no DDL
-    /// (`schema_cookie.rs`).
+    /// Read the schema cookie once in this transaction, which runs no DDL but
+    /// a fill's (`schema_cookie.rs`).
     pub(super) fn keep_schema_cookie(&mut self) {
         if !self.cookie {
             self.database.cookie.hold();

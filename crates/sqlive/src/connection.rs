@@ -9,6 +9,8 @@ mod bulk_write;
 mod database_file;
 #[path = "event_capture.rs"]
 mod event_capture;
+#[path = "fill_then_index.rs"]
+mod fill_then_index;
 #[path = "live_judging.rs"]
 mod live_judging;
 #[path = "live_statement.rs"]
@@ -91,6 +93,12 @@ pub struct HostSql<P: Policy> {
     /// What the host adds to the authorizer's rules, shared with the
     /// authorizer.
     policy: Arc<P>,
+    /// Whether the app's settings set `threads`, the helper threads of a sort,
+    /// which a fill then keeps (`fill_then_index.rs`).
+    app_chose_threads: bool,
+    /// The fewest rows of a fill that goes without indexes, where a test sets it.
+    #[cfg(any(test, feature = "test-utils"))]
+    fewest_filled_rows: std::cell::Cell<Option<u64>>,
     /// Stops a statement that runs too long (`live_judging.rs`).
     steps: live_judging::StepLimit,
     /// The most steps one of this connection's app reads may run, where a test
@@ -98,7 +106,8 @@ pub struct HostSql<P: Policy> {
     #[cfg(any(test, feature = "test-utils"))]
     most_read_steps: std::cell::Cell<Option<usize>>,
     app_statements: app_statements::AppStatements,
-    /// The schema cookie while a transaction that runs no DDL holds it.
+    /// The schema cookie while a transaction that runs no DDL but a fill's
+    /// holds it.
     cookie: schema_cookie::SchemaCookie,
     /// The open handle this connection serves: it receives the commits and
     /// failures after which the handle refuses calls. None while opening, when
@@ -251,6 +260,9 @@ impl<P: Policy> HostSql<P> {
             connection,
             authorization,
             policy,
+            app_chose_threads: settings.threads.is_some(),
+            #[cfg(any(test, feature = "test-utils"))]
+            fewest_filled_rows: std::cell::Cell::new(None),
             steps,
             #[cfg(any(test, feature = "test-utils"))]
             most_read_steps: std::cell::Cell::new(None),

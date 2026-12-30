@@ -3,7 +3,8 @@
 //! read the tables' shapes, so a write checks it once for each app statement.
 //! A transaction that runs no DDL can't change the cookie, so while a
 //! transaction holds the cookie, the connection reads it from SQLite only
-//! once.
+//! once. A fill that drops indexes (`fill_then_index.rs`) is DDL, and has the
+//! connection forget the number it read.
 
 use super::HostSql;
 use crate::authorization::Policy;
@@ -31,8 +32,8 @@ impl SchemaCookie {
     }
 }
 
-/// Holds the cookie for one transaction that runs no DDL. Dropping the last
-/// scope clears the stored cookie.
+/// Holds the cookie for one transaction. Dropping the last scope clears the
+/// stored cookie.
 pub struct CookieScope<'a>(&'a SchemaCookie);
 
 impl Drop for CookieScope<'_> {
@@ -43,10 +44,16 @@ impl Drop for CookieScope<'_> {
 
 impl<P: Policy> HostSql<P> {
     /// Read the schema cookie once until the returned scope drops. The
-    /// caller's transaction runs no DDL.
+    /// caller's transaction runs no DDL but a fill's.
     pub fn keep_schema_cookie(&self) -> CookieScope<'_> {
         self.cookie.hold();
         CookieScope(&self.cookie)
+    }
+
+    /// Read the cookie from SQLite again at its next use: this connection has
+    /// changed the schema in the transaction that holds it.
+    pub(super) fn forget_schema_cookie(&self) {
+        self.cookie.value.set(None);
     }
 
     /// SQLite's count of changes to the main schema. The connection compares

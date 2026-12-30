@@ -245,8 +245,9 @@ async fn malformed_or_inconsistent_snapshots_roll_back_every_table() {
     let ids = SequentialIds::new();
     let a_store = TestStore::with_ids(&ids);
     let b_store = TestStore::with_ids(&ids);
-    let a = a_store.schema(notes(), NOTES).await.unwrap();
-    let b = b_store.schema(notes(), NOTES).await.unwrap();
+    let indexed: &str = format!("{NOTES}; CREATE INDEX notes_title ON notes(title);").leak();
+    let a = a_store.schema(notes(), indexed).await.unwrap();
+    let b = b_store.schema(notes(), indexed).await.unwrap();
     sql(&a, "INSERT INTO notes VALUES('from snapshot','new','')").await.unwrap();
     sql(
         &b,
@@ -254,7 +255,18 @@ async fn malformed_or_inconsistent_snapshots_roll_back_every_table() {
     )
     .await
     .unwrap();
-    let original = contents(&b);
+    // A load makes the indexes of the tables it fills again, so a body that a
+    // later step refuses fails a transaction that has changed the schema.
+    b.inspect_writer(|db, _| db.test_fill_without_indexes_from(0));
+    let schema = || {
+        b.inspect_writer(|db, _| {
+            db.query("SELECT name,sql FROM main.sqlite_schema ORDER BY rowid", [], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })
+            .unwrap()
+        })
+    };
+    let (original, unchanged) = (contents(&b), schema());
     let frames = frames(&a, Audience::Store).await;
     let bytes = frames.concat();
     let mut damaged =
@@ -276,10 +288,12 @@ async fn malformed_or_inconsistent_snapshots_roll_back_every_table() {
             .await
             .is_err());
         assert_eq!(contents(&b), original);
+        assert_eq!(schema(), unchanged);
     }
+    sql(&b, "INSERT INTO local_rows VALUES('after the failures')").await.unwrap();
     load(&b, Audience::Store, frames).await;
     assert_eq!(count(&b, "notes"), 2);
-    assert_eq!(count(&b, "local_rows"), 1);
+    assert_eq!(count(&b, "local_rows"), 2);
     for db in [a, b] {
         db.close().await.unwrap();
     }

@@ -529,9 +529,8 @@ fn closing_follows_the_sessions_writes_and_an_unchanged_database_analyzes_only_s
     db.close();
 }
 
-/// An app write can't run ANALYZE: the write's session table filter admits
-/// `sqlite_stat1`, so the write's session would capture the statistics
-/// among its changes.
+/// An app write can't run ANALYZE: statistics aren't data, and sqlive gathers
+/// them itself, outside any write.
 #[test]
 fn an_app_write_cant_analyze() {
     let db = indexed_notes();

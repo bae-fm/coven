@@ -1,8 +1,12 @@
 //! The app's SQL reads of a store.
+use coven_database::test_support::snapshots::{frames, id, load_one};
 use coven_database::test_support::TestStore;
-use coven_database::test_support::{notes, NOTES};
+use coven_database::test_support::{notes, sql, NOTES};
 use coven_database_base::DbError;
 use coven_database_domains::sql::sql_read::*;
+use coven_foundation::id_source::SequentialIds;
+use coven_merge::Audience;
+use std::io::Cursor;
 
 /// One read, written once for either context.
 fn pantry_title(sql: &impl SqlRead) -> sqlive::rusqlite::Result<String> {
@@ -75,6 +79,92 @@ async fn a_compiled_read_runs_in_either_context_once_the_open_checked_the_schema
         .unwrap_err();
     assert!(matches!(failed, DbError::CompiledSchemaUnchecked), "{failed:?}");
     database.close().await.unwrap();
+}
+
+/// A store whose open checked its schema refuses a change of it, but for the
+/// indexes that a load drops and makes again: the schema after the load is the
+/// one the reads were compiled against. The load makes them again for a table
+/// with a TEXT primary key too, on which coven puts a trigger of its own, and
+/// the planner's statistics of them are gathered after it.
+#[tokio::test]
+async fn a_compiled_read_runs_after_a_load_made_the_indexes_again() {
+    // `after` comes after the indexes in the schema table, and stays.
+    const INDEXED: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL);
+         CREATE INDEX notes_title ON notes(title);
+         CREATE INDEX notes_long ON notes(length(title)) WHERE length(title)>20;
+         CREATE TABLE after(id INTEGER PRIMARY KEY);";
+    let ids = SequentialIds::new();
+    let [written, loaded] = [(); 2].map(|()| TestStore::with_ids(&ids));
+    let author = written.schema(notes(), INDEXED).await.unwrap();
+    sql(&author, "INSERT INTO notes(id,title) VALUES('pantry','Pantry'),('cellar','Cellar')")
+        .await
+        .unwrap();
+    // Enough rows that the writer's commit has the statistics gathered.
+    sql(
+        &author,
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1200)
+         INSERT INTO notes(id,title) SELECT 'note '||i,'Note '||i FROM n",
+    )
+    .await
+    .unwrap();
+    let database = loaded.checked_schema(notes(), INDEXED).await.unwrap();
+    database.inspect_writer(|db, _| db.test_fill_without_indexes_from(0));
+    let schema = || {
+        database.inspect_writer(|db, _| {
+            db.query("SELECT type,name,sql FROM main.sqlite_schema ORDER BY type,name", [], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
+            })
+            .unwrap()
+        })
+    };
+    // The schema table lists an index that was made again after what stayed.
+    let made_again = || {
+        database.inspect_writer(|db, _| {
+            db.query_row(
+                "SELECT (SELECT rowid FROM main.sqlite_schema WHERE name='notes_title')
+                     > (SELECT rowid FROM main.sqlite_schema WHERE name='after')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap()
+        })
+    };
+    let before = schema();
+    assert!(!made_again());
+    let mut statistics = database.report_statistics_runs();
+    let snapshot = frames(&author, Audience::Store).await;
+    load_one(
+        &database,
+        id(Audience::Store),
+        snapshot.prefix.clone(),
+        Cursor::new(snapshot.concat()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(schema(), before);
+    assert!(made_again());
+    tokio::time::timeout(coven_foundation::clock::HANG_GUARD, statistics.recv())
+        .await
+        .expect("the statistics are gathered")
+        .expect("the store stays open");
+    let counted = database.inspect_writer(|db, _| {
+        db.query_row("SELECT stat FROM sqlite_stat1 WHERE idx='notes_title'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap()
+    });
+    assert!(counted.starts_with("1202 "), "{counted}");
+    let probe = sqlive::SchemaProbe::open(&[INDEXED.to_owned()], &[], &[]).unwrap();
+    let plan = probe.compiled_footprint(PANTRY).unwrap().unwrap().encode();
+    let statement = sqlive::CompiledStatement::new(PANTRY, plan.leak());
+    let read = database
+        .read(move |context| Ok::<_, DbError>(compiled_title(&context, statement)?))
+        .await
+        .unwrap();
+    assert_eq!(read, ["Pantry"]);
+    for database in [author, database] {
+        database.close().await.unwrap();
+    }
 }
 
 /// The title of the note `id`, as a generated read: its statement, its row

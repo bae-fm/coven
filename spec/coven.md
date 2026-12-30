@@ -1413,8 +1413,10 @@ and the store stays at its earlier version. Once the check passes, the store
 refuses every statement that would create, drop or alter a table, index,
 trigger or view of its main schema, coven's own included, until it closes, so
 the schema the reads were checked against stays. The refusal lets through
-coven's temporary tables, such as those a snapshot install fills, and the
-planner's statistics runs, which leave the main schema as they found it
+coven's temporary tables, such as those a snapshot install fills. The store
+also allows the planner's statistics runs, and the indexes that a load of a
+snapshot drops and makes again (§16.5), which leave the main schema as they
+found it
 ([sqlive's spec, section
 1](../crates/sqlive/SPEC.md#1-a-database-and-its-connections)). A compiled read
 on a store opened without a fingerprint fails with `CompiledSchemaUnchecked`.
@@ -8045,7 +8047,8 @@ whose track is taken out has no reason of its own, which is why the rules reach
 children: without them, it would stay shown
 ([`Releases.without_children`](proofs/merge/CovenMerge/Install.lean)). Every
 other row the snapshot holds shows its merged values: a new device inserts them
-a table at a time, parents first; a device that had rows updates in place each
+a table at a time, parents first, and in a large load makes a table's indexes
+once its rows are in (*Indexes after the rows*, below); a device that had rows updates in place each
 one it shows differently, then deletes, children first, each one the snapshot no
 longer has. What those rows protect (§17.10), the files they reference and the
 stored files their records name, is brought up to date the same way, a table at
@@ -8056,6 +8059,24 @@ lead back to itself, as a folder inside a folder does, has its rows put in order
 with those the rules reach, one at a time. Ana's 81,000 consistent rows give the
 rules none to start from. Running them over every row would hold facts for each
 row of the store in memory.
+
+**Indexes after the rows.** When a load brings 50,000 rows or more to a table
+that has fewer rows than the load brings, coven drops the table's indexes,
+inserts the rows, and makes the indexes again, in the load's transaction. coven
+does this for the load's merge rows, their cells and references, and for each of
+the app's tables. For the tables of the merge rows, cells and references, the
+number that the load brings is its count of merge rows. The table and its
+indexes then have the same entries as if each row had updated them, and the
+load takes less time
+([sqlive's spec, section 2](../crates/sqlive/SPEC.md#filling-a-table-before-its-indexes)).
+Ben's new phone inserts 1,600,000 tracks and then makes the two indexes that his
+app has on them. A smaller load keeps each index: dropping one changes the
+schema, so every open screen would prepare its statements again, which a load of
+a new circle's ten rows has no reason to cause. A table with an insert trigger
+of the app keeps its indexes, since the trigger runs for each row and may use
+them, and a table that refers to itself keeps the index on the referring column,
+which SQLite searches as the rows go in. A load that fails rolls back whole, its
+indexes with it.
 
 **Writing during a reload.** During an ordinary reload the app can keep writing.
 When the loaded state commits, coven applies the device's queued writes over it.
@@ -14120,7 +14141,11 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   cache, about 2 MB, fills, on Android too, where the app names the folder (api.md
   E1). Installing reads each staged row back once, to copy it to the writer;
   everything after that is SQL over the copies, and it holds in memory only the
-  rows the removal rules reach (§16.5). Only a store snapshot's
+  rows the removal rules reach (§16.5). When coven makes an index after its rows
+  (§16.5), SQLite sorts the entries on four helper threads if the app leaves
+  `threads` unset, and on the app's number if the app sets one. Each thread, and
+  the one that reads the rows, sorts up to a cache's worth of entries in memory,
+  about 2 MB, and writes the rest to a temporary file. Only a store snapshot's
   original slots and claims, and the write evidence a snapshot carries, are
   held whole (§16.2).
 - **A file check keeps the names and the applied writes.** While a snapshot's

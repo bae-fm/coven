@@ -205,7 +205,12 @@ unsafe extern "C" fn recorded_table(
     let unrecorded = unsafe { &*unrecorded.cast::<UnrecordedTables>() };
     // SAFETY: SQLite passes the table's NUL-terminated name for this call.
     let table = unsafe { std::ffi::CStr::from_ptr(table) };
-    table.to_str().map_or(1, |name| std::ffi::c_int::from(unrecorded.recorded(name)))
+    table.to_str().map_or(1, |name| {
+        // Dropping an index deletes its statistics, which aren't data.
+        std::ffi::c_int::from(
+            name != crate::sqlite_settings::STATISTICS_TABLE && unrecorded.recorded(name),
+        )
+    })
 }
 
 fn sqlite_ok<F: HostError, R: HostError>(code: std::ffi::c_int) -> Result<(), crate::Error<F, R>> {

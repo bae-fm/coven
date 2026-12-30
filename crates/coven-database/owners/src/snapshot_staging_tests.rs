@@ -2,7 +2,9 @@ use crate::test_support::snapshots::{frames, id, SnapshotFrames};
 use crate::test_support::{notes, sql, NOTES};
 use crate::test_support::{MadeStores, TestStore};
 use crate::{SnapshotStaging, StoreDatabase};
+use coven_database_base::snapshot_error::StagedDigest;
 use coven_database_base::DbError;
+use coven_database_domains::staging::snapshot_layout::staged_table_name;
 use coven_foundation::id_source::SequentialIds;
 use coven_merge::Audience;
 use std::io::Cursor;
@@ -80,6 +82,68 @@ async fn a_load_removes_the_records_it_staged() {
     .unwrap();
     assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
     db.close().await.unwrap();
+}
+
+/// Two stagings of one body put the same records in their tables in the same
+/// order, so they have one digest (§16.2).
+#[tokio::test]
+async fn two_stagings_of_one_body_have_one_digest() {
+    let (_store, db, _) = fixture().await;
+    sql(&db, "INSERT INTO notes VALUES('m','more',''),('a','again','')").await.unwrap();
+    sql(&db, "UPDATE notes SET body='edited' WHERE id='n'").await.unwrap();
+    sql(&db, "DELETE FROM notes WHERE id='m'").await.unwrap();
+    let snapshot = frames(&db, Audience::Store).await;
+    let first = staged(&db, &snapshot).await;
+    let second = staged(&db, &snapshot).await;
+    assert_eq!(first.digest().await.unwrap(), second.digest().await.unwrap());
+    drop((first, second));
+    db.close().await.unwrap();
+}
+
+/// The digest of a staging of the store's one note, before and after `change`,
+/// which gets the staging's id and returns a statement over its staged records.
+async fn digests_around(change: impl FnOnce(i64) -> String + Send + 'static) -> [StagedDigest; 2] {
+    let (_store, db, snapshot) = fixture().await;
+    let staged = staged(&db, &snapshot).await;
+    let before = staged.digest().await.unwrap();
+    let id = staged.id().unwrap();
+    staged
+        .database
+        .call(move |inner| {
+            inner.inputs.write(|db, _| {
+                assert!(db.execute(&change(id), [])? > 0);
+                Ok::<_, DbError>(())
+            })
+        })
+        .await
+        .unwrap();
+    let after = staged.digest().await.unwrap();
+    drop(staged);
+    db.close().await.unwrap();
+    [before, after]
+}
+
+#[tokio::test]
+async fn a_staged_writes_schema_version_is_in_the_digest() {
+    let [before, after] = digests_around(|id| {
+        format!(
+            "UPDATE temp._coven_snapshot_writes SET schema_version=schema_version+1 WHERE source={id}"
+        )
+    })
+    .await;
+    assert_ne!(before, after);
+}
+
+/// A text and a blob of the same bytes differ on the disk by one bit.
+#[tokio::test]
+async fn a_text_that_became_a_blob_changes_the_digest() {
+    let [before, after] = digests_around(|id| {
+        // `coven_v1` is the staged value of the note's second column.
+        let rows = staged_table_name(id, "rows_notes");
+        format!("UPDATE {rows} SET coven_v1=CAST(coven_v1 AS BLOB)")
+    })
+    .await;
+    assert_ne!(before, after);
 }
 
 /// A staged snapshot whose records changed on this device since staging

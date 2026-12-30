@@ -94,7 +94,7 @@ async fn judged_by_the_rows_this_device_has(other_circle: u128) {
     let other = other_circle.0.to_string();
     const KEY: &str = "00000000-0000-4000-8000-000000000009";
     let ids = SequentialIds::new();
-    let stores: [TestStore; 5] = [(); 5].map(|()| TestStore::with_ids(&ids));
+    let stores: [TestStore; 6] = [(); 6].map(|()| TestStore::with_ids(&ids));
     // `both` has both circles' rows; `gifts` only its own, and it applies the
     // other circle's write with that part skipped.
     let both = in_both(&stores[0], other_circle).await;
@@ -181,7 +181,28 @@ async fn judged_by_the_rows_this_device_has(other_circle: u128) {
     assert_eq!(shown(&with), [other]);
     assert_eq!(removed(&with), 1);
     assert_rules_settled(&with);
-    for db in [both, gifts, earlier, without, with] {
+    // A device with no rows that loads both circles at once has both rows.
+    let new = in_both(&stores[5], other_circle).await;
+    new.load_snapshots::<test_support::pending::Record, std::io::Empty>(
+        test_support::reload(
+            &new,
+            vec![
+                frames(&both, Audience::Store).await.input(),
+                frames(&gifts, Audience::Circle(GIFTS)).await.input(),
+                frames(&both, Audience::Circle(other_circle)).await.input(),
+            ],
+            vec![],
+            std::sync::Arc::new(coven_database::test_utils::TestAuthorship),
+        )
+        .await,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(shown(&new), [other]);
+    assert_eq!(removed(&new), 1);
+    assert_rules_settled(&new);
+    for db in [both, gifts, earlier, without, with, new] {
         db.close().await.unwrap();
     }
 }

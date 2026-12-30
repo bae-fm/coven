@@ -221,8 +221,7 @@ fn write_refusal(action: AuthAction<'_>) -> Option<&'static str> {
         | CreateTempView { .. }
         | DropView { .. }
         | DropTempView { .. } => Some("schema changes in a write"),
-        // Statistics aren't data: a write's capture would record them, and
-        // the host gathers them itself.
+        // Statistics aren't data: the host gathers them itself.
         Analyze { .. } => Some("ANALYZE in a write"),
         _ => None,
     }
@@ -296,6 +295,9 @@ struct AuthorizationState<P: Policy> {
     /// build compiled against, which every connection of the database shares:
     /// from then on the authorizer refuses a change to the main schema.
     schema_checked: crate::connection::SchemaChecked,
+    /// Whether the statement drops or makes an index of a table that a write
+    /// fills (`fill_then_index.rs`), which `schema_checked` doesn't refuse.
+    changing_indexes: bool,
     internal: bool,
     writing: bool,
     stepping: bool,
@@ -341,6 +343,7 @@ impl<P: Policy> SqlAuthorization<P> {
         Self {
             state: Arc::new(Mutex::new(AuthorizationState {
                 schema_checked,
+                changing_indexes: false,
                 internal: false,
                 writing: false,
                 stepping: false,
@@ -427,6 +430,13 @@ impl<P: Policy> SqlAuthorization<P> {
         drop(state);
         self.policy.begin_host_statement();
         InternalSql { state: &self.state, previous }
+    }
+
+    /// The host drops or makes an index of a table that a write fills, until
+    /// the returned scope drops.
+    pub(crate) fn changing_indexes(&self) -> ChangingIndexes<'_, P> {
+        lock_unpoisoned(&self.state).changing_indexes = true;
+        ChangingIndexes(&self.state)
     }
 
     pub(crate) fn observe_reads(&self) -> ObservedReads<'_, P> {
@@ -706,6 +716,15 @@ impl<P: Policy> Drop for WriteSql<'_, P> {
     }
 }
 
+/// The scope in which a fill drops or makes one index; it ends as it drops.
+pub(crate) struct ChangingIndexes<'a, P: Policy>(&'a Mutex<AuthorizationState<P>>);
+
+impl<P: Policy> Drop for ChangingIndexes<'_, P> {
+    fn drop(&mut self) {
+        lock_unpoisoned(self.0).changing_indexes = false;
+    }
+}
+
 /// A bulk write's SQL scope; it ends with the write's SQL.
 pub(crate) struct BulkSql<'a, P: Policy>(&'a Mutex<AuthorizationState<P>>);
 
@@ -811,8 +830,15 @@ impl<P: Policy> AuthorizationState<P> {
         let owner = self.owner(context.accessor, policy);
         // The schema a check passed on stays while the database is open, so
         // each compiled footprint holds; the host's own statements are refused
-        // too (SPEC.md section 1).
+        // too, but for the indexes that a fill drops and makes again
+        // (SPEC.md section 1).
+        let fills = self.changing_indexes
+            && matches!(
+                context.action,
+                AuthAction::CreateIndex { .. } | AuthAction::DropIndex { .. }
+            );
         let fixed = self.schema_checked.passed()
+            && !fills
             && changes_main_schema(context.action, context.database_name);
         let judged = match owner {
             _ if fixed => Err(crate::Error::StatementForbidden {
