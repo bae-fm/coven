@@ -137,7 +137,7 @@ fn load_once<P: coven_database_base::PendingValue>(
         )?;
         let waited = coven_database_base::reload_gate::reloading_audiences(database)?;
         crate::migrations::rebuild_wait::release(database, call, state, waited)?;
-        turned.begin::<P>(database, call)?;
+        crate::migrations::rebuild_wait::begin_waits::<P>(database, call, turned)?;
         coven_database_domains::sending::provider_access::adopt::<P>(
             database,
             call,
@@ -325,7 +325,7 @@ fn load_once<P: coven_database_base::PendingValue>(
             crate::slots::queued_writes::Refold::Whole,
             crate::slots::download_stage::Judging::All,
         )?;
-        turned.check(database, call)?;
+        crate::migrations::rebuild_wait::check_verdicts(database, call)?;
         let region = crate::slots::download_stage::rules(
             database,
             call,

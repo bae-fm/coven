@@ -313,6 +313,8 @@ task_types = [
     # One rebuild's store, in the real store's folder, until the rebuild
     # discards it (§18.3).
     "coven_database_owners::database::circle_rebuild::RebuildDatabase",
+    # One rebuild's reading of the sequence into that store.
+    "coven_sync_history::sequence_history::sequence_reload::rebuild::RebuildRun",
     "coven_sync_history::sequence_history::sequence_reload::ReloadStart",
     # One reload's selected streams and installation target.
     "coven_sync_history::sequence_history::sequence_reload::ReloadInputs",
@@ -1331,10 +1333,7 @@ tables = [
 # A rebuild opens its scratch store's database at each version it loads, and
 # migrates it to the next (§18.3).
 "crates/coven-database/owners/src/circle_rebuild.rs" = ["StoreDatabase::open_rebuild"]
-"crates/coven-database/owners/src/circle_rebuild_migration.rs" = [
-    "RebuildDatabase::migrate",
-    "RebuildDatabase::migrate_store_to",
-]
+"crates/coven-database/owners/src/circle_rebuild_migration.rs" = ["RebuildDatabase::run"]
 "crates/coven-foundation/src/task.rs" = [
     "blocking",
     "spawn_owned",

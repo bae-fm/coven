@@ -214,7 +214,7 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
                 coven_database_base::reload_gate::rebuilding(db)?.into_keys().collect();
             crate::migrations::rebuild_wait::release(db, call, &effect.state, rebuilding)?;
         }
-        turned.begin::<P>(db, call)?;
+        crate::migrations::rebuild_wait::begin_waits::<P>(db, call, turned)?;
         // The rows of an audience that waits stay as the app reads them.
         let mut waiting = coven_database_base::reload_gate::reloading_audiences(db)?;
         waiting.extend(rebuilding.iter().map(|below| below.audience.clone()));
@@ -318,7 +318,7 @@ pub fn apply_in<P: coven_database_base::PendingValue>(
             refold,
             crate::slots::download_stage::Judging::Changed,
         )?;
-        turned.check(db, call)?;
+        crate::migrations::rebuild_wait::check_verdicts(db, call)?;
         let deleted = coven_database_domains::store::store_state_tables::deleted_circles(db)?;
         crate::slots::download_stage::materialize(
             db,

@@ -263,7 +263,7 @@ fn compact_state_loading_rejects_damaged_records() {
 fn a_migration_write_older_than_the_rows_creation_loads() {
     let set = write(1, 1, &[], vec![(row(2), change(0, 0, &[("0", "migrated")]))]);
     let created = write(2, 2, &[], vec![(row(1), change(0, 0, &[("0", "first")]))]);
-    let state = fold(&[created.clone()], &[0]).remove(&row(1)).unwrap();
+    let state = fold(std::slice::from_ref(&created), &[0]).remove(&row(1)).unwrap();
     let oracle = History::new([set, created]).unwrap();
     let mut cells = state.cells().clone();
     cells.get_mut("0").unwrap().write = id(1);

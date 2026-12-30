@@ -170,37 +170,35 @@ pub struct Turned {
     waits: Vec<Audience>,
 }
 
-impl Turned {
-    /// Start the waits, before the transaction changes a row.
-    pub fn begin<P: PendingValue>(
-        &self,
-        db: &StoreSql,
-        call: &StoreCall<'_>,
-    ) -> Result<(), DbError> {
-        self.waits.iter().try_for_each(|audience| begin_turned::<P>(db, call, audience))
-    }
+/// Start the waits of `turned`, before the transaction changes a row.
+pub fn begin_waits<P: PendingValue>(
+    db: &StoreSql,
+    call: &StoreCall<'_>,
+    turned: &Turned,
+) -> Result<(), DbError> {
+    turned.waits.iter().try_for_each(|audience| begin_turned::<P>(db, call, audience))
+}
 
-    /// End the transaction with `VerdictsChanged` if it changed a verdict that the
-    /// own state of an audience not waiting read. A device that stopped raises
-    /// nothing, nor does anybody a deleted circle, so nothing waits there.
-    pub fn check(&self, db: &StoreSql, call: &StoreCall<'_>) -> Result<(), DbError> {
-        let mut turned = own_states::turned(db)?;
-        if turned.is_empty() {
-            return Ok(());
-        }
-        let state = coven_database_domains::store::store_state_tables::read(db)?;
-        let raised = state
-            .devices
-            .get(&this_device(call)?)
-            .filter(|device| device.active())
-            .map(|device| state.readable_audiences(&device.member))
-            .unwrap_or_default();
-        turned.retain(|audience| raised.contains(audience));
-        if turned.is_empty() {
-            return Ok(());
-        }
-        Err(DbError::VerdictsChanged { audiences: turned })
+/// End the transaction with `VerdictsChanged` if it changed a verdict that the
+/// own state of an audience not waiting read. A device that stopped raises
+/// nothing, nor does anybody a deleted circle, so nothing waits there.
+pub fn check_verdicts(db: &StoreSql, call: &StoreCall<'_>) -> Result<(), DbError> {
+    let mut turned = own_states::turned(db)?;
+    if turned.is_empty() {
+        return Ok(());
     }
+    let state = coven_database_domains::store::store_state_tables::read(db)?;
+    let raised = state
+        .devices
+        .get(&this_device(call)?)
+        .filter(|device| device.active())
+        .map(|device| state.readable_audiences(&device.member))
+        .unwrap_or_default();
+    turned.retain(|audience| raised.contains(audience));
+    if turned.is_empty() {
+        return Ok(());
+    }
+    Err(DbError::VerdictsChanged { audiences: turned })
 }
 
 /// Run `transaction`, which applies a slot or a load whole or rolls back. While
