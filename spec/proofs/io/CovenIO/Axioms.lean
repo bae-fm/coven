@@ -222,6 +222,12 @@ import CovenIO
 #print axioms CovenIO.Recheck.waiting_loses_nothing
 #print axioms CovenIO.Recheck.recheck_once
 #print axioms CovenIO.Recheck.shared_key_strands
+#print axioms CovenIO.Staging.run_apart
+#print axioms CovenIO.Staging.runs_stage_as_one
+#print axioms CovenIO.Staging.cut_changes_nothing
+#print axioms CovenIO.Staging.staging_judges_the_bytes
+#print axioms CovenIO.Staging.first_found_depends_on_timing
+#print axioms CovenIO.Staging.kept_runs_depend_on_the_cut
 #print axioms CovenIO.Reread.refusal_judges_stored
 #print axioms CovenIO.Reread.honest_never_refused
 #print axioms CovenIO.Reread.stored_copy_applies
@@ -239,6 +245,7 @@ import CovenIO
 #print axioms CovenIO.Reread.intact_load_reads_staged
 #print axioms CovenIO.Reread.unchecked_load_installs_damage
 #print axioms CovenIO.Reread.checked_load_fails_damage
+#print axioms CovenIO.Reread.read_back_digest_installs_damage
 #print axioms CovenIO.Reread.waited_forget_reads_afresh
 #print axioms CovenIO.Reread.refused_read_stays_refused
 #print axioms CovenIO.Reread.early_forget_strands

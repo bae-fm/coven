@@ -7946,13 +7946,13 @@ answer, differs from the one that an earlier file of the snapshot has.
 Ana's new laptop restores the Household store, whose snapshot is one file. That
 file is 100 MB. The laptop reads its body as one stream, after the prefix, and
 keeps none of its sealed bytes. As each 64 KiB chunk arrives, the laptop adds it
-to the hash and opens it. It decodes and checks the records, and stages them in
-`inputs.db`'s temporary storage, 1 MiB of plaintext at a time, each batch in a
-transaction of its own. Nothing reads the staged records until the whole body
-has arrived and checks out: the announced hash, then the signature and the
-prefix. Without this, the laptop would hold the whole body, and then every
-decoded record, at once, and a body larger than the 64 MiB a device sets aside
-for bytes read from storage could never load.
+to the hash and opens it. It decodes and checks the records on up to four
+threads, 1 MiB of plaintext at a time, and stages each such batch in
+`inputs.db`'s temporary storage in a transaction of its own. Nothing reads the
+staged records until the whole body has arrived and checks out: the announced
+hash, then the signature and the prefix. Without this, the laptop would hold the
+whole body, and then every decoded record, at once, and a body larger than the
+64 MiB a device sets aside for bytes read from storage could never load.
 
 On iCloud, reading any byte of a part moves the whole 8 MiB part (Appendix
 E.1), so the prefix's two range requests and the body's stream would each move
@@ -7983,6 +7983,34 @@ statement and copies with one;
 reading the records back one at a time and writing each row's merge records
 through the merge took 32 statements a row for Ana's library.
 
+**Several threads decode a batch, and one writes it.** A connection runs one
+statement at a time, and decoding and checking a batch takes one core about as
+long as writing it. So the laptop cuts a batch into frames and shares them out,
+32 KiB at a time, among as many threads as it has cores, up to four: more than
+four would wait for the one that writes. The thread with the connection reads
+the metadata of the writes that the records name, for the others to check
+against, and writes the records in the order the body has them. The threads end
+before staging the batch does.
+
+A batch can have two faults: say the body's 900th record is a lost value of a
+row that the snapshot doesn't list, and its 1,200th doesn't decode. The thread
+that has the 1,200th may be done first. The batch still fails with the fault
+that comes first in the body, and commits nothing. A device with one core
+therefore refuses the same snapshots with the same errors as one with ten, and
+its disk has the same records when a refusal ends the staging. Judging a refusal
+needs that: two stagings of the snapshot must agree on their records (§19.1),
+and with the fault that a thread finds first, they would differ by chance
+([`first_found_depends_on_timing`](proofs/io/CovenIO/Staging.lean)).
+
+- **Which fault a batch fails with.** A header that names another snapshot or a
+  schema version this device can't read fails it once the first record after the
+  header decodes. So does a frame that doesn't decode, or that breaks the order,
+  the counts or the coverage, and a lost value of a row that the snapshot doesn't
+  list. A record that the schema refuses gives way to each of these, also to one
+  that comes after it, and no lost value after it is looked up in the list. A
+  merge record, a past change or a creation of a row that isn't listed is
+  reported when the stream ends, after a missing end marker and the checks of
+  the writes' metadata.
 - **A changed body is refused for its hash.** A body whose chunk fails to open,
   or whose records fail their checks, is still read to its end. If its hash
   differs from the announced one, that is the refusal; storage changed it.
@@ -8003,9 +8031,9 @@ through the merge took 32 statements a row for Ana's library.
   disk space back only when it closes the store.
 - **Staging ends with a digest of its records, and the load compares it.**
   Records on this device's disk can change after they are staged, to others
-  that are still valid, which no check of the records would notice. When the
-  stream checks out to its end, staging keeps a digest of everything it staged
-  (§19.1), and every load reads the digest of what the disk holds before it
+  that are still valid, which no check of the records would notice. Staging
+  digests the records as it writes them, and keeps the digest when the stream
+  checks out to its end. Every load digests what the disk holds before it
   reads a record. If the two differ, the call fails with `DamagedDatabase`,
   removes its stagings as any failed load does, and the next reload reads the
   snapshot again. Say a disk error drops one of
@@ -8013,7 +8041,9 @@ through the merge took 32 statements a row for Ana's library.
   slots after it: the reload fails, and his next one installs every row.
   Without the digest, that reload would install the snapshot without the row,
   and nothing would say a row was missing
-  ([`checked_load_fails_damage`](proofs/io/CovenIO/Reread.lean)).
+  ([`checked_load_fails_damage`](proofs/io/CovenIO/Reread.lean)). A digest that
+  staging read back from the disk as it ended would miss a row lost before then
+  ([`read_back_digest_installs_damage`](proofs/io/CovenIO/Reread.lean)).
 - **Reading only the history.** A device that needs only a store snapshot's
   original slots and claims, to authenticate the floor (§16.4) or settle a claim
   (§5.3), reads each file the same way and stages nothing.
@@ -14868,7 +14898,8 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
   whole file it reads each row.
 - **Loading a snapshot holds one chunk and one batch.** While each of its files
   streams, a device keeps one chunk of sealed bytes, one batch of opened
-  plaintext (1 MiB) and one decoded record in memory. The staged records wait in
+  plaintext (1 MiB) and that batch's decoded records in memory, which take a few
+  times the batch's size. The staged records wait in
   `inputs.db`'s temporary tables, which spill to a file once the connection's
   cache, about 2 MB, fills, on Android too, where the app names the folder
   (api.md E1). Installing reads each staged row back once, to copy it to the
@@ -18170,7 +18201,8 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A refusal judges the stored bytes when it stands only on two reads that agree, so an object whose stored bytes pass is never refused, and a kept copy that is the stored bytes applies; refusing on one read, one fault on the way refuses an honest object for good, while with the second read the next pass applies it | `refusal_judges_stored`, `honest_never_refused`, `stored_copy_applies`, `one_read_refuses_honest`, `fault_recovers` | `proofs/io/CovenIO/Reread.lean` | §19.1 |
 | *Body.* A file's cached copy is kept only once it checked, and only the stored bytes pass an authenticated check, so the stored bytes pass: a file whose cached copy fails its check is never refused, and a copy that passes applies with no read of storage; refused on the copy, a file whose stored bytes pass is refused | `cached_stored_passes`, `damaged_copy_never_refused`, `passing_copy_applies`, `copy_once_refuses_honest` | `proofs/io/CovenIO/Reread.lean` | §17.8, §19.1 |
 | A snapshot, read once and kept nowhere whole, is judged at once when its digest is the announced one, and otherwise refused as not the announced snapshot only when a second read's digest is the first's: a refusal is then a verdict on what storage holds, and an honestly stored snapshot that passes is never refused; refused as soon as its digest differs, one fault makes it not the announced one | `announced_refusal_judges_stored`, `honest_announced_never_refused`, `digest_once_refuses_honest`, `announced_fault_recovers` | `proofs/io/CovenIO/Reread.lean` | §19.1 |
-| *Body.* A load reads only the records staging produced, and reads them whenever the disk kept them; records that changed on this device to valid ones install as the snapshot without the comparison with the digest staging ended with, and fail the load with it | `checked_load_reads_staged`, `intact_load_reads_staged`, `unchecked_load_installs_damage`, `checked_load_fails_damage` | `proofs/io/CovenIO/Reread.lean` | §16.2 |
+| *Body.* A load reads only the records staging wrote, and reads them whenever the disk kept them; records that changed on this device to valid ones install as the snapshot without the comparison with the digest of what staging wrote, and fail the load with it, whether they changed before staging ended or after; compared with a digest read back from the disk as staging ends, records that changed before that install too | `checked_load_reads_staged`, `intact_load_reads_staged`, `unchecked_load_installs_damage`, `checked_load_fails_damage`, `read_back_digest_installs_damage` | `proofs/io/CovenIO/Reread.lean` | §16.2 |
+| *Body.* Threads that decode runs of a snapshot's frames apart from each other stage what one thread stages and fail with the fault that comes first in the body, however a batch is cut into runs, so what a staging holds when it ends, and why it ended, depend on the body's batches alone; reporting the fault that a thread finds first depends on timing, and keeping the runs written before a batch's fault leaves records that depend on the cut | `runs_stage_as_one`, `cut_changes_nothing`, `staging_judges_the_bytes`, `first_found_depends_on_timing`, `kept_runs_depend_on_the_cut` | `proofs/io/CovenIO/Staging.lean` | §16.2, §19.1 |
 | *Body.* A device that finds a stored slot differing from the one it applied forgets what it saw of the slot once the reads under way have recorded it, so the next read takes what storage holds; if it forgets at once, a read under way records the replaced object afterwards, and every later read refuses the right object | `waited_forget_reads_afresh`, `early_forget_strands`, `refused_read_stays_refused` | `proofs/io/CovenIO/Reread.lean` | §19.1 |
 | A refusal is rechecked by every build of coven other than the one that recorded it, so by every build that would judge it differently, and never by its own; waiting loses nothing, and a recheck that refuses again records its build, so each build rechecks once and never loops. Keyed to a number several builds share, a refusal is never rechecked by a build that would accept it | `other_build_rechecks`, `differing_build_rechecks`, `own_refusal_waits`, `waiting_loses_nothing`, `recheck_once`, `shared_key_strands` | `proofs/io/CovenIO/Recheck.lean` | §19.1 |
 | A replacement of this device's installation that records itself before its fresh device registers, refuses opens while recorded and from the record on only goes forward never opens the old installation once a registration replacing it may have landed, keeps the new installation while history names it, and settles, on every path, the member's removal and the replacement of its keys included, published or with the old installation the store and no claim open | `old_never_stale`, `never_missing`, `settles`, `settled_outcome` | `proofs/sequence/CovenSequence/DeviceReplacement.lean` | §11.6, §19.3 |
@@ -18256,7 +18288,7 @@ maps them are with each provider in Appendix E.
 | `DbError::StoreFailed` | an earlier bug may have left the handle's state wrong; the call whose work hit it returned it as `DbError::Bug`, or the bug sink heard it; every later call on that handle fails with it until the store is reopened | api.md E15 |
 | `DbError::StatisticsFailed` | checking or gathering the planner's statistics while the store stayed open failed, other than on a busy or locked database; every later call on that handle fails until the store is reopened | §4 |
 | `DbError::MemoryJudgingFailed` | judging a change to a table coven keeps in memory, for the live queries, failed; every later call on that handle fails until the store is reopened | §4 |
-| `DbError::Thread` | the system refused a thread of the store's databases, one that checkpoints a WAL, keeps the planner's statistics or judges changes to the tables in memory, so the store did not open | §4 |
+| `DbError::Thread` | the system refused a thread of the store's databases, one that checkpoints a WAL, keeps the planner's statistics or judges changes to the tables in memory, so the store did not open, or a thread that decodes a snapshot's records, so the load failed | §4, §16.2 |
 | `DbError::NotOwner`, `DbError::NotAdmin`, `DbError::InvalidForeignKeyEffect` | the author's own check finds a change receivers would refuse under the owner or admin rules | §9.6 |
 | `DbError::ReferenceAudience` | a write or move would leave a row pointing at a row some of its readers can't read | §15.3 |
 | `DbError::NotRegistered` | a synced write on a store a join published, before the state it has applied registers its device | §7.1, §13.4 |
@@ -18265,7 +18297,7 @@ maps them are with each provider in Appendix E.
 | `InvalidAudience` | an audience bound in any spelling but the canonical one | §15.1 |
 | `DbError::StoreSettingsMismatch` | the supplied store id differs from the creation entry's id | §10.3 |
 | `DbError::StatePersistence` | coven can't save pending state or the sync status; sync and database calls stop | §19.1 |
-| `DbError::DamagedDatabase` | a statement meets damage SQLite reports, a stored fact doesn't decode, or a snapshot's staged records differ from a second staging's or from their digest at the end of staging; the call fails, opening included | §16.2, §19.1, §19.3 |
+| `DbError::DamagedDatabase` | a statement meets damage SQLite reports, a stored fact doesn't decode, or a snapshot's staged records differ from a second staging's or from the ones that staging wrote; the call fails, opening included | §16.2, §19.1, §19.3 |
 | `DbError::SqliteSettingOutOfRange` | an app's SQLite setting is larger than SQLite can hold; the open fails | §4 |
 | `DbError::ReservedCollation` | an app collation has the name of one of SQLite's own; the open fails | §4 |
 | `DbError::DuplicateCollation` | the app registered two collations under one name; the open fails | §4 |

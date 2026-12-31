@@ -508,7 +508,7 @@ pub fn copy_past_changes(
         db,
         file,
         &format!(
-            "SELECT device,number,table_name,key,?1,{ended},nullif(column_name,''),nullif(foreign_key,x''),incarnation,reference FROM {past} ORDER BY table_name,key,device,number,column_name,foreign_key"
+            "SELECT device,number,table_name,key,?1,{ended},nullif(column_name,''),nullif(foreign_key,x''),incarnation,reference FROM {past} ORDER BY table_name,key,position"
         ),
         "INSERT INTO temp._coven_install_past(device,number,table_name,key,audience,ended,column_name,foreign_key,incarnation,reference) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
     )

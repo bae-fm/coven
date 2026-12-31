@@ -65,6 +65,9 @@ pub struct DatabaseBuilder {
     /// The app's host table declarations (E1).
     host_tables: Vec<&'static str>,
     progress: ProgressChannel<OpenStep>,
+    /// How many cores to take the computer to have, when a test says.
+    #[cfg(any(test, feature = "test-utils"))]
+    cores: Option<std::num::NonZeroUsize>,
     #[cfg(test)]
     upkeep_threads: Option<usize>,
     #[cfg(any(test, feature = "test-utils"))]
@@ -97,6 +100,8 @@ impl DatabaseBuilder {
             compiled_schema: None,
             host_tables: Vec::new(),
             progress: ProgressChannel::new(),
+            #[cfg(any(test, feature = "test-utils"))]
+            cores: None,
             #[cfg(test)]
             upkeep_threads: None,
             #[cfg(any(test, feature = "test-utils"))]
@@ -104,6 +109,13 @@ impl DatabaseBuilder {
             #[cfg(any(test, feature = "test-utils"))]
             unsynced_commits: false,
         }
+    }
+
+    /// Take the computer to have `cores` cores.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn cores(mut self, cores: std::num::NonZeroUsize) -> Self {
+        self.cores = Some(cores);
+        self
     }
 
     /// Have SQLite refuse to close the opened store's writer.
@@ -584,7 +596,14 @@ impl DatabaseBuilder {
         // Record each archive that resets kept and that no row names yet
         // (§19.3).
         database.host(|writer| super::archive_bytes::record_opened(writer, &self.directory))?;
-        let inputs = input_database::InputDatabase::new(input)?;
+        // One thread decodes a snapshot when the system can't count its cores.
+        let cores = std::thread::available_parallelism().unwrap_or_else(|error| {
+            tracing::warn!(%error, "counting the computer's cores failed");
+            std::num::NonZeroUsize::MIN
+        });
+        #[cfg(any(test, feature = "test-utils"))]
+        let cores = self.cores.unwrap_or(cores);
+        let inputs = input_database::InputDatabase::new(input, cores)?;
         tracing::info!(
             migrations = migrations.len(),
             migrating = ?(migrated - migrating),

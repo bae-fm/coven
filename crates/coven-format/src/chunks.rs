@@ -2,6 +2,7 @@
 
 use crate::error::{require, Error, Rule};
 use crate::{frame_length, FRAME_PREFIX_LEN};
+use std::borrow::Cow;
 
 /// Plaintext bytes in a full file, write-part or snapshot chunk.
 pub const CHUNK_SIZE: usize = 64 * 1024;
@@ -93,7 +94,11 @@ impl FrameDecoder {
     }
 
     /// Consume bytes through one bounded frame, retaining an unfinished frame.
-    pub fn next(&mut self, input: &mut &[u8]) -> Result<Option<Vec<u8>>, Error> {
+    /// A frame that `input` has whole is borrowed from it.
+    pub fn next<'a>(&mut self, input: &mut &'a [u8]) -> Result<Option<Cow<'a, [u8]>>, Error> {
+        if let Some(frame) = self.whole(input) {
+            return Ok(Some(Cow::Borrowed(frame)));
+        }
         loop {
             let target = if self.bytes.len() < FRAME_PREFIX_LEN {
                 FRAME_PREFIX_LEN
@@ -111,7 +116,7 @@ impl FrameDecoder {
                 // A complete prefix may also be an empty frame.
                 let length = frame_length(&self.bytes)?;
                 if length == self.bytes.len() {
-                    return Ok(Some(std::mem::take(&mut self.bytes)));
+                    return Ok(Some(Cow::Owned(std::mem::take(&mut self.bytes))));
                 }
                 continue;
             }
@@ -126,6 +131,24 @@ impl FrameDecoder {
                 *remaining -= count as u64;
             }
         }
+    }
+
+    /// The next frame, when it starts and ends in `input`. `next` gathers the
+    /// bytes of any other, and names what is wrong with a prefix.
+    fn whole<'a>(&mut self, input: &mut &'a [u8]) -> Option<&'a [u8]> {
+        if !self.bytes.is_empty() {
+            return None;
+        }
+        let Ok(length) = frame_length(input) else { return None };
+        if self.remaining.is_some_and(|remaining| length as u64 > remaining) {
+            return None;
+        }
+        let (frame, rest) = input.split_at_checked(length)?;
+        *input = rest;
+        if let Some(remaining) = &mut self.remaining {
+            *remaining -= length as u64;
+        }
+        Some(frame)
     }
 
     /// Reject an incomplete frame or a stream shorter than its declared length.

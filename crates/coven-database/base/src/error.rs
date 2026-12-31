@@ -113,7 +113,8 @@ pub enum DbError {
     WallTimer(coven_foundation::clock::WallTimerError),
     /// The system refused a thread of the store's databases, one that
     /// checkpoints a WAL, keeps the planner's statistics or judges changes to
-    /// the tables in memory, so the store did not open (§4).
+    /// the tables in memory, so the store did not open (§4). Or it refused one
+    /// that decodes a snapshot's records, so the load failed (§16.2).
     #[error("a database thread could not start: {0}")]
     Thread(#[source] std::io::Error),
     /// Reading a claim's sealed bytes to retain them failed, and the claim's
@@ -147,7 +148,8 @@ pub enum DbError {
     Sqlite(sqlive::rusqlite::Error),
     /// A statement met damage SQLite reports (`SQLITE_CORRUPT`,
     /// `SQLITE_NOTADB`), decoding stored facts found damage (§19.3), or a
-    /// snapshot's staged records differ from a second staging's (§19.1).
+    /// snapshot's staged records differ from a second staging's or from the
+    /// ones that staging wrote (§16.2, §19.1).
     #[error("damaged database")]
     DamagedDatabase,
     /// Coven's own code broke a rule it relies on, such as a caller's

@@ -194,7 +194,7 @@ impl Wire for LossCause {
 }
 
 /// Stable identity within a row and generation; values and causes may change.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LossIdentity {
     Cell(LostKey),
     Row(BTreeMap<String, WriteId>),

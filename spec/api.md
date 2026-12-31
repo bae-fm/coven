@@ -1790,7 +1790,7 @@ pub enum DbError {
     /// A statement met damage SQLite reports (`SQLITE_CORRUPT`,
     /// `SQLITE_NOTADB`), decoding stored facts found damage (§19.3), or a
     /// snapshot's staged records differ from a second staging's or from
-    /// their digest at the end of staging (§16.2, §19.1).
+    /// the ones that staging wrote (§16.2, §19.1).
     DamagedDatabase,
     /// Coven's own code broke a rule it relies on, such as a caller's contract
     /// or a step its state machine cannot reach: a bug, never stored damage.
@@ -2083,7 +2083,8 @@ pub enum DbError {
     WallTimer(WallTimerError),
     /// The system refused a thread of the store's databases, one that
     /// checkpoints a WAL, keeps the planner's statistics or judges changes to
-    /// the tables in memory, so the store did not open (§4).
+    /// the tables in memory, so the store did not open (§4). Or it refused one
+    /// that decodes a snapshot's records, so the load failed (§16.2).
     Thread(std::io::Error),
     /// Reading a claim's sealed bytes to retain them failed, and the claim's
     /// transaction did not commit (§11).

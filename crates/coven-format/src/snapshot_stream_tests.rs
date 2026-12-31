@@ -1,6 +1,7 @@
 use super::*;
+use crate::snapshot::{ReadFrame, SnapshotEncoder, SnapshotRun};
 use crate::tests::Generator;
-use crate::{chunks::PlaintextChunks, snapshot::SnapshotEncoder, test_utils, value::Value};
+use crate::{chunks::PlaintextChunks, test_utils, value::Value, FRAME_PREFIX_LEN};
 
 #[test]
 fn losses_stream_more_rows_than_a_frame_can_hold() {
@@ -92,19 +93,44 @@ fn generated_snapshot_chunks_never_panic() {
     }
 }
 
+/// The header's decoder and the frames after the header, of `bytes` in one cut.
+fn cut(bytes: &[u8]) -> (SnapshotChunkDecoder, Vec<Vec<u8>>) {
+    let mut decoder =
+        SnapshotChunkDecoder::new(test_utils::snapshot_prefix(&test_utils::snapshot_header()));
+    let cut = decoder.cut(bytes).unwrap();
+    assert_eq!(cut.refused, None);
+    let frames = cut.frames.into_iter().map(Cow::into_owned).collect();
+    (decoder, frames)
+}
+
+/// The run of `frames`, which come after the next `before` ones, and the
+/// records it reads.
+fn run(
+    snapshot: &SnapshotDecoder,
+    before: usize,
+    frames: &[Vec<u8>],
+) -> Result<(SnapshotRun, Vec<SnapshotRecord>), Error> {
+    let oracle = test_utils::oracle();
+    let mut run = snapshot.run_after(before as u64);
+    let mut records = Vec::new();
+    for frame in frames {
+        records.extend(run.frame(ReadFrame::new(frame)?, &oracle)?);
+    }
+    Ok((run, records))
+}
+
 /// A loader stages each decoded record's frame and reads it back as the same
 /// record, without decoding the snapshot again.
 #[test]
 fn each_decoded_record_reads_back_from_its_frame() {
-    let bytes = test_utils::snapshot_frames().concat();
+    let (mut decoder, frames) = cut(&test_utils::snapshot_frames().concat());
     let oracle = test_utils::oracle();
-    let mut decoder =
-        SnapshotChunkDecoder::new(test_utils::snapshot_prefix(&test_utils::snapshot_header()));
-    let mut input = bytes.as_slice();
+    let snapshot = decoder.after_header().unwrap();
     let mut records = 0;
-    while let Some(record) = decoder.next_record(&mut input, &oracle).unwrap() {
+    for frame in &frames {
+        let Some(record) = snapshot.frame(frame, &oracle).unwrap() else { continue };
         let counter = coven_foundation::test_work::Counter::new();
-        let read = counter.scope(|| SnapshotRecord::decode_checked(decoder.frame(), &oracle));
+        let read = counter.scope(|| SnapshotRecord::decode_checked(frame, &oracle));
         assert_eq!(read.unwrap(), record);
         assert_eq!(counter.take().snapshot_decodes, 0);
         records += 1;
@@ -115,6 +141,83 @@ fn each_decoded_record_reads_back_from_its_frame() {
     assert!(SnapshotRecord::decode_checked(&header, &oracle).is_err());
     header.truncate(header.len() - 1);
     assert!(SnapshotRecord::decode_checked(&header, &oracle).is_err());
+}
+
+/// Bytes cut into frames in batches of any size give each frame once.
+#[test]
+fn batches_cut_into_the_same_frames() {
+    let bytes = test_utils::snapshot_frames().concat();
+    let (_, whole) = cut(&bytes);
+    assert_eq!(whole, test_utils::snapshot_frames()[1..]);
+    let mut decoder =
+        SnapshotChunkDecoder::new(test_utils::snapshot_prefix(&test_utils::snapshot_header()));
+    let mut frames = Vec::new();
+    for batch in bytes.chunks(97) {
+        frames.extend(decoder.cut(batch).unwrap().frames.into_iter().map(Cow::into_owned));
+    }
+    assert_eq!(frames, whole);
+}
+
+/// The frames before one that no snapshot has are cut, and the refusal of that
+/// one comes with them.
+#[test]
+fn a_refused_frame_comes_after_the_frames_before_it() {
+    let mut bytes = test_utils::snapshot_frames().concat();
+    bytes.extend([0xff; FRAME_PREFIX_LEN]);
+    let mut decoder =
+        SnapshotChunkDecoder::new(test_utils::snapshot_prefix(&test_utils::snapshot_header()));
+    let cut = decoder.cut(&bytes).unwrap();
+    assert_eq!(cut.frames, test_utils::snapshot_frames()[1..]);
+    assert!(cut.refused.is_some());
+}
+
+/// Runs decoded apart from each other, the last one first, read the records
+/// that one decoder reads, wherever the frames are cut.
+#[test]
+fn runs_decoded_apart_read_the_records_of_one_decoder() {
+    for size in 1..=test_utils::snapshot_frames().len() {
+        let (mut decoder, frames) = cut(&test_utils::snapshot_frames().concat());
+        let snapshot = decoder.after_header().unwrap();
+        let mut runs: Vec<_> = frames
+            .chunks(size)
+            .enumerate()
+            .rev()
+            .map(|(n, frames)| run(snapshot, n * size, frames).unwrap())
+            .collect();
+        let mut records = Vec::new();
+        while let Some((run, read)) = runs.pop() {
+            snapshot.append(run).unwrap();
+            records.extend(read);
+        }
+        decoder.finish().unwrap();
+        assert_eq!(records, test_utils::snapshot_records(), "runs of {size}");
+    }
+}
+
+/// A run can't compare its first record with the one before it, so going on
+/// after the run does.
+#[test]
+fn a_run_out_of_order_after_the_one_before_it_is_refused() {
+    let (mut decoder, frames) = cut(&test_utils::snapshot_frames().concat());
+    let snapshot = decoder.after_header().unwrap();
+    let (first, _) = run(snapshot, 0, &frames[..1]).unwrap();
+    // The write that the first run ended with, again.
+    let (again, _) = run(snapshot, 1, &frames[..1]).unwrap();
+    snapshot.append(first).unwrap();
+    assert_eq!(
+        snapshot.append(again).unwrap_err(),
+        Error::Invalid { field: "snapshot record order", rule: crate::error::Rule::Order }
+    );
+}
+
+/// The counts say which section a run's frames are of, wherever it begins.
+#[test]
+fn a_run_refuses_a_record_of_another_section() {
+    let (mut decoder, frames) = cut(&test_utils::snapshot_frames().concat());
+    let snapshot = decoder.after_header().unwrap();
+    assert!(run(snapshot, 0, &frames[frames.len() - 2..]).is_err());
+    assert!(run(snapshot, frames.len() - 1, &frames[..1]).is_err());
+    assert!(run(snapshot, frames.len(), &frames[frames.len() - 1..]).is_err());
 }
 
 /// Reading only the history passes over every other record, and still

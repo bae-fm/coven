@@ -78,7 +78,7 @@ impl Counter {
 }
 
 /// Preserve the initiating measurement when dispatching a blocking call.
-pub fn bind<R>(run: impl FnOnce() -> R + Send + 'static) -> impl FnOnce() -> R + Send + 'static {
+pub fn bind<'a, R>(run: impl FnOnce() -> R + Send + 'a) -> impl FnOnce() -> R + Send + 'a {
     let active = ACTIVE.with(|active| active.borrow().clone());
     move || enter(active, run)
 }

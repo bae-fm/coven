@@ -8,28 +8,25 @@ use super::InputDatabase;
 use crate::database::{start_call, DatabaseInner, StoreDatabase};
 use coven_database_base::snapshot_error::{invalid, SnapshotError};
 use coven_database_base::sqlite::StoreSql;
-use coven_database_base::store_call::StoreCall;
-use coven_database_base::write_encoding::{encoded, sql_value};
-use coven_database_base::write_metadata::MetadataFailure;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
 use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
-use coven_database_domains::staging::snapshot_layout::staged_table_name;
-use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
+use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
 use coven_format::{
-    admin::SnapshotFileId,
-    merge_fields,
-    sealed_snapshot::SnapshotObjectPrefix,
-    snapshot::{SnapshotHeader, SnapshotRecord},
-    snapshot_rows::{MergeRow, PastChange},
+    admin::SnapshotFileId, sealed_snapshot::SnapshotObjectPrefix, snapshot::SnapshotHeader,
     snapshot_stream::SnapshotChunkDecoder,
-    value::Value,
 };
 use coven_foundation::locks::read_unpoisoned;
-use coven_merge::WriteId;
-use sqlive::rusqlite::{params, params_from_iter};
 use std::collections::BTreeSet;
 use std::sync::Arc;
+
+#[path = "snapshot_batch.rs"]
+mod batch;
+#[path = "staged_records.rs"]
+mod records;
+#[path = "staged_tables.rs"]
+mod tables;
+use tables::{Inserts, StagedTables, TableDigests};
 
 /// Created with the input connection, in its temporary storage, so staged
 /// records go with the connection: no restart finds them. That storage spills
@@ -40,13 +37,6 @@ pub(super) fn create_tables(db: &StoreSql) -> Result<(), DbError> {
     coven_database_domains::history::snapshot_metadata::create_table(db)
 }
 
-/// One staging's number and the tables that hold its records on the input
-/// connection.
-struct StagedTables {
-    id: i64,
-    tables: Vec<String>,
-}
-
 #[path = "staged_damage.rs"]
 mod damage;
 pub use coven_database_base::snapshot_error::StagedDigest;
@@ -54,126 +44,45 @@ use damage::with_staged_digest;
 #[cfg(any(test, feature = "test-utils"))]
 pub use damage::StagedDamage;
 
-/// Each table is sorted by the row, or the section, that its records are of,
-/// and none has a column for the audience: a staging has one, its header's. A
-/// past change's own entry has an empty column name and foreign key, and the
-/// entries of its references have theirs.
-fn create_staged(
-    db: &StoreSql,
-    layout: &SnapshotLayout,
-    staging: i64,
-) -> Result<Vec<String>, DbError> {
-    let mut tables = Vec::new();
-    for table in &layout.tables {
-        db.batch(&table.create_staged(staging))?;
-        tables.push(table.staged(staging));
-    }
-    let name = |name: &str| staged_table_name(staging, name).trim_start_matches("temp.").to_owned();
-    db.batch(&format!(
-        "CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,generation BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL,PRIMARY KEY(table_name,key,generation)) WITHOUT ROWID;
-         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,column_name TEXT NOT NULL,PRIMARY KEY(table_name,column_name)) WITHOUT ROWID;
-         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,PRIMARY KEY(table_name,key)) WITHOUT ROWID;
-         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL,column_name TEXT NOT NULL,foreign_key BLOB NOT NULL,ended BLOB NOT NULL,incarnation BLOB,reference BLOB,PRIMARY KEY(table_name,key,device,number,column_name,foreign_key)) WITHOUT ROWID;
-         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,write_id BLOB NOT NULL,creator BLOB,PRIMARY KEY(table_name,key)) WITHOUT ROWID;
-         CREATE TEMP TABLE {}(table_name TEXT NOT NULL,key BLOB NOT NULL,position INTEGER NOT NULL,record BLOB NOT NULL,PRIMARY KEY(table_name,key,position)) WITHOUT ROWID;
-         CREATE TEMP TABLE {}(section INTEGER NOT NULL,position INTEGER NOT NULL,record BLOB NOT NULL,PRIMARY KEY(section,position)) WITHOUT ROWID;",
-        name("generations"),
-        name("columns"),
-        name("listed"),
-        name("past"),
-        name("creations"),
-        name("losses"),
-        name("records"),
-    ))?;
-    for name in ["generations", "columns", "listed", "past", "creations", "losses", "records"] {
-        tables.push(staged_table_name(staging, name));
-    }
-    Ok(tables)
-}
-
-/// Drop a staging's tables whole.
-fn remove(db: &StoreSql, staging: &StagedTables) -> Result<(), DbError> {
-    for table in &staging.tables {
-        db.batch(&format!("DROP TABLE {table}"))?;
-    }
-    coven_database_domains::history::snapshot_metadata::remove(db, staging.id)
-}
-
 /// Drop the tables of each of `stagings` that still holds its records, in
 /// the transaction of the operation that ends them.
 fn remove_all(db: &StoreSql, stagings: &[SnapshotStaging]) -> Result<(), DbError> {
     stagings
         .iter()
         .filter_map(|staging| staging.tables.as_ref())
-        .try_for_each(|tables| remove(db, tables))
-}
-
-/// The statements staging one snapshot runs for its records, written once
-/// for its tables.
-struct Inserts {
-    layout: SnapshotLayout,
-    /// Each synced table's row insert, in the layout's order.
-    rows: Vec<String>,
-    generations: String,
-    columns: String,
-    listed: String,
-    /// Whether the list has a table name and key.
-    is_listed: String,
-    past: String,
-    creations: String,
-    losses: String,
-    records: String,
-}
-
-impl Inserts {
-    fn new(layout: SnapshotLayout, staging: i64) -> Self {
-        let rows = layout
-            .tables
-            .iter()
-            .map(|table| {
-                format!(
-                    "INSERT INTO {}({}) VALUES({})",
-                    table.staged(staging),
-                    table.staged_names().join(","),
-                    vec!["?"; table.width() - 1].join(",")
-                )
-            })
-            .collect();
-        let insert = |name: &str, columns: &str| {
-            let count = columns.split(',').count();
-            format!(
-                "INSERT INTO {}({columns}) VALUES({})",
-                staged_table_name(staging, name),
-                (1..=count).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",")
-            )
-        };
-        Self {
-            layout,
-            rows,
-            generations: insert("generations", "table_name,key,generation,device,number"),
-            columns: insert("columns", "table_name,column_name"),
-            listed: insert("listed", "table_name,key"),
-            is_listed: format!(
-                "SELECT EXISTS(SELECT 1 FROM {} WHERE table_name=?1 AND key=?2)",
-                staged_table_name(staging, "listed")
-            ),
-            past: insert(
-                "past",
-                "table_name,key,device,number,column_name,foreign_key,ended,incarnation,reference",
-            ),
-            creations: insert("creations", "table_name,key,write_id,creator"),
-            losses: insert("losses", "table_name,key,position,record"),
-            records: insert("records", "section,position,record"),
-        }
-    }
+        .try_for_each(|tables| tables::remove(db, tables))
 }
 
 impl InputDatabase {
-    fn begin_staging(&self, schema: &WriteSchema) -> Result<(StagedTables, Inserts), DbError> {
+    /// Create the tables of a staging whose stream `decoder` reads.
+    fn begin_staging(
+        &self,
+        schema: &WriteSchema,
+        decoder: SnapshotChunkDecoder,
+    ) -> Result<(StagedTables, Box<StagingState>), DbError> {
         let id = self.stagings.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let layout = SnapshotLayout::new(schema);
-        let tables = self.write(|db, _| create_staged(db, &layout, id))?;
-        Ok((StagedTables { id, tables }, Inserts::new(layout, id)))
+        let tables = self.write(|db, _| StagedTables::create(db, &layout, id))?;
+        let state = StagingState {
+            decoder,
+            inserts: Inserts::new(&layout, id),
+            digests: TableDigests::new(&tables),
+            layout,
+            records: 0,
+            columns: BTreeSet::new(),
+            unlisted: false,
+            refusal: None,
+            #[cfg(any(test, feature = "test-utils"))]
+            damage_record: self
+                .damage_records
+                .try_update(
+                    std::sync::atomic::Ordering::SeqCst,
+                    std::sync::atomic::Ordering::SeqCst,
+                    |count| count.checked_sub(1),
+                )
+                .is_ok(),
+        };
+        Ok((tables, Box::new(state)))
     }
 
     /// The damage a test asked for to the staging finishing now, if any.
@@ -187,7 +96,7 @@ impl InputDatabase {
 
     /// Remove a staging's records.
     fn remove_staging(&self, staging: &StagedTables) -> Result<(), DbError> {
-        self.with_writer(|writer, _| writer.transaction(|db| remove(db, staging)))
+        self.with_writer(|writer, _| writer.transaction(|db| tables::remove(db, staging)))
     }
 
     /// Run one load over `stagings`, the last phase of each: `consume` reads
@@ -298,7 +207,7 @@ enum Phase {
     /// The stream checked out to its end marker.
     Staged {
         header: SnapshotHeader,
-        /// The digest of the records as staging ended, which every load
+        /// The digest of the records as staging wrote them, which every load
         /// compares with what the disk holds before it reads any (§16.2).
         digest: StagedDigest,
         /// The first record that failed the loader's checks as it staged,
@@ -310,15 +219,26 @@ enum Phase {
     Failed,
 }
 
-/// What staging keeps between batches beside its tables: the decoder, the
-/// statements that stage records, the records staged so far, the columns the
-/// snapshot names, and the first record the loader's checks refuse.
+/// What staging keeps between batches beside its tables.
 struct StagingState {
     decoder: SnapshotChunkDecoder,
+    layout: SnapshotLayout,
     inserts: Inserts,
+    /// The digest of the rows written so far.
+    digests: TableDigests,
+    /// How many records were decoded so far.
     records: i64,
+    /// The columns the snapshot names.
     columns: BTreeSet<(String, String)>,
+    /// Whether a merge row, a past change or a creation is of a row that the
+    /// snapshot doesn't list.
+    unlisted: bool,
+    /// The first record that the loader's checks refuse, and its section.
     refusal: Option<(usize, DbError)>,
+    /// Whether to cut the next row of a record that keeps its frame, as a test
+    /// asked.
+    #[cfg(any(test, feature = "test-utils"))]
+    damage_record: bool,
 }
 
 impl Drop for SnapshotStaging {
@@ -374,19 +294,15 @@ impl StoreDatabase {
         id: SnapshotFileId,
         prefix: SnapshotObjectPrefix,
     ) -> Result<SnapshotStaging, DbError> {
-        let (tables, inserts) =
-            self.call(|inner| inner.inputs.begin_staging(&inner.access.write_schema)).await?;
+        let decoder = SnapshotChunkDecoder::new(prefix);
+        let (tables, state) = self
+            .call(move |inner| inner.inputs.begin_staging(&inner.access.write_schema, decoder))
+            .await?;
         Ok(SnapshotStaging {
             database: self.clone(),
             expected: id,
             tables: Some(tables),
-            phase: Phase::Streaming(Box::new(StagingState {
-                decoder: SnapshotChunkDecoder::new(prefix),
-                inserts,
-                records: 0,
-                columns: BTreeSet::new(),
-                refusal: None,
-            })),
+            phase: Phase::Streaming(state),
             batches: 0,
             time: std::time::Duration::ZERO,
         })
@@ -417,8 +333,7 @@ impl StoreDatabase {
 
     /// Make `damage` to each of the next `count` stagings as it finishes,
     /// before finishing checks it, as damage to this device's disk would
-    /// (§19.1). Damage to two stagings of one snapshot alike stands for a
-    /// snapshot whose own records fail.
+    /// (§19.1).
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn damage_staged_finishes(
         &self,
@@ -428,6 +343,18 @@ impl StoreDatabase {
         self.call(move |inner| {
             *coven_foundation::locks::lock_unpoisoned(&inner.inputs.damage_finishing) =
                 Some((damage, count));
+            Ok::<_, DbError>(())
+        })
+        .await
+    }
+
+    /// Have each of the next `count` stagings write the first record that
+    /// keeps its frame cut to one byte, as if the snapshot had it so: two
+    /// stagings of the snapshot agree on it, and a load refuses it (§19.1).
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn cut_staged_records(&self, count: u32) -> Result<(), DbError> {
+        self.call(move |inner| {
+            inner.inputs.damage_records.store(count, std::sync::atomic::Ordering::SeqCst);
             Ok::<_, DbError>(())
         })
         .await
@@ -499,16 +426,18 @@ impl SnapshotStaging {
             .database
             .call(move |inner| {
                 let started = inner.clock.elapsed();
-                inner.inputs.write(|db, call| {
-                    stage(
-                        db,
-                        call,
-                        &inner.access.write_schema,
-                        &expected,
-                        staging,
-                        &mut state,
-                        &plaintext,
-                    )
+                let batch = batch::Staging {
+                    schema: &inner.access.write_schema,
+                    expected: &expected,
+                    id: staging,
+                    cores: inner.inputs.cores,
+                };
+                inner.inputs.write(|db, _call| {
+                    #[cfg(any(test, feature = "test-utils"))]
+                    if state.records == 0 {
+                        _call.record_work(|work| work.snapshot_reads += 1);
+                    }
+                    batch::stage(db, &batch, &mut state, &plaintext)
                 })?;
                 Ok::<_, DbError>((state, inner.clock.elapsed() - started))
             })
@@ -531,10 +460,6 @@ impl SnapshotStaging {
         };
         let expected = self.expected.clone();
         let records = state.records;
-        let tables = StagedTables {
-            id: staging,
-            tables: self.tables.as_ref().map(|tables| tables.tables.clone()).unwrap_or_default(),
-        };
         let (header, refusal, digest) = self
             .database
             .call(move |inner| {
@@ -551,9 +476,10 @@ impl SnapshotStaging {
                         .clone();
                     check_header(&inner.access.write_schema, &expected, &header)?;
                     SnapshotMetadata::staged(db, staging).validate(header.through)?;
-                    check_listed(db, &state.inserts.layout, staging)?;
-                    let digest = damage::digest(db, &tables)?;
-                    Ok((header, state.refusal, digest))
+                    if state.unlisted {
+                        return Err(unlisted());
+                    }
+                    Ok((header, state.refusal, state.digests.finish()))
                 })
             })
             .await?;
@@ -611,306 +537,8 @@ pub(crate) fn prepare_staged(
     )
 }
 
-fn stage(
-    db: &StoreSql,
-    #[cfg_attr(
-        not(any(test, feature = "test-utils")),
-        expect(unused_variables, reason = "only tests count coven's work")
-    )]
-    call: &StoreCall<'_>,
-    schema: &WriteSchema,
-    expected: &SnapshotFileId,
-    staging: i64,
-    state: &mut StagingState,
-    mut bytes: &[u8],
-) -> Result<(), DbError> {
-    #[cfg(any(test, feature = "test-utils"))]
-    if state.records == 0 {
-        call.record_work(|work| work.snapshot_reads += 1);
-    }
-    let metadata = SnapshotMetadata::staged(db, staging);
-    let StagingState { decoder, inserts, records, columns, refusal } = state;
-    loop {
-        let headed = decoder.header().is_some();
-        let record =
-            decoder.next_record(&mut bytes, &metadata).map_err(MetadataFailure::snapshot)?;
-        if !headed {
-            if let Some(header) = decoder.header() {
-                check_header(schema, expected, header)?;
-            }
-        }
-        let Some(record) = record else {
-            return Ok(());
-        };
-        if let SnapshotRecord::Write(write) = &record {
-            metadata.stage(write)?;
-        }
-        *records += 1;
-        // Once a record is refused the body is, but it is still decoded to
-        // its end, so a damaged body is refused for that.
-        if refusal.is_some() {
-            continue;
-        }
-        let staged = RecordStaging { db, schema, inserts, position: *records };
-        let section = record.section();
-        if let Err(refused) = staged.record(record, decoder.frame(), columns)? {
-            *refusal = Some((section, refused));
-        }
-    }
-}
-
-/// Where one staging's records go.
-struct RecordStaging<'a> {
-    db: &'a StoreSql,
-    schema: &'a WriteSchema,
-    inserts: &'a Inserts,
-    /// The record's place in the body, counted from 1.
-    position: i64,
-}
-
-/// A record the loader's checks accept, or the error refusing it.
-type Checked = Result<(), DbError>;
-
-impl RecordStaging<'_> {
-    /// Stage one record. Failing to write it fails the batch; a record the
-    /// loader refuses is the inner error, which refuses the whole body.
-    fn record(
-        &self,
-        record: SnapshotRecord,
-        frame: &[u8],
-        columns: &mut BTreeSet<(String, String)>,
-    ) -> Result<Checked, DbError> {
-        match &record {
-            SnapshotRecord::Write(_) => return Ok(Ok(())),
-            SnapshotRecord::Column(column) => {
-                self.db.execute(&self.inserts.columns, params![column.table, column.column])?;
-                columns.insert((column.table.clone(), column.column.clone()));
-                return Ok(Ok(()));
-            }
-            SnapshotRecord::Listed(row) => {
-                self.db.execute(&self.inserts.listed, params![row.table, row.key])?;
-                return Ok(Ok(()));
-            }
-            SnapshotRecord::Merge(row) => return self.merged(row, columns),
-            SnapshotRecord::PastChange(past) => {
-                self.past_change(past)?;
-                return Ok(Ok(()));
-            }
-            SnapshotRecord::Creation(creation) => {
-                if let Err(refused) = self.schema.row_table(&creation.row) {
-                    return Ok(Err(refused));
-                }
-                self.db.execute(
-                    &self.inserts.creations,
-                    params![
-                        creation.row.table,
-                        creation.row.key,
-                        encoded(merge_fields::encode_write_id(&creation.write))?,
-                        coven_database_domains::store::ownership::stored_creator(
-                            &creation.row,
-                            creation.write,
-                            &creation.creator,
-                        )?
-                    ],
-                )?;
-                return Ok(Ok(()));
-            }
-            SnapshotRecord::Loss(loss) => {
-                if !self.db.query_row(
-                    &self.inserts.is_listed,
-                    params![loss.row.table, loss.row.key],
-                    |row| row.get::<_, bool>(0),
-                )? {
-                    return Err(unlisted());
-                }
-                self.db.execute(
-                    &self.inserts.losses,
-                    params![loss.row.table, loss.row.key, self.position, frame],
-                )?;
-                return Ok(Ok(()));
-            }
-            SnapshotRecord::Evidence(_)
-            | SnapshotRecord::Admin(_)
-            | SnapshotRecord::KeyCopy(_)
-            | SnapshotRecord::Announcement(_)
-            | SnapshotRecord::Claim(_)
-            | SnapshotRecord::Migration(_) => {}
-        }
-        self.db.execute(
-            &self.inserts.records,
-            params![record.section() as i64, self.position, frame],
-        )?;
-        Ok(Ok(()))
-    }
-
-    /// A merge row's checks, then its generations, cells and parents.
-    fn merged(
-        &self,
-        merged: &MergeRow,
-        columns: &BTreeSet<(String, String)>,
-    ) -> Result<Checked, DbError> {
-        if let Err(refused) = check_merged(self.schema, merged, columns) {
-            return Ok(Err(refused));
-        }
-        let state = &merged.state;
-        let row = state.row();
-        let at = self.inserts.layout.position(&row.table);
-        let layout = &self.inserts.layout.tables[at];
-        let generation = state.generation();
-        let writer = state.generations()[&generation];
-        let mut values = vec![sqlive::rusqlite::types::Value::Null; layout.width()];
-        values[TableLayout::KEY] = row.key.clone().into();
-        values[TableLayout::PRESENT] = state.present().into();
-        values[TableLayout::GENERATION] = generation.to_be_bytes().to_vec().into();
-        values[TableLayout::DEVICE] = writer.device.0.to_be_bytes().to_vec().into();
-        values[TableLayout::NUMBER] = writer.number.to_be_bytes().to_vec().into();
-        for (j, name) in layout.columns.iter().enumerate() {
-            if let Some(cell) = state.cells().get(name) {
-                values[layout.value_at(j)] = sql_value(&cell.value.value);
-                values[layout.setter_at(j)] = cell.write.device.0.to_be_bytes().to_vec().into();
-                values[layout.setter_at(j) + 1] = cell.write.number.to_be_bytes().to_vec().into();
-            }
-        }
-        put_parents(layout, &mut values, |j| {
-            state.cells().get(&layout.columns[j]).map(|cell| &cell.value)
-        });
-        values.remove(TableLayout::AUDIENCE);
-        self.db.execute(&self.inserts.rows[at], params_from_iter(values))?;
-        for (earlier, write) in state.generations() {
-            if *earlier == generation {
-                continue;
-            }
-            self.db.execute(
-                &self.inserts.generations,
-                params![
-                    row.table,
-                    row.key,
-                    earlier.to_be_bytes().as_slice(),
-                    write.device,
-                    write.number.to_be_bytes().as_slice()
-                ],
-            )?;
-        }
-        Ok(Ok(()))
-    }
-
-    /// An entry of a past change, or of one reference of it.
-    fn past_change(&self, past: &PastChange) -> Result<(), DbError> {
-        let WriteId { device, number } = past.change.write;
-        let row = &past.change.row;
-        let reference = past
-            .reference
-            .as_ref()
-            .map(|lost| {
-                Ok::<_, DbError>((
-                    encoded(merge_fields::encode_foreign_key(&lost.foreign_key))?,
-                    encoded(merge_fields::encode_reference(&lost.written))?,
-                ))
-            })
-            .transpose()?;
-        let (foreign_key, written) = reference.unzip();
-        self.db.execute(
-            &self.inserts.past,
-            params![
-                row.table,
-                row.key,
-                device,
-                number.to_be_bytes().as_slice(),
-                past.reference.as_ref().map_or("", |lost| lost.column.as_str()),
-                foreign_key.unwrap_or_default(),
-                coven_database_domains::history::forget_records::stop_bytes(past.ended),
-                past.reference.as_ref().map(|lost| lost.incarnation.to_be_bytes().to_vec()),
-                written
-            ],
-        )?;
-        Ok(())
-    }
-}
-
-/// Refuse a snapshot with a merge row, a past change or a creation of a row
-/// that it doesn't list (D7.1). Losses are checked as they stage.
-fn check_listed(db: &StoreSql, layout: &SnapshotLayout, staging: i64) -> Result<(), DbError> {
-    let listed = staged_table_name(staging, "listed");
-    // A table of one synced table's rows names it in no column.
-    let rows = layout.tables.iter().map(|table| {
-        (table.staged(staging), "?1", table.column("key"), Some(table.table.as_str()))
-    });
-    let others = ["past", "creations"]
-        .map(|name| (staged_table_name(staging, name), "r.table_name", "key".into(), None));
-    for (records, named, key, name) in rows.chain(others) {
-        if db.query_row(
-            &format!(
-                "SELECT EXISTS(SELECT 1 FROM {records} r WHERE NOT EXISTS(
-                   SELECT 1 FROM {listed} l WHERE l.table_name={named} AND l.key=r.{key}))"
-            ),
-            params_from_iter(name),
-            |row| row.get::<_, bool>(0),
-        )? {
-            return Err(unlisted());
-        }
-    }
-    Ok(())
-}
-
 fn unlisted() -> DbError {
     invalid("snapshot has a record of a row that it doesn't list")
-}
-
-/// The loader's checks of a merge row on its own.
-fn check_merged(
-    schema: &WriteSchema,
-    merged: &MergeRow,
-    columns: &BTreeSet<(String, String)>,
-) -> Result<(), DbError> {
-    let state = &merged.state;
-    let row = state.row();
-    let table = schema.row_columns(
-        row,
-        state.present(),
-        state.cells().iter().map(|(name, cell)| (name, &cell.value)),
-    )?;
-    for foreign in &table.foreign_keys {
-        let mut setters = foreign.columns.iter().filter_map(|column| {
-            state.cells().get(coven_database_base::write_rows::column_name(table, column))
-        });
-        if let Some(first) = setters.next() {
-            if setters.any(|cell| cell.write != first.write) {
-                return Err(invalid("multi-column reference setters disagree"));
-            }
-        }
-    }
-    if state.generations().is_empty() {
-        return Err(invalid("merge row has no generations"));
-    }
-    for name in state.cells().keys() {
-        if !columns.contains(&(row.table.clone(), name.clone())) {
-            return Err(invalid("merge cell has no column record"));
-        }
-    }
-    Ok(())
-}
-
-/// Stage the parents each column's value carries, by reference pair.
-fn put_parents<'a>(
-    layout: &TableLayout,
-    values: &mut [sqlive::rusqlite::types::Value],
-    column: impl Fn(usize) -> Option<&'a coven_merge::ColumnValue<Value>>,
-) {
-    for (q, (j, key)) in layout.pairs.iter().enumerate() {
-        let at = layout.parent_at(q);
-        match column(*j).and_then(|value| value.parents.get(key)) {
-            Some(parent) => {
-                values[at] = parent.row.key.clone().into();
-                values[at + 1] = (&parent.row.audience).into();
-                values[at + 2] = parent.generation.to_be_bytes().to_vec().into();
-            }
-            None => {
-                values[at] = sqlive::rusqlite::types::Value::Null;
-                values[at + 1] = sqlive::rusqlite::types::Value::Null;
-                values[at + 2] = sqlive::rusqlite::types::Value::Null;
-            }
-        }
-    }
 }
 
 fn check_header(

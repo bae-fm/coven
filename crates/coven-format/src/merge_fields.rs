@@ -268,7 +268,8 @@ pub fn decode_merge_row<O: coven_merge::WriteOracle>(
 where
     O::Error: From<Error>,
 {
-    let value = decode_with(bytes, |input| crate::snapshot_rows::MergeRow::get(input, oracle))?;
+    let value =
+        decode_with(bytes, |input| crate::snapshot_rows::MergeParts::get(input)?.resolve(oracle))?;
     value.validate()?;
     Ok(value)
 }

@@ -593,14 +593,43 @@ changes a staged record before a reload's load reads it, and
 `staged_snapshots::a_staged_snapshot_damaged_while_it_stages_is_not_refused`
 a staged write as its staging checks it. Each fails with `DamagedDatabase` and
 records no refusal, and the next one loads the snapshot.
-The cases of `staged_snapshots::agreeing_stagings_refuse_the_snapshot`
-damage both stagings alike, as a snapshot whose own records fail stages
-them, and the refusal stands, at the staging's check and at the load's.
+`staged_snapshots::a_snapshot_whose_stagings_agree_on_invalid_writes_is_refused`
+damages both stagings alike, and
+`staged_snapshots::a_snapshot_whose_stagings_agree_on_an_unreadable_record_is_refused`
+has both write an unreadable record, as a snapshot whose own records fail stages
+them. The refusal stands, at the staging's check and at the load's.
 A failed removal of the staging a failed check ends is a local failure outside
 the model, and changes no outcome `pass` gives: the cases of
 `staged_snapshots::a_body_failure_is_judged_beside_a_failed_removal` fail that
 removal under both damages at a reload, and each reports the outcome with the
 failed removal beside it.
+
+A load reads the staged records once their digest is the one of the records that
+staging wrote (`checked_load_reads_staged`, `intact_load_reads_staged`), so
+records that changed on the disk to valid ones fail it, whether they changed
+before staging ended or after (`checked_load_fails_damage`). Without the
+comparison they would install as the snapshot (`unchecked_load_installs_damage`),
+and with a digest that staging read back from the disk as it ended, so would
+those that changed before then (`read_back_digest_installs_damage`).
+`staged_snapshots::a_staged_snapshot_damaged_before_its_staging_ends_is_not_loaded`
+and `staged_snapshots::a_staged_snapshot_changed_to_valid_records_is_not_loaded`
+each remove a staged row, one before staging ends and one after: the reload fails
+with `DamagedDatabase`, and the next one loads the snapshot.
+
+[Staging.lean](io/CovenIO/Staging.lean) models how several threads stage one
+snapshot (§16.2). They decode runs of a batch's frames apart from each other,
+and the one that writes takes the runs in the body's order and compares the first
+record of each with the last one before it (`run_apart`). The outcome is that of
+one thread (`runs_stage_as_one`) however the batch is cut
+(`cut_changes_nothing`), so what a staging holds when it ends, and why it ended,
+depend on the body's batches alone (`staging_judges_the_bytes`). Two shapes
+fail: the fault that a thread finds first depends on timing
+(`first_found_depends_on_timing`), and a fault that keeps the runs of its batch
+written before it leaves records that depend on the cut
+(`kept_runs_depend_on_the_cut`). The tests of
+`staging::batch::tests` stage bodies with one fault or two, and a body that the
+schema refuses, on one thread and on four: the failures, the records on the disk
+and their digests are the same.
 
 ## Rechecking a refusal
 

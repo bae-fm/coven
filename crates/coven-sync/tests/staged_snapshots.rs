@@ -72,6 +72,16 @@ async fn a_staged_snapshot_damaged_while_it_stages_is_not_refused() {
     reloads_after_local_damage(&ana, &ben).await;
 }
 
+/// A row that his staging wrote is gone from his disk before the staging ends,
+/// leaving records that are all valid. The digest is of the records as staging
+/// wrote them, so the load finds them changed and installs nothing (§16.2).
+#[tokio::test]
+async fn a_staged_snapshot_damaged_before_its_staging_ends_is_not_loaded() {
+    let (_group, ana, ben) = snapshotted().await;
+    ben.database().damage_staged_finishes(StagedDamage::Row, 1).await.unwrap();
+    reloads_after_local_damage(&ana, &ben).await;
+}
+
 /// A fact Ben's own store holds stops decoding in his load: the reload fails
 /// with his store's damage, which refuses nothing of the snapshot, and the
 /// next one loads it (§19.1, §19.3).
@@ -102,31 +112,40 @@ async fn a_store_damaged_in_a_load_fails_the_reload() {
 /// Both stagings of the snapshot hold the same failing records, as every
 /// staging of a snapshot whose own records fail does: the refusal stands,
 /// as the staging's check or as the load's (§19.1).
-async fn agreeing_stagings_refuse_the_snapshot(damage: StagedDamage) {
+async fn agreeing_stagings_refuse_the_snapshot(
+    fail: impl AsyncFnOnce(&coven_database::StoreDatabase),
+    refused: impl FnOnce(&Refusal) -> bool,
+) {
     let (_group, ana, ben) = snapshotted().await;
-    ben.database().damage_staged_finishes(damage, 2).await.unwrap();
+    fail(ben.database()).await;
     let result = ben.sync.sequence().reload_from_snapshot().await;
-    let refused = match damage {
-        StagedDamage::Writes => matches!(
+    assert!(
+        matches!(
             &result,
-            Err(SyncError::Damaged(DamagedObject { failure: Refusal::InvalidWrite { .. }, .. }))
+            Err(SyncError::Damaged(DamagedObject { failure, .. })) if refused(failure)
         ),
-        StagedDamage::Record => matches!(
-            &result,
-            Err(SyncError::Damaged(DamagedObject { failure: Refusal::Parse { .. }, .. }))
-        ),
-        StagedDamage::Row => unreachable!("the cases name the damages that fail records"),
-    };
-    assert!(refused, "{damage:?}: {result:?}");
+        "{result:?}"
+    );
     ana.database().close().await.unwrap();
     ben.database().close().await.unwrap();
 }
 
-coven_foundation::test_cases! {
-    tokio::test;
-    agreeing_stagings_refuse_the_snapshot;
-    a_snapshot_whose_stagings_agree_on_invalid_writes_is_refused(StagedDamage::Writes);
-    a_snapshot_whose_stagings_agree_on_an_unreadable_record_is_refused(StagedDamage::Record);
+#[tokio::test]
+async fn a_snapshot_whose_stagings_agree_on_invalid_writes_is_refused() {
+    agreeing_stagings_refuse_the_snapshot(
+        async |ben| ben.damage_staged_finishes(StagedDamage::Writes, 2).await.unwrap(),
+        |failure| matches!(failure, Refusal::InvalidWrite { .. }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_snapshot_whose_stagings_agree_on_an_unreadable_record_is_refused() {
+    agreeing_stagings_refuse_the_snapshot(
+        async |ben| ben.cut_staged_records(2).await.unwrap(),
+        |failure| matches!(failure, Refusal::Parse { .. }),
+    )
+    .await;
 }
 
 /// The stored snapshot's last byte differs from its announcement: Ben's
@@ -222,7 +241,7 @@ async fn a_refusal_of_announced_bytes_is_not_staged_again() {
 async fn a_body_failure_is_judged_beside_a_failed_removal(agreeing: bool) {
     let (_group, ana, ben) = snapshotted().await;
     if agreeing {
-        ben.database().damage_staged_finishes(StagedDamage::Record, 2).await.unwrap();
+        ben.database().cut_staged_records(2).await.unwrap();
     } else {
         ben.database().damage_next_staged_read(coven_database::StagedDamage::Record).await.unwrap();
     }

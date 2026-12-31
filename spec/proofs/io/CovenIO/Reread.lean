@@ -248,43 +248,62 @@ theorem copy_once_refuses_honest :
 
 
 /-! A staged snapshot's records (§16.2) are a function of its bytes, and
-staging ends with a digest of them (`Staged.digest`). The load reads the
-records the device's disk holds now, and compares their digest with the one
-staging ended with before it reads any (`loadStaged`). A digest is equal
-exactly when its records are, so a load that gets past the comparison reads
-the records staging produced, and records that changed on this device, even to
-ones that are valid, fail the load (`DamagedDatabase`).
+staging digests them as it writes them (`Staged.wrote`). The device's disk can
+change them from then on: before staging ends (`Staged.ended`), and until the
+load reads them (`Staged.held`). The load compares the digest of what the disk
+holds with the one of what staging wrote before it reads any (`loadStaged`). A
+digest is equal exactly when its records are, so a load that gets past the
+comparison reads the records staging wrote, and records that changed on this
+device, even to ones that are valid, fail the load (`DamagedDatabase`).
 
-Proved here: a load reads only the records staging produced
+Proved here: a load reads only the records staging wrote
 (`checked_load_reads_staged`), and reads them whenever the disk kept them
 (`intact_load_reads_staged`). Reading what the disk holds without the
 comparison, records that changed to valid ones install as the snapshot
-(`unchecked_load_installs_damage`), where the comparison fails the load
-(`checked_load_fails_damage`). -/
+(`unchecked_load_installs_damage`), where the comparison fails the load,
+whether they changed before staging ended or after (`checked_load_fails_damage`).
+Compared with a digest read back from the disk as staging ends, records that
+changed before that install as the snapshot too
+(`read_back_digest_installs_damage`).
 
-/-- One staging of a snapshot: the records it ended with, the records the
-disk holds when the load reads them, and the digest of records. Two records
-share a digest only when they are equal. -/
+When a check refuses the records, the device compares what the disk held, read
+back, with what a second staging holds, since the check judged what the disk
+held: these are the two reads of `refusal_judges_stored`. Two stagings write the
+same records whatever the disk then does to them, so a comparison of what they
+wrote says nothing, and refuses as one read does (`one_read_refuses_honest`). A
+staging that a check ended holds what its bytes alone decide
+(`Staging.staging_judges_the_bytes`), so an undamaged one agrees with the
+second. -/
+
+/-- One staging of a snapshot: the records it wrote, those the disk held as it
+ended, those the disk holds when the load reads them, and the digest of records.
+Two records share a digest only when they are equal. -/
 structure Staged (Records Digest : Type) where
   digest : Records → Digest
   distinct : ∀ a b, digest a = digest b → a = b
-  staged : Records
+  wrote : Records
+  ended : Records
   held : Records
 
-/-- The load compares the digest of what the disk holds with the one staging
-ended with, and reads the records only when they match; otherwise it fails
+/-- The load compares the digest of what the disk holds with that of what
+staging wrote, and reads the records only when they match; otherwise it fails
 and installs nothing. -/
 def loadStaged {Records Digest : Type} [DecidableEq Digest] (s : Staged Records Digest) :
     Option Records :=
-  if s.digest s.held = s.digest s.staged then some s.held else none
+  if s.digest s.held = s.digest s.wrote then some s.held else none
 
 /-- Reading what the disk holds, with no comparison. -/
 def loadUnchecked {Records Digest : Type} (s : Staged Records Digest) : Option Records :=
   some s.held
 
+/-- Comparing with a digest read back from the disk as staging ends. -/
+def loadReadBack {Records Digest : Type} [DecidableEq Digest] (s : Staged Records Digest) :
+    Option Records :=
+  if s.digest s.held = s.digest s.ended then some s.held else none
+
 theorem checked_load_reads_staged {Records Digest : Type} [DecidableEq Digest]
     (s : Staged Records Digest) (r : Records) (loaded : loadStaged s = some r) :
-    r = s.staged := by
+    r = s.wrote := by
   unfold loadStaged at loaded
   split at loaded
   · rename_i same
@@ -293,8 +312,8 @@ theorem checked_load_reads_staged {Records Digest : Type} [DecidableEq Digest]
   · cases loaded
 
 theorem intact_load_reads_staged {Records Digest : Type} [DecidableEq Digest]
-    (s : Staged Records Digest) (intact : s.held = s.staged) :
-    loadStaged s = some s.staged := by
+    (s : Staged Records Digest) (intact : s.held = s.wrote) :
+    loadStaged s = some s.wrote := by
   simp [loadStaged, intact]
 
 /-- The records `0`, which the disk now holds as `1`, with their value as
@@ -302,14 +321,23 @@ their digest. -/
 def damagedStaging : Staged Nat Nat where
   digest := id
   distinct _ _ same := same
-  staged := 0
+  wrote := 0
+  ended := 0
   held := 1
 
+/-- The same, changed before staging ended. -/
+def damagedWhileStaging : Staged Nat Nat := { damagedStaging with ended := 1 }
+
 theorem unchecked_load_installs_damage :
-    loadUnchecked damagedStaging = some 1 ∧ damagedStaging.staged = 0 := by
+    loadUnchecked damagedStaging = some 1 ∧ damagedStaging.wrote = 0 := by
   decide
 
-theorem checked_load_fails_damage : loadStaged damagedStaging = none := by
+theorem checked_load_fails_damage :
+    loadStaged damagedStaging = none ∧ loadStaged damagedWhileStaging = none := by
+  decide
+
+theorem read_back_digest_installs_damage :
+    loadReadBack damagedWhileStaging = some 1 ∧ damagedWhileStaging.wrote = 0 := by
   decide
 
 /-! When a stored slot differs from the one the device applied there (§16.4),

@@ -13,7 +13,7 @@ fn frames_cross_chunks_and_network_fragments_without_being_retained_together() {
         for fragment in chunks.iter().flat_map(|c| c.chunks(size)) {
             let mut bytes = fragment;
             while let Some(frame) = decoder.next(&mut bytes).unwrap() {
-                decoded.push(frame);
+                decoded.push(frame.into_owned());
             }
         }
         decoder.finish().unwrap();

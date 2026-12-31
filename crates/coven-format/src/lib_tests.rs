@@ -200,9 +200,8 @@ fn reencode(bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
             Ok(Zeroizing::new(crate::snapshot::SnapshotEncoder::start(reader.header().clone())?.1))
         }
         6 => {
-            let (_, mut input) = crate::wire::decode_frame(bytes)?;
-            let record = crate::snapshot::SnapshotRecord::get(&mut input, &test_utils::oracle())?;
-            input.finish()?;
+            let record =
+                crate::snapshot::SnapshotRecord::decode_checked(bytes, &test_utils::oracle())?;
             record.validate()?;
             Ok(Zeroizing::new(encode_frame_with(6, |out| record.put(out))?))
         }

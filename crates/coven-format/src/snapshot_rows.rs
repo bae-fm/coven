@@ -89,19 +89,6 @@ impl MergeRow {
         self.state.generations().put(out)?;
         self.state.cells().put(out)
     }
-    pub(crate) fn get<O: WriteOracle>(input: &mut Decoder<'_>, oracle: &O) -> Result<Self, O::Error>
-    where
-        O::Error: From<Error>,
-    {
-        let state = RowState::from_parts(
-            Wire::get(input)?,
-            Wire::get(input)?,
-            crate::wire::get_name_map(input)?,
-            BTreeMap::new(),
-            oracle,
-        )?;
-        Ok(Self { state })
-    }
     pub(crate) fn validate(&self) -> Result<(), Error> {
         crate::merge_wire::state(&self.state)?;
         require(
@@ -110,6 +97,32 @@ impl MergeRow {
             FormatRule::Required,
         )?;
         Ok(())
+    }
+}
+
+/// A merge row's fields as read, before the metadata of the writes they name
+/// makes them a state.
+pub(crate) struct MergeParts {
+    row: RowId,
+    generations: BTreeMap<u64, WriteId>,
+    cells: BTreeMap<String, coven_merge::Cell<Value>>,
+}
+impl MergeParts {
+    pub(crate) fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
+        Ok(Self {
+            row: Wire::get(input)?,
+            generations: Wire::get(input)?,
+            cells: crate::wire::get_name_map(input)?,
+        })
+    }
+    /// The writes whose metadata [`Self::resolve`] reads.
+    pub(crate) fn writes(&self) -> impl Iterator<Item = WriteId> + '_ {
+        self.generations.values().copied().chain(self.cells.values().map(|cell| cell.write))
+    }
+    pub(crate) fn resolve<O: WriteOracle>(self, oracle: &O) -> Result<MergeRow, O::Error> {
+        let Self { row, generations, cells } = self;
+        let state = RowState::from_parts(row, generations, cells, BTreeMap::new(), oracle)?;
+        Ok(MergeRow { state })
     }
 }
 

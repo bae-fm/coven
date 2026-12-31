@@ -466,7 +466,7 @@ task_types = [
     "coven_database_transactions::snapshots::snapshot_preparation::PreparedSnapshot",
     # One batch of a snapshot's staging writes its records through the
     # input connection's transaction for that batch.
-    "coven_database_owners::database::input_database::staging::RecordStaging",
+    "coven_database_owners::database::input_database::staging::batch::Writing",
     "coven_database_domains::sending::claim::ClaimBytes",
     "coven_database_transactions::local::file_write::FileWrite",
     # One write call's files borrow the store's id source and its

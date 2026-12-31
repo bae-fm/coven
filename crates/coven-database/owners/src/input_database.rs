@@ -52,6 +52,8 @@ pub(crate) struct InputDatabase {
     active: Arc<Mutex<BTreeMap<i64, Weak<InputRead>>>>,
     /// The next snapshot staging's number; 0 is the installing snapshot's.
     stagings: std::sync::atomic::AtomicI64,
+    /// How many cores the computer has, for the threads that decode snapshots.
+    cores: std::num::NonZeroUsize,
     /// A test's request to damage a staging before the next load reads it,
     /// as damage on this device's disk would.
     #[cfg(any(test, feature = "test-utils"))]
@@ -61,6 +63,10 @@ pub(crate) struct InputDatabase {
     /// would.
     #[cfg(any(test, feature = "test-utils"))]
     damage_finishing: Mutex<Option<(staging::StagedDamage, u32)>>,
+    /// How many of the next stagings cut a record that they write, as a test
+    /// asked.
+    #[cfg(any(test, feature = "test-utils"))]
+    damage_records: std::sync::atomic::AtomicU32,
     /// A test's request to fail the next removal of the stagings a failed
     /// load ends, as a disk error would.
     #[cfg(any(test, feature = "test-utils"))]
@@ -211,18 +217,25 @@ impl InputDatabase {
         self.tests.track_work(counter.clone());
     }
     /// The input database `database`. Its writer's temporary storage, on
-    /// disk, holds prepared inputs and staged snapshots.
-    pub(crate) fn new(database: Database<CovenPolicy>) -> Result<Self, DbError> {
+    /// disk, holds prepared inputs and staged snapshots. The computer has
+    /// `cores` cores.
+    pub(crate) fn new(
+        database: Database<CovenPolicy>,
+        cores: std::num::NonZeroUsize,
+    ) -> Result<Self, DbError> {
         database.host(|writer| staging::create_tables(writer))?;
         Ok(Self {
             database: Arc::new(RwLock::new(Some(database))),
             tests: TestRecords::new(),
             active: Arc::new(Mutex::new(BTreeMap::new())),
             stagings: std::sync::atomic::AtomicI64::new(1),
+            cores,
             #[cfg(any(test, feature = "test-utils"))]
             damage_staged: Mutex::new(None),
             #[cfg(any(test, feature = "test-utils"))]
             damage_finishing: Mutex::new(None),
+            #[cfg(any(test, feature = "test-utils"))]
+            damage_records: std::sync::atomic::AtomicU32::new(0),
             #[cfg(any(test, feature = "test-utils"))]
             fail_removal: std::sync::atomic::AtomicBool::new(false),
         })

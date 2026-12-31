@@ -4,6 +4,7 @@ use crate::chunks::FrameDecoder;
 use crate::error::Error;
 use crate::sealed_snapshot::SnapshotObjectPrefix;
 use crate::snapshot::{SnapshotDecoder, SnapshotHeader, SnapshotRecord, WriteSlots};
+use std::borrow::Cow;
 
 /// Incrementally reconstruct frames and check the snapshot's end marker.
 /// Call [`Self::next_record`] repeatedly on each opened chunk, updating the
@@ -12,12 +13,20 @@ pub struct SnapshotChunkDecoder {
     prefix: SnapshotObjectPrefix,
     frames: FrameDecoder,
     snapshot: Option<SnapshotDecoder>,
-    frame: Vec<u8>,
 }
+
+/// The frames after the header that a batch of opened bytes completes.
+pub struct SnapshotFrames<'a> {
+    /// Each whole frame, in order.
+    pub frames: Vec<Cow<'a, [u8]>>,
+    /// Why the bytes after those frames start no frame.
+    pub refused: Option<Error>,
+}
+
 impl SnapshotChunkDecoder {
     /// Supply the authenticated prefix, including the snapshot’s coverage.
     pub fn new(prefix: SnapshotObjectPrefix) -> Self {
-        Self { prefix, frames: FrameDecoder::new(None), snapshot: None, frame: Vec::new() }
+        Self { prefix, frames: FrameDecoder::new(None), snapshot: None }
     }
 
     /// Header metadata becomes available as soon as its frame is complete.
@@ -39,7 +48,6 @@ impl SnapshotChunkDecoder {
         while let Some(frame) = self.frames.next(bytes)? {
             if let Some(snapshot) = &mut self.snapshot {
                 if let Some(record) = snapshot.frame(&frame, oracle)? {
-                    self.frame = frame;
                     return Ok(Some(record));
                 }
             } else {
@@ -67,11 +75,29 @@ impl SnapshotChunkDecoder {
         Ok(None)
     }
 
-    /// The exact bytes of the frame the last returned record came from, for a
-    /// loader that stages the record and reads it back with
-    /// [`SnapshotRecord::decode_checked`].
-    pub fn frame(&self) -> &[u8] {
-        &self.frame
+    /// Cut `bytes` into the frames they complete, for a caller that decodes
+    /// them in runs ([`SnapshotDecoder::run_after`]). The header is read here.
+    /// Discard the decoder after an error, one in the answer included.
+    pub fn cut<'a>(&mut self, mut bytes: &'a [u8]) -> Result<SnapshotFrames<'a>, Error> {
+        let mut cut = SnapshotFrames { frames: Vec::new(), refused: None };
+        loop {
+            match self.frames.next(&mut bytes) {
+                Ok(None) => return Ok(cut),
+                Ok(Some(frame)) if self.snapshot.is_none() => {
+                    self.snapshot = Some(SnapshotDecoder::start(&frame, &self.prefix)?);
+                }
+                Ok(Some(frame)) => cut.frames.push(frame),
+                Err(refused) => {
+                    cut.refused = Some(refused);
+                    return Ok(cut);
+                }
+            }
+        }
+    }
+
+    /// The decoder of the frames after the header, once the header is read.
+    pub fn after_header(&mut self) -> Option<&mut SnapshotDecoder> {
+        self.snapshot.as_mut()
     }
 
     /// Refuse EOF without the complete header, declared records and end marker.

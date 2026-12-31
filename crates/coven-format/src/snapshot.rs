@@ -192,15 +192,6 @@ impl SnapshotRecord {
             Self::Migration(v) => v.put(out),
         }
     }
-    pub(crate) fn get<O: WriteOracle>(input: &mut Decoder<'_>, oracle: &O) -> Result<Self, O::Error>
-    where
-        O::Error: From<Error>,
-    {
-        #[cfg(any(test, feature = "test-utils"))]
-        coven_foundation::test_work::snapshot_record_decode();
-        Self::read(input, oracle)
-    }
-
     /// Read back a record frame that [`SnapshotDecoder::frame`] already
     /// checked, as a loader staged it. Only the record's own fields are read;
     /// its order, coverage and the stream it came from are not checked again.
@@ -210,33 +201,11 @@ impl SnapshotRecord {
         O::Error: From<Error>,
     {
         let mut input = decode_frame_of(frame, kinds::SNAPSHOT_RECORD, "snapshot record kind")?;
-        let record = Self::read(&mut input, oracle)?;
+        let record = ReadRecord::get(&mut input)?.resolve(oracle)?;
         input.finish()?;
         Ok(record)
     }
 
-    fn read<O: WriteOracle>(input: &mut Decoder<'_>, oracle: &O) -> Result<Self, O::Error>
-    where
-        O::Error: From<Error>,
-    {
-        let tag = u8::get(input)?;
-        match usize::from(tag) {
-            section::WRITE => Ok(Self::Write(Wire::get(input)?)),
-            section::COLUMN => Ok(Self::Column(Wire::get(input)?)),
-            section::LISTED => Ok(Self::Listed(Wire::get(input)?)),
-            section::MERGE => Ok(Self::Merge(MergeRow::get(input, oracle)?)),
-            section::LOSS => Ok(Self::Loss(Wire::get(input)?)),
-            section::PAST_CHANGE => Ok(Self::PastChange(Wire::get(input)?)),
-            section::CREATION => Ok(Self::Creation(Wire::get(input)?)),
-            section::EVIDENCE => Ok(Self::Evidence(Wire::get(input)?)),
-            section::ADMIN => Ok(Self::Admin(Wire::get(input)?)),
-            section::KEY_COPY => Ok(Self::KeyCopy(Wire::get(input)?)),
-            section::ANNOUNCEMENT => Ok(Self::Announcement(Wire::get(input)?)),
-            section::CLAIM => Ok(Self::Claim(Wire::get(input)?)),
-            section::MIGRATION => Ok(Self::Migration(Wire::get(input)?)),
-            _ => Err(Error::UnknownTag { field: "snapshot section", tag }.into()),
-        }
-    }
     pub(crate) fn validate(&self) -> Result<(), Error> {
         match self {
             Self::Write(v) => v.validate(),
@@ -421,7 +390,74 @@ impl SnapshotRecord {
     }
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+/// A record whose fields are read.
+enum ReadRecord {
+    /// A merge row becomes a state with its writes' metadata.
+    Merge(MergeParts),
+    /// Any other record is its fields.
+    Whole(SnapshotRecord),
+}
+impl ReadRecord {
+    fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
+        let tag = u8::get(input)?;
+        Ok(Self::Whole(match usize::from(tag) {
+            section::MERGE => return Ok(Self::Merge(MergeParts::get(input)?)),
+            section::WRITE => SnapshotRecord::Write(Wire::get(input)?),
+            section::COLUMN => SnapshotRecord::Column(Wire::get(input)?),
+            section::LISTED => SnapshotRecord::Listed(Wire::get(input)?),
+            section::LOSS => SnapshotRecord::Loss(Wire::get(input)?),
+            section::PAST_CHANGE => SnapshotRecord::PastChange(Wire::get(input)?),
+            section::CREATION => SnapshotRecord::Creation(Wire::get(input)?),
+            section::EVIDENCE => SnapshotRecord::Evidence(Wire::get(input)?),
+            section::ADMIN => SnapshotRecord::Admin(Wire::get(input)?),
+            section::KEY_COPY => SnapshotRecord::KeyCopy(Wire::get(input)?),
+            section::ANNOUNCEMENT => SnapshotRecord::Announcement(Wire::get(input)?),
+            section::CLAIM => SnapshotRecord::Claim(Wire::get(input)?),
+            section::MIGRATION => SnapshotRecord::Migration(Wire::get(input)?),
+            _ => return Err(Error::UnknownTag { field: "snapshot section", tag }),
+        }))
+    }
+    fn resolve<O: WriteOracle>(self, oracle: &O) -> Result<SnapshotRecord, O::Error> {
+        Ok(match self {
+            Self::Merge(parts) => SnapshotRecord::Merge(parts.resolve(oracle)?),
+            Self::Whole(record) => record,
+        })
+    }
+}
+
+/// A frame after a snapshot's header whose fields are read. Accepting it checks
+/// them, some against the metadata of the writes that it names.
+pub struct ReadFrame<'a> {
+    /// The record, or none for the end marker.
+    record: Option<ReadRecord>,
+    /// What follows the fields, which must be nothing.
+    rest: Decoder<'a>,
+}
+impl<'a> ReadFrame<'a> {
+    /// Read the fields of the frame `bytes`.
+    pub fn new(bytes: &'a [u8]) -> Result<Self, Error> {
+        let (kind, mut rest) = decode_frame(bytes)?;
+        if kind == kinds::SNAPSHOT_END {
+            return Ok(Self { record: None, rest });
+        }
+        require(kind == kinds::SNAPSHOT_RECORD, "snapshot record kind", Rule::Kind)?;
+        #[cfg(any(test, feature = "test-utils"))]
+        coven_foundation::test_work::snapshot_record_decode();
+        Ok(Self { record: Some(ReadRecord::get(&mut rest)?), rest })
+    }
+
+    /// The writes that accepting it asks an oracle about: those whose slot or
+    /// timestamp it reads, then those that must have landed.
+    pub fn writes(&self) -> (Vec<WriteId>, Vec<WriteId>) {
+        match &self.record {
+            None => (Vec::new(), Vec::new()),
+            Some(ReadRecord::Merge(parts)) => (parts.writes().collect(), Vec::new()),
+            Some(ReadRecord::Whole(record)) => record.named_writes(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum RecordKey {
     Row(RowId),
     /// An applied or a migration write, or an evidence record by the first leaf it
@@ -446,6 +482,28 @@ impl SnapshotStreamState {
     fn new(header: SnapshotHeader) -> Self {
         Self { remaining: header.counts, header, previous: None, ended: false }
     }
+    /// Check a frame that follows those accepted so far, and return its record,
+    /// or none for the end marker. A failure leaves counts and order unchanged.
+    fn frame<O: WriteSlots>(
+        &mut self,
+        frame: ReadFrame<'_>,
+        oracle: &O,
+    ) -> Result<Option<SnapshotRecord>, O::Error>
+    where
+        O::Error: From<Error>,
+    {
+        let Some(record) = frame.record else {
+            frame.rest.finish()?;
+            self.end()?;
+            return Ok(None);
+        };
+        let record = record.resolve(oracle)?;
+        frame.rest.finish()?;
+        record.validate()?;
+        record.validate_coverage(self.header.through, oracle)?;
+        self.accept(&record)?;
+        Ok(Some(record))
+    }
     fn accept(&mut self, record: &SnapshotRecord) -> Result<(), Error> {
         record.check_header(&self.header)?;
         let section = record.section();
@@ -454,17 +512,22 @@ impl SnapshotStreamState {
             "snapshot section/count",
             Rule::SnapshotSequence,
         )?;
-        let key = record.key();
-        if let Some((previous_section, previous_key)) = &self.previous {
-            require(
-                *previous_section != section || *previous_key < key,
-                "snapshot record order",
-                Rule::Order,
-            )?;
-        }
+        let place = (section, record.key());
+        self.follows(&place)?;
         self.remaining[section] -= 1;
-        self.previous = Some((section, key));
+        self.previous = Some(place);
         Ok(())
+    }
+    /// Refuse a record at `place`, its section and its key there, unless it
+    /// follows the last one accepted.
+    fn follows(&self, place: &(usize, RecordKey)) -> Result<(), Error> {
+        require(
+            self.previous
+                .as_ref()
+                .is_none_or(|previous| previous.0 != place.0 || previous.1 < place.1),
+            "snapshot record order",
+            Rule::Order,
+        )
     }
     fn end(&mut self) -> Result<(), Error> {
         require(
@@ -595,19 +658,38 @@ impl SnapshotDecoder {
     where
         O::Error: From<Error>,
     {
-        let (kind, mut input) = decode_frame(bytes)?;
-        if kind == kinds::SNAPSHOT_END {
-            input.finish()?;
-            self.0.end()?;
-            return Ok(None);
+        self.0.frame(ReadFrame::new(bytes)?, oracle)
+    }
+    /// How many records are still to come of the sections before `section`.
+    pub fn left_before(&self, section: usize) -> u64 {
+        self.0.remaining[..section].iter().fold(0, |sum, count| sum.saturating_add(*count))
+    }
+    /// Begin a run of the frames that come after the next `frames` ones, to be
+    /// decoded apart from them, as on another thread.
+    pub fn run_after(&self, frames: u64) -> SnapshotRun {
+        let mut state = SnapshotStreamState::new(self.0.header.clone());
+        state.remaining = self.0.remaining;
+        let mut left = frames;
+        for count in &mut state.remaining {
+            let passed = left.min(*count);
+            *count -= passed;
+            left -= passed;
         }
-        require(kind == kinds::SNAPSHOT_RECORD, "snapshot record kind", Rule::Kind)?;
-        let record = SnapshotRecord::get(&mut input, oracle)?;
-        input.finish()?;
-        record.validate()?;
-        record.validate_coverage(self.0.header.through, oracle)?;
-        self.0.accept(&record)?;
-        Ok(Some(record))
+        // The frame after the last record is the end marker.
+        state.ended = self.0.ended || left > 0;
+        SnapshotRun { state, first: None }
+    }
+    /// Go on after `run`, which began where the frames accepted so far end.
+    /// Its first record is refused here unless it follows the last one: the
+    /// run couldn't compare the two.
+    pub fn append(&mut self, run: SnapshotRun) -> Result<(), Error> {
+        let SnapshotRun { mut state, first } = run;
+        match &first {
+            Some(first) => self.0.follows(first)?,
+            None => state.previous = self.0.previous.take(),
+        }
+        self.0 = state;
+        Ok(())
     }
     /// Refuse truncation, including EOF between records without an end marker.
     pub fn finish(&self) -> Result<(), Error> {
@@ -616,6 +698,32 @@ impl SnapshotDecoder {
         } else {
             Err(Error::Truncated)
         }
+    }
+}
+
+/// Frames of a snapshot that follow each other, decoded apart from the ones
+/// before them. The counts of the header say which section each frame must be
+/// of. Only the order of the first record waits for [`SnapshotDecoder::append`].
+pub struct SnapshotRun {
+    state: SnapshotStreamState,
+    /// The first record's section and its place in that section's order.
+    first: Option<(usize, RecordKey)>,
+}
+impl SnapshotRun {
+    /// Check the run's next frame, as [`SnapshotDecoder::frame`] does.
+    pub fn frame<O: WriteSlots>(
+        &mut self,
+        frame: ReadFrame<'_>,
+        oracle: &O,
+    ) -> Result<Option<SnapshotRecord>, O::Error>
+    where
+        O::Error: From<Error>,
+    {
+        let record = self.state.frame(frame, oracle)?;
+        if self.first.is_none() {
+            self.first.clone_from(&self.state.previous);
+        }
+        Ok(record)
     }
 }
 

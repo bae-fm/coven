@@ -1,90 +1,29 @@
 //! Telling damage to a snapshot's staged records on this device from the
-//! snapshot's own (§19.1): the digest of what a staging holds, and, for
-//! tests, damage to it.
+//! snapshot's own (§19.1), by the digest of what a staging wrote and of what
+//! the disk holds, and, for tests, making such damage.
 
-use super::{Phase, SnapshotStaging, StagedTables};
+use super::tables::digest;
+#[cfg(any(test, feature = "test-utils"))]
+use super::tables::{StagedRow, StagedRows};
+use super::{Phase, SnapshotStaging};
 use coven_database_base::snapshot_error::{SnapshotError, StagedDigest};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
-use coven_database_domains::history::snapshot_metadata::STAGED_WRITES;
 #[cfg(any(test, feature = "test-utils"))]
 use coven_database_domains::staging::snapshot_layout::staged_table_name;
 
-/// Read back every record `tables` hold and digest them, each table's rows in
-/// the order of its key, so two stagings of one body have one digest.
-pub(super) fn digest(db: &StoreSql, tables: &StagedTables) -> Result<StagedDigest, DbError> {
-    let mut hasher = coven_crypto::ContentHasher::new();
-    let mut table = |name: &str, select: &str, params: &[&dyn sqlive::rusqlite::ToSql]| {
-        hasher.update(&(name.len() as u64).to_be_bytes());
-        hasher.update(name.as_bytes());
-        let mut encoding = Vec::new();
-        db.for_each(select, params, |row| {
-            encoding.clear();
-            encode(row, &mut encoding)?;
-            hasher.update(&encoding);
-            Ok::<_, DbError>(())
-        })?;
-        hasher.update(&[END_OF_TABLE]);
-        Ok::<_, DbError>(())
-    };
-    // A table is named for its staging; the digest names it without.
-    let staging = format!("_coven_staged_{}_", tables.id);
-    for name in &tables.tables {
-        table(&name.replacen(&staging, "", 1), &format!("SELECT * FROM {name}"), &[])?;
-    }
-    table(
-        "_coven_snapshot_writes",
-        &format!("{STAGED_WRITES} ORDER BY device,number"),
-        &[&tables.id],
-    )?;
-    Ok(StagedDigest(*hasher.finish().as_bytes()))
-}
-
 /// Fail with `DamagedDatabase` unless the records the disk holds are the
-/// ones `staging` ended with (§16.2). A staging whose stream hasn't ended
+/// ones `staging` wrote (§16.2). A staging whose stream hasn't ended
 /// has no digest yet, and the load refuses it.
 pub(super) fn unchanged(db: &StoreSql, staging: &SnapshotStaging) -> Result<(), DbError> {
     let (Phase::Staged { digest, .. }, Some(tables)) = (&staging.phase, &staging.tables) else {
         return Ok(());
     };
-    if self::digest(db, tables)? != *digest {
+    if super::tables::digest(db, tables)? != *digest {
         tracing::warn!("a snapshot's staged records changed on this device since staging");
         return Err(DbError::DamagedDatabase);
     }
     Ok(())
-}
-
-/// Follows a table's last row, where a further row would begin with the tag of
-/// its first value.
-const END_OF_TABLE: u8 = 5;
-
-/// Add one row's values to `bytes`, each tagged with its type and text or blob
-/// lengths written out, so no two rows share an encoding.
-fn encode(row: &sqlive::rusqlite::Row<'_>, bytes: &mut Vec<u8>) -> Result<(), DbError> {
-    use sqlive::rusqlite::types::ValueRef;
-    for i in 0..row.as_ref().column_count() {
-        match row.get_ref(i)? {
-            ValueRef::Null => bytes.push(0),
-            ValueRef::Integer(value) => {
-                bytes.push(1);
-                bytes.extend_from_slice(&value.to_be_bytes());
-            }
-            ValueRef::Real(value) => {
-                bytes.push(2);
-                bytes.extend_from_slice(&value.to_bits().to_be_bytes());
-            }
-            ValueRef::Text(value) => encode_bytes(3, value, bytes),
-            ValueRef::Blob(value) => encode_bytes(4, value, bytes),
-        }
-    }
-    Ok(())
-}
-
-/// Add a text or a blob to `bytes`, under the `tag` of its type.
-fn encode_bytes(tag: u8, value: &[u8], bytes: &mut Vec<u8>) {
-    bytes.push(tag);
-    bytes.extend_from_slice(&(value.len() as u64).to_be_bytes());
-    bytes.extend_from_slice(value);
 }
 
 /// A failure of a staged snapshot's body carries the digest of its staging
@@ -184,6 +123,22 @@ pub(super) fn damage(db: &StoreSql, staging: i64, damage: StagedDamage) -> Resul
     }
 }
 
+/// The staged record `row` with its frame cut to one byte, which a load
+/// refuses.
+#[cfg(any(test, feature = "test-utils"))]
+pub(super) fn cut_record(row: StagedRow<'_>) -> Result<StagedRows, DbError> {
+    use sqlive::rusqlite::types::{ToSqlOutput, ValueRef};
+    let mut values: Vec<_> = row.values().collect();
+    if let Some(ValueRef::Blob(frame)) = values.last_mut() {
+        *frame = &frame[..1];
+    }
+    let values: Vec<_> = values.into_iter().map(ToSqlOutput::Borrowed).collect();
+    let values: Vec<&dyn sqlive::rusqlite::ToSql> = values.iter().map(|value| value as _).collect();
+    let mut cut = StagedRows::default();
+    cut.add(row.table, &values)?;
+    Ok(cut)
+}
+
 /// The disk error a test's request fails a staging removal with.
 #[cfg(any(test, feature = "test-utils"))]
 pub(super) fn removal_failure() -> DbError {
@@ -211,10 +166,7 @@ impl SnapshotStaging {
     /// The digest of the records it holds now (§19.1).
     pub async fn digest(&self) -> Result<StagedDigest, DbError> {
         self.id()?;
-        let tables = self.tables.as_ref().map(|tables| (tables.id, tables.tables.clone()));
-        let (id, tables) = tables.expect("a staging with an id holds its tables");
-        self.database
-            .call(move |inner| inner.inputs.write(|db, _| digest(db, &StagedTables { id, tables })))
-            .await
+        let tables = self.tables.clone().expect("a staging with an id holds its tables");
+        self.database.call(move |inner| inner.inputs.write(|db, _| digest(db, &tables))).await
     }
 }

@@ -8,7 +8,8 @@ use coven_database_base::DbError;
 use coven_format::{merge_fields, snapshot::WriteSlots, snapshot_rows::AppliedWrite};
 use coven_foundation::id_source::DeviceId;
 use coven_merge::{MergeError, Timestamp, WriteId, WriteOracle};
-use sqlive::rusqlite::params;
+use sqlive::rusqlite::types::ToSqlOutput;
+use sqlive::rusqlite::{params, params_from_iter};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -34,6 +35,10 @@ pub struct SnapshotMetadata<'a> {
 /// The applied writes of the snapshot staged as `?1`, as [`applied`] reads
 /// them.
 pub const STAGED_WRITES: &str = "SELECT device,number,timestamp,read_through,slot,schema_version FROM temp._coven_snapshot_writes WHERE source=?1";
+
+/// Keep an applied write with the snapshot staged as `?1`; the values after it
+/// are the write's, as [`stored`] gives them.
+pub const STAGE_WRITE: &str = "INSERT INTO temp._coven_snapshot_writes(source,device,number,timestamp,read_through,slot,schema_version) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT DO NOTHING";
 
 /// The source of the snapshot a loading transaction is installing.
 pub const INSTALLING: i64 = 0;
@@ -75,8 +80,30 @@ impl<'a> SnapshotMetadata<'a> {
     /// Keep `write`'s metadata with a snapshot being staged, whose decoder
     /// refuses a repeated write.
     pub fn stage(&self, write: &AppliedWrite) -> Result<(), DbError> {
-        self.database.execute("INSERT INTO temp._coven_snapshot_writes(source,device,number,timestamp,read_through,slot,schema_version) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT DO NOTHING", params![self.source,write.id.device,write.id.number.to_be_bytes().as_slice(),encoded(merge_fields::encode_timestamp(&write.timestamp))?,write.read_through.to_be_bytes().as_slice(),write.slot.get().to_be_bytes().as_slice(),write.schema_version])?;
+        let source = ToSqlOutput::from(self.source);
+        let values = std::iter::once(source).chain(stored(write)?);
+        self.database.execute(STAGE_WRITE, params_from_iter(values))?;
         Ok(())
+    }
+
+    /// Read what the writes `timed` and `landed` are asked for when a record
+    /// that names them is checked: the metadata of the first, and whether the
+    /// others landed.
+    pub fn read_ahead(
+        &self,
+        timed: impl IntoIterator<Item = WriteId>,
+        landed: impl IntoIterator<Item = WriteId>,
+    ) -> Result<ReadWrites, DbError> {
+        Ok(ReadWrites {
+            writes: timed
+                .into_iter()
+                .map(|id| Ok((id, self.read(id)?)))
+                .collect::<Result<_, DbError>>()?,
+            last: landed
+                .into_iter()
+                .map(|id| Ok((id.device, self.last(id.device)?)))
+                .collect::<Result<_, DbError>>()?,
+        })
     }
 
     /// The metadata of the write `id`.
@@ -101,19 +128,24 @@ impl<'a> SnapshotMetadata<'a> {
     /// device's last write through coverage, and a device's writes land in
     /// the order it numbered them (coven.md §16.7).
     pub fn covers(&self, write: WriteId) -> Result<bool, DbError> {
-        if let Some(last) = self.last.borrow().get(&write.device) {
-            return Ok(*last >= Some(write.number));
+        Ok(self.last(write.device)? >= Some(write.number))
+    }
+
+    /// The number of `device`'s last applied write, if it has one.
+    fn last(&self, device: DeviceId) -> Result<Option<u64>, DbError> {
+        if let Some(last) = self.last.borrow().get(&device) {
+            return Ok(*last);
         }
         let last = self
             .database
             .query(
                 "SELECT number FROM temp._coven_snapshot_writes WHERE source=?1 AND device=?2 ORDER BY number DESC LIMIT 1",
-                params![self.source, write.device],
+                params![self.source, device],
                 |r| counter(r.get(0)?),
             )?
             .pop();
-        self.last.borrow_mut().insert(write.device, last);
-        Ok(last >= Some(write.number))
+        self.last.borrow_mut().insert(device, last);
+        Ok(last)
     }
 
     /// Refuse an applied write outside the snapshot's coverage, or one not
@@ -169,6 +201,19 @@ impl<'a> SnapshotMetadata<'a> {
     }
 }
 
+/// The values of `write` in the columns that [`STAGED_WRITES`] selects.
+pub fn stored(write: &AppliedWrite) -> Result<[ToSqlOutput<'static>; 6], DbError> {
+    let bytes = |bytes: Vec<u8>| ToSqlOutput::Owned(bytes.into());
+    Ok([
+        bytes(write.id.device.0.to_be_bytes().to_vec()),
+        bytes(write.id.number.to_be_bytes().to_vec()),
+        bytes(encoded(merge_fields::encode_timestamp(&write.timestamp))?),
+        bytes(write.read_through.to_be_bytes().to_vec()),
+        bytes(write.slot.get().to_be_bytes().to_vec()),
+        write.schema_version.into(),
+    ])
+}
+
 /// An applied write as `_coven_snapshot_writes` holds it, selected as
 /// [`STAGED_WRITES`] selects it.
 pub fn applied(r: &sqlive::rusqlite::Row<'_>) -> sqlive::rusqlite::Result<AppliedWrite> {
@@ -198,5 +243,45 @@ impl WriteSlots for SnapshotMetadata<'_> {
     }
     fn landed(&self, write: WriteId) -> Result<bool, MetadataFailure> {
         Ok(self.covers(write)?)
+    }
+}
+
+/// What some records of a staged snapshot ask of its applied writes, for the
+/// threads that check them without the connection.
+pub struct ReadWrites {
+    writes: BTreeMap<WriteId, Option<AppliedWrite>>,
+    /// The number of the last applied write of each device, if it has one.
+    last: BTreeMap<DeviceId, Option<u64>>,
+}
+
+impl ReadWrites {
+    fn read(&self, id: WriteId) -> Result<Option<&AppliedWrite>, DbError> {
+        let read = self.writes.get(&id).ok_or(DbError::Invariant {
+            what: "the writes that a snapshot's records name are read before the checks",
+        })?;
+        Ok(read.as_ref())
+    }
+}
+
+impl WriteOracle for ReadWrites {
+    type Error = MetadataFailure;
+    fn timestamp(&self, id: WriteId) -> Result<Option<Timestamp>, MetadataFailure> {
+        Ok(self.read(id)?.map(|w| w.timestamp))
+    }
+    fn had_read(&self, reader: WriteId, earlier: WriteId) -> Result<bool, MetadataFailure> {
+        let write = self.read(reader)?.ok_or(MergeError::MissingWrite(reader))?;
+        Ok(coven_merge::had_read(reader, write.read_through, earlier, self.slot(earlier)?))
+    }
+}
+
+impl WriteSlots for ReadWrites {
+    fn slot(&self, id: WriteId) -> Result<Option<coven_merge::Slot>, MetadataFailure> {
+        Ok(self.read(id)?.map(|w| w.slot))
+    }
+    fn landed(&self, write: WriteId) -> Result<bool, MetadataFailure> {
+        let last = self.last.get(&write.device).ok_or(DbError::Invariant {
+            what: "the devices that a snapshot's records name are read before the checks",
+        })?;
+        Ok(*last >= Some(write.number))
     }
 }
