@@ -369,12 +369,12 @@ async fn past_changes_are_read_back_in_the_order_they_were_written() {
     assert_eq!(digest, staged.disk);
 }
 
-/// A disk that fills at an early record is reported before a later frame that
-/// can't be decoded, on one thread and on several.
-async fn a_full_disk_is_reported_before_a_later_undecodable_frame(cores: usize) {
+/// A disk that fills at the first note is reported before the frame of the
+/// `later` note, which can't be decoded, on one thread and on several.
+async fn a_full_disk_is_reported_before_a_later_undecodable_frame(cores: usize, later: usize) {
     let (store, mut body) = fixture().await;
-    let last = note_frame(&body, NOTE_COUNT - 1);
-    undecodable(&mut body, last, 0xf0);
+    let at = note_frame(&body, later);
+    undecodable(&mut body, at, 0xf0);
     let db = store
         .builder(notes(), vec![Migration::addition(1, "schema", NOTES)])
         .cores(NonZeroUsize::new(cores).unwrap())
@@ -398,8 +398,10 @@ async fn a_full_disk_is_reported_before_a_later_undecodable_frame(cores: usize) 
 coven_foundation::test_cases! {
     tokio::test;
     a_full_disk_is_reported_before_a_later_undecodable_frame;
-    a_full_disk_on_one_thread_is_reported_before_a_later_fault(1);
-    a_full_disk_on_four_threads_is_reported_before_a_later_fault(4);
+    a_full_disk_on_one_thread_is_reported_before_a_fault_of_its_run(1, 1);
+    a_full_disk_on_one_thread_is_reported_before_a_fault_of_a_later_run(1, NOTE_COUNT - 1);
+    a_full_disk_on_four_threads_is_reported_before_a_fault_of_its_run(4, 1);
+    a_full_disk_on_four_threads_is_reported_before_a_fault_of_a_later_run(4, NOTE_COUNT - 1);
 }
 
 fn four() -> NonZeroUsize {

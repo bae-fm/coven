@@ -275,8 +275,9 @@ impl Writing<'_> {
         in_order(cores, read, |run| run.check(&writes, checks, staged), |run| self.take(run))
     }
 
-    /// Write the rows of the next run, or fail with the first fault of the
-    /// body from its first record on.
+    /// Write the rows of the next run, then fail with the first fault of the
+    /// body in it, if it has one. So a full disk at a record is reported before
+    /// a fault that comes later in the body.
     fn take(&mut self, run: CheckedRun) -> Result<(), DbError> {
         self.decoder.append(run.decoded).map_err(SnapshotError::Format)?;
         if run.records > 0 && std::mem::take(self.unchecked) {
@@ -285,14 +286,8 @@ impl Writing<'_> {
         *self.records += run.records;
         // Once a record is refused, the body is.
         if self.refusal.is_none() {
-            let listed = StagedTables::beside(self.layout, Beside::Listed);
-            let (listed, others): (Vec<_>, Vec<_>) =
-                run.rows.iter().partition(|row| row.table == listed);
-            listed.into_iter().try_for_each(|row| self.write(row))?;
-            self.check_listed(&others)?;
-            if run.fault.is_none() {
-                others.into_iter().try_for_each(|row| self.write(row))?;
-            }
+            run.rows.iter().try_for_each(|row| self.write(row))?;
+            self.check_listed(&run.rows)?;
             self.columns.extend(run.columns);
             *self.refusal = run.refusal;
         }
@@ -315,8 +310,8 @@ impl Writing<'_> {
     /// Look for rows that the snapshot doesn't list among those that `rows`
     /// are records of (D7.1). A loss of one fails the batch. Finishing the
     /// staging reports any other, after the checks that come before it.
-    fn check_listed(&mut self, rows: &[StagedRow<'_>]) -> Result<(), DbError> {
-        let named: Vec<_> = rows.iter().filter_map(|row| Named::of(self.layout, *row)).collect();
+    fn check_listed(&mut self, rows: &StagedRows) -> Result<(), DbError> {
+        let named: Vec<_> = rows.iter().filter_map(|row| Named::of(self.layout, row)).collect();
         for records in named.chunk_by(|a, b| a.records == b.records) {
             if self.lists(records)? {
                 continue;
