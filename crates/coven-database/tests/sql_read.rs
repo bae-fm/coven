@@ -109,11 +109,22 @@ async fn a_compiled_read_runs_after_a_load_made_the_indexes_again() {
     .unwrap();
     let database = loaded.checked_schema(notes(), INDEXED).await.unwrap();
     database.inspect_writer(|db, _| db.test_fill_without_indexes_from(0));
+    // All but SQLite's tables of the planner's statistics, which the run after
+    // the load makes.
     let schema = || {
         database.inspect_writer(|db, _| {
-            db.query("SELECT type,name,sql FROM main.sqlite_schema ORDER BY type,name", [], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
-            })
+            db.query(
+                "SELECT type,name,sql FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_stat*'
+                 ORDER BY type,name",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )
             .unwrap()
         })
     };
@@ -141,12 +152,12 @@ async fn a_compiled_read_runs_after_a_load_made_the_indexes_again() {
     )
     .await
     .unwrap();
-    assert_eq!(schema(), before);
-    assert!(made_again());
     tokio::time::timeout(coven_foundation::clock::HANG_GUARD, statistics.recv())
         .await
         .expect("the statistics are gathered")
         .expect("the store stays open");
+    assert_eq!(schema(), before);
+    assert!(made_again());
     let counted = database.inspect_writer(|db, _| {
         db.query_row("SELECT stat FROM sqlite_stat1 WHERE idx='notes_title'", [], |r| {
             r.get::<_, String>(0)
