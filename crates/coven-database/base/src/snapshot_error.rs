@@ -61,9 +61,9 @@ pub fn invalid(reason: &'static str) -> crate::DbError {
     SnapshotError::Inconsistent(reason).into()
 }
 
-/// A digest of one staging's records as its tables hold them. Staging is a
-/// function of the snapshot's bytes, so two stagings of the same snapshot
-/// hold the same records, and differ only where this device's disk changed
-/// one (§19.1).
+/// A digest of one staging's records, as staging wrote them or as its tables
+/// have them when they are read back. Staging is a function of the snapshot's
+/// bytes, so two stagings of the same snapshot write the same records, and
+/// their digests differ only where this device's disk changed one (§19.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StagedDigest(pub [u8; 32]);

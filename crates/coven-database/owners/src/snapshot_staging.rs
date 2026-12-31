@@ -406,6 +406,11 @@ pub(crate) async fn refuse(stagings: Vec<SnapshotStaging>, error: DbError) -> Db
 }
 
 impl SnapshotStaging {
+    /// The plaintext that a caller stages at a time: 16 chunks, 1 MiB. Each
+    /// batch is one input transaction and starts its threads anew, so smaller
+    /// ones cost more for the same records.
+    pub const BATCH: usize = 16 * coven_format::chunks::CHUNK_SIZE;
+
     fn id(&self) -> Result<i64, DbError> {
         self.tables.as_ref().map(|tables| tables.id).ok_or(DbError::Invariant {
             what: "a staged snapshot is read once, before it is discarded",
@@ -458,7 +463,6 @@ impl SnapshotStaging {
                 what: "a snapshot stages only until its stream ends or fails",
             });
         };
-        let expected = self.expected.clone();
         let records = state.records;
         let (header, refusal, digest) = self
             .database
@@ -474,7 +478,6 @@ impl SnapshotStaging {
                         .header()
                         .ok_or_else(|| invalid("snapshot has no header"))?
                         .clone();
-                    check_header(&inner.access.write_schema, &expected, &header)?;
                     SnapshotMetadata::staged(db, staging).validate(header.through)?;
                     if state.unlisted {
                         return Err(unlisted());

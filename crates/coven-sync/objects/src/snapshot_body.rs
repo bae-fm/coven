@@ -25,9 +25,6 @@ use coven_sync_base::{
 };
 use std::{collections::BTreeSet, sync::Arc};
 
-/// Opened plaintext staged in one input transaction: 16 chunks, 1 MiB.
-const STAGED_BATCH: usize = 16 * CHUNK_SIZE;
-
 /// What one pass over a snapshot's body found. All of it is tentative until
 /// the snapshot's signature verifies.
 pub struct SnapshotBody {
@@ -323,7 +320,7 @@ impl Opening<'_> {
         each(&chunk).map_err(|error| database_failure(path, error))?;
         if let Some(staging) = staging {
             self.batch.extend_from_slice(&chunk);
-            if self.batch.len() >= STAGED_BATCH || body.remaining == 0 {
+            if self.batch.len() >= SnapshotStaging::BATCH || body.remaining == 0 {
                 staging
                     .stage(std::mem::take(&mut self.batch))
                     .await

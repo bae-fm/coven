@@ -2202,9 +2202,10 @@ pub enum SnapshotError {
     Unauthorized,
 }
 
-/// A digest of one snapshot staging's records as its tables hold them. Two
-/// stagings of the same snapshot hold the same records, so they differ only
-/// where this device's disk changed one (§19.1).
+/// A digest of one snapshot staging's records, as staging wrote them or as its
+/// tables have them when a load reads them back (§16.2). Two stagings of the
+/// same snapshot write the same records, so their digests differ only where
+/// this device's disk changed one (§19.1).
 pub struct StagedDigest(/* private */);
 
 /// What a downloaded write waits for before it can apply (§5.4, §19.1).

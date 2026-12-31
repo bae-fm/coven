@@ -143,10 +143,14 @@ fn lose_an_unlisted_note(_: &mut SnapshotHeader, records: &mut Vec<SnapshotRecor
     records.insert(at + 1, SnapshotRecord::Loss(loss));
 }
 
+fn note_key(n: usize) -> Vec<u8> {
+    coven_format::key::encode_key(&[Value::Text(format!("{n:03}"))]).unwrap()
+}
+
 /// Give the note `n` a cell of a column that the schema doesn't have, which the
 /// loader refuses.
 fn refuse_note(records: &mut [SnapshotRecord], n: usize) {
-    let key = coven_format::key::encode_key(&[Value::Text(format!("{n:03}"))]).unwrap();
+    let key = note_key(n);
     edit_cells(
         records,
         |row| row.key == key,
@@ -206,6 +210,15 @@ async fn a_newer_schema_is_reported_before_a_later_undecodable_frame() {
     let refused = staged.result.unwrap_err();
     assert!(matches!(&refused, DbError::Snapshot(SnapshotError::Schema { .. })), "{refused:?}");
     assert_eq!(staged.records, 0);
+}
+
+/// A batch that ends with the header, before a record is whole, still refuses
+/// a newer schema: a later fault of the body doesn't take its place.
+#[tokio::test]
+async fn a_newer_schema_is_reported_by_a_batch_with_no_record() {
+    let refused =
+        failure(|header, _| header.schema_version += 1, |body| body.frames.truncate(1)).await;
+    assert!(matches!(&refused, DbError::Snapshot(SnapshotError::Schema { .. })), "{refused:?}");
 }
 
 /// The header is checked once the record after it is decoded, so a frame there
@@ -295,6 +308,98 @@ async fn a_refused_body_has_one_digest_on_one_thread_and_on_several() {
     let (at, reason) = refusal.unwrap();
     assert_eq!(at, section::MERGE);
     assert!(reason.contains("unknown column"), "{reason}");
+}
+
+/// The list isn't searched for the row of a record that the schema refuses.
+#[tokio::test]
+async fn a_record_the_schema_refuses_is_reported_though_its_row_is_not_listed() {
+    let (store, snapshot) = fixture().await;
+    let (header, mut records) = decode(&snapshot);
+    refuse_note(&mut records, NOTE_COUNT / 2);
+    let key = note_key(NOTE_COUNT / 2);
+    records.retain(|record| !matches!(record, SnapshotRecord::Listed(row) if row.key == key));
+    let staged = stage_both(&store, &encode(header, records)).await;
+    let (_, refusal) = staged.result.unwrap();
+    let (at, reason) = refusal.unwrap();
+    assert_eq!(at, section::MERGE);
+    assert!(reason.contains("unknown column"), "{reason}");
+}
+
+/// The references of one past change come in the order of their foreign keys,
+/// which isn't the order of the keys' encodings. What staging wrote and what the
+/// disk has are digested alike.
+#[tokio::test]
+async fn past_changes_are_read_back_in_the_order_they_were_written() {
+    use coven_format::snapshot_rows::{PastChange, PastReference, Stop, WrittenReference};
+    let (store, snapshot) = fixture().await;
+    let (header, mut records) = decode(&snapshot);
+    let note = records.iter().find_map(|record| match record {
+        SnapshotRecord::Merge(note) => Some(note.state.clone()),
+        _ => None,
+    });
+    let note = note.expect("the snapshot has notes");
+    let change = coven_format::write_sources::ChangeId {
+        write: note.cells()["body"].write,
+        row: note.row().clone(),
+    };
+    let keys = ["bb", "c"].map(|parent| coven_merge::ForeignKey::new(["body"], parent, ["id"]));
+    let encoded =
+        keys.each_ref().map(|key| coven_format::merge_fields::encode_foreign_key(key).unwrap());
+    assert!(keys[0] < keys[1] && encoded[0] > encoded[1]);
+    let at = records.iter().position(|record| record.section() > section::PAST_CHANGE);
+    let at = at.unwrap_or(records.len());
+    records.splice(
+        at..at,
+        keys.map(|foreign_key| {
+            SnapshotRecord::PastChange(PastChange {
+                change: change.clone(),
+                reference: Some(PastReference {
+                    column: "body".into(),
+                    foreign_key,
+                    incarnation: 1,
+                    written: WrittenReference { value: Value::Integer(1), parent: None },
+                }),
+                ended: Stop::Pending,
+            })
+        }),
+    );
+    let staged = stage_both(&store, &encode(header, records)).await;
+    let (digest, refusal) = staged.result.unwrap();
+    assert_eq!(refusal, None);
+    assert_eq!(digest, staged.disk);
+}
+
+/// A disk that fills at an early record is reported before a later frame that
+/// can't be decoded, on one thread and on several.
+async fn a_full_disk_is_reported_before_a_later_undecodable_frame(cores: usize) {
+    let (store, mut body) = fixture().await;
+    let last = note_frame(&body, NOTE_COUNT - 1);
+    undecodable(&mut body, last, 0xf0);
+    let db = store
+        .builder(notes(), vec![Migration::addition(1, "schema", NOTES)])
+        .cores(NonZeroUsize::new(cores).unwrap())
+        .open()
+        .await
+        .unwrap();
+    let mut staging = db.stage_snapshot(id(Audience::Store), body.prefix.clone()).await.unwrap();
+    // The tables have their first pages, and room for no other.
+    db.inspect_connections(|connection| {
+        let pages: i64 = connection.query_row("PRAGMA temp.page_count", [], |r| r.get(0)).unwrap();
+        if pages > 0 {
+            connection.batch(&format!("PRAGMA temp.max_page_count={pages}")).unwrap();
+        }
+    });
+    let refused = staging.stage(body.concat()).await.unwrap_err();
+    assert!(refused.is_disk_full(), "{refused:?}");
+    staging.discard().await.unwrap();
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_full_disk_is_reported_before_a_later_undecodable_frame;
+    a_full_disk_on_one_thread_is_reported_before_a_later_fault(1);
+    a_full_disk_on_four_threads_is_reported_before_a_later_fault(4);
 }
 
 fn four() -> NonZeroUsize {

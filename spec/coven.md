@@ -8007,7 +8007,8 @@ agree before the laptop refuses it (§19.1), could differ
 
 - **Which fault the laptop reports.** A batch fails when the header names
   another snapshot, or a schema version that this device can't read. The laptop
-  checks the header once it has decoded the first record after it. A batch also
+  checks the header once it has decoded the first record after it, or at the end
+  of the batch when the batch has no whole record after the header. A batch also
   fails when a frame doesn't decode, or breaks the order, the counts or the
   coverage, and when it has a lost value of a row that the snapshot doesn't
   list. When the schema refuses a record, the laptop remembers the first such

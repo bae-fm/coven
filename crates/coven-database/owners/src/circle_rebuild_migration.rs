@@ -197,7 +197,7 @@ impl RebuildDatabase {
             let fed = async {
                 while let Some(frame) = received.recv().await {
                     batch.extend(frame);
-                    if batch.len() >= coven_format::chunks::CHUNK_SIZE {
+                    if batch.len() >= SnapshotStaging::BATCH {
                         staging.stage(std::mem::take(&mut batch)).await?;
                     }
                 }

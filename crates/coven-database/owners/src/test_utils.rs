@@ -105,7 +105,7 @@ pub fn signer() -> coven_crypto::SigningKey {
     coven_format::test_utils::keys_from_seed(0xA5).public_keys().signing
 }
 
-/// Stage a snapshot's whole plaintext from `input`, one chunk at a time, as
+/// Stage a snapshot's whole plaintext from `input`, one batch at a time, as
 /// sync stages an opened body (§16.2).
 pub async fn stage_plaintext(
     database: &crate::StoreDatabase,
@@ -115,15 +115,14 @@ pub async fn stage_plaintext(
 ) -> Result<crate::SnapshotStaging, coven_database_base::DbError> {
     let mut staging = database.stage_snapshot(id, prefix).await?;
     loop {
-        let mut chunk = vec![0; coven_format::chunks::CHUNK_SIZE];
-        let length = match input.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(length) => length,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(coven_database_base::SnapshotError::Read(error).into()),
-        };
-        chunk.truncate(length);
-        staging.stage(chunk).await?;
+        let mut batch = Vec::new();
+        let mut next = std::io::Read::take(&mut input, crate::SnapshotStaging::BATCH as u64);
+        std::io::Read::read_to_end(&mut next, &mut batch)
+            .map_err(coven_database_base::SnapshotError::Read)?;
+        if batch.is_empty() {
+            break;
+        }
+        staging.stage(batch).await?;
     }
     staging.finish().await?;
     Ok(staging)
