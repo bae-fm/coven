@@ -226,6 +226,10 @@ impl StorageConnections {
         let (auth, sign_in) = match &credentials {
             StorageCredentials::S3(keys) => (ProviderAuth::S3(keys.clone()), None),
             StorageCredentials::CloudKit => (ProviderAuth::CloudKit, None),
+            StorageCredentials::OwnComputer(access) => {
+                let storage = self.database.kept_storage()?;
+                (ProviderAuth::own_computer(access.clone(), storage), None)
+            }
             StorageCredentials::OAuth(tokens) => {
                 let sign_in = self.sign_in.session(tokens.clone());
                 let auth = ProviderAuth::OAuth { tokens: tokens.clone(), custody: sign_in.clone() };

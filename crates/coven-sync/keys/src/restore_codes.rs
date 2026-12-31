@@ -105,8 +105,13 @@ impl RestoreCodes {
     /// How a connection reaches storage with these committed credentials: a
     /// rejected OAuth token refreshes in this installation's device custody,
     /// which takes no lock held by credential changes (§20.2).
-    pub fn provider_auth(&self, credentials: StorageCredentials) -> coven_storage::ProviderAuth {
-        coven_storage::ProviderAuth::new(credentials, self.credentials.clone())
+    pub async fn provider_auth(
+        &self,
+        credentials: StorageCredentials,
+    ) -> Result<coven_storage::ProviderAuth, SyncError> {
+        let owner = self.inner.lock().await;
+        let storage = owner.as_ref().ok_or(DbError::StoreClosed)?.database.kept_storage()?;
+        Ok(coven_storage::ProviderAuth::new(credentials, self.credentials.clone(), storage))
     }
 
     /// Encode this member's stable id and current private pair, store id and
@@ -406,7 +411,7 @@ pub(crate) async fn install_session(
     match credentials {
         StorageCredentials::S3(keys) => storage.set_s3_credentials(keys).await,
         StorageCredentials::OAuth(tokens) => storage.set_oauth_tokens(tokens).await,
-        StorageCredentials::CloudKit => Ok(()),
+        StorageCredentials::CloudKit | StorageCredentials::OwnComputer(_) => Ok(()),
     }
 }
 

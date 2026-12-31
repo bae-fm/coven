@@ -52,6 +52,32 @@ setup pass, and `reconnect_refuses_other` refuses another store at a claimed
 location. `createRunner` compares setup and reconnect with the S3, Dropbox and
 OneDrive adapters' request-level tests.
 
+## The keeping computer's folder
+
+The models above take a publication, and a replacement of the floor pointer, as
+one step that lasts. On a computer that keeps a store coven makes that step
+itself, from a rename and a later flush of the folder (Appendix E.13).
+[FolderPublication.lean](storage/CovenStorage/FolderPublication.lean) models the
+state between the two: a name that every reader of the folder sees and that a
+power loss can take back. The provider flushes before each answer, and an
+unflushed folder answers nothing (`unflushed_unanswered`). So what a reader is
+told is on the disk (`answered_is_kept`, from `empty_good`, `change_good`,
+`step_good` and `steps_good`). It stays there through later creates, restarts and
+power losses (`step_keeps_object`, `answered_object_stays`), a create at its name
+is refused (`answered_create_refused`), and a replaced object never goes back
+(`step_keeps_revision`, `answered_revision_never_back`).
+
+With the flush, a create and a replacement each are the one lasting step that
+the other models take (`create_is_one_step`, `replace_is_one_step`). A power loss
+before it leaves the name as it was or as the change made it
+(`loss_is_before_or_after`), and a create whose flush failed settles on its retry
+(`failed_flush_settles`). Three counterexamples show why each flush is there:
+`early_answer_splits_history`, `open_without_flush_loses_name` and
+`early_answer_goes_back`.
+
+The model assumes that the file system refuses an occupied name in the rename
+itself, and that a flush that succeeded survives a power loss.
+
 ## The floor pointer
 
 [FloorUpload.lean](storage/CovenStorage/FloorUpload.lean) models the floor pointer

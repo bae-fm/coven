@@ -282,6 +282,7 @@ fn set_up_storage_carries_only_its_access_at_tag_21() {
             crate::MemberAccess::S3AccessKey { access_key_id: "k".into() },
             b"\x01\0\0\0\x01k".to_vec(),
         ),
+        (crate::MemberAccess::KeepingComputer, vec![2]),
     ] {
         let object = frame(StoreChange::SetUpStorage { access });
         let bytes = object.encode().unwrap();

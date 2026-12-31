@@ -33,7 +33,8 @@ impl<P: ProviderOps + ?Sized> StorageConnection<P> {
             }
             StorageConfig::Dropbox { location: DropboxLocation::AppFolder, .. }
             | StorageConfig::S3 { .. }
-            | StorageConfig::CloudKit { .. } => {}
+            | StorageConfig::CloudKit { .. }
+            | StorageConfig::OwnComputer { .. } => {}
         }
         Ok(config)
     }

@@ -151,11 +151,13 @@ pub(super) async fn join_sign_in(
     Ok((SignInCustody::Device { credentials, kept }, tokens))
 }
 
-/// How bootstrap reaches `data`: an S3 key, the Apple account, or the sign-in
-/// in `custody`, with the tokens it holds now.
+/// How bootstrap reaches `data`: an S3 key, the Apple account, the store's
+/// `storage` folder on this computer, or the sign-in in `custody`, with the
+/// tokens it holds now.
 pub(super) fn provider_auth(
     data: &ConnectionCredentials,
     custody: &SignInCustody,
+    storage: KeptStorage,
 ) -> Result<ProviderAuth, BootstrapError> {
     Ok(match (&data.credentials, custody) {
         (StorageCredentials::OAuth(_), SignInCustody::Session(sign_in)) => {
@@ -166,6 +168,9 @@ pub(super) fn provider_auth(
         }
         (StorageCredentials::S3(keys), SignInCustody::None) => ProviderAuth::S3(keys.clone()),
         (StorageCredentials::CloudKit, SignInCustody::None) => ProviderAuth::CloudKit,
+        (StorageCredentials::OwnComputer(access), SignInCustody::None) => {
+            ProviderAuth::own_computer(access.clone(), storage)
+        }
         _ => {
             return Err(SyncError::from(
                 StorageFailure::InvalidConfiguration
@@ -177,9 +182,11 @@ pub(super) fn provider_auth(
 }
 
 /// Connect to the location `data` names as `device`, replacing the location
-/// with the label its provider gives it (§20.2).
+/// with the label its provider gives it (§20.2). A store that this computer
+/// keeps is in the folder `kept`.
 pub(super) async fn connect_storage(
     builder: &mut CovenBuilder,
+    kept: KeptStorage,
     data: &mut ConnectionCredentials,
     sign_in: &SignInCustody,
     device: DeviceId,
@@ -189,7 +196,7 @@ pub(super) async fn connect_storage(
     data.location = crate::label_location(
         builder.connector().as_ref(),
         data.location.clone(),
-        provider_auth(data, sign_in)?,
+        provider_auth(data, sign_in, kept.clone())?,
         waits.clone(),
     )
     .await
@@ -198,7 +205,7 @@ pub(super) async fn connect_storage(
         .connector()
         .connect(
             data.location.clone(),
-            provider_auth(data, sign_in)?,
+            provider_auth(data, sign_in, kept)?,
             device,
             state.clone(),
             waits.clone(),

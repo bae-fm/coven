@@ -120,7 +120,7 @@ theorem rank_injective (a b : State) (h : a.rank = b.rank) : a = b := by
 /-- A provider failure, as `StorageFailure` names it. -/
 inductive Failure
   | providerUnavailable | accessNotRegistered | accessNotGranted
-  | dropboxAppFolderNotShareable | catchUpRequired | network | corrupted
+  | dropboxAppFolderNotShareable | keepingComputerOnly | catchUpRequired | network | corrupted
   | authentication
   | permissionDenied | notFound | alreadyExists | conflict | containerNotFound
   | regionMismatch | storeExists | clockSkew | ownLocationRequired | quotaExceeded

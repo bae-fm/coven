@@ -337,7 +337,9 @@ impl MemoryStorage {
                     Some(Arc::new(crate::HeldTokens::new(tokens, custody)));
             }
             crate::ProviderAuth::S3(keys) => connection.set_s3_credentials(keys).await?,
-            crate::ProviderAuth::CloudKit => {}
+            crate::ProviderAuth::CloudKit
+            | crate::ProviderAuth::OwnComputer { .. }
+            | crate::ProviderAuth::AnotherComputer => {}
         }
         Ok(Self::from_memory(Arc::new(connection)))
     }

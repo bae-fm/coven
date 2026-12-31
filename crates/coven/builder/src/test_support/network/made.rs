@@ -38,6 +38,7 @@ impl<T: Clone> MadeOnEachProvider<T> {
             CloudProvider::Dropbox => &self.dropbox,
             CloudProvider::OneDrive => &self.onedrive,
             CloudProvider::CloudKit => &self.cloudkit,
+            CloudProvider::OwnComputer => panic!("a network's devices are on several computers"),
         }
     }
 }

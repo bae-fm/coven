@@ -61,7 +61,12 @@ impl InviteStorage {
             CloudProvider::S3 => {
                 Self::S3 { invitation, credentials: S3Credentials::unpack(&mut input)? }
             }
-            _ => Self::Account(invitation),
+            CloudProvider::Dropbox | CloudProvider::OneDrive | CloudProvider::CloudKit => {
+                Self::Account(invitation)
+            }
+            CloudProvider::OwnComputer => {
+                return Err(StorageFailure::KeepingComputerOnly.into());
+            }
         };
         input.finish()?;
         Ok(storage)

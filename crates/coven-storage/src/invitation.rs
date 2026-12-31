@@ -52,7 +52,8 @@ impl StorageInvitation {
                 return Err(StorageFailure::InvalidConfiguration
                     .with_source("CloudKit requires a share URL"))
             }
-            _ => InvitationAcceptance::Granted,
+            CloudProvider::S3 | CloudProvider::OneDrive => InvitationAcceptance::Granted,
+            CloudProvider::OwnComputer => return Err(StorageFailure::KeepingComputerOnly.into()),
         };
         Self::new(location, acceptance)
     }
@@ -66,6 +67,11 @@ impl StorageInvitation {
             StorageConfig::Dropbox { location: crate::DropboxLocation::AppFolder, .. }
         ) {
             return Err(StorageFailure::DropboxAppFolderNotShareable.into());
+        }
+        // No invitation names a store that a computer keeps, since no other
+        // device reaches it, so its acceptance has no variant.
+        if matches!(location, StorageConfig::OwnComputer { .. }) {
+            return Err(StorageFailure::KeepingComputerOnly.into());
         }
         match (location.provider(), &acceptance) {
             (CloudProvider::S3 | CloudProvider::OneDrive, InvitationAcceptance::Granted)
@@ -152,6 +158,7 @@ impl StorageInvitation {
             CloudProvider::CloudKit => {
                 InvitationAcceptance::CloudKitShare { url: input.secret_text("share URL")? }
             }
+            CloudProvider::OwnComputer => return Err(StorageFailure::KeepingComputerOnly.into()),
         };
         let invitation = Self::new(location, acceptance)?;
         match invitation.location.provider() {
@@ -166,7 +173,9 @@ impl StorageInvitation {
                 }
                 Ok(invitation.shared_with(shared))
             }
-            CloudProvider::S3 | CloudProvider::CloudKit => Ok(invitation),
+            CloudProvider::S3 | CloudProvider::CloudKit | CloudProvider::OwnComputer => {
+                Ok(invitation)
+            }
         }
     }
     pub(crate) fn check(&self, location: &StorageConfig) -> Result<(), StorageError> {

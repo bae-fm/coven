@@ -350,6 +350,8 @@ Appendix G lists them.
   delete it or hold it back, and no design stops that. Coven doesn't recover lost
   or damaged storage; the household starts a new store by hand. The reset in
   §19.4 replaces an audience from a chosen device; it can't rebuild storage.
+  An older copy of the storage, put back in place, counts as lost storage too,
+  and the computer that keeps a store can do that from a backup (§19.3).
 - **Current members trust each other.** Each has access to the storage and is not
   trying to damage it. An ex-member may keep a copy of the store key they had.
 - **A person keeps their restore code private,** on paper or shown on a screen
@@ -4678,10 +4680,10 @@ These calls, and the work passes do for them, follow the rule:
 | Replacing this device's installation (`reset_device`, `restore_device`, §19.3) | the replacement's record in the store's directory and its kept entry, then its registration's operation | the record, kept just before the registration's claim |
 | Taking provider access back after a removal (§14.2) | the provider request, fixed before it is sent | none: it is sent again until confirmed |
 | Deleting gone devices' files (`clean_up_gone_devices_files`, §17.10) | the files operation | none: it deletes only what nothing refers to |
-| Deleting a store from the device (`discard_store`, and the last step of `delete_store`, api.md [E1](api.md#e1-opening)) | the store's directory, renamed to its deletion name | none: it writes nothing to storage, and only goes forward |
+| Deleting a store from the device (`discard_store`, and the last step of `delete_store`, api.md [E1](api.md#e1-opening)) | the store's directory, renamed to its deletion name | none: it writes nothing to a cloud provider's storage, and only goes forward. On the keeping computer it deletes the storage folder with the directory (§20.3) |
 | Deleting a store from the device and leaving it (`delete_store`, api.md [E1](api.md#e1-opening)) | the deletion's record in the store's directory, then the removal's operation | the record, kept just before the removal's journal |
 | Sending writes and uploading files (§4, §17.9) | the send queue and the upload queue | the writes slot's claim; a file's confirmed upload |
-| Setting up storage (`setup_s3_storage`, `setup_oauth_storage`, `setup_cloudkit_storage`, §20.8) | its operation, with the credentials it connects with kept apart from the committed ones | the location marker or slot 1 when creating, which setup sends as creation kept it, before it claims Set up storage; the `Set access` claim, or committing, when reconnecting |
+| Setting up storage (`setup_s3_storage`, `setup_oauth_storage`, `setup_cloudkit_storage`, `setup_own_computer_storage`, §20.8) | its operation, with the credentials it connects with kept apart from the committed ones; on the keeping computer those are the new key pair, and the storage folder is made after them | the location marker or slot 1 when creating, which setup sends as creation kept it, before it claims Set up storage; the `Set access` claim, or committing, when reconnecting |
 | Making a new Dropbox shared folder (`create_dropbox_shared_folder`, §20.3) | a record for the account and name, kept before the share request, and, while Dropbox runs a job, a copy of the sign-in | none: it commits no location; asking again or the next open goes on from the record, and a committed setup ends it |
 | Detecting S3 settings (`detect_s3_settings`, and setup's detection, §20.7) | the run's record, kept before its first probe until a cleanup confirms its probes and uploads gone | none: it writes only probes nothing refers to |
 
@@ -5141,7 +5143,9 @@ A *restore code* holds:
   device the store key (§12);
 - the store's id;
 - the storage location, but never sign-in tokens, and in no code a person sees
-  an S3 key (below).
+  an S3 key (below). When a computer keeps the store, the location is that
+  computer's public key. Such a code restores the store on that computer
+  (*Restoring in place*, below), and another device refuses it (§20.2).
 
 Coven returns the code at setup and whenever the member's keys are replaced, and
 `restore_code()` shows it again. None of these codes holds a key. Keeping the code
@@ -5153,7 +5157,8 @@ be wrong after the first rename, with no way to correct it. So before
 connecting, a typed code shows only the store's id, the provider and
 its account or location; the device learns the store's name once it has loaded
 the store. Dropbox and OneDrive show the member's signed-in account label. S3
-shows the bucket and endpoint. CloudKit shows no account: its user discovery
+shows the bucket and endpoint. A store that a computer keeps shows the computer's
+public key. CloudKit shows no account: its user discovery
 calls are deprecated, and `fetchUserRecordID` gives only an opaque id.
 `fetchShareParticipantWithUserRecordID` returns name parts, but whether it fills
 them for the person's own account is unchecked, and coven doesn't call it.
@@ -11250,7 +11255,9 @@ the devices that clean up a gone device's files end its uploads too.
   deletes the temporaries in its folder (Appendix E.10). On OneDrive it deletes
   the device's folder, with every temporary in it (Appendix E.2). On CloudKit it
   queries the upload records in the device's folder, and deletes each one not
-  published, with its parts (Appendix E.1).
+  published, with its parts (Appendix E.1). On the keeping computer, where a
+  reset leaves an earlier device's id behind, it deletes the file of each
+  session in the device's folder.
 - **What it can't see.** A Dropbox upload session has no path, and no one but
   the device that began it can list or end it; Dropbox discards it 7 days after
   it began. A OneDrive session still receiving parts is the same until it
@@ -13321,6 +13328,14 @@ removal or a replacement. Coven detects only that evidence, not every clone. Eve
 where a backup forgot an attempt, content-bound nonces keep changed plaintext
 from being sealed with a reused nonce (Appendix D.4).
 
+**On the keeping computer a backup has the storage too** (§20.3). Ana restores her
+computer on Friday from Monday's backup. The store's directory goes back to
+Monday whole: the database, and the storage folder inside it. The two agree, so
+the store opens and syncs, and what was written since Monday is gone from both.
+None of the evidence above exists: the newer slots went back with the folder.
+Coven doesn't detect this. It is lost storage (§3), and a store whose storage has
+to outlast the computer needs a cloud provider.
+
 **The copy records its stop.** A copy stopped on the evidence above writes one
 row, `_coven_device_id_in_use`, naming the slot that showed the other copy, in
 the transaction that ends its app's operations (below). If that write fails, the
@@ -13461,6 +13476,13 @@ laptop in place from her current restore code instead (§13.1).
   restore in place removes it instead (§13.1). Then it moves the new
   installation into place and commits its keys and credentials. The store's
   location and passphrase-sealed custody files stay where they are.
+- **The storage folder stays too.** Ana resets the computer that keeps
+  Household (§20.3). The folder is in the store's directory beside the old
+  installation, but it is the storage the new device loads from, and no part of
+  the old one. The new installation, still in its hidden directory, reads and
+  writes the store's folder, under the locks the replacement holds. Moved aside
+  with the old installation, the folder would leave the new device with no
+  storage, and deleting the archive would delete the store.
 - **Past the record, only forward.** A failure, a cancel or an interruption
   leaves the replacement for the next call to finish with the recorded new
   id: nothing moves back. A commit of the keys that fails, or is cut, keeps
@@ -13639,7 +13661,9 @@ what the proofs establish (§22).
 
 Coven has no server of its own. Everything that keeps a store consistent, such
 as exactly one device winning slot 41 or the floor never moving backward, rests
-on a handful of things the provider does for it. This section names those
+on a handful of things the provider does for it. When one of the household's
+computers keeps the store, coven supplies the same things itself, from a folder
+on that computer's disk. This section names those
 things, says why each is needed, and then describes how each provider supplies
 them: signing in, where a store's objects live, how large objects are published,
 how S3 services are told apart and checked, how access is shared, and how S3
@@ -13657,9 +13681,11 @@ policy a member key needs.
 #### 20.1 The requirements
 
 A store lives on exactly one provider: an S3-compatible service, Dropbox,
-OneDrive, or iCloud through CloudKit. Every member reaches it with their own
-provider account, or on S3 their own access key. Coven needs eight things from
-it.
+OneDrive, iCloud through CloudKit, or the *keeping computer*, one of the
+household's own, which keeps the store in a folder on its disk. Every member
+reaches a cloud provider with their own account, or on S3 their own access key.
+Only the computer that keeps a store reaches that store's storage (§20.2). Coven
+needs eight things from each provider.
 
 **Create once.** Create an object only if its path is empty, and refuse an
 occupied path without replacing its bytes. Ana and Ben both try to create slot
@@ -13681,6 +13707,14 @@ devices would each believe they hold slot 41 and history would split.
 - `AlreadyExists` can reach the winner itself, after its success reply was
   lost. Comparing the occupied slot's complete bytes with what was sent decides
   it (§5.1).
+- What the provider has answered lasts. Say a computer keeps Household, answers
+  that slot 41 is stored, and loses power. Had it answered before the slot was
+  safe on its disk, it could start again with slot 41 free, and another write
+  would take it: history would split
+  ([`early_answer_splits_history`](proofs/storage/CovenStorage/FolderPublication.lean)).
+  A cloud provider sees to this itself. On the keeping computer coven does, also
+  for a replacement: it answers once the change would last through a power loss
+  (Appendix E.13).
 
 A provider lacking create-once cannot hold a store.
 
@@ -13720,7 +13754,8 @@ checks, and S3's check that a bucket exists (§20.5).
 **Sharing,** where the provider has it: grant and revoke one member's access.
 Dropbox, OneDrive and iCloud share with an account. S3 has no sharing that
 works the same on every service, so coven shares nothing there; each member has
-their own access key instead (§20.10).
+their own access key instead (§20.10). The keeping computer shares with no one:
+making an invite fails with `StorageFailure::KeepingComputerOnly`.
 
 **Usage on the member's own account.** What a member's device asks of the
 provider counts against that member's own account, or on S3 the bucket
@@ -13731,11 +13766,12 @@ fails this: Google counts every Drive request against the app's Cloud project,
 so coven has no Drive provider. GCS through its S3 interface meets it, since
 the bucket and its bill are the person's own. On iCloud coven uses only
 CloudKit's private and shared databases, which count against their owner's
-iCloud storage; the public database counts against the app's container.
+iCloud storage; the public database counts against the app's container. A store
+that a computer keeps uses that person's own disk.
 
 #### 20.2 The providers and signing in
 
-The four providers reach these requirements in different ways. In brief:
+The five providers reach these requirements in different ways. In brief:
 
 | Provider | Members reach the store by | Large objects published by |
 |---|---|---|
@@ -13743,6 +13779,7 @@ The four providers reach these requirements in different ways. In brief:
 | OneDrive | a shared folder, from their own account | creation: upload to a temporary, then a copy that fails on an occupied name; the floor pointer's replacement: a session bound to its observed revision, in one call |
 | iCloud (CloudKit) | a CloudKit share of the store's zone, from their own account | an atomic save once every part exists |
 | S3 services | their own access key | per service: conditional completion, or a conditional copy |
+| The keeping computer | the one device that keeps the store | a rename that fails on an occupied name |
 
 **Least privilege.** Access starts at the least privilege that supports the
 store. Full-account access exposes the person's unrelated files, and Dropbox's
@@ -13864,6 +13901,27 @@ there coven makes no such check.
 **S3** services each implement the requirements a little differently. §20.7
 explains how coven tells them apart and checks them.
 
+**The keeping computer.** Ana has no cloud account she wants to use, so she
+has the computer in her living room keep Household. There is nothing to sign in
+to and no folder to choose. Setup makes an Ed25519 key pair for the store:
+
+- **The public key is the location.** The key says which computer keeps the
+  store, and stays the same when the computer's name or address changes. The
+  recorded location and each code have it.
+- **The private key makes a device the keeping computer.** Coven keeps the
+  private key in the device's custody, in the entry of the store's provider
+  credentials (Appendix D.6), and never sends it from the device. Coven connects to the folder on
+  a device whose custody has the private key of the recorded location.
+- **Coven refuses another device.** Ana types Household's restore code on her
+  phone. The phone has no such key, so the restore fails with
+  `StorageFailure::KeepingComputerOnly` and leaves nothing on the phone.
+  Without the check the phone would look for the folder on its own disk, and
+  report that the folder is missing.
+- **Losing the key loses the store's storage.** When the computer's custody has
+  lost the key, coven can't tell the computer from a copy of its disk, so it
+  refuses with `KeepingComputerOnly` too. The device's copy of the store opens
+  and works as one that can't reach its provider.
+
 #### 20.3 Where a store lives
 
 Before setup, the app chooses a provider location. The folder calls in Appendix E
@@ -13885,7 +13943,8 @@ folder; their store ids differ, so their first entries land at different
 paths. A Dropbox shared folder, a OneDrive folder and an S3 bucket each hold
 one store (below). A CloudKit store has a zone of its own, `coven-<store>`,
 which setup creates: a CloudKit share covers its whole zone, so a second store
-in it would reach the first store's members.
+in it would reach the first store's members. A store that a computer keeps has
+a folder of its own (below).
 
 An S3 location names a bucket, with the region, endpoint and profile that reach
 it (§20.7). Ana sets up Household in her bucket `household`, and Household's
@@ -13964,6 +14023,30 @@ A setup that commits (§20.8) is done with the folder picker. It stops any job
 still being followed, whose waiting call fails with
 `StorageSetupError::LocationChangeUnsupported`, then ends every record and
 deletes the kept sign-in.
+
+##### The folder on the keeping computer
+
+The keeping computer has a store's objects in the folder `storage` of the
+store's own directory ([api.md E1](api.md#e1-opening)), each object in a file at
+its path. Nobody chooses the folder. The folder is inside one store's directory, so it has
+that store's objects alone. It needs no location marker, and setup lists nothing
+at its root. The store's
+writer lock is the folder's too: the process that has the store open is the one
+that writes there, and a read-only open reads the folder without the lock, as it
+reads the database.
+
+- **Setup alone makes the folder,** the first time, before it checks the
+  provider. Say the folder is gone when Ana's computer opens Household, because
+  she moved it to another disk. Coven refuses each request with
+  `StorageFailure::ContainerNotFound`, and so does setting up again. An empty
+  folder in its place would answer that slot 1 is free, and a second history
+  would start.
+- **A reset and a restore in place leave the folder where it is** (§13.1,
+  §19.3). Both calls replace the device's own copy of the store, and load the new
+  copy from the folder.
+- **Deleting the store from the keeping computer deletes the folder,** and with
+  it the store's storage. On a cloud provider the objects would stay for the
+  store's other devices.
 
 ##### A location of its own
 
@@ -14066,7 +14149,8 @@ they follow three rules:
 - **List the exact place.** On Dropbox and OneDrive every directory in a coven
   path is a real provider folder, and coven lists that folder directly, never the
   configured root filtered on the device. S3 lists the exact key prefix. CloudKit
-  queries the exact ancestor directory in the store's zone (Appendix E.1). Folder
+  queries the exact ancestor directory in the store's zone (Appendix E.1). The
+  keeping computer reads the exact directory on its disk. Folder
   ids stay with the connection.
 - **Skip what coven didn't write.** A store's folder can also hold a person's
   files and folders, native documents, shortcuts, packages, or another store's
@@ -14099,8 +14183,15 @@ keeps the time of its first complete publication; replacing the floor records
 the replacement time. These times describe what the provider did. They don't
 order slots and aren't deadlines for accepting writes or admin entries.
 
+A store's storage has one clock, and on the keeping computer that is the
+computer's own. Coven reads it as it publishes an object or replaces the floor,
+and keeps the time in the object's file. So a status, a read and a listing give
+one time, also after the file is copied to another disk, which the file system's
+own time of the file would not survive.
+
 **Resolution.** Providers report times at different precisions: whole seconds on
-S3 and Dropbox, milliseconds on CloudKit, whatever digits OneDrive returns. Coven
+S3 and Dropbox, milliseconds on CloudKit, nanoseconds on the keeping computer,
+whatever digits OneDrive returns. Coven
 keeps each time with its resolution δ, compares at that precision, and never rounds
 a time or invents an order within an equal time. It stores times as integer
 seconds and nanoseconds, because a platform type such as Windows's 100 ns
@@ -14112,8 +14203,9 @@ whole seconds; otherwise one immutable object would have two times depending on
 how it was read.
 
 **Revisions.** Each provider has its own revision: Dropbox's `rev`, OneDrive's
-`eTag`, CloudKit's change tag, and on S3 a generation, a version id, or a value
-coven stores itself. A revision proves freshness, not equal bytes: an occupied
+`eTag`, CloudKit's change tag, on S3 a generation, a version id, or a value
+coven stores itself, and on the keeping computer an id that coven makes for each
+replacement. A revision proves freshness, not equal bytes: an occupied
 immutable path still needs §5's complete byte comparison.
 
 **Checksums** name their algorithm, encoding and scope (whole object, or a
@@ -14159,7 +14251,10 @@ closes each:
 Where a provider's own upload closes all three, coven uses it: Dropbox's
 resumable upload, CloudKit's atomic save of a record once all its parts exist,
 and on most S3 services a multipart completion carrying the create-once
-condition (*conditional completion*).
+condition (*conditional completion*). The keeping computer collects the parts in
+a file at the session's reserved name (below), then gives that file the object's
+name in one rename that the file system refuses when the name is taken
+(Appendix E.13).
 
 Where it doesn't, coven uploads to a private *temporary* and publishes it with one
 server-side copy that refuses an occupied name. On personal OneDrive, a session
@@ -14470,7 +14565,9 @@ connection at that bucket removes (§20.7).
   kept; opening the store deletes them too.
   So an undone reconnect leaves the device's earlier connection as it was. An
   undone creation leaves the store as creation made it: slot 1 and its store
-  key stay on the device.
+  key stay on the device. On the keeping computer setup makes the storage folder
+  after it journals itself, and undoing a creation deletes that folder and the
+  key pair (§20.3). Undoing a reconnect deletes neither.
 - **After a crash.** Opening the store undoes a setup that hadn't reached the
   point of no return; its outcome is `Undone(Interrupted)`. One past it stays
   running, and the first connection attempt after opening, which starting sync
@@ -15648,7 +15745,7 @@ keeps them apart from the app's own Block Store entries:
 
 | Scope | Entries | Deleted when |
 |---|---|---|
-| Device-only: never leaves this device or its backups | device id, store keys, member keys, provider credentials, a storage setup's own credentials until it finishes, is undone or is stopped (§11.6, §20.8), the invite code of a join under way, the record of a restore under way, the app's secrets and their list | the store is deleted from this device (api.md [E1](api.md#e1-opening)) |
+| Device-only: never leaves this device or its backups | device id, store keys, member keys, provider credentials, which for a store this computer keeps are the store's key pair (§20.2), a storage setup's own credentials until it finishes, is undone or is stopped (§11.6, §20.8), the invite code of a join under way, the record of a restore under way, the app's secrets and their list | the store is deleted from this device (api.md [E1](api.md#e1-opening)) |
 | Kept for the person: synced by iCloud Keychain to their Apple devices; on Android, kept in this phone's Block Store and given to a phone set up from it | restore code with the store's name, and the S3 key beside it | the person's membership ends (§14.1), or the person forgets the entry (§13.1) |
 | Device-only, for the whole device: belongs to no store | the app's device secrets and their list | the app deletes every device secret (api.md [E11](api.md#e11-keys-and-secrets)) |
 
@@ -16564,6 +16661,7 @@ mutation, never throttling.
 | S3 (HEAD) | `Last-Modified` ([HeadObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html)); listings truncated to whole seconds | `δ = 1 second` | GCS: generation. AWS and R2 replaceable paths: the version id when versioning is on, otherwise a fresh `coven-revision` value stored atomically in the replacement's user metadata. Immutable objects: ETag | the explicitly returned checksum and its scope; GCS's CRC32C is whole-object; R2's unscoped checksum is dropped; RustFS, SeaweedFS and Ceph RGW return none |
 | Dropbox | `server_modified`, never `client_modified` ([format](https://github.com/dropbox/dropbox-api-spec/blob/main/common.stone)) | `δ = 1 second` | `rev` | its block-based content hash |
 | OneDrive | top-level `lastModifiedDateTime` for publication and replacement, never the client's `fileSystemInfo` times ([driveItem](https://learn.microsoft.com/en-us/graph/api/resources/driveitem?view=graph-rest-1.0)) | the returned `DateTimeOffset` precision: `δ = 10^(-p) seconds` for `p` returned fraction digits; none means 1 second, three means 1 ms | `eTag` | SHA-1 or QuickXorHash |
+| The keeping computer | its own clock, read by coven as it publishes the object and kept in the object's file | `δ = 1 nanosecond` | an id coven makes for each publication and replacement | none |
 | CloudKit | the server's creation or modification date ([types](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/Types.html)) | `δ = 1 millisecond`, the unit of CloudKit's date representation | `recordChangeTag` | none |
 
 Notes:
@@ -16603,6 +16701,90 @@ policy covers the whole bucket.
 - On GCS the key's service account has `roles/storage.objectUser` on the
   bucket.
 
+### E.13 The keeping computer
+
+**The files.** An object is one file, at its path (format.md D10) inside the
+store's `storage` folder. The file has a record of 52 bytes, with the object's
+time, id and revision, and then the object's bytes
+([format.md D10](format.md#the-files-of-a-store-that-a-computer-keeps)). One
+rename publishes the record and the bytes together, so no reader finds an object
+without its time.
+
+**A create.** Naming a file and making the name last are two steps for a file
+system. A rename shows the new name at once, and a power loss before the folder
+is flushed can take it back. Ana's computer creates slot 41 like this:
+
+1. Write the bytes to a file in `.coven-staged`, a folder at the root of
+   `storage` for files that have no name yet. Then read the clock, and write the
+   record with that time in front of the bytes.
+2. Flush the file to the disk.
+3. Rename it to `<store>/seq/41`, in the call that refuses an occupied name:
+   `renameatx_np` with `RENAME_EXCL` on macOS and iOS, `renameat2` with
+   `RENAME_NOREPLACE` on Linux and Android, and `MoveFileExW` without
+   `MOVEFILE_REPLACE_EXISTING` on Windows.
+   A look at the name before the rename would let two writers both find it free.
+4. Flush the folder, and the parent of each folder that this create made. On
+   Windows the rename of step 3 writes through to the disk itself.
+5. Answer.
+
+A replacement of the floor pointer takes the same steps. In step 3 it reads the
+revision of the file that is there, refuses with `Conflict` when that is not the
+revision the caller read, and renames over the file. One call at a time names or
+reads files, so nothing comes between the two.
+
+**No answer before the flush.** Every status, read, listing and create waits
+for the calls before it, and first flushes what one of them left unflushed. So
+nothing a device was told can go back
+([`answered_object_stays`, `answered_revision_never_back`](proofs/storage/CovenStorage/FolderPublication.lean)).
+
+- A flush that fails after the rename fails the create with a cause that says
+  the name exists. The retry finds the object at the path with the bytes it
+  sends, and settles as after any lost reply (§5.1).
+- A process that ends can leave a name unflushed, and the next one can't know.
+  So the first use of the folder after a process takes the store's lock flushes
+  each folder in it before it answers
+  ([`open_without_flush_loses_name`](proofs/storage/CovenStorage/FolderPublication.lean)).
+- A read-only open can read beside a writer in another process. It flushes the
+  folders each of its answers depends on before it gives the answer.
+
+**Reads.** A read opens the file once and keeps it open. When the floor
+pointer is replaced meanwhile, the read goes on in the file it opened, so its
+record and its bytes are of one revision. A file whose record is damaged fails
+the read with `Protocol`. Coven does not report the object as absent.
+
+**Upload sessions.** Beginning one makes nothing on the disk, so nothing is
+left there that no recording names. Its first part makes the file
+`<store>/.coven-uploads/<device>/<session>`, with room for the record in front.
+Each part is written after the ones before it and flushed before it counts as
+confirmed. Finishing writes the record, flushes, and renames the file to the
+object's path as a create does. After a restart the recorded session goes on
+after its last confirmed part. A part that fails, as on a full disk, is cut off
+the file again: the store's database is on the same disk, and needs room to
+record the failure. If the file is shorter than its confirmed parts,
+coven aborts the session as it resumes, and the upload starts again. The
+published object has the session's id, so a finish that a crash cut after the
+rename finds its own object there and settles.
+
+**What a crash leaves.** A file in `.coven-staged` has no recording and no
+name, so nothing can refer to it. The first use of the folder after a process
+takes the store's lock deletes those files, before a connection writes there. A
+connection that begins later deletes none: another connection of the same
+process can be writing one. The files of recorded sessions are in another
+folder, and go when their session finishes or is aborted, or with the uploads
+of a device gone for good (§17.10).
+
+**Failures.** Coven names the operating system's error for the person who has
+to act on it:
+
+| Failure | Raised when |
+|---|---|
+| `ContainerNotFound` | the `storage` folder is missing |
+| `QuotaExceeded` | the disk is full, or the user's share of it. Sync tries again by itself, and goes on once there is room (§6.7). When the disk has no room for the store's own records either, the store stops as after any failed save of them (§19.1), and goes on once the app opens it again |
+| `PermissionDenied` | the operating system refuses coven the folder, or the disk is read-only |
+| `File` | the disk failed in another way |
+| `KeepingComputerOnly` | the device doesn't have the store's private key, or the call shares the store |
+| `ClockSkew` | the computer's clock reads a time before 1970, which no object can be dated with |
+
 ---
 
 ## Appendix F. Crates and conventions
@@ -16622,8 +16804,8 @@ document:
 | `sqlive` | SQLite connections judged by a host's policy, their write transactions and what each commit changed, the rows each live query's read depends on as a commit changes them, the live queries and change watches a commit wakes, each database's writer, readers and upkeep threads, the handle whose failure ends every later call, and the error its calls return | §4 |
 | `sqlive-compose-macros` | the `fragment!`, `read!`, `write!` and `choice!` macros, each of which includes the Rust the compiler wrote for its call, and `records!`, which includes the crate's records macro | [sqlive-compose](../crates/sqlive-compose/SPEC.md) §10 |
 | `sqlive-compose` | an app's reads and writes written as SQL fragments and spreads, and the compiler that an app's build script runs: it composes each read and write into one statement, writes each fragment that reads no input as a view of the app's schema, checks each statement against the schema through sqlive-reads' schema probe, builds each read's footprint, writes the types of its parameters and rows and the records its calls declare, and reports each call it compiled with its name, location, SQL and the tables its own SQL reads | [sqlive-compose](../crates/sqlive-compose/SPEC.md) |
-| `coven-foundation` | the clock, the id source, atomic file writes, the store's directory and its lock, watching the device's network, reporting a panic in coven's work to the app's bug sink, and a runtime shutting down into a value | §6.7, §7, §10, §19.3, api.md E1, E15 |
-| `coven-crypto` | ciphers, sealed boxes, derived keys, file keys, member keys and their custody | §12 |
+| `coven-foundation` | the clock, the id source, atomic file writes, the store's directory, its lock and the storage folder in it, watching the device's network, reporting a panic in coven's work to the app's bug sink, and a runtime shutting down into a value | §6.7, §7, §10, §19.3, api.md E1, E15 |
+| `coven-crypto` | ciphers, sealed boxes, derived keys, file keys, member keys and their custody, and the key pair of a computer that keeps a store | §12 |
 | `coven-merge` | timestamps, the merged state, the removal rules and lost values, as functions with no I/O | §7, §8, §15 |
 | `coven-format` | the bytes in storage: slots, inner writes, snapshots, file headers and chunks, encoded, decoded and checked, using merge's and crypto's types | format.md |
 | `coven-schema` | the SQL each domain uses to define its tables, views and triggers, and the SQL that reads and records sync status. Its `compiler` feature supplies the objects an app's build can read. The crate uses no connections or runtime, so the compiler can use the same definitions without compiling async code | §4, §9, api.md E4 |
@@ -18028,6 +18210,12 @@ Write-ups explain each model and state its assumptions:
 | Concurrent attempts sharing one temporary never hard-fail or lose the create; a missing temporary settles from the destination; an empty destination retries and publishes | `shared_never_fails`, `shared_occupied_identical`, `attemptCopy_retry_empty`, `retry_publishes`, `shared_temporary_missing` | `proofs/storage/CovenStorage/CopyPublication.lean` | E.10 |
 | An attempt staging over another's sees its own marker, so both answer stored, which equal bytes settle to anyway | `shared_temporary_both_stored` | `proofs/storage/CovenStorage/CopyPublication.lean` | E.10 |
 | Temporaries are always recorded; a retry clears them, even after a failed deletion; a fresh name per attempt would strand one | `staged_recorded`, `retry_clears`, `failed_deletion_retry_accepted`, `attempt_naming_strands` | `proofs/storage/CovenStorage/CopyPublication.lean` | §20.6, E.10 |
+| On the keeping computer, no reader is told of a name or a revision that a power loss could take back, or of an absence it could undo, and an object once answered stays and refuses another create | `steps_good`, `answered_is_kept`, `unflushed_unanswered`, `answered_create_refused` | `proofs/storage/CovenStorage/FolderPublication.lean` | §20.1, E.13 |
+| *Body.* An object that a device was told of stays through later creates, replacements of other names, restarts and power losses, and a replaced object never goes back to an earlier revision | `answered_object_stays`, `answered_revision_never_back` | `proofs/storage/CovenStorage/FolderPublication.lean` | E.13 |
+| A create, and a replacement, each act as one step that lasts once flushed; a power loss between the rename and the flush leaves the name as it was or as the change made it, never reported; a create whose flush failed settles as stored on its retry | `create_is_one_step`, `replace_is_one_step`, `loss_is_before_or_after`, `failed_flush_settles` | `proofs/storage/CovenStorage/FolderPublication.lean` | E.13 |
+| *Body.* Answering before the flush lets a power loss free a slot that a device was told is stored, and another write takes it | `early_answer_splits_history` | `proofs/storage/CovenStorage/FolderPublication.lean` | §20.1 |
+| *Body.* Opening the folder without flushing it shows a name that a power loss can still take back | `open_without_flush_loses_name` | `proofs/storage/CovenStorage/FolderPublication.lean` | E.13 |
+| Answering a replacement before its flush lets the object go back to the revision before it | `early_answer_goes_back` | `proofs/storage/CovenStorage/FolderPublication.lean` | E.13 |
 | Recording before native initiation preserves the temporary's identity even when initiation's reply is lost; initiating first can strand it before any part is sent | `initiation_reply_loss_keeps_identity`, `unrecorded_initiation_strands` | `proofs/storage/CovenStorage/CopyPublication.lean` | §20.6, E.2 |
 
 ---
@@ -18255,8 +18443,9 @@ pass's failure, kept for its retry.
 | `BootstrapError::WrongAccount` | a join's sign-in is to another Dropbox or OneDrive account than the one its invite shared the folder with; nothing is kept, accepted or sent | §13.2 |
 | `StorageSetupError::Cancelled` | the app cancelled setup before its point of no return, and setup undid what it wrote | §11.6, §20.8 |
 | `StorageSetupError::SetupRunning` | another setup call is running on this device, or a setup past its point of no return is still finishing | §20.8 |
+| `StorageFailure::KeepingComputerOnly` | a device without the private key of the computer that keeps the store connects, or an app on the keeping computer makes an invite | §20.1, §20.2 |
 | `StorageFailure::ProviderUnavailable` | CloudKit on a platform other than Apple's, or on an Apple OS version without zone sharing | §20.2, E.1 |
-| `ContainerNotFound` | CloudKit's zone is missing | E.1 |
+| `ContainerNotFound` | CloudKit's zone is missing, or the storage folder of a store that this computer keeps | §20.3, E.1, E.13 |
 | `StorageFailure::OwnLocationRequired` | at first setup, the location of a store that needs its own (a Dropbox shared folder, a OneDrive folder, or an S3 bucket) holds anything besides the store's own folder and the location marker, or the marker `coven-location` names another store; on reconnecting, restoring or joining, the marker is missing, malformed or names another store | §20.3 |
 | `InvalidConfiguration` | an S3 location contradicts its host, or has an unknown host outside setup; CloudKit in a Mac program without the iCloud entitlement | §20.2, §20.7, E.3 |
 | `StorageCheckError::S3VersioningUnsupported` | a versioned bucket without a versioned certification | §20.7, E.9 |
@@ -18264,4 +18453,4 @@ pass's failure, kept for its retry.
 | `Unavailable` | R2's documented lack of versioning, at R2's known host | E.9 |
 | `StorageCheckError::ProviderCheck` | the S3 safety check failed, naming the first failed of `CreateOnce`, `MultipartCreateOnce`, `PublicationTime` and `Behavior` | §20.8, E.8 |
 | `StorageFailure::CopyTooLarge` | an object past 5 GiB on a profile that publishes by S3 copy | §20.6 |
-| `ClockSkew` | a request still fails for clock skew after one retry with the server's offset | §20.7 |
+| `ClockSkew` | a request still fails for clock skew after one retry with the server's offset, or the clock of the computer that keeps the store reads a time before 1970 | §20.7, E.13 |

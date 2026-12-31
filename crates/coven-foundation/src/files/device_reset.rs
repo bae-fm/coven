@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::kept_storage::KEPT_STORAGE;
 use super::{
     atomic_file, bootstrap, set_aside, settings, DeletionStep, DirectoryCreationError, FileError,
     SettingsError, StoreFile,
@@ -308,8 +309,9 @@ pub(super) fn archives(directory: &Path) -> Result<Vec<PathBuf>, FileError> {
 
 /// Whether an entry stays where it is while installations swap: the custody
 /// files the replacement keeps, the settings, which change last, the swap's
-/// own record and marker, the replacement's area, earlier archives and the
-/// folder where coven deletes archives.
+/// own record and marker, the replacement's area, earlier archives, the
+/// folder where coven deletes archives, and the store's storage when this
+/// computer keeps it, which each of the store's devices uses.
 fn stays(name: &str) -> bool {
     KEPT.iter().any(|file| file.name() == name)
         || name == settings::SETTINGS_FILE
@@ -317,6 +319,7 @@ fn stays(name: &str) -> bool {
         || name == bootstrap::MARKER
         || name == AREA
         || name == REMOVING
+        || name == KEPT_STORAGE
         || name.starts_with(ARCHIVE_PREFIX)
 }
 

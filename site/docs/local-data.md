@@ -58,8 +58,10 @@ then deletes this device's own keychain entries and its directory. The
 restore code and S3 key in iCloud Keychain stay for the person's other devices
 ([Keys](/docs/keys)). `IfUnsent::Discard` drops the
 unsent work instead. For a store that no longer opens,
-`Coven::discard_store(&store_dir, on_progress)` deletes it without opening it. The copy in
-storage is never touched.
+`Coven::discard_store(&store_dir, on_progress)` deletes it without opening it. Coven leaves the copy in
+cloud storage as it is. On a computer that keeps the store, the storage is in
+this directory, so the call deletes the storage too
+([Storage](/docs/storage#a-computer-that-keeps-the-store)).
 
 ### SQLite settings
 

@@ -319,8 +319,8 @@ impl History {
     /// The provider work that takes back what a lost owner device's shares
     /// may have granted after this device's own revocations: every account
     /// those shares named that nothing intends now (§20.9). Refused when
-    /// `member`'s devices don't change sharing here (S3, or another account
-    /// holds the store) or the device isn't gone for good, each as its own
+    /// `member`'s devices don't change sharing here (S3, a store that a
+    /// computer keeps, or another account holds the store) or the device isn't gone for good, each as its own
     /// `CutOffRefusal`.
     pub fn cut_off_retakes(
         &self,

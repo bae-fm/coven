@@ -150,7 +150,10 @@ Each tells `on_progress` how many of the directory's files have gone. Deleting r
 coven's other keychain entries, then the directory. A deletion that fails partway
 is finished by running it again. If closing fails once the removal is published,
 `delete_store` returns `StoreDeletionError::Closing`, and
-`Coven::discard_store` finishes the deletion. Storage is never touched.
+`Coven::discard_store` finishes the deletion. Coven leaves the copy in
+cloud storage as it is. On a computer that keeps the store, the storage is in
+this directory, so the call deletes the storage too
+([Storage](/docs/storage#a-computer-that-keeps-the-store)).
 
 ## Per-platform requirements
 

@@ -2,15 +2,17 @@
 
 coven has no server of its own. A store lives in cloud storage the household
 already has: an S3-compatible bucket, a Dropbox or OneDrive folder, or iCloud
-through CloudKit. Everything that keeps a store consistent, such as exactly one
+through CloudKit. A person can also have their own computer keep the store, in a
+folder on its disk. Everything that keeps a store consistent, such as exactly one
 device winning slot 41, rests on a handful of things the provider does. This
 page names them, then says how each provider supplies them and how the app
 sets storage up.
 
 ## What coven needs from a provider
 
-A store lives on exactly one provider. Every member reaches it with their own
-provider account, or on S3 their own access key.
+A store lives on exactly one provider. Every member reaches a cloud provider
+with their own account, or on S3 their own access key. When a person's own
+computer keeps the store, that computer alone reaches the storage.
 
 - **Create once.** Create an object only if its path is empty, and refuse an
   occupied path without touching its bytes. Ana and Ben both try to create
@@ -35,8 +37,9 @@ provider account, or on S3 their own access key.
   access. S3 has no sharing that works the same on every service, so coven
   shares nothing there; each member has their own access key instead.
 
-Times come from the provider, never the device's clock, and coven keeps each
-with the precision the provider reported. They describe what the provider did;
+Times come from the provider and not from the clock of the device that asks. On a
+computer that keeps the store, they come from that computer's clock. Coven keeps
+each with the precision the provider reported. They describe what the provider did;
 they don't order slots or act as deadlines.
 
 ## Where a store lives
@@ -78,7 +81,8 @@ match handle
 ```
 
 There is one call per kind of provider: `setup_s3_storage`,
-`setup_oauth_storage` for Dropbox and OneDrive, and `setup_cloudkit_storage`.
+`setup_oauth_storage` for Dropbox and OneDrive, `setup_cloudkit_storage`, and
+`setup_own_computer_storage`.
 Each calls its last argument with every step it runs, as a
 `Progress<StorageSetupStep>`, so the app can say what setup is doing: checking
 an S3 bucket, detecting settings, connecting and checking the provider,
@@ -153,6 +157,22 @@ owner's private database, shared with members through a CloudKit share. Other
 platforms refuse CloudKit at setup with `StorageFailure::ProviderUnavailable`.
 A Mac program without the entitlement gets
 `StorageFailure::InvalidConfiguration`.
+
+## A computer that keeps the store
+
+`setup_own_computer_storage(on_progress)` has the computer it runs on keep the
+store. The storage is a folder inside the store's own directory, so there is no
+sign-in and no folder to choose. Coven reports an object as stored only after the
+object's bytes and its file name are on the disk, so a power loss can't remove an
+object that coven has reported.
+
+- That computer alone reaches the storage. A restore code used on another device
+  fails with `StorageFailure::KeepingComputerOnly`, and so does an invite.
+- `delete_store` and `discard_store` delete the storage with the store. Tell the
+  person before you call one.
+- `reset_device` and `restore_device` leave the storage as it is.
+- With the folder gone, requests fail with `StorageFailure::ContainerNotFound`.
+  Coven never makes an empty one in its place.
 
 ## S3 services
 
@@ -248,7 +268,9 @@ Dropbox's upload sessions, CloudKit's atomic save, and conditional multipart
 completion on most S3 services. Where it doesn't, coven uploads to a private
 temporary at `<store>/.coven-uploads/<device>/<session>` and publishes it with one copy
 that refuses an occupied name: OneDrive always, and AWS and GCS for multipart
-uploads.
+uploads. On a computer that keeps the store, coven collects the parts in a file at
+that same path inside the storage folder, and publishes it with one rename that
+refuses an occupied name.
 
 One S3 copy moves at most 5 GiB, so on a profile that publishes by copy (AWS,
 SeaweedFS) a larger object fails with `StorageFailure::CopyTooLarge` before any

@@ -17,6 +17,10 @@ pub enum StorageFailure {
     },
     /// An App-folder store cannot be shared without relocating it.
     DropboxAppFolderNotShareable,
+    /// The store's storage is a folder on the computer that keeps the store,
+    /// and that computer alone reaches it: another device can't connect, and
+    /// nobody can be invited (§20.1).
+    KeepingComputerOnly,
     /// The installation must complete membership and key-copy catch-up before sending.
     CatchUpRequired,
     /// No route to the provider, a timeout, an interrupted response, or a
@@ -44,7 +48,8 @@ pub enum StorageFailure {
     /// location first (§10.3). Restore or join it instead.
     StoreExists,
     /// S3 rejected the device clock after one retry with the offset its
-    /// response stated (§20.7).
+    /// response stated (§20.7), or the clock of the computer that keeps the
+    /// store reads a time before 1970, which no object can be dated with.
     ClockSkew,
     /// Every member reaches the whole location (a Dropbox shared folder, a
     /// OneDrive folder, or an S3 bucket), so a store there needs it to
@@ -53,7 +58,8 @@ pub enum StorageFailure {
     /// marker that doesn't name it. At a reconnect, restore or join: a marker
     /// that is missing, malformed or names another store.
     OwnLocationRequired,
-    /// The provider has no space left.
+    /// The provider has no space left, or the disk of the computer that
+    /// keeps the store is full.
     QuotaExceeded,
     /// The provider requests a later retry.
     RateLimited,
@@ -351,6 +357,14 @@ impl From<coven_foundation::files::FileError> for StorageError {
             coven_foundation::files::FileError::Bug(bug) => Self::Bug(bug),
             error => StorageFailure::File.with_source(error),
         }
+    }
+}
+
+/// Local work for a request that ended without an answer: it panicked, or its
+/// runtime dropped it.
+impl From<coven_foundation::task::TaskFailed> for StorageError {
+    fn from(failed: coven_foundation::task::TaskFailed) -> Self {
+        coven_foundation::files::FileError::from(failed).into()
     }
 }
 

@@ -112,6 +112,21 @@ impl FileError {
     pub(crate) fn at(operation: &'static str, path: &Path, source: io::Error) -> Self {
         Self::Io { operation, path: path.to_owned(), source: Box::new(source) }
     }
+
+    /// The kind of the operating system's error behind the operation that
+    /// failed, when one is.
+    pub fn io_kind(&self) -> Option<io::ErrorKind> {
+        match self {
+            Self::Io { source, .. }
+            | Self::HeldOpen { source, .. }
+            | Self::AfterReplace { source, .. }
+            | Self::AfterRemove { source, .. } => {
+                source.downcast_ref::<io::Error>().map(io::Error::kind)
+            }
+            Self::Cleanup { operation, .. } => operation.io_kind(),
+            Self::DeviceLocked { .. } | Self::Shutdown(_) | Self::Bug(_) => None,
+        }
+    }
 }
 
 /// One named file capability. It reads, creates, replaces and removes bytes
@@ -509,7 +524,7 @@ impl FileWriter {
 }
 
 /// Write all of `bytes` at `offset` with the platform's positioned writes.
-fn write_all_at(file: &fs::File, offset: u64, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn write_all_at(file: &fs::File, offset: u64, bytes: &[u8]) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::FileExt;
@@ -744,6 +759,21 @@ fn install(temp: tempfile::NamedTempFile, path: &Path) -> Result<(), FileError> 
     }
 }
 
+/// Put `file`, open for writing at `from`, in the place of whatever is at
+/// `to`, in one step. The caller handles directory durability itself.
+#[cfg_attr(unix, expect(unused_variables, reason = "Unix renames by path"))]
+#[cfg_attr(windows, expect(unused_variables, reason = "Windows renames an open file"))]
+pub(super) fn rename_over(file: &fs::File, from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::rename(from, to)
+    }
+    #[cfg(windows)]
+    {
+        windows_rename(file, to)
+    }
+}
+
 fn prepare(path: &Path, bytes: &[u8], prefix: &str) -> Result<tempfile::NamedTempFile, FileError> {
     let mut temp = temporary(path, prefix)?;
     if let Err(source) = temp.write_all(bytes).and_then(|()| temp.as_file().sync_all()) {
@@ -771,7 +801,7 @@ pub(super) fn create_new(path: &Path) -> io::Result<fs::File> {
 }
 
 /// Write access to a file coven owns, durable on every platform.
-fn owned_options() -> fs::OpenOptions {
+pub(super) fn owned_options() -> fs::OpenOptions {
     let mut options = fs::OpenOptions::new();
     options.write(true);
     #[cfg(windows)]

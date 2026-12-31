@@ -26,7 +26,7 @@ pub async fn restore_from_code(
     check_cancel(cancel)?;
     let code = coven_sync::read_restore_code(code)?;
     let storage = RestoreStorage::decode(code.storage.as_bytes()).map_err(SyncError::from)?;
-    let (data, sign_in) = restore_connection(&builder, storage, s3_credentials)?;
+    let (data, sign_in) = restore_connection(&builder, code.store, storage, s3_credentials)?;
     let sign_in = sign_in.map_or(SignInCustody::None, SignInCustody::Session);
     Box::pin(bootstrap_device(
         builder,
@@ -66,7 +66,7 @@ pub async fn restore_from_saved_code(
     };
     // The saved code carries no key; the person entries hold it beside it.
     let storage = RestoreStorage::location_only(location);
-    let (data, sign_in) = restore_connection(&builder, storage, s3_credentials)?;
+    let (data, sign_in) = restore_connection(&builder, code.store, storage, s3_credentials)?;
     let sign_in = sign_in.map_or(SignInCustody::None, SignInCustody::Session);
     Box::pin(bootstrap_device(
         builder,
@@ -265,9 +265,10 @@ pub(crate) async fn resume_restore(
             data.validate().map_err(SyncError::from)?;
             (data, custody)
         }
-        // The code holds the S3 key; CloudKit uses the Apple account.
+        // The code holds the S3 key, CloudKit uses the Apple account, and
+        // custody has the pair of a computer that keeps the store.
         _ => {
-            let (data, _) = restore_connection(&builder, storage, None)?;
+            let (data, _) = restore_connection(&builder, store, storage, None)?;
             (data, SignInCustody::None)
         }
     };

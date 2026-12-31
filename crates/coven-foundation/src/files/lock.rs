@@ -2,14 +2,18 @@
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::files::file_lock::{FileLock, LockMode};
-use crate::files::{atomic_file, settings, DeletionStep, FileError, SettingsError, StoreSettings};
+use crate::files::{
+    atomic_file, settings, DeletionStep, FileError, KeptStorage, SettingsError, StoreSettings,
+};
 use crate::id_source::StoreId;
 use crate::progress::ProgressReport;
 
 use super::counted_removal::remove_counted;
 use super::held_open;
+use super::kept_storage::StorageFolder;
 use super::lock_registry as registry;
 use registry::LockKind;
 pub use registry::StoreClosingGuard;
@@ -19,7 +23,18 @@ pub(super) use registry::{bootstrap_running, LockInstance, RegisteredLock};
 /// Readers use a separate shared lock so they can coexist with the writer.
 #[derive(Debug)]
 pub struct StoreLock {
-    store: LockedStore<RegisteredLock>,
+    store: LockedStore<Arc<RegisteredLock>>,
+    /// What the connections share of the store's storage folder, when this
+    /// computer keeps the store (Appendix E.13).
+    storage: Arc<StorageFolder>,
+}
+
+/// A write to the kept storage may hold the lock past this value, so an open
+/// in this process waits for that write rather than refusing.
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        drop(self.closing_guard());
+    }
 }
 
 #[derive(Debug)]
@@ -30,6 +45,17 @@ struct LockedStore<L> {
 }
 
 impl StoreLock {
+    fn new(
+        file: RegisteredLock,
+        directory: PathBuf,
+        id: StoreId,
+        bugs: &crate::task::BugSinkRef,
+    ) -> Self {
+        let file = Arc::new(file);
+        let storage = StorageFolder::new(&directory, Some(Arc::downgrade(&file)), bugs.clone());
+        Self { store: LockedStore { _file: file, directory, id }, storage: Arc::new(storage) }
+    }
+
     /// Mark this instance as closing when the caller's owning scope ends.
     /// This guard does not retain the OS lock or any database connection.
     pub fn closing_guard(&self) -> StoreClosingGuard {
@@ -39,6 +65,13 @@ impl StoreLock {
     /// Read the settings while holding the store's writer lock.
     pub fn settings(&self) -> Result<StoreSettings, SettingsError> {
         settings::read(&self.store.directory, self.store.id)
+    }
+
+    /// The folder of the store's storage, which this lock's holder writes and
+    /// which exists on disk only when this computer keeps the store. A write
+    /// to it holds the lock until the write ends.
+    pub fn kept_storage(&self) -> KeptStorage {
+        KeptStorage::of(self.storage.clone())
     }
 
     /// The canonical directory of the store this lock holds.
@@ -325,10 +358,14 @@ pub(crate) fn layout_lock(root: &Path) -> PathBuf {
 }
 
 #[cfg(any(test, feature = "test-utils"))]
-pub(crate) fn acquire(directory: &Path, id: StoreId) -> Result<StoreLock, StoreLockError> {
+pub(crate) fn acquire(
+    directory: &Path,
+    id: StoreId,
+    bugs: &crate::task::BugSinkRef,
+) -> Result<StoreLock, StoreLockError> {
     let directory = resolve_directory(directory)?;
     let file = registry::try_acquire(&directory, id, LockKind::Writer)?;
-    Ok(StoreLock { store: LockedStore { _file: file, directory, id } })
+    Ok(StoreLock::new(file, directory, id, bugs))
 }
 
 pub(crate) async fn acquire_for_open(
@@ -338,7 +375,7 @@ pub(crate) async fn acquire_for_open(
 ) -> Result<StoreLock, StoreLockError> {
     let directory = resolve_directory(directory)?;
     let file = registry::acquire_registered(&directory, id, LockKind::Writer, bugs).await?;
-    Ok(StoreLock { store: LockedStore { _file: file, directory, id } })
+    Ok(StoreLock::new(file, directory, id, bugs))
 }
 
 /// Take the writer lock of a closed store to read it, without waiting for

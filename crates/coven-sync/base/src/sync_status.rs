@@ -375,6 +375,7 @@ fn storage_names(failure: StorageFailure) -> Option<Named> {
         ProviderUnavailable
         | AccessNotRegistered { .. }
         | DropboxAppFolderNotShareable
+        | KeepingComputerOnly
         | CatchUpRequired
         | Network
         | Corrupted

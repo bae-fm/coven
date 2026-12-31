@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// The longest account or key id member access carries (D6).
 pub(crate) const MAX_TEXT: usize = 1024;
 
-/// An account to share with, or the id of a member's S3 key.
+/// How a member reaches the store's storage.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MemberAccess {
     /// The member's provider account email.
@@ -17,6 +17,9 @@ pub enum MemberAccess {
         /// Public identifier; never the secret access key.
         access_key_id: String,
     },
+    /// The member reaches the storage on the computer that keeps the store:
+    /// no account and no key stands for them (§20.1).
+    KeepingComputer,
 }
 
 /// `MemberAccess::from_columns` returns this error when a row holds both an
@@ -29,7 +32,8 @@ impl MemberAccess {
     /// The access the `account` and `access_key_id` columns of a
     /// `coven_members` row hold, from the columns themselves or from the
     /// text a JSON object of them holds (api.md E4): `None` when both are
-    /// NULL, as for the store's creator until Set up storage records theirs.
+    /// NULL, as for the store's creator until Set up storage records theirs,
+    /// and for a member of a store that a computer keeps.
     pub fn from_columns(
         account: Option<String>,
         access_key_id: Option<String>,
@@ -43,13 +47,15 @@ impl MemberAccess {
     }
 
     /// Whether both name the same credential: one account, compared without
-    /// case or surrounding space, or one S3 key id.
+    /// case or surrounding space, one S3 key id, or the one computer that
+    /// keeps the store.
     pub fn same_credential(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::ProviderAccount(a), Self::ProviderAccount(b)) => Self::same_account(a, b),
             (Self::S3AccessKey { access_key_id: a }, Self::S3AccessKey { access_key_id: b }) => {
                 a == b
             }
+            (Self::KeepingComputer, Self::KeepingComputer) => true,
             _ => false,
         }
     }
@@ -65,13 +71,14 @@ impl MemberAccess {
         account.trim().to_ascii_lowercase()
     }
 
-    /// Whether both are the same kind of access: provider accounts, or S3
-    /// keys.
+    /// Whether both are the same kind of access: provider accounts, S3 keys,
+    /// or the computer that keeps the store.
     pub fn same_kind(&self, other: &Self) -> bool {
         matches!(
             (self, other),
             (Self::ProviderAccount(_), Self::ProviderAccount(_))
                 | (Self::S3AccessKey { .. }, Self::S3AccessKey { .. })
+                | (Self::KeepingComputer, Self::KeepingComputer)
         )
     }
 }
@@ -93,12 +100,14 @@ impl Wire for MemberAccess {
                 1u8.put(out)?;
                 access_key_id.put(out)
             }
+            Self::KeepingComputer => 2u8.put(out),
         }
     }
     fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
         match u8::get(input)? {
             0 => Ok(Self::ProviderAccount(get_text(input)?)),
             1 => Ok(Self::S3AccessKey { access_key_id: get_text(input)? }),
+            2 => Ok(Self::KeepingComputer),
             tag => Err(Error::UnknownTag { field: "member access", tag }),
         }
     }

@@ -2,8 +2,8 @@
 
 use super::{
     http_client::HttpClient, oauth_folders::OAuthFolders, AccountWatch, DropboxName, DropboxShare,
-    DropboxShareJob, DropboxSharedFolder, DropboxStorage, OAuthSession, OneDriveStorage, S3Storage,
-    StorageFolder,
+    DropboxShareJob, DropboxSharedFolder, DropboxStorage, OAuthSession, OneDriveStorage,
+    OwnComputerStorage, S3Storage, StorageFolder,
 };
 use crate::{
     ProviderAuth, ProviderOps, S3Credentials, S3DetectionRun, S3DetectionRuns, StorageConfig,
@@ -236,6 +236,74 @@ impl ProviderConnector {
         super::empty_s3_bucket(config, credentials, self.clock.clone(), self.ids.clone(), http)
             .await
     }
+    /// The provider that `config` names, over the credentials `auth`, which
+    /// match it.
+    async fn provider(
+        &self,
+        config: StorageConfig,
+        auth: ProviderAuth,
+        cooldown: Arc<dyn crate::Cooldown>,
+    ) -> Result<Arc<dyn ProviderOps>, StorageError> {
+        // The folder on this computer needs no network client.
+        let auth = match (&config, auth) {
+            (StorageConfig::OwnComputer { key }, ProviderAuth::OwnComputer { storage, .. }) => {
+                return Ok(Arc::new(
+                    OwnComputerStorage::connect(
+                        *key,
+                        storage,
+                        self.clock.clone(),
+                        self.ids.clone(),
+                    )
+                    .await?,
+                ));
+            }
+            (StorageConfig::OwnComputer { .. }, ProviderAuth::AnotherComputer) => {
+                return Err(StorageFailure::KeepingComputerOnly.into());
+            }
+            (_, auth) => auth,
+        };
+        let provider = config.provider();
+        let http = self
+            .http
+            .clone()
+            .map_err(|source| super::http_client::tls_failure(provider, source))?;
+        let session = |tokens, custody| {
+            OAuthSession::new(provider, tokens, custody, self.clock.clone(), http.clone())
+        };
+        Ok(match (&config, auth) {
+            (StorageConfig::S3 { .. }, ProviderAuth::S3(credentials)) => Arc::new(S3Storage::new(
+                config,
+                credentials,
+                self.clock.clone(),
+                self.ids.clone(),
+                cooldown,
+                http.clone(),
+            )?),
+            (StorageConfig::Dropbox { .. }, ProviderAuth::OAuth { tokens, custody }) => {
+                let session = session(tokens, custody)?;
+                Arc::new(DropboxStorage::new(config, session)?)
+            }
+            (StorageConfig::OneDrive { .. }, ProviderAuth::OAuth { tokens, custody }) => {
+                let session = session(tokens, custody)?;
+                Arc::new(OneDriveStorage::new(config, session, self.ids.clone())?)
+            }
+            (StorageConfig::CloudKit { .. }, ProviderAuth::CloudKit) => {
+                #[cfg(target_vendor = "apple")]
+                {
+                    Arc::new(super::CloudKitStorage::new(config, self.ids.clone()).await?)
+                }
+                #[cfg(not(target_vendor = "apple"))]
+                {
+                    return Err(StorageFailure::ProviderUnavailable.into());
+                }
+            }
+            _ => {
+                return Err(StorageFailure::InvalidConfiguration
+                    .with_source("credentials do not match the provider"))
+            }
+        })
+    }
+
     async fn with_folders<T, F, Fut>(
         &self,
         auth: ProviderAuth,
@@ -419,46 +487,7 @@ impl StorageConnector for ProviderConnector {
     ) -> Result<Arc<StorageConnection>, StorageError> {
         crate::ConnectionCredentials { location: config.clone(), credentials: auth.credentials() }
             .validate()?;
-        let provider = config.provider();
-        let http = self
-            .http
-            .clone()
-            .map_err(|source| super::http_client::tls_failure(provider, source))?;
-        let session = |tokens, custody| {
-            OAuthSession::new(provider, tokens, custody, self.clock.clone(), http.clone())
-        };
-        let provider: Arc<dyn ProviderOps> = match (&config, auth) {
-            (StorageConfig::S3 { .. }, ProviderAuth::S3(credentials)) => Arc::new(S3Storage::new(
-                config,
-                credentials,
-                self.clock.clone(),
-                self.ids.clone(),
-                cooldown.clone(),
-                http.clone(),
-            )?),
-            (StorageConfig::Dropbox { .. }, ProviderAuth::OAuth { tokens, custody }) => {
-                let session = session(tokens, custody)?;
-                Arc::new(DropboxStorage::new(config, session)?)
-            }
-            (StorageConfig::OneDrive { .. }, ProviderAuth::OAuth { tokens, custody }) => {
-                let session = session(tokens, custody)?;
-                Arc::new(OneDriveStorage::new(config, session, self.ids.clone())?)
-            }
-            (StorageConfig::CloudKit { .. }, ProviderAuth::CloudKit) => {
-                #[cfg(target_vendor = "apple")]
-                {
-                    Arc::new(super::CloudKitStorage::new(config, self.ids.clone()).await?)
-                }
-                #[cfg(not(target_vendor = "apple"))]
-                {
-                    return Err(StorageFailure::ProviderUnavailable.into());
-                }
-            }
-            _ => {
-                return Err(StorageFailure::InvalidConfiguration
-                    .with_source("credentials do not match the provider"))
-            }
-        };
+        let provider = self.provider(config, auth, cooldown.clone()).await?;
         let connection = StorageConnection::with_gate(
             provider,
             device,

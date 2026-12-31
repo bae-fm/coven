@@ -81,6 +81,7 @@ async fn reset_through(
             super::provider_auth(
                 &data,
                 &sign_in.clone().map_or(SignInCustody::None, SignInCustody::Session),
+                KeptStorage::reading(&directory),
             )?,
             // The probe only reads, as this installation's device.
             directory.settings().map_err(CovenError::from)?.device_id,

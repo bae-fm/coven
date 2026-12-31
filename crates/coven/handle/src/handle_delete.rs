@@ -43,7 +43,8 @@ impl CovenHandle {
     /// its future. Closing the store while the removal is being published ends
     /// it there: the call fails `Unfinished`, and the deletion stays recorded.
     /// Only this device leaves: the person's restore code and S3 key in iCloud
-    /// Keychain stay for their other devices (§13.1).
+    /// Keychain stay for their other devices (§13.1). On the computer that
+    /// keeps the store the store's storage goes too (§20.3).
     ///
     /// `on_progress` is called on this task as the store's files are deleted:
     /// with their count as the deletion of files starts, and as they go (E1).

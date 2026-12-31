@@ -537,6 +537,7 @@ pub(crate) fn storage_clears(failure: StorageFailure) -> Clears {
         | ProviderUnavailable
         | MemberKeysMissing => Clears::ByPerson,
         DropboxAppFolderNotShareable
+        | KeepingComputerOnly
         | AlreadyExists
         | StoreExists
         | OwnLocationRequired

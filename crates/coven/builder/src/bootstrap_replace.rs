@@ -55,7 +55,7 @@ pub(crate) async fn restore_device(
     let code = coven_sync::read_restore_code(code)?;
     CodeError::require_store(store, code.store)?;
     let storage = RestoreStorage::decode(code.storage.as_bytes()).map_err(SyncError::from)?;
-    let (data, sign_in) = restore_connection(&builder, storage, s3_credentials)?;
+    let (data, sign_in) = restore_connection(&builder, store, storage, s3_credentials)?;
     let directory = builder.directories.store_dir(&store);
     let keychain = Arc::new(StoreKeychain::new(builder.keychain()?, store));
     // One identity session reads now and keeps the code's pair at publication.
@@ -153,7 +153,7 @@ pub(crate) async fn resume_replacement(
                     data.validate().map_err(SyncError::from)?;
                     (data, custody)
                 }
-                _ => (restore_connection(&builder, storage, None)?.0, SignInCustody::None),
+                _ => (restore_connection(&builder, store, storage, None)?.0, SignInCustody::None),
             };
             replace_installation(
                 builder,

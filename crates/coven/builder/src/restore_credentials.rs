@@ -2,11 +2,14 @@
 
 use super::*;
 
-/// The credentials for a restore code's `storage`. On S3 the key is the one
-/// the code carries, or else the one supplied beside it; a code that carries
-/// a key takes no second one.
+/// The credentials for the `storage` of a restore code of `store`. On S3 the
+/// key is the one the code carries, or else the one supplied beside it; a
+/// code that carries a key takes no second one. For a store that a computer
+/// keeps, the pair is the one in this device's custody, which only that
+/// computer has.
 pub(super) fn restore_connection(
     builder: &CovenBuilder,
+    store: StoreId,
     storage: RestoreStorage,
     s3_credentials: Option<S3Credentials>,
 ) -> Result<(ConnectionCredentials, Option<Arc<SessionSignIn>>), BootstrapError> {
@@ -38,7 +41,10 @@ pub(super) fn restore_connection(
             .into())
         }
         (CloudProvider::CloudKit, None) => StorageCredentials::CloudKit,
-        (_, None) => {
+        (CloudProvider::OwnComputer, None) => {
+            StorageCredentials::OwnComputer(own_computer_access(builder, store, &location)?)
+        }
+        (CloudProvider::Dropbox | CloudProvider::OneDrive, None) => {
             let (data, held) = held_connection(builder, location)?;
             return Ok((data, Some(held)));
         }
@@ -46,4 +52,21 @@ pub(super) fn restore_connection(
     let data = ConnectionCredentials { location, credentials };
     data.validate().map_err(SyncError::from)?;
     Ok((data, None))
+}
+
+/// This device's access to `store`, which the computer that `location` names
+/// keeps: the pair in this device's custody, when it is that computer's.
+fn own_computer_access(
+    builder: &CovenBuilder,
+    store: StoreId,
+    location: &StorageConfig,
+) -> Result<OwnComputerAccess, BootstrapError> {
+    let StorageConfig::OwnComputer { key } = location else {
+        unreachable!("the location's provider is a computer")
+    };
+    let held = StoreKeychain::new(builder.keychain()?, store)
+        .storage_credentials()?
+        .map(|bytes| StorageCredentials::decode(bytes.as_bytes()).map_err(SyncError::from))
+        .transpose()?;
+    Ok(OwnComputerAccess::held(held, key))
 }

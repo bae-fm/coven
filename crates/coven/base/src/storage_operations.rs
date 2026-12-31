@@ -118,11 +118,12 @@ impl StorageConnections {
     ) -> Result<AccessKeyUsed, UseAccessKeyError> {
         self.call(move |owner| async move {
             let next = owner.codes.s3_connection(key.clone()).await?;
+            let auth = owner.codes.provider_auth(next.credentials.clone()).await?;
             let checked = owner
                 .connector
                 .connect(
                     next.location.clone(),
-                    owner.codes.provider_auth(next.credentials.clone()),
+                    auth,
                     owner.device,
                     owner.state.clone(),
                     owner.waits.clone(),

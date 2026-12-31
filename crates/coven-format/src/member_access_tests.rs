@@ -14,7 +14,7 @@ fn decode(bytes: &[u8]) -> Result<MemberAccess, Error> {
 }
 
 #[test]
-fn both_kinds_of_access_round_trip() {
+fn each_kind_of_access_round_trips() {
     let key = MemberAccess::S3AccessKey { access_key_id: "key".into() };
     let bytes = encode(&key).unwrap();
     assert_eq!(decode(&bytes).unwrap(), key);
@@ -23,6 +23,9 @@ fn both_kinds_of_access_round_trip() {
     }
     let account = MemberAccess::ProviderAccount("ana@example.test".into());
     assert_eq!(decode(&encode(&account).unwrap()).unwrap(), account);
+    assert_eq!(encode(&MemberAccess::KeepingComputer).unwrap(), [2]);
+    assert_eq!(decode(&[2]).unwrap(), MemberAccess::KeepingComputer);
+    assert!(decode(&[2, 0]).is_err());
 }
 
 #[test]
@@ -33,8 +36,8 @@ fn a_key_id_is_bounded_and_the_kind_tagged() {
         Err(Error::Limit { field: "member access", actual: 1025, maximum: 1024 })
     ));
     let mut bytes = encode(&MemberAccess::S3AccessKey { access_key_id: "key".into() }).unwrap();
-    bytes[0] = 2;
-    assert!(matches!(decode(&bytes), Err(Error::UnknownTag { field: "member access", tag: 2 })));
+    bytes[0] = 3;
+    assert!(matches!(decode(&bytes), Err(Error::UnknownTag { field: "member access", tag: 3 })));
 }
 
 #[test]

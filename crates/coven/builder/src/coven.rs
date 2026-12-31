@@ -339,7 +339,9 @@ impl Coven {
     /// whole: both installations, the replacement's directory and record,
     /// and this device's entries, which by then may name either device.
     /// Refused while a writer, read-only handle, file stream or a running
-    /// replacement remains; storage is untouched. A handle of it in this
+    /// replacement remains. Storage on a cloud provider stays as it is. On
+    /// the computer that keeps the store the call deletes the store's storage
+    /// with the directory (§20.3). A handle of it in this
     /// process that is closing, or whose last clone was dropped, is waited
     /// for. Its first step renames the store's directory, which hides the
     /// store and records the deletion: one that stops part way, a crash

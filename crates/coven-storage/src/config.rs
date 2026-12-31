@@ -13,6 +13,9 @@ pub enum CloudProvider {
     OneDrive,
     /// iCloud through coven-storage's native Apple-platform adapter.
     CloudKit,
+    /// A computer of the person who set up the store, which keeps the
+    /// storage in a folder on its disk.
+    OwnComputer,
 }
 
 // `coven_sync_status.provider` holds a provider by its name (api.md E4).
@@ -21,17 +24,21 @@ coven_foundation::column_names!(CloudProvider, "provider", {
     Dropbox => "Dropbox",
     OneDrive => "OneDrive",
     CloudKit => "CloudKit",
+    OwnComputer => "OwnComputer",
 });
 
 impl CloudProvider {
     /// Instructions for cutting off a removed device's provider access (§14.2).
     /// This depends on the provider kind, not on a connected account or request.
     /// None on S3: the member's other devices share the key, which stays theirs.
+    /// None on a person's own computer: no provider gave a device access to it.
     pub fn sign_out(self) -> Option<crate::ProviderSignOut> {
         match self {
-            Self::S3 => None,
+            Self::S3 | Self::OwnComputer => None,
             Self::CloudKit => Some(crate::ProviderSignOut::RemoveFromAppleAccount),
-            provider => Some(crate::ProviderSignOut::RemoveAppAccess { provider }),
+            Self::Dropbox | Self::OneDrive => {
+                Some(crate::ProviderSignOut::RemoveAppAccess { provider: self })
+            }
         }
     }
 
@@ -95,6 +102,12 @@ pub enum StorageConfig {
         /// Custom zone containing the store.
         zone: String,
     },
+    /// A folder in the store's own directory on the computer that keeps the
+    /// store. Setup makes the folder and the computer's key pair.
+    OwnComputer {
+        /// The public key of the computer that keeps the store.
+        key: coven_crypto::ComputerKey,
+    },
 }
 
 /// A Dropbox shared folder's or a OneDrive folder's name and web address,
@@ -144,9 +157,9 @@ impl StorageConfig {
                 Self::OneDrive { drive_id: bd, folder_id: bf, .. },
             ) => ad == bd && af == bf,
             // These providers carry no account label.
-            (Self::S3 { .. }, Self::S3 { .. }) | (Self::CloudKit { .. }, Self::CloudKit { .. }) => {
-                self == other
-            }
+            (Self::S3 { .. }, Self::S3 { .. })
+            | (Self::CloudKit { .. }, Self::CloudKit { .. })
+            | (Self::OwnComputer { .. }, Self::OwnComputer { .. }) => self == other,
             _ => false,
         }
     }
@@ -166,7 +179,8 @@ impl StorageConfig {
     /// Whether every member reaches the whole location, so it holds one
     /// store, which the location marker at its root names (§20.3): a
     /// Dropbox shared folder, a OneDrive folder, or an S3 bucket. Nobody else
-    /// reaches the Dropbox App folder, and a CloudKit store's zone is its own.
+    /// reaches the Dropbox App folder, a CloudKit store's zone is its own, and
+    /// a kept store's folder is inside that store's directory.
     pub fn holds_one_store(&self) -> bool {
         match self {
             Self::S3 { .. } | Self::OneDrive { .. } => true,
@@ -174,7 +188,7 @@ impl StorageConfig {
                 crate::DropboxLocation::SharedFolder { .. } => true,
                 crate::DropboxLocation::AppFolder => false,
             },
-            Self::CloudKit { .. } => false,
+            Self::CloudKit { .. } | Self::OwnComputer { .. } => false,
         }
     }
 
@@ -183,7 +197,7 @@ impl StorageConfig {
         match self {
             Self::Dropbox { location, .. } => Some(crate::OAuthAccess::Dropbox(location.access())),
             Self::OneDrive { .. } => Some(crate::OAuthAccess::OneDrive),
-            Self::S3 { .. } | Self::CloudKit { .. } => None,
+            Self::S3 { .. } | Self::CloudKit { .. } | Self::OwnComputer { .. } => None,
         }
     }
     /// The provider of this location.
@@ -193,6 +207,7 @@ impl StorageConfig {
             Self::Dropbox { .. } => CloudProvider::Dropbox,
             Self::OneDrive { .. } => CloudProvider::OneDrive,
             Self::CloudKit { .. } => CloudProvider::CloudKit,
+            Self::OwnComputer { .. } => CloudProvider::OwnComputer,
         }
     }
 
@@ -239,6 +254,8 @@ impl StorageConfig {
                 vec![drive_id, folder_id]
             }
             Self::CloudKit { container, owner, zone } => vec![container, owner, zone],
+            // The key's type refuses a malformed key.
+            Self::OwnComputer { key: _ } => vec![],
         };
         if fields.iter().any(|value| value.trim().is_empty() || value.chars().any(char::is_control))
         {
@@ -255,6 +272,7 @@ const S3: u8 = 0;
 const DROPBOX: u8 = 1;
 const ONEDRIVE: u8 = 2;
 const CLOUDKIT: u8 = 3;
+const OWN_COMPUTER: u8 = 4;
 
 impl StorageConfig {
     /// Pack this location's fields into a code's storage part.
@@ -290,6 +308,10 @@ impl StorageConfig {
                 out.text(container)?;
                 out.text(owner)?;
                 out.text(zone)
+            }
+            Self::OwnComputer { key } => {
+                out.u8(OWN_COMPUTER)?;
+                key.as_bytes().iter().try_for_each(|byte| out.u8(*byte))
             }
         }
     }
@@ -332,6 +354,16 @@ impl StorageConfig {
                 owner: input.text("owner")?,
                 zone: input.text("zone")?,
             },
+            OWN_COMPUTER => {
+                let mut key = [0; 32];
+                for byte in &mut key {
+                    *byte = input.u8()?;
+                }
+                Self::OwnComputer {
+                    key: coven_crypto::ComputerKey::from_bytes(key)
+                        .map_err(|error| crate::StorageFailure::Encoding.with_source(error))?,
+                }
+            }
             tag => return Err(FieldError::UnknownTag { field: "provider", tag }.into()),
         };
         location.validate()?;

@@ -23,6 +23,9 @@ pub(crate) enum Left {
     /// parts it owns.
     #[cfg(target_vendor = "apple")]
     CloudKitRoot(String),
+    /// The file that collects a session's parts on the computer that keeps
+    /// the store: its name in the store's storage folder.
+    OwnComputerSession(String),
     /// A session of the deterministic provider.
     #[cfg(any(test, feature = "test-utils"))]
     Memory(u64),
@@ -34,7 +37,11 @@ impl LeftUpload {
     pub(crate) fn request(&self) -> RequestKind {
         match self.0 {
             Left::Staged(_) | Left::Probe(_) => RequestKind::Delete,
-            _ => RequestKind::Upload,
+            Left::S3Multipart { .. } | Left::OwnComputerSession(_) => RequestKind::Upload,
+            #[cfg(target_vendor = "apple")]
+            Left::CloudKitRoot(_) => RequestKind::Upload,
+            #[cfg(any(test, feature = "test-utils"))]
+            Left::Memory(_) => RequestKind::Upload,
         }
     }
 }

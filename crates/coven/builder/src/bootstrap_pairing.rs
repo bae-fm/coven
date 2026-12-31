@@ -30,7 +30,7 @@ pub async fn join_with_pairing(
     check_cancel(&cancel)?;
     let code = coven_sync::read_pairing_code(code)?;
     let storage = RestoreStorage::decode(code.storage.as_bytes()).map_err(SyncError::from)?;
-    let (data, sign_in) = restore_connection(&builder, storage, s3_credentials)?;
+    let (data, sign_in) = restore_connection(&builder, code.store, storage, s3_credentials)?;
     let sign_in = sign_in.map_or(SignInCustody::None, SignInCustody::Session);
     Box::pin(bootstrap_device(
         builder,
@@ -120,8 +120,10 @@ pub(super) async fn handed_over(
         );
         let state = Arc::new(SequenceState::new());
         let mut connecting = data.clone();
+        let kept = database.kept_storage().map_err(CovenError::from)?;
         let storage: Arc<dyn Storage> =
-            connect_storage(builder, &mut connecting, &sign_in, device, &state, &waits).await?;
+            connect_storage(builder, kept, &mut connecting, &sign_in, device, &state, &waits)
+                .await?;
         if !ask.publish(storage.as_ref()).await? {
             return Ok(None);
         }

@@ -20,8 +20,8 @@ use super::{
     lock,
     protection::Protection,
     settings, BootstrapDirectoryError, BootstrapStore, DeviceReset, DirectoryCreationError,
-    FileError, Registration, ReplacedBy, ReplacementPhase, ReplacementRecord, StoreDir,
-    StoreDirAccess, StoreLock, StoreLockError,
+    FileError, KeptStorage, Registration, ReplacedBy, ReplacementPhase, ReplacementRecord,
+    StoreDir, StoreDirAccess, StoreLock, StoreLockError,
 };
 use crate::id_source::{IdSource, StoreId};
 use crate::locks::lock_unpoisoned;
@@ -89,6 +89,14 @@ impl ReplacementStore {
                 self.bugs.clone(),
             ),
         }
+    }
+
+    /// The store's storage, when this computer keeps it (Appendix E.13): it
+    /// stays where it is, and the new installation loads from it under the
+    /// writer lock this replacement holds. `None` once the new installation
+    /// has swapped in, whose database then holds the lock.
+    pub fn kept_storage(&self) -> Option<KeptStorage> {
+        lock_unpoisoned(&self.writer).as_ref().map(StoreLock::kept_storage)
     }
 
     /// The replaced installation's database: in place while the new one

@@ -78,6 +78,31 @@ pub enum StorageCredentials {
     OAuth(OAuthTokens),
     /// CloudKit uses the Apple account through the built-in native adapter.
     CloudKit,
+    /// What this device has for a store that a computer keeps.
+    OwnComputer(OwnComputerAccess),
+}
+
+/// What a device has for a store that a computer keeps (§20.1).
+#[derive(Clone, Serialize, Deserialize)]
+pub enum OwnComputerAccess {
+    /// This device is the computer that keeps the store: it has the pair
+    /// whose public half is the store's location.
+    Keeping(coven_crypto::ComputerKeys),
+    /// Another device, which has no way to the folder.
+    Elsewhere,
+}
+
+impl OwnComputerAccess {
+    /// This device's access to the store kept at `key`, from the credentials
+    /// that its custody has for the store.
+    pub fn held(custody: Option<StorageCredentials>, key: &coven_crypto::ComputerKey) -> Self {
+        match custody {
+            Some(StorageCredentials::OwnComputer(Self::Keeping(keys))) if keys.public() == *key => {
+                Self::Keeping(keys)
+            }
+            _ => Self::Elsewhere,
+        }
+    }
 }
 
 impl StorageCredentials {

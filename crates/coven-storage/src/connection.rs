@@ -149,14 +149,16 @@ impl<P: ProviderOps + ?Sized> StorageConnection<P> {
     }
 
     /// An account change: grants and revocations wait out a provider's
-    /// cooldown and are counted, except on S3, whose answers are console
-    /// instructions that make no request.
+    /// cooldown and are counted, except where the answer makes no request:
+    /// S3's are console instructions, and a store that a computer keeps
+    /// refuses.
     async fn account_change<T>(
         &self,
         change: impl std::future::Future<Output = Result<T, StorageError>>,
     ) -> Result<T, StorageError> {
-        if self.config().provider() == CloudProvider::S3 {
-            return change.await;
+        match self.config().provider() {
+            CloudProvider::S3 | CloudProvider::OwnComputer => return change.await,
+            CloudProvider::Dropbox | CloudProvider::OneDrive | CloudProvider::CloudKit => {}
         }
         self.cooling()?;
         let result = self.send(RequestKind::Account, 0, change).await;
@@ -341,7 +343,7 @@ impl<P: ProviderOps + ?Sized> StorageConnection<P> {
                 session.check(&config)?;
                 part
             }
-            CloudProvider::Dropbox | CloudProvider::OneDrive => {
+            CloudProvider::Dropbox | CloudProvider::OneDrive | CloudProvider::OwnComputer => {
                 session.check(&config)?;
                 session.next_part(bytes.len())?
             }

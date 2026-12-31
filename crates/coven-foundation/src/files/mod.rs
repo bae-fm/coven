@@ -18,6 +18,7 @@ mod file_reader;
 mod flush_batch;
 mod folder_copy;
 mod held_open;
+mod kept_storage;
 mod layout;
 mod lock;
 mod lock_registry;
@@ -68,6 +69,11 @@ pub use flush_batch::measurement::staged_batch_cost;
 pub use flush_batch::FlushHook;
 pub use flush_batch::{FlushBatch, Flushed};
 pub use folder_copy::{CopyFolder, CopyPathError, CopyPlan, CopyWriter, MadeFolder, RecordedCopy};
+pub use kept_storage::{
+    KeptEntry, KeptFile, KeptFiles, KeptStorage, KeptStorageError, KeptStorageSize, Publication,
+};
+#[cfg(any(test, feature = "test-utils"))]
+pub use kept_storage::{KeptStorageHook, KeptStorageStep};
 pub use layout::{ListedDirectory, StoreDirectories};
 #[cfg(any(test, feature = "test-utils"))]
 pub use lock::{bootstrap_lock, cache_writes_lock, writer_lock};

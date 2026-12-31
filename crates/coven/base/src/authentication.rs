@@ -43,7 +43,9 @@ pub async fn label_location(
         | crate::StorageConfig::OneDrive { account_label, .. } => {
             *account_label = Some(connector.account_label(auth, cooldown).await?);
         }
-        crate::StorageConfig::S3 { .. } | crate::StorageConfig::CloudKit { .. } => {}
+        crate::StorageConfig::S3 { .. }
+        | crate::StorageConfig::CloudKit { .. }
+        | crate::StorageConfig::OwnComputer { .. } => {}
     }
     Ok(location)
 }

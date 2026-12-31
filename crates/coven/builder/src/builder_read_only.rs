@@ -1,6 +1,7 @@
 //! Open a store for reading only, beside a handle that has it open.
 
 use super::*;
+use coven_foundation::files::KeptStorage;
 
 impl CovenBuilder {
     /// Opens the store for reading only, alongside a handle that has it open.
@@ -48,10 +49,11 @@ impl CovenBuilder {
         coven_sync::record_read_only_location(&database, location)?;
         let storage: Option<Arc<dyn Storage>> = match data {
             Some(data) => {
+                let kept = KeptStorage::reading(&directory);
                 let storage = connector
                     .connect(
                         data.location,
-                        coven_storage::ProviderAuth::new(data.credentials, credentials),
+                        coven_storage::ProviderAuth::new(data.credentials, credentials, kept),
                         device,
                         Arc::new(crate::NoPublications),
                         waits.clone(),

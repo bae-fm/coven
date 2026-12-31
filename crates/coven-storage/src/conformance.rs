@@ -370,10 +370,12 @@ impl Conformance {
             storage.finish_upload(&mut ready).await.err().unwrap(),
             storage.abort_upload(&pending).await.err().unwrap(),
         ];
-        if !matches!(storage.config().provider(), CloudProvider::S3 | CloudProvider::OneDrive) {
+        // Where beginning a session makes no request, nothing refuses it.
+        let provider = storage.config().provider();
+        if matches!(provider, CloudProvider::Dropbox | CloudProvider::CloudKit) {
             errors.push(storage.begin_upload(&path, 4).await.err().unwrap());
         }
-        if storage.config().provider() != CloudProvider::S3 {
+        if !matches!(provider, CloudProvider::S3 | CloudProvider::OwnComputer) {
             errors.push(storage.grant_access("member").await.err().unwrap());
             errors.push(storage.revoke_access("member").await.err().unwrap());
         }

@@ -1,7 +1,8 @@
 # Threat model
 
 coven has no server. A store's data lives in the household's own cloud storage,
-and every member's devices hold the store key. This page says, for each party,
+or on a computer of the household's that keeps the store, and every member's
+devices hold the store key. This page says, for each party,
 what coven defends against and what it doesn't, so the line between coven's
 job and the household's is written down.
 

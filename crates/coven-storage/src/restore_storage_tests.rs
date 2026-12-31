@@ -76,6 +76,9 @@ fn locations() -> Vec<StorageConfig> {
             owner: "_0123456789abcdef".into(),
             zone: "store".into(),
         },
+        StorageConfig::OwnComputer {
+            key: coven_crypto::ComputerKeys::generate().unwrap().public(),
+        },
     ]
 }
 
@@ -181,6 +184,8 @@ fn the_layout_is_the_providers_tag_then_its_own_fields() {
         }),
         b"\x02\0\0\0\x01d\0\0\0\x01f\0"
     );
+    let key = coven_crypto::ComputerKeys::generate().unwrap().public();
+    assert_eq!(packed(StorageConfig::OwnComputer { key }), [&[4][..], key.as_bytes()].concat());
 }
 
 #[test]

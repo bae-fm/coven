@@ -17,6 +17,7 @@ import CovenStorage.Examples
 import CovenStorage.RowAuthorship
 import CovenStorage.CellProof
 import CovenStorage.CopyPublication
+import CovenStorage.FolderPublication
 import CovenStorage.FloorUpload
 import CovenStorage.FloorPointer
 import CovenStorage.UploadSession

@@ -42,6 +42,14 @@ impl StoreDatabase {
         Ok(guard.as_ref().ok_or(DbError::StoreClosed)?.access.device)
     }
 
+    /// The folder of the store's storage, which exists on disk only when this
+    /// computer keeps the store (§20.3). The writer lock this
+    /// database holds is the folder's too.
+    pub fn kept_storage(&self) -> Result<coven_foundation::files::KeptStorage, DbError> {
+        let inner = read_unpoisoned(&self.inner);
+        Ok(inner.as_ref().ok_or(DbError::StoreClosed)?.access.lock.kept_storage())
+    }
+
     /// Store members and every device they registered, from the committed
     /// sequence prefix (E9). `subscribe_members` runs the same query.
     pub async fn members(&self) -> Result<Vec<coven_database_domains::MemberInfo>, DbError> {

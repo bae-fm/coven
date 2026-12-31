@@ -275,7 +275,7 @@ reads.
 | `Unique` | `terms:[text] \| predicate:Option<text>` | Nonempty terms. Each term is a column or an expression, as written. Terms and predicates use `text`, not `name`. |
 | `ColumnValue` | `value:Value \| parents:map<ForeignKey, Parent>` | A cell's value, and the parent each reference through it names. |
 | `MemberKeys` | `signing:SigningKey \| sealing:SealingKey` | A member's public pair, independent of `MemberId`. |
-| `MemberAccess` | `0 \| account:text`, or `1 \| access_key_id:text` | A provider account, or the public id of an S3 key made in the provider's console. Each text at most 1,024 UTF-8 bytes. |
+| `MemberAccess` | `0 \| account:text`, `1 \| access_key_id:text`, or `2` | A provider account, the public id of an S3 key made in the provider's console, or the computer that keeps the store. Each text at most 1,024 UTF-8 bytes. |
 
 ### Examples
 
@@ -2357,12 +2357,49 @@ marker is the same object at the bucket's root.
   signature. It has no `kind | version` prefix (D1).
 - Its path has no store prefix.
 - It exists only in a location that holds one store: a Dropbox shared folder, a
-  OneDrive folder, or an S3 bucket. A Dropbox App folder has none.
+  OneDrive folder, or an S3 bucket. A Dropbox App folder has none, and neither
+  has the folder of a store that a computer keeps, which is inside that store's
+  own directory (§20.3).
 - First setup alone creates it. Reconnect, restore and join require an exact
   match of its bytes (§20.3).
 - It is never replaced or deleted, including by local store deletion. Only the
   development tool `empty_s3_bucket`, which empties a whole bucket, removes it
   ([api.md E14](api.md#e14-development-tools)).
+
+### The files of a store that a computer keeps
+
+A cloud provider keeps an object's time and revision beside its bytes. A file
+system has no such place that one step changes together with the bytes. So the
+computer that keeps a store puts a record of 52 bytes in front of each object in
+its file ([Appendix E.13](coven.md#e13-the-keeping-computer)). The file's name is
+the object's path inside the store's `storage` folder.
+
+```
+kind        8 bytes   63 6F 76 65 6E 6F 62 01   "covenob", then the layout's version
+seconds     u64       when the object was published, since the Unix epoch
+nanos       u32       below 1,000,000,000
+object      uuid      the object's id, which a replacement keeps
+revision    uuid      new with each replacement
+bytes       the rest of the file
+```
+
+*Example.* Household's floor pointer, replaced on 2027-01-15 at 08:00:00.5 UTC,
+starts with:
+
+```
+63 6F 76 65 6E 6F 62 01                             kind
+00 00 00 00 6B 49 D2 00                             1,800,000,000 seconds
+1D CD 65 00                                         500,000,000 nanoseconds
+```
+
+- The record is no part of the object: a status gives the size without it, and
+  a range counts from the byte after it.
+- A file shorter than its record, or of another kind, is a failure of the read,
+  never an absent object.
+- The file of an upload session (`.coven-uploads`) has 52 bytes of room in
+  front, which publication fills with the record.
+- `.coven-staged`, beside the store's id in the folder, is for files that have
+  no name yet. No path of an object starts with it.
 
 ---
 
@@ -2837,6 +2874,7 @@ more byte says whether a key follows.
 | 1 | Dropbox | `0` for the App folder, or `1 \| namespace_id:text` for a shared folder; then `account_label:Option<text>` |
 | 2 | OneDrive | `drive_id:text \| folder_id:text \| account_label:Option<text>` |
 | 3 | CloudKit | `container:text \| owner:text \| zone:text` |
+| 4 | A computer that keeps the store | `key:32 bytes`, the computer's Ed25519 public key |
 
 - `endpoint` is the URL as it serializes itself: `https://s3.example.net/`, with
   its slash. A reader refuses any other spelling, so a location has one
@@ -2844,6 +2882,7 @@ more byte says whether a key follows.
 - `S3Profile` is `0 | name:u8` for a catalogued service, or `1 | settings:u16`
   for custom settings (Appendix E.3). The names are 0 AWS, 1 GCS, 2 R2,
   3 RustFS, 4 SeaweedFS, 5 Ceph RGW and 6 Versity Gateway.
+- A reader refuses a `key` that is no Ed25519 public key.
 - The account label only tells the person which account it is. It never
   routes or authorizes.
 - A reader checks the location as setup checks one: an empty bucket, a
@@ -2865,7 +2904,9 @@ bits are zero.
 | 10 | response headers | 0 S3, 1 Google |
 | 11 | reads request checksums | 0 no, 1 yes |
 
-**After the location** comes what the code's provider needs, and nothing else:
+**After the location** comes what the code's provider needs, and nothing else. A
+code for a store that a computer keeps ends with the location. Such a store has
+no invite, since another device can't connect to it (§20.2).
 
 | Code | S3 | Dropbox | OneDrive | CloudKit |
 | --- | --- | --- | --- | --- |

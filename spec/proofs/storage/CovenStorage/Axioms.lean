@@ -221,6 +221,24 @@ import CovenStorage
 #print axioms CovenStorage.CopyPublication.Recorded.shared_temporary_both_stored
 #print axioms CovenStorage.CopyPublication.Recorded.initiation_reply_loss_keeps_identity
 #print axioms CovenStorage.CopyPublication.Recorded.unrecorded_initiation_strands
+#print axioms CovenStorage.FolderPublication.empty_good
+#print axioms CovenStorage.FolderPublication.change_good
+#print axioms CovenStorage.FolderPublication.step_good
+#print axioms CovenStorage.FolderPublication.steps_good
+#print axioms CovenStorage.FolderPublication.answered_is_kept
+#print axioms CovenStorage.FolderPublication.unflushed_unanswered
+#print axioms CovenStorage.FolderPublication.step_keeps_object
+#print axioms CovenStorage.FolderPublication.answered_object_stays
+#print axioms CovenStorage.FolderPublication.answered_create_refused
+#print axioms CovenStorage.FolderPublication.step_keeps_revision
+#print axioms CovenStorage.FolderPublication.answered_revision_never_back
+#print axioms CovenStorage.FolderPublication.create_is_one_step
+#print axioms CovenStorage.FolderPublication.replace_is_one_step
+#print axioms CovenStorage.FolderPublication.loss_is_before_or_after
+#print axioms CovenStorage.FolderPublication.failed_flush_settles
+#print axioms CovenStorage.FolderPublication.early_answer_splits_history
+#print axioms CovenStorage.FolderPublication.open_without_flush_loses_name
+#print axioms CovenStorage.FolderPublication.early_answer_goes_back
 
 #print axioms CovenStorage.FloorUpload.stale_keeps_floor
 #print axioms CovenStorage.FloorUpload.stored_whole

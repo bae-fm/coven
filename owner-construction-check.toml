@@ -103,6 +103,9 @@ capability_types = [
     "coven_foundation::files::lock::StoreReadLock",
     "coven_foundation::files::lock::ClosedStoreLock",
     "coven_foundation::files::lock::StoreDeletionLock",
+    # The folder of the store's storage on the computer that keeps it, which
+    # each connection of the open store shares (Appendix E.13).
+    "coven_foundation::files::kept_storage::KeptStorage",
     "coven_crypto::custody::keychain::Keychain",
     "coven_crypto::custody::keychain::StoreKeychain",
     "coven_crypto::custody::person_entries::PersonEntries",
@@ -174,6 +177,7 @@ construction_only_capability_types = [
     "coven_foundation::files::lock::StoreLock",
     "coven_foundation::files::lock::StoreReadLock",
     "coven_foundation::files::lock::ClosedStoreLock",
+    "coven_foundation::files::kept_storage::KeptStorage",
     "coven_foundation::files::atomic_file::AtomicFile",
     "coven_foundation::clock::ClockRef",
     "coven_foundation::id_source::IdSourceRef",
@@ -236,6 +240,8 @@ task_types = [
     # requests, which its steps draw on and then the connection it makes for
     # its own requests (§20.8).
     "coven_storage::setup_waits::SetupWaits",
+    # What one connection is made with, from custody to the connector.
+    "coven_storage::token_custody::ProviderAuth",
     # How the authorizer judges the SQL of one scope: coven's own, a
     # write's, a bulk write's, the local scope's, one step's or one read's,
     # the reads one statement makes while it is prepared, and the statement
@@ -261,6 +267,11 @@ task_types = [
     "coven_sync_files::files::file_read::OpenFile",
     "coven_database_domains::files::file_ref::local_file::LocalFileReader",
     "coven_foundation::files::atomic_file::LockedWriter",
+    # One call's turn with the folder of the store's storage on the computer
+    # that keeps it, and one file being written there, which each keep the
+    # store's lock taken until they end (Appendix E.13).
+    "coven_foundation::files::kept_storage::KeptFiles",
+    "coven_foundation::files::kept_storage::KeptFile",
     # The files one commit records, and each folder they were made in,
     # until the flush before that commit (Appendix C.3).
     "coven_foundation::files::flush_batch::FlushBatch",
@@ -515,6 +526,8 @@ task_types = [
     "coven_database_domains::history::write_sources::PreWrite",
     # One read's body, counted in its connection's request totals.
     "coven_storage::object_stream::CountedBody",
+    # One read of an object's file on the computer that keeps the store.
+    "coven_storage::providers::own_computer::object::FileBody",
 ]
 internal_dependency_types = ["sqlive::connection::HostSql"]
 closed_session_types = [
@@ -623,6 +636,9 @@ closed_session_types = [
 # Marks a store closing when its owner's scope ends, without holding its
 # lock, so a reopen in this process waits for its release (F.4).
 "coven_foundation::files::lock_registry::StoreClosingGuard" = "coven_foundation::files::lock_registry::LockRegistration"
+# The size of the storage folder on the computer that keeps the store, after
+# each change of the folder, for the database that records it (Appendix E.13).
+"coven_foundation::files::kept_storage::KeptStorageSize" = "coven_foundation::files::kept_storage::KeptStorage"
 # One input object's reading: every retained input of that object shares it,
 # and the input database keeps its bytes while any does.
 "coven_database_owners::database::input_database::InputRead" = "coven_database_owners::database::input_database::InputDatabase"
@@ -1434,8 +1450,13 @@ tables = [
 # A replacement composes the new installation beside the old one, holding
 # the store's writer lock until it is in place.
 "crates/coven-foundation/src/files/replacement.rs" = ["begin"]
+# What the connections of one process share of the store's storage folder:
+# the store's writer lock makes it, and so does each read-only open, which
+# reads beside that lock (Appendix E.13).
+"crates/coven-foundation/src/files/kept_storage.rs" = ["StorageFolder::new", "KeptStorage::reading"]
 # A store's writer, reader or bootstrap lock, taken through the registry.
 "crates/coven-foundation/src/files/lock.rs" = [
+    "StoreLock::new",
     "acquire_for_open",
     # The writer lock a read of a closed store holds (api.md E1).
     "acquire_closed",
@@ -1643,6 +1664,7 @@ tables = [
 "crates/coven-storage/src/providers/connector.rs" = [
     "ProviderConnector::with_folders",
     "ProviderConnector::connect",
+    "ProviderConnector::provider",
     # A new store's check of its location reaches it with setup's
     # credentials before any connection exists, as S3's own-bucket check
     # does (§20.3).
@@ -1669,6 +1691,12 @@ tables = [
 "crates/coven-storage/src/transfer_budget.rs" = ["TransferBudget::new"]
 "crates/coven-storage/src/providers/oauth_folders.rs" = ["OAuthFolders::new"]
 "crates/coven-storage/src/providers/cloudkit.rs" = ["CloudKitStorage::new"]
+# The storage on the computer that keeps the store. Its file work runs on a
+# blocking task to its end, also once its caller stops waiting.
+"crates/coven-storage/src/providers/own_computer.rs" = [
+    "OwnComputerStorage::connect",
+    "OwnComputerStorage::run",
+]
 "crates/coven-storage/src/providers/dropbox.rs" = ["DropboxStorage::new"]
 "crates/coven-storage/src/providers/oauth.rs" = [
     "OAuthFlow::new",
@@ -1781,6 +1809,9 @@ tables = [
 # The development tool's entry point builds the production connector from the
 # app's clock and id source (api.md E14).
 "crates/coven/base/src/dev_tools.rs" = ["empty_s3_bucket"]
+# Making the storage folder runs on a blocking task to its end, also once
+# setup's caller stops waiting (§20.3).
+"crates/coven/base/src/storage_setup_own_computer.rs" = ["make_folder"]
 "crates/coven/builder/src/bootstrap.rs" = [
     "bootstrap_device",
     "prepare_and_load",
@@ -1823,7 +1854,12 @@ tables = [
     "InviteJoin::admit",
 ]
 # Restore connects through the builder's held sign-in.
-"crates/coven/builder/src/restore_credentials.rs" = ["restore_connection"]
+"crates/coven/builder/src/restore_credentials.rs" = [
+    "restore_connection",
+    # The pair in this device's custody, when this computer keeps the store
+    # (§20.2).
+    "own_computer_access",
+]
 # A join keeps its sign-in in the device custody it composes for the store,
 # beside its saved code (§13.2).
 "crates/coven/builder/src/bootstrap_authentication.rs" = [
@@ -1949,7 +1985,12 @@ tables = [
 # A store's setup runs and location record are made with its connections.
 # Undoing a cut setup's local state runs on the blocking pool to its end
 # (E15).
-"crates/coven/base/src/storage_setup_run.rs" = ["SetupRuns::new", "settle_opened"]
+"crates/coven/base/src/storage_setup_run.rs" = [
+    "SetupRuns::new",
+    "settle_opened",
+    # Runs on a blocking task to its end (§20.3).
+    "delete_storage_folder",
+]
 "crates/coven/base/src/storage_location.rs" = ["LocationRecord::new"]
 # A store's folder choices are made with its connections.
 "crates/coven/base/src/storage_folders.rs" = ["FolderChoices::new"]
@@ -2005,9 +2046,19 @@ tables = [
 
 [capability_factories."crates/coven-foundation/src/files/replacement.rs"]
 "ReplacementStore::directory" = "coven_foundation::files::directory::StoreDir"
+"ReplacementStore::kept_storage" = "coven_foundation::files::kept_storage::KeptStorage"
+
+[capability_factories."crates/coven-foundation/src/files/lock.rs"]
+"StoreLock::kept_storage" = "coven_foundation::files::kept_storage::KeptStorage"
+
+[capability_factories."crates/coven-database/owners/src/database_device.rs"]
+"StoreDatabase::kept_storage" = "coven_foundation::files::kept_storage::KeptStorage"
 
 [capability_factories."crates/coven-foundation/src/files/atomic_file.rs"]
 "AtomicFile::open_reader" = "coven_foundation::files::file_reader::FileReader"
+
+[capability_factories."crates/coven-foundation/src/files/kept_storage.rs"]
+"KeptFiles::open" = "coven_foundation::files::file_reader::FileReader"
 
 [capability_factories."crates/coven-foundation/src/files/observed_file.rs"]
 "UserOriginal::open_reader" = "coven_foundation::files::file_reader::FileReader"

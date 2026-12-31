@@ -1,7 +1,9 @@
 //! Where a connection's OAuth sign-in is held, and its one refresh after the
 //! provider rejects a token (§20.2, E10). No device clock decides expiry.
 
-use crate::{OAuthTokens, S3Credentials, StorageCredentials, StorageError};
+use crate::{OAuthTokens, OwnComputerAccess, S3Credentials, StorageCredentials, StorageError};
+use coven_crypto::ComputerKeys;
+use coven_foundation::files::KeptStorage;
 use std::sync::Arc;
 
 /// The custody of a connection's sign-in: coven's session custody before
@@ -30,15 +32,40 @@ pub enum ProviderAuth {
     },
     /// The device's Apple account.
     CloudKit,
+    /// The store that this computer keeps.
+    OwnComputer {
+        /// The pair whose public half is the store's location.
+        keys: ComputerKeys,
+        /// The folder of the store's storage.
+        storage: KeptStorage,
+    },
+    /// A store that another computer keeps.
+    AnotherComputer,
 }
 
 impl ProviderAuth {
-    /// Committed credentials, with the custody that refreshes an OAuth sign-in.
-    pub fn new(credentials: StorageCredentials, custody: Arc<dyn TokenCustody>) -> Self {
+    /// Committed credentials, with the custody that refreshes an OAuth
+    /// sign-in, and the folder of the store's storage, which a store that this
+    /// computer keeps has.
+    pub fn new(
+        credentials: StorageCredentials,
+        custody: Arc<dyn TokenCustody>,
+        storage: KeptStorage,
+    ) -> Self {
         match credentials {
             StorageCredentials::S3(keys) => Self::S3(keys),
             StorageCredentials::OAuth(tokens) => Self::OAuth { tokens, custody },
             StorageCredentials::CloudKit => Self::CloudKit,
+            StorageCredentials::OwnComputer(access) => Self::own_computer(access, storage),
+        }
+    }
+
+    /// What this device has for a store that a computer keeps: with the pair,
+    /// `storage` is the store's folder on this computer.
+    pub fn own_computer(access: OwnComputerAccess, storage: KeptStorage) -> Self {
+        match access {
+            OwnComputerAccess::Keeping(keys) => Self::OwnComputer { keys, storage },
+            OwnComputerAccess::Elsewhere => Self::AnotherComputer,
         }
     }
 
@@ -48,6 +75,10 @@ impl ProviderAuth {
             Self::S3(keys) => StorageCredentials::S3(keys.clone()),
             Self::OAuth { tokens, .. } => StorageCredentials::OAuth(tokens.clone()),
             Self::CloudKit => StorageCredentials::CloudKit,
+            Self::OwnComputer { keys, .. } => {
+                StorageCredentials::OwnComputer(OwnComputerAccess::Keeping(keys.clone()))
+            }
+            Self::AnotherComputer => StorageCredentials::OwnComputer(OwnComputerAccess::Elsewhere),
         }
     }
 }

@@ -1,6 +1,9 @@
 //! The configured location and device credentials used to construct a provider.
 
-use crate::{CloudProvider, StorageConfig, StorageCredentials, StorageError, StorageFailure};
+use crate::{
+    CloudProvider, OwnComputerAccess, StorageConfig, StorageCredentials, StorageError,
+    StorageFailure,
+};
 
 /// Connection data used between coven crates; credentials never enter restore codes.
 #[derive(Clone)]
@@ -29,6 +32,17 @@ impl ConnectionCredentials {
                 }
             }
             (CloudProvider::CloudKit, StorageCredentials::CloudKit) => Ok(()),
+            (CloudProvider::OwnComputer, StorageCredentials::OwnComputer(access)) => {
+                match (access, &self.location) {
+                    (OwnComputerAccess::Keeping(keys), StorageConfig::OwnComputer { key })
+                        if keys.public() != *key =>
+                    {
+                        Err(StorageFailure::InvalidConfiguration
+                            .with_source("the key pair is another computer's"))
+                    }
+                    _ => Ok(()),
+                }
+            }
             _ => Err(StorageFailure::InvalidConfiguration
                 .with_source("credentials do not match provider")),
         }

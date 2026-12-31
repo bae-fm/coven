@@ -326,6 +326,7 @@ private def failures : List (String × CovenIO.SyncState.Failure) := [
     ("accessNotRegistered", .accessNotRegistered),
     ("accessNotGranted", .accessNotGranted),
     ("dropboxAppFolderNotShareable", .dropboxAppFolderNotShareable),
+    ("keepingComputerOnly", .keepingComputerOnly),
     ("catchUpRequired", .catchUpRequired),
     ("network", .network),
     ("corrupted", .corrupted),

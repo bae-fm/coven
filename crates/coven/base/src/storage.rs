@@ -497,7 +497,7 @@ impl StorageConnections {
             .connector
             .connect(
                 data.location.clone(),
-                self.codes.provider_auth(data.credentials),
+                self.codes.provider_auth(data.credentials).await?,
                 self.device,
                 self.state.clone(),
                 self.waits.clone(),
@@ -687,6 +687,8 @@ mod s3;
 #[path = "storage_setup_oauth.rs"]
 mod setup_oauth;
 
+#[path = "storage_setup_own_computer.rs"]
+mod setup_own_computer;
 #[path = "storage_setup_step.rs"]
 mod setup_step;
 pub use setup_step::StorageSetupStep;
@@ -735,7 +737,8 @@ pub(crate) async fn record_reached(
 }
 
 /// How this member reaches storage over `storage` signed in with
-/// `credentials`: the S3 key, or the signed-in account (§20.2).
+/// `credentials`: the S3 key, the signed-in account, or the computer that
+/// keeps the store (§20.2).
 pub async fn member_access(
     credentials: &StorageCredentials,
     storage: &StorageConnection,
@@ -744,7 +747,10 @@ pub async fn member_access(
         StorageCredentials::S3(keys) => {
             coven_format::MemberAccess::S3AccessKey { access_key_id: keys.access_key_id.clone() }
         }
-        _ => coven_format::MemberAccess::ProviderAccount(storage.account().await?),
+        StorageCredentials::OAuth(_) | StorageCredentials::CloudKit => {
+            coven_format::MemberAccess::ProviderAccount(storage.account().await?)
+        }
+        StorageCredentials::OwnComputer(_) => coven_format::MemberAccess::KeepingComputer,
     })
 }
 

@@ -87,6 +87,9 @@ pub(crate) fn make_invite(
     ) {
         return Err(StorageFailure::DropboxAppFolderNotShareable.into());
     }
+    if matches!(location, coven_storage::StorageConfig::OwnComputer { .. }) {
+        return Err(StorageFailure::KeepingComputerOnly.into());
+    }
     let grant = invite_grant(access, location.provider(), custody)?;
     let secret = InviteSecret::generate()?;
     let secret = SecretText::new(serde_json::to_string(secret.to_secret_bytes().as_bytes())?);

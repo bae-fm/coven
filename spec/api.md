@@ -155,7 +155,10 @@ pub enum Audience {
 - A store lives in one directory on the device, its `StoreDir`, which holds
   the database, coven's copies of files, the cache, the store's settings
   (its id and this device's id), and its storage settings, which
-  coven-storage keeps in a file of their own. The store's name is not a setting: a rename is synced,
+  coven-storage keeps in a file of their own. On the computer that keeps the
+  store, the directory has the store's storage folder too
+  ([§20.3](coven.md#203-where-a-store-lives)). The store's name is not a setting: a
+  rename is synced,
   so the name is the database's committed state, which listing the stores reads without opening the
   store (`StoreInfo::name`, E9).
 - Creating, restoring or joining a store makes the directory and writes
@@ -269,6 +272,11 @@ pub enum Audience {
   same counts `delete_store(IfUnsent::Refuse)` refuses with, read the same
   way, so the warning and the refusal can't disagree, and the app needn't
   attempt a deletion to learn them.
+- Deleting a store from the computer that keeps it (§20.3) deletes the store's
+  storage too, since the folder is in the store's directory. On Dropbox the
+  objects stay for the store's other devices. Here nothing stays, so the app
+  tells the person before it calls `delete_store` or `discard_store`. The app
+  learns it from `storage_config`, whose location is `OwnComputer`.
 - Directory-entry existence checks do not follow symlinks. Only not-found
   means absent; other failures retain their operation, path and OS cause.
 - *File protection* is Apple's class for a file: whether it can be read and
@@ -2892,7 +2900,9 @@ impl Coven {
     /// is deleted whole: both installations, the replacement's directory and
     /// record, and this device's entries, whichever device they name by then.
     /// Refused while a writer, read-only handle, file stream, file I/O or a
-    /// running replacement holds its lock; storage is untouched. A handle in
+    /// running replacement holds its lock. Storage on a cloud provider stays
+    /// as it is. On the computer that keeps the store the call deletes the
+    /// store's storage with the directory (§20.3). A handle in
     /// this process that is closing, or whose last clone was dropped, is
     /// waited for first, as opening waits for it. A deletion that stopped
     /// part way, a crash included, is finished by retrying, by the next
@@ -3340,7 +3350,8 @@ impl CovenHandle {
     /// Closing the store while the removal is being published ends it there:
     /// the call fails `Unfinished`, and the deletion stays recorded, as after
     /// a crash. Only this device leaves: the person's restore code and S3 key
-    /// stay.
+    /// stay. On the computer that keeps the store the store's storage goes too
+    /// (§20.3).
     pub async fn delete_store(
         &self,
         unsent: IfUnsent,
@@ -4636,7 +4647,7 @@ let moved = handle
 | | `state` | `moving` while its uploads are queued, `failed` once a changed original failed it: its files stay on this device only, none waits for an upload, and the move's pending record says which original until the app cancels it |
 | | `file` | the file's id; a file a failed move lists stays in it, and `move_to_cloud` refuses it with `FileInMove`, naming the move, until the app cancels the move |
 | `coven_sync_status`: what this installation's sync state is computed from, in one row, with no storage set up too (E5): how the last pass ended and when sync last finished, which the store's database stores from its creation on, and the sync this handle runs, which it stores in memory from its open on; read the state from `coven_sync_state` | `storage` | `none` with no location recorded, `signed_out` with a location whose credentials this device doesn't hold, `connected` with both |
-| | `provider` | the recorded location's provider by its `CloudProvider` name: `S3`, `Dropbox`, `OneDrive` or `CloudKit`, read as `CloudProvider`; NULL with none |
+| | `provider` | the recorded location's provider by its `CloudProvider` name: `S3`, `Dropbox`, `OneDrive`, `CloudKit` or `OwnComputer`, read as `CloudProvider`; NULL with none |
 | | `location` | the recorded location with its account and folder labels, the `StorageConfig` that `storage_config` returns, read as `StorageConfig`; coven puts it as the handle opens, in each step that records the location, and in the connection's step that records a new folder label (E5); NULL with none |
 | | `last_pass` | how the last pass ended, read as `LastPass`; NULL until a pass ends on this device, which counts as synced, since setup, joining and restoring read the store to its end |
 | | `moved` | what this handle's running pass moved last: `read` for a slot it hadn't read, `claimed` for a slot it claimed; NULL while it has moved nothing, and on a read-only handle |
@@ -4676,7 +4687,7 @@ let moved = handle
 | | `removed` | 1 for a former member |
 | | `is_self` | 1 for the member using this device |
 | | `signing`, `sealing` | the member's current public keys, 32 bytes each, read as `[u8; 32]` for `SigningKey::from_bytes` and `SealingKey::from_bytes` |
-| | `account`, `access_key_id` | how they reach storage (§14.3): their provider account, or the id of their S3 key, never its secret; one is NULL, as `MemberAccess` holds one or the other, and both are NULL for the store's creator until Set up storage records theirs (§10.3); read together as `Option<MemberAccess>` by `MemberAccess::from_columns` |
+| | `account`, `access_key_id` | how they reach storage (§14.3): their provider account, or the id of their S3 key, never its secret; one is NULL, as `MemberAccess` holds one or the other, and both are NULL for the store's creator until Set up storage records theirs (§10.3), and for a member of a store that a computer keeps, who has neither; read together as `Option<MemberAccess>` by `MemberAccess::from_columns` |
 | `coven_devices`: every device a member registered | `device` | the device id's eight big-endian bytes, read as `DeviceId` |
 | | `member` | its member, as in `coven_members` |
 | | `name` | its name from its registration |
@@ -5527,6 +5538,8 @@ loop {
   - Paths start with this store's id. Other stores can share a CloudKit zone
     or the Dropbox App folder. A Dropbox shared folder, a OneDrive folder and
     an S3 bucket hold one store each (below).
+  - `setup_own_computer_storage` takes no location. The store's storage is then
+    a folder in the store's directory on this computer (§20.3).
   - Once a location is recorded, setup reconnects at it, such as after this
     device's credentials were lost. It refuses a different location with
     `LocationChangeUnsupported`; setup does not relocate a store already used by other devices. The
@@ -6031,8 +6044,8 @@ impl CovenHandle {
 
 ```rust
 /// The provider holding a store (§20.2). ToSql/FromSql bind/read its name,
-/// as `coven_sync_status.provider` holds it: `S3`, `Dropbox`, `OneDrive` or
-/// `CloudKit` (E4).
+/// as `coven_sync_status.provider` holds it: `S3`, `Dropbox`, `OneDrive`,
+/// `CloudKit` or `OwnComputer` (E4).
 pub enum CloudProvider {
     /// S3, including compatible providers.
     S3,
@@ -6042,12 +6055,16 @@ pub enum CloudProvider {
     OneDrive,
     /// iCloud through coven-storage's native Apple-platform adapter.
     CloudKit,
+    /// A computer of the person who set up the store, which keeps the
+    /// storage in a folder on its disk.
+    OwnComputer,
 }
 
 impl CloudProvider {
     /// Instructions for cutting off a removed device's provider access (§14.2).
     /// This depends on the provider kind, not on a connected account or request.
-    /// None on S3, where a member's devices share one key.
+    /// None on S3, where a member's devices share one key, and on a person's
+    /// own computer, where no provider gave a device access.
     pub fn sign_out(self) -> Option<ProviderSignOut>;
     /// Whether a person signs in to it in a browser (OAuth): Dropbox and
     /// OneDrive.
@@ -6105,7 +6122,17 @@ pub enum StorageConfig {
         /// The custom zone containing the store.
         zone: String,
     },
+    /// A folder in the store's own directory on the computer that keeps the
+    /// store (§20.3). Setup makes the folder and the computer's key pair.
+    OwnComputer {
+        /// The public key of the computer that keeps the store.
+        key: ComputerKey,
+    },
 }
+
+/// The Ed25519 public key that names a computer that keeps a store (§20.2).
+/// Its text, in `Display` and in JSON, is 64 lowercase hex digits.
+pub struct ComputerKey(/* private */);
 
 /// A Dropbox shared folder's or a OneDrive folder's name and web address,
 /// as the member's account read them at this device's latest connection
@@ -6474,6 +6501,10 @@ pub enum StorageFailure {
     AccessNotGranted { required: OAuthAccess },
     /// Sharing an App-folder store requires relocation, outside this operation.
     DropboxAppFolderNotShareable,
+    /// The store's storage is a folder on the computer that keeps the store,
+    /// and that computer alone reaches it: another device can't connect, and
+    /// nobody can be invited (§20.1).
+    KeepingComputerOnly,
     /// No route to the provider, a timeout, an interrupted response, or a
     /// server failure the provider answered with (§6.7).
     Network,
@@ -6488,7 +6519,8 @@ pub enum StorageFailure {
     /// A concurrent mutation defeated a conditional request; retry fixed bytes.
     /// Invalidated multipart publication reports SessionExpired instead (Appendix E.10).
     Conflict,
-    /// The bucket, folder or zone is absent.
+    /// The bucket, folder or zone is absent, or the storage folder of a store
+    /// that this computer keeps.
     ContainerNotFound,
     /// The S3 endpoint or signing region is wrong.
     RegionMismatch,
@@ -6503,9 +6535,12 @@ pub enum StorageFailure {
     /// slot 1: another installation claimed this location first (§10.3, D10).
     /// Restore or join it instead.
     StoreExists,
-    /// S3 rejected the device clock after one retry with the learned offset (§20.7).
+    /// S3 rejected the device clock after one retry with the learned offset
+    /// (§20.7), or the clock of the computer that keeps the store reads a time
+    /// before 1970, which no object can be dated with.
     ClockSkew,
-    /// The provider has no space left.
+    /// The provider has no space left, or the disk of the computer that
+    /// keeps the store is full.
     QuotaExceeded,
     /// The provider requests a later retry.
     RateLimited,
@@ -7201,6 +7236,17 @@ impl CovenHandle {
     pub async fn setup_cloudkit_storage(
         &self,
         container: &str,
+        on_progress: impl Fn(Progress<StorageSetupStep>),
+    ) -> Result<StorageSetup, StorageSetupError>;
+
+    /// Has this computer keep the store: its storage is a folder in the
+    /// store's own directory (§20.3). The first setup makes the folder and the
+    /// key pair that names the computer. A reconnect uses both, and a folder
+    /// that is gone fails with `ContainerNotFound`. No other device reaches the
+    /// storage, and nobody can be invited: `KeepingComputerOnly`.
+    /// `on_progress` is called on this task with each step (E5).
+    pub async fn setup_own_computer_storage(
+        &self,
         on_progress: impl Fn(Progress<StorageSetupStep>),
     ) -> Result<StorageSetup, StorageSetupError>;
 
@@ -9276,13 +9322,17 @@ pub enum MemberAccess {
     ProviderAccount(String),
     /// The id of the S3 key the person made for the member in the console.
     S3AccessKey { access_key_id: String },
+    /// The member reaches the storage on the computer that keeps the store:
+    /// no account and no key stands for them (§20.1).
+    KeepingComputer,
 }
 
 impl MemberAccess {
     /// The access the `account` and `access_key_id` columns of a
     /// `coven_members` row hold, from the columns or from a JSON object of
-    /// them (E4): `None` when both are NULL. When both columns are set, it
-    /// fails with `BothAccesses`.
+    /// them (E4): `None` when both are NULL, as for a member of a store that a
+    /// computer keeps. When both columns are set, it fails with
+    /// `BothAccesses`.
     pub fn from_columns(
         account: Option<String>,
         access_key_id: Option<String>,
@@ -9296,9 +9346,9 @@ pub struct MemberInfo {
     pub id: MemberId,
     pub keys: MemberPublicKeys,
     pub role: MemberRole,
-    /// The member's provider account, or the id of their S3 key; never a
-    /// secret (§14.3). `None` for the store's creator until Set up storage
-    /// records theirs (§10.3).
+    /// The member's provider account, the id of their S3 key, or the computer
+    /// that keeps the store; never a secret (§14.3). `None` for the store's
+    /// creator until Set up storage records theirs (§10.3).
     pub access: Option<MemberAccess>,
     pub devices: Vec<DeviceInfo>,
     /// Whether this is the member using this device.

@@ -38,8 +38,9 @@ pub use coven_crypto::custody::{
     Custody, CustodyChoice, IdentityError, KeyError, KeyMaterial, KeychainError, Passphrase,
 };
 pub use coven_crypto::{
-    CircleKey, ConfirmationNumber, CryptoError, MaterialError, MemberIdentity, MemberKeys,
-    MemberPublicKeys, SealingKey, SecretBytes, SecretText, SigningKey, StoreKey, StoreKeyring,
+    CircleKey, ComputerKey, ConfirmationNumber, CryptoError, MaterialError, MemberIdentity,
+    MemberKeys, MemberPublicKeys, SealingKey, SecretBytes, SecretText, SigningKey, StoreKey,
+    StoreKeyring,
 };
 pub use coven_database::stored_time;
 #[cfg(any(test, feature = "test-utils"))]

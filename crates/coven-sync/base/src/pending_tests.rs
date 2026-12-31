@@ -287,6 +287,7 @@ fn storage_pending_retry_distinguishes_transient_failures_from_app_actions() {
                 StorageFailure::AccessNotRegistered { required: OAuthAccess::OneDrive },
                 StorageFailure::AccessNotGranted { required: OAuthAccess::OneDrive },
                 StorageFailure::DropboxAppFolderNotShareable,
+                StorageFailure::KeepingComputerOnly,
                 StorageFailure::Authentication,
                 StorageFailure::PermissionDenied,
                 StorageFailure::AlreadyExists,

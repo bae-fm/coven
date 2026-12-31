@@ -11,6 +11,7 @@ fn a_provider_reads_as_the_name_its_column_holds() {
         (CloudProvider::Dropbox, "Dropbox"),
         (CloudProvider::OneDrive, "OneDrive"),
         (CloudProvider::CloudKit, "CloudKit"),
+        (CloudProvider::OwnComputer, "OwnComputer"),
     ] {
         assert_eq!(provider.name(), name);
         assert_eq!(name.parse::<CloudProvider>(), Ok(provider));
@@ -25,6 +26,7 @@ fn sign_out_instructions_depend_only_on_the_provider() {
     // The member's other devices share their S3 key: one device has
     // nothing to sign out of (§14.2).
     assert_eq!(CloudProvider::S3.sign_out(), None);
+    assert_eq!(CloudProvider::OwnComputer.sign_out(), None);
     assert_eq!(CloudProvider::CloudKit.sign_out(), Some(ProviderSignOut::RemoveFromAppleAccount));
     for provider in [CloudProvider::Dropbox, CloudProvider::OneDrive] {
         assert_eq!(provider.sign_out(), Some(ProviderSignOut::RemoveAppAccess { provider }));
@@ -146,6 +148,12 @@ fn locations_select_the_required_initial_access() {
                 container: "container".into(),
                 owner: "owner".into(),
                 zone: "zone".into(),
+            },
+            None,
+        ),
+        (
+            StorageConfig::OwnComputer {
+                key: coven_crypto::ComputerKeys::generate().unwrap().public(),
             },
             None,
         ),

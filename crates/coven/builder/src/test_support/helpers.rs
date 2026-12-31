@@ -309,7 +309,9 @@ pub fn as_coded(mut location: StorageConfig) -> StorageConfig {
     match &mut location {
         StorageConfig::Dropbox { folder_label, .. }
         | StorageConfig::OneDrive { folder_label, .. } => *folder_label = None,
-        StorageConfig::S3 { .. } | StorageConfig::CloudKit { .. } => {}
+        StorageConfig::S3 { .. }
+        | StorageConfig::CloudKit { .. }
+        | StorageConfig::OwnComputer { .. } => {}
     }
     location
 }

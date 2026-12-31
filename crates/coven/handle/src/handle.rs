@@ -265,6 +265,21 @@ impl CovenHandle {
         let setup = self.storage.setup_cloudkit(container, progress);
         coven_foundation::progress::forward(watched, setup, on_progress).await
     }
+    /// Have this computer keep the store: its storage is a folder in the
+    /// store's own directory. The first setup makes the folder and the key
+    /// pair that names the computer; a reconnect uses both, and a folder that
+    /// is gone fails with `StorageFailure::ContainerNotFound`. No other
+    /// device reaches the storage, and nobody can be invited:
+    /// `StorageFailure::KeepingComputerOnly`.
+    /// `on_progress` is called on this task with each step as it runs (E1).
+    pub async fn setup_own_computer_storage(
+        &self,
+        on_progress: impl Fn(Progress<StorageSetupStep>),
+    ) -> Result<StorageSetup, StorageSetupError> {
+        let (progress, watched) = tokio::sync::watch::channel(None);
+        let setup = self.storage.setup_own_computer(progress);
+        coven_foundation::progress::forward(watched, setup, on_progress).await
+    }
     /// Cancel the storage setup running on this store (§11.6). Before its
     /// point of no return setup undoes what it wrote, fails with
     /// `StorageSetupError::Cancelled`, and `coven_operations` lists it
@@ -771,6 +786,12 @@ impl CovenHandle {
     #[cfg(any(test, feature = "test-utils"))]
     pub fn test_storage(&self) -> Arc<crate::StorageConnections> {
         self.storage.clone()
+    }
+    /// The storage folder of a store that this computer keeps, for a test
+    /// that fails its steps.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn test_kept_storage(&self) -> coven_foundation::files::KeptStorage {
+        self.database.kept_storage().expect("the store is open")
     }
     /// Run `gate` where the next deletion is about to write its record.
     #[cfg(any(test, feature = "test-utils"))]

@@ -168,7 +168,8 @@ impl From<StorageCheckError> for SetupFailure {
 /// Settle a setup a crash cut, as the store opens (§11.6, §20.8). A reconnect
 /// on a device that the applied state stops for good ends as stopped, on
 /// either side of its point of no return. Otherwise one before that point is
-/// undone, and one past it stays for the first connection to finish. A setup
+/// undone, with the storage folder that a first setup made, and one past it
+/// stays for the first connection to finish. A setup
 /// that ends here has its credentials deleted, and `coven_operations` lists
 /// how it ended. Credentials a finished setup left behind go too. Answers
 /// whether a setup is finishing.
@@ -201,6 +202,9 @@ pub async fn settle_opened(
     if let Some(journal) = ends_first {
         journal.end(database, outcome.clone()).await?;
     }
+    if ends_last.as_ref().is_some_and(SetupJournal::creating) {
+        delete_storage_folder(database).await?;
+    }
     let kept = keychain.clone();
     let bugs = database.bugs().clone();
     crate::task::blocking_completing("delete storage setup's credentials", bugs, move || {
@@ -214,6 +218,19 @@ pub async fn settle_opened(
         journal.end(database, outcome).await?;
     }
     Ok(false)
+}
+
+/// Delete the storage folder that a first setup made before it was undone
+/// (§20.3). The store has no location yet, so a folder there is that setup's,
+/// and on another provider there is none.
+async fn delete_storage_folder(database: &StoreDatabase) -> Result<(), SyncError> {
+    let storage = database.kept_storage()?;
+    let bugs = database.bugs().clone();
+    crate::task::blocking_completing("delete an undone setup's storage folder", bugs, move || {
+        storage.delete().map_err(StorageError::from)
+    })
+    .await??;
+    Ok(())
 }
 
 /// This session's storage setup: its state, its cancel signal, its journal
@@ -374,8 +391,9 @@ impl SetupRuns {
         Ok(journal)
     }
 
-    /// Undo a setup before its point of no return: its credentials go, then
-    /// its row ends cancelled, stopped when `failure` reports a stop for
+    /// Undo a setup before its point of no return: the storage folder that a
+    /// first setup made on this computer goes, then its credentials, then its
+    /// row ends cancelled, stopped when `failure` reports a stop for
     /// good, or else undone with its error (§11.6, §20.8). Nothing it wrote
     /// to storage is state: a test object or a probe is space.
     pub(super) async fn undo_setup(
@@ -449,14 +467,18 @@ impl SetupRuns {
         }
     }
 
-    /// End a setup before its point of no return: its credentials go, then
-    /// its row ends with `outcome`. Undoing it needs no credentials, so a
-    /// crash between the two is undone as the store opens.
+    /// End a setup before its point of no return: a first setup's storage
+    /// folder goes, then the credentials, then the row ends with `outcome`.
+    /// Undoing it needs no credentials, so a crash between two of them is
+    /// undone as the store opens.
     async fn drop_setup(
         &self,
         journal: &SetupJournal,
         outcome: StorageSetupOutcome,
     ) -> Result<(), SyncError> {
+        if journal.creating() {
+            delete_storage_folder(&self.database).await?;
+        }
         self.keychain.delete_setup_credentials()?;
         self.finish_setup(journal, outcome).await
     }

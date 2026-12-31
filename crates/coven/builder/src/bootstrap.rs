@@ -9,10 +9,12 @@ use coven_database::StoreDatabase;
 use coven_format::codes::{InviteCode, RestoreCode};
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::files::{
-    BootstrapDirectoryError, BootstrapStore, Registration, ReplacedBy, ReplacementStore,
+    BootstrapDirectoryError, BootstrapStore, KeptStorage, Registration, ReplacedBy,
+    ReplacementStore,
 };
 use coven_storage::{
-    ConnectionCredentials, InviteStorage, RestoreStorage, StorageCredentials, StorageFailure,
+    ConnectionCredentials, InviteStorage, OwnComputerAccess, RestoreStorage, StorageCredentials,
+    StorageFailure,
 };
 use coven_sync::{HeldIntervals, Parks, SequenceSync, SyncOften};
 use std::{sync::Arc, time::Duration};
@@ -547,8 +549,14 @@ async fn prepare_and_load(
                 .await
                 .map_err(CovenError::from)?,
         );
+        // A replacement loads beside the store's own files, whose storage
+        // folder it uses under the lock it holds on the store.
+        let kept = match replacement.and_then(ReplacementStore::kept_storage) {
+            Some(kept) => kept,
+            None => database.kept_storage().map_err(CovenError::from)?,
+        };
         let storage =
-            connect_storage(builder, &mut data, &sign_in, settings.device_id, &state, &waits)
+            connect_storage(builder, kept, &mut data, &sign_in, settings.device_id, &state, &waits)
                 .await?;
         if matches!(admission, Admission::Restoring) {
             storage.check_location_claim(settings.id).await.map_err(SyncError::from)?;

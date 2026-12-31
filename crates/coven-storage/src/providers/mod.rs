@@ -40,7 +40,9 @@ pub(crate) fn oauth_api(provider: crate::CloudProvider) -> Option<&'static str> 
     match provider {
         crate::CloudProvider::Dropbox => Some(DROPBOX_API),
         crate::CloudProvider::OneDrive => Some(GRAPH_API),
-        _ => None,
+        crate::CloudProvider::S3
+        | crate::CloudProvider::CloudKit
+        | crate::CloudProvider::OwnComputer => None,
     }
 }
 
@@ -88,6 +90,8 @@ pub(crate) use dropbox::DropboxStorage;
 mod onedrive;
 mod onedrive_access;
 pub(crate) use onedrive::OneDriveStorage;
+mod own_computer;
+pub(crate) use own_computer::OwnComputerStorage;
 #[cfg(target_vendor = "apple")]
 mod cloudkit;
 #[cfg(target_vendor = "apple")]

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 pub(crate) const CLOUDKIT_PART_SIZE: usize = 8 * 1024 * 1024;
+pub(crate) const OWN_COMPUTER_PART_SIZE: usize = 8 * 1024 * 1024;
 pub(crate) const DROPBOX_PART_SIZE: usize = 8 * 1024 * 1024;
 pub(crate) const ONEDRIVE_PART_SIZE: usize = 24 * 320 * 1024;
 /// The most parts one S3 multipart upload holds.
@@ -112,6 +113,11 @@ pub(crate) enum SessionState {
     },
     CloudKit {
         id: SecretText,
+    },
+    /// The file in the device's reserved folder that collects the parts. Its
+    /// first part makes it, and the published object keeps its id.
+    OwnComputer {
+        id: uuid::Uuid,
     },
     VerifyPublished,
     Complete,
@@ -520,6 +526,7 @@ impl UploadSession {
             SessionState::CloudKit { id } if provider == CloudProvider::CloudKit => {
                 check_cloudkit_id(id.as_str())?
             }
+            SessionState::OwnComputer { .. } if provider == CloudProvider::OwnComputer => {}
             SessionState::VerifyPublished if provider == CloudProvider::Dropbox => {
                 if self.confirmed == self.total {
                     return Err(StorageFailure::InvalidPart.into());
@@ -563,6 +570,7 @@ impl UploadSession {
             CloudProvider::Dropbox => self.part_size == DROPBOX_PART_SIZE,
             CloudProvider::OneDrive => self.part_size == ONEDRIVE_PART_SIZE,
             CloudProvider::CloudKit => self.part_size == CLOUDKIT_PART_SIZE,
+            CloudProvider::OwnComputer => self.part_size == OWN_COMPUTER_PART_SIZE,
         };
         if !valid_size {
             return Err(StorageFailure::InvalidPart.into());

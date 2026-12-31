@@ -35,7 +35,8 @@ impl StorageConnections {
                             if data.location.provider() != provider {
                                 return Err(OAuthError::Reauthorize(provider).into());
                             }
-                            (owner.codes.provider_auth(data.credentials), None)
+                            let auth = owner.codes.provider_auth(data.credentials).await;
+                            (auth.map_err(setup_error)?, None)
                         }
                     };
                     let journal = owner.begin_setup(call, &auth.credentials()).await?;

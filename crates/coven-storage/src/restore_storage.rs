@@ -50,7 +50,10 @@ impl RestoreStorage {
         let location = StorageConfig::unpack(&mut input)?;
         let s3_key = match location.provider() {
             CloudProvider::S3 => input.option(S3Credentials::unpack)?,
-            _ => None,
+            CloudProvider::Dropbox
+            | CloudProvider::OneDrive
+            | CloudProvider::CloudKit
+            | CloudProvider::OwnComputer => None,
         };
         input.finish()?;
         Ok(Self { location, s3_key })

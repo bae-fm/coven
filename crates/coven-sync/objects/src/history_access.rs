@@ -9,25 +9,28 @@ use std::collections::BTreeSet;
 
 impl History {
     /// The access Set up storage recorded, once it applied. Its kind is the
-    /// store's: an account holds the store, or each member has an S3 key
-    /// (§10.3).
+    /// store's: an account holds the store, each member has an S3 key, or a
+    /// computer keeps the store (§10.3).
     pub fn store_access(&self) -> Option<&MemberAccess> {
         self.storage.as_ref().map(|(_, access)| access)
     }
 
     /// Whether `member` administers the storage: on a store an account
-    /// holds, the member whose account it is; on S3, any admin (§14.2).
+    /// holds, the member whose account it is; on S3, and on a store that a
+    /// computer keeps, any admin (§14.2).
     pub fn owns_storage(&self, member: MemberId) -> bool {
         match self.store_access() {
             Some(MemberAccess::ProviderAccount(_)) => self.holds_store(member),
-            Some(MemberAccess::S3AccessKey { .. }) => self.state.active_admin(&member),
+            Some(MemberAccess::S3AccessKey { .. } | MemberAccess::KeepingComputer) => {
+                self.state.active_admin(&member)
+            }
             None => false,
         }
     }
 
     /// Whether `member` is active and reaches storage through the account
     /// Set up storage recorded, the account that holds the store (§20.9). No
-    /// account holds an S3 store.
+    /// account holds an S3 store, or a store that a computer keeps.
     pub fn holds_store(&self, member: MemberId) -> bool {
         let Some(created @ MemberAccess::ProviderAccount(_)) = self.store_access() else {
             return false;
@@ -39,8 +42,7 @@ impl History {
     }
 
     /// Whether `member` may reach storage with `access` (format.md D6): it
-    /// is the kind of access the store's creation records, a provider
-    /// account or an S3 key (§10.3), and the member whose account holds the
+    /// is the kind of access the store's creation records (§10.3), and the member whose account holds the
     /// store stays on that account. Moved to another, no member would reach
     /// storage through it, and nobody could share the store or take sharing
     /// back (§20.9).
@@ -73,10 +75,11 @@ impl History {
         }
         let mut accounts = BTreeSet::new();
         // Coven shares nothing on S3: the person deletes a key in the
-        // provider's console, and coven records nothing (§14.3).
+        // provider's console, and coven records nothing (§14.3). Nor does it
+        // share a store that a computer keeps.
         let members = self.recorded_access().filter_map(|(_, _, access)| match access {
             MemberAccess::ProviderAccount(account) => Some(account.as_str()),
-            MemberAccess::S3AccessKey { .. } => None,
+            MemberAccess::S3AccessKey { .. } | MemberAccess::KeepingComputer => None,
         });
         let shares = self.invite_shares.values().map(|share| share.account.as_str());
         for account in members.chain(shares) {

@@ -347,7 +347,7 @@ pub trait StoreLockProbe {
 #[cfg(any(test, feature = "test-utils"))]
 impl StoreLockProbe for StoreDir {
     fn lock_exclusive(&self) -> Result<StoreLock, StoreLockError> {
-        let guard = lock::acquire(&self.path, self.id)?;
+        let guard = lock::acquire(&self.path, self.id, &self.bugs)?;
         self.check_published()?;
         Ok(guard)
     }
