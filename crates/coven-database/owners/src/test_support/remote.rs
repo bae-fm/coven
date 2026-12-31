@@ -291,9 +291,10 @@ pub fn contents(
             .into_iter()
             .map(|table| {
                 // The database files' sizes follow each open and checkpoint,
-                // not a write (§17.8); the other parts follow writes.
+                // and the storage folder's follows its own changes, not a
+                // write (§17.8); the other parts follow writes.
                 let rows = match table.as_str() {
-                    "coven_library_bytes" => " WHERE part NOT IN ('database','inputs')",
+                    "coven_library_bytes" => " WHERE part NOT IN ('database','inputs','storage')",
                     _ => "",
                 };
                 let values = db

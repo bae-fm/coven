@@ -10571,6 +10571,15 @@ adds its size, and coven subtracts it before it deletes the file, so the
 row never counts bytes that are gone. A body still being captured counts
 nothing, as a copy still being written doesn't.
 
+The row `storage` gives the size of the storage folder on the computer that
+keeps the store (§20.3), and 0 on a device whose store is on another provider.
+Ana's computer keeps Household with 40 GB of photos in it. Her app's figure for
+the store would miss those 40 GB without the row, while the disk fills. Coven
+measures the folder at its first use after the store opens, since a crash can
+have cut the write of a size. From then on it adds and subtracts what each
+change of the folder writes and deletes, and writes the row after the change.
+Until that write commits, the row gives the size before the change.
+
 The row `rebuild` is there while a rebuild runs (§18.3): coven
 makes it, at no bytes, before the rebuild makes its folder, then writes
 the sum of the rebuild's store's own `coven_library_bytes` each time that

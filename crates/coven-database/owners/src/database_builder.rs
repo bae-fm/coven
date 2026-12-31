@@ -592,6 +592,7 @@ impl DatabaseBuilder {
             total = ?(clock.elapsed() - started),
             "opened the database"
         );
+        let storage_size = lock.kept_storage().size();
         let store = StoreDatabase {
             observer: observer.clone(),
             closing: Arc::new(lock.closing_guard()),
@@ -644,6 +645,7 @@ impl DatabaseBuilder {
             }))),
         };
         store.follow_database_sizes(sizes);
+        store.follow_storage_size(storage_size);
         Ok(store)
     }
     fn open_read_graph(self) -> Result<StoreDatabase<ReadOnly>, OpenError> {

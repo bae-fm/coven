@@ -1,17 +1,19 @@
 //! The sizes of the store's own files in `coven_library_bytes` (§17.8):
 //! each database file's size as its last checkpoint left it, which coven
 //! writes as the store opens and again after each checkpoint that changes
-//! it, the snapshot and floor bodies coven-sync captured to upload, and a
+//! it, the snapshot and floor bodies coven-sync captured to upload, the
+//! storage folder of a store that this computer keeps (§20.1), and a
 //! rebuild's store's own files while one runs (§18.3). Between a
 //! change and the write after it, a row holds the size before it; opening
-//! writes each database file's row again.
+//! writes each database file's row again, and the first use of the storage
+//! folder after opening measures that folder again.
 
 use crate::database::{finish_blocking, process, start_call, DatabaseInner, StoreDatabase};
 use crate::{next_result, LiveResult};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_failure::{StoreFailure, StoreHandle};
 use coven_database_base::{DbError, LiveQuery};
-use coven_foundation::files::{FileError, StoreDirAccess};
+use coven_foundation::files::{FileError, KeptStorageSize, StoreDirAccess};
 use coven_foundation::task::BugSinkRef;
 use sqlive::CheckpointedSize;
 use std::sync::{Arc, RwLock, Weak};
@@ -27,6 +29,16 @@ fn record(db: &StoreSql, database: u64, inputs: u64) -> Result<(), DbError> {
             (part, coven_database_base::sqlite::integer("database file size", bytes)?),
         )?;
     }
+    Ok(())
+}
+
+/// Write `bytes`, the size of the store's storage folder, in the transaction
+/// under way.
+fn record_storage(db: &StoreSql, bytes: u64) -> Result<(), DbError> {
+    db.execute(
+        "UPDATE coven_library_bytes SET bytes=?1 WHERE part='storage' AND bytes<>?1",
+        [coven_database_base::sqlite::integer("storage folder size", bytes)?],
+    )?;
     Ok(())
 }
 
@@ -180,6 +192,32 @@ impl StoreDatabase {
         };
         drop(coven_foundation::task::spawn_owned(
             "the database sizes follower",
+            self.bugs.clone(),
+            follow,
+            |_| async {},
+        ));
+    }
+
+    /// Write the size of the store's storage folder, when this computer
+    /// keeps the store, each time `storage` gives another: after each change
+    /// of the folder, and once a first use of it since the store opened has
+    /// measured it. The follower holds the store only while it writes, and
+    /// stops as the store's lock is dropped, at a change after the store
+    /// closed, or at a write that fails, which has failed the handle with its
+    /// cause.
+    pub(crate) fn follow_storage_size(&self, mut storage: KeptStorageSize) {
+        let store = Arc::downgrade(&self.inner);
+        let bugs = self.bugs.clone();
+        let follow = async move {
+            while let Some(bytes) = storage.changed().await {
+                let write = move |db: &StoreSql| record_storage(db, bytes);
+                if !record_on(&store, &bugs, "record the storage folder's size", write).await {
+                    break;
+                }
+            }
+        };
+        drop(coven_foundation::task::spawn_owned(
+            "the storage folder size follower",
             self.bugs.clone(),
             follow,
             |_| async {},

@@ -42,8 +42,8 @@ pub struct LocalBytes {
     pub pinning: u64,
     /// The store's own files: its database files as their last checkpoints
     /// left them, coven's copies of app files, the snapshot and floor bodies
-    /// this device captured to upload, and a rebuild's database files while
-    /// one runs.
+    /// this device captured to upload, the storage folder of a store that this
+    /// computer keeps, and a rebuild's database files while one runs.
     pub library: u64,
     /// The total size of the archives that resets kept, while there is one.
     pub before_reset: Option<u64>,

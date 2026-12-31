@@ -173,6 +173,7 @@ object that coven has reported.
 - `reset_device` and `restore_device` leave the storage as it is.
 - With the folder gone, requests fail with `StorageFailure::ContainerNotFound`.
   Coven never makes an empty one in its place.
+- `coven_library_bytes` gives the folder's size in its `storage` row.
 
 ## S3 services
 

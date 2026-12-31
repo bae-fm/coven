@@ -1616,6 +1616,7 @@ tables = [
 "crates/coven-database/owners/src/library_bytes.rs" = [
     "DatabaseSizes::new",
     "StoreDatabase::follow_database_sizes",
+    "StoreDatabase::follow_storage_size",
     "StoreDatabase::follow_rebuild",
     "record_on",
 ]

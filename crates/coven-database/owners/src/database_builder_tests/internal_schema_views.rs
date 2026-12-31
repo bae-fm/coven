@@ -60,10 +60,11 @@ async fn the_app_reads_coven_views_but_not_covens_tables() {
     for view in VIEWS {
         // The pause view always holds its one row, and the library's table
         // holds a row for each part of the store's own files: the database,
-        // the input database, coven's copies and the captured bodies.
+        // the input database, coven's copies, the captured bodies and the
+        // storage folder.
         let expected = match view {
             "coven_upload_pause" => 1,
-            "coven_library_bytes" => 4,
+            "coven_library_bytes" => 5,
             _ => 0,
         };
         let statement = format!("SELECT * FROM {view}");

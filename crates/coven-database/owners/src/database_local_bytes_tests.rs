@@ -129,6 +129,33 @@ async fn a_kept_copy_counts_until_it_is_released() {
     db.close().await.unwrap();
 }
 
+/// The storage folder of a store that this computer keeps counts among the
+/// store's own files once a call has used it, and a live query of its bytes
+/// runs again as an object goes into it (§17.8).
+#[tokio::test]
+async fn the_storage_folder_counts_as_it_changes() {
+    use coven_foundation::files::KeptStorageError;
+    let store = TestStore::new();
+    let db = open(&store, Provenance::AppProvided).await;
+    let storage = db.kept_storage().unwrap();
+    let bytes = LiveSql::of("SELECT bytes FROM coven_library_bytes WHERE part='storage'", |r| {
+        r.get::<_, i64>(0)
+    });
+    let mut sizes: LiveQuery<_, DbError> = db.subscribe(bytes).process(|bytes| Ok(bytes[0]));
+    assert_eq!(crate::test_support::next(&mut sizes).await, 0);
+    storage.create().unwrap();
+    storage
+        .with_files(|files| -> Result<_, KeptStorageError> {
+            let file = files.stage("object")?;
+            storage.write_at(&file, 0, &[7; 3000])?;
+            storage.flush_file(&file)?;
+            files.publish_new(file, "objects/one")
+        })
+        .unwrap();
+    assert_eq!(crate::test_support::next(&mut sizes).await, 3000);
+    db.close().await.unwrap();
+}
+
 /// The library is the database files as their checkpoints left them: a cache
 /// file no entry names counts nowhere.
 #[tokio::test]

@@ -593,7 +593,9 @@ outside the app's own files. `coven_cache_bytes` gives the cache's bytes, one
 row per namespace. `coven_library_bytes` gives the size in bytes of each part
 of the store's own files, one row per part: `database` and `inputs` give the
 two database files as their last checkpoints left them, without their WALs,
-`copies` gives coven's copies of app files, and `rebuild` gives a rebuild's
+`copies` gives coven's copies of app files, `captures` gives the snapshots this
+device waits to upload, `storage` gives the storage folder of a store that this
+computer keeps, and `rebuild` gives a rebuild's
 store while one runs. `coven_archive_bytes` gives the size in bytes of each
 old installation that a reset kept. A settings screen sums them in one live
 query:

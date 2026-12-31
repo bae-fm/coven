@@ -26,18 +26,21 @@ macro_rules! coven_local_bytes_tables {
         // `copies` is coven's copies of app bytes that a row names: the
         // triggers below add or subtract a copy's size in the statement that
         // counts or releases the copy. `captures` is the bodies in
-        // `_coven_capture_sizes`, which triggers count the same way. coven
-        // keeps a `rebuild` row while a rebuild's folder exists (§18.3), and
-        // the row holds the total size of the rebuild's store's own files.
+        // `_coven_capture_sizes`, which triggers count the same way.
+        // `storage` is the folder of a store that this computer keeps
+        // (§20.1), at no bytes on another device: coven writes it after each
+        // change of the folder. coven keeps a `rebuild` row while a rebuild's
+        // folder exists (§18.3), and the row holds the total size of the
+        // rebuild's store's own files.
         $visit!(
             coven_library_bytes,
             "
             CREATE TABLE coven_library_bytes (
-                part TEXT PRIMARY KEY NOT NULL CHECK(part IN ('database','inputs','copies','captures','rebuild')),
+                part TEXT PRIMARY KEY NOT NULL CHECK(part IN ('database','inputs','copies','captures','storage','rebuild')),
                 bytes INTEGER NOT NULL CHECK(bytes>=0)
             ) STRICT, WITHOUT ROWID;
             INSERT INTO coven_library_bytes(part,bytes)
-                VALUES('database',0),('inputs',0),('copies',0),('captures',0);
+                VALUES('database',0),('inputs',0),('copies',0),('captures',0),('storage',0);
             CREATE TRIGGER _coven_copy_counted AFTER INSERT ON _coven_copy_sizes BEGIN
                 UPDATE coven_library_bytes SET bytes=bytes+NEW.size WHERE part='copies';
             END;
