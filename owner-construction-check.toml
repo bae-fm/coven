@@ -1783,10 +1783,6 @@ tables = [
 "crates/coven/base/src/dev_tools.rs" = ["empty_s3_bucket"]
 "crates/coven/builder/src/bootstrap.rs" = [
     "bootstrap_device",
-    "join_with_invite",
-    "resume_join",
-    # Listing reads each unfinished installation's saved code.
-    "unfinished_joins",
     "prepare_and_load",
     # An app makes one for each join it may cancel or ask to check often (api.md E10).
     "JoinControl::new",
@@ -1818,6 +1814,10 @@ tables = [
     "commit",
 ]
 "crates/coven/builder/src/bootstrap_join.rs" = [
+    "join_with_invite",
+    "resume_join",
+    # Listing reads each unfinished installation's saved code.
+    "unfinished_joins",
     "prepare_request",
     # The wait for approval reads the intervals the app holds for the join.
     "InviteJoin::admit",

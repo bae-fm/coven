@@ -31,6 +31,8 @@ mod commit;
 
 #[path = "bootstrap_join.rs"]
 mod join;
+pub use join::join_with_invite;
+pub(super) use join::{resume_join, unfinished_joins};
 
 #[path = "bootstrap_admitted.rs"]
 mod admitted;
@@ -75,122 +77,6 @@ pub use error::BootstrapError;
 mod status;
 pub use status::BootstrapStatus;
 use status::{loading, open_installation};
-
-/// Accept provider access, retain one signed request across restarts, and wait
-/// for approval. Returns the open store, or None when the join ends without
-/// it: the request is declined, the invite is cancelled or expires, the
-/// join's access to the shared location is gone before it finds its
-/// admission, or an approval of this device was followed by one that gave its
-/// member another pair and storage no longer carries a key copy for this
-/// device's (§13.2).
-/// `name` is the name the new person typed when the invite admits a new
-/// person, and `None` when it admits a member's new keys, as the invite's
-/// `InviteInfo::admits` says; the other fails with `CodeError::WrongJoiner`
-/// before anything changes. `circle_name` names the circle the request makes
-/// for the person, which the admission creates with them as its only member
-/// (§13.2). Dropping the future before the join finds its
-/// admission preserves the unfinished join for a subsequent call with the
-/// same invite, device name, name and circle name, or `resume_join`. On Dropbox and
-/// OneDrive the builder's sign-in is kept on the device beside the saved code
-/// until the join ends, and a later call without one uses it (§13.2).
-/// `control` cancels the join or asks for a check for approval at once.
-/// Cancelling before the request may have been sent removes the unpublished
-/// installation; after, the call ends with `BootstrapError::JoinRequestSent`
-/// and keeps it, as dropping does. Once the join finds its admission it
-/// publishes the store, a cancel notwithstanding, then loads it, reporting
-/// `Loading`; a failure while it loads returns `BootstrapError::Published`
-/// with the open handle (§13.2). A store whose unfinished installation
-/// holds a restore's record is refused with `StoreLockError::BootstrapPending`
-/// before anything changes (§13.4).
-pub async fn join_with_invite(
-    builder: CovenBuilder,
-    code: &str,
-    name: Option<String>,
-    circle_name: &str,
-    device_name: &str,
-    on_status: impl Fn(BootstrapStatus),
-    control: &JoinControl,
-) -> Result<Option<CovenHandle>, BootstrapError> {
-    // Whether a cancel may still remove the join is known only once its
-    // saved request is read, so the call checks after preparing it.
-    let cancel = control.cancel.subscribe();
-    Box::pin(bootstrap_device(
-        builder,
-        BootstrapRequest::Join {
-            code: coven_sync::read_invite_code(code)?,
-            terms: RequestTerms::Given {
-                device_name: device_name.into(),
-                name,
-                circle_name: circle_name.into(),
-            },
-            held: control.often.subscribe(),
-            parks: control.parks.clone(),
-        },
-        on_status,
-        &cancel,
-    ))
-    .await
-}
-
-/// The joins under way on this device, ordered by store id: each unfinished
-/// first installation with a saved invite code, as `decode_invite_info` reads
-/// it (`CovenBuilder::unfinished_joins`).
-pub(super) async fn unfinished_joins(
-    builder: &CovenBuilder,
-) -> Result<Vec<InviteInfo>, BootstrapError> {
-    let keychain = builder.keychain()?;
-    let mut joins = Vec::new();
-    for store in builder.directories.unfinished_first_installations().await? {
-        // An unfinished restore saves no code; an installation that keeps
-        // nothing is reclaimed.
-        let entries = StoreKeychain::new(keychain.clone(), store);
-        let Kept::Join(text) = kept(builder, &entries, store).await? else {
-            continue;
-        };
-        let info = coven_sync::decode_invite_info(text.as_str())?;
-        CodeError::require_store(store, info.metadata.store_id)?;
-        joins.push(info);
-    }
-    Ok(joins)
-}
-
-/// Continue an unfinished join from its saved code and the device name and
-/// person its saved request carries (`CovenBuilder::resume_join`).
-pub(super) async fn resume_join(
-    builder: CovenBuilder,
-    store: StoreId,
-    on_status: impl Fn(BootstrapStatus),
-    control: &JoinControl,
-) -> Result<Option<CovenHandle>, BootstrapError> {
-    let code = saved_invite_code(&StoreKeychain::new(builder.keychain()?, store), store)?
-        .ok_or(BootstrapError::NoUnfinishedJoin(store))?;
-    let cancel = control.cancel.subscribe();
-    Box::pin(bootstrap_device(
-        builder,
-        BootstrapRequest::Join {
-            code,
-            terms: RequestTerms::Saved,
-            held: control.often.subscribe(),
-            parks: control.parks.clone(),
-        },
-        on_status,
-        &cancel,
-    ))
-    .await
-}
-
-/// The invite code a join under way saved for `store`.
-fn saved_invite_code(
-    keychain: &StoreKeychain,
-    store: StoreId,
-) -> Result<Option<InviteCode>, BootstrapError> {
-    let Some(text) = keychain.invite_code()? else {
-        return Ok(None);
-    };
-    let code = coven_sync::read_invite_code(text.as_str())?;
-    CodeError::require_store(store, code.store)?;
-    Ok(Some(code))
-}
 
 /// The app's hold on a running join: cancel it, or ask it to check for
 /// approval often while the app shows the wait.
