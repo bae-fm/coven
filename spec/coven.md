@@ -7994,23 +7994,28 @@ before staging the batch does.
 
 A batch can have two faults: say the body's 900th record is a lost value of a
 row that the snapshot doesn't list, and its 1,200th doesn't decode. The thread
-that has the 1,200th may be done first. The batch still fails with the fault
-that comes first in the body, and commits nothing. A device with one core
-therefore refuses the same snapshots with the same errors as one with ten, and
-its disk has the same records when a refusal ends the staging. Judging a refusal
-needs that: two stagings of the snapshot must agree on their records (§19.1),
-and with the fault that a thread finds first, they would differ by chance
-([`first_found_depends_on_timing`](proofs/io/CovenIO/Staging.lean)).
+that has the 1,200th may finish first. The laptop still reports the fault that
+comes first in the body, and commits nothing of the batch. A device with one
+core therefore refuses the same snapshots with the same errors as one with ten.
+If the laptop reported the fault that a thread finds first, the error would
+depend on timing
+([`first_found_depends_on_timing`](proofs/io/CovenIO/Staging.lean)). If it kept
+what it had written of the batch before the fault, the records on its disk would
+depend on how it cut the batch, and two stagings of one snapshot, which must
+agree before the laptop refuses it (§19.1), could differ
+([`kept_runs_depend_on_the_cut`](proofs/io/CovenIO/Staging.lean)).
 
-- **Which fault a batch fails with.** A header that names another snapshot or a
-  schema version this device can't read fails it once the first record after the
-  header decodes. So does a frame that doesn't decode, or that breaks the order,
-  the counts or the coverage, and a lost value of a row that the snapshot doesn't
-  list. A record that the schema refuses gives way to each of these, also to one
-  that comes after it, and no lost value after it is looked up in the list. A
-  merge record, a past change or a creation of a row that isn't listed is
-  reported when the stream ends, after a missing end marker and the checks of
-  the writes' metadata.
+- **Which fault the laptop reports.** A batch fails when the header names
+  another snapshot, or a schema version that this device can't read. The laptop
+  checks the header once it has decoded the first record after it. A batch also
+  fails when a frame doesn't decode, or breaks the order, the counts or the
+  coverage, and when it has a lost value of a row that the snapshot doesn't
+  list. When the schema refuses a record, the laptop remembers the first such
+  record and goes on decoding. It reports that record only if the body has none
+  of the other faults, and it doesn't look up later lost values in the list.
+  When the stream ends, the laptop checks for the end marker, then the writes'
+  metadata, and then reports a merge record, a past change or a creation of a
+  row that the snapshot doesn't list.
 - **A changed body is refused for its hash.** A body whose chunk fails to open,
   or whose records fail their checks, is still read to its end. If its hash
   differs from the announced one, that is the refusal; storage changed it.

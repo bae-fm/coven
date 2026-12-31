@@ -135,37 +135,49 @@ async fn checking_a_snapshots_writes_takes_steps_in_proportion_to_them() {
 }
 
 /// A write named only as an identity has landed when its device has an applied
-/// write numbered at or above it, whichever of the device's writes was asked
-/// for first.
-async fn a_landed_write_is_known(first: u64) {
+/// write numbered at or above it.
+#[tokio::test]
+async fn a_landed_write_is_known() {
     let writes = [write(1, 3, 1, 0, 1_000), write(1, 5, 2, 0, 2_000)];
-    staged(&writes, |db, _| {
-        let metadata = SnapshotMetadata::staged(db, 1);
-        for number in [first, 1, 5, 6] {
-            let id = WriteId { device: DeviceId(1), number };
-            assert_eq!(metadata.landed(id).unwrap(), number <= 5, "{number}");
-        }
-    })
-    .await;
+    let named = [4, 1, 5, 6].map(|number| WriteId { device: DeviceId(1), number });
+    let read = staged(&writes, |db, _| SnapshotMetadata::staged(db, 1).read_ahead([], named))
+        .await
+        .unwrap();
+    assert_eq!(named.map(|id| read.landed(id).unwrap()), [true, true, true, false]);
 }
 
-coven_foundation::test_cases! {
-    tokio::test;
-    a_landed_write_is_known;
-    a_landed_write_is_known_after_an_earlier_one(4);
-    a_landed_write_is_known_after_the_last_one(5);
-    a_landed_write_is_known_after_one_that_did_not_land(6);
-}
-
-/// No write of a device without an applied one has landed, the second time
-/// the device is asked for as the first.
+/// No write of a device without an applied one has landed.
 #[tokio::test]
 async fn a_device_without_writes_has_landed_none() {
-    staged(&[write(1, 1, 1, 0, 1_000)], |db, _| {
+    let other = WriteId { device: DeviceId(2), number: 1 };
+    let read = staged(&[write(1, 1, 1, 0, 1_000)], |db, _| {
+        SnapshotMetadata::staged(db, 1).read_ahead([], [other])
+    })
+    .await
+    .unwrap();
+    assert!(!read.landed(other).unwrap());
+}
+
+/// The threads that check records read of a write what the connection does, and
+/// that a write the snapshot lacks is missing.
+#[tokio::test]
+async fn writes_read_ahead_answer_as_the_connection_does() {
+    let writes = [write(1, 1, 1, 0, 1_000), write(2, 1, 2, 1, 2_000)];
+    let [first, second] = [writes[0].id, writes[1].id];
+    let missing = WriteId { device: DeviceId(3), number: 1 };
+    staged(&writes, |db, _| {
         let metadata = SnapshotMetadata::staged(db, 1);
-        let other = WriteId { device: DeviceId(2), number: 1 };
-        assert!(!metadata.landed(other).unwrap());
-        assert!(!metadata.landed(other).unwrap());
+        let read = metadata.read_ahead([first, second, missing], []).unwrap();
+        for id in [first, second, missing] {
+            assert_eq!(read.timestamp(id).unwrap(), metadata.timestamp(id).unwrap());
+        }
+        assert_eq!(read.slot(second).unwrap(), Some(writes[1].slot));
+        assert_eq!(read.slot(missing).unwrap(), None);
+        for (reader, earlier) in [(second, first), (first, second)] {
+            let had_read = read.had_read(reader, earlier).unwrap();
+            assert_eq!(had_read, metadata.had_read(reader, earlier).unwrap());
+            assert_eq!(had_read, reader == second);
+        }
     })
     .await;
 }
@@ -175,15 +187,16 @@ async fn a_device_without_writes_has_landed_none() {
 #[tokio::test]
 async fn a_failed_read_of_a_staged_write_keeps_its_error() {
     let writes = [write(1, 1, 1, 0, 1_000)];
+    let id = writes[0].id;
     staged(&writes, |db, _| {
         db.batch("DROP TABLE temp._coven_snapshot_writes").unwrap();
         let sql = &*db;
         let metadata = SnapshotMetadata::staged(sql, 1);
         for result in [
-            metadata.timestamp(writes[0].id).map(drop),
-            metadata.slot(writes[0].id).map(drop),
-            metadata.had_read(writes[0].id, writes[0].id).map(drop),
-            metadata.landed(writes[0].id).map(drop),
+            metadata.timestamp(id).map(drop),
+            metadata.had_read(id, id).map(drop),
+            metadata.read_ahead([id], []).map(drop).map_err(MetadataFailure::from),
+            metadata.read_ahead([], [id]).map(drop).map_err(MetadataFailure::from),
         ] {
             match result.map_err(MetadataFailure::snapshot) {
                 Err(DbError::Sqlite(sqlive::rusqlite::Error::SqliteFailure(..))) => {}

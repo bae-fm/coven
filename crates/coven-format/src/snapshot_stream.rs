@@ -7,8 +7,10 @@ use crate::snapshot::{SnapshotDecoder, SnapshotHeader, SnapshotRecord, WriteSlot
 use std::borrow::Cow;
 
 /// Incrementally reconstruct frames and check the snapshot's end marker.
-/// Call [`Self::next_record`] repeatedly on each opened chunk, updating the
-/// oracle after each applied-write record before asking for the next record.
+/// A loader cuts each batch of opened bytes into frames with [`Self::cut`] and
+/// decodes them in runs. A caller that reads the records one at a time calls
+/// [`Self::next_record`] repeatedly on each opened chunk, updating the oracle
+/// after each applied-write record before asking for the next record.
 pub struct SnapshotChunkDecoder {
     prefix: SnapshotObjectPrefix,
     frames: FrameDecoder,
@@ -61,7 +63,7 @@ impl SnapshotChunkDecoder {
     /// Like [`Self::next_record`], before the store's historical signing keys
     /// are known: only original slots and last claims are decoded, and every
     /// other record is counted and passed over ([`SnapshotDecoder::history_frame`]).
-    /// A loader still decodes every record with [`Self::next_record`].
+    /// A loader still decodes every record.
     pub fn next_history(&mut self, bytes: &mut &[u8]) -> Result<Option<SnapshotRecord>, Error> {
         while let Some(frame) = self.frames.next(bytes)? {
             if let Some(snapshot) = &mut self.snapshot {

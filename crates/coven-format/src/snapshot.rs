@@ -585,7 +585,8 @@ impl SnapshotDecoder {
     /// Extract original slots and claim settlement evidence before the store's
     /// historical signing keys are known. Other sections are counted and skipped;
     /// this is not row validation. A loader must subsequently decode the entire
-    /// authenticated snapshot with `frame` before installing its data.
+    /// authenticated snapshot, in runs ([`Self::run_after`], [`Self::append`]),
+    /// before installing its data.
     pub fn history_frame(&mut self, bytes: &[u8]) -> Result<Option<SnapshotRecord>, Error> {
         let (kind, mut input) = decode_frame(bytes)?;
         if kind == kinds::SNAPSHOT_END {
