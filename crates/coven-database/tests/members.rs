@@ -9,11 +9,12 @@ use coven_format::admin::MemberRole;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::id_source::{CircleId, DeviceId, MemberId, SequentialIds};
 
-/// Member 2 reaches storage through a provider account, the others through
-/// S3 keys.
+/// Member 1 reaches storage through an S3 key, member 2 through a provider
+/// account, and member 3 on the computer that keeps the store.
 fn access(seed: u8) -> coven_format::MemberAccess {
     match seed {
         2 => coven_format::MemberAccess::ProviderAccount("ben@example.com".into()),
+        3 => coven_format::MemberAccess::KeepingComputer,
         _ => coven_format::MemberAccess::S3AccessKey {
             access_key_id: format!("fixture-access-key-{seed}"),
         },
@@ -346,8 +347,8 @@ async fn the_apps_sql_reads_members_and_devices_former_ones_included() {
 }
 
 /// The app's SQL reads each member's public keys and how they reach storage:
-/// the account or the S3 key id, whichever their access names, as
-/// `members()` gives them (Appendix C.1).
+/// the account or the S3 key id, whichever their access names, and neither for
+/// a member of a store that a computer keeps (Appendix C.1).
 #[tokio::test]
 async fn the_apps_sql_reads_each_members_keys_and_access() {
     let (_store, db) = listed().await;
@@ -371,6 +372,7 @@ async fn the_apps_sql_reads_each_members_keys_and_access() {
                 coven_format::MemberAccess::S3AccessKey { access_key_id } => {
                     (None, Some(access_key_id))
                 }
+                coven_format::MemberAccess::KeepingComputer => (None, None),
             };
             (
                 member(seed),
