@@ -2340,6 +2340,55 @@ The model takes the revision a floor read returns as storage's current one, and
 the log's revisions as distinct: a write makes a new revision, and a revision
 never reappears.
 
+## Whom a keeping computer lets in
+
+[`ComputerAccess`](sequence/CovenSequence/ComputerAccess.lean) models the
+answer of the computer that keeps a store to a device that connects (§14.2,
+§20.2). Its state is what the computer's applied slots say: each member's
+current pair, the slots that replaced their earlier pairs or removed them, each
+registered device, the first entry that stopped it, and the device that keeps
+the store. A device shows a statement with its member, the pair that signed and
+its id. `verdict` judges the statement by the applied slots. When these don't
+know the pair, `answer` looks at the path of the request that the device's code
+names, reads forward to the end of the sequence, and judges again.
+
+- `served_is_in_or_code`: the computer serves a request only when its slots let
+  the device in, or when the request is for the code's own paths.
+- `after_a_stop_nothing_else`: once a stop applies, each request of the device
+  gets that answer, on the code's own paths too.
+- `stop_is_final`, `registered_stop_never_changes`: each longer log stops the
+  device too, and a registered device's stop keeps its kind and its slot. So
+  the computer reads nothing before it tells a stop.
+- `admitted_gets_in`: a person whose admission landed is let in, whatever is at
+  their request's path by then.
+- `unread_is_no_refusal`: a computer that can't read forward says that it can't
+  tell, never that a person isn't admitted.
+- `ended_was_never_admitted`: the computer never tells an approved device that
+  it isn't admitted. The approving device lands the admission before it changes
+  the path, so a computer that reads the path first and history second reads the
+  admission too.
+- `replacing_device_keeps_its_way_in`: a device that replaced its member's pair
+  and lost the reply is told that its old pair is replaced, which records no
+  stop, and the new pair, which it kept, is let in.
+- `keeper_never_removed`: in each history the device that keeps the store is
+  stopped by its member's new keys or not at all, and its member is active.
+- `told_outcome_true`: a device told of its stop, with slots it can no longer
+  read, reports nothing false of its own operations. An operation whose claim it
+  never settled ends as one that may have landed.
+
+Two counterexamples show why the rules are as they are:
+
+- `forward_first_declines_admitted`: a computer that reads history first and the
+  path second tells an admitted device that its invite ended, and the device
+  deletes the keys that the admission let in.
+- `stopped_for_open_claim_is_false`: ending an operation with an open claim as
+  one of which nothing landed is false when the claim landed in an unread slot.
+
+The model takes as given that the signature of a statement was checked, that the
+connection proved its access key, and that no two members register one device id.
+It has no connections: that the computer judges each open connection again when
+its slots change is tested against the Rust.
+
 ## Which announcements a device keeps
 
 [`Announcements`](sequence/CovenSequence/Announcements.lean) models the

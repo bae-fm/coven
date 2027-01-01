@@ -75,7 +75,7 @@ async fn provider_access_live_dropbox_app_folder() {
         let restored = connector
             .connect(
                 crate::RestoreStorage::decode(
-                    crate::RestoreStorage { location: location.clone(), s3_key: None }
+                    crate::RestoreStorage::location_only(location.clone())
                         .encode()
                         .unwrap()
                         .as_bytes(),

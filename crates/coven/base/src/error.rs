@@ -452,6 +452,44 @@ impl crate::task::CarriesBug for ReadOnlyOpenError {
     }
 }
 
+/// Why this computer doesn't serve the store.
+#[derive(Debug, thiserror::Error)]
+pub enum ServingError {
+    /// This device is not the computer that keeps the store.
+    #[error("this device does not keep the store")]
+    NotKeeping,
+    /// The server can't start.
+    #[error(transparent)]
+    NotServing(#[from] coven_storage::NotServing),
+    /// The server ended while the call ran.
+    #[error("the server stopped before the call finished")]
+    Ended,
+    /// The store's history, its settings or its custody can't be read.
+    #[error(transparent)]
+    Sync(#[from] SyncError),
+}
+
+impl crate::task::CarriesBug for ServingError {
+    fn bug(&self) -> Option<&crate::task::Bug> {
+        match self {
+            Self::Sync(error) => error.bug(),
+            Self::NotKeeping | Self::NotServing(_) | Self::Ended => None,
+        }
+    }
+}
+
+impl From<KeyError> for ServingError {
+    fn from(error: KeyError) -> Self {
+        Self::Sync(error.into())
+    }
+}
+
+impl From<crate::task::TaskFailed> for ServingError {
+    fn from(failed: crate::task::TaskFailed) -> Self {
+        Self::Sync(failed.into())
+    }
+}
+
 /// Opening this member's sealed store keys failed.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreKeyUnlockError {

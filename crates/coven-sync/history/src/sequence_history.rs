@@ -2,7 +2,7 @@
 //! blocks through.
 
 use crate::sequence_history::sequence_reload::Installed;
-use crate::Session;
+use crate::{AppliedHistory, Session};
 use coven_crypto::{
     custody::{KeySession, PersonEntries},
     MemberIdentity, StoreKeyring,
@@ -83,6 +83,8 @@ pub struct SequenceHistory {
     waits: Arc<coven_sync_base::RetryWaits>,
     /// The steps `unlock` reports as it loads the store (§13.4).
     progress: coven_foundation::progress::ProgressChannel<LoadStep>,
+    /// Where each change of the history and the floor is published.
+    applied: Arc<AppliedHistory>,
     session: Arc<Mutex<Session>>,
 }
 
@@ -121,6 +123,7 @@ impl SequenceHistory {
         clock: coven_foundation::clock::ClockRef,
         waits: Arc<coven_sync_base::RetryWaits>,
         progress: coven_foundation::progress::ProgressChannel<LoadStep>,
+        applied: Arc<AppliedHistory>,
     ) -> Result<Self, SyncError> {
         let kept = database.kept_slots().await?;
         let through = database.applied_slot().await?;
@@ -157,6 +160,12 @@ impl SequenceHistory {
         if let Some(coven_database::DeviceStop::Removed(removal)) = database.device_stop().await? {
             state.set(SequenceStatus::Stopped(coven_sync_base::SyncFailure::Removed(removal)));
         }
+        // So has one that the computer that keeps the store told so.
+        if let Some(told) = database.told_stop().await? {
+            state.stop_told(told, identity.member());
+        }
+        let session = Session::new(history, through, blocked, locked);
+        applied.publish(&session);
         Ok(Self {
             database,
             storage,
@@ -169,8 +178,14 @@ impl SequenceHistory {
             clock,
             waits,
             progress,
-            session: Arc::new(Mutex::new(Session::new(history, through, blocked, locked))),
+            applied,
+            session: Arc::new(Mutex::new(session)),
         })
+    }
+
+    /// Give the server of this computer what `session` has applied.
+    pub(crate) fn publish(&self, session: &Session) {
+        self.applied.publish(session);
     }
 
     /// The same installation over `storage`: its progress and serialization
@@ -188,6 +203,12 @@ impl SequenceHistory {
     /// The store this installation belongs to.
     pub fn store(&self) -> StoreId {
         self.directory.id()
+    }
+
+    /// The store's location as this installation records it, with the labels
+    /// that a code carries.
+    pub fn location(&self) -> Result<coven_storage::StorageConfig, SyncError> {
+        coven_storage::recorded_config(&self.directory)?.ok_or(SyncError::NoStorage)
     }
 
     /// The path of `slot`'s object.
@@ -513,7 +534,7 @@ impl SequenceHistory {
                 if !reloads.is_empty() {
                     self.keys.persist(ring)?;
                 }
-                session.applied(history, at.get());
+                self.applied(session, history, at.get());
                 self.check_binding(session, member)?;
                 Ok(())
             }
@@ -527,7 +548,7 @@ impl SequenceHistory {
                     // This activation remains pending; a later pass retries its
                     // exact required reload using the newly observed floor.
                     Installed::NewerFloor(newer) => {
-                        session.found_floor(Some(*newer));
+                        self.found_floor(session, Some(*newer));
                         Err(SyncError::Pending(Box::new(PendingRecord::new(
                             PendingSubject::Slot(at),
                             PendingReason::Waits(Prerequisite::Floor),

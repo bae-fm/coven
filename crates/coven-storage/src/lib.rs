@@ -4,6 +4,7 @@
 //! cryptography. Provider adapters authenticate their native requests. The
 //! caller records upload sessions and commits credentials to key custody only
 //! after setup succeeds. Providers never read the database.
+mod computer;
 mod config;
 mod provider_access;
 pub use provider_access::*;
@@ -41,7 +42,7 @@ pub use request_tally::{RequestCounts, RequestKind, RequestTotal};
 pub use setup_waits::{SetupWaits, SETUP_RATE_LIMIT_WAIT};
 pub mod providers;
 mod restore_storage;
-pub use restore_storage::RestoreStorage;
+pub use restore_storage::{CodeGrant, RestoreStorage};
 mod s3_detection;
 pub use s3_detection::*;
 mod s3_settings;
@@ -62,6 +63,7 @@ mod transfer;
 pub use transfer::{goes_in_parts, BUFFERED_REQUEST_LIMIT};
 mod web_url;
 
+pub use computer::*;
 pub use config::*;
 pub use connection::StorageConnection;
 pub use connection_credentials::ConnectionCredentials;

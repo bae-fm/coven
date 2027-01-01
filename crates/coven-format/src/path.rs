@@ -119,6 +119,17 @@ impl ObjectPath {
         }
     }
 
+    /// The device whose folder of join requests this path is in, and whether
+    /// it is that device's gone marker (§13.2).
+    pub fn join_request_device(&self) -> Option<(DeviceId, bool)> {
+        match self.relative().split('/').collect::<Vec<_>>().as_slice() {
+            ["join-requests", device, last] => {
+                Some((DeviceId(device.parse().expect("validated device id")), *last == GONE))
+            }
+            _ => None,
+        }
+    }
+
     /// The stored object's id, the last part of a stored file's path.
     pub fn object_id(&self) -> Option<ObjectId> {
         match self.relative().split('/').collect::<Vec<_>>().as_slice() {
@@ -180,7 +191,8 @@ impl From<ObjectPath> for String {
 const GONE: &str = "gone";
 
 /// A prefix of the validated object layout, used for provider listing.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct ObjectPrefix(String);
 impl ObjectPrefix {
     /// All objects belonging to this store.
@@ -236,6 +248,19 @@ impl ObjectPrefix {
     /// Whether a validated path is under this prefix.
     pub fn contains(&self, path: &ObjectPath) -> bool {
         path.0.starts_with(&self.0)
+    }
+}
+
+impl TryFrom<String> for ObjectPrefix {
+    type Error = PathError;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        validate_directory(value.strip_suffix('/').ok_or(PathError)?)?;
+        Ok(Self(value))
+    }
+}
+impl From<ObjectPrefix> for String {
+    fn from(prefix: ObjectPrefix) -> Self {
+        prefix.0
     }
 }
 

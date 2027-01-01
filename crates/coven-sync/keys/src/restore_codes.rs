@@ -45,8 +45,29 @@ pub fn location_code(
 pub struct RestoreCodes {
     inner: Arc<tokio::sync::Mutex<Option<RestoreCodesInner>>>,
     credentials: Arc<DeviceCredentials>,
+    /// What this installation tells the computer that keeps the store.
+    introduction: Arc<dyn coven_storage::Introduction>,
     /// Where a bug in a replacement its caller stopped waiting for goes.
     bugs: coven_foundation::task::BugSinkRef,
+}
+
+/// Record `location`, which is the recorded one with labels that were just
+/// learned, in the settings and then in the sync status row. Each store has
+/// one caller: the computer that keeps it as it serves, another device of it as
+/// that computer tells its labels, and a device at a provider as it connects.
+pub(crate) async fn record_labels(
+    directory: &StoreDir,
+    database: &StoreDatabase,
+    location: &StorageConfig,
+) -> Result<(), SyncError> {
+    let recorded = coven_storage::recorded_config(directory)?.ok_or(SyncError::NoStorage)?;
+    if recorded != *location {
+        coven_storage::record_config(directory, location)?;
+        // What labelled it used this device's credentials.
+        let connected = coven_database::RecordedLocation::Connected(location.clone());
+        coven_sync_base::record_location(database, connected, None).await?;
+    }
+    Ok(())
 }
 
 struct RestoreCodesInner {
@@ -71,15 +92,7 @@ impl RestoreCodes {
     pub async fn record_labels(&self, location: &StorageConfig) -> Result<(), SyncError> {
         let owner = self.inner.lock().await;
         let owner = owner.as_ref().ok_or(coven_database::DbError::StoreClosed)?;
-        let recorded =
-            coven_storage::recorded_config(&owner.directory)?.ok_or(SyncError::NoStorage)?;
-        if recorded != *location {
-            coven_storage::record_config(&owner.directory, location)?;
-            // The connection that labelled it used this device's credentials.
-            let connected = coven_database::RecordedLocation::Connected(location.clone());
-            coven_sync_base::record_location(&owner.database, connected, None).await?;
-        }
-        Ok(())
+        record_labels(&owner.directory, &owner.database, location).await
     }
 
     /// Compose at the facade's opening boundary. The settings and credentials
@@ -89,6 +102,7 @@ impl RestoreCodes {
         database: StoreDatabase,
         identity: Arc<KeySession<MemberIdentity>>,
         credentials: Arc<DeviceCredentials>,
+        introduction: Arc<dyn coven_storage::Introduction>,
     ) -> Self {
         Self {
             bugs: database.bugs().clone(),
@@ -99,6 +113,7 @@ impl RestoreCodes {
                 credentials: credentials.clone(),
             }))),
             credentials,
+            introduction,
         }
     }
 
@@ -111,7 +126,17 @@ impl RestoreCodes {
     ) -> Result<coven_storage::ProviderAuth, SyncError> {
         let owner = self.inner.lock().await;
         let storage = owner.as_ref().ok_or(DbError::StoreClosed)?.database.kept_storage()?;
-        Ok(coven_storage::ProviderAuth::new(credentials, self.credentials.clone(), storage))
+        Ok(coven_storage::ProviderAuth::new(
+            credentials,
+            self.credentials.clone(),
+            storage,
+            self.introduction.clone(),
+        ))
+    }
+
+    /// What this installation tells the computer that keeps the store.
+    pub fn introduction(&self) -> Arc<dyn coven_storage::Introduction> {
+        self.introduction.clone()
     }
 
     /// Encode this member's stable id and current private pair, store id and

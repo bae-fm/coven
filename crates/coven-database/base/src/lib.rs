@@ -107,7 +107,7 @@ pub use open_step::OpenStep;
 pub use operation_id::OperationId;
 pub use operation_outcome::{
     slot_json, ChangeOutcome, DeviceStop, EntryTarget, FreshChangeOutcome, InviteOutcome,
-    ListedOutcome, OperationRejection, Removal, StorageSetupOutcome, UndoCause,
+    ListedOutcome, OperationRejection, Removal, StorageSetupOutcome, ToldStop, UndoCause,
 };
 pub use pass_progress::{PassProgress, PassProgressWatch, PassReports, RunningPass, SlotMeter};
 pub use pending::{BuildId, FileWork, PendingValue};

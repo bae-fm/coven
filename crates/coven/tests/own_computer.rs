@@ -1,4 +1,4 @@
-//! A store that one computer keeps (§20.1): its setup, opens, reconnect,
+//! A store that one computer keeps (§20.2): its setup, opens, reconnect,
 //! reset, restore in place and deletion, with its storage in a folder of the
 //! store's own directory.
 #![cfg(feature = "test-utils")]
@@ -15,68 +15,16 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::SystemTime;
-use tokio::sync::OnceCell;
 
 #[path = "support/photo_rows.rs"]
 mod photo_rows;
-use photo_rows::{photo, stored, with_photos};
+use photo_rows::{photo, stored};
 
-/// What opens a store with a table of photos, on the storage its location
-/// names.
-fn builder(app: &Coven) -> CovenBuilder {
-    with_photos(app.builder())
-}
-
-/// Ana's computer, which keeps the Household store.
-struct Computer {
-    app: Coven,
-    directory: StoreDir,
-    _root: tempfile::TempDir,
-}
+#[path = "support/kept_computer.rs"]
+mod kept_computer;
+use kept_computer::{builder, read_from_storage, Computer};
 
 impl Computer {
-    /// The store, created and closed, with no storage set up.
-    async fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let app = Coven::in_memory(root.path().into());
-        let directory = closed_store(&app).await;
-        Self { app, directory, _root: root }
-    }
-
-    /// The store, set up to be kept here, and closed: a copy of one that this
-    /// process sets up once, whose files include the storage folder.
-    async fn kept() -> Self {
-        static MADE: OnceCell<InstallationCopy> = OnceCell::const_new();
-        let made = MADE
-            .get_or_init(|| async {
-                let computer = Self::new().await;
-                let handle = computer.open().await;
-                handle.setup_own_computer_storage(|_| {}).await.unwrap();
-                handle.close().await.unwrap();
-                computer.app.copy().await.unwrap()
-            })
-            .await;
-        let root = tempfile::tempdir().unwrap();
-        let app = Coven::in_memory(root.path().into());
-        app.add_copy(made).unwrap();
-        let stores = app.stores().await.unwrap();
-        let [store] = stores.as_slice() else { panic!("one store was made: {stores:?}") };
-        let directory = app.store_dir(&store.id());
-        Self { app, directory, _root: root }
-    }
-
-    /// The store, set up to be kept here, open and syncing.
-    async fn keeping() -> (Self, CovenHandle) {
-        let computer = Self::kept().await;
-        let handle = computer.open().await;
-        handle.start_sync().await.unwrap();
-        (computer, handle)
-    }
-
-    async fn open(&self) -> CovenHandle {
-        builder(&self.app).open(self.directory.id(), |_| ()).await.unwrap()
-    }
-
     /// The store's storage folder.
     fn storage(&self) -> PathBuf {
         KeptStorage::reading(&self.directory).path().to_owned()
@@ -105,24 +53,6 @@ impl Computer {
             }
         }
     }
-}
-
-/// The photo `id` as the store's storage has it, read with no copy of it in
-/// the cache.
-async fn read_from_storage(handle: &CovenHandle, id: &'static str) -> Vec<u8> {
-    let file: FileId = handle
-        .read(move |sql| {
-            Ok::<_, CovenError>(sql.query_row(
-                "SELECT file FROM photos WHERE id=?1",
-                [id],
-                |row| row.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    handle.evict_file(file).await.unwrap();
-    let file = handle.file_ref(file).await.unwrap();
-    handle.read_file(&file, &FileLease::for_test().await).await.unwrap()
 }
 
 /// Why a setup failed, when its storage refused it.
@@ -190,7 +120,8 @@ async fn a_reconnect_uses_the_folder_that_is_there() {
 }
 
 /// Ana's computer lost the pair that says it keeps Household: the setup
-/// refuses, since no other device can show that it is the keeping computer.
+/// refuses, since without it no device can show that it is the keeping
+/// computer.
 #[tokio::test]
 async fn a_computer_without_the_pair_is_not_the_keeping_one() {
     let (computer, handle) = Computer::keeping().await;
@@ -199,7 +130,7 @@ async fn a_computer_without_the_pair_is_not_the_keeping_one() {
     let before = computer.stored();
     let handle = computer.open().await;
     let setup = handle.setup_own_computer_storage(|_| {}).await;
-    assert_eq!(refusal(setup), StorageFailure::KeepingComputerOnly);
+    assert!(matches!(setup, Err(StorageSetupError::LocationChangeUnsupported)), "{setup:?}");
     assert_eq!(computer.stored(), before);
     handle.close().await.unwrap();
 }
@@ -344,68 +275,6 @@ async fn a_restore_in_place_leaves_the_storage_in_place() {
     passed(&handle).await;
     computer.assert_still_stored(&before);
     assert_eq!(read_from_storage(&handle, "beach").await, vec![7; 3000]);
-    handle.close().await.unwrap();
-}
-
-/// Ana's code on her laptop names the computer that keeps Household. The
-/// laptop is not that computer: the restore fails with
-/// `KeepingComputerOnly` and leaves no store behind.
-#[tokio::test]
-async fn a_restore_on_another_device_is_refused() {
-    let (_computer, handle) = Computer::keeping().await;
-    let code = handle.restore_code().await.unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let laptop = Coven::in_memory(root.path().into());
-    let restored = coven::restore_from_code(
-        builder(&laptop),
-        &code,
-        None,
-        "Ana's laptop",
-        |_| {},
-        &uncancelled(),
-    )
-    .await;
-    match restored {
-        Err(BootstrapError::Sync(SyncError::Storage(error))) => {
-            assert_eq!(error.failure(), StorageFailure::KeepingComputerOnly);
-        }
-        other => panic!("another device cannot connect: {:?}", other.map(|_| ())),
-    }
-    assert!(laptop.stores().await.unwrap().is_empty());
-    handle.close().await.unwrap();
-}
-
-/// Ana cannot invite Ben to a store her computer keeps: his device could not
-/// connect to it. The call fails before it journals anything.
-#[tokio::test]
-async fn an_invite_is_refused() {
-    let (_computer, handle) = Computer::keeping().await;
-    let made = handle
-        .create_invite(
-            MemberRole::Member,
-            InviteAccess::ProviderAccount { email: "ben@example.test".into() },
-            InviteLifetime::SevenDays,
-            "Ana".into(),
-        )
-        .await;
-    match made {
-        Err(SyncError::Storage(error)) => {
-            assert_eq!(error.failure(), StorageFailure::KeepingComputerOnly);
-        }
-        other => panic!("the invite is refused: {other:?}"),
-    }
-    let journaled: i64 = handle
-        .read(|sql| {
-            Ok::<_, CovenError>(sql.query_row(
-                "SELECT (SELECT count(*) FROM coven_invites)+(SELECT count(*) FROM coven_operations \
-                 WHERE kind<>'StorageSetup')",
-                [],
-                |row| row.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(journaled, 0);
     handle.close().await.unwrap();
 }
 

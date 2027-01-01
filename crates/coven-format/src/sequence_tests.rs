@@ -44,6 +44,7 @@ fn bounded_frames_round_trip_and_refuse_wrong_placement() {
     let self_replacement = SlotFrame::Admin(StoreChange::AddDevice {
         name: "Phone".into(),
         replaces: Some(f::slot_header(2, 2).device),
+        keeps: None,
     });
     assert!(self_replacement.encode(&f::slot_header(2, 2), &f::slot_path(2)).is_err());
     let future = SlotFrame::Admin(StoreChange::Reset { announcement: slot(3) });

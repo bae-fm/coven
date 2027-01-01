@@ -165,6 +165,8 @@ impl StorageConnections {
         self.stop_following().await;
         let stopped = self.attempts.end().await;
         let _call = self.lock_calls().await;
+        // The server judges devices over the connection, which goes next.
+        self.end_serving().await;
         let released = self.release(&mut *self.live.lock().await).await;
         self.codes.close().await;
         let keys = lock_unpoisoned(&self.keys).take();

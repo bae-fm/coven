@@ -10,8 +10,9 @@ use coven_database::{
 use coven_foundation::id_source::{DeviceId, KeyId, MemberId, ObjectId, StoreId};
 use coven_merge::slot;
 use coven_merge::Audience;
-use coven_storage::{OAuthAccess, ObjectPath};
+use coven_storage::{ComputerStop, ComputerStopKind, OAuthAccess, ObjectPath};
 use serde_json::{json, Value};
+use std::num::NonZeroU64;
 use std::time::{Duration, UNIX_EPOCH};
 
 /// Every provider failure.
@@ -22,7 +23,12 @@ fn failures() -> Vec<StorageFailure> {
         AccessNotRegistered { required: OAuthAccess::OneDrive },
         AccessNotGranted { required: OAuthAccess::OneDrive },
         DropboxAppFolderNotShareable,
-        KeepingComputerOnly,
+        ComputerNotReached,
+        ComputerUnavailable,
+        AnotherStore,
+        Stopped(ComputerStop { kind: ComputerStopKind::DeviceRemoved, slot: NonZeroU64::MIN }),
+        NotAdmitted { ended: false },
+        InviteEnded,
         CatchUpRequired,
         Network,
         Corrupted,
@@ -68,7 +74,12 @@ fn failure_name(failure: StorageFailure) -> &'static str {
         AccessNotRegistered { .. } => "accessNotRegistered",
         AccessNotGranted { .. } => "accessNotGranted",
         DropboxAppFolderNotShareable => "dropboxAppFolderNotShareable",
-        KeepingComputerOnly => "keepingComputerOnly",
+        ComputerNotReached => "computerNotReached",
+        ComputerUnavailable => "computerUnavailable",
+        AnotherStore => "anotherStore",
+        Stopped(_) => "stopped",
+        NotAdmitted { .. } => "notAdmitted",
+        InviteEnded => "inviteEnded",
         CatchUpRequired => "catchUpRequired",
         Network => "network",
         Corrupted => "corrupted",
@@ -299,12 +310,20 @@ fn passes() -> Vec<Option<LastPass>> {
         None,
         Some(LastPass::Synced),
         Some(LastPass::Offline { failure: StorageFailure::Network, error: "offline".into() }),
+        Some(LastPass::Offline {
+            failure: StorageFailure::ComputerNotReached,
+            error: "not reached".into(),
+        }),
         failed(StatusFailure::UpdateRequired(RequiredUpdate::AppSchema { version: 2 })),
         failed(StatusFailure::Removed(Removal::Device)),
         failed(StatusFailure::Removed(Removal::Member)),
         failed(StatusFailure::Removed(Removal::NeverAdmitted)),
         failed(StatusFailure::DeviceIdInUse(DeviceIdEvidence::Replaced)),
         failed(StatusFailure::DeviceIdInUse(DeviceIdEvidence::UnattemptedSlot { slot: slot(4) })),
+        failed(StatusFailure::MemberKeysReplaced {
+            member: coven_foundation::id_source::MemberId(uuid::Uuid::from_u128(1)),
+            by: None,
+        }),
         failed(StatusFailure::Other),
     ];
     passes.extend(failures().into_iter().map(|failure| failed(StatusFailure::Storage(failure))));
@@ -355,6 +374,9 @@ fn trailing_uploads() -> Vec<Upload> {
 fn pass_json(last: &Option<LastPass>) -> Value {
     let failure = match last {
         None | Some(LastPass::Synced) => return json!("synced"),
+        Some(LastPass::Offline { failure: StorageFailure::ComputerNotReached, .. }) => {
+            json!("notReached")
+        }
         Some(LastPass::Offline { .. }) => json!("offline"),
         Some(LastPass::Blocked { reason, .. }) => json!({"blocked": reason_json(reason)}),
         Some(LastPass::Failed { failure, .. }) => match failure {
@@ -366,6 +388,9 @@ fn pass_json(last: &Option<LastPass>) -> Value {
             StatusFailure::DeviceIdInUse(DeviceIdEvidence::UnattemptedSlot { .. }) => {
                 json!("deviceIdInUse")
             }
+            // The computer that keeps the store tells of the slot that blocks a
+            // device which reads slots itself.
+            StatusFailure::MemberKeysReplaced { .. } => json!({"blocked": "memberKeysReplaced"}),
             StatusFailure::Storage(failure) => json!({"storage": failure_name(*failure)}),
             StatusFailure::Operation(record) => json!({"operation": reason_json(&record.reason)}),
             StatusFailure::Audience(record) => json!({"audience": reason_json(&record.reason)}),
@@ -384,6 +409,7 @@ fn state_name(state: &SyncState) -> &'static str {
         SyncState::Synced => "synced",
         SyncState::Offline(_) => "offline",
         SyncState::OfflineWithUnsentChanges(_) => "offlineUnsent",
+        SyncState::ComputerNotReached { .. } => "notReached",
         SyncState::SignedOut { .. } => "signedOut",
         SyncState::NoAccess(_) => "noAccess",
         SyncState::StorageFull(_) => "storageFull",

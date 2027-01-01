@@ -63,7 +63,7 @@ impl Phone {
 /// The S3 key the pairing code carries, if it carries one.
 fn carried_key(code: &str) -> Option<S3Credentials> {
     let code = coven_sync::read_pairing_code(code).unwrap();
-    coven_storage::RestoreStorage::decode(code.storage.as_bytes()).unwrap().s3_key
+    coven_storage::RestoreStorage::decode(code.storage.as_bytes()).unwrap().s3_key().cloned()
 }
 
 fn same_key(actual: &S3Credentials, expected: &S3Credentials) {

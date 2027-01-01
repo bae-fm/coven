@@ -314,7 +314,11 @@ impl InvitesGroup {
         laptop
             .invites
             .operations
-            .administer(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
+            .administer(StoreChange::AddDevice {
+                name: "Ana's laptop".into(),
+                replaces: None,
+                keeps: None,
+            })
             .await
             .unwrap();
         laptop

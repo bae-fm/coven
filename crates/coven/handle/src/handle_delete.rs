@@ -7,6 +7,7 @@ use coven_foundation::files::{DeletionStep, StoreDirAccess};
 #[cfg(any(test, feature = "test-utils"))]
 use coven_foundation::locks::lock_unpoisoned;
 use coven_foundation::progress::{reporting, ProgressReport};
+use coven_storage::{OwnComputerAccess, StorageCredentials};
 
 pub use coven_foundation::files::IfUnsent;
 
@@ -44,7 +45,8 @@ impl CovenHandle {
     /// it there: the call fails `Unfinished`, and the deletion stays recorded.
     /// Only this device leaves: the person's restore code and S3 key in iCloud
     /// Keychain stay for their other devices (§13.1). On the computer that
-    /// keeps the store the store's storage goes too (§20.3).
+    /// keeps the store the call publishes no removal: the store's storage goes
+    /// with it, and no other device reaches the store again (§20.3).
     ///
     /// `on_progress` is called on this task as the store's files are deleted:
     /// with their count as the deletion of files starts, and as they go (E1).
@@ -80,10 +82,19 @@ impl CovenHandle {
         mut report: ProgressReport<DeletionStep>,
     ) -> Result<(), StoreDeletionError> {
         if let Some(location) = self.codes.location().await? {
+            let connection = self.codes.connection().await?;
+            // Nobody removes the device on the computer that keeps the store,
+            // and its storage goes with it: there is nothing to publish.
+            let keeps = connection.as_ref().is_some_and(|data| {
+                matches!(
+                    data.credentials,
+                    StorageCredentials::OwnComputer(OwnComputerAccess::Keeping(_))
+                )
+            });
             let stopped = self.database.device_stop().await.map_err(SyncError::from)?.is_some();
             let journaled =
                 stopped || coven_sync::removal_journaled(&self.database, self.device).await?;
-            if self.codes.connection().await?.is_none() && !stopped {
+            if connection.is_none() && !stopped {
                 if !journaled {
                     self.forget_deletion().await?;
                 }
@@ -108,7 +119,7 @@ impl CovenHandle {
                     .await?;
             }
             // A device stopped for good has nothing left to remove.
-            if !stopped {
+            if !stopped && !keeps {
                 let retired = async {
                     self.storage.connected().await?;
                     self.storage.retire().await

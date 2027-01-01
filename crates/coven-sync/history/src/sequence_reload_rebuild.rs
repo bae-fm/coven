@@ -252,7 +252,7 @@ impl SequenceHistory {
                 }
                 // The next pass loads it from that floor, or this one rebuilds it.
                 Ok(Installed::NewerFloor(floor)) => {
-                    session.found_floor(Some(*floor));
+                    self.found_floor(session, Some(*floor));
                     return Ok(());
                 }
                 Ok(Installed::MissingSlot(slot)) => self.missing_slot(slot),
@@ -328,7 +328,7 @@ impl SequenceHistory {
                         .await?;
                     session.checked(floor.object().clone());
                 }
-                session.found_floor(Some(*floor));
+                self.found_floor(session, Some(*floor));
                 return Ok(());
             }
             Err(Stopped::MissingSlot(slot)) => (self.missing_slot(slot), Some(slot)),

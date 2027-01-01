@@ -1,46 +1,85 @@
-//! The storage part of a restore code (format.md D13).
+//! The storage part of a restore code and of a pairing code (format.md D13).
 
 use crate::{CloudProvider, S3Credentials, StorageConfig, StorageError, StorageFailure};
-use coven_crypto::SecretBytes;
+use coven_crypto::{SecretBytes, Signature};
 use coven_format::code_fields::{pack, FieldReader};
 
-/// What a restore code tells a new device about storage: the store's
-/// location and, on S3, the member's key when the person's own device sends
-/// the one it holds (§13.1). Never OAuth tokens or a share token.
+/// What a restore code or a pairing code tells a new device about storage:
+/// the store's location, and what the code gives the device to reach it with
+/// (§13.1). Never OAuth tokens or a share token.
 #[derive(Clone)]
 pub struct RestoreStorage {
     /// The store's location.
     pub location: StorageConfig,
-    /// The member's S3 key; only an S3 location carries one.
-    pub s3_key: Option<S3Credentials>,
+    /// What goes with the location.
+    pub grant: CodeGrant,
+}
+
+/// What a code gives a device to reach the store's location with.
+#[derive(Clone)]
+pub enum CodeGrant {
+    /// Nothing: the device signs in, is given a key, or is let in by its
+    /// member's pair.
+    Nothing,
+    /// At an S3 location, the member's key, when the person's own device gives
+    /// the one it holds.
+    S3Key(S3Credentials),
+    /// At a computer that keeps the store, the signature of a pairing code's
+    /// [`coven_crypto::CodeStatement`].
+    Statement(Signature),
 }
 
 impl RestoreStorage {
     /// The location with no key: what the code a person writes down, and the
     /// copy saved for the person's next devices, carry (§13.1).
     pub fn location_only(location: StorageConfig) -> Self {
-        Self { location, s3_key: None }
+        Self::with_s3_key(location, None)
     }
 
-    /// Pack the location and, on S3, whether a key follows and the key
-    /// (format.md D13), in zeroizing storage.
+    /// An S3 location with the member's key, when their own device gives it.
+    pub fn with_s3_key(location: StorageConfig, s3_key: Option<S3Credentials>) -> Self {
+        Self { location, grant: s3_key.map_or(CodeGrant::Nothing, CodeGrant::S3Key) }
+    }
+
+    /// The S3 key that the code carries.
+    pub fn s3_key(&self) -> Option<&S3Credentials> {
+        match &self.grant {
+            CodeGrant::S3Key(key) => Some(key),
+            CodeGrant::Nothing | CodeGrant::Statement(_) => None,
+        }
+    }
+
+    /// Pack the location and then, on S3, whether a key follows and the key,
+    /// or, for a computer that keeps the store, whether a signature follows
+    /// and the signature (format.md D13), in zeroizing storage.
     pub fn encode(&self) -> Result<SecretBytes, StorageError> {
         self.location.validate()?;
-        let s3 = self.location.provider() == CloudProvider::S3;
-        match &self.s3_key {
-            Some(_) if !s3 => {
+        let provider = self.location.provider();
+        match (&self.grant, provider) {
+            (CodeGrant::Nothing, _) | (CodeGrant::Statement(_), CloudProvider::OwnComputer) => {}
+            (CodeGrant::S3Key(key), CloudProvider::S3) => key.validate()?,
+            (CodeGrant::S3Key(_) | CodeGrant::Statement(_), _) => {
                 return Err(StorageFailure::InvalidConfiguration
-                    .with_source("an S3 key restores only an S3 location"))
+                    .with_source("the code's location doesn't take what the code gives with it"))
             }
-            Some(key) => key.validate()?,
-            None => {}
         }
         Ok(pack(|out| {
             self.location.pack(out)?;
-            if s3 {
-                out.option(self.s3_key.as_ref(), |out, key| key.pack(out))?;
+            match &self.grant {
+                CodeGrant::S3Key(key) => out.option(Some(key), |out, key| key.pack(out)),
+                CodeGrant::Statement(signature) => {
+                    out.option(Some(signature), |out, signature| out.bytes(signature.as_bytes()))
+                }
+                // The other locations have no room for a grant.
+                CodeGrant::Nothing => match provider {
+                    CloudProvider::S3 | CloudProvider::OwnComputer => {
+                        out.option(None::<()>, |_, ()| Ok(()))
+                    }
+                    CloudProvider::Dropbox | CloudProvider::OneDrive | CloudProvider::CloudKit => {
+                        Ok(())
+                    }
+                },
             }
-            Ok(())
         })?)
     }
 
@@ -48,15 +87,16 @@ impl RestoreStorage {
     pub fn decode(bytes: &[u8]) -> Result<Self, StorageError> {
         let mut input = FieldReader::new(bytes)?;
         let location = StorageConfig::unpack(&mut input)?;
-        let s3_key = match location.provider() {
-            CloudProvider::S3 => input.option(S3Credentials::unpack)?,
-            CloudProvider::Dropbox
-            | CloudProvider::OneDrive
-            | CloudProvider::CloudKit
-            | CloudProvider::OwnComputer => None,
-        };
+        let grant = match location.provider() {
+            CloudProvider::S3 => input.option(S3Credentials::unpack)?.map(CodeGrant::S3Key),
+            CloudProvider::OwnComputer => input
+                .option(|input| input.bytes().map(Signature::from_bytes))?
+                .map(CodeGrant::Statement),
+            CloudProvider::Dropbox | CloudProvider::OneDrive | CloudProvider::CloudKit => None,
+        }
+        .unwrap_or(CodeGrant::Nothing);
         input.finish()?;
-        Ok(Self { location, s3_key })
+        Ok(Self { location, grant })
     }
 }
 

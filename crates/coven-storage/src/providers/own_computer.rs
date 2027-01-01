@@ -1,4 +1,4 @@
-//! The provider of a store that this computer keeps (§20.1, Appendix E.13):
+//! The provider of a store that this computer keeps (§20.2, Appendix E.13):
 //! each object is a file at its path in the store's own storage folder.
 //!
 //! `KeptStorage` gives a file its name in one step and answers with no name
@@ -8,6 +8,7 @@
 
 mod object;
 mod upload;
+mod walk;
 
 use crate::left_upload::Left;
 use crate::transfer::with_cleanup;
@@ -19,15 +20,12 @@ use coven_foundation::{
         FileReader, KeptFile, KeptFiles, KeptStorage, KeptStorageError, ObservationError,
         Publication,
     },
-    id_source::{DeviceId, IdSourceRef, StoreId},
+    id_source::{canonical_uuid, DeviceId, IdSourceRef, StoreId},
     task::{blocking_completing, Bug, CarriesBug},
 };
 use object::{FileBody, ObjectRecord, RECORD_LEN};
 use std::io;
 use uuid::Uuid;
-
-/// How many objects a listing reads while it keeps other calls waiting.
-const LISTED_TOGETHER: usize = 256;
 
 /// The storage folder of the store that this computer keeps.
 pub(crate) struct OwnComputerStorage {
@@ -117,8 +115,15 @@ fn discard(file: KeptFile) -> Result<(), StorageError> {
     Ok(file.discard()?)
 }
 
+/// The refusal of a request about a provider account: a computer that keeps a
+/// store has none, and the store's history says who may reach it.
+pub(crate) fn no_computer_account<T>() -> Result<T, StorageError> {
+    Err(StorageFailure::InvalidConfiguration
+        .with_source("a computer that keeps a store has no accounts to share it with"))
+}
+
 /// A failure of this provider, with its cause.
-fn provider_error(
+pub(crate) fn provider_error(
     failure: StorageFailure,
     source: impl Into<Box<dyn std::error::Error + Send + Sync>>,
 ) -> StorageError {
@@ -161,7 +166,7 @@ fn io_failure(kind: io::ErrorKind) -> StorageFailure {
 #[async_trait::async_trait]
 impl ProviderOps for OwnComputerStorage {
     fn config(&self) -> StorageConfig {
-        StorageConfig::OwnComputer { key: self.key }
+        StorageConfig::kept_by(self.key)
     }
 
     fn single_request_limit(&self) -> u64 {
@@ -176,24 +181,9 @@ impl ProviderOps for OwnComputerStorage {
         sent: &ByteProgress,
         _device: DeviceId,
     ) -> Result<Option<StoredObject>, StorageError> {
-        let name = path.as_str().to_owned();
-        let (published, record) = self
-            .publish(
-                "create a stored object",
-                publication,
-                bytes,
-                self.ids.new_id(),
-                |_| Ok(()),
-                move |files, file| files.publish_new(file, &name),
-            )
-            .await?;
-        match published {
-            Publication::Published => {
-                sent.moved(bytes.len() as u64);
-                Ok(Some(record.metadata(path.clone(), bytes.len() as u64)))
-            }
-            Publication::Occupied => Err(StorageFailure::AlreadyExists.into()),
-        }
+        let object = self.create_object(publication, path, bytes).await?;
+        sent.moved(bytes.len() as u64);
+        Ok(Some(object))
     }
 
     async fn replace(
@@ -203,22 +193,7 @@ impl ProviderOps for OwnComputerStorage {
         bytes: &[u8],
         _device: DeviceId,
     ) -> Result<(), StorageError> {
-        let observed = object::recorded_id(&previous.revision)?;
-        let name = previous.path.as_str().to_owned();
-        let replaced = name.clone();
-        self.publish(
-            "replace a stored object",
-            publication,
-            bytes,
-            object::recorded_id(&previous.object_id)?,
-            move |files| match files.open(&replaced)? {
-                Some(current) if ObjectRecord::read(&current)?.0.revision == observed => Ok(()),
-                _ => Err(StorageFailure::Conflict.into()),
-            },
-            move |files, file| files.publish_over(file, &name),
-        )
-        .await?;
-        Ok(())
+        self.replace_object(publication, previous, bytes).await
     }
 
     async fn status(&self, path: &ObjectPath) -> Result<Option<StoredObject>, StorageError> {
@@ -240,46 +215,10 @@ impl ProviderOps for OwnComputerStorage {
     }
 
     async fn list(&self, listing: &mut ObjectListing) -> Result<(), StorageError> {
-        let mut folders = vec![listing.prefix().folder().to_owned()];
-        while let Some(folder) = folders.pop() {
-            let listed = folder.clone();
-            let entries = self
-                .run("list the store's storage folder", move |storage| {
-                    storage.with_files(|files| Ok(files.entries(&listed)?))
-                })
-                .await?;
-            let mut paths = Vec::new();
-            for entry in entries {
-                let name = format!("{folder}/{}", entry.name);
-                if entry.folder {
-                    if listing.object_folder(&name)? {
-                        folders.push(name);
-                    }
-                } else if let Some(path) = listing.object_path(&name)? {
-                    paths.push(path);
-                }
-            }
-            for paths in paths.chunks(LISTED_TOGETHER) {
-                let paths = paths.to_vec();
-                let objects = self
-                    .run("read listed objects", move |storage| {
-                        storage.with_files(|files| {
-                            let mut objects = Vec::new();
-                            for path in paths {
-                                // One deleted since its folder was listed is
-                                // no object of the listing.
-                                if let Some(file) = files.open(path.as_str())? {
-                                    let (record, size) = ObjectRecord::read(&file)?;
-                                    objects.push(record.metadata(path, size));
-                                }
-                            }
-                            Ok(objects)
-                        })
-                    })
-                    .await?;
-                for object in objects {
-                    listing.insert(object)?;
-                }
+        let mut walk = self.walk(listing.prefix());
+        while let Some(objects) = walk.next(listing).await? {
+            for object in objects {
+                listing.insert(object)?;
             }
         }
         Ok(())
@@ -290,11 +229,11 @@ impl ProviderOps for OwnComputerStorage {
     }
 
     async fn grant_access(&self, _account: &str) -> Result<AccessGrant, StorageError> {
-        Err(StorageFailure::KeepingComputerOnly.into())
+        no_computer_account()
     }
 
     async fn revoke_access(&self, _account: &str) -> Result<Vec<RetainedAccess>, StorageError> {
-        Err(StorageFailure::KeepingComputerOnly.into())
+        no_computer_account()
     }
 
     async fn begin_upload(
@@ -304,7 +243,8 @@ impl ProviderOps for OwnComputerStorage {
         total: u64,
         device: DeviceId,
     ) -> Result<UploadSession, StorageError> {
-        Ok(self.planned_upload(path, total, device))
+        let id = self.ids.new_id();
+        Ok(UploadSession::planned_on_computer(device, self.config(), path.clone(), total, id))
     }
 
     async fn resume_upload(
@@ -362,7 +302,13 @@ impl ProviderOps for OwnComputerStorage {
         Ok(entries
             .into_iter()
             .filter(|entry| !entry.folder)
-            .map(|entry| LeftUpload(Left::OwnComputerSession(format!("{folder}/{}", entry.name))))
+            .filter_map(|entry| match canonical_uuid(&entry.name) {
+                Ok(id) => Some(LeftUpload(Left::OwnComputerSession { store, device, id })),
+                Err(error) => {
+                    tracing::warn!(%error, "a file among a device's upload sessions is none");
+                    None
+                }
+            })
             .collect())
     }
 
@@ -376,14 +322,65 @@ impl ProviderOps for OwnComputerStorage {
     }
 
     async fn end_left_upload(&self, upload: &LeftUpload) -> Result<(), StorageError> {
-        match &upload.0 {
-            Left::OwnComputerSession(name) => self.remove(name.clone()).await,
+        match upload.0 {
+            Left::OwnComputerSession { store, device, id } => {
+                self.remove(upload::named_session(store, device, id)).await
+            }
             _ => Err(StorageFailure::SessionMismatch.into()),
         }
     }
 }
 
 impl OwnComputerStorage {
+    /// Create the object at `path` once.
+    pub(crate) async fn create_object(
+        &self,
+        publication: &PublicationRequest,
+        path: &ObjectPath,
+        bytes: &[u8],
+    ) -> Result<StoredObject, StorageError> {
+        let name = path.as_str().to_owned();
+        let (published, record) = self
+            .publish(
+                "create a stored object",
+                publication,
+                bytes,
+                self.ids.new_id(),
+                |_| Ok(()),
+                move |files, file| files.publish_new(file, &name),
+            )
+            .await?;
+        match published {
+            Publication::Published => Ok(record.metadata(path.clone(), bytes.len() as u64)),
+            Publication::Occupied => Err(StorageFailure::AlreadyExists.into()),
+        }
+    }
+
+    /// Replace the observed object.
+    pub(crate) async fn replace_object(
+        &self,
+        publication: &PublicationRequest,
+        previous: &StoredObject,
+        bytes: &[u8],
+    ) -> Result<(), StorageError> {
+        let observed = object::recorded_id(&previous.revision)?;
+        let name = previous.path.as_str().to_owned();
+        let replaced = name.clone();
+        self.publish(
+            "replace a stored object",
+            publication,
+            bytes,
+            object::recorded_id(&previous.object_id)?,
+            move |files| match files.open(&replaced)? {
+                Some(current) if ObjectRecord::read(&current)?.0.revision == observed => Ok(()),
+                _ => Err(StorageFailure::Conflict.into()),
+            },
+            move |files, file| files.publish_over(file, &name),
+        )
+        .await?;
+        Ok(())
+    }
+
     /// The object at `path`, with its file open: it reads the same bytes
     /// also after a replacement or a deletion.
     async fn open(

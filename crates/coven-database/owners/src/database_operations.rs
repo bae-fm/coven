@@ -427,6 +427,26 @@ impl StoreDatabase {
         .await
     }
 
+    /// `end_for_good` for a stop that the computer that keeps the store told
+    /// this device, which also records the stop in the same transaction
+    /// (§14.1). The device keeps its rows and its applied slot.
+    pub async fn end_for_told(&self, told: coven_database_base::ToldStop) -> Result<(), DbError> {
+        self.call(move |inner| {
+            inner.access.with_writer(|writer, _| {
+                coven_database_base::pending::state_transaction(writer, |db| {
+                    coven_database_domains::sending::operation::end_for_told(db, told)
+                })
+            })
+        })
+        .await
+    }
+
+    /// The stop that the computer that keeps the store told this device, if
+    /// it told one.
+    pub async fn told_stop(&self) -> Result<Option<coven_database_base::ToldStop>, DbError> {
+        self.read_committed(coven_database_base::device_reset::read_told).await
+    }
+
     /// Stop at this device's own removal, or its member's, which a reload
     /// found in history past the slots this device applied: install `state`,
     /// what the device keeps at the removal, over the device's own rows, and
@@ -466,10 +486,11 @@ impl StoreDatabase {
         .await
     }
 
-    /// How the applied state stops this installation for good, if it does:
-    /// its device removed or replaced, its member removed, or its member
-    /// bound to a pair it doesn't hold (§14.1). `None` while the applied
-    /// state doesn't name its device. A restore ending without its store
+    /// How this installation stopped for good, if it did: its device removed
+    /// or replaced, its member removed, or its member bound to a pair it
+    /// doesn't hold, as the applied state says or as the computer that keeps
+    /// the store told it (§14.1). `None` while the applied state doesn't name
+    /// its device and nobody told it. A restore ending without its store
     /// reads it for the facts (§13.1).
     pub async fn device_stop(&self) -> Result<Option<coven_database_base::DeviceStop>, DbError> {
         self.call(|inner| {

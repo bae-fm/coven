@@ -28,7 +28,7 @@ macro_rules! coven_local_bytes_tables {
         // counts or releases the copy. `captures` is the bodies in
         // `_coven_capture_sizes`, which triggers count the same way.
         // `storage` is the folder of a store that this computer keeps
-        // (§20.1), at no bytes on another device: coven writes it after each
+        // (§20.2), at no bytes on another device: coven writes it after each
         // change of the folder. coven keeps a `rebuild` row while a rebuild's
         // folder exists (§18.3), and the row holds the total size of the
         // rebuild's store's own files.

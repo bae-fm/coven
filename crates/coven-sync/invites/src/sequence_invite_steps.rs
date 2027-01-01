@@ -87,10 +87,8 @@ pub(crate) fn make_invite(
     ) {
         return Err(StorageFailure::DropboxAppFolderNotShareable.into());
     }
-    if matches!(location, coven_storage::StorageConfig::OwnComputer { .. }) {
-        return Err(StorageFailure::KeepingComputerOnly.into());
-    }
-    let grant = invite_grant(access, location.provider(), custody)?;
+    location.check_reachable()?;
+    let grant = invite_grant(access, location, custody)?;
     let secret = InviteSecret::generate()?;
     let secret = SecretText::new(serde_json::to_string(secret.to_secret_bytes().as_bytes())?);
     let expires_at = now.checked_add(lifetime.duration()).ok_or(
@@ -158,14 +156,29 @@ pub(crate) fn make_invite(
 }
 
 /// The storage access an invite grants, as the location allows it: a
-/// provider account to share with, or on S3 a key the person made for the
-/// invitee or the one this device connects with, read from `custody`.
+/// provider account to share with, on S3 a key the person made for the
+/// invitee or the one this device connects with, read from `custody`, or the
+/// computer that keeps the store.
 fn invite_grant(
     access: InviteAccess,
-    provider: CloudProvider,
+    location: &coven_storage::StorageConfig,
     custody: &coven_sync_keys::DeviceCredentials,
 ) -> Result<InviteGrant, SyncError> {
+    let provider = location.provider();
+    if let coven_storage::StorageConfig::OwnComputer { key, .. } = location {
+        return match access {
+            InviteAccess::KeepingComputer => Ok(InviteGrant::KeepingComputer { key: *key }),
+            InviteAccess::ProviderAccount { .. }
+            | InviteAccess::S3AccessKey { .. }
+            | InviteAccess::HeldS3AccessKey => Err(StorageFailure::InvalidConfiguration
+                .with_source("a computer that keeps a store shares it with no account and no key")
+                .into()),
+        };
+    }
     match access {
+        InviteAccess::KeepingComputer => Err(StorageFailure::InvalidConfiguration
+            .with_source("no computer keeps the store")
+            .into()),
         InviteAccess::ProviderAccount { email } => {
             let email = MemberAccess::normalized_account(&email);
             if email.is_empty() {

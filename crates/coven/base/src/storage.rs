@@ -98,6 +98,9 @@ pub struct StorageConnections {
     person: Arc<PersonEntries>,
     /// The sequence state whose gate every connection publishes through.
     state: Arc<SequenceState>,
+    /// The history that this installation applied, whichever connection reads
+    /// it: the computer that keeps the store judges each device by it.
+    applied: Arc<coven_sync::AppliedHistory>,
     directory: StoreDir,
     waits: Arc<coven_sync::RetryWaits>,
     transfers: Arc<coven_storage::TransferBudget>,
@@ -135,6 +138,9 @@ pub struct StorageConnections {
     account_panics: std::sync::atomic::AtomicBool,
     /// The new Dropbox folders being made, which hold no call lock (§20.3).
     dropbox: Arc<dropbox_folder::DropboxFolders>,
+    /// The server of the store that this computer keeps, while the app has it
+    /// on.
+    serving: std::sync::Mutex<Option<coven_storage::ComputerServer>>,
     /// This session's storage setup: where it stands and its journal (E5).
     runs: Arc<setup_run::SetupRuns>,
 }
@@ -186,6 +192,7 @@ impl StorageConnections {
             identity,
             person,
             state,
+            applied: Arc::new(coven_sync::AppliedHistory::unread()),
             directory,
             waits,
             transfers,
@@ -212,6 +219,7 @@ impl StorageConnections {
             #[cfg(any(test, feature = "test-utils"))]
             account_panics: std::sync::atomic::AtomicBool::new(false),
             dropbox,
+            serving: std::sync::Mutex::new(None),
             runs,
         }
     }
@@ -348,6 +356,7 @@ impl StorageConnections {
                 self.ids.clone(),
                 self.waits.clone(),
                 self.files.clone(),
+                self.applied.clone(),
             )
             .await?,
         ))
@@ -462,7 +471,9 @@ impl StorageConnections {
     /// detection runs left there (§20.7). A setup whose claim is refused is
     /// undone, and the connection is then made on the committed credentials,
     /// with the refusal left as the setup's outcome; a setup that a stop for
-    /// good ends fails the connection with the stop (§20.8).
+    /// good ends fails the connection with the stop (§20.8). A device that
+    /// the computer that keeps the store told of its stop connects no more
+    /// (§14.1).
     async fn connect(&self, live: &mut ConnectionState) -> Result<(), SyncError> {
         if self.runs.setup_finishing() {
             if let Some(journal) = coven_sync::SetupJournal::running(&self.database).await? {
@@ -480,6 +491,10 @@ impl StorageConnections {
         if let ConnectionState::Loaded(storage) = live {
             let storage = storage.clone();
             return self.attach(live, storage).await;
+        }
+        if let Some(told) = self.database.told_stop().await? {
+            let identity = self.identity.read()?.ok_or(StorageFailure::MemberKeysMissing)?;
+            return Err(self.state.stop_told(told, identity.member()));
         }
         let data = self.codes.connection().await?.ok_or(SyncError::NoStorage)?;
         self.connect_with(live, data).await
@@ -687,8 +702,11 @@ mod s3;
 #[path = "storage_setup_oauth.rs"]
 mod setup_oauth;
 
+#[path = "storage_serving.rs"]
+mod serving;
 #[path = "storage_setup_own_computer.rs"]
 mod setup_own_computer;
+
 #[path = "storage_setup_step.rs"]
 mod setup_step;
 pub use setup_step::StorageSetupStep;
@@ -732,7 +750,11 @@ pub(crate) async fn record_reached(
     location: &StorageConfig,
     storage: &StorageConnection,
 ) -> Result<(), SyncError> {
-    codes.record_labels(&storage.labelled_config().await?).await?;
+    // A computer that keeps the store tells its name and addresses as this
+    // device connects, and the introduction records them.
+    if location.provider() != coven_storage::CloudProvider::OwnComputer {
+        codes.record_labels(&storage.labelled_config().await?).await?;
+    }
     s3::end_detection_runs(database, store, location, storage).await
 }
 
@@ -750,7 +772,12 @@ pub async fn member_access(
         StorageCredentials::OAuth(_) | StorageCredentials::CloudKit => {
             coven_format::MemberAccess::ProviderAccount(storage.account().await?)
         }
-        StorageCredentials::OwnComputer(_) => coven_format::MemberAccess::KeepingComputer,
+        StorageCredentials::OwnComputer(_) => {
+            let StorageConfig::OwnComputer { key, .. } = storage.config() else {
+                unreachable!("these credentials connect to a computer alone")
+            };
+            coven_format::MemberAccess::KeepingComputer { key }
+        }
     })
 }
 

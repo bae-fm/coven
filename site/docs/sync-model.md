@@ -258,6 +258,7 @@ pub enum SyncState {
     Synced,                       // nothing waits
     Offline(SyncCause),           // the last pass got no answer from storage
     OfflineWithUnsentChanges(SyncCause), // ... and a write or a bound file is queued
+    ComputerNotReached { cause: SyncCause, unsent: UnsentWork }, // the computer that keeps the store didn't answer
     SignedOut { provider: CloudProvider, cause: Option<SyncCause> },
     NoAccess(SyncCause),
     StorageFull(SyncCause),
@@ -297,7 +298,9 @@ turn is syncing, receiving. A failure that clears by itself,
 such as a server error, is one wait for any pass, slot or bound file: waiting
 to sync, retrying, with the time of the next try. `Offline` describes the last
 attempt, not the connection's history: Ana syncs, then loses Wi-Fi, and her
-next attempt, which gets no answer, is offline. A provider error that denies a required read shows no
+next attempt, which gets no answer, is offline. When the device has a network
+and the computer that keeps the store doesn't answer, as while it is asleep, the
+state is `ComputerNotReached`. A provider error that denies a required read shows no
 access to storage. A cover whose original went missing while the rest syncs
 shows failed, naming the cover, until it uploads; a missing track shows failed
 in its own phase and leaves the state alone.

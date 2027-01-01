@@ -103,11 +103,38 @@ pub enum StorageConfig {
         zone: String,
     },
     /// A folder in the store's own directory on the computer that keeps the
-    /// store. Setup makes the folder and the computer's key pair.
+    /// store, which serves it to the member's and the other members' devices.
+    /// Setup makes the folder and the computer's key pair.
     OwnComputer {
         /// The public key of the computer that keeps the store.
         key: coven_crypto::ComputerKey,
+        /// What the person calls that computer, as the app gave it there;
+        /// absent before the computer first served the store. Never routes or
+        /// authorizes.
+        name: Option<String>,
+        /// Where that computer can be reached, as the app gave it there and as
+        /// the computer told this device at its latest connection.
+        addresses: Vec<crate::ComputerAddress>,
     },
+}
+
+/// The longest name of a computer, in bytes.
+const LONGEST_COMPUTER_NAME: usize = 255;
+
+/// The longest name of a computer that a code carries, in bytes (format.md
+/// D13).
+const CODE_COMPUTER_NAME: usize = 64;
+
+/// Refuse a name that shows nothing or that breaks the line it is on.
+pub(crate) fn check_computer_name(name: &str) -> Result<(), crate::StorageError> {
+    if name.trim().is_empty()
+        || name.len() > LONGEST_COMPUTER_NAME
+        || name.chars().any(char::is_control)
+    {
+        return Err(crate::StorageFailure::InvalidConfiguration
+            .with_source("empty or invalid name of a computer"));
+    }
+    Ok(())
 }
 
 /// A Dropbox shared folder's or a OneDrive folder's name and web address,
@@ -148,6 +175,26 @@ impl FolderLabel {
 }
 
 impl StorageConfig {
+    /// The location of a store that the computer with `key` keeps, before
+    /// that computer has a name and addresses to tell.
+    pub fn kept_by(key: coven_crypto::ComputerKey) -> Self {
+        Self::OwnComputer { key, name: None, addresses: Vec::new() }
+    }
+
+    /// Refuse a location that a code can't lead a device to: a computer that
+    /// keeps the store and has told no address yet, since its server never
+    /// started.
+    pub fn check_reachable(&self) -> Result<(), crate::StorageError> {
+        match self {
+            Self::OwnComputer { addresses, .. } if addresses.is_empty() => {
+                Err(crate::StorageFailure::InvalidConfiguration.with_source(
+                    "the computer that keeps the store has no address yet: start its server first",
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Whether these settings reach the same location, ignoring display labels.
     pub fn same_location(&self, other: &Self) -> bool {
         match (self, other) {
@@ -156,10 +203,13 @@ impl StorageConfig {
                 Self::OneDrive { drive_id: ad, folder_id: af, .. },
                 Self::OneDrive { drive_id: bd, folder_id: bf, .. },
             ) => ad == bd && af == bf,
+            // The computer's key alone is the location: its addresses and
+            // name change while it keeps the store.
+            (Self::OwnComputer { key: a, .. }, Self::OwnComputer { key: b, .. }) => a == b,
             // These providers carry no account label.
-            (Self::S3 { .. }, Self::S3 { .. })
-            | (Self::CloudKit { .. }, Self::CloudKit { .. })
-            | (Self::OwnComputer { .. }, Self::OwnComputer { .. }) => self == other,
+            (Self::S3 { .. }, Self::S3 { .. }) | (Self::CloudKit { .. }, Self::CloudKit { .. }) => {
+                self == other
+            }
             _ => false,
         }
     }
@@ -254,8 +304,13 @@ impl StorageConfig {
                 vec![drive_id, folder_id]
             }
             Self::CloudKit { container, owner, zone } => vec![container, owner, zone],
-            // The key's type refuses a malformed key.
-            Self::OwnComputer { key: _ } => vec![],
+            // The types of the key and the addresses refuse malformed ones.
+            Self::OwnComputer { key: _, name, addresses: _ } => {
+                if let Some(name) = name {
+                    check_computer_name(name)?;
+                }
+                vec![]
+            }
         };
         if fields.iter().any(|value| value.trim().is_empty() || value.chars().any(char::is_control))
         {
@@ -309,9 +364,15 @@ impl StorageConfig {
                 out.text(owner)?;
                 out.text(zone)
             }
-            Self::OwnComputer { key } => {
+            // A code that a QR shows stays small: it carries the name and the
+            // addresses that fit, and the computer tells a device that
+            // connects the rest.
+            Self::OwnComputer { key, name, addresses } => {
                 out.u8(OWN_COMPUTER)?;
-                key.as_bytes().iter().try_for_each(|byte| out.u8(*byte))
+                out.bytes(key.as_bytes())?;
+                let name = name.as_deref().filter(|name| name.len() <= CODE_COMPUTER_NAME);
+                out.option(name, FieldWriter::text)?;
+                crate::ComputerAddress::pack_all(addresses, out)
             }
         }
     }
@@ -354,16 +415,12 @@ impl StorageConfig {
                 owner: input.text("owner")?,
                 zone: input.text("zone")?,
             },
-            OWN_COMPUTER => {
-                let mut key = [0; 32];
-                for byte in &mut key {
-                    *byte = input.u8()?;
-                }
-                Self::OwnComputer {
-                    key: coven_crypto::ComputerKey::from_bytes(key)
-                        .map_err(|error| crate::StorageFailure::Encoding.with_source(error))?,
-                }
-            }
+            OWN_COMPUTER => Self::OwnComputer {
+                key: coven_crypto::ComputerKey::from_bytes(input.bytes()?)
+                    .map_err(|error| crate::StorageFailure::Encoding.with_source(error))?,
+                name: input.option(|input| input.text("computer's name"))?,
+                addresses: crate::ComputerAddress::unpack_all(input)?,
+            },
             tag => return Err(FieldError::UnknownTag { field: "provider", tag }.into()),
         };
         location.validate()?;

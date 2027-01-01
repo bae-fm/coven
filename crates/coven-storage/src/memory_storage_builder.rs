@@ -159,11 +159,11 @@ fn location(provider: CloudProvider) -> StorageConfig {
             owner: "owner".into(),
             zone: "store".into(),
         },
-        CloudProvider::OwnComputer => StorageConfig::OwnComputer {
-            key: coven_crypto::ComputerKey::from_bytes(
+        CloudProvider::OwnComputer => StorageConfig::kept_by(
+            coven_crypto::ComputerKey::from_bytes(
                 *coven_crypto::MemberKeys::from_seed(1).public_keys().signing.as_bytes(),
             )
             .expect("a member's signing key is an Ed25519 key"),
-        },
+        ),
     }
 }

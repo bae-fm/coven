@@ -40,7 +40,11 @@ fn removal_and_replacement_stop_a_device_for_good() {
     let at = reset.entry(
         4,
         ana,
-        StoreChange::AddDevice { name: "Ana's phone".into(), replaces: Some(DeviceId(1)) },
+        StoreChange::AddDevice {
+            name: "Ana's phone".into(),
+            replaces: Some(DeviceId(1)),
+            keeps: None,
+        },
     );
     assert_eq!(reset.history.gone_for_good(DeviceId(1)), Some((at, DeviceStop::Replaced)));
     assert_eq!(reset.history.gone_for_good(DeviceId(4)), None);
@@ -64,7 +68,11 @@ fn a_member_key_replacement_stops_only_her_other_devices_added_before_it() {
     );
     assert_eq!(household.history.gone_for_good(DeviceId(2)), None);
     household.entry(1, ana, StoreChange::RemoveDevice { device: DeviceId(3) });
-    household.entry(5, ana, StoreChange::AddDevice { name: "Ana's tablet".into(), replaces: None });
+    household.entry(
+        5,
+        ana,
+        StoreChange::AddDevice { name: "Ana's tablet".into(), replaces: None, keeps: None },
+    );
     // The first entry that stopped the laptop is what stopped it.
     assert_eq!(
         household.history.gone_for_good(DeviceId(3)),
@@ -407,7 +415,8 @@ fn an_admin_entry_needs_an_active_authoring_device() {
     assert_eq!(household.check(3, ana, rename()).err(), Some(OperationRejection::NotAllowed));
     assert!(household.check(1, ana, rename()).unwrap().is_some());
 
-    let register = || StoreChange::AddDevice { name: "Ana's tablet".into(), replaces: None };
+    let register =
+        || StoreChange::AddDevice { name: "Ana's tablet".into(), replaces: None, keeps: None };
     assert!(household.check(9, ana, register()).unwrap().is_some());
     assert_eq!(
         household.check(3, ana, register()).err(),
@@ -516,3 +525,84 @@ fn a_floor_keeps_the_schema_and_reset_selected_at_its_own_prefix() {
 
 #[path = "history_tests/announcements.rs"]
 mod announcements;
+
+/// Household kept on Ana's computer, which has `keys`: device 1 set up
+/// storage there.
+fn kept(keys: &coven_crypto::ComputerKeys) -> Household {
+    let access = coven_format::MemberAccess::KeepingComputer { key: keys.public() };
+    Household::with_access(access.clone(), access)
+}
+
+fn registering(
+    keys: &coven_crypto::ComputerKeys,
+    device: DeviceId,
+    replaces: Option<DeviceId>,
+) -> StoreChange {
+    let store = coven_foundation::id_source::StoreId(uuid::Uuid::from_u128(1));
+    StoreChange::AddDevice {
+        name: "Ana's Mac".into(),
+        replaces,
+        keeps: Some(coven_crypto::KeeperProof::sign(keys, store, device)),
+    }
+}
+
+/// Nobody removes the computer that keeps the store, or Ana, whose device it
+/// is: either would end the storage of each member (§10.1). Ana's other
+/// laptop and Ben can be removed.
+#[test]
+fn the_keeping_computer_and_its_member_cannot_be_removed() {
+    let household = kept(&coven_crypto::ComputerKeys::generate().unwrap());
+    let (ana, ben) = (household.ana, household.ben);
+    for (device, author) in [(1, ana), (2, ben), (3, ana)] {
+        for change in [
+            StoreChange::RemoveDevice { device: DeviceId(1) },
+            StoreChange::RemoveMember { member: ana },
+        ] {
+            assert_eq!(
+                household.check(device, author, change).err(),
+                Some(OperationRejection::KeepsStore)
+            );
+        }
+    }
+    let laptop = StoreChange::RemoveDevice { device: DeviceId(3) };
+    assert!(household.check(1, ana, laptop).unwrap().is_some());
+    assert!(household.check(1, ana, StoreChange::RemoveMember { member: ben }).unwrap().is_some());
+}
+
+/// The computer comes back with a new device id and its private key's proof:
+/// the new id keeps the store, and the old one can be removed (§10.1).
+#[test]
+fn a_registration_on_the_keeping_computer_moves_the_keeping_device() {
+    for replaces in [None, Some(DeviceId(1))] {
+        let keys = coven_crypto::ComputerKeys::generate().unwrap();
+        let mut household = kept(&keys);
+        let ana = household.ana;
+        household.entry(9, ana, registering(&keys, DeviceId(9), replaces));
+        let remove = |device| StoreChange::RemoveDevice { device: DeviceId(device) };
+        assert_eq!(household.check(9, ana, remove(9)).err(), Some(OperationRejection::KeepsStore));
+        assert!(household.check(9, ana, remove(1)).unwrap().is_some());
+    }
+}
+
+/// A phone that names the keeping computer as the device it replaces, or that
+/// sends another device's proof, takes nobody's place (§10.1).
+#[test]
+fn the_keeping_device_is_replaced_with_its_proof_alone() {
+    let keys = coven_crypto::ComputerKeys::generate().unwrap();
+    let household = kept(&keys);
+    let ana = household.ana;
+    let another = coven_crypto::ComputerKeys::generate().unwrap();
+    for refused in [
+        StoreChange::AddDevice { name: "Phone".into(), replaces: Some(DeviceId(1)), keeps: None },
+        registering(&keys, DeviceId(8), None),
+        registering(&another, DeviceId(9), None),
+    ] {
+        assert_eq!(household.check(9, ana, refused).err(), Some(OperationRejection::NotAllowed));
+    }
+    // A store on a provider has no computer that keeps it.
+    let shared = Household::shared();
+    let proof = registering(&keys, DeviceId(9), None);
+    assert_eq!(shared.check(9, shared.ana, proof).err(), Some(OperationRejection::NotAllowed));
+    let device = StoreChange::RemoveDevice { device: DeviceId(1) };
+    assert!(shared.check(2, shared.ben, device).unwrap().is_some());
+}

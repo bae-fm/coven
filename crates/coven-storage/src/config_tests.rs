@@ -151,12 +151,7 @@ fn locations_select_the_required_initial_access() {
             },
             None,
         ),
-        (
-            StorageConfig::OwnComputer {
-                key: coven_crypto::ComputerKeys::generate().unwrap().public(),
-            },
-            None,
-        ),
+        (StorageConfig::kept_by(coven_crypto::ComputerKeys::generate().unwrap().public()), None),
     ] {
         config.validate().unwrap();
         assert_eq!(config.oauth_access(), expected);
@@ -201,5 +196,26 @@ fn every_native_location_identifier_is_required() {
             config.validate().unwrap_err().failure(),
             crate::StorageFailure::InvalidConfiguration
         );
+    }
+}
+
+/// The computer's key is the location: its name and its addresses change
+/// while it keeps the store.
+#[test]
+fn a_computer_is_the_same_location_by_its_key_alone() {
+    let key = || coven_crypto::ComputerKeys::generate().unwrap().public();
+    let (first, second) = (key(), key());
+    let named = StorageConfig::OwnComputer {
+        key: first,
+        name: Some("Ana's Mac".into()),
+        addresses: vec!["192.168.1.20:4710".parse().unwrap()],
+    };
+    named.validate().unwrap();
+    assert!(named.same_location(&StorageConfig::kept_by(first)));
+    assert!(!named.same_location(&StorageConfig::kept_by(second)));
+    for name in ["", " ", "Ana's\nMac"] {
+        let named =
+            StorageConfig::OwnComputer { key: first, name: Some(name.into()), addresses: vec![] };
+        assert_eq!(named.validate().unwrap_err().failure(), StorageFailure::InvalidConfiguration);
     }
 }

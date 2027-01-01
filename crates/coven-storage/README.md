@@ -1,7 +1,8 @@
 # coven-storage
 
 Encrypted object storage for S3, Dropbox, OneDrive, native
-CloudKit on Apple platforms, and a folder on the computer that keeps a store. This crate owns provider requests, transfer sessions, account
+CloudKit on Apple platforms, and a folder on the computer that keeps a store,
+with the server and the client by which other devices reach that folder. This crate owns provider requests, transfer sessions, account
 sharing and recipient acceptance. Sync owns sequence claims, member/invite accounting, retention eligibility
 and adjacent-chunk grouping.
 Credentials and session recordings are supplied by owners; this crate does not
@@ -115,7 +116,8 @@ environment.
 | [Dropbox](src/providers/dropbox.rs) | App-folder-relative or namespace-scoped strict add or revision-conditioned update, download/Range, recursive paged listing, delete. | Start/append/finish, offset recovery, immutable-byte completion verification; close for cancellation. | App folders reject sharing. Shared namespaces use owner checks, direct/inherited member pages, viewer updates and asynchronous removal. Recipient mounts the invited shared folder. |
 | [OneDrive](src/providers/onedrive.rs) | Path parents, conflict-refusing content PUT, floor PUT with If-Match, preauthenticated download/Range without bearer, recursive paged children excluding temporaries, delete. | Recorded temporary UUID and native upload URL, bounded/multiple missing ranges, conditional copy and monitor, immutable-byte recovery verification; cancellation and temporary deletion. | Account-drive ownership check, permission pages and account identity resolution; only exclusive target-account permissions deleted. Invite carries native share token for recipient redemption. |
 | [CloudKit](src/providers/cloudkit.rs) | Canonical paths as record names in a custom zone; create-once and retained-change-tag replacement, bounded CKAsset reads, paged prefix queries and server publication dates. | Recorded session UUID and 8 MiB asset parts; each part and confirmed boundary saved atomically; destination creation and session publication saved atomically. | Current account compared with zone owner; private read/write zone CKShare, participant removal, share metadata validation and native acceptance. |
-| [The keeping computer](src/providers/own_computer.rs) | One file per object, with its time, id and revision in front of its bytes; a flushed file gets its name in a rename that refuses an occupied one, floor replacement at the observed revision, folder flush before each answer, delete. | Recorded session UUID and 8 MiB parts in one file under `.coven-uploads`; a flush confirms each part, and a rename publishes the file. | None: grant, revoke and invite return `KeepingComputerOnly`, as connecting on another device does. |
+| [The keeping computer](src/providers/own_computer.rs) | One file per object, with its time, id and revision in front of its bytes; a flushed file gets its name in a rename that refuses an occupied one, floor replacement at the observed revision, folder flush before each answer, delete. | Recorded session UUID and 8 MiB parts in one file under `.coven-uploads`; a flush confirms each part, and a rename publishes the file. | None: grant and revoke return `InvalidConfiguration`. The server lets a device in by the store's history ([`access.rs`](src/computer/access.rs)). |
+| [Another device's computer](src/computer/client.rs) | Each operation is an exchange on a TLS 1.3 connection ([`wire.rs`](src/computer/wire.rs), format.md D15), which either end accepts by its public key alone. [The server](src/computer/server.rs) runs it on the folder as above. | As on the keeping computer, one part in an exchange. | None, as above. |
 
 OAuth uses each device's account and one presenter-based flow. The presenter
 opens an authorization URL and returns the complete redirect or cancellation;

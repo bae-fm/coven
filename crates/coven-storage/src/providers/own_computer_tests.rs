@@ -56,12 +56,12 @@ impl Kept {
 
     async fn connect_with(
         &self,
-        access: OwnComputerAccess,
+        keys: ComputerKeys,
     ) -> Result<Arc<StorageConnection>, StorageError> {
         ProviderConnector::new(self.clock.clone(), Arc::new(UuidIds))
             .connect(
-                StorageConfig::OwnComputer { key: self.keys.public() },
-                ProviderAuth::own_computer(access, self.storage()),
+                StorageConfig::kept_by(self.keys.public()),
+                ProviderAuth::OwnComputer { keys, storage: self.storage() },
                 DEVICE,
                 Arc::new(crate::test_utils::UnrestrictedPublications),
                 Arc::new(NoCooldown),
@@ -71,7 +71,7 @@ impl Kept {
     }
 
     async fn connect(&self) -> Arc<StorageConnection> {
-        self.connect_with(OwnComputerAccess::Keeping(self.keys.clone())).await.unwrap()
+        self.connect_with(self.keys.clone()).await.unwrap()
     }
 
     /// The provider itself, over `storage`.
@@ -560,12 +560,12 @@ async fn a_folder_removed_under_an_open_store_is_not_an_empty_one() {
         failure(storage.upload_part(&mut unstarted, b"part").await),
         failure(storage.finish_upload(&mut upload).await),
         failure(storage.end_device_uploads(STORE_ID, DEVICE).await),
-        failure(kept.connect_with(OwnComputerAccess::Keeping(kept.keys.clone())).await),
+        failure(kept.connect_with(kept.keys.clone()).await),
     ];
     assert_eq!(failures, [StorageFailure::ContainerNotFound; 11]);
     drop(storage);
     kept.reopen().await;
-    let again = kept.connect_with(OwnComputerAccess::Keeping(kept.keys.clone())).await;
+    let again = kept.connect_with(kept.keys.clone()).await;
     assert_eq!(failure(again), StorageFailure::ContainerNotFound);
     assert!(!kept.storage().path().exists());
 }
@@ -603,28 +603,17 @@ async fn a_damaged_file_is_not_an_absent_object() {
     }
 }
 
+/// The folder opens with the pair of the store's location alone, and the
+/// computer has no provider accounts to share it with.
 #[tokio::test]
-async fn the_computer_that_keeps_the_store_alone_reaches_it() {
+async fn the_folder_opens_with_its_own_computers_pair() {
     let kept = Kept::new().await;
-    assert_eq!(
-        failure(kept.connect_with(OwnComputerAccess::Elsewhere).await),
-        StorageFailure::KeepingComputerOnly
-    );
-    let another = OwnComputerAccess::Keeping(ComputerKeys::generate().unwrap());
+    let another = ComputerKeys::generate().unwrap();
     assert_eq!(failure(kept.connect_with(another).await), StorageFailure::InvalidConfiguration);
     let storage = kept.connect().await;
-    assert_eq!(
-        failure(storage.grant_access("ben@example.test").await),
-        StorageFailure::KeepingComputerOnly
-    );
-    assert_eq!(
-        failure(storage.revoke_access("ben@example.test").await),
-        StorageFailure::KeepingComputerOnly
-    );
-    assert_eq!(
-        failure(StorageInvitation::for_account(storage.config())),
-        StorageFailure::KeepingComputerOnly
-    );
+    let account = "ben@example.test";
+    assert_eq!(failure(storage.grant_access(account).await), StorageFailure::InvalidConfiguration);
+    assert_eq!(failure(storage.revoke_access(account).await), StorageFailure::InvalidConfiguration);
 }
 
 #[tokio::test]

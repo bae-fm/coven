@@ -533,7 +533,11 @@ async fn the_first_counted_creation_keeps_its_owner(times: [u64; 2]) {
     admin(
         &db,
         1,
-        coven_format::admin::StoreChange::AddDevice { name: "fixture".into(), replaces: None },
+        coven_format::admin::StoreChange::AddDevice {
+            name: "fixture".into(),
+            replaces: None,
+            keeps: None,
+        },
         state,
     )
     .await;
@@ -598,7 +602,7 @@ async fn an_admin_only_table_judges_each_write_by_its_authors_role_before_its_sl
     use MemberRole::{Admin, Member};
     let (_temp, db) =
         open_table(SyncedTable::new("items", RowIdentity::SharedKey).admin_only()).await;
-    let fixture = StoreChange::AddDevice { name: "fixture".into(), replaces: None };
+    let fixture = StoreChange::AddDevice { name: "fixture".into(), replaces: None, keeps: None };
     admin(&db, 1, fixture, members([Admin, Member])).await;
     apply(&db, 2, vec![insert(10, 1, 1, "admin", "first")]).await.unwrap();
     apply(&db, 3, vec![insert(20, 1, 2, "member", "second")]).await.unwrap();
@@ -810,6 +814,7 @@ async fn an_admin_slot_waits_until_its_required_reload_can_commit() {
                 change: coven_format::admin::StoreChange::AddDevice {
                     name: "fixture".into(),
                     replaces: None,
+                    keeps: None,
                 },
                 state: StoreState::default(),
                 boundary: None,

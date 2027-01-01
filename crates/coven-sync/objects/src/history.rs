@@ -130,6 +130,8 @@ pub struct History {
     /// The member who set up the store's storage and the access they
     /// recorded, once a counted Set up storage applied (§10.3).
     pub(crate) storage: Option<(MemberId, MemberAccess)>,
+    /// The device on the computer that keeps the store (§10.1).
+    keeper: Option<DeviceId>,
     members: BTreeMap<MemberId, BTreeMap<u64, StoreMember>>,
     devices: BTreeMap<DeviceId, BTreeMap<u64, StoreDevice>>,
     circles: BTreeMap<CircleId, BTreeMap<u64, StoreCircle>>,
@@ -507,6 +509,7 @@ impl History {
         // credential again is satisfied (§10.3). Until it applies, no access
         // entry, admission or invite share can: `access_allowed` and
         // `holds_store` need the kind of access it records.
+        self.keeper_allows(header.device, change)?;
         if let StoreChange::SetUpStorage { access } = change {
             if let Some((member, set)) = &self.storage {
                 return if *member == header.author && set.same_credential(access) {
@@ -669,7 +672,11 @@ impl History {
         match &effect.change {
             StoreChange::SetUpStorage { access } => {
                 self.storage = Some((header.author, access.clone()));
+                if let MemberAccess::KeepingComputer { .. } = access {
+                    self.keeper = Some(header.device);
+                }
             }
+            StoreChange::AddDevice { keeps: Some(_), .. } => self.keeper = Some(header.device),
             StoreChange::AddInviteShare { invite, account } => {
                 self.invite_shares.insert(
                     *invite,
@@ -879,6 +886,8 @@ pub(crate) fn introductions(change: &StoreChange) -> Vec<(Audience, KeyId, [u8; 
 
 #[path = "history_access.rs"]
 mod access;
+#[path = "history_connections.rs"]
+mod connections;
 #[path = "history_consume.rs"]
 mod consume;
 #[path = "history_keys.rs"]

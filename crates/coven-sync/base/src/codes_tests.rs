@@ -52,7 +52,7 @@ fn pairing(storage: RestoreStorage) -> PairingCode {
 
 #[test]
 fn a_pairing_code_says_whether_it_carries_the_s3_key() {
-    let qr = pairing(RestoreStorage { location: location(), s3_key: Some(credentials()) });
+    let qr = pairing(RestoreStorage::with_s3_key(location(), Some(credentials())));
     let shared = pairing(RestoreStorage::location_only(location()));
     let info = decode_code_info(&qr.to_text().unwrap()).unwrap();
     assert!(info.metadata().carries_s3_key);
@@ -175,7 +175,7 @@ fn restore_metadata_retains_each_location_and_its_sign_in_requirement() {
         let decoded = read_restore_code(&code).unwrap();
         let storage = RestoreStorage::decode(decoded.storage.as_bytes()).unwrap();
         assert_eq!(storage.location, location);
-        assert!(storage.s3_key.is_none());
+        assert!(storage.s3_key().is_none());
     }
 }
 
@@ -185,9 +185,7 @@ fn a_restore_code_carrying_the_s3_key_says_so_and_gives_it_back() {
         store: StoreId(uuid::Uuid::from_u128(1)),
         member: MemberId(uuid::Uuid::from_u128(1)),
         member_keys: coven_crypto::MemberKeys::generate().unwrap(),
-        storage: RestoreStorage { location: location(), s3_key: Some(credentials()) }
-            .encode()
-            .unwrap(),
+        storage: RestoreStorage::with_s3_key(location(), Some(credentials())).encode().unwrap(),
     }
     .to_text()
     .unwrap();
@@ -196,7 +194,8 @@ fn a_restore_code_carrying_the_s3_key_says_so_and_gives_it_back() {
     assert_eq!(info.metadata().location, location());
     assert!(!format!("{info:?}").contains("secret"));
     let decoded = read_restore_code(&code).unwrap();
-    let key = RestoreStorage::decode(decoded.storage.as_bytes()).unwrap().s3_key.unwrap();
+    let storage = RestoreStorage::decode(decoded.storage.as_bytes()).unwrap();
+    let key = storage.s3_key().unwrap();
     assert_eq!(key.access_key_id, "access");
     assert_eq!(key.secret_access_key.as_str(), "secret");
 }
@@ -495,7 +494,7 @@ fn typical_codes_keep_their_lengths() {
                 store: StoreId(uuid::Uuid::from_u128(1)),
                 member: MemberId(uuid::Uuid::from_u128(1)),
                 member_keys: coven_crypto::MemberKeys::generate().unwrap(),
-                storage: RestoreStorage { location: location.clone(), s3_key }.encode().unwrap(),
+                storage: RestoreStorage::with_s3_key(location.clone(), s3_key).encode().unwrap(),
             }
             .to_text()
             .unwrap()
@@ -503,7 +502,7 @@ fn typical_codes_keep_their_lengths() {
         };
         let key = match &invite_storage {
             InviteStorage::S3 { credentials, .. } => Some(credentials.clone()),
-            InviteStorage::Account(_) => None,
+            InviteStorage::Account(_) | InviteStorage::OwnComputer { .. } => None,
         };
         let keyed = key.map(|key| restore(Some(key)));
         let invite = invite(invite_storage).to_text().unwrap();
@@ -521,6 +520,66 @@ fn typical_codes_keep_their_lengths() {
             ("iCloud", 372, None, 538),
         ]
     );
+}
+
+/// The text lengths of the codes of a store that a computer keeps: a restore
+/// code, an invite and a pairing code, each with the computer's name and
+/// addresses. The second computer fills the room that a code has for both.
+#[test]
+fn codes_for_a_computer_that_keeps_the_store_keep_their_lengths() {
+    let lengths = |name: String, addresses: Vec<String>| {
+        let key = coven_crypto::ComputerKeys::generate().unwrap().public();
+        let location = StorageConfig::OwnComputer {
+            key,
+            name: Some(name),
+            addresses: addresses.iter().map(|address| address.parse().unwrap()).collect(),
+        };
+        let maker = MemberId(uuid::Uuid::from_u128(6));
+        let signature = coven_crypto::CodeStatement::sign(
+            &coven_crypto::MemberKeys::generate().unwrap(),
+            StoreId(uuid::Uuid::from_u128(1)),
+            &key,
+            maker,
+            DeviceId(4),
+            InviteId(uuid::Uuid::from_u128(5)),
+            1_800,
+        )
+        .signature()
+        .clone();
+        let restore = RestoreCode {
+            store: StoreId(uuid::Uuid::from_u128(1)),
+            member: maker,
+            member_keys: coven_crypto::MemberKeys::generate().unwrap(),
+            storage: RestoreStorage::location_only(location.clone()).encode().unwrap(),
+        };
+        let invite = invite(InviteStorage::OwnComputer {
+            invitation: StorageInvitation::for_account(location.clone()).unwrap(),
+            maker,
+            signature: signature.clone(),
+        });
+        let pairing = pairing(RestoreStorage {
+            location,
+            grant: coven_storage::CodeGrant::Statement(signature),
+        });
+        [restore.to_text(), invite.to_text(), pairing.to_text()].map(|text| {
+            let text = text.unwrap();
+            decode_code_info(&text).unwrap();
+            text.len()
+        })
+    };
+    assert_eq!(
+        lengths(
+            "Ana's living room Mac".into(),
+            vec![
+                "192.168.1.20:4710".into(),
+                "[fd12:3456:789a:1::20]:4710".into(),
+                "household.example.net:4710".into(),
+            ],
+        ),
+        [381, 565, 469]
+    );
+    let names = (0..5).map(|n| format!("{n}{}.example.net:4710", "a".repeat(44)));
+    assert_eq!(lengths("n".repeat(64), names.collect()), [876, 1060, 964]);
 }
 
 #[test]

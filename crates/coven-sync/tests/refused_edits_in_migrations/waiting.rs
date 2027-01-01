@@ -605,7 +605,7 @@ async fn a_load_of_another_circle_past_old_edits(leaves: bool) {
     let floor = carol.stored_floor().await;
 
     let shown = [read(ben.database(), NOTES).await, read(ben.database(), PINS).await];
-    ben.history.lock().await.found_floor(Some(floor));
+    ben.history.found_floor(&mut *ben.history.lock().await, Some(floor));
     ben.read_forward().await;
     assert!(waits(&ben, &Audience::Store).await);
     assert_eq!(waits(&ben, &Audience::Circle(garden)).await, !leaves);
@@ -652,7 +652,7 @@ async fn a_load_past_an_addition_to_an_older_circle(leaves: bool) {
     carol.retain_sequence().await.unwrap();
     let floor = carol.stored_floor().await;
 
-    ben.history.lock().await.found_floor(Some(floor));
+    ben.history.found_floor(&mut *ben.history.lock().await, Some(floor));
     ben.read_forward().await;
     assert_eq!(waits(&ben, &Audience::Circle(garden)).await, !leaves);
     settle(&[&ben, &carol]).await;

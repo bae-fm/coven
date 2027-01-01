@@ -21,7 +21,7 @@
 //! RETURNING, which EXPLAIN QUERY PLAN includes alongside explicit lookups.
 
 /// The version of coven's own schema.
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
 pub use coven_schema::{CACHE_COMPLETE_FILE, CACHE_HEADER, FOLLOWED, WRITE_DEVICE_SQL};
 /// Coven's tables no live query reads: the merge state, authorship, creation,
 /// publication and claim records each write keeps beside its rows. A write records no

@@ -205,7 +205,7 @@ impl SequenceHistory {
             &identity,
         )?;
         let mut session = self.lock().await;
-        session.applied(history, self.database.applied_slot().await?);
+        self.applied(&mut session, history, self.database.applied_slot().await?);
         Ok(recorded)
     }
 }
@@ -324,6 +324,7 @@ impl HistoryGroup {
             clock,
             waits,
             coven_foundation::progress::ProgressChannel::new(),
+            Arc::new(crate::AppliedHistory::unread()),
         )
         .await
         .unwrap();

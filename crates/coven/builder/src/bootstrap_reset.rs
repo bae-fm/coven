@@ -1,6 +1,7 @@
 //! Reset this installation as a new device, at the app's call (§19.3).
 
 use super::*;
+use coven_sync::SessionIntroduction;
 
 #[path = "bootstrap_reset_copy.rs"]
 mod copy;
@@ -73,6 +74,7 @@ async fn reset_through(
     )?;
     // Unlocking must succeed; loading acquires any store key it lacks.
     builder.keys = SessionSource::Session(keys);
+    let device = directory.settings().map_err(CovenError::from)?.device_id;
     // Check the location marker and slot 1 before anything is loaded.
     let storage = builder
         .connector()
@@ -82,9 +84,10 @@ async fn reset_through(
                 &data,
                 &sign_in.clone().map_or(SignInCustody::None, SignInCustody::Session),
                 KeptStorage::reading(&directory),
+                SessionIntroduction::new(store, device, data.location.clone(), Some(identity)),
             )?,
             // The probe only reads, as this installation's device.
-            directory.settings().map_err(CovenError::from)?.device_id,
+            device,
             Arc::new(crate::NoPublications),
             // The damaged database cannot hold a cooldown for this one probe.
             Arc::new(coven_storage::NoCooldown),

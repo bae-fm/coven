@@ -1,20 +1,21 @@
 //! Resolve the storage credentials a restore uses before it starts.
 
 use super::*;
+use coven_crypto::AccessKeys;
 
 /// The credentials for the `storage` of a restore code of `store`. On S3 the
 /// key is the one the code carries, or else the one supplied beside it; a
 /// code that carries a key takes no second one. For a store that a computer
-/// keeps, the pair is the one in this device's custody, which only that
-/// computer has.
+/// keeps, they are this device's pair (`own_computer_access`).
 pub(super) fn restore_connection(
     builder: &CovenBuilder,
     store: StoreId,
     storage: RestoreStorage,
     s3_credentials: Option<S3Credentials>,
 ) -> Result<(ConnectionCredentials, Option<Arc<SessionSignIn>>), BootstrapError> {
-    let RestoreStorage { location, s3_key } = storage;
-    let s3_credentials = match (s3_key, s3_credentials) {
+    let carried = storage.s3_key().cloned();
+    let location = storage.location;
+    let s3_credentials = match (carried, s3_credentials) {
         (Some(_), Some(_)) => {
             return Err(SyncError::from(
                 StorageFailure::InvalidConfiguration
@@ -55,18 +56,24 @@ pub(super) fn restore_connection(
 }
 
 /// This device's access to `store`, which the computer that `location` names
-/// keeps: the pair in this device's custody, when it is that computer's.
-fn own_computer_access(
+/// keeps: the pair in this device's custody, or a new access pair. The
+/// computer binds no access pair to a device: each connection's statements
+/// name the pair it proves (§12.3). A call that ends before it publishes the
+/// store keeps no pair.
+pub(super) fn own_computer_access(
     builder: &CovenBuilder,
     store: StoreId,
     location: &StorageConfig,
 ) -> Result<OwnComputerAccess, BootstrapError> {
-    let StorageConfig::OwnComputer { key } = location else {
+    let StorageConfig::OwnComputer { key, .. } = location else {
         unreachable!("the location's provider is a computer")
     };
     let held = StoreKeychain::new(builder.keychain()?, store)
         .storage_credentials()?
         .map(|bytes| StorageCredentials::decode(bytes.as_bytes()).map_err(SyncError::from))
         .transpose()?;
-    Ok(OwnComputerAccess::held(held, key))
+    Ok(match OwnComputerAccess::held(held, key) {
+        Some(access) => access,
+        None => OwnComputerAccess::Elsewhere(AccessKeys::generate().map_err(SyncError::from)?),
+    })
 }

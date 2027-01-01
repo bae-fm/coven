@@ -29,6 +29,11 @@ impl SequenceHistory {
     /// read the member. A raise's capture and a bound upload's hold keep later
     /// writes waiting (§6.3).
     pub async fn begin_pass(&self) -> Result<(MemberIdentity, Option<QueuedSend>), SyncError> {
+        // The computer that keeps the store told this device that it stopped:
+        // it asks for nothing more (§14.1).
+        if let Some(told) = self.database.told_stop().await? {
+            return Err(self.state.stop_told(told, self.pass_member()?.member()));
+        }
         self.database.settle_files().await?;
         let waiting = self.database.waiting_snapshot_headers().await?;
         let first = waiting.first().map(|write| write.header.position);

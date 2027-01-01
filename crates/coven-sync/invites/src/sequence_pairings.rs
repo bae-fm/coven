@@ -18,7 +18,9 @@ use coven_database::{
 };
 use coven_format::{codes::PairingCode, handover::Handover};
 use coven_foundation::id_source::{DeviceId, IdSource, InviteId, MemberId};
-use coven_storage::{CloudProvider, ObjectPath, RestoreStorage, S3Credentials, StorageFailure};
+use coven_storage::{
+    CloudProvider, CodeGrant, ObjectPath, RestoreStorage, S3Credentials, StorageFailure,
+};
 use coven_sync_base::{
     AddDevice, AddDeviceEnd, AddDeviceId, AddDeviceRequest, AddDeviceStatus, SyncError,
 };
@@ -141,6 +143,7 @@ pub(crate) fn make_pairing(
     location: &coven_storage::StorageConfig,
     key: Option<S3Credentials>,
 ) -> Result<AddDevice, SyncError> {
+    location.check_reachable()?;
     let expires_at = now.checked_add(LIFETIME).ok_or(
         StorageFailure::InvalidConfiguration
             .with_source("the clock cannot represent the pairing's expiry"),
@@ -152,10 +155,11 @@ pub(crate) fn make_pairing(
         let applied = journal.store_state()?;
         let member = coven_sync_operations::registered(&applied, device, held)?;
         let store = applied.store.as_ref().ok_or(SyncError::NoStorage)?;
+        let expires_at_seconds = seconds(expires_at)?;
         let code = |storage: RestoreStorage| -> Result<SecretText, SyncError> {
             let text = PairingCode {
                 store: store.id,
-                expires_at: seconds(expires_at)?,
+                expires_at: expires_at_seconds,
                 pairing: id,
                 member,
                 secret: InviteSecret::from_bytes(serde_json::from_str(secret.as_str())?),
@@ -165,13 +169,29 @@ pub(crate) fn make_pairing(
             .to_text()?;
             Ok(SecretText::new(text.to_string()))
         };
-        let shared_code = code(RestoreStorage::location_only(location.clone()))?;
+        let grant = match location {
+            coven_storage::StorageConfig::OwnComputer { key, .. } => {
+                let statement = coven_crypto::CodeStatement::sign(
+                    held.keys(),
+                    store.id,
+                    key,
+                    member,
+                    device,
+                    id,
+                    expires_at_seconds,
+                );
+                CodeGrant::Statement(statement.signature().clone())
+            }
+            _ => CodeGrant::Nothing,
+        };
+        let shared_storage = RestoreStorage { location: location.clone(), grant };
+        let shared_code = code(shared_storage)?;
         let qr_code = if location.provider() == CloudProvider::S3 {
             let key = key.ok_or_else(|| {
                 StorageFailure::InvalidConfiguration
                     .with_source("this device holds no S3 key to give")
             })?;
-            code(RestoreStorage { location: location.clone(), s3_key: Some(key) })?
+            code(RestoreStorage::with_s3_key(location.clone(), Some(key)))?
         } else {
             SecretText::new(shared_code.as_str().to_owned())
         };

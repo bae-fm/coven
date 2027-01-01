@@ -534,6 +534,17 @@ task_types = [
     "coven_storage::object_stream::CountedBody",
     # One read of an object's file on the computer that keeps the store.
     "coven_storage::providers::own_computer::object::FileBody",
+    # Where one listing of the store's storage folder is.
+    "coven_storage::providers::own_computer::walk::ObjectWalk",
+    # One connection between a device and the computer that keeps the store,
+    # each half of it, and what one end does with it: a device's exchange, the
+    # object that arrives in one, and the device the computer serves (§20.2).
+    "coven_storage::computer::link::Incoming",
+    "coven_storage::computer::link::Outgoing",
+    "coven_storage::computer::client::Connection",
+    "coven_storage::computer::client::Lease",
+    "coven_storage::computer::client::ArrivingBody",
+    "coven_storage::computer::server::connection::Connection",
 ]
 internal_dependency_types = ["sqlive::connection::HostSql"]
 closed_session_types = [
@@ -639,6 +650,9 @@ closed_session_types = [
 # The host tables' rows as one connection's transactions take them at their
 # snapshots, for the virtual tables that read them (§4).
 "sqlive::snapshot_rows::SnapshotRows" = "sqlive::host_tables::HostTables"
+# How many connections and exchanges one access key may have at once, which
+# its connections to the computer that keeps the store share (§20.2).
+"coven_storage::computer::server::Places" = "coven_storage::computer::server::Served"
 # Marks a store closing when its owner's scope ends, without holding its
 # lock, so a reopen in this process waits for its release (F.4).
 "coven_foundation::files::lock_registry::StoreClosingGuard" = "coven_foundation::files::lock_registry::LockRegistration"
@@ -940,6 +954,7 @@ homes = [
 tables = [
     "_coven_device_id_in_use",
     "_coven_device_reset",
+    "_coven_told_stop",
 ]
 
 [[database.domains]]
@@ -1707,6 +1722,11 @@ tables = [
     "OwnComputerStorage::connect",
     "OwnComputerStorage::run",
 ]
+# A device's end of a store that another computer keeps, and the server on
+# the computer that keeps it, with the task that accepts its connections
+# (§20.2).
+"crates/coven-storage/src/computer/client.rs" = ["ComputerClient::new"]
+"crates/coven-storage/src/computer/server.rs" = ["ComputerServer::start", "accept"]
 "crates/coven-storage/src/providers/dropbox.rs" = ["DropboxStorage::new"]
 "crates/coven-storage/src/providers/oauth.rs" = [
     "OAuthFlow::new",
@@ -1735,6 +1755,9 @@ tables = [
 # its own settings (api.md E14).
 "crates/coven-storage/src/providers/s3_empty.rs" = ["empty_bucket"]
 
+# One per open store: what it has applied, which its connections publish and
+# the server of the computer that keeps the store reads (§20.2).
+"crates/coven-sync/history/src/applied_history.rs" = ["AppliedHistory::unread"]
 "crates/coven-sync/files/src/file_read.rs" = ["FileStream::read", "UploadedFile::open"]
 # A pin's partial cache file, reopened to go on or checked before it does.
 "crates/coven-sync/files/src/file_read_partial.rs" = ["UploadedFile::open_writer", "UploadedFile::check_partial"]
@@ -1795,6 +1818,13 @@ tables = [
 # custody per completed sign-in until publication (§20.2).
 "crates/coven-sync/keys/src/sign_in.rs" = ["DeviceCredentials::new", "SessionSignIn::new"]
 "crates/coven-sync/keys/src/credential_custody.rs" = ["CredentialKeychains::new"]
+# What an installation says of itself to the computer that keeps its store:
+# one per opened installation, and one per connection of a call that connects
+# before its store is published or of a handle that only reads (§20.2).
+"crates/coven-sync/keys/src/introduction.rs" = [
+    "StoreIntroduction::new",
+    "SessionIntroduction::new",
+]
 # The sequence owner composes its file transfers and pass state.
 "crates/coven-sync/loop/src/sequence_sync.rs" = [
     "SequenceSync::open",
@@ -1822,6 +1852,13 @@ tables = [
 # Making the storage folder runs on a blocking task to its end, also once
 # setup's caller stops waiting (§20.3).
 "crates/coven/base/src/storage_setup_own_computer.rs" = ["make_folder"]
+# The app's serving of the store starts the server with the rule by which it
+# judges devices. Reading history forward for one of them runs to its end,
+# also once that device hangs up (§20.2).
+"crates/coven/base/src/storage_serving.rs" = [
+    "StorageConnections::start_serving",
+    "KeptAccess::read_forward",
+]
 "crates/coven/builder/src/bootstrap.rs" = [
     "bootstrap_device",
     "prepare_and_load",
@@ -2105,7 +2142,7 @@ methods = ["spawn", "spawn_blocking", "spawn_local"]
 
 [[capabilities]]
 name = "network"
-homes = ["crates/coven-storage/src/providers/"]
+homes = ["crates/coven-storage/src/providers/", "crates/coven-storage/src/computer/"]
 
 [[capabilities.gates]]
 kind = "CloudKit framework"

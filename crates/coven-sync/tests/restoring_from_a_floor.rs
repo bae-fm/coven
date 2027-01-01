@@ -42,7 +42,7 @@ async fn a_restored_device_opens_the_floor_copies_when_old_slots_are_deleted() {
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     laptop.sync.pass().await.unwrap();
     assert_eq!(rows(laptop.database()).await, rows(ana.database()).await);
-    laptop.sync.operations().register_device("Ana's laptop".into(), None).await.unwrap();
+    laptop.sync.operations().register_device("Ana's laptop".into(), None, None).await.unwrap();
     ana.sync.pass().await.unwrap();
     assert_eq!(
         ana.database().applied_slot().await.unwrap(),

@@ -6,7 +6,11 @@ use coven_storage::test_utils::{Faults, MemoryRequest};
 async fn replacement(group: &InvitesGroup, old: &InvitesDevice) -> InvitesDevice {
     let new = group.newcomer(old.identity.clone(), old.storage.for_device()).await;
     new.invites.sequence.unlock().await.unwrap();
-    new.invites.operations.register_device("Replacement".into(), Some(old.device)).await.unwrap();
+    new.invites
+        .operations
+        .register_device("Replacement".into(), Some(old.device), None)
+        .await
+        .unwrap();
     new
 }
 

@@ -428,7 +428,8 @@ async fn a_missing_key_is_waited_for_with_no_request() {
     group.version.store(2, SeqCst);
     group.joining.store(true, SeqCst);
     let phone = group.newcomer(replacement, group.storage.for_device()).await;
-    let register = StoreChange::AddDevice { name: "Ben's phone".into(), replaces: None };
+    let register =
+        StoreChange::AddDevice { name: "Ben's phone".into(), replaces: None, keeps: None };
     phone.sync.operations().administer(register).await.unwrap();
     for _ in 0..3 {
         phone.sync.pass().await.unwrap();

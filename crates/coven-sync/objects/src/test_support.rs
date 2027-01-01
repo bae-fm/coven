@@ -99,7 +99,7 @@ impl Household {
         household.entry(
             3,
             ana,
-            StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None },
+            StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None, keeps: None },
         );
         household
     }

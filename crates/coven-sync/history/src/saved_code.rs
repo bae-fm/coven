@@ -185,7 +185,7 @@ pub fn read_saved_code(
         UnreadableSavedCode::Format
     })?;
     // The S3 key is its own entry beside the code, which carries none.
-    if storage.s3_key.is_some() {
+    if storage.s3_key().is_some() {
         tracing::warn!(%store, "saved restore code carries an S3 key");
         return Err(UnreadableSavedCode::Format);
     }

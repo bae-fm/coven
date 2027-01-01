@@ -2,11 +2,11 @@
 
 use crate::OperationRejection;
 use coven_crypto::{custody::KeyError, CryptoError, MaterialError};
-use coven_database::{DbError, StoreState};
+use coven_database::{DbError, Removal, StoreState};
 use coven_foundation::files::{FileError, ObservationError, StoreLockError};
 use coven_foundation::id_source::{KeyId, MemberId};
 use coven_merge::Audience;
-use coven_storage::{ObjectPath, StorageError, StorageFailure};
+use coven_storage::{ComputerStop, ComputerStopKind, ObjectPath, StorageError, StorageFailure};
 use std::sync::Arc;
 
 /// Why `confirm_device_cut_off` refused (§14.2, §20.9). Each is a reason the
@@ -21,8 +21,8 @@ pub enum CutOffRefusal {
     /// member's account does, and only their devices change sharing. The
     /// call can't succeed here.
     NotStoreOwner,
-    /// The store is on S3, where no account is shared, so there is nothing to
-    /// take back. The call can't succeed.
+    /// The store is on S3, or a computer keeps it, where no account is shared,
+    /// so there is nothing to take back. The call can't succeed.
     NoAccountShared,
 }
 
@@ -527,9 +527,29 @@ fn absent(error: &StorageError) -> Option<&ObjectPath> {
 
 impl From<StorageError> for SyncError {
     fn from(error: StorageError) -> Self {
+        if let StorageFailure::Stopped(stop) = error.failure() {
+            return stop.into();
+        }
         match error {
             StorageError::Bug(bug) => Self::Bug(bug),
             error => Self::Storage(error),
+        }
+    }
+}
+
+/// The computer that keeps the store told this device that it stopped: the
+/// same stop as one that a slot applies (§14.1).
+impl From<ComputerStop> for SyncError {
+    fn from(stop: ComputerStop) -> Self {
+        match stop.kind {
+            ComputerStopKind::DeviceRemoved => Self::Removed(Removal::Device),
+            ComputerStopKind::MemberRemoved => Self::Removed(Removal::Member),
+            ComputerStopKind::DeviceReplaced => {
+                Self::DeviceIdInUse(crate::DeviceIdEvidence::Replaced)
+            }
+            ComputerStopKind::MemberKeysReplaced { member } => {
+                Self::MemberKeysReplaced { member, by: None }
+            }
         }
     }
 }
@@ -588,6 +608,16 @@ pub enum SyncFailure {
     /// Another copy uses this device's id; this copy sends nothing more (§19.3).
     #[error("another copy uses this device's id: {0:?}")]
     DeviceIdInUse(crate::DeviceIdEvidence),
+    /// This member's keys were replaced with a pair this device doesn't hold,
+    /// as the computer that keeps the store told it (§12.3).
+    #[error("this member's keys were replaced with a pair this device does not hold")]
+    MemberKeysReplaced {
+        /// The member whose held keys were replaced.
+        member: MemberId,
+        /// The device that wrote the replacement, where this installation has
+        /// applied it.
+        by: Option<crate::ReplacingDevice>,
+    },
     /// The provider refused or failed a request.
     #[error("storage failed: {0}")]
     Storage(#[source] Arc<StorageError>),
@@ -625,6 +655,7 @@ impl From<SyncError> for SyncFailure {
         match error {
             SyncError::Removed(removal) => Self::Removed(removal),
             SyncError::DeviceIdInUse(evidence) => Self::DeviceIdInUse(evidence),
+            SyncError::MemberKeysReplaced { member, by } => Self::MemberKeysReplaced { member, by },
             SyncError::UpdateRequired(update) => Self::UpdateRequired(update),
             SyncError::Storage(error) => Self::Storage(Arc::new(error)),
             error => Self::Other(Arc::new(error)),

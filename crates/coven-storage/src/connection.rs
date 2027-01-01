@@ -560,7 +560,11 @@ impl<P: ProviderOps + ?Sized> Storage for StorageConnection<P> {
             invitation.check(&self.config())?;
             self.send(RequestKind::Account, 0, self.provider.join(invitation)).await?;
             self.check_location_claim(store).await?;
-            self.status(&ObjectPath::floor(store)).await?;
+            // The computer that keeps a store shows a joining device no
+            // object besides its request before the admission lands.
+            if self.config().provider() != CloudProvider::OwnComputer {
+                self.status(&ObjectPath::floor(store)).await?;
+            }
             Ok(())
         }
         .await;

@@ -410,7 +410,7 @@ async fn publication_with_a_loaded_provider_does_not_suspend() {
     let provider = coven_storage::test_utils::MemoryStorage::builder().build().unwrap();
     let continuing = Continuing::Loaded {
         state: Arc::new(coven_sync::SequenceState::new()),
-        storage: provider.shared_connection(),
+        storage: Some(provider.shared_connection()),
         credentials: None,
     };
     let (pending, owners, database) = prepared_continuing(

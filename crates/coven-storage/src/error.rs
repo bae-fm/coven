@@ -17,10 +17,29 @@ pub enum StorageFailure {
     },
     /// An App-folder store cannot be shared without relocating it.
     DropboxAppFolderNotShareable,
-    /// The store's storage is a folder on the computer that keeps the store,
-    /// and that computer alone reaches it: another device can't connect, and
-    /// nobody can be invited (§20.1).
-    KeepingComputerOnly,
+    /// No address of the computer that keeps the store answered as that
+    /// computer: it is asleep, off, elsewhere, or doesn't serve the store now
+    /// (§6.7, §20.2). This device has a network.
+    ComputerNotReached,
+    /// The computer that keeps the store answered that it can't serve or
+    /// judge this request now, such as while its disk fails or before it has
+    /// read history forward (§20.2). It says nothing of this device or its
+    /// request.
+    ComputerUnavailable,
+    /// The computer answers with this store's key and keeps another store
+    /// (§20.2).
+    AnotherStore,
+    /// The store's history, which the computer that keeps the store has read,
+    /// has stopped this device for good (§14.1).
+    Stopped(crate::ComputerStop),
+    /// The store's history has no admission of this device (§13.2).
+    NotAdmitted {
+        /// The invite or the pairing has ended too, so none will come.
+        ended: bool,
+    },
+    /// The invite or the pairing ended, so the computer that keeps the store
+    /// creates no request for it (§13.2).
+    InviteEnded,
     /// The installation must complete membership and key-copy catch-up before sending.
     CatchUpRequired,
     /// No route to the provider, a timeout, an interrupted response, or a
@@ -225,7 +244,12 @@ impl StorageError {
     /// attempt of it stored anything either.
     pub fn refused(&self) -> bool {
         self.answered()
-            && !matches!(self.failure(), StorageFailure::Network | StorageFailure::Protocol)
+            && !matches!(
+                self.failure(),
+                StorageFailure::Network
+                    | StorageFailure::ComputerUnavailable
+                    | StorageFailure::Protocol
+            )
     }
 
     /// The wait a provider response asked every consumer to observe, from
@@ -243,7 +267,13 @@ impl StorageError {
 
     /// Transport interruptions and provider throttling invite retry.
     pub fn retryable(&self) -> bool {
-        matches!(self.failure(), StorageFailure::Network | StorageFailure::RateLimited)
+        matches!(
+            self.failure(),
+            StorageFailure::Network
+                | StorageFailure::ComputerNotReached
+                | StorageFailure::ComputerUnavailable
+                | StorageFailure::RateLimited
+        )
     }
 }
 

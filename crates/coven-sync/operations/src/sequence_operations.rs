@@ -101,13 +101,17 @@ impl Operations {
 
     /// Register this installation for its member once the applied history
     /// binds the member's current pair (§13). `replaces` names this member's
-    /// earlier installation that a reset supersedes.
+    /// earlier installation that a reset supersedes. `keeps` proves that this
+    /// installation is on the computer that keeps the store (§10.1).
     pub async fn register_device(
         &self,
         name: String,
         replaces: Option<coven_foundation::id_source::DeviceId>,
+        keeps: Option<coven_crypto::KeeperProof>,
     ) -> Result<(), SyncError> {
-        self.submit(Request::Change(StoreChange::AddDevice { name, replaces })).await.map(drop)
+        self.submit(Request::Change(StoreChange::AddDevice { name, replaces, keeps }))
+            .await
+            .map(drop)
     }
 
     /// Write a file of what changed in `audience` since its newest snapshot,

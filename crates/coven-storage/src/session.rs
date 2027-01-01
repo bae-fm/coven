@@ -274,6 +274,30 @@ pub(crate) enum Confirmation {
 }
 
 impl UploadSession {
+    /// A session on the computer that keeps the store, named before its first
+    /// part makes its file.
+    pub(crate) fn planned_on_computer(
+        device: DeviceId,
+        location: StorageConfig,
+        path: ObjectPath,
+        total: u64,
+        id: uuid::Uuid,
+    ) -> Self {
+        Self {
+            device,
+            location,
+            path,
+            total,
+            confirmed: 0,
+            part_size: OWN_COMPUTER_PART_SIZE,
+            state: SessionState::OwnComputer { id },
+        }
+    }
+    /// The object is at its path on the computer that keeps the store.
+    pub(crate) fn published_on_computer(&mut self) {
+        self.confirmed = self.total;
+        self.state = SessionState::Complete;
+    }
     /// Mark a planned session's plan as its first part is admitted, before
     /// the part is sent: whether that changed the recording, which the caller
     /// then saves before sending (§17.9, Appendix E.10).

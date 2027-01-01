@@ -39,6 +39,11 @@ impl FieldWriter {
         self.write(&value.to_be_bytes())
     }
 
+    /// Bytes whose number the format fixes, such as a key's.
+    pub fn bytes(&mut self, value: &[u8]) -> Result<(), Error> {
+        self.write(value)
+    }
+
     /// A `text`: its UTF-8 length as a `u32`, then its bytes.
     pub fn text(&mut self, value: &str) -> Result<(), Error> {
         bound(value.len(), MAX_STORAGE, "storage text")?;
@@ -96,6 +101,13 @@ impl<'a> FieldReader<'a> {
     /// A big-endian `u16`.
     pub fn u16(&mut self) -> Result<u16, Error> {
         u16::get(&mut self.0)
+    }
+
+    /// Bytes whose number the format fixes, such as a key's.
+    pub fn bytes<const N: usize>(&mut self) -> Result<[u8; N], Error> {
+        let mut bytes = [0; N];
+        bytes.copy_from_slice(self.0.take(N)?);
+        Ok(bytes)
     }
 
     /// A `text` that is not secret, such as a bucket or folder id.

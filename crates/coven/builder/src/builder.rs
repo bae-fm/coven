@@ -99,11 +99,11 @@ enum Continuing {
     /// device credentials over this installation's keychain.
     Fresh,
     /// A bootstrap that loaded the store from storage: the sequence state
-    /// and connection it loaded through, and, for a join, the device
-    /// credentials its sign-in is kept in (§13.2).
+    /// it loaded through, its connection unless the store makes its own, and,
+    /// for a join, the device credentials its sign-in is kept in (§13.2).
     Loaded {
         state: Arc<coven_sync::SequenceState>,
-        storage: Arc<coven_storage::StorageConnection>,
+        storage: Option<Arc<coven_storage::StorageConnection>>,
         credentials: Option<Arc<coven_sync::DeviceCredentials>>,
     },
 }
@@ -652,9 +652,7 @@ impl CovenBuilder {
         let person = Arc::new(PersonEntries::new(self.keychain()?, settings.id));
         let (state, storage, credentials) = match continuing {
             Continuing::Fresh => (Arc::new(coven_sync::SequenceState::new()), None, None),
-            Continuing::Loaded { state, storage, credentials } => {
-                (state, Some(storage), credentials)
-            }
+            Continuing::Loaded { state, storage, credentials } => (state, storage, credentials),
         };
         // A restore keeps no sign-in in device credentials: the absence is
         // designed, not a default over a failure.
@@ -917,6 +915,14 @@ impl OpeningOwners {
             database.clone(),
             self.identity.clone(),
             self.credentials.clone(),
+            Arc::new(coven_sync::StoreIntroduction::new(
+                self.directory.clone(),
+                database.clone(),
+                self.device,
+                self.identity.clone(),
+                self.person.clone(),
+                self.state.clone(),
+            )),
         );
         let expiry = coven_sync::InviteExpiry::start(
             database.clone(),

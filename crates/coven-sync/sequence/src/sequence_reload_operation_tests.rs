@@ -17,7 +17,8 @@ async fn a_resumed_install_that_fails_partway_leaves_history_and_prefix_together
     // The install committed; the session never heard of it.
     {
         let mut session = ben.history.lock().await;
-        session.applied(coven_sync_objects::history::History::default(), 0);
+        let empty = coven_sync_objects::history::History::default();
+        ben.history.applied(&mut session, empty, 0);
     }
     ben.database()
         .start_operation(coven_database::NewOperation {

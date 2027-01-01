@@ -326,7 +326,9 @@ private def failures : List (String × CovenIO.SyncState.Failure) := [
     ("accessNotRegistered", .accessNotRegistered),
     ("accessNotGranted", .accessNotGranted),
     ("dropboxAppFolderNotShareable", .dropboxAppFolderNotShareable),
-    ("keepingComputerOnly", .keepingComputerOnly),
+    ("computerNotReached", .computerNotReached), ("computerUnavailable", .computerUnavailable),
+    ("anotherStore", .anotherStore), ("stopped", .stopped), ("notAdmitted", .notAdmitted),
+    ("inviteEnded", .inviteEnded),
     ("catchUpRequired", .catchUpRequired),
     ("network", .network),
     ("corrupted", .corrupted),
@@ -412,12 +414,12 @@ private partial def reason (j : Json) : Except String Reason := do
     if h : pair.size = 2 then return .cleanup (← reason pair[0]) (← reason pair[1])
   throw s!"unknown reason {j.compress}"
 
-/-- A failed pass: `offline`, `updateRequired`, `removedDevice`, `removedMember`,
+/-- A failed pass: `offline`, `notReached`, `updateRequired`, `removedDevice`, `removedMember`,
 `neverAdmitted`, `replaced`, `deviceIdInUse`, `other`, or `{"storage": failure}`, `{"operation": reason}`,
 `{"blocked": reason}`, `{"audience": reason}`. -/
 private def passFailure (j : Json) : Except String PassFailure := do
   if let .ok name := j.getStr? then
-    return ← named [("offline", .offline), ("updateRequired", .updateRequired), ("removedDevice", .removed .device),
+    return ← named [("offline", .offline), ("notReached", .notReached), ("updateRequired", .updateRequired), ("removedDevice", .removed .device),
       ("removedMember", .removed .member), ("neverAdmitted", .removed .neverAdmitted),
       ("replaced", .replaced), ("deviceIdInUse", .deviceIdInUse), ("other", .other)]
       "pass failure" name
@@ -434,6 +436,7 @@ def stateName : State → String
   | .synced => "synced"
   | .offline => "offline"
   | .offlineUnsent => "offlineUnsent"
+  | .notReached => "notReached"
   | .signedOut => "signedOut"
   | .noAccess => "noAccess"
   | .storageFull => "storageFull"

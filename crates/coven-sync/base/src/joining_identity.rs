@@ -515,6 +515,7 @@ impl JoiningIdentity {
             // The invite ended before the request was sent, and its marker
             // holds the path (§13.2).
             Placed::Other(found) if InviteEnd::decode(&found).is_ok() => Ok(false),
+            Placed::Ended => Ok(false),
             Placed::Other(_) => Err(SyncError::InvitationChanged),
         }
     }

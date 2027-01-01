@@ -311,6 +311,14 @@ pub fn restore_codes(
                 opened.directory.clone(),
                 None,
             )),
+            Arc::new(crate::StoreIntroduction::new(
+                opened.directory.clone(),
+                opened.database.clone(),
+                opened.device,
+                opened.member.clone(),
+                person.clone(),
+                opened.state.clone(),
+            )),
         ),
         person,
     )

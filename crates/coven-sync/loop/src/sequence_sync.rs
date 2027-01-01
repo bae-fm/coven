@@ -80,6 +80,7 @@ impl SequenceSync {
         ids: coven_foundation::id_source::IdSourceRef,
         waits: Arc<coven_sync_base::RetryWaits>,
         files: coven_sync_files::Files,
+        applied: Arc<coven_sync_history::AppliedHistory>,
     ) -> Result<Self, SyncError> {
         let progress = coven_foundation::progress::ProgressChannel::new();
         let history = SequenceHistory::open(
@@ -94,6 +95,7 @@ impl SequenceSync {
             clock.clone(),
             waits.clone(),
             progress.clone(),
+            applied,
         )
         .await?;
         Ok(Self::over(

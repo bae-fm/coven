@@ -103,7 +103,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -156,7 +158,9 @@ rust_doc_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     size = "medium",
     target_compatible_with = select({
         "//bazel/config:dev": [],
@@ -201,7 +205,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -263,7 +269,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -325,7 +333,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -387,7 +397,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -449,7 +461,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -511,7 +525,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -573,7 +589,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -635,7 +653,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -697,7 +717,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -759,7 +781,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -821,7 +845,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -883,7 +909,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -945,7 +973,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1007,7 +1037,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1069,7 +1101,73 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
+    aliases = {},
+    data = [
+        "//crates/coven-crypto:files",
+        "//crates/coven-database:files",
+        "//crates/coven-format:files",
+        "//crates/coven-foundation:files",
+        "//crates/coven-merge:files",
+        "//crates/coven-schema:files",
+        "//crates/coven-storage:files",
+        "//crates/coven-sync:files",
+        "//crates/coven/base:files",
+        "//crates/coven/builder:files",
+        "//crates/coven/handle:files",
+        "//crates/sqlive-compose:files",
+        ":files",
+    ],
+    lint_config = ":lints",
+    size = "large",
+    target_compatible_with = select({
+        "//bazel/config:dev": [],
+        "//bazel/config:linux_x86_64": [],
+        "//bazel/config:windows_x86_64": [],
+        "//bazel/config:android_arm64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+rust_test(
+    name = "test_own_computer_devices",
+    crate_name = "own_computer_devices",
+    srcs = ["tests/own_computer_devices.rs"] + glob(["tests/*/**/*.rs"], allow_empty = True),
+    crate_root = "tests/own_computer_devices.rs",
+    edition = "2021",
+    version = "0.1.0",
+    rustc_env = {"CARGO_PKG_NAME": "coven"},
+    crate_features = [
+        "block-store",
+        "dev-tools",
+        "in-memory-keychain",
+        "test-utils",
+    ],
+    deps = [
+        "//crates/coven-crypto:coven-crypto",
+        "//crates/coven-database:coven-database",
+        "//crates/coven-format:coven-format",
+        "//crates/coven-foundation:coven-foundation",
+        "//crates/coven-merge:coven-merge",
+        "//crates/coven-schema:coven-schema",
+        "//crates/coven-storage:coven-storage",
+        "//crates/coven-sync:coven-sync",
+        "//crates/coven/base:coven-base",
+        "//crates/coven/builder:coven-builder",
+        "//crates/coven/handle:coven-handle",
+        "//crates/sqlive-compose:sqlive-compose",
+        ":coven",
+        "@crates//:tempfile-3.27.0",
+        "@crates//:thiserror-2.0.21",
+        "@crates//:tokio-1.54.1",
+        "@crates//:tracing-subscriber-0.3.23",
+        "@crates//:uuid-1.27.0",
+    ],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1131,7 +1229,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1193,7 +1293,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1255,7 +1357,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1317,7 +1421,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1379,7 +1485,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1441,7 +1549,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1503,7 +1613,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1565,7 +1677,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1627,7 +1741,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1689,7 +1805,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1751,7 +1869,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1813,7 +1933,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1875,7 +1997,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -1937,7 +2061,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -2028,7 +2154,9 @@ rust_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -2074,7 +2202,9 @@ rust_doc_test(
         "@crates//:tracing-subscriber-0.3.23",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     size = "medium",
     tags = ["ci", "manual", "noclippy"],
     target_compatible_with = select({

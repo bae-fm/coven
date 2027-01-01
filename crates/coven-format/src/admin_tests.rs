@@ -9,17 +9,35 @@ const HEADER: usize = 7;
 fn device_registration_decodes_optional_replacement() {
     for (replaces, payload) in [None, Some(DeviceId(3))]
         .into_iter()
-        .zip([&b"\x04\0\0\0\x01D\0"[..], &b"\x04\0\0\0\x01D\x01\0\0\0\0\0\0\0\x03"[..]])
+        .zip([&b"\x04\0\0\0\x01D\0\0"[..], &b"\x04\0\0\0\x01D\x01\0\0\0\0\0\0\0\x03\0"[..]])
     {
         let mut bytes = Object::Admin(test_utils::creation_change()).encode().unwrap();
         bytes.truncate(HEADER);
         bytes.extend_from_slice(payload);
         set_length(&mut bytes);
-        let expected = frame(StoreChange::AddDevice { name: "D".into(), replaces });
+        let expected = frame(StoreChange::AddDevice { name: "D".into(), replaces, keeps: None });
         let decoded = Object::decode(&bytes).expect("D6 registration names an optional old id");
         assert_eq!(decoded, expected);
         assert_eq!(expected.encode().unwrap(), bytes);
     }
+}
+
+/// The computer that keeps the store registers with its key's proof, which
+/// follows the optional old id.
+#[test]
+fn device_registration_carries_the_keeper_proof() {
+    let store = coven_foundation::id_source::StoreId(uuid::Uuid::from_u128(1));
+    let computer = coven_crypto::ComputerKeys::generate().unwrap();
+    let proof = KeeperProof::sign(&computer, store, DeviceId(3));
+    let object = frame(StoreChange::AddDevice {
+        name: "D".into(),
+        replaces: None,
+        keeps: Some(proof.clone()),
+    });
+    let bytes = object.encode().unwrap();
+    assert_eq!(bytes[HEADER..HEADER + 8], *b"\x04\0\0\0\x01D\0\x01");
+    assert_eq!(bytes[HEADER + 8..], *proof.as_bytes());
+    assert_eq!(Object::decode(&bytes).unwrap(), object);
 }
 
 #[test]
@@ -33,7 +51,7 @@ fn device_registration_preserves_full_ids_and_checks_names() {
             ("bad\0name", false),
             (&"x".repeat(1025), false),
         ] {
-            let entry = StoreChange::AddDevice { name: name.into(), replaces };
+            let entry = StoreChange::AddDevice { name: name.into(), replaces, keeps: None };
             let object = Object::Admin(entry.clone());
             let encoded = object.encode();
             let decoded = Object::decode(&encode_frame(4, &entry).unwrap());
@@ -51,7 +69,9 @@ fn device_registration_preserves_full_ids_and_checks_names() {
 #[test]
 fn device_registration_rejects_malformed_replacement_payloads() {
     for replaces in [None, Some(DeviceId(3))] {
-        let bytes = frame(StoreChange::AddDevice { name: "D".into(), replaces }).encode().unwrap();
+        let bytes = frame(StoreChange::AddDevice { name: "D".into(), replaces, keeps: None })
+            .encode()
+            .unwrap();
         // Tag and length-prefixed name precede the D2 option tag.
         let option = HEADER + 1 + 4 + 1;
         for tag in 2..=u8::MAX {
@@ -276,13 +296,17 @@ fn creation_names_its_writing_device() {
 
 #[test]
 fn set_up_storage_carries_only_its_access_at_tag_21() {
+    let computer = coven_crypto::ComputerKeys::generate().unwrap().public();
     for (access, payload) in [
         (crate::MemberAccess::ProviderAccount("a".into()), b"\0\0\0\0\x01a".to_vec()),
         (
             crate::MemberAccess::S3AccessKey { access_key_id: "k".into() },
             b"\x01\0\0\0\x01k".to_vec(),
         ),
-        (crate::MemberAccess::KeepingComputer, vec![2]),
+        (
+            crate::MemberAccess::KeepingComputer { key: computer },
+            [&[2][..], computer.as_bytes()].concat(),
+        ),
     ] {
         let object = frame(StoreChange::SetUpStorage { access });
         let bytes = object.encode().unwrap();

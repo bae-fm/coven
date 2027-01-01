@@ -1,9 +1,10 @@
 # Storage
 
-coven has no server of its own. A store lives in cloud storage the household
+There is no server of coven's. A store lives in cloud storage the household
 already has: an S3-compatible bucket, a Dropbox or OneDrive folder, or iCloud
 through CloudKit. A person can also have their own computer keep the store, in a
-folder on its disk. Everything that keeps a store consistent, such as exactly one
+folder on its disk, and the app there serves the folder to the other devices.
+Everything that keeps a store consistent, such as exactly one
 device winning slot 41, rests on a handful of things the provider does. This
 page names them, then says how each provider supplies them and how the app
 sets storage up.
@@ -12,7 +13,8 @@ sets storage up.
 
 A store lives on exactly one provider. Every member reaches a cloud provider
 with their own account, or on S3 their own access key. When a person's own
-computer keeps the store, that computer alone reaches the storage.
+computer keeps the store, the other devices connect to that computer, which
+lets in the devices that the store's history has.
 
 - **Create once.** Create an object only if its path is empty, and refuse an
   occupied path without touching its bytes. Ana and Ben both try to create
@@ -166,8 +168,46 @@ sign-in and no folder to choose. Coven reports an object as stored only after th
 object's bytes and its file name are on the disk, so a power loss can't remove an
 object that coven has reported.
 
-- That computer alone reaches the storage. A restore code used on another device
-  fails with `StorageFailure::KeepingComputerOnly`, and so does an invite.
+The other devices reach the folder while the app on that computer serves the
+store:
+
+```rust
+handle
+    .start_serving(ServingOptions {
+        // Where this computer listens.
+        listen: "0.0.0.0:4710".parse()?,
+        // Where the other devices reach it.
+        addresses: vec!["192.168.1.20:4710".parse()?, "household.example.net:4710".parse()?],
+        name: "Living room Mac".into(),
+    })
+    .await?;
+```
+
+`stop_serving()` and closing the store end the service. `stop_sync()` leaves it
+on. `serving()` says how the store is served now. A server that can't start says
+why in `NotServing`, such as `PortInUse`. Coven doesn't open the operating
+system's firewall or forward a port of the router.
+
+- Serve the store before the first invite or pairing, since their codes carry
+  the computer's name and addresses. Until then both fail with
+  `StorageFailure::InvalidConfiguration`. Show the person their restore code
+  after that too: the code that setup returns has no address, so other devices
+  can't restore from it. Each device hears later changes of the
+  name and the addresses when it connects.
+- An invite takes `InviteAccess::KeepingComputer`. There is no account to share
+  with and no key to hand over.
+- A device accepts the computer by its public key, which the codes carry, at
+  whichever address it answers. Coven makes the key pair at setup and keeps it in
+  that computer's custody. With the private key lost, set the store up anew: no
+  other device accepts another key.
+- The computer lets in the devices that the store's history has. It refuses a
+  device that history stopped, and tells it why
+  ([Sharing](/docs/sharing#provider-access)).
+- While no address answers as that computer, the sync state is
+  `ComputerNotReached`, and it counts what this device hasn't sent. The state
+  clears once the computer serves the store again.
+- The store needs that computer. Coven refuses to remove its device, or the
+  member whose device it is, with `OperationRejection::KeepsStore`.
 - `delete_store` and `discard_store` delete the storage with the store. Tell the
   person before you call one.
 - `reset_device` and `restore_device` leave the storage as it is.

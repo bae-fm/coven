@@ -14,7 +14,9 @@ use coven_foundation::id_source::{CircleId, DeviceId, MemberId, SequentialIds};
 fn access(seed: u8) -> coven_format::MemberAccess {
     match seed {
         2 => coven_format::MemberAccess::ProviderAccount("ben@example.com".into()),
-        3 => coven_format::MemberAccess::KeepingComputer,
+        3 => coven_format::MemberAccess::KeepingComputer {
+            key: coven_crypto::ComputerKey::from_bytes(*keys(3).signing.as_bytes()).unwrap(),
+        },
         _ => coven_format::MemberAccess::S3AccessKey {
             access_key_id: format!("fixture-access-key-{seed}"),
         },
@@ -372,7 +374,7 @@ async fn the_apps_sql_reads_each_members_keys_and_access() {
                 coven_format::MemberAccess::S3AccessKey { access_key_id } => {
                     (None, Some(access_key_id))
                 }
-                coven_format::MemberAccess::KeepingComputer => (None, None),
+                coven_format::MemberAccess::KeepingComputer { .. } => (None, None),
             };
             (
                 member(seed),

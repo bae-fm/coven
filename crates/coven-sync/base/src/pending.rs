@@ -494,10 +494,12 @@ pub enum Clears {
 }
 
 /// A failure that received no usable provider response: the device is
-/// offline (E5), and only a change in its network can end the wait early
-/// (§6.7). A server's error response is an answer, so it is not offline.
+/// offline, or the computer that keeps the store didn't answer (E5), and only
+/// a change in the device's network can end the wait early (§6.7). A server's
+/// error response is an answer, so it is not offline.
 pub(crate) fn offline(failure: StorageFailure, answered: bool) -> bool {
-    failure == StorageFailure::Network && !answered
+    failure == StorageFailure::ComputerNotReached
+        || (failure == StorageFailure::Network && !answered)
 }
 
 /// Storage failures that an operation the app started retries automatically
@@ -512,6 +514,8 @@ pub(crate) fn automatic_storage(failure: StorageFailure) -> bool {
             | StorageFailure::RateLimited
             | StorageFailure::NotFound
             | StorageFailure::SessionExpired
+            | StorageFailure::ComputerNotReached
+            | StorageFailure::ComputerUnavailable
     )
 }
 
@@ -522,7 +526,8 @@ pub(crate) fn storage_clears(failure: StorageFailure) -> Clears {
     use StorageFailure::*;
     match failure {
         Network | Corrupted | Conflict | RateLimited | NotFound | SessionExpired
-        | CatchUpRequired | QuotaExceeded | File | Bug => Clears::ByItself,
+        | CatchUpRequired | QuotaExceeded | File | Bug | ComputerNotReached
+        | ComputerUnavailable => Clears::ByItself,
         Authentication
         | PermissionDenied
         | AccessNotRegistered { .. }
@@ -537,7 +542,10 @@ pub(crate) fn storage_clears(failure: StorageFailure) -> Clears {
         | ProviderUnavailable
         | MemberKeysMissing => Clears::ByPerson,
         DropboxAppFolderNotShareable
-        | KeepingComputerOnly
+        | AnotherStore
+        | Stopped(_)
+        | NotAdmitted { .. }
+        | InviteEnded
         | AlreadyExists
         | StoreExists
         | OwnLocationRequired

@@ -290,6 +290,7 @@ def toState : State → List Event
   | .synced => [.begin, .finish .synced 1]
   | .offline => [.begin, .finish (.failed .offline) 1]
   | .offlineUnsent => [.begin, .finish (.failed .offline) 1, .queue true]
+  | .notReached => [.begin, .finish (.failed .notReached) 1]
   | .signedOut => [.storage .signedOut none]
   | .noAccess => [.begin, .finish (.failed (.storage .permissionDenied)) 1]
   | .storageFull => [.begin, .finish (.failed (.storage .quotaExceeded)) 1]

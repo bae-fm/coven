@@ -51,7 +51,7 @@ async fn an_entered_key_and_one_the_code_carries_both_restore_and_leave_the_code
                 store: owner.code.store,
                 member: owner.code.member,
                 member_keys: owner.code.member_keys.clone(),
-                storage: coven_storage::RestoreStorage { location, s3_key: Some(key.clone()) }
+                storage: coven_storage::RestoreStorage::with_s3_key(location, Some(key.clone()))
                     .encode()
                     .unwrap(),
             };
@@ -87,10 +87,10 @@ async fn an_entered_key_and_one_the_code_carries_both_restore_and_leave_the_code
 #[tokio::test]
 async fn a_key_entered_beside_a_code_that_carries_one_is_refused() {
     let (mut code, storage) = code_on(CloudProvider::S3);
-    code.storage = coven_storage::RestoreStorage {
-        location: storage.config(),
-        s3_key: Some(supplied_key("own-device")),
-    }
+    code.storage = coven_storage::RestoreStorage::with_s3_key(
+        storage.config(),
+        Some(supplied_key("own-device")),
+    )
     .encode()
     .unwrap();
     let install = Installation::new();

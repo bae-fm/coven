@@ -63,7 +63,7 @@ impl Action {
             Self::Remove(m) => StoreChange::RemoveMember { member: id(*m) },
             Self::Role(m, r) => StoreChange::ChangeRole { member: id(*m), role: *r },
             Self::Register(..) => {
-                StoreChange::AddDevice { name: "installation".into(), replaces: None }
+                StoreChange::AddDevice { name: "installation".into(), replaces: None, keeps: None }
             }
             Self::RemoveDevice(d) => StoreChange::RemoveDevice { device: DeviceId(*d) },
             Self::Replace(m) => StoreChange::ReplaceMemberKeys {

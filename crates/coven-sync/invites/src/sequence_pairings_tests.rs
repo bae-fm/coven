@@ -431,7 +431,11 @@ async fn the_new_devices_registration_ends_the_pairing_as_added() {
     laptop
         .invites
         .operations
-        .administer(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
+        .administer(StoreChange::AddDevice {
+            name: "Ana's laptop".into(),
+            replaces: None,
+            keeps: None,
+        })
         .await
         .unwrap();
     ana.invites.pass().await.unwrap();
@@ -596,7 +600,11 @@ async fn a_reset_carries_the_ending(at: At) {
     let (pairing, _) = reach(&group, &ana, at).await;
     let new = group.newcomer(ana.identity.clone(), ana.storage.for_device()).await;
     new.invites.sequence.unlock().await.unwrap();
-    new.invites.operations.register_device("Replacement".into(), Some(ana.device)).await.unwrap();
+    new.invites
+        .operations
+        .register_device("Replacement".into(), Some(ana.device), None)
+        .await
+        .unwrap();
     let records = ana.database().operations().await.unwrap();
     new.invites
         .record_device_reset(

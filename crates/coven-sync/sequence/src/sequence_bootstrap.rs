@@ -94,7 +94,7 @@ impl Sequence {
                 member,
             )?;
             self.keys.persist(ring)?;
-            session.unlocked(history);
+            self.history.unlocked(session, history);
         }
         Ok(())
     }

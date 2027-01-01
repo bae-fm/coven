@@ -189,6 +189,8 @@ while let Some(result) = status.next_blocking() {
         SyncState::Syncing(_) => show_line("Syncing…"),
         SyncState::WaitingToSync(_) => show_line("Waiting to sync"),
         SyncState::Offline(_) | SyncState::OfflineWithUnsentChanges(_) => show_line("Offline"),
+        // A store that a computer keeps: its name is in `storage_config()`.
+        SyncState::ComputerNotReached { .. } => show_line("Can't reach the computer that keeps your notes"),
         SyncState::SignedOut { .. } => offer_sign_in(),
         SyncState::UpdateNeeded(_) => offer_update(),
         other => show_sync_problem(&other),

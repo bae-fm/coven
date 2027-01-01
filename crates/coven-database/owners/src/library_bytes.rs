@@ -2,7 +2,7 @@
 //! each database file's size as its last checkpoint left it, which coven
 //! writes as the store opens and again after each checkpoint that changes
 //! it, the snapshot and floor bodies coven-sync captured to upload, the
-//! storage folder of a store that this computer keeps (§20.1), and a
+//! storage folder of a store that this computer keeps (§20.2), and a
 //! rebuild's store's own files while one runs (§18.3). Between a
 //! change and the write after it, a row holds the size before it; opening
 //! writes each database file's row again, and the first use of the storage

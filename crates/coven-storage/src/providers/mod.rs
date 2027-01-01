@@ -4,6 +4,7 @@ mod error_text;
 mod http;
 mod http_body;
 mod http_client;
+pub(crate) use http_client::{Stalled, STALL_WINDOW};
 mod oauth;
 mod oauth_folders;
 pub use oauth_folders::{
@@ -55,6 +56,7 @@ pub(crate) fn response_arrived(source: &(dyn std::error::Error + 'static)) -> bo
     }
     source.is::<ProviderResponse>()
         || source.is::<OAuthRedirectError>()
+        || source.is::<crate::ComputerAnswer>()
         || s3::response_status(source).is_some()
 }
 /// The wait a provider failure's native response asked every consumer to
@@ -91,7 +93,9 @@ mod onedrive;
 mod onedrive_access;
 pub(crate) use onedrive::OneDriveStorage;
 mod own_computer;
-pub(crate) use own_computer::OwnComputerStorage;
+pub(crate) use own_computer::{
+    no_computer_account, provider_error as own_computer_error, OwnComputerStorage,
+};
 #[cfg(target_vendor = "apple")]
 mod cloudkit;
 #[cfg(target_vendor = "apple")]

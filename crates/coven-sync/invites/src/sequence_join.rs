@@ -1,9 +1,11 @@
 //! The joining device's wait for its approving device's admission (§13.2).
 
 use crate::Invites;
+use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_foundation::progress::ProgressReport;
 use coven_storage::{CloudProvider, StorageFailure, StorageInvitation};
 use coven_sync_base::{HeldIntervals, JoiningIdentity, SyncError};
+use coven_sync_history::Session;
 use coven_sync_sequence::KeyScan;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -63,8 +65,8 @@ impl Invites {
 
     /// Whether `error` says the access a join was shown to hold, to the
     /// invite's own location, is gone: the provider refused the account or
-    /// found the location missing, or an S3 key the invite carries was
-    /// deleted or disabled. A sign-in the provider rejects is no such answer:
+    /// found the location missing, an S3 key the invite carries was deleted
+    /// or disabled. A sign-in the provider rejects is no such answer:
     /// the person signs in again (§13.2).
     pub fn access_lost(&self, error: &SyncError) -> bool {
         let SyncError::Storage(error) = error else { return false };
@@ -132,18 +134,25 @@ impl Invites {
             // another pair of the member, such as a rotation's for their
             // other device, ends nothing: with no key, the join waits while
             // its request is there, and ends once it is gone (§13.2).
-            None => match self.sequence.join_keys(&mut session, &member, &mut scan).await? {
-                Some(ring) => ring,
-                None => {
+            None => match self.admitted(&mut session, &member, &mut scan).await? {
+                Admission::Found(ring) => ring,
+                Admission::Refused => {
+                    // It deletes its request beside a gone marker as it ends.
+                    request.pending(self.storage.as_ref()).await?;
+                    return Ok(JoinOutcome::Declined);
+                }
+                Admission::Missing => {
                     if request.pending(self.storage.as_ref()).await? {
                         return Ok(JoinOutcome::Waiting);
                     }
                     // Approval may have raced the ending miss. Scan again
                     // after observing request deletion; the scan follows any
                     // floor that advances during this final pass as well.
-                    match self.sequence.join_keys(&mut session, &member, &mut scan).await? {
-                        Some(ring) => ring,
-                        None => return Ok(JoinOutcome::Declined),
+                    match self.admitted(&mut session, &member, &mut scan).await? {
+                        Admission::Found(ring) => ring,
+                        Admission::Missing | Admission::Refused => {
+                            return Ok(JoinOutcome::Declined)
+                        }
                     }
                 }
             },
@@ -166,6 +175,37 @@ impl Invites {
         }
         Ok(JoinOutcome::Admitted)
     }
+
+    /// Look for this request's admission. The computer that keeps the store
+    /// shows its slots to whom history admits, and says of anyone else, once
+    /// it has read history to its end, whether the invite is still open.
+    async fn admitted(
+        &self,
+        session: &mut Session,
+        member: &MemberIdentity,
+        scan: &mut KeyScan<'_>,
+    ) -> Result<Admission, SyncError> {
+        match self.sequence.join_keys(session, member, scan).await {
+            Ok(Some(ring)) => Ok(Admission::Found(ring)),
+            Ok(None) => Ok(Admission::Missing),
+            Err(SyncError::Storage(error)) => match error.failure() {
+                StorageFailure::NotAdmitted { ended: false } => Ok(Admission::Missing),
+                StorageFailure::NotAdmitted { ended: true } => Ok(Admission::Refused),
+                _ => Err(SyncError::Storage(error)),
+            },
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// What a look for a request's admission found.
+enum Admission {
+    /// It is in history, and its copies opened these keys.
+    Found(StoreKeyring),
+    /// It is not in history yet, and it can still come.
+    Missing,
+    /// It is not in history, and the invite ended: it never comes.
+    Refused,
 }
 
 /// The wait between an approval's checks, which a join and a pairing keep:

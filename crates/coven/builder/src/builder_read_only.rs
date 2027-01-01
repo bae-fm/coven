@@ -35,12 +35,19 @@ impl CovenBuilder {
         let oauth = self.oauth_exchange();
         let in_directory = directory.clone();
         let bugs = directory.bugs().clone();
-        let (credentials, data, location) =
+        let (credentials, data, location, identity) =
             crate::task::blocking_completing("read the saved credentials", bugs, move || {
-                let credentials = device_credentials(self.keychain()?, store, in_directory, oauth);
+                let identity = Self::make_session(
+                    self.identity,
+                    &in_directory,
+                    store,
+                    Arc::new(StoreKeychain::new(self.keychain.clone(), store)),
+                )?;
+                let credentials =
+                    device_credentials(self.keychain.clone(), store, in_directory, oauth);
                 let data = credentials.connection()?;
                 let location = credentials.location()?;
-                Ok::<_, SyncError>((credentials, data, location))
+                Ok::<_, SyncError>((credentials, data, location, identity))
             })
             .await
             .map_err(SyncError::from)??;
@@ -50,10 +57,23 @@ impl CovenBuilder {
         let storage: Option<Arc<dyn Storage>> = match data {
             Some(data) => {
                 let kept = KeptStorage::reading(&directory);
+                // Another computer that keeps the store hears which device
+                // reads.
+                let introduction = coven_sync::SessionIntroduction::new(
+                    store,
+                    device,
+                    data.location.clone(),
+                    Some(identity),
+                );
                 let storage = connector
                     .connect(
                         data.location,
-                        coven_storage::ProviderAuth::new(data.credentials, credentials, kept),
+                        coven_storage::ProviderAuth::new(
+                            data.credentials,
+                            credentials,
+                            kept,
+                            Arc::new(introduction),
+                        ),
                         device,
                         Arc::new(crate::NoPublications),
                         waits.clone(),

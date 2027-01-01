@@ -679,7 +679,7 @@ pub fn store_changes() -> Vec<StoreChange> {
         },
         member_removal(),
         StoreChange::ChangeRole { member: m, role: MemberRole::Admin },
-        StoreChange::AddDevice { name: "D".into(), replaces: None },
+        StoreChange::AddDevice { name: "D".into(), replaces: None, keeps: None },
         StoreChange::RemoveDevice { device: DeviceId(2) },
         StoreChange::CreateCircle {
             circle: c,

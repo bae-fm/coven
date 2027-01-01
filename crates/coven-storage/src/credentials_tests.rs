@@ -30,12 +30,12 @@ fn the_pair_in_custody_makes_this_the_keeping_computer() {
     let other = coven_crypto::ComputerKeys::generate().unwrap().public();
     assert!(matches!(
         OwnComputerAccess::held(held(), &key),
-        OwnComputerAccess::Keeping(keys) if keys.public() == key
+        Some(OwnComputerAccess::Keeping(keys)) if keys.public() == key
     ));
-    assert!(matches!(OwnComputerAccess::held(held(), &other), OwnComputerAccess::Elsewhere));
-    assert!(matches!(OwnComputerAccess::held(None, &key), OwnComputerAccess::Elsewhere));
+    assert!(OwnComputerAccess::held(held(), &other).is_none());
+    assert!(OwnComputerAccess::held(None, &key).is_none());
     let connection = |key| crate::ConnectionCredentials {
-        location: crate::StorageConfig::OwnComputer { key },
+        location: crate::StorageConfig::kept_by(key),
         credentials: held().unwrap(),
     };
     connection(key).validate().unwrap();

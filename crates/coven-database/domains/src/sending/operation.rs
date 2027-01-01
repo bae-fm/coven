@@ -427,7 +427,7 @@ pub fn end_on_stop(db: &StoreSql) -> Result<(), DbError> {
         return Ok(());
     }
     match stopped(db)? {
-        Some(stop) => end(db, stop, running, invites),
+        Some(stop) => end(db, stop, running, invites, None),
         None => Ok(()),
     }
 }
@@ -446,7 +446,7 @@ pub fn end_for_good(db: &StoreSql, stop: coven_database_base::DeviceStop) -> Res
         return Err(DbError::Invariant { what: "a copy's stop records its slot (end_for_copy)" });
     }
     let (running, invites) = journaled_for_good(db)?;
-    end(db, stop, running, invites)
+    end(db, stop, running, invites, None)
 }
 
 /// `end_for_good` for a copy that found another installation using its
@@ -454,8 +454,21 @@ pub fn end_for_good(db: &StoreSql, stop: coven_database_base::DeviceStop) -> Res
 /// until a reset replaces the installation or the store is deleted (§19.3).
 pub fn end_for_copy(db: &StoreSql, slot: coven_merge::Slot) -> Result<(), DbError> {
     let (running, invites) = journaled_for_good(db)?;
-    end(db, coven_database_base::DeviceStop::Copied, running, invites)?;
+    end(db, coven_database_base::DeviceStop::Copied, running, invites, None)?;
     coven_database_base::device_reset::record_in_use(db, slot)
+}
+
+/// `end_for_good` for a stop that the computer that keeps the store told this
+/// device, which has not applied the slot that stopped it and no longer can:
+/// the same transaction records the stop, which stays until a reset replaces
+/// the installation or the store is deleted (§14.1). An operation whose claim
+/// is open ends `StoppedUnread`, since the claim may have landed in a slot
+/// that this device never read. Each later call changes nothing.
+pub fn end_for_told(db: &StoreSql, told: coven_database_base::ToldStop) -> Result<(), DbError> {
+    let unread = crate::sending::claim::unread_operation(db)?;
+    let (running, invites) = journaled_for_good(db)?;
+    end(db, told.stop, running, invites, unread)?;
+    coven_database_base::device_reset::record_told(db, told)
 }
 
 /// The operations the app's writes journaled that still run, and the journal
@@ -477,17 +490,20 @@ pub fn journaled_for_good(db: &StoreSql) -> Result<(Vec<OperationId>, Vec<Operat
 }
 
 /// End the `running` operations and `invites` of an installation stopped by
-/// `stop`.
+/// `stop`, where `unread` is the operation whose claim may have landed in a
+/// slot that this installation can no longer read.
 pub fn end(
     db: &StoreSql,
     stop: coven_database_base::DeviceStop,
     running: Vec<OperationId>,
     invites: Vec<OperationId>,
+    unread: Option<OperationId>,
 ) -> Result<(), DbError> {
     let landed = crate::sending::claim::landed_operation(db)?;
     for id in running {
         let outcome = match landed {
             Some((entry, slot)) if entry == id => coven_database_base::StopOutcome::Landed(slot),
+            _ if unread == Some(id) => coven_database_base::StopOutcome::StoppedUnread(stop),
             _ => coven_database_base::StopOutcome::Stopped(stop),
         };
         crate::sending::claim::drop_operation(db, id)?;
@@ -500,9 +516,18 @@ pub fn end(
     Ok(())
 }
 
+/// How this installation stopped for good, if it did: as the applied state
+/// says, or as the computer that keeps the store told it.
+pub fn stopped(db: &StoreSql) -> Result<Option<coven_database_base::DeviceStop>, DbError> {
+    Ok(match stopped_by_state(db)? {
+        Some(stop) => Some(stop),
+        None => coven_database_base::device_reset::read_told(db)?.map(|told| told.stop),
+    })
+}
+
 /// How the applied state stops this installation for good, if it does. One
 /// whose device isn't registered yet hasn't started.
-pub fn stopped(db: &StoreSql) -> Result<Option<coven_database_base::DeviceStop>, DbError> {
+fn stopped_by_state(db: &StoreSql) -> Result<Option<coven_database_base::DeviceStop>, DbError> {
     use coven_database_base::DeviceState::{Active, Replaced};
     let held: bool =
         db.query_row("SELECT EXISTS(SELECT 1 FROM _coven_held_keys)", [], |r| r.get(0))?;

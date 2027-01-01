@@ -47,9 +47,9 @@ pub struct SyncStatus {
 
 /// The sync state (§19.1). With several candidates, the first of `Removed`,
 /// `NeedsReset`, `UpdateNeeded`, `SignedOut`, `NoAccess`, `FolderMissing`,
-/// `ClockWrong`, `StorageFull`, `OfflineWithUnsentChanges`, `Offline`,
-/// `Failed`, `Syncing`, `WaitingToSync`, `Synced` shows; `NotSynced` comes
-/// before them all. `coven_sync_state.detail` holds it as JSON, which this
+/// `ClockWrong`, `StorageFull`, `ComputerNotReached`,
+/// `OfflineWithUnsentChanges`, `Offline`, `Failed`, `Syncing`,
+/// `WaitingToSync`, `Synced` shows; `NotSynced` comes before them all. `coven_sync_state.detail` holds it as JSON, which this
 /// type reads.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum SyncState {
@@ -74,6 +74,15 @@ pub enum SyncState {
     /// Offline, and the send queue holds a write or the upload queue a bound
     /// file with bytes to send.
     OfflineWithUnsentChanges(SyncCause),
+    /// The last pass got no answer from the computer that keeps the store: it
+    /// is off, asleep, not serving, or not on a network this device reaches
+    /// (§6.7).
+    ComputerNotReached {
+        /// How the pass ended.
+        cause: SyncCause,
+        /// What this device committed and hasn't sent.
+        unsent: UnsentWork,
+    },
     /// A location is recorded, but this device holds no credentials for it
     /// (no cause), or storage refused them.
     SignedOut {
@@ -262,14 +271,14 @@ impl Named {
     fn rank(&self) -> u8 {
         match self {
             Self::Failed => 3,
-            Self::StorageFull => 6,
-            Self::ClockWrong => 7,
-            Self::FolderMissing => 8,
-            Self::NoAccess => 9,
-            Self::SignedOut => 10,
-            Self::UpdateNeeded => 11,
-            Self::NeedsReset(_) => 12,
-            Self::Removed(_) => 13,
+            Self::StorageFull => 7,
+            Self::ClockWrong => 8,
+            Self::FolderMissing => 9,
+            Self::NoAccess => 10,
+            Self::SignedOut => 11,
+            Self::UpdateNeeded => 12,
+            Self::NeedsReset(_) => 13,
+            Self::Removed(_) => 14,
         }
     }
 
@@ -300,6 +309,7 @@ impl SyncState {
             Self::Synced => "synced",
             Self::Offline(_) => "offline",
             Self::OfflineWithUnsentChanges(_) => "offline_with_unsent_changes",
+            Self::ComputerNotReached { .. } => "computer_not_reached",
             Self::SignedOut { .. } => "signed_out",
             Self::NoAccess(_) => "no_access",
             Self::StorageFull(_) => "storage_full",
@@ -317,6 +327,7 @@ impl SyncState {
         match self {
             Self::Offline(cause)
             | Self::OfflineWithUnsentChanges(cause)
+            | Self::ComputerNotReached { cause, .. }
             | Self::NoAccess(cause)
             | Self::StorageFull(cause)
             | Self::FolderMissing(cause)
@@ -345,6 +356,7 @@ impl SyncState {
             Self::Failed(_) => Named::Failed.rank(),
             Self::Offline(_) => 4,
             Self::OfflineWithUnsentChanges(_) => 5,
+            Self::ComputerNotReached { .. } => 6,
             Self::StorageFull(_) => Named::StorageFull.rank(),
             Self::ClockWrong(_) => Named::ClockWrong.rank(),
             Self::FolderMissing(_) => Named::FolderMissing.rank(),
@@ -353,7 +365,7 @@ impl SyncState {
             Self::UpdateNeeded(_) => Named::UpdateNeeded.rank(),
             Self::NeedsReset { reason, .. } => Named::NeedsReset(reason.clone()).rank(),
             Self::Removed { removal, .. } => Named::Removed(*removal).rank(),
-            Self::NotSynced => 14,
+            Self::NotSynced => 15,
         }
     }
 }
@@ -366,7 +378,9 @@ fn storage_names(failure: StorageFailure) -> Option<Named> {
     use StorageFailure::*;
     match failure {
         Authentication => Some(Named::SignedOut),
-        PermissionDenied | AccessNotGranted { .. } => Some(Named::NoAccess),
+        PermissionDenied | AccessNotGranted { .. } | AnotherStore | NotAdmitted { .. } => {
+            Some(Named::NoAccess)
+        }
         QuotaExceeded => Some(Named::StorageFull),
         ContainerNotFound => Some(Named::FolderMissing),
         ClockSkew => Some(Named::ClockWrong),
@@ -375,7 +389,10 @@ fn storage_names(failure: StorageFailure) -> Option<Named> {
         ProviderUnavailable
         | AccessNotRegistered { .. }
         | DropboxAppFolderNotShareable
-        | KeepingComputerOnly
+        | ComputerNotReached
+        | ComputerUnavailable
+        | Stopped(_)
+        | InviteEnded
         | CatchUpRequired
         | Network
         | Corrupted
@@ -572,6 +589,12 @@ impl StatusFailure {
             Self::DeviceIdInUse(DeviceIdEvidence::UnattemptedSlot { .. }) => {
                 Some(Named::NeedsReset(ResetReason::DeviceIdInUse))
             }
+            Self::MemberKeysReplaced { member, by } => {
+                Some(Named::NeedsReset(ResetReason::MemberKeysReplaced {
+                    member: *member,
+                    by: by.clone(),
+                }))
+            }
             Self::Storage(failure) => storage_names(*failure).or_else(|| {
                 (crate::pending::storage_clears(*failure) != crate::pending::Clears::ByItself)
                     .then_some(Named::Failed)
@@ -601,6 +624,7 @@ impl StatusFailure {
             | Self::UpdateRequired(_)
             | Self::Removed(_)
             | Self::DeviceIdInUse(_)
+            | Self::MemberKeysReplaced { .. }
             | Self::Other => false,
         }
     }
@@ -621,8 +645,9 @@ impl LastPass {
     /// a pass held back by a wait, at a slot or by a provider's cooldown, or
     /// one that failed with a failure that clears by itself, waits to sync,
     /// for what `wait` says the next pass waits for; with `wait` none its
-    /// turn has come, and that is syncing, receiving; offline is offline with
-    /// unsent changes while a write or a file waits to go out.
+    /// turn has come, and that is syncing, receiving; a computer that keeps
+    /// the store and didn't answer is not reached; any other offline is
+    /// offline with unsent changes while a write or a file waits to go out.
     fn ended(
         &self,
         unsent_work: bool,
@@ -635,6 +660,9 @@ impl LastPass {
             || wait.map_or(SyncState::Syncing(SyncActivity::Receiving), SyncState::WaitingToSync);
         match self {
             Self::Synced => SyncState::Synced,
+            Self::Offline { failure: StorageFailure::ComputerNotReached, .. } => {
+                SyncState::ComputerNotReached { cause: cause(), unsent }
+            }
             Self::Offline { .. } if unsent_work => SyncState::OfflineWithUnsentChanges(cause()),
             Self::Offline { .. } => SyncState::Offline(cause()),
             Self::Blocked { reason, .. } => reason

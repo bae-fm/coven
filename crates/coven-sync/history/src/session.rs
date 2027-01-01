@@ -2,6 +2,7 @@
 //! serializes every read and write of it (§5, §12.1).
 
 use crate::sequence_history::stuck_key_scan::StuckScan;
+use crate::SequenceHistory;
 use coven_foundation::id_source::KeyId;
 use coven_merge::Slot;
 use coven_storage::StoredObject;
@@ -11,6 +12,7 @@ use coven_sync_objects::{
     history::History,
     snapshot_object::{Naming, RoutedKey},
 };
+use std::sync::Arc;
 
 /// What the scans for this member's store keys keep while they haven't given
 /// their caller the keys it needs: how far they got together with what they
@@ -41,7 +43,7 @@ impl CopyScan {
 /// fields are private: a facet reads the history, the slot applied and the
 /// floor, and each write is a named method here.
 pub struct Session {
-    history: History,
+    history: Arc<History>,
     through: u64,
     /// The last slot a claim of this device found taken, or 0 before any.
     claimed_taken: u64,
@@ -70,7 +72,7 @@ impl Session {
         locked: bool,
     ) -> Self {
         Self {
-            history,
+            history: Arc::new(history),
             through,
             claimed_taken: 0,
             floor: None,
@@ -80,6 +82,13 @@ impl Session {
             stuck_scan: None,
             locked,
         }
+    }
+
+    /// The history applied, and the first slot that its floor keeps, as the
+    /// installation publishes them.
+    pub(crate) fn published(&self) -> (Arc<History>, u64) {
+        let first = self.floor.as_ref().map_or(1, |floor| floor.header.first.get());
+        (self.history.clone(), first)
     }
 
     /// The history applied through [`Self::through`].
@@ -129,40 +138,17 @@ impl Session {
         self.locked
     }
 
-    /// A slot applied: `history` is the history through slot `through`.
-    pub fn applied(&mut self, history: History, through: u64) {
-        self.history = history;
-        self.through = through;
-    }
-
     /// A claim's `slot` is taken, by this device's entry or another's: the
     /// create answered so, a read found it occupied, or the floor passed it.
     pub fn found_claim_taken(&mut self, slot: Slot) {
         self.claimed_taken = self.claimed_taken.max(slot.get());
     }
 
-    /// A reload installed `history` through `through` and the floor it read.
-    pub fn reloaded(&mut self, history: History, through: u64, floor: Option<FloorObject>) {
-        self.applied(history, through);
-        self.floor = floor;
-    }
-
     /// The applied history, for a test that stages a state the slots never
     /// applied.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn history_mut(&mut self) -> &mut History {
-        &mut self.history
-    }
-
-    /// The announcements at `slots` are forgotten, as their original slots
-    /// go.
-    pub fn forgot(&mut self, slots: &std::collections::BTreeSet<Slot>) {
-        self.history.forget(slots);
-    }
-
-    /// The floor the reads found, or none.
-    pub fn found_floor(&mut self, floor: Option<FloorObject>) {
-        self.floor = floor;
+        Arc::make_mut(&mut self.history)
     }
 
     /// `object` is the floor revision a read authenticated.
@@ -178,13 +164,6 @@ impl Session {
     /// The sequence is no longer stopped at a slot.
     pub fn resumed(&mut self) {
         self.blocked = None;
-    }
-
-    /// Store keys came into custody: `history` is the one reconstructed from
-    /// the committed originals.
-    pub fn unlocked(&mut self, history: History) {
-        self.history = history;
-        self.locked = false;
     }
 
     /// The scan for store keys starts no earlier than `slot`. What it has
@@ -208,5 +187,50 @@ impl Session {
     /// The scan for a stuck slot's circle key got as far as `scan` says.
     pub fn stuck_scan_at(&mut self, scan: StuckScan) {
         self.stuck_scan = Some(scan);
+    }
+}
+
+/// Each change of the history and the floor, which the installation's owner
+/// makes so that the server of the computer that keeps the store reads it at
+/// once (§20.2).
+impl SequenceHistory {
+    /// A slot applied: `history` is the history through slot `through`.
+    pub fn applied(&self, session: &mut Session, history: History, through: u64) {
+        session.history = Arc::new(history);
+        session.through = through;
+        self.publish(session);
+    }
+
+    /// A reload installed `history` through `through` and the floor it read.
+    pub fn reloaded(
+        &self,
+        session: &mut Session,
+        history: History,
+        through: u64,
+        floor: Option<FloorObject>,
+    ) {
+        session.floor = floor;
+        self.applied(session, history, through);
+    }
+
+    /// The announcements at `slots` are forgotten, as their original slots
+    /// go.
+    pub fn forgot(&self, session: &mut Session, slots: &std::collections::BTreeSet<Slot>) {
+        Arc::make_mut(&mut session.history).forget(slots);
+        self.publish(session);
+    }
+
+    /// The floor the reads found, or none.
+    pub fn found_floor(&self, session: &mut Session, floor: Option<FloorObject>) {
+        session.floor = floor;
+        self.publish(session);
+    }
+
+    /// Store keys came into custody: `history` is the one reconstructed from
+    /// the committed originals.
+    pub fn unlocked(&self, session: &mut Session, history: History) {
+        session.history = Arc::new(history);
+        session.locked = false;
+        self.publish(session);
     }
 }

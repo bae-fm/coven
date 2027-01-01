@@ -82,25 +82,30 @@ pub enum StorageCredentials {
     OwnComputer(OwnComputerAccess),
 }
 
-/// What a device has for a store that a computer keeps (§20.1).
+/// What a device has for a store that a computer keeps (§20.2).
 #[derive(Clone, Serialize, Deserialize)]
 pub enum OwnComputerAccess {
     /// This device is the computer that keeps the store: it has the pair
     /// whose public half is the store's location.
     Keeping(coven_crypto::ComputerKeys),
-    /// Another device, which has no way to the folder.
-    Elsewhere,
+    /// Another device, which connects to that computer with this access pair.
+    Elsewhere(coven_crypto::AccessKeys),
 }
 
 impl OwnComputerAccess {
     /// This device's access to the store kept at `key`, from the credentials
-    /// that its custody has for the store.
-    pub fn held(custody: Option<StorageCredentials>, key: &coven_crypto::ComputerKey) -> Self {
+    /// that its custody has for the store: none before the device made its
+    /// access pair.
+    pub fn held(
+        custody: Option<StorageCredentials>,
+        key: &coven_crypto::ComputerKey,
+    ) -> Option<Self> {
         match custody {
-            Some(StorageCredentials::OwnComputer(Self::Keeping(keys))) if keys.public() == *key => {
-                Self::Keeping(keys)
+            Some(StorageCredentials::OwnComputer(Self::Keeping(keys))) => {
+                (keys.public() == *key).then_some(Self::Keeping(keys))
             }
-            _ => Self::Elsewhere,
+            Some(StorageCredentials::OwnComputer(elsewhere)) => Some(elsewhere),
+            _ => None,
         }
     }
 }

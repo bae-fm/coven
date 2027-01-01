@@ -210,7 +210,7 @@ impl Sequence {
                 let kept = self.database.kept_slots().await?;
                 let through = self.database.applied_slot().await?;
                 let history = History::restore(&kept, self.history.store(), ring, member)?;
-                session.reloaded(history, through, None);
+                self.history.reloaded(session, history, through, None);
                 self.database.finish_operation(record.id).await?;
                 return Ok(());
             };
@@ -281,7 +281,7 @@ impl Sequence {
                 .install_selected(session, starts, inputs, ring, member, floor.as_ref(), false)
                 .await?
             {
-                Installed::NewerFloor(newer) => session.found_floor(Some(*newer)),
+                Installed::NewerFloor(newer) => self.history.found_floor(session, Some(*newer)),
                 Installed::MissingSlot(slot) => return Err(self.history.damaged_slot(slot)),
                 Installed::FloorFailed(error) => return Err(*error),
                 Installed::Loaded => {

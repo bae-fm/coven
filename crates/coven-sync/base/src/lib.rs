@@ -50,7 +50,7 @@ pub use connection_retry::{connection_failure, ConnectionRetry};
 pub use coven_database::WriteCutoff;
 pub use coven_database::{
     ChangeOutcome, DeviceStop, EntryTarget, FreshChangeOutcome, InviteOutcome, ListedOutcome,
-    OperationRejection, Removal, StorageSetupOutcome, UndoCause,
+    OperationRejection, Removal, StorageSetupOutcome, ToldStop, UndoCause,
 };
 pub use coven_format::codes::InviteAdmits;
 pub use detection_record::DetectionRecord;
@@ -80,7 +80,7 @@ pub use refusal::Refusal;
 pub use retry_waits::{
     NetworkOwner, PassRequests, RetryAnswer, RetryEffect, RetryOutcome, RetryWaits,
 };
-pub use sequence_state::{ProviderCheckPermit, SequenceState, SequenceStatus};
+pub use sequence_state::{told_stop, ProviderCheckPermit, SequenceState, SequenceStatus};
 pub use setup_journal::SetupJournal;
 pub use sync_often::{HeldIntervals, SyncOften, SyncOftenGuard};
 #[cfg(any(test, feature = "test-utils"))]

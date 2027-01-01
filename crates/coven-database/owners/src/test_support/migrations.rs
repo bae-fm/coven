@@ -22,7 +22,11 @@ pub async fn connect(db: &StoreDatabase) {
         named_at: coven_merge::slot(1),
     });
     db.admin_fixture(
-        coven_format::admin::StoreChange::AddDevice { name: "Local".into(), replaces: None },
+        coven_format::admin::StoreChange::AddDevice {
+            name: "Local".into(),
+            replaces: None,
+            keeps: None,
+        },
         state,
         None,
     )

@@ -29,7 +29,7 @@ async fn a_self_replacement_sends_queued_writes_first_and_retires_other_holders_
     let (ana, ben) = group.admitted().await;
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     laptop.pass().await.unwrap();
-    laptop.keys.operations.register_device("Ana's laptop".into(), None).await.unwrap();
+    laptop.keys.operations.register_device("Ana's laptop".into(), None, None).await.unwrap();
     insert(&ana.database, "queued", "under the old pair").await;
     let old = ana.identity.keys().public_keys();
     let (codes, _) =
@@ -90,7 +90,7 @@ async fn an_admin_publishes_a_prepared_pair_with_copies_for_its_member() {
     ));
     let phone = group.newcomer(replacement.clone(), group.storage.for_device()).await;
     phone.pass().await.unwrap();
-    phone.keys.operations.register_device("Ben's new phone".into(), None).await.unwrap();
+    phone.keys.operations.register_device("Ben's new phone".into(), None, None).await.unwrap();
     assert!(matches!(ben.pass().await, Err(SyncError::MemberKeysReplaced { .. })));
     for device in [&ana, &ben, &phone] {
         device.database.close().await.unwrap();

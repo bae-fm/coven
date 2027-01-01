@@ -496,7 +496,7 @@ async fn other_devices_writes_to_a_left_circle_pass_unopened() {
     let (scene, ben) = gifts().await;
     let (temp, _) = scene.group.directory();
     let laptop = open(&scene.group, temp, ben.identity.clone(), old()).await;
-    let add = StoreChange::AddDevice { name: "Ben's laptop".into(), replaces: None };
+    let add = StoreChange::AddDevice { name: "Ben's laptop".into(), replaces: None, keeps: None };
     laptop.sync.operations().administer(add).await.unwrap();
     laptop.sync.pass().await.unwrap();
     ben.sync.pass().await.unwrap();

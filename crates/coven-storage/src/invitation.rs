@@ -43,7 +43,8 @@ impl std::fmt::Debug for StorageInvitation {
 }
 impl StorageInvitation {
     /// An already granted account location, or Dropbox's shared namespace to
-    /// mount. An S3 admin uses this after making the member's key in the console.
+    /// mount, or the computer that keeps the store. An S3 admin uses this after
+    /// making the member's key in the console.
     /// CloudKit instead needs the share URL returned by `grant_access`.
     pub fn for_account(location: StorageConfig) -> Result<Self, StorageError> {
         let acceptance = match location.provider() {
@@ -52,8 +53,10 @@ impl StorageInvitation {
                 return Err(StorageFailure::InvalidConfiguration
                     .with_source("CloudKit requires a share URL"))
             }
-            CloudProvider::S3 | CloudProvider::OneDrive => InvitationAcceptance::Granted,
-            CloudProvider::OwnComputer => return Err(StorageFailure::KeepingComputerOnly.into()),
+            // The computer that keeps a store lets in whom history admits.
+            CloudProvider::S3 | CloudProvider::OneDrive | CloudProvider::OwnComputer => {
+                InvitationAcceptance::Granted
+            }
         };
         Self::new(location, acceptance)
     }
@@ -68,13 +71,11 @@ impl StorageInvitation {
         ) {
             return Err(StorageFailure::DropboxAppFolderNotShareable.into());
         }
-        // No invitation names a store that a computer keeps, since no other
-        // device reaches it, so its acceptance has no variant.
-        if matches!(location, StorageConfig::OwnComputer { .. }) {
-            return Err(StorageFailure::KeepingComputerOnly.into());
-        }
         match (location.provider(), &acceptance) {
-            (CloudProvider::S3 | CloudProvider::OneDrive, InvitationAcceptance::Granted)
+            (
+                CloudProvider::S3 | CloudProvider::OneDrive | CloudProvider::OwnComputer,
+                InvitationAcceptance::Granted,
+            )
             | (CloudProvider::Dropbox, InvitationAcceptance::DropboxMount) => {}
             (CloudProvider::OneDrive, InvitationAcceptance::OneDriveShare { token })
                 if !token.as_str().is_empty() => {}
@@ -118,8 +119,8 @@ impl StorageInvitation {
     }
     /// Pack the location, then how the recipient accepts it, into an invite
     /// code's storage part (format.md D13). The location's provider fixes
-    /// which acceptance follows: nothing on S3, an optional share token on
-    /// OneDrive, the share URL on CloudKit; then, on Dropbox and OneDrive,
+    /// which acceptance follows: nothing on S3 and on a computer that keeps
+    /// the store, an optional share token on OneDrive, the share URL on CloudKit; then, on Dropbox and OneDrive,
     /// the account the folder was shared with.
     pub(crate) fn pack(&self, out: &mut FieldWriter) -> Result<(), coven_format::Error> {
         self.location.pack(out)?;
@@ -147,7 +148,7 @@ impl StorageInvitation {
     pub(crate) fn unpack(input: &mut FieldReader<'_>) -> Result<Self, StorageError> {
         let location = StorageConfig::unpack(input)?;
         let acceptance = match location.provider() {
-            CloudProvider::S3 => InvitationAcceptance::Granted,
+            CloudProvider::S3 | CloudProvider::OwnComputer => InvitationAcceptance::Granted,
             CloudProvider::Dropbox => InvitationAcceptance::DropboxMount,
             CloudProvider::OneDrive => {
                 match input.option(|input| input.secret_text("share token"))? {
@@ -158,7 +159,6 @@ impl StorageInvitation {
             CloudProvider::CloudKit => {
                 InvitationAcceptance::CloudKitShare { url: input.secret_text("share URL")? }
             }
-            CloudProvider::OwnComputer => return Err(StorageFailure::KeepingComputerOnly.into()),
         };
         let invitation = Self::new(location, acceptance)?;
         match invitation.location.provider() {

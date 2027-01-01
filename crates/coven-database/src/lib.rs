@@ -28,11 +28,11 @@ pub use coven_database_base::{
     RowChange, RowIdentity, RowKey, SchemaDiffers, SchemaError, SecureDelete, Slot, SlotMeter,
     SnapshotError, SqliteSettings, SqliteSettingsInEffect, StagedDigest, StorageSetupOutcome,
     StoreCircle, StoreDevice, StoreIdentity, StoreMember, StoreState, StoreVersion, StoredLocation,
-    SyncStatusRow, SyncedTable, TempStore, TemporaryDirectoryError, TransferChange, TransferEnd,
-    TransferMeter, TransferProgress, TransferWatch, Transferring, UndecodableFootprint, UndoCause,
-    UnseenChanges, UnusableFingerprint, UserFile, Values, WaitedCount, Waiting, WalAutocheckpoint,
-    WalCheckpoint, WriteBatch, WriteCutoff, WriteFailure, WriteId, WritePermission, WriteWait,
-    BOUND_FILE_LIMIT,
+    SyncStatusRow, SyncedTable, TempStore, TemporaryDirectoryError, ToldStop, TransferChange,
+    TransferEnd, TransferMeter, TransferProgress, TransferWatch, Transferring,
+    UndecodableFootprint, UndoCause, UnseenChanges, UnusableFingerprint, UserFile, Values,
+    WaitedCount, Waiting, WalAutocheckpoint, WalCheckpoint, WriteBatch, WriteCutoff, WriteFailure,
+    WriteId, WritePermission, WriteWait, BOUND_FILE_LIMIT,
 };
 pub use coven_database_base::{Fill, FillProblem};
 pub use coven_database_domains::{

@@ -23,9 +23,15 @@ fn each_kind_of_access_round_trips() {
     }
     let account = MemberAccess::ProviderAccount("ana@example.test".into());
     assert_eq!(decode(&encode(&account).unwrap()).unwrap(), account);
-    assert_eq!(encode(&MemberAccess::KeepingComputer).unwrap(), [2]);
-    assert_eq!(decode(&[2]).unwrap(), MemberAccess::KeepingComputer);
-    assert!(decode(&[2, 0]).is_err());
+    let key = coven_crypto::ComputerKeys::generate().unwrap().public();
+    let computer = MemberAccess::KeepingComputer { key };
+    let bytes = encode(&computer).unwrap();
+    assert_eq!(bytes, [&[2][..], key.as_bytes()].concat());
+    assert_eq!(decode(&bytes).unwrap(), computer);
+    assert!(decode(&bytes[..32]).is_err());
+    let another = coven_crypto::ComputerKeys::generate().unwrap().public();
+    assert!(computer.same_kind(&MemberAccess::KeepingComputer { key: another }));
+    assert!(!computer.same_credential(&MemberAccess::KeepingComputer { key: another }));
 }
 
 #[test]

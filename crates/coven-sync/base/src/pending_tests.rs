@@ -2,7 +2,8 @@ use super::*;
 use coven_database::test_utils::BUILD;
 use coven_database::WriteCutoff;
 use coven_merge::slot;
-use coven_storage::{OAuthAccess, RetainedAccessReason};
+use coven_storage::{ComputerStop, ComputerStopKind, OAuthAccess, RetainedAccessReason};
+use std::num::NonZeroU64;
 
 #[test]
 fn cleanup_retains_both_causes_and_obeys_the_unfinished_causes_retry_gate() {
@@ -278,6 +279,8 @@ fn storage_pending_retry_distinguishes_transient_failures_from_app_actions() {
                 StorageFailure::QuotaExceeded,
                 StorageFailure::File,
                 StorageFailure::Bug,
+                StorageFailure::ComputerNotReached,
+                StorageFailure::ComputerUnavailable,
             ],
         ),
         (
@@ -287,7 +290,13 @@ fn storage_pending_retry_distinguishes_transient_failures_from_app_actions() {
                 StorageFailure::AccessNotRegistered { required: OAuthAccess::OneDrive },
                 StorageFailure::AccessNotGranted { required: OAuthAccess::OneDrive },
                 StorageFailure::DropboxAppFolderNotShareable,
-                StorageFailure::KeepingComputerOnly,
+                StorageFailure::AnotherStore,
+                StorageFailure::Stopped(ComputerStop {
+                    kind: ComputerStopKind::DeviceRemoved,
+                    slot: NonZeroU64::MIN,
+                }),
+                StorageFailure::NotAdmitted { ended: false },
+                StorageFailure::InviteEnded,
                 StorageFailure::Authentication,
                 StorageFailure::PermissionDenied,
                 StorageFailure::AlreadyExists,

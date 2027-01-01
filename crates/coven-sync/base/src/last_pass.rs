@@ -55,6 +55,15 @@ pub enum StatusFailure {
     Removed(coven_database::Removal),
     /// Another copy uses this device's id; this copy sends nothing more (§19.3).
     DeviceIdInUse(DeviceIdEvidence),
+    /// This member's keys were replaced with a pair this device doesn't hold,
+    /// as the computer that keeps the store told it (§12.3).
+    MemberKeysReplaced {
+        /// The member whose held keys were replaced.
+        member: coven_foundation::id_source::MemberId,
+        /// The device that wrote the replacement, where this installation has
+        /// applied it.
+        by: Option<crate::ReplacingDevice>,
+    },
     /// The provider refused or failed a request, as its adapter classified it.
     Storage(StorageFailure),
     /// The pass finished, but this work of coven's own failed its last
@@ -76,6 +85,9 @@ impl LastPass {
             SyncFailure::UpdateRequired(update) => StatusFailure::UpdateRequired(update),
             SyncFailure::Removed(removal) => StatusFailure::Removed(removal),
             SyncFailure::DeviceIdInUse(evidence) => StatusFailure::DeviceIdInUse(evidence),
+            SyncFailure::MemberKeysReplaced { member, by } => {
+                StatusFailure::MemberKeysReplaced { member, by }
+            }
             SyncFailure::Storage(storage) => StatusFailure::Storage(storage.failure()),
             SyncFailure::Operation(record) => StatusFailure::Operation(*record),
             SyncFailure::Audience(record) => StatusFailure::Audience(*record),

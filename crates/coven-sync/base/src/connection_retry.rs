@@ -54,6 +54,9 @@ impl ConnectionRetry {
                 }
                 crate::PendingReason::Removed(removal) => SyncFailure::Removed(removal),
                 crate::PendingReason::UpdateRequired(update) => SyncFailure::UpdateRequired(update),
+                crate::PendingReason::MemberKeysReplaced { member, by } => {
+                    SyncError::MemberKeysReplaced { member, by }.into()
+                }
                 _ => SyncError::Pending(Box::new(record)).into(),
             },
         };

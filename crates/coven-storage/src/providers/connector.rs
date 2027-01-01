@@ -6,8 +6,9 @@ use super::{
     OwnComputerStorage, S3Storage, StorageFolder,
 };
 use crate::{
-    ProviderAuth, ProviderOps, S3Credentials, S3DetectionRun, S3DetectionRuns, StorageConfig,
-    StorageConnection, StorageCredentials, StorageError, StorageFailure,
+    ComputerClient, ComputerDialer, ProviderAuth, ProviderOps, S3Credentials, S3DetectionRun,
+    S3DetectionRuns, StorageConfig, StorageConnection, StorageCredentials, StorageError,
+    StorageFailure, TcpDialer,
 };
 use coven_foundation::{
     clock::ClockRef,
@@ -198,6 +199,8 @@ pub struct ProviderConnector {
     /// Building it fails only when TLS cannot be set up; each call needing it
     /// then returns that failure.
     http: Result<HttpClient, Arc<super::http_client::TlsSetupError>>,
+    /// Opens the connections to a computer that keeps a store.
+    dialer: Arc<dyn ComputerDialer>,
     #[cfg(any(test, feature = "test-utils"))]
     folder_api: Option<String>,
 }
@@ -208,9 +211,16 @@ impl ProviderConnector {
             http: HttpClient::new(clock.clone()).map_err(Arc::new),
             clock,
             ids,
+            dialer: Arc::new(TcpDialer),
             #[cfg(any(test, feature = "test-utils"))]
             folder_api: None,
         }
+    }
+    /// Reach a computer that keeps a store through `dialer`.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn with_dialer(mut self, dialer: Arc<dyn ComputerDialer>) -> Self {
+        self.dialer = dialer;
+        self
     }
     /// Send account and folder calls to an in-process provider API in application tests.
     #[cfg(any(test, feature = "test-utils"))]
@@ -244,9 +254,9 @@ impl ProviderConnector {
         auth: ProviderAuth,
         cooldown: Arc<dyn crate::Cooldown>,
     ) -> Result<Arc<dyn ProviderOps>, StorageError> {
-        // The folder on this computer needs no network client.
+        // A store that a computer keeps needs no HTTPS client.
         let auth = match (&config, auth) {
-            (StorageConfig::OwnComputer { key }, ProviderAuth::OwnComputer { storage, .. }) => {
+            (StorageConfig::OwnComputer { key, .. }, ProviderAuth::OwnComputer { storage, .. }) => {
                 return Ok(Arc::new(
                     OwnComputerStorage::connect(
                         *key,
@@ -257,8 +267,18 @@ impl ProviderConnector {
                     .await?,
                 ));
             }
-            (StorageConfig::OwnComputer { .. }, ProviderAuth::AnotherComputer) => {
-                return Err(StorageFailure::KeepingComputerOnly.into());
+            (
+                StorageConfig::OwnComputer { .. },
+                ProviderAuth::AnotherComputer { access, introduction },
+            ) => {
+                return Ok(Arc::new(ComputerClient::new(
+                    &config,
+                    &access,
+                    introduction,
+                    self.dialer.clone(),
+                    self.clock.clone(),
+                    self.ids.clone(),
+                )?));
             }
             (_, auth) => auth,
         };

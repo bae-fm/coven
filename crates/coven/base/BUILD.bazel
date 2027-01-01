@@ -130,22 +130,9 @@ rust_library(
         ],
         "//conditions:default": [],
     }),
-    proc_macro_deps = select({
-        "//bazel/config:dev": [
-            "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:linux_x86_64": [
-            "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:windows_x86_64": [
-            "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:android_arm64": [
-            "@crates//:async-trait-0.1.92",
-        ],
-        "//bazel/config:android_arm64_no_features": [],
-        "//conditions:default": [],
-    }),
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     lint_config = ":lints",
 )
@@ -171,9 +158,7 @@ rust_test(
         "@crates//:tokio-1.54.1",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [
-        "@crates//:async-trait-0.1.92",
-    ],
+    proc_macro_deps = [],
     aliases = {},
     data = [
         "//crates/coven-crypto:files",
@@ -217,9 +202,7 @@ rust_doc_test(
         "@crates//:tokio-1.54.1",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [
-        "@crates//:async-trait-0.1.92",
-    ],
+    proc_macro_deps = [],
     size = "medium",
     target_compatible_with = select({
         "//bazel/config:dev": [],
@@ -252,7 +235,9 @@ rust_library(
         "@crates//:tokio-1.54.1",
         "@crates//:tracing-0.1.44",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],
@@ -278,9 +263,7 @@ rust_doc_test(
         "@crates//:tokio-1.54.1",
         "@crates//:uuid-1.27.0",
     ],
-    proc_macro_deps = [
-        "@crates//:async-trait-0.1.92",
-    ],
+    proc_macro_deps = [],
     size = "medium",
     tags = ["ci", "manual", "noclippy"],
     target_compatible_with = select({
@@ -311,7 +294,9 @@ rust_library(
         "@crates//:tokio-1.54.1",
         "@crates//:tracing-0.1.44",
     ],
-    proc_macro_deps = [],
+    proc_macro_deps = [
+        "@crates//:async-trait-0.1.92",
+    ],
     aliases = {},
     lint_config = ":lints",
     tags = ["manual", "noclippy"],

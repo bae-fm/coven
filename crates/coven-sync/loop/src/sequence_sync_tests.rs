@@ -213,7 +213,7 @@ async fn writes_claimed_after_their_device_removal_are_consumed_and_refused() {
         // A device that ignores its removal claims the slot after it.
         let mut session = ben.history.lock().await;
         let history = session.history().clone();
-        session.applied(history, removal);
+        ben.history.applied(&mut session, history, removal);
         let member = ben.member.read().unwrap().unwrap();
         let mut ring = ben.keys.read().unwrap().unwrap();
         let captured = ben

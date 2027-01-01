@@ -36,6 +36,14 @@ fn cloudkit() -> StorageConfig {
     }
 }
 
+fn own_computer() -> StorageConfig {
+    StorageConfig::OwnComputer {
+        key: coven_crypto::ComputerKeys::generate().unwrap().public(),
+        name: Some("Kitchen Mac".into()),
+        addresses: vec!["192.168.1.20:4717".parse().unwrap()],
+    }
+}
+
 fn dan() -> crate::SharedWith {
     crate::SharedWith::new("dan@example.com", Some("dbid:dan".into())).unwrap()
 }
@@ -78,6 +86,11 @@ fn invites() -> Vec<InviteStorage> {
             )
             .unwrap(),
         ),
+        InviteStorage::OwnComputer {
+            invitation: StorageInvitation::for_account(own_computer()).unwrap(),
+            maker: MemberId(uuid::Uuid::from_bytes([9; 16])),
+            signature: Signature::from_bytes([3; 64]),
+        },
     ]
 }
 
@@ -98,6 +111,14 @@ fn every_providers_invite_round_trips_canonically() {
             ) => {
                 assert_eq!(credentials.access_key_id, "id");
                 assert_eq!(credentials.secret_access_key.as_str(), "secret");
+                (expected, actual)
+            }
+            (
+                InviteStorage::OwnComputer { invitation: expected, .. },
+                InviteStorage::OwnComputer { invitation: actual, maker, signature },
+            ) => {
+                assert_eq!(maker.0.as_bytes(), &[9; 16]);
+                assert_eq!(signature.as_bytes(), &[3; 64]);
                 (expected, actual)
             }
             _ => panic!("the invite changed kind"),
@@ -149,9 +170,9 @@ fn truncated_trailing_and_changed_invites_are_refused_or_canonical() {
 fn the_provider_fixes_what_follows_the_location() {
     let location = |invite: &InviteStorage| {
         let bytes = coven_format::code_fields::pack(|out| match invite {
-            InviteStorage::Account(invitation) | InviteStorage::S3 { invitation, .. } => {
-                invitation.location().pack(out)
-            }
+            InviteStorage::Account(invitation)
+            | InviteStorage::S3 { invitation, .. }
+            | InviteStorage::OwnComputer { invitation, .. } => invitation.location().pack(out),
         })
         .unwrap();
         bytes.as_bytes().len()
@@ -168,6 +189,8 @@ fn the_provider_fixes_what_follows_the_location() {
     assert_eq!(tails[2], b"\0\0\0\0\x0fdan@example.com\x01\0\0\0\x08dbid:dan");
     assert_eq!(tails[3], b"\x01\0\0\0\x0du!share-token\0\0\0\x0fdan@example.com\0");
     assert_eq!(tails[4], b"\0\0\0\x27https://www.icloud.com/share/0abc#store");
+    // A computer: the maker's id and signature.
+    assert_eq!(tails[5], [[9; 16].as_slice(), &[3; 64]].concat());
 }
 
 #[test]

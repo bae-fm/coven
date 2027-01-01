@@ -18,7 +18,7 @@ pub use coven_base::{
 };
 pub use coven_base::{CovenError, CovenResult};
 pub use coven_base::{
-    ReadOnlyOpenError, StorageSetupError, StoreCreationError, StoreDeletionError,
+    ReadOnlyOpenError, ServingError, StorageSetupError, StoreCreationError, StoreDeletionError,
     StoreKeyUnlockError, UseAccessKeyError,
 };
 pub use coven_builder::CovenBuilder;
@@ -160,6 +160,10 @@ pub use coven_storage::{
     S3MultipartTimestamp, S3Probe, S3ProbeResult, S3Profile, S3ProfileName, S3ResponseHeaders,
     S3Revision, S3Settings, S3Signing, S3SinglePut, StorageConfig, StorageError, StorageFailure,
     StoredObject,
+};
+pub use coven_storage::{
+    ComputerAddress, ComputerStop, ComputerStopKind, InvalidAddress, NotServing, Serving,
+    ServingOptions,
 };
 pub use coven_storage::{ProviderSignOut, RetainedAccess, RetainedAccessReason};
 pub use coven_storage::{StorageCheck, StorageCheckError};

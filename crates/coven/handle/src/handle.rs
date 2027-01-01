@@ -42,6 +42,8 @@ mod uploads;
 
 #[path = "handle_pairing.rs"]
 mod handle_pairing;
+#[path = "handle_serving.rs"]
+mod serving;
 #[path = "handle_writes.rs"]
 mod writes;
 
@@ -268,9 +270,10 @@ impl CovenHandle {
     /// Have this computer keep the store: its storage is a folder in the
     /// store's own directory. The first setup makes the folder and the key
     /// pair that names the computer; a reconnect uses both, and a folder that
-    /// is gone fails with `StorageFailure::ContainerNotFound`. No other
-    /// device reaches the storage, and nobody can be invited:
-    /// `StorageFailure::KeepingComputerOnly`.
+    /// is gone fails with `StorageFailure::ContainerNotFound`. A store that
+    /// has storage elsewhere fails with
+    /// `StorageSetupError::LocationChangeUnsupported`. Other devices reach the
+    /// store while the app serves it (`start_serving`).
     /// `on_progress` is called on this task with each step as it runs (E1).
     pub async fn setup_own_computer_storage(
         &self,
@@ -366,7 +369,8 @@ impl CovenHandle {
     /// invite shares named which no member or open invite uses, with
     /// requests like any other revocation, which run after this call
     /// returns. Needs the connection (`NoStorage` without it), and is refused
-    /// with `CutOffRefused` naming why: `NoAccountShared` on S3, `NotStoreOwner`
+    /// with `CutOffRefused` naming why: `NoAccountShared` on S3
+    /// and on a store that a computer keeps, `NotStoreOwner`
     /// on a device that isn't of the member whose account holds the store (see
     /// `holds_store`), and `DeviceNotGone` for a device not gone for good,
     /// which a later pass may change. While a request to one of those accounts runs it fails with

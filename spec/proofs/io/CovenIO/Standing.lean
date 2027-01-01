@@ -339,8 +339,8 @@ theorem resets_iff (f : Facts) : f.resets ≠ [] ↔ State.needsReset ∈ f.cand
     · exact .inr c
 
 /-- The state shown is never not synced while a location is recorded, so a
-state of rank 12 or more is removed or needs reset. -/
-theorem standing_of_rank (f : Facts) (recorded : f.storage ≠ .none) (h : 12 ≤ (state f).rank) :
+state of rank 13 or more is removed or needs reset. -/
+theorem standing_of_rank (f : Facts) (recorded : f.storage ≠ .none) (h : 13 ≤ (state f).rank) :
     state f = .needsReset ∨ state f = .removed := by
   have notSynced : state f ≠ .notSynced := fun e => recorded ((not_synced_iff f).mp e)
   cases hs : state f <;> simp_all [State.rank]
@@ -358,7 +358,7 @@ theorem removed_names_which (f : Facts) (recorded : f.storage ≠ .none) :
   · intro e; rw [← e]; exact mem
   · intro named
     have := highest _ named
-    have r13 : State.removed.rank = 13 := rfl
+    have above : State.removed.rank = 14 := rfl
     rcases standing_of_rank f recorded (by omega) with e | e
     · rw [e] at this; simp [State.rank] at this
     · exact e
@@ -382,7 +382,7 @@ theorem reset_names_why (f : Facts) (recorded : f.storage ≠ .none) :
   · rintro ⟨none, named⟩
     have gone : State.removed ∉ f.candidates := fun m => (removals_iff f).mpr m none
     have := highest _ ((resets_iff f).mp named)
-    have r12 : State.needsReset.rank = 12 := rfl
+    have above : State.needsReset.rank = 13 := rfl
     rcases standing_of_rank f recorded (by omega) with e | e
     · exact e
     · exact absurd (e ▸ mem) gone

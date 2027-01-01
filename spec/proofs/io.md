@@ -236,7 +236,8 @@ how its retries are answered.
 
 [SyncState.lean](io/CovenIO/SyncState.lean) models the one state a status
 screen shows (§19.1): not synced, syncing, waiting to sync, synced, offline,
-offline with unsent changes, signed out, no access to storage, storage full,
+offline with unsent changes, the keeping computer not reached, signed out, no
+access to storage, storage full,
 storage folder missing, update needed, removed from the store, device needs
 reset, clock wrong, or failed with no named cause. It is computed from
 facts, never stored: whether a location is recorded and this device holds

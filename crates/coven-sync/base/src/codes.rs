@@ -270,7 +270,7 @@ fn decode(text: &str) -> Result<(DecodedCode, StorageConfig, bool, Option<Shared
         let code = RestoreCode::from_text(text).map_err(|_| CodeError::Invalid)?;
         let storage =
             RestoreStorage::decode(code.storage.as_bytes()).map_err(|_| CodeError::Invalid)?;
-        let carries_s3_key = storage.s3_key.is_some();
+        let carries_s3_key = storage.s3_key().is_some();
         Ok((DecodedCode::Restore(code), storage.location, carries_s3_key, None))
     } else if text.starts_with(InviteCode::TEXT_PREFIX) {
         let code = InviteCode::from_text(text).map_err(|_| CodeError::Invalid)?;
@@ -278,6 +278,7 @@ fn decode(text: &str) -> Result<(DecodedCode, StorageConfig, bool, Option<Shared
         let (invitation, carries_s3_key) =
             match InviteStorage::decode(code.storage.as_bytes()).map_err(|_| CodeError::Invalid)? {
                 InviteStorage::Account(invitation) => (invitation, false),
+                InviteStorage::OwnComputer { invitation, .. } => (invitation, false),
                 InviteStorage::S3 { invitation, .. } => (invitation, true),
             };
         Ok((
@@ -290,7 +291,7 @@ fn decode(text: &str) -> Result<(DecodedCode, StorageConfig, bool, Option<Shared
         let code = PairingCode::from_text(text).map_err(|_| CodeError::Invalid)?;
         let storage =
             RestoreStorage::decode(code.storage.as_bytes()).map_err(|_| CodeError::Invalid)?;
-        let carries_s3_key = storage.s3_key.is_some();
+        let carries_s3_key = storage.s3_key().is_some();
         Ok((DecodedCode::Pairing(code), storage.location, carries_s3_key, None))
     } else {
         Err(CodeError::Invalid)

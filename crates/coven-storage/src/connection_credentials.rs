@@ -34,7 +34,7 @@ impl ConnectionCredentials {
             (CloudProvider::CloudKit, StorageCredentials::CloudKit) => Ok(()),
             (CloudProvider::OwnComputer, StorageCredentials::OwnComputer(access)) => {
                 match (access, &self.location) {
-                    (OwnComputerAccess::Keeping(keys), StorageConfig::OwnComputer { key })
+                    (OwnComputerAccess::Keeping(keys), StorageConfig::OwnComputer { key, .. })
                         if keys.public() != *key =>
                     {
                         Err(StorageFailure::InvalidConfiguration

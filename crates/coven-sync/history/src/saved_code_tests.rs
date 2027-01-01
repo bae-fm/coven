@@ -165,13 +165,13 @@ fn following_a_name_after_leaving_writes_nothing() {
 #[test]
 fn a_saved_code_carrying_an_s3_key_is_unreadable() {
     let mut keyed = code(store());
-    keyed.storage = coven_storage::RestoreStorage {
-        location: coven_storage::RestoreStorage::decode(keyed.storage.as_bytes()).unwrap().location,
-        s3_key: Some(coven_storage::S3Credentials {
+    keyed.storage = coven_storage::RestoreStorage::with_s3_key(
+        coven_storage::RestoreStorage::decode(keyed.storage.as_bytes()).unwrap().location,
+        Some(coven_storage::S3Credentials {
             access_key_id: "id".into(),
             secret_access_key: coven_crypto::SecretText::new("secret".into()),
         }),
-    }
+    )
     .encode()
     .unwrap();
     let bytes = encode(&person(), "Household", coven_merge::slot(1), &keyed).unwrap();

@@ -1,8 +1,9 @@
 //! Provider admission and credentials carried together inside an invite code.
 
 use crate::{CloudProvider, S3Credentials, StorageError, StorageFailure, StorageInvitation};
-use coven_crypto::SecretBytes;
+use coven_crypto::{SecretBytes, Signature};
 use coven_format::code_fields::{pack, FieldReader};
+use coven_foundation::id_source::MemberId;
 
 /// The storage part of format.md D13's invitation. Account credentials are
 /// never shared; S3 credentials are the key created specifically for this invite.
@@ -17,17 +18,34 @@ pub enum InviteStorage {
         /// The invited member's own key.
         credentials: S3Credentials,
     },
+    /// The computer that keeps the store lets the recipient place a request
+    /// by the statement of the code's maker.
+    OwnComputer {
+        /// The computer to reach.
+        invitation: StorageInvitation,
+        /// The member who made the invite.
+        maker: MemberId,
+        /// The signature of the maker's [`coven_crypto::CodeStatement`].
+        signature: Signature,
+    },
 }
 
 impl InviteStorage {
-    /// Pack the invitation and, on S3, the member's key (format.md D13), in
-    /// zeroizing storage. An S3 invitation without a key, or a key for
-    /// another provider, is refused.
+    /// Pack the invitation and, on S3, the member's key, or, for a computer
+    /// that keeps the store, its maker's statement (format.md D13), in
+    /// zeroizing storage. An invitation without what its provider needs, or
+    /// with another provider's, is refused.
     pub fn encode(&self) -> Result<SecretBytes, StorageError> {
         let (invitation, credentials) = match self {
-            Self::Account(invitation) => (invitation, None),
+            Self::Account(invitation) | Self::OwnComputer { invitation, .. } => (invitation, None),
             Self::S3 { invitation, credentials } => (invitation, Some(credentials)),
         };
+        let kept = invitation.location().provider() == CloudProvider::OwnComputer;
+        if kept != matches!(self, Self::OwnComputer { .. }) {
+            return Err(StorageFailure::InvalidConfiguration.with_source(
+                "an invite to a store that a computer keeps carries its maker's statement; no other invite does",
+            ));
+        }
         if (invitation.location().provider() == CloudProvider::S3) != credentials.is_some() {
             return Err(StorageFailure::InvalidConfiguration
                 .with_source("an S3 invite carries the member's key; no other invite does"));
@@ -46,14 +64,18 @@ impl InviteStorage {
         }
         Ok(pack(|out| {
             invitation.pack(out)?;
-            match credentials {
-                Some(credentials) => credentials.pack(out),
-                None => Ok(()),
+            match self {
+                Self::Account(_) => Ok(()),
+                Self::S3 { credentials, .. } => credentials.pack(out),
+                Self::OwnComputer { maker, signature, .. } => {
+                    out.bytes(maker.0.as_bytes())?;
+                    out.bytes(signature.as_bytes())
+                }
             }
         })?)
     }
     /// Decode a packed payload after checking the enclosing invitation: the
-    /// location's provider says whether a key follows.
+    /// location's provider says what follows it.
     pub fn decode(bytes: &[u8]) -> Result<Self, StorageError> {
         let mut input = FieldReader::new(bytes)?;
         let invitation = StorageInvitation::unpack(&mut input)?;
@@ -64,9 +86,11 @@ impl InviteStorage {
             CloudProvider::Dropbox | CloudProvider::OneDrive | CloudProvider::CloudKit => {
                 Self::Account(invitation)
             }
-            CloudProvider::OwnComputer => {
-                return Err(StorageFailure::KeepingComputerOnly.into());
-            }
+            CloudProvider::OwnComputer => Self::OwnComputer {
+                invitation,
+                maker: MemberId(uuid::Uuid::from_bytes(input.bytes()?)),
+                signature: Signature::from_bytes(input.bytes()?),
+            },
         };
         input.finish()?;
         Ok(storage)

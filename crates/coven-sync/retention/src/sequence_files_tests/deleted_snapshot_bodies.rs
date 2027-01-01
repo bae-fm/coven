@@ -164,7 +164,7 @@ async fn laptop_of(group: &RetentionGroup, device: &RetentionDevice) -> Retentio
     let database = file_database(directory, 1).await;
     let (ring, storage) = (Some(group.ring.clone()), group.storage.for_device());
     let laptop = group.attach(temp, device.identity.clone(), ring, storage, database).await;
-    let added = StoreChange::AddDevice { name: "laptop".into(), replaces: None };
+    let added = StoreChange::AddDevice { name: "laptop".into(), replaces: None, keeps: None };
     laptop.operations.administer(added).await.unwrap();
     laptop
 }

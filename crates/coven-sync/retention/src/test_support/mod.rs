@@ -111,7 +111,11 @@ impl RetentionGroup {
         let laptop = self.open(temp, ana.identity.clone()).await;
         laptop
             .operations
-            .administer(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
+            .administer(StoreChange::AddDevice {
+                name: "Ana's laptop".into(),
+                replaces: None,
+                keeps: None,
+            })
             .await
             .unwrap();
         laptop

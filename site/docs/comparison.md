@@ -93,8 +93,9 @@ and no end-to-end encryption by default.
 
 ## What coven combines
 
-Read down coven's row: the backend is storage the user already owns (no server,
-no central database); the providers are ordinary consumer clouds and S3; every
+Read down coven's row: the backend is storage the user already owns (no server
+to run, no central database), or one of their own computers if they would rather;
+the providers are ordinary consumer clouds and S3; every
 object is encrypted before it leaves the device; concurrent writers across
 devices merge; it is a library a host app embeds, not a product; and multiple
 users and devices are admitted by signed entries in the store's one shared
@@ -105,4 +106,4 @@ serverless **and** bring-your-own-consumer-cloud **and** end-to-end encrypted
 **and** multi-writer SQLite **and** embeddable **and** cryptographic-membership, 
 is the gap coven fills. The closest single peer is Jazz (engine + E2EE + groups),
 and the distance even there is the backend: coven needs nothing running but the
-user's own bucket.
+user's own bucket, or the app on a computer they have.

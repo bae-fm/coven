@@ -298,9 +298,13 @@ async fn a_slot_changes_a_row_an_unsent_removal_reached() {
     let ana = folders_device(&group, identity.clone()).await;
     group.create(&ana).await;
     let ben = folders_device(&group, identity).await;
-    ben.land_change(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
-        .await
-        .unwrap();
+    ben.land_change(StoreChange::AddDevice {
+        name: "Ana's laptop".into(),
+        replaces: None,
+        keeps: None,
+    })
+    .await
+    .unwrap();
     write(ana.database(), "INSERT INTO folders VALUES('drafts')").await;
     ana.sequence.pass().await.unwrap();
     ben.sequence.pass().await.unwrap();

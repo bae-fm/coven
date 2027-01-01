@@ -24,6 +24,10 @@ pub enum OperationRejection {
     /// CloudKit can't hand a store to another account, and coven doesn't use
     /// Dropbox's ownership transfer (bae-fm/coven#237).
     StoreOwner,
+    /// The device is the computer that keeps the store, or the member is the
+    /// one whose device it is: removing either would end the storage of each
+    /// member (§10.1).
+    KeepsStore,
     /// The target is absent, removed, or cannot be reused.
     TargetGone(EntryTarget),
     /// The resulting store would have no active admin.
@@ -64,6 +68,10 @@ pub enum ChangeOutcome {
     /// same change, and for a copy of this installation, the other copy may
     /// still land it (§14.1, §19.3).
     Stopped(DeviceStop),
+    /// The computer that keeps the store told this device that it stopped for
+    /// good, while a slot that this device can no longer read may hold the
+    /// operation's entry. The other devices show whether it landed (§14.1).
+    StoppedUnread(DeviceStop),
 }
 
 /// How an admin change an app's write journaled ended, for the kinds
@@ -81,6 +89,10 @@ pub enum FreshChangeOutcome {
     /// This device stopped for good before the operation ended, so it never
     /// will here (§14.1, §19.3).
     Stopped(DeviceStop),
+    /// The computer that keeps the store told this device that it stopped for
+    /// good, while a slot that this device can no longer read may hold the
+    /// operation's entry. The other devices show whether it landed (§14.1).
+    StoppedUnread(DeviceStop),
 }
 
 /// How an invite ended, the kind `Invite`, as `coven_operations.outcome`
@@ -178,8 +190,9 @@ impl From<StorageSetupOutcome> for ListedOutcome {
 
 /// How a listed operation that an app's write journaled ends once this
 /// installation stops for good (`operation::end`) while it runs: landed at
-/// the slot its claim took, or stopped. The outcome type of each kind that a
-/// write lists while it runs has both, encoded as here; an invite is listed
+/// the slot its claim took, stopped, or stopped with its claim's slot unread.
+/// The outcome type of each kind that a write lists while it runs has each,
+/// encoded as here; an invite is listed
 /// only once it has ended, and a storage setup ends itself.
 #[derive(serde::Serialize)]
 pub enum StopOutcome {
@@ -187,6 +200,8 @@ pub enum StopOutcome {
     Landed(#[serde(with = "slot_json")] coven_merge::Slot),
     /// Nothing of it landed.
     Stopped(DeviceStop),
+    /// The slot its claim went to is one this device can no longer read.
+    StoppedUnread(DeviceStop),
 }
 
 impl StopOutcome {
@@ -217,7 +232,8 @@ macro_rules! read_outcome {
         }
     )*};
 }
-read_outcome!(ChangeOutcome, FreshChangeOutcome, InviteOutcome, StorageSetupOutcome);
+// `_coven_told_stop` keeps a stop in the outcomes' encoding.
+read_outcome!(ChangeOutcome, FreshChangeOutcome, InviteOutcome, StorageSetupOutcome, DeviceStop);
 
 /// Why an operation was undone (§11.6).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -256,6 +272,16 @@ pub enum DeviceStop {
     Copied,
     /// Its member's keys were replaced with a pair it doesn't hold.
     MemberKeysReplaced,
+}
+
+/// A stop for good that the computer that keeps the store told this device,
+/// which had not applied the slot that stopped it (§14.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToldStop {
+    /// What stopped the device.
+    pub stop: DeviceStop,
+    /// The slot whose entry stopped it.
+    pub slot: coven_merge::Slot,
 }
 
 /// A slot as the JSON coven keeps it in: its number. For

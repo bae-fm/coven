@@ -12,6 +12,8 @@ use std::sync::Arc;
 // owner's private fields.
 #[path = "credential_custody.rs"]
 pub(crate) mod credential_custody;
+#[path = "introduction.rs"]
+pub(crate) mod introduction;
 #[path = "restore_codes.rs"]
 pub(crate) mod restore_codes;
 #[path = "sequence_access.rs"]

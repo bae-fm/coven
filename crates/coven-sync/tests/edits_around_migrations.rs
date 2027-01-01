@@ -608,7 +608,11 @@ async fn newcomer(group: &Group, ana: &Device, app: App) -> Device {
     laptop
         .sync
         .operations()
-        .administer(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
+        .administer(StoreChange::AddDevice {
+            name: "Ana's laptop".into(),
+            replaces: None,
+            keeps: None,
+        })
         .await
         .unwrap();
     laptop.sync.pass().await.unwrap();

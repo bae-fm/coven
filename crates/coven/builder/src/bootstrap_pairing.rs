@@ -3,9 +3,13 @@
 //! restore it continues as once the handover opens (§13.2).
 
 use super::*;
+use coven_crypto::CodeStatement;
 use coven_format::codes::PairingCode;
-use coven_storage::Storage;
-use coven_sync::{ApprovalWaits, JoinPoll, PairingAsk, PairingCheck, RetryWaits, SequenceState};
+use coven_storage::{CodeGrant, Storage};
+use coven_sync::{
+    ApprovalWaits, JoinPoll, PairingAsk, PairingCheck, RetryWaits, SequenceState,
+    SessionIntroduction,
+};
 
 /// Ask one of the person's devices, which shows `code`, to pair this device,
 /// and restore from what it hands over, returning the open store (`None` when
@@ -30,12 +34,25 @@ pub async fn join_with_pairing(
     check_cancel(&cancel)?;
     let code = coven_sync::read_pairing_code(code)?;
     let storage = RestoreStorage::decode(code.storage.as_bytes()).map_err(SyncError::from)?;
+    // The computer that keeps the store lets the device place its request by
+    // the code's statement, which its maker signed (§13.2).
+    let statement = match &storage.grant {
+        CodeGrant::Statement(signature) => Some(CodeStatement::from_code(
+            code.member,
+            code.showing,
+            code.pairing,
+            code.expires_at,
+            signature.clone(),
+        )),
+        CodeGrant::Nothing | CodeGrant::S3Key(_) => None,
+    };
     let (data, sign_in) = restore_connection(&builder, code.store, storage, s3_credentials)?;
     let sign_in = sign_in.map_or(SignInCustody::None, SignInCustody::Session);
     Box::pin(bootstrap_device(
         builder,
         Start::Pair(Pair {
             code,
+            statement,
             data,
             sign_in,
             name: device_name.into(),
@@ -74,6 +91,8 @@ impl Start {
 /// What a pairing sends its request with and waits for the handover on.
 pub(super) struct Pair {
     code: PairingCode,
+    /// What the code says to a computer that keeps the store.
+    statement: Option<CodeStatement>,
     data: ConnectionCredentials,
     sign_in: SignInCustody,
     name: String,
@@ -101,7 +120,7 @@ pub(super) async fn handed_over(
     status: &impl Fn(BootstrapStatus),
     cancel: &watch::Receiver<bool>,
 ) -> Result<Option<BootstrapRequest>, BootstrapError> {
-    let Pair { code, data, sign_in, name, held, parks } = pair;
+    let Pair { code, statement, data, sign_in, name, held, parks } = pair;
     check_cancel(cancel)?;
     let directory = pending.directory();
     let device = directory.settings().map_err(CovenError::from)?.device_id;
@@ -120,9 +139,12 @@ pub(super) async fn handed_over(
         );
         let state = Arc::new(SequenceState::new());
         let mut connecting = data.clone();
+        let introduction =
+            SessionIntroduction::new(code.store, device, data.location.clone(), None)
+                .with_code(statement);
         let kept = database.kept_storage().map_err(CovenError::from)?;
         let storage: Arc<dyn Storage> =
-            connect_storage(builder, kept, &mut connecting, &sign_in, device, &state, &waits)
+            connect_storage(builder, kept, &mut connecting, &sign_in, introduction, &state, &waits)
                 .await?;
         if !ask.publish(storage.as_ref()).await? {
             return Ok(None);
@@ -160,7 +182,7 @@ pub(super) async fn handed_over(
         StorageCredentials::S3(key) => Some(key.clone()),
         _ => None,
     };
-    let storage = RestoreStorage { location: data.location.clone(), s3_key }
+    let storage = RestoreStorage::with_s3_key(data.location.clone(), s3_key)
         .encode()
         .map_err(SyncError::from)?;
     Ok(Some(BootstrapRequest::Restore {

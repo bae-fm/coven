@@ -40,7 +40,7 @@ fn repeating_an_active_member_requires_the_exact_binding() {
             MemberAccess::ProviderAccount(_) => {
                 MemberAccess::ProviderAccount("ben@example.com".into())
             }
-            MemberAccess::KeepingComputer => {
+            MemberAccess::KeepingComputer { .. } => {
                 unreachable!("no invite admits a member to a store that a computer keeps")
             }
         };
@@ -368,7 +368,11 @@ fn a_raise_of_a_circle_must_go_past_its_base() {
 fn only_its_member_replaces_a_device_id_and_several_may_replace_one() {
     let state = household();
     let phone = DeviceId(1);
-    let replace = |name: &str| StoreChange::AddDevice { name: name.into(), replaces: Some(phone) };
+    let replace = |name: &str| StoreChange::AddDevice {
+        name: name.into(),
+        replaces: Some(phone),
+        keeps: None,
+    };
 
     assert_eq!(
         apply_from(&state, 5, 2, replace("Ben's")).err(),

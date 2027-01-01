@@ -280,6 +280,14 @@ impl ClosedStore {
             database.clone(),
             identity.clone(),
             credentials.clone(),
+            Arc::new(coven_sync::StoreIntroduction::new(
+                directory.clone(),
+                database.clone(),
+                device,
+                identity.clone(),
+                person.clone(),
+                state.clone(),
+            )),
         );
         let connections = Arc::new(StorageConnections::new(
             database.clone(),

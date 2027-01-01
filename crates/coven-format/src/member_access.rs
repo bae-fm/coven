@@ -18,8 +18,11 @@ pub enum MemberAccess {
         access_key_id: String,
     },
     /// The member reaches the storage on the computer that keeps the store:
-    /// no account and no key stands for them (§20.1).
-    KeepingComputer,
+    /// no account and no key stands for them (§20.2).
+    KeepingComputer {
+        /// The computer's public key, which is the store's location.
+        key: coven_crypto::ComputerKey,
+    },
 }
 
 /// `MemberAccess::from_columns` returns this error when a row holds both an
@@ -55,7 +58,7 @@ impl MemberAccess {
             (Self::S3AccessKey { access_key_id: a }, Self::S3AccessKey { access_key_id: b }) => {
                 a == b
             }
-            (Self::KeepingComputer, Self::KeepingComputer) => true,
+            (Self::KeepingComputer { key: a }, Self::KeepingComputer { key: b }) => a == b,
             _ => false,
         }
     }
@@ -78,7 +81,7 @@ impl MemberAccess {
             (self, other),
             (Self::ProviderAccount(_), Self::ProviderAccount(_))
                 | (Self::S3AccessKey { .. }, Self::S3AccessKey { .. })
-                | (Self::KeepingComputer, Self::KeepingComputer)
+                | (Self::KeepingComputer { .. }, Self::KeepingComputer { .. })
         )
     }
 }
@@ -100,14 +103,17 @@ impl Wire for MemberAccess {
                 1u8.put(out)?;
                 access_key_id.put(out)
             }
-            Self::KeepingComputer => 2u8.put(out),
+            Self::KeepingComputer { key } => {
+                2u8.put(out)?;
+                key.put(out)
+            }
         }
     }
     fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
         match u8::get(input)? {
             0 => Ok(Self::ProviderAccount(get_text(input)?)),
             1 => Ok(Self::S3AccessKey { access_key_id: get_text(input)? }),
-            2 => Ok(Self::KeepingComputer),
+            2 => Ok(Self::KeepingComputer { key: Wire::get(input)? }),
             tag => Err(Error::UnknownTag { field: "member access", tag }),
         }
     }

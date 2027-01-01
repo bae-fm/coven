@@ -3,7 +3,7 @@
 //! store, which loads after (§13.2).
 
 use super::*;
-use coven_crypto::ConfirmationNumber;
+use coven_crypto::{CodeStatement, ConfirmationNumber};
 use coven_foundation::files::StoreDir;
 use coven_foundation::locks::lock_unpoisoned;
 use coven_sync::{ApprovalWaits, HeldIntervals, JoinOutcome, JoinPoll, JoiningIdentity, Parks};
@@ -128,6 +128,8 @@ fn saved_invite_code(
 pub(super) struct InviteJoin {
     identity: JoiningIdentity,
     invitation: coven_storage::StorageInvitation,
+    /// What the code says to a computer that keeps the store.
+    statement: Option<CodeStatement>,
     /// The intervals the app asks the join to check at.
     held: HeldIntervals,
     parks: Parks,
@@ -135,7 +137,8 @@ pub(super) struct InviteJoin {
 
 /// Restore or fix the request, then obtain credentials for the invite's
 /// location: S3 invites carry them, Dropbox and OneDrive use the sign-in the
-/// join keeps on the device beside its code, and CloudKit the Apple account.
+/// join keeps on the device beside its code, CloudKit the Apple account, and a
+/// computer that keeps the store this call's access pair.
 pub(super) async fn prepare_request(
     builder: &mut CovenBuilder,
     directory: &StoreDir,
@@ -176,11 +179,23 @@ pub(super) async fn prepare_request(
     // (§13.2). Its request is saved first: a listed join can be read.
     StoreKeychain::new(builder.keychain()?, code.store)
         .set_invite_code(&SecretText::new(code.to_text().map_err(SyncError::from)?.to_string()))?;
+    let mut statement = None;
     let (invitation, credentials, custody) = match InviteStorage::decode(code.storage.as_bytes())
         .map_err(SyncError::from)?
     {
         InviteStorage::S3 { invitation, credentials } => {
             (invitation, StorageCredentials::S3(credentials), SignInCustody::None)
+        }
+        InviteStorage::OwnComputer { invitation, maker, signature } => {
+            let access = own_computer_access(builder, code.store, invitation.location())?;
+            statement = Some(CodeStatement::from_code(
+                maker,
+                code.inviting_writer,
+                code.invite,
+                code.expires_at,
+                signature,
+            ));
+            (invitation, StorageCredentials::OwnComputer(access), SignInCustody::None)
         }
         InviteStorage::Account(invitation) => match invitation.location().provider() {
             CloudProvider::CloudKit => {
@@ -202,12 +217,18 @@ pub(super) async fn prepare_request(
     let data = ConnectionCredentials { location: invitation.location().clone(), credentials };
     // Validation refuses a sign-in without the location's access.
     data.validate().map_err(SyncError::from)?;
-    Ok((InviteJoin { identity, invitation, held, parks }, data, custody))
+    Ok((InviteJoin { identity, invitation, statement, held, parks }, data, custody))
 }
 
 impl InviteJoin {
     pub(super) fn identity(&self) -> coven_crypto::MemberIdentity {
         self.identity.identity()
+    }
+
+    /// The statement by which a computer that keeps the store lets the join
+    /// place its request (§13.2).
+    pub(super) fn statement(&self) -> Option<CodeStatement> {
+        self.statement.clone()
     }
 
     /// The name the device gave itself in its request.

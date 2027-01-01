@@ -8,6 +8,7 @@ use coven_base::CovenError;
 use coven_base::CovenResult;
 use coven_base::CovenWrite;
 use coven_base::GuidedAccessKey;
+use coven_base::ServingError;
 use coven_base::SetupCancellation;
 #[cfg(any(test, feature = "test-utils"))]
 use coven_base::SetupHook;
@@ -70,6 +71,8 @@ use coven_storage::OAuthAccess;
 use coven_storage::ProviderSignOut;
 use coven_storage::S3Credentials;
 use coven_storage::S3Detection;
+use coven_storage::Serving;
+use coven_storage::ServingOptions;
 use coven_storage::StorageConfig;
 use coven_sync::AddDevice;
 use coven_sync::AddDeviceId;

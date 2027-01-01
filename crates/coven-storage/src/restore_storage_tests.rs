@@ -76,8 +76,11 @@ fn locations() -> Vec<StorageConfig> {
             owner: "_0123456789abcdef".into(),
             zone: "store".into(),
         },
+        StorageConfig::kept_by(coven_crypto::ComputerKeys::generate().unwrap().public()),
         StorageConfig::OwnComputer {
             key: coven_crypto::ComputerKeys::generate().unwrap().public(),
+            name: Some("Ana's Mac".into()),
+            addresses: vec!["192.168.1.20:4710".parse().unwrap(), "mac.net:4710".parse().unwrap()],
         },
     ]
 }
@@ -91,7 +94,7 @@ fn refusal(bytes: &[u8]) -> StorageFailure {
 }
 
 fn packed(location: StorageConfig) -> Vec<u8> {
-    RestoreStorage { location, s3_key: None }.encode().unwrap().as_bytes().to_vec()
+    RestoreStorage::location_only(location).encode().unwrap().as_bytes().to_vec()
 }
 
 #[test]
@@ -103,17 +106,17 @@ fn every_location_round_trips_with_and_without_an_s3_key() {
             vec![None]
         };
         for s3_key in keys {
-            let storage = RestoreStorage { location: location.clone(), s3_key: s3_key.clone() };
+            let storage = RestoreStorage::with_s3_key(location.clone(), s3_key.clone());
             let bytes = storage.encode().unwrap();
             assert_eq!(bytes.capacity(), bytes.as_bytes().len());
             let decoded = RestoreStorage::decode(bytes.as_bytes()).unwrap();
             assert_eq!(decoded.location, location);
-            let parts = |key: &Option<S3Credentials>| {
-                key.as_ref().map(|key| {
+            let parts = |key: Option<&S3Credentials>| {
+                key.map(|key| {
                     (key.access_key_id.clone(), key.secret_access_key.as_str().to_owned())
                 })
             };
-            assert_eq!(parts(&decoded.s3_key), parts(&s3_key));
+            assert_eq!(parts(decoded.s3_key()), parts(s3_key.as_ref()));
             assert_eq!(decoded.encode().unwrap().as_bytes(), bytes.as_bytes());
         }
     }
@@ -123,7 +126,7 @@ fn every_location_round_trips_with_and_without_an_s3_key() {
 fn every_truncation_bit_change_and_trailing_byte_is_refused_or_canonical() {
     for location in locations() {
         let s3_key = (location.provider() == CloudProvider::S3).then(key);
-        let bytes = RestoreStorage { location, s3_key }.encode().unwrap();
+        let bytes = RestoreStorage::with_s3_key(location, s3_key).encode().unwrap();
         let bytes = bytes.as_bytes();
         for end in 0..bytes.len() {
             assert_eq!(refusal(&bytes[..end]), StorageFailure::Encoding, "{end}");
@@ -148,13 +151,13 @@ fn every_truncation_bit_change_and_trailing_byte_is_refused_or_canonical() {
 fn the_layout_is_the_providers_tag_then_its_own_fields() {
     // S3, `ana-music`, `us-east-1`, no endpoint, no profile, no key.
     assert_eq!(packed(s3(None, None)), b"\0\0\0\0\x09ana-music\0\0\0\x09us-east-1\0\0\0");
-    let bytes = RestoreStorage {
-        location: s3(None, None),
-        s3_key: Some(S3Credentials {
+    let bytes = RestoreStorage::with_s3_key(
+        s3(None, None),
+        Some(S3Credentials {
             access_key_id: "id".into(),
             secret_access_key: SecretText::new("secret".into()),
         }),
-    }
+    )
     .encode()
     .unwrap();
     assert!(bytes.as_bytes().ends_with(b"us-east-1\0\0\x01\0\0\0\x02id\0\0\0\x06secret"));
@@ -185,7 +188,19 @@ fn the_layout_is_the_providers_tag_then_its_own_fields() {
         b"\x02\0\0\0\x01d\0\0\0\x01f\0"
     );
     let key = coven_crypto::ComputerKeys::generate().unwrap().public();
-    assert_eq!(packed(StorageConfig::OwnComputer { key }), [&[4][..], key.as_bytes()].concat());
+    assert_eq!(
+        packed(StorageConfig::kept_by(key)),
+        [&[4][..], key.as_bytes(), &[0, 0, 0]].concat()
+    );
+    let told = StorageConfig::OwnComputer {
+        key,
+        name: Some("Mac".into()),
+        addresses: vec!["10.0.0.2:258".parse().unwrap()],
+    };
+    assert_eq!(
+        packed(told),
+        [&[4][..], key.as_bytes(), b"\x01\0\0\0\x03Mac\x01\0\x0a\0\0\x02\x01\x02\0"].concat()
+    );
 }
 
 #[test]
@@ -201,7 +216,7 @@ fn the_format_fixtures_storage_part_is_this_encoding() {
             profile: None,
         }
     );
-    assert!(decoded.s3_key.is_none());
+    assert!(decoded.s3_key().is_none());
     assert_eq!(decoded.encode().unwrap().as_bytes(), fixture.storage.as_bytes());
 }
 
@@ -211,27 +226,27 @@ fn a_key_restores_only_s3_and_must_be_whole() {
         if location.provider() == CloudProvider::S3 {
             continue;
         }
-        let storage = RestoreStorage { location, s3_key: Some(key()) };
+        let storage = RestoreStorage::with_s3_key(location, Some(key()));
         assert_eq!(storage.encode().err().unwrap().failure(), StorageFailure::InvalidConfiguration);
     }
     for (id, secret) in [("", "secret"), ("id", "")] {
-        let storage = RestoreStorage {
-            location: s3(None, None),
-            s3_key: Some(S3Credentials {
+        let storage = RestoreStorage::with_s3_key(
+            s3(None, None),
+            Some(S3Credentials {
                 access_key_id: id.into(),
                 secret_access_key: SecretText::new(secret.into()),
             }),
-        };
+        );
         assert_eq!(storage.encode().err().unwrap().failure(), StorageFailure::InvalidConfiguration);
     }
     // The same key with its one-byte secret cut to nothing is refused on reading.
-    let mut bytes = RestoreStorage {
-        location: s3(None, None),
-        s3_key: Some(S3Credentials {
+    let mut bytes = RestoreStorage::with_s3_key(
+        s3(None, None),
+        Some(S3Credentials {
             access_key_id: "id".into(),
             secret_access_key: SecretText::new("s".into()),
         }),
-    }
+    )
     .encode()
     .unwrap()
     .as_bytes()

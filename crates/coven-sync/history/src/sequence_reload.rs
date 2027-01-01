@@ -909,7 +909,7 @@ impl SequenceHistory {
             loading = ?(self.clock.elapsed() - loading),
             "loaded snapshots and the slots after them"
         );
-        session.reloaded(at_target, target, floor);
+        self.reloaded(session, at_target, target, floor);
         self.check_binding(session, member)?;
         Ok(Installed::Loaded)
     }

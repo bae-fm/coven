@@ -1,9 +1,11 @@
 //! The installation's actual progress, shared with transfer workers.
 
 use crate::{DeviceIdEvidence, PendingRecord, SyncError, SyncFailure};
-use coven_database::PassMove;
+use coven_database::{DeviceStop, PassMove, Removal, ToldStop};
 use coven_foundation::locks::lock_unpoisoned;
-use coven_storage::{ObjectPath, PublicationGate, StorageError, StorageFailure};
+use coven_storage::{
+    ComputerStop, ComputerStopKind, ObjectPath, PublicationGate, StorageError, StorageFailure,
+};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 use tokio::sync::watch;
@@ -204,11 +206,37 @@ impl SequenceState {
             SequenceStatus::Stopped(SyncFailure::Removed(removal)) => {
                 Err(SyncError::Removed(*removal))
             }
+            SequenceStatus::Stopped(SyncFailure::MemberKeysReplaced { member, by }) => {
+                Err(SyncError::MemberKeysReplaced { member: *member, by: by.clone() })
+            }
             SequenceStatus::Stopped(failure) => Err(SyncError::Failed {
                 failure: crate::LocalFailure::Operation,
                 source: std::sync::Arc::new(failure.clone()),
             }),
             SequenceStatus::Opening => Err(StorageFailure::CatchUpRequired.into()),
+        }
+    }
+    /// Set the status to the stop that the computer that keeps the store told
+    /// this device of `member`, and return its error. The stop's slot is one
+    /// that this device has not applied (§14.1).
+    pub fn stop_told(
+        &self,
+        told: ToldStop,
+        member: coven_foundation::id_source::MemberId,
+    ) -> SyncError {
+        match told.stop {
+            DeviceStop::Removed(removal) => {
+                self.set(SequenceStatus::Stopped(SyncFailure::Removed(removal)));
+                SyncError::Removed(removal)
+            }
+            DeviceStop::Replaced | DeviceStop::Copied => self.stop_copy(DeviceIdEvidence::Replaced),
+            DeviceStop::MemberKeysReplaced => {
+                self.set(SequenceStatus::Stopped(SyncFailure::MemberKeysReplaced {
+                    member,
+                    by: None,
+                }));
+                SyncError::MemberKeysReplaced { member, by: None }
+            }
         }
     }
     /// Set the status to stopped because another copy uses this device's id, and return that error.
@@ -217,6 +245,21 @@ impl SequenceState {
         SyncError::DeviceIdInUse(evidence)
     }
 }
+
+/// What stopped this device, and the slot that did, as the computer that keeps
+/// the store answers `stop`.
+pub fn told_stop(stop: ComputerStop) -> ToldStop {
+    ToldStop {
+        stop: match stop.kind {
+            ComputerStopKind::DeviceRemoved => DeviceStop::Removed(Removal::Device),
+            ComputerStopKind::MemberRemoved => DeviceStop::Removed(Removal::Member),
+            ComputerStopKind::DeviceReplaced => DeviceStop::Replaced,
+            ComputerStopKind::MemberKeysReplaced { .. } => DeviceStop::MemberKeysReplaced,
+        },
+        slot: stop.slot.into(),
+    }
+}
+
 impl PublicationGate for SequenceState {
     fn check(&self, path: &ObjectPath) -> Result<(), StorageError> {
         if lock_unpoisoned(&self.checks).contains(path) {

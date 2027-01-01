@@ -173,7 +173,7 @@ impl Recording {
             store,
             member: member.member(),
             member_keys: member.keys().clone(),
-            storage: RestoreStorage { location: data.location.clone(), s3_key }
+            storage: RestoreStorage::with_s3_key(data.location.clone(), s3_key)
                 .encode()
                 .map_err(SyncError::from)?,
         };

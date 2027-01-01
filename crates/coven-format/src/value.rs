@@ -29,6 +29,26 @@ macro_rules! uuid_id {
 }
 uuid_id!(StoreId, CircleId, InviteId, KeyId, MemberId);
 
+impl Wire for coven_crypto::ComputerKey {
+    fn put(&self, out: &mut Encoder) -> Result<(), Error> {
+        self.as_bytes().put(out)
+    }
+    #[expect(
+        clippy::map_err_ignore,
+        reason = "coven-crypto refuses a computer's key only as invalid or weak"
+    )]
+    fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
+        Self::from_bytes(Wire::get(input)?).map_err(|_| Error::InvalidSigningKey)
+    }
+}
+impl Wire for coven_crypto::KeeperProof {
+    fn put(&self, out: &mut Encoder) -> Result<(), Error> {
+        self.as_bytes().put(out)
+    }
+    fn get(input: &mut Decoder<'_>) -> Result<Self, Error> {
+        Wire::get(input).map(Self::from_bytes)
+    }
+}
 impl Wire for SigningKey {
     fn put(&self, out: &mut Encoder) -> Result<(), Error> {
         self.as_bytes().put(out)

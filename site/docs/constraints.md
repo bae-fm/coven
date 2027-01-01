@@ -1,6 +1,6 @@
 # Constraints
 
-coven has no server. Removing it is what makes the rest possible: no backend to
+coven needs no server. Removing it is what makes the rest possible: no backend to
 run, storage the user already owns, end-to-end encryption no operator can undo.
 But it also removes the one place a traditional system puts its enforcement. A
 server sits in the middle of every request: it can refuse a token the instant
@@ -8,6 +8,12 @@ you revoke it, hand each user only the rows they may see, keep a log nobody can
 forge, throttle an abuser, and delete a record on command. coven has none of
 that, because there is nobody in the middle. Trust lives in keys, and a key,
 once given, can't be taken back.
+
+One kind of store has a computer in the middle. When a person has
+[their own computer keep the store](/docs/storage#a-computer-that-keeps-the-store),
+that computer answers the other devices' requests, and it refuses a removed
+device at once. Its folder has the same ciphertext that a provider would have,
+and the devices check its slots as they check a provider's.
 
 This page is the ledger of what that costs. The [comparison](/docs/comparison)
 page places coven against other systems on what it *does*; this one is what it
@@ -29,7 +35,7 @@ every key he was sent is replaced before new data uses it
 after that is unreadable to him.
 
 What removal can't do is reach into his devices. Rows, files and keys he already
-has stay there. There is no server to send a "forget this" command. Removal is a
+has stay there. Nothing can send them a "forget this" command. Removal is a
 promise about the future, not the past. If a member has seen something secret,
 treat it as seen: change the secret itself, such as a password kept in a row,
 not just the membership.
@@ -40,7 +46,9 @@ A server enforces policy at the moment of each request. coven has no such
 moment, so several controls a server-backed system offers don't exist:
 
 - **No instant cut-off.** A removal applies on every device as soon as each
-  reads it, but taking back storage access is provider work. On Dropbox,
+  reads it, but taking back storage access is provider work, except on a
+  computer that keeps the store, which refuses his devices once it has read the
+  removal. On Dropbox,
   OneDrive and iCloud coven unshares only from the account that holds the
   store, so if its owner is offline, the unsharing waits for them. On S3, the person
   deletes the member's access key in the provider's console
@@ -112,7 +120,7 @@ Removing the server doesn't remove every dependency; it concentrates one. There
 is no coven service to go down, but availability now rides on the
 [storage provider](/docs/storage). If the provider is unreachable, the account
 is suspended, or its credentials are revoked, no device can sync until that is
-fixed. Whoever controls the storage can delete it, and coven can't rebuild a
+fixed. A computer that keeps the store has to be on, awake, and serving it. Whoever controls the storage can delete it, and coven can't rebuild a
 store from nothing.
 
 ## What the absence of a server buys
@@ -121,7 +129,8 @@ Kept in balance with the limits above, removing the server is also what gives
 coven its properties:
 
 - **Nothing to run or operate.** No backend to deploy, scale, patch or pay for;
-  a store needs only storage the household already has.
+  a store needs only storage the household already has. A household that would
+  rather use a computer of its own leaves the app running there.
 - **The provider never sees contents.** Every object is
   [encrypted before it leaves the device](/docs/encryption); the provider holds
   ciphertext, sizes and timing.

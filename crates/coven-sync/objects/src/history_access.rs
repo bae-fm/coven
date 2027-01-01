@@ -2,12 +2,55 @@
 
 use super::History;
 use coven_database::ProviderAccessChange;
-use coven_format::MemberAccess;
-use coven_foundation::id_source::MemberId;
+use coven_format::{admin::StoreChange, MemberAccess};
+use coven_foundation::id_source::{DeviceId, MemberId};
 use coven_sync_base::{OperationRejection, SyncError};
 use std::collections::BTreeSet;
 
 impl History {
+    /// Refuse a removal that would end each member's storage, and a
+    /// registration that takes the keeping device's place without the proof
+    /// that it is on that computer (§10.1).
+    pub(super) fn keeper_allows(
+        &self,
+        device: DeviceId,
+        change: &StoreChange,
+    ) -> Result<(), OperationRejection> {
+        match change {
+            StoreChange::RemoveMember { member }
+                if self
+                    .keeper
+                    .and_then(|keeper| self.state.devices.get(&keeper))
+                    .is_some_and(|keeper| keeper.member == *member) =>
+            {
+                Err(OperationRejection::KeepsStore)
+            }
+            StoreChange::RemoveDevice { device } if self.keeper == Some(*device) => {
+                Err(OperationRejection::KeepsStore)
+            }
+            StoreChange::AddDevice { keeps: Some(proof), .. } => {
+                let (Some(MemberAccess::KeepingComputer { key }), Some(store)) =
+                    (self.store_access(), &self.state.store)
+                else {
+                    return Err(OperationRejection::NotAllowed);
+                };
+                match proof.verify(key, store.id, device) {
+                    Ok(()) => Ok(()),
+                    Err(refused) => {
+                        tracing::warn!(?device, %refused, "a registration's keeper proof failed");
+                        Err(OperationRejection::NotAllowed)
+                    }
+                }
+            }
+            StoreChange::AddDevice { replaces: Some(replaced), keeps: None, .. }
+                if self.keeper == Some(*replaced) =>
+            {
+                Err(OperationRejection::NotAllowed)
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// The access Set up storage recorded, once it applied. Its kind is the
     /// store's: an account holds the store, each member has an S3 key, or a
     /// computer keeps the store (§10.3).
@@ -21,7 +64,7 @@ impl History {
     pub fn owns_storage(&self, member: MemberId) -> bool {
         match self.store_access() {
             Some(MemberAccess::ProviderAccount(_)) => self.holds_store(member),
-            Some(MemberAccess::S3AccessKey { .. } | MemberAccess::KeepingComputer) => {
+            Some(MemberAccess::S3AccessKey { .. } | MemberAccess::KeepingComputer { .. }) => {
                 self.state.active_admin(&member)
             }
             None => false,
@@ -57,6 +100,12 @@ impl History {
         if self.holds_store(member) && !created.same_credential(access) {
             return Err(OperationRejection::StoreOwner);
         }
+        // One computer keeps the store, so each member reaches that one.
+        if matches!(created, MemberAccess::KeepingComputer { .. })
+            && !created.same_credential(access)
+        {
+            return Err(OperationRejection::NotAllowed);
+        }
         Ok(())
     }
 
@@ -79,7 +128,7 @@ impl History {
         // share a store that a computer keeps.
         let members = self.recorded_access().filter_map(|(_, _, access)| match access {
             MemberAccess::ProviderAccount(account) => Some(account.as_str()),
-            MemberAccess::S3AccessKey { .. } | MemberAccess::KeepingComputer => None,
+            MemberAccess::S3AccessKey { .. } | MemberAccess::KeepingComputer { .. } => None,
         });
         let shares = self.invite_shares.values().map(|share| share.account.as_str());
         for account in members.chain(shares) {

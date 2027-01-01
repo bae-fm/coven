@@ -5,6 +5,7 @@ use super::*;
 #[cfg(test)]
 use coven_crypto::custody::Keychain;
 use coven_crypto::custody::{InMemoryCustody, PersonEntries, StoreKeychain};
+use coven_crypto::KeeperProof;
 use coven_database::StoreDatabase;
 use coven_format::codes::{InviteCode, RestoreCode};
 use coven_foundation::files::StoreDirAccess;
@@ -61,7 +62,7 @@ pub(super) use restore::{resume_restore, unfinished_restores};
 
 #[path = "restore_credentials.rs"]
 mod credentials;
-use credentials::restore_connection;
+use credentials::{own_computer_access, restore_connection};
 
 #[path = "bootstrap_unfinished.rs"]
 mod unfinished;
@@ -262,6 +263,13 @@ async fn bootstrap_device(
                     return Err(BootstrapError::RestoreRegistered);
                 }
                 builder.authentication.take();
+                // Another computer that keeps the store heard this call's own
+                // introduction: the store's connection introduces the device
+                // from its published records.
+                let storage = match &credentials {
+                    StorageCredentials::OwnComputer(_) => None,
+                    _ => Some(storage),
+                };
                 let credentials = match &sign_in {
                     // A join's kept sign-in is already this store's device
                     // credentials: the handle refreshes through the same
@@ -348,14 +356,19 @@ async fn bootstrap_device(
             BootstrapRequest::Restore { code, .. } => {
                 restore::ended(&builder, &pending, &device_entries, code, error).await
             }
-            BootstrapRequest::Join { .. } if matches!(error, BootstrapError::Cancelled) => {
+            // A computer that keeps the store shows no slots to a member that
+            // history admitted and removed since: it answers that, and the
+            // join ends as a cancelled one does.
+            BootstrapRequest::Join { .. }
+                if matches!(error, BootstrapError::Cancelled) || gone_for_good(&error) =>
+            {
                 match record_ending(&request, &pending) {
                     Ok(()) => remove_unfinished(&device_entries, &pending, Err(error)),
                     Err(recording) => combine(Err(error), Err(recording)),
                 }
             }
-            // Before its admission nothing ends a join but its outcome: it
-            // stays listed for the next call (§13.2).
+            // Before its admission nothing else ends a join but its outcome:
+            // it stays listed for the next call (§13.2).
             BootstrapRequest::Join { .. } => Err(error),
         },
     }
@@ -555,8 +568,18 @@ async fn prepare_and_load(
             Some(kept) => kept,
             None => database.kept_storage().map_err(CovenError::from)?,
         };
+        let introduction = coven_sync::SessionIntroduction::new(
+            settings.id,
+            settings.device_id,
+            data.location.clone(),
+            Some(identity.clone()),
+        )
+        .with_code(match &admission {
+            Admission::Joining(joining) => joining.statement(),
+            Admission::Restoring => None,
+        });
         let storage =
-            connect_storage(builder, kept, &mut data, &sign_in, settings.device_id, &state, &waits)
+            connect_storage(builder, kept, &mut data, &sign_in, introduction, &state, &waits)
                 .await?;
         if matches!(admission, Admission::Restoring) {
             storage.check_location_claim(settings.id).await.map_err(SyncError::from)?;
@@ -594,6 +617,7 @@ async fn prepare_and_load(
             builder.ids.clone(),
             waits.clone(),
             files.clone(),
+            Arc::new(coven_sync::AppliedHistory::unread()),
         )
         .await;
         match sync {
@@ -737,7 +761,15 @@ async fn prepare_and_load(
                             Registration::NewDevice => None,
                         });
                     let registering = (clock.elapsed(), storage.requests());
-                    sync.operations().register_device(device_name, replaces).await?;
+                    // The computer that keeps the store comes back as a new
+                    // device, which history then records as the keeping one.
+                    let keeps = match &data.credentials {
+                        StorageCredentials::OwnComputer(OwnComputerAccess::Keeping(keys)) => {
+                            Some(KeeperProof::sign(keys, settings.id, settings.device_id))
+                        }
+                        _ => None,
+                    };
+                    sync.operations().register_device(device_name, replaces, keeps).await?;
                     tracing::info!(
                         time = ?(clock.elapsed() - registering.0),
                         requests = %storage.requests().since(&registering.1),

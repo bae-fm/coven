@@ -284,7 +284,7 @@ impl Sequence {
             // The slots before the stop apply under the floor's first kept
             // slot; the session keeps the last floor it checked.
             if floor.as_ref().is_none_or(|floor| floor.header.at < next.get()) {
-                session.found_floor(floor);
+                self.history.found_floor(session, floor);
             }
             let applying = self.clock.elapsed();
             let count = slots.len();

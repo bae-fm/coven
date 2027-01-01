@@ -4,11 +4,11 @@
 
 use super::object::{ObjectRecord, RECORD_LEN};
 use super::OwnComputerStorage;
-use crate::session::{SessionState, OWN_COMPUTER_PART_SIZE};
+use crate::session::SessionState;
 use crate::transfer::with_cleanup;
 use crate::*;
 use coven_foundation::files::{KeptFiles, Publication};
-use coven_foundation::id_source::DeviceId;
+use coven_foundation::id_source::{DeviceId, StoreId};
 use uuid::Uuid;
 
 /// The id of the session's file, which the published object keeps.
@@ -21,8 +21,12 @@ fn session_id(session: &UploadSession) -> Result<Uuid, StorageError> {
 
 /// The name of the file that collects the session's parts.
 pub(super) fn session_file(session: &UploadSession) -> Result<String, StorageError> {
-    let folder = coven_format::path::device_uploads(session.path.store(), session.device);
-    Ok(format!("{folder}/{}", session_id(session)?))
+    Ok(named_session(session.path.store(), session.device, session_id(session)?))
+}
+
+/// The name of the file of the session `id` that `device` began.
+pub(super) fn named_session(store: StoreId, device: DeviceId, id: Uuid) -> String {
+    format!("{}/{id}", coven_format::path::device_uploads(store, device))
 }
 
 /// What the folder says of a session whose file is not there.
@@ -49,31 +53,7 @@ fn settle(files: &KeptFiles<'_>, session: &UploadSession) -> Result<Settled, Sto
     }
 }
 
-fn complete(session: &mut UploadSession) {
-    session.confirmed = session.total;
-    session.state = SessionState::Complete;
-}
-
 impl OwnComputerStorage {
-    /// Name a session. Its first part makes its file, once the caller has
-    /// recorded the name.
-    pub(super) fn planned_upload(
-        &self,
-        path: &ObjectPath,
-        total: u64,
-        device: DeviceId,
-    ) -> UploadSession {
-        UploadSession {
-            device,
-            location: self.config(),
-            path: path.clone(),
-            total,
-            confirmed: 0,
-            part_size: OWN_COMPUTER_PART_SIZE,
-            state: SessionState::OwnComputer { id: self.ids.new_id() },
-        }
-    }
-
     /// Check that the session's file has each byte its recording confirms. A
     /// part is confirmed once its bytes are flushed, so the recording alone
     /// says where to go on: bytes past it are written again.
@@ -99,7 +79,7 @@ impl OwnComputerStorage {
             })
             .await?;
         match settled {
-            Settled::Published => complete(session),
+            Settled::Published => session.published_on_computer(),
             Settled::Unstarted => {}
         }
         Ok(())
@@ -175,7 +155,7 @@ impl OwnComputerStorage {
             }
         })
         .await?;
-        complete(session);
+        session.published_on_computer();
         Ok(())
     }
 }

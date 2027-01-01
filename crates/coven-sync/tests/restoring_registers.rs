@@ -16,7 +16,7 @@ async fn a_restored_device_opens_its_copy_loads_the_sequence_and_registers() {
     assert!(!laptop.holds_store_keys());
     assert!(matches!(laptop.sync.pass().await.unwrap(), SequenceStatus::Synced { through: 3 }));
     assert_eq!(rows(laptop.database()).await, rows(ana.database()).await);
-    laptop.sync.operations().register_device("Ana's laptop".into(), None).await.unwrap();
+    laptop.sync.operations().register_device("Ana's laptop".into(), None, None).await.unwrap();
     insert(laptop.database(), "b", "from the laptop").await;
     laptop.sync.pass().await.unwrap();
     ana.sync.pass().await.unwrap();
@@ -46,7 +46,7 @@ async fn an_old_restore_code_cannot_register_after_its_keys_were_replaced() {
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     laptop.sync.pass().await.unwrap();
     let count = laptop.storage.request_count();
-    let result = laptop.sync.operations().register_device("Ana's laptop".into(), None).await;
+    let result = laptop.sync.operations().register_device("Ana's laptop".into(), None, None).await;
     assert!(
         matches!(result, Err(SyncError::MemberKeysReplaced { member, .. }) if member == ana.identity.member()),
         "{result:?}"

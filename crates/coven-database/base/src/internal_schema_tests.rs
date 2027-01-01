@@ -190,6 +190,7 @@ fn only_the_spec_tables_are_created() {
                 "_coven_stored_files",
                 "_coven_sync_record",
                 "_coven_table_origins",
+                "_coven_told_stop",
                 "_coven_undoable_files",
                 "_coven_unmetered_only",
                 "_coven_unnamed_writes",

@@ -39,5 +39,5 @@ pub fn dan() -> Joined {
 }
 
 pub fn registration() -> StoreChange {
-    StoreChange::AddDevice { name: "Phone".into(), replaces: None }
+    StoreChange::AddDevice { name: "Phone".into(), replaces: None, keeps: None }
 }

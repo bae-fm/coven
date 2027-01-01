@@ -4,7 +4,8 @@ the upload queue and the pending records.
 
 The state is one flat list, in the order a host lists them: not synced,
 syncing, waiting to sync, synced, offline, offline with unsent changes,
-signed out, no access to storage, storage full, storage folder missing,
+the computer that keeps the store not reached, signed out, no access to storage,
+storage full, storage folder missing,
 update needed, removed from the store, device needs reset, clock wrong, and
 failed with no named cause. Coven names no words; the host picks them.
 
@@ -82,6 +83,7 @@ inductive State
   | synced
   | offline
   | offlineUnsent
+  | notReached
   | signedOut
   | noAccess
   | storageFull
@@ -104,15 +106,16 @@ def State.rank : State → Nat
   | .failed => 3
   | .offline => 4
   | .offlineUnsent => 5
-  | .storageFull => 6
-  | .clockWrong => 7
-  | .folderMissing => 8
-  | .noAccess => 9
-  | .signedOut => 10
-  | .updateNeeded => 11
-  | .needsReset => 12
-  | .removed => 13
-  | .notSynced => 14
+  | .notReached => 6
+  | .storageFull => 7
+  | .clockWrong => 8
+  | .folderMissing => 9
+  | .noAccess => 10
+  | .signedOut => 11
+  | .updateNeeded => 12
+  | .needsReset => 13
+  | .removed => 14
+  | .notSynced => 15
 
 theorem rank_injective (a b : State) (h : a.rank = b.rank) : a = b := by
   cases a <;> cases b <;> simp_all [State.rank]
@@ -120,7 +123,8 @@ theorem rank_injective (a b : State) (h : a.rank = b.rank) : a = b := by
 /-- A provider failure, as `StorageFailure` names it. -/
 inductive Failure
   | providerUnavailable | accessNotRegistered | accessNotGranted
-  | dropboxAppFolderNotShareable | keepingComputerOnly | catchUpRequired | network | corrupted
+  | dropboxAppFolderNotShareable | catchUpRequired | network | corrupted
+  | computerNotReached | computerUnavailable | anotherStore | stopped | notAdmitted | inviteEnded
   | authentication
   | permissionDenied | notFound | alreadyExists | conflict | containerNotFound
   | regionMismatch | storeExists | clockSkew | ownLocationRequired | quotaExceeded
@@ -136,7 +140,7 @@ location that a person must see, or coven's own bug, which shows failed
 while its work retries. -/
 def Failure.named : Failure → Option State
   | .authentication => some .signedOut
-  | .permissionDenied | .accessNotGranted => some .noAccess
+  | .permissionDenied | .accessNotGranted | .anotherStore | .notAdmitted => some .noAccess
   | .quotaExceeded => some .storageFull
   | .containerNotFound => some .folderMissing
   | .clockSkew => some .clockWrong
@@ -146,7 +150,7 @@ def Failure.named : Failure → Option State
 /-- The failures that clear by themselves (`Clears::ByItself`). -/
 def Failure.byItself : Failure → Bool
   | .network | .corrupted | .conflict | .rateLimited | .notFound | .sessionExpired
-  | .catchUpRequired | .quotaExceeded | .file | .bug => true
+  | .computerNotReached | .computerUnavailable | .catchUpRequired | .quotaExceeded | .file | .bug => true
   | _ => false
 
 /-- A local failure, as `LocalFailure` names it. -/
@@ -270,6 +274,9 @@ def Reason.slotState (r : Reason) : Option State :=
 inductive PassFailure
   /-- No provider response. -/
   | offline
+  /-- The device has a network, and the computer that keeps the store didn't
+  answer. -/
+  | notReached
   /-- The provider answered with this failure. -/
   | storage (failure : Failure)
   | updateRequired
@@ -295,6 +302,7 @@ clears by itself and names no state of its own, on the pass, on coven's own
 operation or on a slot's application alike (`one_retry`). -/
 def PassFailure.state : PassFailure → Option State
   | .offline => some .offline
+  | .notReached => some .notReached
   | .storage f =>
       match f.named with
       | some s => some s
@@ -636,7 +644,7 @@ theorem state_view {f g : Facts} (h : f.view = g.view) : state f = state g := by
 /-- The states that name a cause: everything but not synced, syncing,
 waiting to sync, synced and the two offline states. -/
 def State.named : State → Bool
-  | .signedOut | .noAccess | .storageFull | .folderMissing | .updateNeeded
+  | .notReached | .signedOut | .noAccess | .storageFull | .folderMissing | .updateNeeded
   | .removed | .needsReset | .clockWrong | .failed => true
   | _ => false
 

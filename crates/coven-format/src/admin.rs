@@ -3,6 +3,7 @@
 use crate::error::{require, Error, Rule};
 use crate::value::{name, Slot};
 use crate::wire::{wire_struct, Decoder, Encoder, Wire};
+use coven_crypto::KeeperProof;
 pub use coven_crypto::MemberPublicKeys;
 use coven_foundation::id_source::{CircleId, DeviceId, InviteId, KeyId, MemberId, StoreId};
 use coven_merge::Audience;
@@ -198,6 +199,11 @@ pub enum StoreChange {
         /// The older install of the same member being replaced, if any (§19.3).
         /// Must differ from the writing device.
         replaces: Option<DeviceId>,
+        /// The proof that this device is on the computer that keeps the store:
+        /// from this slot on, history records it as the device that keeps the
+        /// store (§10.1). None on another device, and on a store with other
+        /// storage.
+        keeps: Option<KeeperProof>,
     },
     /// Remove a device's access.
     RemoveDevice {
@@ -394,7 +400,7 @@ store_changes!(
     1 => AdmitMember { member, keys, role, access, device, device_name => crate::wire::get_name, person => crate::wire::get_name, circle },
     2 => RemoveMember { member },
     3 => ChangeRole { member, role },
-    4 => AddDevice { name => crate::wire::get_name, replaces },
+    4 => AddDevice { name => crate::wire::get_name, replaces, keeps },
     5 => RemoveDevice { device },
     6 => CreateCircle { circle, name => crate::wire::get_name, breaking_version, key, key_hash },
     7 => RenameCircle { circle, name => crate::wire::get_name },

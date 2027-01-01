@@ -15,7 +15,8 @@ impl Keys {
     /// earlier revocation of the account. An account a member or an open
     /// invite uses stays shared.
     ///
-    /// Refused with `CutOffRefused`, naming why: `NoAccountShared` on S3,
+    /// Refused with `CutOffRefused`, naming why: `NoAccountShared` on S3
+    /// and on a store that a computer keeps,
     /// `NotStoreOwner` unless this device's member holds the store's account,
     /// and `DeviceNotGone` unless the applied history has `device` gone for
     /// good, which the next pass may bring. Fails with `ProviderRequestRunning`, changing

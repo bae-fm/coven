@@ -1,6 +1,6 @@
 # Threat model
 
-coven has no server. A store's data lives in the household's own cloud storage,
+coven needs no server. A store's data lives in the household's own cloud storage,
 or on a computer of the household's that keeps the store, and every member's
 devices hold the store key. This page says, for each party,
 what coven defends against and what it doesn't, so the line between coven's
@@ -40,6 +40,27 @@ requires: complete reads, create-once that publishes atomically, conditional
 replacement of the floor, and access cut-off that really cuts off. Setup checks
 these against the real service every time, and certification races many
 writers against each S3 service, but neither can prove them for all time.
+
+## A computer that keeps the store
+
+When one of the household's computers
+[keeps the store](/docs/storage#a-computer-that-keeps-the-store), that computer
+is the provider. Coven assumes that it is honest but curious, as it does of a
+cloud provider. Its person is a member, so the computer also holds that member's
+keys.
+
+**Who can connect.** The connection is encrypted with TLS 1.3, and each end proves
+a key. A device accepts the one key that the store's location names, so someone
+else who answers at the address learns nothing and is refused. The computer lets
+in the devices that the store's history has, and the device of an open invite or
+pairing. The second reaches its own join request and the marker that says the
+device that made its code is gone, and nothing else in the store.
+
+**What a dishonest one could do.** A dishonest computer can withhold or delete the
+storage, as a provider can. It can also tell a device that history stopped it,
+and the device believes the computer. Carol's phone would then stop for good and delete her saved
+restore code. Her rows and her unsent writes stay on the phone, and the computer
+learns no key by it.
 
 ## Someone with storage credentials but no key
 
@@ -88,7 +109,8 @@ Removing Ben stops what comes next; it can't take back what he has.
   ([Encryption](/docs/encryption#which-key-new-data-uses)).
 - **His storage access is taken back** by provider work: the owner's device
   unshares on Dropbox, OneDrive and iCloud, and on S3 the person deletes his
-  access key in the provider's console ([provider access](/docs/sharing#provider-access)). Until that happens he can
+  access key in the provider's console ([provider access](/docs/sharing#provider-access)). A computer that keeps the
+  store refuses his devices once it has read the removal. Until that happens he can
   still download ciphertext, which he can't open if it's under new keys, and he
   can still delete objects.
 - **He keeps what he had.** Rows, files and keys already on his devices stay

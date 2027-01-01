@@ -553,7 +553,11 @@ async fn a_resumed_restore_protects_no_file_of_a_row_that_does_not_come_back() {
     laptop
         .sync
         .operations()
-        .administer(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
+        .administer(StoreChange::AddDevice {
+            name: "Ana's laptop".into(),
+            replaces: None,
+            keeps: None,
+        })
         .await
         .unwrap();
     for _ in 0..3 {

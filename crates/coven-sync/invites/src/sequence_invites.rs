@@ -37,6 +37,8 @@ pub(crate) enum InviteGrant {
     Account { email: String },
     /// An S3 key the person made in the provider's console for this invite.
     S3Key(S3Credentials),
+    /// The computer that keeps the store lets in whom history admits.
+    KeepingComputer { key: coven_crypto::ComputerKey },
 }
 
 impl InviteGrant {
@@ -46,6 +48,7 @@ impl InviteGrant {
             Self::S3Key(key) => {
                 MemberAccess::S3AccessKey { access_key_id: key.access_key_id.clone() }
             }
+            Self::KeepingComputer { key } => MemberAccess::KeepingComputer { key: *key },
         }
     }
 }
@@ -217,15 +220,15 @@ impl InviteWork {
                 circle,
             },
             // A recovery on S3 records the invite's new key as the member's
-            // access in the same entry; on another provider the member keeps
-            // the account they reach storage with (§13.2, §14.3).
+            // access in the same entry; elsewhere the member keeps the account
+            // or the computer they reach storage with (§13.2, §14.3).
             InviteBinding::Replace { expected } => StoreChange::RecoverMember {
                 member: self.member,
                 expected,
                 keys,
                 access: match &self.access {
                     InviteGrant::S3Key(_) => Some(self.access.member_access()),
-                    InviteGrant::Account { .. } => None,
+                    InviteGrant::Account { .. } | InviteGrant::KeepingComputer { .. } => None,
                 },
                 device,
                 device_name,
@@ -429,8 +432,11 @@ impl Invites {
                         InviteGrant::S3Key(_) => {
                             StorageInvitation::for_account(self.storage.config())?
                         }
+                        InviteGrant::KeepingComputer { .. } => {
+                            StorageInvitation::for_account(self.history.location()?)?
+                        }
                     };
-                    let code = self.invite_code(session, &work, invitation)?;
+                    let code = self.invite_code(session, member, &work, invitation)?;
                     work.state = InviteState::Waiting { code, request: None };
                     self.database.advance_operation(work.update(&record)?).await?;
                     // The next pass looks for the request, then backs off.
@@ -716,15 +722,11 @@ impl Invites {
     fn invite_code(
         &self,
         session: &Session,
+        member: &MemberIdentity,
         work: &InviteWork,
         invitation: StorageInvitation,
     ) -> Result<SecretText, SyncError> {
-        let storage = match &work.access {
-            InviteGrant::Account { .. } => InviteStorage::Account(invitation),
-            InviteGrant::S3Key(credentials) => {
-                InviteStorage::S3 { invitation, credentials: credentials.clone() }
-            }
-        };
+        let expires_at = seconds(work.expires_at)?;
         let store = session
             .history()
             .state
@@ -738,12 +740,33 @@ impl Invites {
             .find(|intro| intro.audience == Audience::Store)
             .ok_or(coven_database::DbError::DamagedDatabase)?
             .key;
+        let storage = match &work.access {
+            InviteGrant::Account { .. } => InviteStorage::Account(invitation),
+            InviteGrant::S3Key(credentials) => {
+                InviteStorage::S3 { invitation, credentials: credentials.clone() }
+            }
+            InviteGrant::KeepingComputer { key } => InviteStorage::OwnComputer {
+                invitation,
+                maker: member.member(),
+                signature: coven_crypto::CodeStatement::sign(
+                    member.keys(),
+                    store.id,
+                    key,
+                    member.member(),
+                    work.device,
+                    work.id,
+                    expires_at,
+                )
+                .signature()
+                .clone(),
+            },
+        };
         let code = InviteCode {
             store: store.id,
             name: store.name.clone(),
             inviter: work.inviter.clone(),
             admits: work.admits(),
-            expires_at: seconds(work.expires_at)?,
+            expires_at,
             invite: work.id,
             member: work.member,
             secret: work.secret()?,

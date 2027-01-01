@@ -384,6 +384,19 @@ pub fn landed_operation(
     })
 }
 
+/// The operation whose open claim may have landed as far as this device
+/// knows: it read no slot that took the claim's place.
+pub fn unread_operation(db: &StoreSql) -> Result<Option<OperationId>, DbError> {
+    Ok(match metadata(db)? {
+        Some(Claim {
+            work: ClaimWork::Operation(id),
+            settlement: ClaimSettlement::Unknown | ClaimSettlement::Retry | ClaimSettlement::Landed,
+            ..
+        }) => Some(id),
+        _ => None,
+    })
+}
+
 /// Whether the open claim is the operation `id`'s.
 pub(crate) fn held_by(db: &StoreSql, id: OperationId) -> Result<bool, DbError> {
     Ok(metadata(db)?.is_some_and(|claim| claim.work == ClaimWork::Operation(id)))

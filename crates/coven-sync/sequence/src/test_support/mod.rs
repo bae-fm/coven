@@ -240,6 +240,7 @@ pub async fn open_history(
         clock.clone(),
         waits.clone(),
         progress.clone(),
+        Arc::new(coven_sync_history::AppliedHistory::unread()),
     )
     .await
     .unwrap();
@@ -568,7 +569,11 @@ impl SequenceGroup {
     pub async fn laptop(&self, ana: &SequenceDevice) -> SequenceDevice {
         let laptop = self.reader(ana).await;
         laptop
-            .land_change(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
+            .land_change(StoreChange::AddDevice {
+                name: "Ana's laptop".into(),
+                replaces: None,
+                keeps: None,
+            })
             .await
             .unwrap();
         laptop

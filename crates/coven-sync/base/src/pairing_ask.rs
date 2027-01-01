@@ -98,6 +98,7 @@ impl PairingAsk {
         match at.place(storage).await? {
             Placed::Ours => Ok(true),
             Placed::Other(found) if InviteEnd::decode(&found).is_ok() => Ok(false),
+            Placed::Ended => Ok(false),
             Placed::Other(_) => Err(SyncError::InvitationChanged),
         }
     }
@@ -129,6 +130,7 @@ impl PairingAsk {
                 match at.place(storage).await? {
                     Placed::Ours => return Ok(PairingCheck::Waiting),
                     Placed::Other(found) => found,
+                    Placed::Ended => return Ok(PairingCheck::Ended),
                 }
             }
             Err(error) => return Err(error.into()),

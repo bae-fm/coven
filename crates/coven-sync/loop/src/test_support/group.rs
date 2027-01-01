@@ -129,6 +129,7 @@ impl Group {
             .administer(coven_format::admin::StoreChange::AddDevice {
                 name: "Ana's laptop".into(),
                 replaces: None,
+                keeps: None,
             })
             .await
             .unwrap();
@@ -554,6 +555,7 @@ impl Device {
             held.ids.clone(),
             held.waits.clone(),
             held.files.clone(),
+            Arc::new(coven_sync_history::AppliedHistory::unread()),
         )
         .await
     }

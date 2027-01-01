@@ -384,7 +384,7 @@ pub fn change_effect(
             replaced.keys_by = writer;
             next.bound_keys.insert(*keys);
         }
-        AddDevice { name, replaces } => {
+        AddDevice { name, replaces, keeps: _ } => {
             if state.devices.contains_key(&writer) {
                 return Err(TargetGone(EntryTarget::Device(writer)));
             }

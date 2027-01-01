@@ -6,6 +6,7 @@
 
 mod cipher;
 mod computer;
+mod computer_access;
 mod confirmation_number;
 mod derivation;
 mod error;
@@ -26,6 +27,7 @@ pub mod custody;
 
 pub use cipher::{FILE_CHUNK_TAG_LEN, SEALED_OBJECT_CHUNK_OVERHEAD};
 pub use computer::{ComputerKey, ComputerKeys};
+pub use computer_access::{AccessKey, AccessKeys, AccessStatement, CodeStatement, KeeperProof};
 pub use confirmation_number::ConfirmationNumber;
 pub use coven_foundation::id_source::CircleId;
 pub use derivation::{DerivedKeys, EncryptionKey};

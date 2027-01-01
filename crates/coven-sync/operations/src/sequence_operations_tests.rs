@@ -427,7 +427,11 @@ async fn a_replaced_device_ends_its_operations() {
     let rename = ben.operations.journal(StoreChange::RenameStore { name: "Ben's".into() }).await;
     let replacement = group.newcomer(ben.identity.clone(), ben.storage.for_device()).await;
     replacement.sequence.unlock().await.unwrap();
-    replacement.operations.register_device("Replacement".into(), Some(ben.device)).await.unwrap();
+    replacement
+        .operations
+        .register_device("Replacement".into(), Some(ben.device), None)
+        .await
+        .unwrap();
     assert!(matches!(ben.operations.pass().await, Err(SyncError::DeviceIdInUse(_))));
     assert_eq!(ben.operations.outcome(rename).await, stopped(DeviceStop::Replaced));
     assert!(ben.database().operations().await.unwrap().is_empty());

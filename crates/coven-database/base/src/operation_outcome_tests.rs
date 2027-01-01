@@ -8,15 +8,21 @@ fn read<T: FromSql>(bytes: &[u8]) -> FromSqlResult<T> {
     T::column_result(ValueRef::Blob(bytes))
 }
 
-/// A stop for good ends a running operation that a write listed landed or
-/// stopped, without knowing its kind, so the type of each kind a write lists
-/// while it runs reads both. An invite is listed only once it has ended.
+/// A stop for good ends a running operation that a write listed landed,
+/// stopped, or stopped with its claim unread, without knowing its kind, so the type of each kind a write lists
+/// while it runs reads each. An invite is listed only once it has ended.
 #[test]
 fn every_kind_reads_the_outcomes_a_stop_writes() {
     let slot = coven_merge::Slot::new(7).unwrap();
     let stop = DeviceStop::Removed(Removal::Device);
     let landed = StopOutcome::Landed(slot).encode();
     let stopped = StopOutcome::Stopped(stop).encode();
+    let unread = StopOutcome::StoppedUnread(stop).encode();
+    assert_eq!(read::<ChangeOutcome>(&unread).unwrap(), ChangeOutcome::StoppedUnread(stop));
+    assert_eq!(
+        read::<FreshChangeOutcome>(&unread).unwrap(),
+        FreshChangeOutcome::StoppedUnread(stop)
+    );
     assert_eq!(read::<ChangeOutcome>(&landed).unwrap(), ChangeOutcome::Landed(slot));
     assert_eq!(read::<ChangeOutcome>(&stopped).unwrap(), ChangeOutcome::Stopped(stop));
     assert_eq!(read::<FreshChangeOutcome>(&landed).unwrap(), FreshChangeOutcome::Landed(slot));

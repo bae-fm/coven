@@ -1,7 +1,7 @@
 # Sharing
 
 A store is shared by several people, each with several devices. Someone must be
-allowed to add Dan, and nobody may remove the last admin. There is no server to
+allowed to add Dan, and nobody may remove the last admin. There is nobody to
 ask, so every device reaches the same answer on its own, from the store's
 sequence. This page covers members, roles and devices, how a person's new
 device gets in, how a new person gets in, and removing people.
@@ -47,7 +47,10 @@ store, the Dropbox folder's owner say, can't be removed either, because in
 coven nobody else can take provider access back; that fails with
 `SyncError::StoreOwner`. On OneDrive and CloudKit that is final: neither can
 hand a store to another account. Dropbox can transfer a folder's ownership, but
-coven doesn't use that transfer (bae-fm/coven#237).
+coven doesn't use that transfer (bae-fm/coven#237). Where a computer
+[keeps the store](/docs/storage#a-computer-that-keeps-the-store), neither that
+computer nor the member whose device it is can be removed:
+`OperationRejection::KeepsStore`.
 
 ## How admin changes are made
 
@@ -117,7 +120,8 @@ there after setup, joining and key replacement. Storage access is
 separate: on S3 the person enters their access key, which they keep apart, in a
 password manager say, or the saved entry keeps the key beside the code and
 spares them typing it. On Dropbox and OneDrive the new device signs in to the
-person's own account.
+person's own account. On a store that a computer keeps, the code carries the
+computer's key and addresses, and the new device needs no sign-in.
 
 With one of their devices in hand, the person can skip the code. They open Add
 device on that device (`handle.add_device()`), which shows a *pairing code*
@@ -276,7 +280,9 @@ has an Administrator role that can add and remove participants. Whether a
 OneDrive editor can share further is unverified. Coven doesn't let admins grant
 or revoke, even where the provider would (bae-fm/coven#238). On S3 coven shares
 nothing: `InviteAccess::S3AccessKey` hands over a key made by hand in the
-provider's console ([below](#s3-access-keys)).
+provider's console ([below](#s3-access-keys)). On a store that a computer keeps
+it shares nothing either: with `InviteAccess::KeepingComputer` the computer lets
+Dan's phone send its request by the invite, and lets it in once history has Dan.
 
 An invite expires seven or thirty days after it was made, as the admin chose. Declining, letting
 it expire, or `cancel_invite` takes back the provider access it granted.
@@ -408,7 +414,13 @@ account, keeps an account shared while another member or open invite uses it,
 and reports grants it can't remove alone, such as a parent folder's share or a
 public link, as `PendingReason::AccessRemains`.
 
-These providers can't cut off one device of an account. To lock out a lost
+On a store that a computer keeps, taking access away needs no such work: the
+computer reads the removal from history, ends the connections of Ben's devices
+and refuses them from then on. It tells each one that it was removed, so the
+device stops and its app can say so. The same happens to one lost phone that Ana
+removes, while her other devices stay connected.
+
+Cloud providers can't cut off one device of an account. To lock out a lost
 phone, the person does this; [`ProviderSignOut`](rustdoc:enum:coven::ProviderSignOut)
 tells the app the step for Dropbox, OneDrive and iCloud, and on S3 there is none
 to return, because the phone shares its member's key:
@@ -418,6 +430,7 @@ to return, because the phone shares its member's key:
 | Dropbox, OneDrive | remove the app's access from their account, then sign in again on the devices they keep |
 | iCloud | remove the lost device from their Apple account |
 | S3 | the member makes a new key in the provider's console, replaces their key with it, and deletes the old one there |
+| a computer that keeps the store | nothing: removing the phone cuts it off |
 
 Removal changes no ciphertext or key anyone already has; it stops what comes
 next. Keys the removed member had seen are replaced before new data uses them

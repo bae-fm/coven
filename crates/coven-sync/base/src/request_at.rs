@@ -21,6 +21,9 @@ pub(crate) enum Placed {
     Ours,
     /// Something else is at the path, with these bytes.
     Other(Vec<u8>),
+    /// Nothing is at the path, and the computer that keeps the store takes no
+    /// first request there: the invite or the pairing ended.
+    Ended,
 }
 
 impl RequestAt<'_> {
@@ -35,6 +38,7 @@ impl RequestAt<'_> {
                 let found = storage.read(self.path).await?;
                 Ok(if found == self.request { Placed::Ours } else { Placed::Other(found) })
             }
+            Err(error) if error.failure() == StorageFailure::InviteEnded => Ok(Placed::Ended),
             Err(error) => Err(error.into()),
         }
     }

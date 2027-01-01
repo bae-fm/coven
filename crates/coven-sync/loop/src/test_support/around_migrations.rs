@@ -249,7 +249,11 @@ pub async fn register(device: &Device) {
     device
         .sync
         .operations()
-        .administer(StoreChange::AddDevice { name: "Ana's laptop".into(), replaces: None })
+        .administer(StoreChange::AddDevice {
+            name: "Ana's laptop".into(),
+            replaces: None,
+            keeps: None,
+        })
         .await
         .unwrap();
 }

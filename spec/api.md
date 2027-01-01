@@ -3356,8 +3356,8 @@ impl CovenHandle {
     /// Closing the store while the removal is being published ends it there:
     /// the call fails `Unfinished`, and the deletion stays recorded, as after
     /// a crash. Only this device leaves: the person's restore code and S3 key
-    /// stay. On the computer that keeps the store the store's storage goes too
-    /// (§20.3).
+    /// stay. On the computer that keeps the store the call publishes no
+    /// removal: the store's storage goes too (§20.3).
     pub async fn delete_store(
         &self,
         unsent: IfUnsent,
@@ -4663,7 +4663,7 @@ let moved = handle
 | | `syncing` | 1 while a started connection will plan; 0 from the handle's open until sync starts, and always on a read-only handle |
 | | `held` | 1 while a failure only new credentials, another start, an iCloud account change, an update or a reset can clear holds every pass |
 | | `cooling_until` | while syncing, when the provider cooldown holding every pass ends, in milliseconds since the Unix epoch by the store's clock, rounded up; NULL with no cooldown, and while stopped |
-| `coven_sync_state`: the sync state a status screen shows, in one row (E5, [§19.1](coven.md#191-what-the-app-sees)); computed in the read by coven's own code, never stored | `state` | the state's kind, in snake case: `not_synced`, `syncing`, `waiting_to_sync`, `synced`, `offline`, `offline_with_unsent_changes`, `signed_out`, `no_access`, `storage_full`, `folder_missing`, `clock_wrong`, `update_needed`, `removed`, `needs_reset` or `failed` |
+| `coven_sync_state`: the sync state a status screen shows, in one row (E5, [§19.1](coven.md#191-what-the-app-sees)); computed in the read by coven's own code, never stored | `state` | the state's kind, in snake case: `not_synced`, `syncing`, `waiting_to_sync`, `synced`, `offline`, `offline_with_unsent_changes`, `computer_not_reached`, `signed_out`, `no_access`, `storage_full`, `folder_missing`, `clock_wrong`, `update_needed`, `removed`, `needs_reset` or `failed` |
 | | `last_synced` | when sync last finished, as `coven_sync_status.last_synced` shows it |
 | | `pending` | the pending record that names the state, by its `coven_pending.position`; NULL when the last pass names it, or nothing does |
 | | `detail` | the whole state, read as `SyncState`: what syncing does, what waiting waits for, the provider, the cause with its error's text, the removal or reset and what is unsent |
@@ -4686,7 +4686,7 @@ let moved = handle
 | `coven_operations`: each operation an app's write journaled (§11.4), from that write's commit, and each storage setup, from its journal (§11.6), until a write acknowledges it, in the order they were journaled (E6) | `operation` | its id, read as `i64` for `OperationId` |
 | | `kind` | what it does, read as `OperationKind` |
 | | `outcome` | NULL while it runs; then how it ended, read in the outcome type of its kind (E6): `ChangeOutcome` for `RenameStore`, `SetRole`, `RemoveMember`, `RemoveDevice`, `RenameCircle`, `DeleteCircle`, `AddCircleMember`, `RemoveCircleMember` and `ApproveJoin`; `FreshChangeOutcome` for `CreateCircle` and `ReplaceMemberKeys`; `InviteOutcome` for `Invite`; `StorageSetupOutcome` for `StorageSetup`. A type fails to read an outcome its kinds never end with |
-| | `outcome_kind` | NULL while it runs; then the variant of the outcome it ended with, in snake case: `landed`, `satisfied`, `rejected`, `stopped`, `cancelled`, `undone` or `sharing_refused` |
+| | `outcome_kind` | NULL while it runs; then the variant of the outcome it ended with, in snake case: `landed`, `satisfied`, `rejected`, `stopped`, `stopped_unread`, `cancelled`, `undone` or `sharing_refused` |
 | | `account` | for an invite that ended with a sharing refusal, the address it was to share with; NULL for every other outcome |
 | `coven_members`: every member this device's applied slots name, former ones included | `member` | the member id as canonical UUID text, read as `MemberId` |
 | | `role` | `admin` or `member`, read as `MemberRole` |
@@ -5545,7 +5545,8 @@ loop {
     or the Dropbox App folder. A Dropbox shared folder, a OneDrive folder and
     an S3 bucket hold one store each (below).
   - `setup_own_computer_storage` takes no location. The store's storage is then
-    a folder in the store's directory on this computer (§20.3).
+    a folder in the store's directory on this computer (§20.3). The other
+    devices reach it while the app there serves the store (below).
   - Once a location is recorded, setup reconnects at it, such as after this
     device's credentials were lost. It refuses a different location with
     `LocationChangeUnsupported`; setup does not relocate a store already used by other devices. The
@@ -5609,6 +5610,33 @@ loop {
     meanwhile fails with `SetupRunning`. When a failure that a person clears
     holds that attempt, such as storage refusing permission, the app calls
     `start_sync` once the person has cleared it, and the attempt tries again.
+- *Serving the store* is what the computer that keeps it does for the other
+  devices ([§20.2](coven.md#a-computer-that-keeps-the-store)). The app there calls `start_serving`
+  after setup and at each later open, with sync on or off:
+
+  ```rust
+  let serving = handle
+      .start_serving(ServingOptions {
+          listen: "0.0.0.0:4710".parse()?,
+          addresses: vec!["192.168.1.20:4710".parse()?, "household.example.net:4710".parse()?],
+          name: "Living room Mac".into(),
+      })
+      .await?;
+  ```
+
+  - Codes carry the name and the addresses, so the computer serves the store
+    before its first invite or pairing. Until then `create_invite` and
+    `add_device` fail with `StorageFailure::InvalidConfiguration`.
+  - The restore code from setup, and the saved copy of it, have no address, so
+    another device can't restore from them. Once the computer first serves the
+    store, `restore_code()` returns one that has them: show the person that one
+    ([§13.1](coven.md#131-a-persons-new-device-pairing-and-the-restore-code)).
+  - The app learns the computer's name on the other devices from
+    `storage_config()`, such as for "Can't reach Living room Mac" while the
+    sync state is `ComputerNotReached`.
+  - An invite to such a store takes `InviteAccess::KeepingComputer` (E10).
+    Another provider's store refuses it with
+    `StorageFailure::InvalidConfiguration`.
 - The app calls `authenticate(access)` on the handle before OAuth setup.
   Coven owns the request, checked redirect and code exchange. The builder's
   presenter opens the page and returns the redirect or cancellation; it receives
@@ -6070,7 +6098,7 @@ impl CloudProvider {
     /// Instructions for cutting off a removed device's provider access (§14.2).
     /// This depends on the provider kind, not on a connected account or request.
     /// None on S3, where a member's devices share one key, and on a person's
-    /// own computer, where no provider gave a device access.
+    /// own computer, which cuts a removed device off itself.
     pub fn sign_out(self) -> Option<ProviderSignOut>;
     /// Whether a person signs in to it in a browser (OAuth): Dropbox and
     /// OneDrive.
@@ -6129,16 +6157,41 @@ pub enum StorageConfig {
         zone: String,
     },
     /// A folder in the store's own directory on the computer that keeps the
-    /// store (§20.3). Setup makes the folder and the computer's key pair.
+    /// store (§20.3), which serves it to the other devices. Setup makes the
+    /// folder and the computer's key pair.
     OwnComputer {
-        /// The public key of the computer that keeps the store.
+        /// The public key of the computer that keeps the store. The key alone
+        /// is the location: the same key at another address is the same one.
         key: ComputerKey,
+        /// What the person calls the computer, as `start_serving` gave it
+        /// there; None before the computer first served the store.
+        name: Option<String>,
+        /// Where the computer can be reached, as `start_serving` gave it
+        /// there, and as the computer told this device at its latest
+        /// connection. Empty before the computer first served the store.
+        addresses: Vec<ComputerAddress>,
     },
 }
 
 /// The Ed25519 public key that names a computer that keeps a store (§20.2).
 /// Its text, in `Display` and in JSON, is 64 lowercase hex digits.
 pub struct ComputerKey(/* private */);
+
+/// A host and a port at which a computer that keeps a store can be reached
+/// (§20.2): an IP address or a DNS name. `Display` and `FromStr` write and
+/// read `192.168.1.20:4710`, `[fd00::20]:4710` and `mac.example.com:4710`, and
+/// JSON holds that text. A `SocketAddr` converts into one.
+pub struct ComputerAddress { /* private fields */ }
+
+impl ComputerAddress {
+    /// The host, as `tokio::net::TcpStream::connect` takes it.
+    pub fn host(&self) -> String;
+    pub fn port(&self) -> u16;
+}
+
+/// The text names no host and port: it has no port, port 0, or a name that
+/// DNS can't have.
+pub struct InvalidAddress(/* private */);
 
 /// A Dropbox shared folder's or a OneDrive folder's name and web address,
 /// as the member's account read them at this device's latest connection
@@ -6497,6 +6550,25 @@ pub struct LeaseTooLarge {
     pub size: usize,
 }
 
+/// What the computer that keeps the store says stopped a device (§14.1).
+pub struct ComputerStop {
+    pub kind: ComputerStopKind,
+    /// The slot whose entry stopped it.
+    pub slot: NonZeroU64,
+}
+
+pub enum ComputerStopKind {
+    /// An admin removed the device.
+    DeviceRemoved,
+    /// The device's member was removed, or left.
+    MemberRemoved,
+    /// Another registration took the device's place (§19.3).
+    DeviceReplaced,
+    /// The member's keys were replaced with a pair that the device doesn't
+    /// hold (§12.3).
+    MemberKeysReplaced { member: MemberId },
+}
+
 /// The single storage failure classification used by every app-facing error (Appendix F.5).
 pub enum StorageFailure {
     /// This platform cannot use the selected built-in provider.
@@ -6507,10 +6579,29 @@ pub enum StorageFailure {
     AccessNotGranted { required: OAuthAccess },
     /// Sharing an App-folder store requires relocation, outside this operation.
     DropboxAppFolderNotShareable,
-    /// The store's storage is a folder on the computer that keeps the store,
-    /// and that computer alone reaches it: another device can't connect, and
-    /// nobody can be invited (§20.1).
-    KeepingComputerOnly,
+    /// No address of the computer that keeps the store answered as that
+    /// computer: it is asleep, off, elsewhere, or doesn't serve the store now
+    /// (§6.7, §20.2). This device has a network, which one of the addresses
+    /// showed.
+    ComputerNotReached,
+    /// The computer that keeps the store can't judge this device now, or its
+    /// folder failed the request (§14.2). The answer says nothing of the
+    /// device.
+    ComputerUnavailable,
+    /// The computer with this key serves another store (§20.2).
+    AnotherStore,
+    /// The store's history, as the computer that keeps the store has read it,
+    /// has stopped this device for good (§14.1).
+    Stopped(ComputerStop),
+    /// The history that the computer has read has no admission of this device
+    /// (§13.2, §14.2).
+    NotAdmitted {
+        /// The invite or the pairing has ended too, so none will come.
+        ended: bool,
+    },
+    /// A first join request came after the invite or the pairing ended, so the
+    /// computer that keeps the store created none (§13.2).
+    InviteEnded,
     /// No route to the provider, a timeout, an interrupted response, or a
     /// server failure the provider answered with (§6.7).
     Network,
@@ -7161,8 +7252,8 @@ pub enum CutOffRefusal {
     /// The member whose device this is doesn't hold the store's account, so
     /// their devices don't change sharing. The call can't succeed here.
     NotStoreOwner,
-    /// The store is on S3, where no account is shared. The call can't
-    /// succeed.
+    /// The store is on S3, or a computer keeps it, where no account is shared.
+    /// The call can't succeed.
     NoAccountShared,
 }
 
@@ -7187,6 +7278,61 @@ pub enum OperationRejection {
     /// CloudKit can't hand a store to another account, and coven doesn't use
     /// Dropbox's ownership transfer (bae-fm/coven#237).
     StoreOwner,
+
+    /// The device is the computer that keeps the store, or the member is the
+    /// one whose device it is: removing either would end each member's storage
+    /// (§10.1).
+    KeepsStore,
+}
+
+/// How the app has this computer serve a store that it keeps (§20.2).
+pub struct ServingOptions {
+    /// The address and port to listen on. Port 0 takes a free one, which
+    /// `Serving::listening` tells.
+    pub listen: SocketAddr,
+    /// The addresses at which devices reach this computer, at least one. Codes
+    /// carry them, and each device hears them when it connects.
+    pub addresses: Vec<ComputerAddress>,
+    /// What the person calls this computer: 1 to 255 bytes with no control
+    /// characters.
+    pub name: String,
+}
+
+/// How this computer serves a store now.
+pub struct Serving {
+    pub listening: SocketAddr,
+    pub addresses: Vec<ComputerAddress>,
+    pub name: String,
+}
+
+/// Why a serving call failed.
+pub enum ServingError {
+    /// This device isn't the computer that keeps the store.
+    NotKeeping,
+    /// The server can't start.
+    NotServing(NotServing),
+    /// The server ended while the call ran, as when the store closes.
+    Ended,
+    /// The store's history, its settings or its custody can't be read.
+    Sync(SyncError),
+}
+
+/// Why the server can't start.
+pub enum NotServing {
+    /// Another program listens on the port.
+    PortInUse,
+    /// This computer doesn't have the address to listen on.
+    AddressNotHere,
+    /// The system doesn't let the app listen on the port.
+    PortDenied,
+    /// The computer's name is empty, too long or has control characters.
+    InvalidName(Arc<StorageError>),
+    /// The app gave no address at which devices reach this computer.
+    NoAddress,
+    /// The store's folder or this computer's key can't be used.
+    Storage(Arc<StorageError>),
+    /// The system refused to listen for another reason.
+    System(Arc<io::Error>),
 }
 
 /// The lower-slot event that permanently excluded a writes slot (§14.1).
@@ -7248,13 +7394,29 @@ impl CovenHandle {
     /// Has this computer keep the store: its storage is a folder in the
     /// store's own directory (§20.3). The first setup makes the folder and the
     /// key pair that names the computer. A reconnect uses both, and a folder
-    /// that is gone fails with `ContainerNotFound`. No other device reaches the
-    /// storage, and nobody can be invited: `KeepingComputerOnly`.
+    /// that is gone fails with `ContainerNotFound`. On another device, and on a
+    /// computer that lost its key, the call fails with
+    /// `LocationChangeUnsupported`.
     /// `on_progress` is called on this task with each step (E5).
     pub async fn setup_own_computer_storage(
         &self,
         on_progress: impl Fn(Progress<StorageSetupStep>),
     ) -> Result<StorageSetup, StorageSetupError>;
+
+    /// Serves the store to its members' devices from this computer, which
+    /// keeps it, until `stop_serving` or the store closes (§20.2). A call while
+    /// the store is served at the same listening address changes the name and
+    /// the addresses, and leaves open connections. With another listening
+    /// address the running server stops first, and a call that then fails
+    /// leaves the store unserved.
+    pub async fn start_serving(&self, options: ServingOptions) -> Result<Serving, ServingError>;
+
+    /// Stops serving the store: each connection ends, and the call returns
+    /// once they have. On a store that isn't served it does nothing.
+    pub async fn stop_serving(&self) -> Result<(), ServingError>;
+
+    /// How this computer serves the store now; None while it doesn't.
+    pub fn serving(&self) -> Option<Serving>;
 
     /// Cancels the storage setup running on this store (§11.6), from the
     /// moment its call starts: before its point of no return it undoes what
@@ -7407,6 +7569,14 @@ pub enum SyncFailure {
     Removed(Removal),
     /// Another copy uses this device's id; this copy sends nothing more (§19.3).
     DeviceIdInUse(DeviceIdEvidence),
+    /// This member's keys were replaced with a pair this device doesn't hold,
+    /// as the computer that keeps the store told it (§12.3).
+    MemberKeysReplaced {
+        member: MemberId,
+        /// The device that wrote the replacement, where this installation has
+        /// applied it.
+        by: Option<ReplacingDevice>,
+    },
     /// The provider refused or failed a request.
     Storage(Arc<StorageError>),
     /// The pass finished, but this work of coven's own failed its last
@@ -7460,9 +7630,9 @@ pub struct ClosedSyncStatus {
 
 /// The sync state (§19.1). With several candidates, the first of `Removed`,
 /// `NeedsReset`, `UpdateNeeded`, `SignedOut`, `NoAccess`, `FolderMissing`,
-/// `ClockWrong`, `StorageFull`, `OfflineWithUnsentChanges`, `Offline`,
-/// `Failed`, `Syncing`, `WaitingToSync`, `Synced` shows; `NotSynced` comes
-/// before them all.
+/// `ClockWrong`, `StorageFull`, `ComputerNotReached`,
+/// `OfflineWithUnsentChanges`, `Offline`, `Failed`, `Syncing`,
+/// `WaitingToSync`, `Synced` shows; `NotSynced` comes before them all.
 pub enum SyncState {
     /// No storage location is recorded on this device.
     NotSynced,
@@ -7485,6 +7655,10 @@ pub enum SyncState {
     /// Offline, and the send queue holds a write or the upload queue a bound
     /// file with bytes to send.
     OfflineWithUnsentChanges(SyncCause),
+    /// The last pass got no answer from the computer that keeps the store: it
+    /// is off, asleep, not serving, or not on a network this device reaches
+    /// (§6.7). The recorded location has its name.
+    ComputerNotReached { cause: SyncCause, unsent: UnsentWork },
     /// A location is recorded, but this device holds no credentials for it
     /// (no cause), or storage refused them.
     SignedOut { provider: CloudProvider, cause: Option<SyncCause> },
@@ -7651,6 +7825,7 @@ pub enum StatusFailure {
     UpdateRequired(RequiredUpdate),
     Removed(Removal),
     DeviceIdInUse(DeviceIdEvidence),
+    MemberKeysReplaced { member: MemberId, by: Option<ReplacingDevice> },
     Storage(StorageFailure),
     Operation(PendingRecord),
     Audience(PendingRecord),
@@ -7963,6 +8138,10 @@ pub enum ChangeOutcome {
     /// and for a copy of this installation, the other copy may land it
     /// (§14.1, §19.3).
     Stopped(DeviceStop),
+    /// The computer that keeps the store told this device that it stopped for
+    /// good, while a slot that this device can no longer read may hold the
+    /// operation's entry. The other devices show whether it landed (§14.1).
+    StoppedUnread(DeviceStop),
 }
 
 /// How an admin change an app's write journaled ended, for the kinds
@@ -7973,6 +8152,7 @@ pub enum FreshChangeOutcome {
     Landed(Slot),
     Rejected(OperationRejection),
     Stopped(DeviceStop),
+    StoppedUnread(DeviceStop),
 }
 
 /// How an invite ended, the kind `Invite`: `coven_operations` lists an
@@ -9207,8 +9387,8 @@ impl CovenHandle {
     /// grant of the lost device may have landed after it (§20.9). Local: it
     /// records no entry, since any one of the owner's devices acting is
     /// enough. Needs the connection (`NoStorage`). Fails with
-    /// `CutOffRefused` naming why: `NoAccountShared` on S3, `NotStoreOwner`
-    /// on a device that isn't of the member whose account holds the store
+    /// `CutOffRefused` naming why: `NoAccountShared` on S3 and on a store that
+    /// a computer keeps, `NotStoreOwner` on a device that isn't of the member whose account holds the store
     /// (`holds_store`), and `DeviceNotGone` for a device not gone for good,
     /// which a later pass may change. While a request to one of those
     /// accounts runs it fails with `DbError::ProviderRequestRunning`,
@@ -9332,7 +9512,10 @@ pub enum MemberAccess {
     S3AccessKey { access_key_id: String },
     /// The member reaches the storage on the computer that keeps the store:
     /// no account and no key stands for them (§20.1).
-    KeepingComputer,
+    KeepingComputer {
+        /// The computer's public key, which is the store's location.
+        key: ComputerKey,
+    },
 }
 
 impl MemberAccess {
@@ -9922,7 +10105,8 @@ pub struct CodeMetadata {
     /// The code's provider location and account label, without credentials or share tokens.
     pub location: StorageConfig,
     /// Sign-in request for this code: the location's Dropbox access level or
-    /// OneDrive's scopes; None for S3 and CloudKit.
+    /// OneDrive's scopes; None for S3, CloudKit and a computer that keeps the
+    /// store.
     pub oauth_access: Option<OAuthAccess>,
     /// Whether the code holds an S3 key, so the device asks for none: every S3
     /// invite does, and an S3 pairing's QR code. No restore code a person
@@ -10268,6 +10452,9 @@ pub enum InviteAccess {
     /// secret; the invite names its id (§14.3). A device holding no S3 key
     /// fails the call with `StorageFailure::InvalidConfiguration`.
     HeldS3AccessKey,
+    /// A store that a computer keeps: the computer lets the person in by the
+    /// store's history, with no account and no key to give (§14.2).
+    KeepingComputer,
 }
 
 /// How long an invite stays open after it is made (§13.2).

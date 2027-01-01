@@ -145,6 +145,9 @@ pub enum InviteAccess {
     /// The S3 key this device connects with, which coven reads from its
     /// custody, so the secret never reaches the app (§14.3).
     HeldS3AccessKey,
+    /// The computer that keeps the store lets the person in by the store's
+    /// history, with no account and no key to give (§14.2).
+    KeepingComputer,
 }
 
 /// How long an invite stays open after it is made, by the inviting

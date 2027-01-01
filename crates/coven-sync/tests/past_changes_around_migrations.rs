@@ -103,7 +103,7 @@ async fn joined_from(
     laptop
         .sync
         .operations()
-        .administer(StoreChange::AddDevice { name: "laptop".into(), replaces: None })
+        .administer(StoreChange::AddDevice { name: "laptop".into(), replaces: None, keeps: None })
         .await
         .unwrap();
     laptop.sync.pass().await.unwrap();

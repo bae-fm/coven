@@ -19,7 +19,7 @@ This document gives every byte coven writes to storage, and every code a person
 carries. [coven.md](coven.md) says what each object is for; this document says
 exactly how it is laid out.
 
-**How to read references.** A section sign (§) refers to coven.md. D1 to D14 are
+**How to read references.** A section sign (§) refers to coven.md. D1 to D15 are
 this document's sections; the code, api.md and coven.md cite them by those
 numbers, so the numbers never change. They are not coven.md's Appendix D, whose
 parts are written with a dot (D.1 to D.6) and always as "Appendix D".
@@ -76,6 +76,7 @@ spaces only separate fields for reading. Example times are UTC.
 - [D12 Files](#d12-files)
 - [D13 Codes](#d13-codes)
 - [D14 What the fixtures pin](#d14-what-the-fixtures-pin)
+- [D15 The connection to a keeping computer](#d15-the-connection-to-a-keeping-computer)
 - [What's proved](#whats-proved)
 
 ---
@@ -275,7 +276,7 @@ reads.
 | `Unique` | `terms:[text] \| predicate:Option<text>` | Nonempty terms. Each term is a column or an expression, as written. Terms and predicates use `text`, not `name`. |
 | `ColumnValue` | `value:Value \| parents:map<ForeignKey, Parent>` | A cell's value, and the parent each reference through it names. |
 | `MemberKeys` | `signing:SigningKey \| sealing:SealingKey` | A member's public pair, independent of `MemberId`. |
-| `MemberAccess` | `0 \| account:text`, `1 \| access_key_id:text`, or `2` | A provider account, the public id of an S3 key made in the provider's console, or the computer that keeps the store. Each text at most 1,024 UTF-8 bytes. |
+| `MemberAccess` | `0 \| account:text`, `1 \| access_key_id:text`, or `2 \| key:32 bytes` | A provider account, the public id of an S3 key made in the provider's console, or the Ed25519 public key of the computer that keeps the store. Each text at most 1,024 UTF-8 bytes. |
 
 ### Examples
 
@@ -895,7 +896,7 @@ An admin frame (kind 4) is `change:u8 | fields`.
 | 1 | Admit member | `member:MemberId \| keys:MemberKeys \| role:u8 \| access:MemberAccess \| device:DeviceId \| device_name:name \| person:name \| circle:NewCircle`; only in an admission slot |
 | 2 | Remove member | `member:MemberId` |
 | 3 | Change role | `member:MemberId \| role:u8` |
-| 4 | Add device | `name:name \| replaces:Option<DeviceId>`; registers the writing device, which `replaces` must not name |
+| 4 | Add device | `name:name \| replaces:Option<DeviceId> \| keeps:Option<64 bytes>`; registers the writing device, which `replaces` must not name. `keeps` is the keeper proof of a device on the computer that keeps the store (D15) |
 | 5 | Remove device | `device:DeviceId` |
 | 6 | Create circle | `circle:uuid \| name:name \| breaking_version:u32 \| key:uuid \| key_hash:32 bytes` |
 | 7 | Rename circle | `circle:uuid \| name:name` |
@@ -1030,6 +1031,18 @@ records it.
 provider account, that account holds the store, and the member reaching storage
 through it can't be removed or move to another account: that remove-member, or
 that set-access, is refused (`StoreOwner`).
+
+**The device that keeps the store.** When Set up storage's `access` is a
+computer's key, every member has that same access, and the device that wrote the
+entry keeps the store ([coven.md §10.1](coven.md#101-who-may-do-what)).
+
+- Remove-device of that device, and remove-member of its member, are refused
+  (`KeepsStore`).
+- An add-device with `keeps` is refused unless the signature is valid for that
+  key, the store and the device the entry registers. From its slot on, that
+  device keeps the store.
+- An add-device whose `replaces` names the device that keeps the store, without
+  `keeps`, is refused.
 
 **Invite shares** record the provider account an invite shares the store with
 (§13.2).
@@ -2416,9 +2429,9 @@ with a label that says what it is for.
 A context encodes a list of byte strings as each one's `length:u64 | bytes`.
 
 - It is used as associated data, as HKDF's info, for nonce derivation, for
-  confirmation numbers, and for D9's
+  confirmation numbers, and for the messages signed under D9's
   `coven/object-signature/v1`, `coven/prefix-signature/v1` and
-  `coven/write-header-signature/v1` messages.
+  `coven/write-header-signature/v1` and under D15's labels.
 - A number in a context, such as a section or a chunk's index, is one string of
   its 8 bytes, as a `u64`.
 
@@ -2442,6 +2455,9 @@ the string's length, 8, then the number.
 | `coven/handover/v1` | a pairing's handover's box | below |
 | `coven/own-copy/v1` | a join request's own copy of its circle's key | below |
 | `coven/file-chunk/v1` | a file chunk's associated data | D12 |
+| `coven/computer-access/v1` | a device's statement to the computer that keeps the store | D15 |
+| `coven/computer-code/v1` | the statement of an invite's or a pairing's code | D15 |
+| `coven/computer-keeper/v1` | the keeper proof | D15 |
 
 ### Derived keys
 
@@ -2874,7 +2890,7 @@ more byte says whether a key follows.
 | 1 | Dropbox | `0` for the App folder, or `1 \| namespace_id:text` for a shared folder; then `account_label:Option<text>` |
 | 2 | OneDrive | `drive_id:text \| folder_id:text \| account_label:Option<text>` |
 | 3 | CloudKit | `container:text \| owner:text \| zone:text` |
-| 4 | A computer that keeps the store | `key:32 bytes`, the computer's Ed25519 public key |
+| 4 | A computer that keeps the store | `key:32 bytes \| name:Option<text> \| count:u8 \| addresses`: the computer's Ed25519 public key, its name, and `count` addresses |
 
 - `endpoint` is the URL as it serializes itself: `https://s3.example.net/`, with
   its slash. A reader refuses any other spelling, so a location has one
@@ -2883,6 +2899,13 @@ more byte says whether a key follows.
   for custom settings (Appendix E.3). The names are 0 AWS, 1 GCS, 2 R2,
   3 RustFS, 4 SeaweedFS, 5 Ceph RGW and 6 Versity Gateway.
 - A reader refuses a `key` that is no Ed25519 public key.
+- An address is `host | port:u16`, and the host is `0 | 4 bytes` for an IPv4
+  address, `1 | 16 bytes` for an IPv6 one, or `2 | text` for a name in lowercase.
+  A reader refuses port 0 and a name that DNS can't have.
+- A code carries the computer's name when it is at most 64 bytes long, and the
+  first of its addresses that fit in 320 bytes together. Any one of them leads to
+  the computer, which tells the device its name and the rest (D15). With more, a
+  phone's camera couldn't read the QR code.
 - The account label only tells the person which account it is. It never
   routes or authorizes.
 - A reader checks the location as setup checks one: an empty bucket, a
@@ -2904,15 +2927,26 @@ bits are zero.
 | 10 | response headers | 0 S3, 1 Google |
 | 11 | reads request checksums | 0 no, 1 yes |
 
-**After the location** comes what the code's provider needs, and nothing else. A
-code for a store that a computer keeps ends with the location. Such a store has
-no invite, since another device can't connect to it (§20.2).
+*Example.* "Ana's living room Mac" keeps Household, at `192.168.1.20:4710`,
+`[fd12:3456:789a:1::20]:4710` and `household.example.net:4710`. An invite for
+Dan takes 565 characters, a QR code of version 15 at error correction M, and a
+pairing code takes 469, one of version 13. Ana writes down a restore code of 381
+characters. With the longest name and addresses that a code takes, they are
+1,060, 964 and 876, versions 22, 20 and 19. The saved restore code always fits in
+Block Store's 1,024 bytes (§13.1): as a frame, the longest is 540 bytes.
 
-| Code | S3 | Dropbox | OneDrive | CloudKit |
-| --- | --- | --- | --- | --- |
-| restore | `s3_key:Option<S3Key>` | nothing | nothing | nothing |
-| invite | `s3_key:S3Key` | `shared_with:SharedWith` | `share_token:Option<text> \| shared_with:SharedWith` | `share_url:text` |
-| pairing | `s3_key:Option<S3Key>` | nothing | nothing | nothing |
+**After the location** comes what the code's provider needs, and nothing else.
+
+| Code | S3 | Dropbox | OneDrive | CloudKit | A computer that keeps the store |
+| --- | --- | --- | --- | --- | --- |
+| restore | `s3_key:Option<S3Key>` | nothing | nothing | nothing | `0` |
+| invite | `s3_key:S3Key` | `shared_with:SharedWith` | `share_token:Option<text> \| shared_with:SharedWith` | `share_url:text` | `maker:MemberId \| signature:64 bytes` |
+| pairing | `s3_key:Option<S3Key>` | nothing | nothing | nothing | `1 \| signature:64 bytes` |
+
+`signature` is the maker's signature of the code's statement (D15), which covers
+the code's other fields: for an invite `invite`, `inviting_writer` and
+`expires_at` with `maker`, and for a pairing `pairing`, `showing`, `expires_at`
+and `member`.
 
 `S3Key` is `access_key_id:text | secret_access_key:text`, and neither may be
 empty.
@@ -3021,6 +3055,115 @@ kind, sealed object, file and code. Format 1 includes:
 identical chunk, changes its plaintext at the same path, and changes only the
 cleartext prefix. The first case repeats every byte; the other two use different
 nonce inputs.
+
+**The connection to a keeping computer.** A test in `coven-storage` pins the text
+of each message (D15): every build reads and writes it alike.
+
+---
+
+## D15 The connection to a keeping computer
+
+When a computer of the household keeps a store, the other devices reach its
+storage over a connection to that computer
+([coven.md §20.2](coven.md#202-the-providers-and-signing-in)). The two ends can
+run different builds of coven, so what they say has one form, given here. The
+objects that go over it are the ones of D9 to D12, byte for byte.
+
+### The handshake
+
+The connection is TLS 1.3. Each end shows a raw public key (RFC 7250), an
+Ed25519 one, and proves the private half. The protocol's name, which both ends
+negotiate as ALPN, is `coven-storage/1`; a later form of what follows takes
+another name. The computer shows the key that the store's location names, and the
+device its access key. Neither sends a certificate, and a device resumes no
+earlier session.
+
+### Frames
+
+Inside TLS each end sends *frames*, `kind:u8 | length:u32 | body`:
+
+| Kind | Body | Longest |
+| --- | --- | --- |
+| 1 | a message: JSON, as UTF-8 | 256 KiB |
+| 2 | bytes of an object | 64 KiB |
+
+A frame of another kind, an empty one or a longer one ends the connection, before
+the reader makes room for it.
+
+*Example.* A device asks for the status of Household's slot 41:
+
+```
+01 00 00 00 41   {"Status":{"path":"5d0c8e2a-7b1f-4c3e-9a64-0f2d8b71c3e5/seq/41"}}
+```
+
+### Messages
+
+A message names its variant, and its fields by name. Ids are written as in D10,
+keys and signatures in hex, times as seconds and nanoseconds, and addresses as
+text, `192.168.1.20:4710` or `[fd00::20]:4710`. A reader refuses a field it
+doesn't know.
+
+**The greeting.** The device speaks first, with a *hello*:
+
+| Field | What it says |
+| --- | --- |
+| `store` | the store it wants |
+| `statements` | at most two statements of who connects (below), none for a device that pairs and has no pair of its member's yet |
+| `code` | the statement of the code it joins or pairs by, or null |
+
+The computer answers `Welcome`, with its `name` and `addresses`, or `Refused`, with
+one of the refusals below, and then closes.
+
+**Requests.** After a `Welcome` the device sends one request at a time, and the
+computer answers each. A request with a `length` is followed by that many bytes in
+data frames. That is at most 8 MiB, and at most 64 KiB for the request that a
+code gives its holder.
+
+| Request | Answer |
+| --- | --- |
+| `Create` with `path`, `length` | `Created` with the stored object |
+| `Replace` with `previous`, the object it replaces, and `length` | `Done` |
+| `Status` with `path` | `Status` with the stored object, or null |
+| `Read` with `path` and `range`, two offsets or null | `Reading` with the stored object, then its bytes in data frames |
+| `List` with `prefix` | `Listed` with `objects` and `more`, again until `more` is false |
+| `Delete` with `path` | `Done` |
+| `ResumeUpload` with `path`, `id`, `total`, `confirmed` | `Resumed`, and whether the object is `published` |
+| `SendPart` with the `upload` and `length` | `Done`, once the part is on the disk |
+| `FinishUpload`, as `ResumeUpload` | `Done` |
+| `DeviceUploads` with `device` | `Uploads` with their ids |
+| `EndUpload` with `device`, `id` | `Done` |
+
+Any request can be answered by one of these instead:
+
+- `Refused` with a refusal: the computer did nothing for the request, and closes
+  the connection. A refusal is `AnotherStore`, `Stopped` with its `kind` and
+  `slot`, `NotAdmitted` with `ended`, `InviteEnded`, `NotAllowed` or
+  `Unavailable` (§14.2, Appendix E.13). It can come before the request's bytes
+  have gone out.
+- `Failed`, and the connection goes on: `AlreadyExists`, `Conflict`, `NotFound`,
+  `InvalidRange`, `SessionExpired`, `DiskFull` or `Unavailable`.
+
+The `kind` of a stop is `DeviceRemoved`, `MemberRemoved`, `DeviceReplaced`, or
+`MemberKeysReplaced` with the `member`.
+
+### Signed statements
+
+Each is an Ed25519 signature over a context (D11), which starts with the label.
+
+| Statement | Signed by | Context after the label |
+| --- | --- | --- |
+| who connects, `coven/computer-access/v1` | the member's signing key | `store`, the computer's key, `member`, `device`, the access key that the connection proved |
+| a code, `coven/computer-code/v1` | the signing key of the member who made it | `store`, the computer's key, `member`, `device`, `invite`, `expires_at` |
+| the keeper proof, `coven/computer-keeper/v1` | the computer's private key | `store`, `device` |
+
+- A statement of who connects has `member`, `device`, the public half `signing`
+  and the `signature`. The computer fills in the access key from the handshake,
+  so a statement is valid on connections of that access pair alone.
+- A code's statement has `invite` (an invite's or a pairing's id), the `device`
+  and the `member` that made it, `expires_at` and the `signature`. The computer
+  checks it against each pair that history has bound to that member, since the
+  maker may have replaced theirs after making the code.
+- The keeper proof is the `keeps` field of an add-device entry (D6).
 
 ---
 

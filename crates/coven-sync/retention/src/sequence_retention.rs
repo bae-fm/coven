@@ -248,7 +248,7 @@ impl Retention {
         for path in paths {
             self.waits.forget_presence(&path);
         }
-        session.forgot(&forgotten);
+        self.history.forgot(session, &forgotten);
         Ok(())
     }
 

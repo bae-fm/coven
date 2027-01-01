@@ -2,6 +2,7 @@
 //! handles and the session, applying a slot, reloading floors and snapshots,
 //! the retry records, and slot 1's creation.
 
+mod applied_history;
 mod creation;
 mod operation_state;
 mod saved_code;
@@ -12,6 +13,7 @@ mod slot_reads;
 #[doc(hidden)]
 pub use sequence_history::test_support;
 
+pub use applied_history::AppliedHistory;
 pub use creation::{decide_creation, Creation, NewCircle};
 pub use operation_state::OperationState;
 pub use saved_code::{
