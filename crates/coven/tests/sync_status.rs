@@ -236,9 +236,10 @@ async fn one_refused_file_upload_leaves_the_passes_alone() {
     // The refused upload's backoff passes as the test moves the clock to
     // its end.
     network.end_wait(upload_wait(&ana.handle, photo, |_| true).await);
-    wait_for_sent(&ana.handle).await;
-    state(ana, |state| *state == SyncState::Synced).await;
+    wait_for_uploads(ana).await;
     assert!(file_stored(ana, photo).await);
+    // The completion is a write, which the next pass sends.
+    state(ana, |state| *state == SyncState::Synced).await;
     let file = ana.handle.file_ref(photo).await.unwrap();
     let FilePlace::Cloud { location, .. } = file.place() else { unreachable!("stored") };
     let path = location.path(ana.store);
