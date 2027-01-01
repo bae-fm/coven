@@ -46,9 +46,9 @@ pub enum TransferEnd {
     /// an upload's pending record, a pin's call.
     Failed,
     /// A hold stopped it before it finished, and nothing failed: a metered
-    /// network, and for an upload also the pause, or a self-replacement
-    /// pausing writes. It starts again once the hold ends (§12.3, §17.8,
-    /// §17.9).
+    /// network, for a download also a connection that is coming, and for an
+    /// upload also the pause, or a self-replacement pausing writes. It starts
+    /// again once the hold ends (§12.3, §17.8, §17.9).
     Held,
     /// Whatever moved its bytes dropped it before it ended, as a pin's
     /// caller does that drops the call.

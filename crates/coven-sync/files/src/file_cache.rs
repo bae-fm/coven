@@ -27,8 +27,10 @@ impl Files {
     /// whose record goes, or leaves its stored bytes, while they download
     /// (`NoLongerStored`). While the network is metered and the app moves
     /// files only on unmetered networks, the downloads wait before asking
-    /// storage for bytes (§17.8). The computer that keeps the store has each
-    /// file already, and refuses (`StoredHere`, §20.3).
+    /// storage for bytes (§17.8). While a connection is coming they wait for
+    /// it too, and fail with `NoStorage` if the attempt ends without one; a
+    /// file that is whole here needs none (§17.7). The computer that keeps
+    /// the store has each file already, and refuses (`StoredHere`, §20.3).
     pub async fn prepare_pin(&self, files: &[FileRef]) -> Result<PreparedPin, FileReadError> {
         self.inner.check_open()?;
         if let Some(file) = files.first() {
@@ -38,11 +40,17 @@ impl Files {
         }
         let (mut copies, mut kept) = (Vec::new(), Vec::new());
         let mut waiting = files.to_vec();
+        let mut again = false;
         loop {
-            // A metered network the app keeps files off holds the downloads
-            // (§17.8): the wait holds no lock, so a connection change or the
-            // store's close goes on meanwhile. A file whose download it
-            // stopped starts again here; the ones done stay done.
+            // A metered network the app keeps files off, or a connection that
+            // is coming, holds the downloads (§17.8): the waits hold no lock,
+            // so a connection change or the store's close goes on meanwhile.
+            // A file whose download was held starts again here; the ones done
+            // stay done. The first round waits for no connection, since a
+            // file that is whole here needs none.
+            if std::mem::replace(&mut again, true) {
+                self.inner.settled().await?;
+            }
             self.inner.read_unmetered_only().await?;
             self.inner.until_downloads_unheld().await?;
             let _pins = self.inner.pins.lock().await;

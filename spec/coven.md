@@ -10751,10 +10751,11 @@ keeps the place until it ends.
   and the covers on screen wait, showing their plain tile, then load as it
   connects. Where a computer keeps the store, the app calls `computer_needed` as
   the person plays a track, and a connection that backs off tries at once (§6.7).
-  Status (§17.6) waits and fails the same way. Uploads and pins
-  don't wait inside an attempt, which would hold the locks a connection change
-  takes: they fail with `NoStorage`, and their failure waits for the next
-  connection (§17.9).
+  Status (§17.6) waits and fails the same way. A pin (§17.8) waits for a
+  connection too, but not inside its attempt, which holds the locks a
+  connection change takes: the attempt stops before it asks storage, and the
+  pin waits holding none of them. Uploads don't wait: they fail with
+  `NoStorage`, and their failure waits for the next connection (§17.9).
 
 **No key yet.** A file key travels inside its record. If the audience key needed
 to read that record hasn't arrived, the write or snapshot holding it waits with
@@ -10903,6 +10904,14 @@ can't be a step itself.
   wants them drops the call. Bytes already here are copied without waiting.
   Which files a prepare is downloading stays in `coven_downloading`, so one
   waiting lists none.
+- **A connection that is coming holds the download too.** Ana's app opens and
+  prepares a pin while the store is still connecting to storage; failing there
+  would mark the pin failed only because it asked early. So a prepare that has
+  to ask storage for bytes while a connection is coming (§17.7) waits, with no
+  failure recorded. Once storage is connected it downloads. If the attempt ends
+  with no storage, the prepare fails with `NoStorage`, as a failed download
+  does, and if the store closes, with `StoreClosed`. A file that is whole here
+  needs no connection and does not wait for one.
 
 **Unpinning** is a step of a write (§4). Ben's music app marks an album as no
 longer offline in the same write that unpins its tracks, so the album's row and
@@ -10937,8 +10946,9 @@ it in a write of its own that ends its request too.
 - **A user's file** is downloaded from storage, as any pin is. Its original is
   never read for the cache (§17.1).
 - **It waits for an unmetered network** as an app's prepare does, when the
-  setting is on (§17.9). One made from coven's own copy asks storage for
-  nothing, so it never waits.
+  setting is on (§17.9), and for a connection that is coming, with no failure
+  recorded; if the attempt ends with no storage, it records `NoStorage`. One
+  made from coven's own copy asks storage for nothing, so it never waits.
 - **Its failures retry by themselves.** Nothing calls again for a pin coven
   keeps, so a failed attempt waits under the shared backoff (§6.7) and tries
   again; one only a person can clear waits, as an upload's does (§17.9), for
@@ -11042,8 +11052,8 @@ record whole, which says only once fetched whether it holds the bytes, so it
 moves as the fetched record is read. Ben's pin of an album fails on track 9,
 and his app's bar must not count track 9's bytes, which never came. So when a
 file's download ends, the watch says how: finished, its whole copy checked and
-waiting for the pin's write; failed; held by a metered network; or dropped, its
-prepare's caller having stopped waiting. Track 9's ends failed. Like
+waiting for the pin's write; failed; held by a metered network or a connection
+that is coming; or dropped, its prepare's caller having stopped waiting. Track 9's ends failed. Like
 `coven_downloading`, the watch is memory only.
 
 Ana's app restarts after the provider confirmed two upload parts and her cache
@@ -19600,7 +19610,7 @@ the constraint or foreign key (§9, §15.1, §15.2, Appendix A).
 |---|---|---|
 | sync state | not synced, syncing, waiting to sync, synced, offline, offline with unsent changes, the keeping computer not reached, signed out, no access to storage, storage full, storage folder missing, update needed, removed, device needs reset, clock wrong, or failed; the first of them by the order below when several hold | §19.1 |
 | `LastPass` | how the last pass ended: synced, offline, blocked at a slot with a reason, or failed | §6.4, F.5 |
-| `NoStorage` | no storage is connected and none is coming: sync is stopped or none is set up; a read or status call waits while a connection is coming | §17.6, §17.7 |
+| `NoStorage` | no storage is connected and none is coming: sync is stopped or none is set up; a read, pin or status call waits while a connection is coming | §17.6, §17.7, §17.8 |
 | `Storage` | a network or provider failure, kept with the provider's category | §17.7 |
 | `FileUnavailable(FileMissingReason)` | storage confirms nothing at the path a file's record names (`Lost`), the source of a file this device uploads failed (`Source`), or the computer that keeps the store can't read its person's original (`Original`) | §17.6, §17.7, §17.9, §20.3 |
 | `DeviceOnly` | a file is on one device only: its status, except on the device that uploads it; the error a read returns on any other device; and the error a pin returns on every device, the one that has the file included | §17.3, §17.6, §17.7, §17.8 |

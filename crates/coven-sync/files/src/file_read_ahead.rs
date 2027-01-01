@@ -99,7 +99,7 @@ impl<M: FilesMode> UploadedFile<M> {
             let ChunkStep::Read(end, _) =
                 self.chunks(index, last, ChunkDestination::Cache(None)).await?
             else {
-                unreachable!("only a pin's download waits for the network")
+                unreachable!("only a pin's download is held")
             };
             index = end + 1;
             reached.store((index * chunk).min(self.header.size()), Ordering::SeqCst);

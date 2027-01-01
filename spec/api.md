@@ -8877,9 +8877,9 @@ pub enum TransferEnd {
     /// an upload's pending record, a pin's call.
     Failed,
     /// A hold stopped it before it finished, and nothing failed: a metered
-    /// network, and for an upload also the pause, or a self-replacement
-    /// pausing writes. It starts again once the hold ends (§12.3, §17.8,
-    /// §17.9).
+    /// network, for a download also a connection that is coming, and for an
+    /// upload also the pause, or a self-replacement pausing writes. It starts
+    /// again once the hold ends (§12.3, §17.8, §17.9).
     Held,
     /// Whatever moved its bytes dropped it before it ended, as a pin's
     /// caller does that drops the call.
@@ -9271,7 +9271,10 @@ impl CovenHandle {
     /// here needs no call: the write switching it to the cloud pins it, and
     /// coven makes that pin itself. While the network is metered and the
     /// app moves files only on unmetered networks (E7), it waits before each
-    /// request to storage until that ends; dropping it cancels. A prepare
+    /// request to storage until that ends; dropping it cancels. While a
+    /// storage connection is coming it waits for it too, before it asks for
+    /// bytes, and fails with `NoStorage` when the attempt ends without one
+    /// (§17.7). A prepare
     /// that stops, dropped or ended by a crash, keeps the bytes it
     /// downloaded of each file, apart from the cache, and the next prepare
     /// of the file continues from them; the app's unpin of the file ends

@@ -152,7 +152,7 @@ struct FilesInner<M: FilesMode = Writer> {
     /// How many pins' downloads wait for the network now, for a test.
     #[cfg(test)]
     pub(crate) held_downloads: tokio::sync::watch::Sender<usize>,
-    /// How many reads wait for a coming connection now, for a test.
+    /// How many reads and pins wait for a coming connection now, for a test.
     #[cfg(any(test, feature = "test-utils"))]
     reads_awaiting_connection: tokio::sync::watch::Sender<usize>,
     /// How many reads have found another read of the same stored bytes
@@ -777,7 +777,8 @@ impl FilesInner {
     }
 }
 /// A wait counted in a test's count of such waits while it waits: a pin's
-/// download waiting for the network, or a read for a coming connection.
+/// download waiting for the network, or a read or a pin for a coming
+/// connection.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) struct Waiting<'a>(&'a tokio::sync::watch::Sender<usize>);
 

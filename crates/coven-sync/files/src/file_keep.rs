@@ -23,9 +23,9 @@ use std::sync::Arc;
 enum Kept {
     /// The pin is made, in the write that ended its request.
     Made,
-    /// A metered network the app keeps files off held its download (§17.8),
-    /// or a connection change stopped it: nothing was made, and nothing
-    /// failed.
+    /// A metered network the app keeps files off, or a connection that is
+    /// coming, held its download (§17.8), or a connection change stopped it:
+    /// nothing was made, and nothing failed.
     Held,
     /// Its request ended in a write since it was read, by the app's unpin or
     /// the file leaving: nothing was made.
@@ -76,9 +76,10 @@ impl FilesInner {
                 // The write making the pin ended its request, or a write
                 // since the read above did.
                 Ok(Kept::Made | Kept::Ended) => self.ended_here(&request),
-                // A metered network the app keeps files off, or a connection
-                // change, holds it; the upload worker runs again as the
-                // network or the setting changes, or the change ends (§17.8).
+                // A metered network the app keeps files off, a connection
+                // that is coming or a connection change holds it; the upload
+                // worker runs again as the network or the setting changes, or
+                // the attempt or the change ends (§17.8).
                 Ok(Kept::Held) => {}
                 // The file left the bytes while they downloaded: the write
                 // taking it off them ended the request, and nothing was kept.
@@ -113,8 +114,8 @@ impl FilesInner {
     }
 
     /// Make the cache copy: from coven's copy while the request keeps one,
-    /// or else downloaded; `None` when a metered network held the download,
-    /// or a connection change stopped it.
+    /// or else downloaded; `None` when a metered network or a connection that
+    /// is coming held the download, or a connection change stopped it.
     async fn keep(
         self: &Arc<Self>,
         file: &FileRef,

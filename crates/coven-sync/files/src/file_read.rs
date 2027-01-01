@@ -340,14 +340,17 @@ impl<M: FilesMode> FileStream<M> {
 }
 impl FilesInner {
     /// A pin's whole copy of the stored file, downloaded as `keep_whole`
-    /// assembles it (§17.8), or `None` when a metered network the app keeps
-    /// files off stopped it before a request to storage: nothing failed.
+    /// assembles it (§17.8), or `None` when it is held before a request to
+    /// storage, by a metered network the app keeps files off or by a
+    /// connection that is coming: nothing failed.
     pub(crate) async fn download_whole(
         self: &Arc<Self>,
         file: FileRef,
     ) -> Result<Option<CacheReservation>, TransferError> {
         // An empty file's header is its whole object, which opening reads.
-        if file.size() == 0 && self.downloads_held() {
+        if file.size() == 0
+            && (self.downloads_held() || matches!(self.storage_state(), StorageState::Connecting))
+        {
             return Ok(None);
         }
         UploadedFile::open(self.clone(), file, false, None).await?.keep_whole().await
@@ -389,7 +392,8 @@ impl<M: FilesMode> UploadedFile<M> {
     /// it alone (§17.7). An empty file's header is the whole object, so it
     /// is checked here, waiting for a connection that is coming when
     /// `wait_for_connection`, which a pin's download, holding the pins' lock,
-    /// leaves off. The open file holds `place` until it drops.
+    /// leaves off: `download_whole` holds it instead. The open file holds
+    /// `place` until it drops.
     pub(crate) async fn open(
         owner: Arc<FilesInner<M>>,
         file: FileRef,
@@ -548,7 +552,7 @@ impl<M: FilesMode> UploadedFile<M> {
                 here,
             }));
             let ChunkStep::Read(end, chunks) = self.chunks(index, last, destination).await? else {
-                unreachable!("only a pin's download waits for the network")
+                unreachable!("only a pin's download is held")
             };
             for (number, chunk) in chunks.into_iter().enumerate() {
                 let plain = chunk.plaintext;
@@ -604,23 +608,24 @@ impl<M: FilesMode> UploadedFile<M> {
             .await?
             .map(|bytes| self.open_chunk(first, bytes));
         let header = self.cached_header().await?;
+        let fetches = !matches!(cached, Some(Ok(_))) || header != CachedHeader::Checked;
         // A pin's download asks storage for nothing while a metered network
         // holds it; what is here already it still takes (§17.8).
-        if matches!(destination, ChunkDestination::WholeFile { .. })
-            && (!matches!(cached, Some(Ok(_))) || header != CachedHeader::Checked)
+        if fetches
+            && matches!(destination, ChunkDestination::WholeFile { .. })
             && self.owner.downloads_held()
         {
             return Ok(ChunkStep::Held);
         }
-        // Only a fetch needs storage: a read the cache serves goes on, and
-        // one that must fetch waits while a connection is coming. A pin's
-        // download holds the pins' lock and fails instead: its failure waits
-        // for a new connection.
-        if matches!(destination, ChunkDestination::Cache(_))
-            && !(matches!(cached, Some(Ok(_))) && header == CachedHeader::Checked)
-            && matches!(self.owner.storage_state(), StorageState::Connecting)
-        {
-            return Ok(ChunkStep::Connecting);
+        // Only a fetch needs storage: what the cache serves goes on, and a
+        // fetch waits while a connection is coming. A pin's download holds the
+        // pins' lock, which the connection's change takes, so it is held and
+        // its caller waits (§17.7).
+        if fetches && matches!(self.owner.storage_state(), StorageState::Connecting) {
+            return Ok(match destination {
+                ChunkDestination::Cache(_) => ChunkStep::Connecting,
+                ChunkDestination::WholeFile { .. } => ChunkStep::Held,
+            });
         }
         // An unchecked header comes with an uncached chunk zero; any other
         // first read checks it alone (§17.7).
@@ -844,7 +849,8 @@ enum CachedHeader {
 enum ChunkStep {
     /// The chunks from the first asked for through this one.
     Read(u64, Vec<OpenedChunk>),
-    /// A pin's download needs storage, and a metered network holds it.
+    /// A pin's download needs storage, and a metered network or a connection
+    /// that is coming holds it.
     Held,
     /// A read needs storage and a connection is coming: it waits for the
     /// connection outside the cache's lock, which the connection's change

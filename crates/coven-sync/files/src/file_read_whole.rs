@@ -43,8 +43,9 @@ impl UploadedFile {
     /// Assemble this file's whole encrypted cache copy, from cached and
     /// fetched chunks, check its content hash and sync it, under a reserved
     /// name: the copy a pin's write publishes (§17.8). Nothing is kept until
-    /// then. `None` when a metered network the app keeps files off stops it
-    /// before its next request to storage; what it had goes.
+    /// then. `None` when a metered network the app keeps files off, or a
+    /// connection that is coming, holds it before its next request to
+    /// storage; what it had goes.
     pub(crate) async fn keep_whole(&self) -> Result<Option<CacheReservation>, TransferError> {
         // In flight until it ends: finished, failed or held, as what the
         // download came to says, or dropped with this call.
@@ -118,8 +119,9 @@ impl UploadedFile {
         let write = async {
             let mut written = written;
             while let Some(range) = fetched.recv().await {
-                // A metered network the app keeps files off stops the
-                // download before its next request to storage (§17.8).
+                // A hold, a metered network or a connection that is coming,
+                // stops the download before its next request to storage
+                // (§17.8).
                 let (range, _place) = range?;
                 let Some((chunks, fetched)) = range else {
                     return Ok(None);
@@ -187,8 +189,7 @@ impl UploadedFile {
     }
 
     /// Chunks `first..=last` for the whole copy, cached or fetched, and how
-    /// many of their bytes were fetched; `None` when a metered network holds
-    /// the download.
+    /// many of their bytes were fetched; `None` when the download is held.
     async fn whole_range(
         &self,
         first: u64,

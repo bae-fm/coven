@@ -592,6 +592,63 @@ async fn a_metered_network_holds_a_kept_pins_download_but_not_one_from_coven_s_c
     f.close().await;
 }
 
+/// A connection that is coming holds a pin coven keeps that downloads, with no
+/// record and no wait, and it is made once connected (§17.8).
+#[tokio::test]
+async fn a_coming_connection_holds_a_kept_pin_until_connected() {
+    let f = Fixture::new(Provenance::UserProvided).await;
+    f.files.stop_background_for_counts().await;
+    let song = kept_original(&f, "song", &vec![62; CHUNK]).await;
+    f.drain().await;
+    f.files.set_storage(None, std::future::ready(Ok(()))).await.unwrap();
+    let coming = f.files.expect_connection();
+    held_while_connecting(&f, song).await;
+    f.files.set_storage(Some(f.storage.clone()), std::future::ready(Ok(()))).await.unwrap();
+    drop(coming);
+    f.files.inner.keep_pinned().await.unwrap();
+    assert!(pinned(&f, song).await);
+    f.close().await;
+}
+
+/// A pin coven keeps that a connection attempt held records that there is no
+/// storage once the attempt ends without one (§17.8).
+#[tokio::test]
+async fn a_kept_pin_held_while_connecting_records_no_storage_once_the_attempt_ends() {
+    let f = Fixture::new(Provenance::UserProvided).await;
+    f.files.stop_background_for_counts().await;
+    let song = kept_original(&f, "song", &vec![63; CHUNK]).await;
+    f.drain().await;
+    f.files.set_storage(None, std::future::ready(Ok(()))).await.unwrap();
+    let coming = f.files.expect_connection();
+    held_while_connecting(&f, song).await;
+    drop(coming);
+    f.files.inner.keep_pinned().await.unwrap();
+    assert!(!pinned(&f, song).await);
+    let records = keep_records(&f).await;
+    assert!(
+        matches!(
+            records.as_slice(),
+            [coven_sync_base::PendingRecord {
+                reason: coven_sync_base::PendingReason::NoStorage,
+                ..
+            }]
+        ),
+        "{records:?}"
+    );
+    f.close().await;
+}
+
+/// One attempt at the kept pins while a connection is coming holds `file`'s,
+/// recording nothing.
+async fn held_while_connecting(f: &Fixture, file: FileId) {
+    let from = f.storage.request_trace().len();
+    f.files.inner.keep_pinned().await.unwrap();
+    assert!(!pinned(f, file).await);
+    assert_eq!(reads(f, from), 0);
+    assert!(keep_records(f).await.is_empty());
+    assert!(f.files.inner.database.pin_requests().await.unwrap()[0].retry.is_none());
+}
+
 /// The kept pin's attempts receive the same files as `Keep.reads` describes:
 /// an app file whose copy checks out, one whose copy doesn't, and a user's
 /// file, whose original is moved away first. Whether storage was read
