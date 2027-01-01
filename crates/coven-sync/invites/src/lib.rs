@@ -13,7 +13,7 @@ pub use invites_facet::sequence_invites::expiry::InviteExpiry;
 pub use invites_facet::sequence_invites::{
     invite_operation, RecordedInvite, RecordedInviteStage, RecordedJoiner,
 };
-pub use invites_facet::sequence_invites::{Invite, NewInvite};
+pub use invites_facet::sequence_invites::{Invite, Invitee, NewInvite};
 pub use invites_facet::sequence_join::{ApprovalWaits, JoinOutcome, JoinPoll};
 pub use invites_facet::sequence_pairings::{pairing_status, pairings_opened};
 pub use invites_facet::Invites;

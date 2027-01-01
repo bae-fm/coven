@@ -141,6 +141,7 @@ pub(crate) fn make_invite(
             binding,
             access: grant,
             secret,
+            made_at: now,
             expires_at,
             state: InviteState::Requested,
         };
@@ -358,7 +359,9 @@ pub enum RecordedJoiner {
 
 /// The journal row of `invite`, as `make_invite` journals an invite and
 /// later steps record its state: the invite made by device 1 for an
-/// account, with a fixed secret and an expiry in 2096, and the request as
+/// account, with a fixed secret, made seven days before its expiry in 2096,
+/// for a new person with the member role unless its joiner recovers, and the
+/// request as
 /// coven-format's fixture request with `invite`'s id, member and joiner
 /// (api.md E4).
 #[cfg(any(test, feature = "test-utils"))]
@@ -401,6 +404,7 @@ pub fn invite_operation(invite: RecordedInvite) -> Result<NewOperation, SyncErro
             InviteState::Approving { code: code(), request: request(joiner)?, binding: *claim },
         ),
     };
+    let expires_at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(4_000_000_000);
     let work = InviteWork {
         id: invite.id,
         device: DeviceId(1),
@@ -409,7 +413,8 @@ pub fn invite_operation(invite: RecordedInvite) -> Result<NewOperation, SyncErro
         binding,
         access: InviteGrant::Account { email: "invited@example.com".into() },
         secret: SecretText::new(serde_json::to_string(&[7_u8; 32])?),
-        expires_at: std::time::UNIX_EPOCH + std::time::Duration::from_secs(4_000_000_000),
+        made_at: expires_at - InviteLifetime::SevenDays.duration(),
+        expires_at,
         state,
     };
     Ok(NewOperation {

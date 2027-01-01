@@ -30,6 +30,28 @@ pub async fn passed(handle: &CovenHandle) {
     }
 }
 
+/// The device that keeps the store as `handle`'s app reads it, if one does:
+/// `coven_devices` and `members()` name the same one.
+pub async fn keeping_device(handle: &CovenHandle) -> Option<DeviceId> {
+    let named: Vec<DeviceId> = handle
+        .read(|sql| {
+            Ok::<_, CovenError>(sql.query(
+                "SELECT device FROM coven_devices WHERE keeps_store=1",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let members = handle.members().await.unwrap();
+    let devices = members.into_iter().flat_map(|member| member.devices);
+    let listed: Vec<DeviceId> =
+        devices.filter(|device| device.keeps_store).map(|device| device.id).collect();
+    assert_eq!(listed, named);
+    assert!(named.len() <= 1, "one device keeps the store: {named:?}");
+    named.first().copied()
+}
+
 /// The device of `handle`, as `MemberKeysReplaced` names it when it wrote a
 /// member's new keys (§12.3).
 pub async fn replacer(handle: &CovenHandle) -> ReplacingDevice {

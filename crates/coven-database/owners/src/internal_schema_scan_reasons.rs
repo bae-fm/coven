@@ -234,7 +234,7 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ) => Some("the requested files, which the statement's one JSON parameter lists"),
         (
             "members.rs",
-            "SELECT m.member,m.signing,m.sealing,m.role,m.removed,m.access,m.joined_circle,m.joined_person,m.keys_by, d.device,d.name,d.state, (SELECT x.member FROM _coven_devices x WHERE x.device=?1) FROM _coven_members m LEFT JOIN _coven_devices d ON d.member=m.member WHERE m.removed=0 ORDER BY m.member,d.device",
+            "SELECT m.member,m.signing,m.sealing,m.role,m.removed,m.access,m.joined_circle,m.joined_person,m.keys_by, d.device,d.name,d.state,d.keeps_store, (SELECT x.member FROM _coven_devices x WHERE x.device=?1) FROM _coven_members m LEFT JOIN _coven_devices d ON d.member=m.member WHERE m.removed=0 ORDER BY m.member,d.device",
             "m",
         ) => Some("the member list returns every current member"),
         (

@@ -242,6 +242,9 @@ pub fn change_effect(
                 return Err(NotAllowed);
             }
             next.members.get_mut(author).expect("active author").access = Some(access.clone());
+            if let coven_format::MemberAccess::KeepingComputer { .. } = access {
+                next.keeper = Some(writer);
+            }
         }
         RenameStore { name } => {
             let store = next.store.as_mut().expect("authorized store");
@@ -384,7 +387,7 @@ pub fn change_effect(
             replaced.keys_by = writer;
             next.bound_keys.insert(*keys);
         }
-        AddDevice { name, replaces, keeps: _ } => {
+        AddDevice { name, replaces, keeps } => {
             if state.devices.contains_key(&writer) {
                 return Err(TargetGone(EntryTarget::Device(writer)));
             }
@@ -402,6 +405,10 @@ pub fn change_effect(
                 writer,
                 StoreDevice { member: *author, name: name.clone(), state: DeviceState::Active },
             );
+            // `History::validate` checked the proof.
+            if keeps.is_some() {
+                next.keeper = Some(writer);
+            }
         }
         RemoveDevice { device } => {
             let target =

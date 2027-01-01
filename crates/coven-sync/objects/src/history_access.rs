@@ -17,15 +17,10 @@ impl History {
         change: &StoreChange,
     ) -> Result<(), OperationRejection> {
         match change {
-            StoreChange::RemoveMember { member }
-                if self
-                    .keeper
-                    .and_then(|keeper| self.state.devices.get(&keeper))
-                    .is_some_and(|keeper| keeper.member == *member) =>
-            {
+            StoreChange::RemoveMember { member } if self.state.keeps_store(member) => {
                 Err(OperationRejection::KeepsStore)
             }
-            StoreChange::RemoveDevice { device } if self.keeper == Some(*device) => {
+            StoreChange::RemoveDevice { device } if self.state.keeper == Some(*device) => {
                 Err(OperationRejection::KeepsStore)
             }
             StoreChange::AddDevice { keeps: Some(proof), .. } => {
@@ -43,7 +38,7 @@ impl History {
                 }
             }
             StoreChange::AddDevice { replaces: Some(replaced), keeps: None, .. }
-                if self.keeper == Some(*replaced) =>
+                if self.state.keeper == Some(*replaced) =>
             {
                 Err(OperationRejection::NotAllowed)
             }

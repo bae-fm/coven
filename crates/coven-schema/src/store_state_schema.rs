@@ -42,6 +42,7 @@ macro_rules! coven_store_state_tables {
             ) STRICT, WITHOUT ROWID;
         "
         );
+        // At most one device keeps the store (§10.1).
         $visit!(
             _coven_devices,
             "
@@ -49,9 +50,12 @@ macro_rules! coven_store_state_tables {
                 device BLOB PRIMARY KEY NOT NULL CHECK(length(device)=8),
                 member TEXT NOT NULL REFERENCES _coven_members(member),
                 name TEXT NOT NULL,
-                state TEXT NOT NULL CHECK(state IN ('active','removed','replaced'))
+                state TEXT NOT NULL CHECK(state IN ('active','removed','replaced')),
+                keeps_store INTEGER NOT NULL CHECK(keeps_store IN (0,1))
             ) STRICT, WITHOUT ROWID;
             CREATE INDEX _coven_devices_member ON _coven_devices(member);
+            CREATE UNIQUE INDEX _coven_devices_keeper ON _coven_devices(keeps_store)
+                WHERE keeps_store=1;
         "
         );
         $visit!(

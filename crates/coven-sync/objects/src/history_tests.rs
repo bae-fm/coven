@@ -553,6 +553,7 @@ fn registering(
 fn the_keeping_computer_and_its_member_cannot_be_removed() {
     let household = kept(&coven_crypto::ComputerKeys::generate().unwrap());
     let (ana, ben) = (household.ana, household.ben);
+    assert_eq!(household.history.state.keeper, Some(DeviceId(1)));
     for (device, author) in [(1, ana), (2, ben), (3, ana)] {
         for change in [
             StoreChange::RemoveDevice { device: DeviceId(1) },
@@ -578,6 +579,8 @@ fn a_registration_on_the_keeping_computer_moves_the_keeping_device() {
         let mut household = kept(&keys);
         let ana = household.ana;
         household.entry(9, ana, registering(&keys, DeviceId(9), replaces));
+        household.entry(2, household.ben, StoreChange::RenameStore { name: "Family".into() });
+        assert_eq!(household.history.state.keeper, Some(DeviceId(9)));
         let remove = |device| StoreChange::RemoveDevice { device: DeviceId(device) };
         assert_eq!(household.check(9, ana, remove(9)).err(), Some(OperationRejection::KeepsStore));
         assert!(household.check(9, ana, remove(1)).unwrap().is_some());
@@ -601,6 +604,7 @@ fn the_keeping_device_is_replaced_with_its_proof_alone() {
     }
     // A store on a provider has no computer that keeps it.
     let shared = Household::shared();
+    assert_eq!(shared.history.state.keeper, None);
     let proof = registering(&keys, DeviceId(9), None);
     assert_eq!(shared.check(9, shared.ana, proof).err(), Some(OperationRejection::NotAllowed));
     let device = StoreChange::RemoveDevice { device: DeviceId(1) };

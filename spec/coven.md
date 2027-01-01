@@ -4246,6 +4246,17 @@ phone, which doesn't have the private key, can't take the computer's place: a
 registration that replaces the keeping device without a valid proof is refused
 with `NotAllowed`.
 
+An app that learned from the refusal which device keeps the store would first
+show Ben a control that removes Ana's computer, and then tell him that he can't
+remove it. So each device's app reads which
+device keeps the store: `keeps_store` is 1 for that device in `coven_devices`
+(§4), and `members()` says the same of it. Ben's app offers no removal of the
+computer, nor of Ana, the `member` of that row. On a store that no computer
+keeps, `keeps_store` is 0 for every device. Each transaction that applies an
+admin entry or loads a snapshot writes this fact with the members and devices,
+so it is as current as they are. A device that its own removal stopped keeps
+this fact with the rest of its copy (§14.1).
+
 #### 10.2 Admin entries
 
 Every change to membership or settings is an *admin entry* in a slot, and its
@@ -6181,11 +6192,14 @@ never send a write again
 [`cancelled_share_strands_claim`](proofs/sequence/CovenSequence/InviteClaims.lean)).
 
 **Ana's open invites.** Ana's phone lists the invites it made that haven't
-ended: whether it admits a new person or a member's new keys, the access granted,
-when it expires, the operation
-that names its pending record, and where each is: granting its access, waiting
-for its request or Ana's decision with the code to show again, or approving
-it. An approval under way names the
+ended: whom each invite admits, the access it grants, when she made the invite
+and when the invite expires, both by her phone's clock, the operation that names
+its pending record, and where each invite is: granting its access, waiting for its request or Ana's
+decision with the code to show again, or approving it. An invite for a new
+person gives the role that Ana picked for them. An invite for a member's new keys
+gives no role, because that member keeps the one they have (§13.3). An invite to
+a store that a computer keeps names no account, so Ana tells two of them apart
+by the role and by when she made each. An approval under way names the
 operation that binds the pair, so Ana's app shows it as being approved,
 follows its outcome, and offers no second decision. They
 are a view of its operations journal, `coven_invites` (§4), which a live query

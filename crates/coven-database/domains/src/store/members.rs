@@ -38,6 +38,10 @@ pub struct DeviceInfo {
     pub state: DeviceState,
     /// Whether this is the local installation, regardless of registration state.
     pub is_self: bool,
+    /// Whether this device is on the computer that keeps the store: nobody can
+    /// remove it, nor the member it belongs to (§10.1). False for each device
+    /// of a store on another provider.
+    pub keeps_store: bool,
 }
 
 /// A circle the local member belongs to (E12).
@@ -64,7 +68,7 @@ use crate::store::store_state_tables::{circle, member};
 /// local device registered under, as one statement: a member without a device
 /// has one row whose device columns are NULL.
 pub const MEMBERS: &str = "SELECT m.member,m.signing,m.sealing,m.role,m.removed,m.access,m.joined_circle,m.joined_person,m.keys_by,
-        d.device,d.name,d.state,
+        d.device,d.name,d.state,d.keeps_store,
         (SELECT x.member FROM _coven_devices x WHERE x.device=?1)
      FROM _coven_members m LEFT JOIN _coven_devices d ON d.member=m.member
      WHERE m.removed=0
@@ -91,12 +95,17 @@ pub fn members_read(device: Option<DeviceId>) -> CovenRead<impl Send + 'static, 
                     11,
                     sqlive::rusqlite::types::Type::Text,
                 )?,
+                keeps_store: coven_database_base::write_encoding::stored(
+                    r,
+                    12,
+                    sqlive::rusqlite::types::Type::Integer,
+                )?,
             }),
             None => None,
         };
-        let me = match r.get_ref(12)? {
+        let me = match r.get_ref(13)? {
             sqlive::rusqlite::types::ValueRef::Null => None,
-            _ => Some(crate::store::store_state_tables::member(r, 12)?),
+            _ => Some(crate::store::store_state_tables::member(r, 13)?),
         };
         Ok((id, member, listed, me))
     })

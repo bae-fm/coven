@@ -3,11 +3,25 @@
 use super::{InviteState, InviteWork};
 use coven_crypto::SecretText;
 use coven_database::{DbError, OperationId};
+use coven_format::admin::MemberRole;
 use coven_foundation::id_source::{InviteId, MemberId};
 #[cfg(any(test, feature = "test-utils"))]
 use coven_sync_base::JoinRequest;
 use coven_sync_base::{InviteStage, SyncError};
 use std::time::SystemTime;
+
+/// Whom an invite admits, and what its approval gives them (§13.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Invitee {
+    /// A new person, whom the approval adds to the store.
+    NewPerson {
+        /// The role that the admin picked for them.
+        role: MemberRole,
+    },
+    /// An existing member's new keys. The invite gives no role: the member
+    /// keeps the one they have.
+    MemberKeys,
+}
 
 /// One of this device's open invites (§13.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,12 +33,15 @@ pub struct Invite {
     pub operation: coven_database::OperationId,
     /// The stable member id the invite fixed.
     pub member: MemberId,
-    /// Whether the invite admits a new person or a member's new keys.
-    pub admits: coven_format::codes::InviteAdmits,
+    /// Whether the invite admits a new person, and with which role, or a
+    /// member's new keys.
+    pub admits: Invitee,
     /// The access the invite grants: the account shared with, or the id of
     /// the S3 key it carries, never its secret (§14.3).
     pub access: coven_format::MemberAccess,
-    /// The invite's lifetime after creation, on the inviting device's clock.
+    /// When the app's write made the invite, on the inviting device's clock.
+    pub made_at: SystemTime,
+    /// The invite's lifetime after `made_at`, on the same clock.
     pub expires_at: SystemTime,
     /// Where the invite is: granting its access, waiting for its request or
     /// the app's decision, or approving its request.

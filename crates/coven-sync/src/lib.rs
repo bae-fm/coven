@@ -41,8 +41,8 @@ pub use coven_sync_invites::{
     invite_operation, RecordedInvite, RecordedInviteStage, RecordedJoiner,
 };
 pub use coven_sync_invites::{
-    pairing_status, pairings_opened, ApprovalWaits, Invite, InviteExpiry, Invites, JoinOutcome,
-    JoinPoll, NewInvite, OperationSteps,
+    pairing_status, pairings_opened, ApprovalWaits, Invite, InviteExpiry, Invitee, Invites,
+    JoinOutcome, JoinPoll, NewInvite, OperationSteps,
 };
 pub use coven_sync_keys::{
     commit_credentials, location_code, read_connection, read_location, with_heard_addresses,

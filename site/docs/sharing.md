@@ -23,7 +23,7 @@ pub struct MemberInfo {
     pub id: MemberId,
     pub keys: MemberPublicKeys,
     pub role: MemberRole,          // Admin or Member
-    pub devices: Vec<DeviceInfo>,  // id, name, and Active, Removed or Replaced
+    pub devices: Vec<DeviceInfo>,  // id, name, state, and whether it keeps the store
     pub is_self: bool,             // the member using this device
 }
 ```
@@ -50,7 +50,9 @@ hand a store to another account. Dropbox can transfer a folder's ownership, but
 coven doesn't use that transfer (bae-fm/coven#237). Where a computer
 [keeps the store](/docs/storage#a-computer-that-keeps-the-store), neither that
 computer nor the member whose device it is can be removed:
-`OperationRejection::KeepsStore`.
+`OperationRejection::KeepsStore`. `DeviceInfo::keeps_store`, and the
+`keeps_store` column of `coven_devices`, name that device, so offer no removal
+of it or of its member.
 
 ## How admin changes are made
 
@@ -283,6 +285,12 @@ nothing: `InviteAccess::S3AccessKey` hands over a key made by hand in the
 provider's console ([below](#s3-access-keys)). On a store that a computer keeps
 it shares nothing either: with `InviteAccess::KeepingComputer` the computer lets
 Dan's phone send its request by the invite, and lets it in once history has Dan.
+
+Each `Invite` in the list also has what a row for it shows: whom it admits
+(`admits`), with the role the admin picked for a new person, the account or key
+id it gives access with (`access`), and when the admin made it and when it ends
+(`made_at`, `expires_at`). An invite for a member's new keys has no role, since
+that member keeps theirs.
 
 An invite expires seven or thirty days after it was made, as the admin chose. Declining, letting
 it expire, or `cancel_invite` takes back the provider access it granted.

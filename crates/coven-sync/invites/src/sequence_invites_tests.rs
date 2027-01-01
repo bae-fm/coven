@@ -100,7 +100,7 @@ async fn a_lifetime_expires_on_the_inviting_device(lifetime: InviteLifetime, sec
     let invite = ana
         .invites
         .create_invite(
-            MemberRole::Member,
+            MemberRole::Admin,
             InviteAccess::S3AccessKey {
                 access_key_id: "dan-key".into(),
                 secret_access_key: coven_crypto::SecretText::new("dan-secret".into()),
@@ -109,8 +109,9 @@ async fn a_lifetime_expires_on_the_inviting_device(lifetime: InviteLifetime, sec
         )
         .await
         .unwrap();
+    assert_eq!(invite.made_at, made);
     assert_eq!(invite.expires_at, made + std::time::Duration::from_secs(seconds));
-    assert_eq!(invite.admits, InviteAdmits::NewPerson);
+    assert_eq!(invite.admits, Invitee::NewPerson { role: MemberRole::Admin });
     let CodeInfo::Invite(InviteInfo { admits, inviter, .. }) =
         decode_code_info(invite.shown_code()).unwrap()
     else {
@@ -336,7 +337,7 @@ async fn a_live_query_follows_each_open_invite_in_order() {
         (shown[0].id, shown[0].shown_code(), &shown[0].shown_request().cloned()),
         (invite.id, invite.shown_code(), &None)
     );
-    assert_eq!(shown[0].admits, InviteAdmits::NewPerson);
+    assert_eq!(shown[0].admits, Invitee::NewPerson { role: MemberRole::Member });
     assert_eq!(shown[0], invite);
     // A rename and the slots after it leave the code the joiner scanned as
     // it was: its saved request is bound to those exact bytes.

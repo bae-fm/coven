@@ -115,6 +115,8 @@ pub(crate) struct InviteWork {
     binding: InviteBinding,
     access: InviteGrant,
     secret: SecretText,
+    /// When the app's write made the invite, by this device's clock.
+    made_at: std::time::SystemTime,
     expires_at: std::time::SystemTime,
     state: InviteState,
 }
@@ -245,8 +247,12 @@ impl InviteWork {
             id: self.id,
             operation,
             member: self.member,
-            admits: self.admits(),
+            admits: match self.binding {
+                InviteBinding::Add { role } => Invitee::NewPerson { role },
+                InviteBinding::Replace { .. } => Invitee::MemberKeys,
+            },
             access: self.access.member_access(),
+            made_at: self.made_at,
             expires_at: self.expires_at,
             stage,
         }
@@ -842,7 +848,7 @@ mod tests;
 
 #[path = "sequence_invite_listing.rs"]
 mod listing;
-pub use listing::Invite;
+pub use listing::{Invite, Invitee};
 
 #[path = "sequence_invite_request.rs"]
 mod request;

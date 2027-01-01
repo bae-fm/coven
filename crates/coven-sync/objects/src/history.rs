@@ -130,8 +130,6 @@ pub struct History {
     /// The member who set up the store's storage and the access they
     /// recorded, once a counted Set up storage applied (§10.3).
     pub(crate) storage: Option<(MemberId, MemberAccess)>,
-    /// The device on the computer that keeps the store (§10.1).
-    keeper: Option<DeviceId>,
     members: BTreeMap<MemberId, BTreeMap<u64, StoreMember>>,
     devices: BTreeMap<DeviceId, BTreeMap<u64, StoreDevice>>,
     circles: BTreeMap<CircleId, BTreeMap<u64, StoreCircle>>,
@@ -672,11 +670,7 @@ impl History {
         match &effect.change {
             StoreChange::SetUpStorage { access } => {
                 self.storage = Some((header.author, access.clone()));
-                if let MemberAccess::KeepingComputer { .. } = access {
-                    self.keeper = Some(header.device);
-                }
             }
-            StoreChange::AddDevice { keeps: Some(_), .. } => self.keeper = Some(header.device),
             StoreChange::AddInviteShare { invite, account } => {
                 self.invite_shares.insert(
                     *invite,

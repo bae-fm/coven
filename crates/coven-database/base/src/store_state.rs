@@ -92,6 +92,10 @@ pub struct StoreState {
     pub bound_keys: BTreeSet<MemberPublicKeys>,
     /// Every device added by a kept entry, including removed devices.
     pub devices: BTreeMap<DeviceId, StoreDevice>,
+    /// The device on the computer that keeps the store, one of `devices`, once
+    /// Set up storage recorded such a computer; `None` while no storage is set
+    /// up, and for a store on another provider (§10.1).
+    pub keeper: Option<DeviceId>,
     /// Every circle made by a kept entry, including deleted circles.
     pub circles: BTreeMap<CircleId, StoreCircle>,
     /// Deleted circles and their deciding slots; absence means no deletion.
@@ -112,6 +116,14 @@ impl StoreState {
     /// Whether `device` is installed and active, and belongs to `member`.
     pub fn device_acts_for(&self, device: &DeviceId, member: &MemberId) -> bool {
         self.devices.get(device).is_some_and(|device| device.active() && device.member == *member)
+    }
+
+    /// Whether `member` is the one whose device keeps the store: nobody can
+    /// remove them (§10.1).
+    pub fn keeps_store(&self, member: &MemberId) -> bool {
+        self.keeper
+            .and_then(|keeper| self.devices.get(&keeper))
+            .is_some_and(|keeper| keeper.member == *member)
     }
 
     /// Whether `id` is a member who has not been removed and holds the admin role.

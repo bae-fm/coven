@@ -178,7 +178,7 @@ async fn a_new_persons_request_carries_the_name_they_typed_to_the_approval() {
     let group = InvitesGroup::shared();
     let ana = group.created().await;
     let invite = invite(&ana).await;
-    assert_eq!(invite.admits, InviteAdmits::NewPerson);
+    assert!(matches!(invite.admits, crate::Invitee::NewPerson { .. }));
     let code = read_invite_code(invite.shown_code()).unwrap();
     let (temp, directory) = group.directory();
     let request = JoiningIdentity::prepare_for_test(

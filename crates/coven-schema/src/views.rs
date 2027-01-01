@@ -255,8 +255,11 @@ pub(crate) const SCHEMA: &str = concat!(
             json_extract(CAST(m.access AS TEXT),'$.S3AccessKey.access_key_id')
         FROM _coven_members AS m
         LEFT JOIN _coven_devices AS d ON d.member=m.member AND d.device=_coven_device();",
-    "CREATE VIEW coven_devices(device,member,name,state,is_self) AS
-        SELECT d.device,d.member,d.name,d.state,d.device=_coven_device()
+    // Every device a member registered. `keeps_store` is 1 for the device on
+    // the computer that keeps the store, which nobody can remove, nor its
+    // member (§10.1).
+    "CREATE VIEW coven_devices(device,member,name,state,is_self,keeps_store) AS
+        SELECT d.device,d.member,d.name,d.state,d.device=_coven_device(),d.keeps_store
         FROM _coven_devices AS d;",
     // The circles this device's member is in, as `Circles::list()` lists
     // them: a deleted circle isn't listed.

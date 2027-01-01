@@ -269,7 +269,7 @@ const STATE: &str = "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL
    UNION ALL
      SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys
    UNION ALL
-     SELECT 'device',device,member,name,state,NULL,NULL,NULL,NULL,NULL FROM _coven_devices
+     SELECT 'device',device,member,name,state,keeps_store,NULL,NULL,NULL,NULL FROM _coven_devices
    UNION ALL
      SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles
    UNION ALL
@@ -322,7 +322,8 @@ enum Fact {
     Store(StoreIdentity),
     Member(MemberId, StoreMember),
     BoundKey(MemberPublicKeys),
-    Device(DeviceId, StoreDevice),
+    /// A device, and whether it keeps the store.
+    Device(DeviceId, StoreDevice, bool),
     Circle(CircleId, StoreCircle),
     CircleMember(CircleId, MemberId),
     CircleDeletion(CircleId, Slot),
@@ -348,6 +349,7 @@ fn fact(row: &Row<'_>) -> sqlive::rusqlite::Result<Fact> {
                 name: row.get(3)?,
                 state: stored(row, 4, Type::Text)?,
             },
+            stored(row, 5, Type::Integer)?,
         ),
         "circle" => Fact::Circle(
             circle(row, 1)?,
@@ -391,8 +393,11 @@ fn state_of(facts: Vec<Fact>) -> Result<StoreState, DbError> {
             Fact::BoundKey(keys) => {
                 state.bound_keys.insert(keys);
             }
-            Fact::Device(id, device) => {
+            Fact::Device(id, device, keeps_store) => {
                 state.devices.insert(id, device);
+                if keeps_store {
+                    state.keeper = Some(id);
+                }
             }
             Fact::Circle(id, circle) => {
                 state.circles.insert(id, circle);
@@ -483,8 +488,9 @@ pub fn replace(database: &StoreSql, state: &StoreState) -> Result<(), DbError> {
     for (id, device) in &state.devices {
         coven_database_base::sequence::note_device(database, *id)?;
         database.execute(
-            "INSERT INTO _coven_devices(device,member,name,state) VALUES(?1,?2,?3,?4)",
-            params![id, device.member, device.name, device.state],
+            "INSERT INTO _coven_devices(device,member,name,state,keeps_store)
+             VALUES(?1,?2,?3,?4,?5)",
+            params![id, device.member, device.name, device.state, state.keeper == Some(*id)],
         )?;
     }
     for (id, circle) in &state.circles {
@@ -516,7 +522,7 @@ pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
         "INSERT INTO _coven_store VALUES(1,zeroblob(16),'fixture',x'0000000000000001',1,0,NULL,0);
          INSERT INTO _coven_bound_keys SELECT key,key FROM fixture;
-         INSERT INTO _coven_devices SELECT n,member,'device ' || i,CASE i%3 WHEN 0 THEN 'active' WHEN 1 THEN 'removed' ELSE 'replaced' END FROM fixture;
+         INSERT INTO _coven_devices SELECT n,member,'device ' || i,CASE i%3 WHEN 0 THEN 'active' WHEN 1 THEN 'removed' ELSE 'replaced' END,i=1 FROM fixture;
          INSERT INTO _coven_circles SELECT 'circle_' || i,'circle ' || i,i%3 FROM fixture;
          INSERT INTO _coven_circle_members SELECT 'circle_' || i,member FROM fixture;
          INSERT INTO _coven_circle_deletions SELECT 'circle_' || i,n FROM fixture;",
@@ -597,19 +603,19 @@ pub fn damage(db: &StoreSql, damage: &str) {
 #[cfg(any(test, feature = "test-utils"))]
 pub fn scan_reason(file: &str, template: &str, sql: &str, relation: &str) -> Option<&'static str> {
     match (file, template, relation) {
-("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,NULL,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_members") =>
+("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,keeps_store,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_members") =>
     Some("store_state() returns the complete member map"),
-("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,NULL,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_bound_keys") =>
+("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,keeps_store,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_bound_keys") =>
     Some("store_state() returns every registered key pair"),
-("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,NULL,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_devices") =>
+("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,keeps_store,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_devices") =>
     Some("store_state() returns the complete device map"),
-("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,NULL,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_circles") =>
+("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,keeps_store,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_circles") =>
     Some("store_state() returns the complete circle map"),
-("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,NULL,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_circle_members") =>
+("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,keeps_store,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_circle_members") =>
     Some("store_state() returns every circle membership"),
-("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,NULL,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_circle_deletions") =>
+("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,keeps_store,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_circle_deletions") =>
     Some("store_state() returns every circle deletion and its cause"),
-("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,NULL,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_boundaries") =>
+("store_state_tables.rs", "SELECT 'store',store,name,named_at,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_store WHERE singleton=1 AND created=1 UNION ALL SELECT 'member',member,signing,sealing,role,removed,access,joined_circle,joined_person,keys_by FROM _coven_members UNION ALL SELECT 'bound_key',signing,sealing,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_bound_keys UNION ALL SELECT 'device',device,member,name,state,keeps_store,NULL,NULL,NULL,NULL FROM _coven_devices UNION ALL SELECT 'circle',circle,name,base,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circles UNION ALL SELECT 'circle_member',circle,member,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_members UNION ALL SELECT 'circle_deletion',circle,slot,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM _coven_circle_deletions UNION ALL SELECT 'boundary',kind,version,audience,snapshot_device,snapshot_number,slot,included,applied,NULL FROM _coven_boundaries", "_coven_boundaries") =>
     Some("store_state() returns every retained boundary"),
 ("store_state_tables.rs", "SELECT circle,slot FROM _coven_circle_deletions", "_coven_circle_deletions") =>
     Some("the list of every deleted circle with its deciding slot"),

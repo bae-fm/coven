@@ -231,7 +231,8 @@ system's firewall or forward a port of the router.
   `ComputerNotReached`, and it counts what this device hasn't sent. The state
   clears once the computer serves the store again.
 - The store needs that computer. Coven refuses to remove its device, or the
-  member whose device it is, with `OperationRejection::KeepsStore`.
+  member whose device it is, with `OperationRejection::KeepsStore`. The
+  `keeps_store` column of `coven_devices` is 1 for that device.
 - `delete_store` and `discard_store` delete the storage with the store. Tell the
   person before you call one.
 - `reset_device` and `restore_device` leave the storage as it is.

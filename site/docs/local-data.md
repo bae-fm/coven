@@ -586,7 +586,7 @@ tables like these, so the list stays one query over the database:
 | `coven_pending` | pending record | `record`, `file`, `position`, `cause` |
 | `coven_invites` | invite this device made that hasn't ended | `invite`, `operation` |
 | `coven_members` | member, former ones included | `member`, `role`, `removed`, `is_self` |
-| `coven_devices` | device a member registered | `device`, `member`, `name`, `state`, `is_self` |
+| `coven_devices` | device a member registered | `device`, `member`, `name`, `state`, `is_self`, `keeps_store` |
 
 The storage views and tables count every byte coven keeps on the device
 outside the app's own files. `coven_cache_bytes` gives the cache's bytes, one

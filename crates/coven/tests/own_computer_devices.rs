@@ -512,6 +512,7 @@ async fn the_keeping_computer_comes_back_with_its_members_new_keys() {
     route.serve(&mac).await;
     phone.handle.retry_now().await.unwrap().await;
     assert_syncs_both_ways(&mac, &phone.handle).await;
+    assert_eq!(keeping_device(&phone.handle).await, Some(mac.device_id()));
     let (removal, _) = phone.handle.remove_device(mac.device_id()).await.unwrap();
     let ended: ChangeOutcome = outcome(&phone.handle, removal).await;
     assert_eq!(ended, ChangeOutcome::Rejected(OperationRejection::KeepsStore));
@@ -520,7 +521,9 @@ async fn the_keeping_computer_comes_back_with_its_members_new_keys() {
 }
 
 /// Nobody removes the Mac or Ana while the Mac keeps the store: not Ben, who
-/// is an admin, and not the Mac. Each removal is rejected, and says why.
+/// is an admin, and not the Mac. Each removal is rejected, and says why. Both
+/// apps name the Mac as the device that keeps the store, and another device
+/// can be removed.
 #[tokio::test]
 async fn the_keeping_computer_and_its_member_are_never_removed() {
     let (_computer, mac, route) = serving().await;
@@ -530,14 +533,19 @@ async fn the_keeping_computer_and_its_member_are_never_removed() {
     landed(&mac, promoted).await;
     passed(&ben.handle).await;
     for handle in [&mac, &ben.handle] {
+        let keeping = keeping_device(handle).await.expect("a computer keeps the store");
+        assert_eq!(keeping, mac.device_id());
         for removal in [
-            handle.remove_device(mac.device_id()).await.map(|(operation, _)| operation),
+            handle.remove_device(keeping).await.map(|(operation, _)| operation),
             handle.remove_member(&ana).await,
         ] {
             let ended: ChangeOutcome = outcome(handle, removal.unwrap()).await;
             assert_eq!(ended, ChangeOutcome::Rejected(OperationRejection::KeepsStore));
         }
     }
+    let (removal, _) = mac.remove_device(ben.handle.device_id()).await.unwrap();
+    landed(&mac, removal).await;
+    assert_eq!(keeping_device(&mac).await, Some(mac.device_id()));
     ben.close().await;
     mac.close().await.unwrap();
 }

@@ -37,7 +37,8 @@ fn store_member(seed: u8, role: MemberRole, removed: bool) -> (MemberId, StoreMe
     )
 }
 
-/// Replay state with this device's member 1, member 2 with an active, a
+/// Replay state with this device, which keeps the store, and its member 1,
+/// member 2 with an active, a
 /// removed and a replaced device, and removed member 3; circle 7 holds 1 and
 /// 2, and deleted circle 8 held 1.
 async fn fixture(db: &StoreDatabase) {
@@ -63,6 +64,7 @@ async fn fixture(db: &StoreDatabase) {
         (DeviceId(30), device(3, "gone", DeviceState::Removed)),
     ]
     .into();
+    state.keeper = Some(own);
     state.circles = [
         (
             CircleId(uuid::Uuid::from_u128(7)),
@@ -127,12 +129,14 @@ async fn members_list_every_device_with_its_state_and_the_local_member() {
                     name: "mine".into(),
                     state: DeviceState::Active,
                     is_self: true,
+                    keeps_store: true,
                 },
                 DeviceInfo {
                     id: DeviceId(11),
                     name: "my other device".into(),
                     state: DeviceState::Removed,
                     is_self: false,
+                    keeps_store: false,
                 },
             ],
             is_self: true,
@@ -153,6 +157,7 @@ async fn members_list_every_device_with_its_state_and_the_local_member() {
                 name: name.into(),
                 state,
                 is_self: false,
+                keeps_store: false,
             })
             .collect(),
             is_self: false,
@@ -274,22 +279,25 @@ async fn retired_local_registration_still_identifies_this_installation() {
 }
 
 const MEMBERS: &str = "SELECT member,role,removed,is_self FROM coven_members ORDER BY member";
-const DEVICES: &str = "SELECT device,member,name,state,is_self FROM coven_devices ORDER BY name";
+const DEVICES: &str =
+    "SELECT device,member,name,state,is_self,keeps_store FROM coven_devices ORDER BY name";
 
 type MemberRow = (MemberId, String, bool, bool);
-type DeviceRow = (DeviceId, MemberId, String, String, bool);
+type DeviceRow = (DeviceId, MemberId, String, String, bool, bool);
 
 fn member_rows(sql: coven_database::SqlReadContext<'_>) -> Result<Vec<MemberRow>, DbError> {
     Ok(sql.query(MEMBERS, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?)
 }
 
 fn device_rows(sql: coven_database::SqlReadContext<'_>) -> Result<Vec<DeviceRow>, DbError> {
-    Ok(sql.query(DEVICES, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?)
+    Ok(sql.query(DEVICES, [], |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+    })?)
 }
 
 /// The app's SQL reads every member, former ones included, and every device,
-/// marked as this installation's where they are, and joins them by id
-/// (Appendix C.1).
+/// marked as this installation's where they are, with the one that keeps the
+/// store, and joins them by id (Appendix C.1).
 #[tokio::test]
 async fn the_apps_sql_reads_members_and_devices_former_ones_included() {
     let store = TestStore::new();
@@ -315,7 +323,7 @@ async fn the_apps_sql_reads_members_and_devices_former_ones_included() {
     assert_eq!(next, expected);
     let own = db.inspect_writer(|_, call| call.local_device()).unwrap();
     let device = |id, owner, name: &str, state: &str| {
-        (id, member(owner), name.to_owned(), state.to_owned(), id == own)
+        (id, member(owner), name.to_owned(), state.to_owned(), id == own, id == own)
     };
     let devices = vec![
         device(DeviceId(30), 3, "gone", "removed"),

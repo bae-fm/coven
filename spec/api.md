@@ -4569,7 +4569,9 @@ let moved = handle
   - `record_invite` journals an invite as creating it does, at the stage a
     `RecordedInvite` names: granting, waiting with or without a request, or
     approving a request, each request from a new person with the name they
-    typed or from a member recovering. `coven_invites` shows it.
+    typed or from a member recovering. `coven_invites` shows it. An invite
+    for a new person gives the role `Member`, and each invite's `made_at` is
+    seven days before its `expires_at`, in 2096.
     `refuse_invite` ends it as a provider's sharing refusal does:
     `coven_operations` lists its outcome under the kind `Invite`, with the
     refused address, and it leaves `coven_invites`.
@@ -4760,6 +4762,7 @@ let moved = handle
 | | `name` | its name from its registration |
 | | `state` | `active`, `removed` or `replaced`, read as `DeviceState` |
 | | `is_self` | 1 for this installation |
+| | `keeps_store` | 1 for the device on the computer that keeps the store, which nobody can remove, nor its `member` ([§10.1](coven.md#101-who-may-do-what)); 0 for each other device, and for each device of a store that no computer keeps |
 | `coven_circles`: each circle this device's member is in, as `Circles::list()` lists them; a deleted circle isn't listed (§15) | `circle` | the circle id as canonical UUID text, read as `CircleId` |
 | | `name` | its current name |
 | `coven_circle_members`: each circle's members who remain in the store, as `Circles::members()` lists them; none for a deleted circle | `circle` | the circle, as in `coven_circles` |
@@ -9895,6 +9898,11 @@ pub struct DeviceInfo {
     pub state: DeviceState,
     /// This installation's device id matches, even when removed or replaced.
     pub is_self: bool,
+    /// Whether this device is on the computer that keeps the store: removing it,
+    /// or the member it belongs to, is refused with
+    /// `OperationRejection::KeepsStore` (§10.1). False for each device of a
+    /// store that no computer keeps. `coven_devices.keeps_store` is the same.
+    pub keeps_store: bool,
 }
 
 /// ToSql/FromSql bind/read its name, as `coven_devices.state` holds it:
@@ -10080,8 +10088,10 @@ pub enum ProviderSignOut {
   acknowledges it with `CovenWrite::acknowledge_operation`
   ([§13.2](coven.md#132-adding-a-person-invites)).
 - Only the inviting device lists its open invites, in `coven_invites` (E4),
-  each with its stage: granting, waiting with its code to show again and the
-  request once one has arrived, or approving. The code it lists is the one
+  each with whom it admits, the role it gives a new person (an invite for a
+  member's new keys gives none), when this device made it, when it ends, and its
+  stage: granting, waiting with its code to show again and the request once one
+  has arrived, or approving. The code it lists is the one
   first shown. Other devices' invites are never listed: only the inviting
   device can act on one. It looks for the request on the shared backoff;
   `retry_now` ends that wait (E5). Applying a slot that stops the device for
@@ -10813,15 +10823,29 @@ pub struct Invite {
     /// or its grant waits or is refused.
     pub operation: OperationId,
     pub member: MemberId,
-    /// Whether the invite admits a new person or a member's new keys.
-    pub admits: InviteAdmits,
+    /// Whether the invite admits a new person, and with which role, or a
+    /// member's new keys.
+    pub admits: Invitee,
     /// The access the invite grants: the account shared with, or the id of
     /// the S3 key it carries; never a secret (§14.3).
     pub access: MemberAccess,
+    /// When the app's write made the invite, by this device's clock.
+    pub made_at: SystemTime,
+    /// The invite's lifetime after `made_at`, by the same clock.
     pub expires_at: SystemTime,
     /// Granting its access, waiting for its request or the app's decision,
     /// or approving.
     pub stage: InviteStage,
+}
+
+/// Whom an open invite admits, and what its approval gives them (§13.2). The
+/// invite's code carries whom alone, as `InviteAdmits`.
+pub enum Invitee {
+    /// A new person, whom the approval adds to the store with this role.
+    NewPerson { role: MemberRole },
+    /// An existing member's new keys. The invite gives no role: the member
+    /// keeps the one they have (§13.3).
+    MemberKeys,
 }
 
 /// Where an open invite is (§13.2). The app offers approving and declining

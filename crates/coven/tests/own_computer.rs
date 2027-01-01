@@ -73,7 +73,9 @@ fn refusal(setup: Result<StorageSetup, StorageSetupError>) -> StorageFailure {
 async fn a_store_kept_here_syncs_and_reopens() {
     let computer = Computer::new().await;
     let handle = computer.open().await;
+    assert_eq!(keeping_device(&handle).await, None);
     handle.setup_own_computer_storage(|_| {}).await.unwrap();
+    assert_eq!(keeping_device(&handle).await, Some(handle.device_id()));
     let added = photo(&handle, "beach", vec![7; 3000]).await;
     stored(&handle, &added).await;
     wait_for_sent(&handle).await;
@@ -229,6 +231,7 @@ async fn a_reset_leaves_the_storage_in_place() {
     assert_ne!(handle.device_id(), device);
     handle.start_sync().await.unwrap();
     passed(&handle).await;
+    assert_eq!(keeping_device(&handle).await, Some(handle.device_id()));
     computer.assert_still_stored(&before);
     assert_eq!(read_from_storage(&handle, "beach").await, vec![7; 3000]);
     handle.close().await.unwrap();
@@ -273,6 +276,7 @@ async fn a_restore_in_place_leaves_the_storage_in_place() {
     assert_ne!(handle.device_id(), device);
     handle.start_sync().await.unwrap();
     passed(&handle).await;
+    assert_eq!(keeping_device(&handle).await, Some(handle.device_id()));
     computer.assert_still_stored(&before);
     assert_eq!(read_from_storage(&handle, "beach").await, vec![7; 3000]);
     handle.close().await.unwrap();
