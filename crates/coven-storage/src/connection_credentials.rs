@@ -4,6 +4,7 @@ use crate::{
     CloudProvider, OwnComputerAccess, StorageConfig, StorageCredentials, StorageError,
     StorageFailure,
 };
+use coven_crypto::ComputerKey;
 
 /// Connection data used between coven crates; credentials never enter restore codes.
 #[derive(Clone)]
@@ -15,6 +16,18 @@ pub struct ConnectionCredentials {
 }
 
 impl ConnectionCredentials {
+    /// The key of the computer that keeps the store, where that is another one
+    /// than this.
+    pub fn another_computer(&self) -> Option<ComputerKey> {
+        match (&self.location, &self.credentials) {
+            (
+                StorageConfig::OwnComputer { key, .. },
+                StorageCredentials::OwnComputer(OwnComputerAccess::Elsewhere(_)),
+            ) => Some(*key),
+            _ => None,
+        }
+    }
+
     /// Validate both location and credential kind before encoding or connecting.
     pub fn validate(&self) -> Result<(), StorageError> {
         self.location.validate()?;

@@ -255,3 +255,185 @@ fn a_code_too_long_for_block_store_even_unnamed_fails() {
     ));
     assert!(person.restore_code().unwrap().is_none());
 }
+
+/// The key of the computer that keeps the store.
+fn computer() -> ComputerKey {
+    coven_crypto::ComputerKeys::generate().unwrap().public()
+}
+
+/// The location of the store that the computer with `key` keeps, with `list`.
+fn kept(key: ComputerKey, list: &AddressList) -> StorageConfig {
+    StorageConfig::OwnComputer { key, addresses: Some(list.clone()) }
+}
+
+/// A restore code of the store at `location`, with member keys of its own.
+fn code_at(location: StorageConfig) -> RestoreCode {
+    RestoreCode {
+        storage: RestoreStorage::location_only(location).encode().unwrap(),
+        ..code(store())
+    }
+}
+
+fn list(number: u64) -> AddressList {
+    AddressList::for_test(number, Some("mac.example.com:4710"), &[&format!("10.0.0.{number}:4710")])
+}
+
+/// The person's entry with the list `has`, then a device that hears `told`:
+/// the entry ends with `ends`.
+fn follows_addresses(has: u64, told: u64, ends: u64) {
+    let (person, key) = (person(), computer());
+    let saved = code_at(kept(key, &list(has)));
+    put(&person, "Household", 41, &saved);
+    follow_addresses(&person, key, &list(told)).unwrap();
+    let bytes = person.restore_code().unwrap().unwrap();
+    let (entry, location) = read_saved_code(store(), bytes.as_bytes()).unwrap();
+    assert_eq!(location, kept(key, &list(ends)));
+    assert_eq!((entry.name.as_str(), entry.named_at.get()), ("Household", 41));
+    // The member keys are the entry's, which another device can have saved
+    // after it replaced this one's.
+    let rewritten = code_at(kept(key, &list(ends)));
+    let rewritten = RestoreCode { member_keys: saved.member_keys, ..rewritten };
+    assert_eq!(*entry.code.to_bytes().unwrap(), *rewritten.to_bytes().unwrap());
+}
+
+coven_foundation::test_cases! {
+    test;
+    follows_addresses;
+    a_later_list_replaces_the_entrys_and_keeps_its_member_keys(3, 4, 4);
+    an_earlier_list_leaves_the_entrys(4, 3, 4);
+    the_entrys_own_list_changes_nothing(4, 4, 4);
+}
+
+/// The computer had no address yet as the device saved the code.
+#[test]
+fn a_first_list_goes_into_an_entry_that_has_none() {
+    let (person, key) = (person(), computer());
+    put(&person, "Household", 1, &code_at(StorageConfig::kept_by(key)));
+    follow_addresses(&person, key, &list(1)).unwrap();
+    let bytes = person.restore_code().unwrap().unwrap();
+    assert_eq!(read_saved_code(store(), bytes.as_bytes()).unwrap().1, kept(key, &list(1)));
+}
+
+#[test]
+fn following_addresses_leaves_an_absent_entry_absent() {
+    let person = person();
+    follow_addresses(&person, computer(), &list(4)).unwrap();
+    assert!(person.restore_code().unwrap().is_none());
+}
+
+/// `saved`, the entry's bytes, stay as the device hears a later list.
+fn keeps_its_bytes(saved: SecretBytes) {
+    let person = person();
+    person.set_restore_code(&saved).unwrap();
+    follow_addresses(&person, computer(), &list(4)).unwrap();
+    assert_eq!(person.restore_code().unwrap().unwrap().as_bytes(), saved.as_bytes());
+}
+
+fn entry_of(code: &RestoreCode) -> SecretBytes {
+    encode(&person(), "Household", coven_merge::slot(1), code).unwrap()
+}
+
+coven_foundation::test_cases! {
+    test;
+    keeps_its_bytes;
+    an_unreadable_entry_keeps_its_bytes(SecretBytes::new(b"damaged".to_vec()));
+    an_entry_for_another_computer_keeps_its_bytes(entry_of(&code_at(kept(computer(), &list(1)))));
+    an_entry_for_a_provider_keeps_its_bytes(entry_of(&code(store())));
+}
+
+/// The keychain refuses the write. The entry stays as it was, and the next
+/// call rewrites it.
+#[test]
+fn a_rewrite_that_fails_leaves_the_entry_for_the_next_one() {
+    let keychain = Keychain::in_memory("saved-code").unwrap();
+    let person = PersonEntries::new(keychain.clone(), store());
+    let key = computer();
+    put(&person, "Household", 1, &code_at(kept(key, &list(3))));
+    let before = person.restore_code().unwrap().unwrap();
+    keychain.fail_next_operation();
+    follow_addresses(&person, key, &list(4)).unwrap_err();
+    assert_eq!(person.restore_code().unwrap().unwrap().as_bytes(), before.as_bytes());
+    follow_addresses(&person, key, &list(4)).unwrap();
+    let bytes = person.restore_code().unwrap().unwrap();
+    assert_eq!(read_saved_code(store(), bytes.as_bytes()).unwrap().1, kept(key, &list(4)));
+}
+
+/// A list whose local addresses, host names of 120 bytes, don't all fit in an
+/// entry of Block Store.
+fn long_list(number: u64) -> AddressList {
+    let hosts: Vec<String> =
+        (0..8).map(|at| format!("{}{at}.{}.com:4710", "a".repeat(59), "b".repeat(56))).collect();
+    let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
+    AddressList::for_test(number, Some("mac.example.com:4710"), &hosts)
+}
+
+/// A list that fits in an entry of Block Store, and that a shown code leaves
+/// a part of out.
+fn roomy_list() -> AddressList {
+    let long = long_list(1);
+    let hosts: Vec<String> = long.local()[..3].iter().map(ToString::to_string).collect();
+    let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
+    AddressList::for_test(1, Some("mac.example.com:4710"), &hosts)
+}
+
+/// The list leaves out local addresses before the store's name is cut, and the
+/// entry says that its list is incomplete. Hearing the full one again writes
+/// nothing, since the entry has no room for it.
+#[test]
+fn an_entry_of_block_store_has_the_part_of_a_list_that_fits() {
+    let (person, key) = (block_store_person(), computer());
+    save(&person, &code_at(kept(key, &list(1))), &name("Household", 1)).unwrap();
+    follow_addresses(&person, key, &long_list(2)).unwrap();
+    let bytes = person.restore_code().unwrap().unwrap();
+    assert!(bytes.as_bytes().len() <= person.restore_code_limit().unwrap());
+    let (entry, location) = read_saved_code(store(), bytes.as_bytes()).unwrap();
+    assert_eq!(entry.name, "Household");
+    assert_eq!(location, kept(key, &long_list(2)).for_code());
+    let StorageConfig::OwnComputer { addresses: Some(short), .. } = location else {
+        panic!("a computer keeps the store");
+    };
+    assert_eq!((short.number(), short.is_full()), (2, false));
+    follow_addresses(&person, key, &long_list(2)).unwrap();
+    assert_eq!(person.restore_code().unwrap().unwrap().as_bytes(), bytes.as_bytes());
+}
+
+/// The store's new name is too long for the entry beside the full list. The
+/// name only labels the entry, so it is the part that gives way.
+#[test]
+fn a_longer_name_leaves_the_entrys_list_full() {
+    let (person, key) = (block_store_person(), computer());
+    let (at, longer) = (kept(key, &roomy_list()), "Household ".repeat(40));
+    save(&person, &code_at(at.clone()), &name("Household", 1)).unwrap();
+    follow_name(&person, &name(&longer, 2), || Ok::<_, KeyError>(None)).unwrap();
+    let bytes = person.restore_code().unwrap().unwrap();
+    assert!(bytes.as_bytes().len() <= person.restore_code_limit().unwrap());
+    let (entry, location) = read_saved_code(store(), bytes.as_bytes()).unwrap();
+    assert_eq!(location, at);
+    assert!(longer.starts_with(&entry.name) && entry.name.len() > "Household".len());
+}
+
+/// However full an entry is, it has room for a store name of one character.
+#[test]
+fn the_longest_shown_list_leaves_room_for_a_name() {
+    let (person, key) = (block_store_person(), computer());
+    let hosts: Vec<String> = (10..26).map(|at| format!("192.168.1.{at}:4710")).collect();
+    let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
+    let external = format!("{}{}:4710", format!("{}.", "a".repeat(61)).repeat(4), "net");
+    let longest = AddressList::for_test(1, Some(&external), &hosts).named("M".repeat(255));
+    save(&person, &code_at(kept(key, &longest)), &name("家", 1)).unwrap();
+    follow_name(&person, &name("𝄞", 2), || Ok::<_, KeyError>(None)).unwrap();
+    let bytes = person.restore_code().unwrap().unwrap();
+    assert_eq!(read_saved_code(store(), bytes.as_bytes()).unwrap().0.name, "𝄞");
+}
+
+/// An entry made from a code that a person typed has a part of a list. Where
+/// the entry has room, the full list of the same number takes its place.
+#[test]
+fn a_full_list_takes_the_place_of_its_own_part_in_an_entry() {
+    let (person, key) = (person(), computer());
+    let full = kept(key, &long_list(2));
+    save(&person, &code_at(full.for_code()), &name("Household", 1)).unwrap();
+    follow_addresses(&person, key, &long_list(2)).unwrap();
+    let bytes = person.restore_code().unwrap().unwrap();
+    assert_eq!(read_saved_code(store(), bytes.as_bytes()).unwrap().1, full);
+}

@@ -30,6 +30,15 @@ impl CovenHandle {
     pub fn sync_now(&self) {
         self.storage.sync_now();
     }
+    /// The person needs the computer that keeps the store now: the app came to
+    /// the front, or they play a track or ask for a pin. It ends each wait whose
+    /// last attempt got no answer, as a change of the device's network does, and
+    /// a pass runs. Each ended wait keeps its failure count, and calls between
+    /// two attempts coalesce. It does nothing on the computer itself and with
+    /// another provider.
+    pub fn computer_needed(&self) {
+        self.storage.computer_needed();
+    }
     /// The person asked to retry everything now, such as by pulling to
     /// refresh. Every ordinary backoff ends, answered or not: the
     /// connection's, operations' and uploads'; a pass runs now. Provider cooldowns hold, and failures that never retry stay. An

@@ -29,11 +29,11 @@ async fn a_live_query_of_the_network_runs_again_as_it_changes() {
     let mut network: coven_database_base::LiveQuery<_, DbError> =
         db.subscribe(crate::test_utils::LiveSql::of(SHOWN, shown).one());
     assert_eq!(next(&mut network).await, (None, false, false, Some(false)));
-    db.record_network(NetworkState { usable: Some(true), metered: true, joined: 1 });
+    db.record_network(NetworkState { usable: Some(true), metered: true, ..NetworkState::UNKNOWN });
     assert_eq!(next(&mut network).await, (Some(true), true, false, Some(false)));
     db.write(|sql| sql.set_unmetered_only(true)).await.unwrap();
     assert_eq!(next(&mut network).await, (Some(true), true, true, Some(true)));
-    db.record_network(NetworkState { usable: Some(true), metered: false, joined: 1 });
+    db.record_network(NetworkState { usable: Some(true), metered: false, ..NetworkState::UNKNOWN });
     assert_eq!(next(&mut network).await, (Some(true), false, true, Some(false)));
     db.close().await.unwrap();
 }
@@ -63,7 +63,7 @@ async fn a_metered_change_reruns_only_the_upload_reads_that_read_metered() {
     assert_eq!(next(&mut files).await, 1);
     assert!(!next(&mut held).await);
     for metered in [true, false] {
-        db.record_network(NetworkState { usable: Some(true), metered, joined: 1 });
+        db.record_network(NetworkState { usable: Some(true), metered, ..NetworkState::UNKNOWN });
         assert!(!files.is_marked_for_rerun(), "metered {metered}");
         assert_eq!(next(&mut held).await, metered);
     }
@@ -77,7 +77,7 @@ async fn the_setting_persists_and_the_network_does_not() {
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     db.write(|sql| sql.set_unmetered_only(true)).await.unwrap();
-    db.record_network(NetworkState { usable: Some(true), metered: true, joined: 1 });
+    db.record_network(NetworkState { usable: Some(true), metered: true, ..NetworkState::UNKNOWN });
     db.close().await.unwrap();
     let db = open(&store, Provenance::AppProvided).await;
     let row = db
@@ -127,7 +127,7 @@ async fn a_read_only_handle_knows_no_network() {
     let store = TestStore::new();
     let db = open(&store, Provenance::AppProvided).await;
     db.write(|sql| sql.set_unmetered_only(true)).await.unwrap();
-    db.record_network(NetworkState { usable: Some(true), metered: true, joined: 1 });
+    db.record_network(NetworkState { usable: Some(true), metered: true, ..NetworkState::UNKNOWN });
     let reader = store
         .builder(tables(), vec![Migration::addition(1, "files", SCHEMA)])
         .namespaces(namespaces(Provenance::AppProvided))

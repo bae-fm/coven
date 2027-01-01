@@ -10,7 +10,7 @@ pub use keys_facet::test_support;
 pub use keys_facet::credential_custody::{
     commit_credentials, CredentialKeychains, CredentialRollback,
 };
-pub use keys_facet::introduction::{SessionIntroduction, StoreIntroduction};
+pub use keys_facet::introduction::{with_heard_addresses, SessionIntroduction, StoreIntroduction};
 pub use keys_facet::restore_codes::{
     location_code, read_connection, read_location, RestoreCodes, StorageCommit, StorageRollback,
 };

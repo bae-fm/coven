@@ -17,8 +17,8 @@ pub use applied_history::AppliedHistory;
 pub use creation::{decide_creation, Creation, NewCircle};
 pub use operation_state::OperationState;
 pub use saved_code::{
-    follow_name, member_code, read_saved_code, replacement_code, save, SavedName,
-    UnreadableSavedCode,
+    follow_addresses, follow_name, member_code, read_saved_code, replacement_code, save,
+    saved_addresses, SavedName, UnreadableSavedCode,
 };
 pub use sequence_history::key_copies::{admission_prefix, required_copies, seal_copy};
 pub use sequence_history::sequence_pass::QueuedSend;

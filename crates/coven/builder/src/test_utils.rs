@@ -209,6 +209,11 @@ impl Coven {
         self.drive_network(|network| network.join(metered));
     }
 
+    /// The device moves to a cellular network: a network report.
+    pub fn join_cellular_network(&self) {
+        self.drive_network(TestNetwork::join_cellular);
+    }
+
     /// The device loses its network: no report.
     pub fn lose_network(&self) {
         self.drive_network(TestNetwork::lose);

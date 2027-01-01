@@ -26,7 +26,7 @@ use tokio::sync::watch;
 pub(super) const KEPT_STORAGE: &str = "storage";
 
 /// The folder in it where a file gets its bytes before it gets its name. No
-/// caller's name starts with a dot at the top of the folder.
+/// caller's file has this name at the top of the folder.
 const STAGED: &str = ".coven-staged";
 
 /// Why the folder gave no answer.

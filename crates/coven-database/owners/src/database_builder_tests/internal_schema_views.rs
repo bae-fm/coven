@@ -503,7 +503,7 @@ async fn a_read_of_one_releases_transfers_ignores_another_releases_transfers() {
     db.record_network(coven_foundation::network_watch::NetworkState {
         usable: Some(true),
         metered: true,
-        joined: 1,
+        ..coven_foundation::network_watch::NetworkState::UNKNOWN
     });
     assert!(!listed.is_marked_for_rerun());
     // `release` reads `coven_uploads` without its `metered`.

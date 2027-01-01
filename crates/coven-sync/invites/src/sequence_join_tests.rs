@@ -330,6 +330,54 @@ async fn the_shortest_of_several_guards_decides_the_joins_check() {
     close_both(&ana, &carol).await;
 }
 
+/// The app finds the computer that keeps the store while the join waits 300
+/// seconds: it checks at once, and the doubling goes on from there (§6.7).
+#[tokio::test]
+async fn a_found_computer_brings_a_joins_check_forward() {
+    use coven_database::RetrySubject;
+    let group = InvitesGroup::shared();
+    let (ana, carol) = waiting(&group).await;
+    let sync = &carol.device.invites;
+    let (_, failures) = backed_off(&group, &carol).await;
+    let parks = coven_sync_base::Parks::new();
+    let often = coven_sync_base::SyncOften::new();
+    let mut poll = JoinPoll::new(approval(sync), often.subscribe(), parks.clone());
+    let mut due: Due<'_> = Box::pin(poll.due());
+    stays_waiting(&mut due, &parks).await;
+    sync.waits.report_found();
+    tokio::time::timeout(HANG_GUARD, due).await.unwrap().unwrap();
+    let ended = carol.device.database().retry_wait(RetrySubject::Join).await.unwrap().unwrap();
+    assert_eq!((ended.failures, ended.wait), (failures, Duration::ZERO));
+    // The check that followed used what was found: the next wait holds.
+    approval(sync).waiting().await.unwrap();
+    let mut due: Due<'_> = Box::pin(poll.due());
+    stays_waiting(&mut due, &parks).await;
+    // Found while the last check ran.
+    drop(due);
+    sync.waits.report_found();
+    tokio::time::timeout(HANG_GUARD, poll.due()).await.unwrap().unwrap();
+    close_both(&ana, &carol).await;
+}
+
+/// A join waits for a person's answer. A change of the device's network and
+/// the person's need of the computer bring that answer no closer (§6.7).
+#[tokio::test]
+async fn other_reports_leave_a_joins_wait() {
+    let group = InvitesGroup::shared();
+    let (ana, carol) = waiting(&group).await;
+    let sync = &carol.device.invites;
+    backed_off(&group, &carol).await;
+    let parks = coven_sync_base::Parks::new();
+    let often = coven_sync_base::SyncOften::new();
+    let mut poll = JoinPoll::new(approval(sync), often.subscribe(), parks.clone());
+    let mut due: Due<'_> = Box::pin(poll.due());
+    sync.waits.report_network();
+    sync.waits.report_needed();
+    stays_waiting(&mut due, &parks).await;
+    drop(due);
+    close_both(&ana, &carol).await;
+}
+
 /// A provider cooldown still holds the check a guard would make, and the
 /// join's own wait it ended stays ended (§13.2, §6.7).
 #[tokio::test]

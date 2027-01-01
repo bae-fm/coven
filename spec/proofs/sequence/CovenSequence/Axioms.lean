@@ -174,6 +174,16 @@ import SequenceApply
 #print axioms CovenSequence.SavedName.rewrites_keep_code
 #print axioms CovenSequence.SavedName.overwrite_puts_back_code
 #print axioms CovenSequence.SavedName.slotless_puts_back
+#print axioms CovenSequence.SavedName.replaces_iff
+#print axioms CovenSequence.SavedName.incomplete_keeps_full
+#print axioms CovenSequence.SavedName.full_replaces_incomplete
+#print axioms CovenSequence.SavedName.told_latest
+#print axioms CovenSequence.SavedName.outnumber_heard
+#print axioms CovenSequence.SavedName.outnumber_rises
+#print axioms CovenSequence.SavedName.restored_computer_unheard
+#print axioms CovenSequence.SavedName.addresses_latest
+#print axioms CovenSequence.SavedName.readdress_keeps_code
+#print axioms CovenSequence.SavedName.unnumbered_puts_back
 #print axioms CovenSequence.SavedEntries.forget_cut_listed
 #print axioms CovenSequence.SavedEntries.forget_finishes
 #print axioms CovenSequence.SavedEntries.code_first_strands

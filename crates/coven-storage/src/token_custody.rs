@@ -46,6 +46,8 @@ pub enum ProviderAuth {
         /// What this device tells that computer, and where it keeps what the
         /// computer answers.
         introduction: Arc<dyn crate::Introduction>,
+        /// How this device reaches that computer.
+        reach: Arc<crate::ComputerReach>,
     },
 }
 
@@ -53,34 +55,39 @@ impl ProviderAuth {
     /// Committed credentials, with the custody that refreshes an OAuth
     /// sign-in, the `objects` of the store's storage folder, which a store that
     /// this computer keeps has, and this device's `introduction` to another
-    /// computer that keeps it.
+    /// computer that keeps it, which it reaches through `reach`.
     pub fn new(
         credentials: StorageCredentials,
         custody: Arc<dyn TokenCustody>,
         objects: KeptObjects,
         introduction: Arc<dyn crate::Introduction>,
+        reach: Arc<crate::ComputerReach>,
     ) -> Self {
         match credentials {
             StorageCredentials::S3(keys) => Self::S3(keys),
             StorageCredentials::OAuth(tokens) => Self::OAuth { tokens, custody },
             StorageCredentials::CloudKit => Self::CloudKit,
             StorageCredentials::OwnComputer(access) => {
-                Self::own_computer(access, objects, introduction)
+                Self::own_computer(access, objects, introduction, reach)
             }
         }
     }
 
     /// What this device has for a store that a computer keeps: with the
     /// computer's pair, `objects` is the store's folder on this computer, and
-    /// with an access pair, `introduction` tells the computer who connects.
+    /// with an access pair, `introduction` tells the computer who connects, and
+    /// `reach` leads there.
     pub fn own_computer(
         access: OwnComputerAccess,
         objects: KeptObjects,
         introduction: Arc<dyn crate::Introduction>,
+        reach: Arc<crate::ComputerReach>,
     ) -> Self {
         match access {
             OwnComputerAccess::Keeping(keys) => Self::OwnComputer { keys, objects },
-            OwnComputerAccess::Elsewhere(access) => Self::AnotherComputer { access, introduction },
+            OwnComputerAccess::Elsewhere(access) => {
+                Self::AnotherComputer { access, introduction, reach }
+            }
         }
     }
 

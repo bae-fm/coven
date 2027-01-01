@@ -19,6 +19,7 @@ pub(crate) const RUN_TABLE: &str = "CREATE TABLE _coven_sync_run (
         cooling_until INTEGER,
         moved TEXT CHECK(moved IN ('read','claimed')),
         halted INTEGER NOT NULL CHECK(halted IN (0,1)),
+        route TEXT CHECK(route IN ('local','external','none')),
         CHECK((storage='none')=(provider IS NULL)),
         CHECK((storage='none')=(location IS NULL)),
         CHECK(syncing=1 OR cooling_until IS NULL)
@@ -26,10 +27,10 @@ pub(crate) const RUN_TABLE: &str = "CREATE TABLE _coven_sync_run (
 
 /// The sync run's row outside any store, where no process keeps the tables:
 /// no location recorded, sync not started, and nothing held, moved or
-/// halted, as a store's row starts.
+/// halted, and no other computer that keeps the store, as a store's row starts.
 pub(crate) const SYNC_NOT_RUN: &str =
     "INSERT INTO _coven_sync_run(id,storage,provider,location,syncing,held,cooling_until,moved,
-        halted) VALUES(1,'none',NULL,NULL,0,0,NULL,NULL,0);";
+        halted,route) VALUES(1,'none',NULL,NULL,0,0,NULL,NULL,0,NULL);";
 
 macro_rules! coven_sync_record_tables {
     ($visit:ident) => {
@@ -56,8 +57,9 @@ macro_rules! coven_sync_record_tables {
 /// `_coven_sync_run` (`MEMORY_TABLES`), with how the last pass ended and
 /// when sync last finished, from `_coven_sync_record`.
 pub(crate) const VIEW: &str =
-    "CREATE VIEW coven_sync_status(storage,provider,location,last_pass,moved,last_synced,halted) AS
-        SELECT u.storage,u.provider,u.location,c.last_pass,u.moved,c.last_synced,u.halted
+    "CREATE VIEW coven_sync_status(storage,provider,location,last_pass,moved,last_synced,halted,
+            route) AS
+        SELECT u.storage,u.provider,u.location,c.last_pass,u.moved,c.last_synced,u.halted,u.route
         FROM _coven_sync_record AS c JOIN _coven_sync_run AS u;";
 
 /// The facts, as SQL expressions over `coven_sync_status AS s` and

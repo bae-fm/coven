@@ -2,7 +2,7 @@
 //! itself (§12.4, §13.2, §14.2). The synchronization owner answers from the
 //! store's history: this crate knows no member.
 
-use super::ComputerAddress;
+use super::AddressList;
 use crate::{ObjectPath, StorageError};
 use coven_crypto::{AccessKey, AccessStatement, CodeStatement};
 use coven_foundation::id_source::{DeviceId, MemberId, StoreId};
@@ -100,6 +100,10 @@ pub trait ComputerAccess: Send + Sync {
     /// Read the store's history as far as this computer can. Fails when the
     /// reading itself does, as while the disk fails: a later call can succeed.
     async fn read_forward(&self) -> Result<HistoryRead, StorageError>;
+    /// This computer's address list has a later number, which a device that
+    /// connected had it take (§20.2). Record the list as a change of this
+    /// computer's own.
+    async fn renumbered(&self, list: &AddressList) -> Result<(), StorageError>;
     /// How often the applied history has changed.
     fn changes(&self) -> u64;
     /// Wait until the applied history has changed since it had changed
@@ -124,7 +128,8 @@ pub trait Introduction: Send + Sync {
     /// device. The device records it before the request that met the answer
     /// returns.
     async fn stopped(&self, stop: ComputerStop) -> Result<(), StorageError>;
-    /// The computer told its name and the addresses at which it can be
-    /// reached now, which differ from those this device knows.
-    async fn told(&self, name: &str, addresses: &[ComputerAddress]) -> Result<(), StorageError>;
+    /// The computer told its address list, as it does on each connection and
+    /// with each change. An earlier one can come after a later one, and the
+    /// device keeps the latest ([`AddressList::replaces`]).
+    async fn told(&self, list: &AddressList) -> Result<(), StorageError>;
 }

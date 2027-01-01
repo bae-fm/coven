@@ -7,6 +7,9 @@
 //! report ends it: the connection's backoff, an operation's and a queued
 //! upload's. A wait after a provider's answer holds. A download has no wait:
 //! only the app's next read or pin tries it again.
+//! Two more reports do the same, for a store that a computer keeps (IO
+//! `WaitingNetwork.heard`): the computer was found on the local network, and
+//! the person needs it now. A computer that was found also ends a join's wait.
 //! A retry report says the person asked to retry everything now: it ends
 //! every ordinary wait, answered or not. Neither ends the provider cooldown,
 //! and an ended wait keeps its failure count.
@@ -74,6 +77,8 @@ pub(crate) struct Reports {
     /// The number of the latest retry report; zero before any.
     retried: AtomicU64,
     handled: [AtomicU64; 2],
+    /// How often the computer that keeps the store was found.
+    found: tokio::sync::watch::Sender<u64>,
 }
 
 impl Reports {
@@ -83,6 +88,7 @@ impl Reports {
             reported: tokio::sync::watch::channel(0).0,
             retried: AtomicU64::new(0),
             handled: [AtomicU64::new(0), AtomicU64::new(0)],
+            found: tokio::sync::watch::channel(0).0,
         }
     }
 
@@ -135,6 +141,25 @@ impl RetryWaits {
     /// reports before then coalesce.
     pub fn report_network(&self) {
         self.report(Ending::Network);
+    }
+
+    /// The app found the computer that keeps the store on the local network, so
+    /// the computer is awake (§6.7). Each owner acts on it as on a network
+    /// report, and a join's wait ends too (`finds`).
+    pub fn report_found(&self) {
+        self.report(Ending::Network);
+        self.network.found.send_modify(|count| *count = count.wrapping_add(1));
+    }
+
+    /// The person needs the computer that keeps the store now (§6.7). Each
+    /// owner acts on it as on a network report.
+    pub fn report_needed(&self) {
+        self.report(Ending::Network);
+    }
+
+    /// Changes each time the computer that keeps the store is found.
+    pub fn finds(&self) -> CountWatch {
+        CountWatch(self.network.found.subscribe())
     }
 
     /// Report and return its number. The person's retry

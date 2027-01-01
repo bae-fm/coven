@@ -1,6 +1,7 @@
 //! What this installation says of itself to the computer that keeps its store,
 //! and where it keeps what that computer answers (§12.4, §14.1, §20.2).
 
+use crate::keys_facet::restore_codes::record_labels;
 use coven_crypto::{
     custody::{KeySession, PersonEntries},
     AccessKey, AccessStatement, CodeStatement, MemberIdentity,
@@ -9,10 +10,10 @@ use coven_database::StoreDatabase;
 use coven_foundation::{
     files::StoreDir,
     id_source::{DeviceId, StoreId},
-    task::CarriesBug,
+    task::{report_carried, CarriesBug},
 };
 use coven_storage::{
-    ComputerAddress, ComputerStop, Introduction, StorageConfig, StorageError, StorageFailure,
+    AddressList, ComputerStop, Introduction, StorageConfig, StorageError, StorageFailure,
 };
 use coven_sync_base::{SequenceState, SyncError};
 use std::sync::Arc;
@@ -26,6 +27,9 @@ pub struct StoreIntroduction {
     identity: Arc<KeySession<MemberIdentity>>,
     person: Arc<PersonEntries>,
     state: Arc<SequenceState>,
+    /// Held while the device records what the computer told, so that lists from
+    /// two connections are judged one after the other.
+    recording: tokio::sync::Mutex<()>,
 }
 
 impl StoreIntroduction {
@@ -38,7 +42,8 @@ impl StoreIntroduction {
         person: Arc<PersonEntries>,
         state: Arc<SequenceState>,
     ) -> Self {
-        Self { directory, database, device, identity, person, state }
+        let recording = tokio::sync::Mutex::new(());
+        Self { directory, database, device, identity, person, state, recording }
     }
 
     fn recorded(&self) -> Result<StorageConfig, StorageError> {
@@ -111,27 +116,40 @@ impl Introduction for StoreIntroduction {
         Ok(())
     }
 
-    async fn told(&self, name: &str, addresses: &[ComputerAddress]) -> Result<(), StorageError> {
-        let StorageConfig::OwnComputer { key, .. } = self.recorded()? else {
+    /// Record `list` where it takes the place of the recorded one, then rewrite
+    /// the saved restore code's. A rewrite that fails stops nothing: the next
+    /// connection tries it again, and so does the store's next opening (§13.1).
+    async fn told(&self, list: &AddressList) -> Result<(), StorageError> {
+        let _recording = self.recording.lock().await;
+        let StorageConfig::OwnComputer { key, addresses } = self.recorded()? else {
             return Err(StorageFailure::InvalidConfiguration
                 .with_source("no computer keeps the store at its recorded location"));
         };
-        let location = StorageConfig::OwnComputer {
-            key,
-            name: Some(name.to_owned()),
-            addresses: addresses.to_vec(),
+        let latest = match addresses {
+            Some(known) if !list.replaces(&known) => known,
+            _ => {
+                let addresses = Some(list.clone());
+                let location = StorageConfig::OwnComputer { key, addresses };
+                record_labels(&self.directory, &self.database, &location).await.map_err(unsaid)?;
+                list.clone()
+            }
         };
-        crate::keys_facet::restore_codes::record_labels(&self.directory, &self.database, &location)
-            .await
-            .map_err(unsaid)
+        let followed = coven_sync_history::follow_addresses(&self.person, key, &latest);
+        if let Err(error) = followed {
+            if !report_carried(self.database.bugs().as_ref(), &error) {
+                tracing::warn!(%error, "the saved restore code keeps its earlier addresses for now");
+            }
+        }
+        Ok(())
     }
 }
 
 /// The introduction of a connection for this session alone: one that joins,
 /// pairs, restores or resets, before its store is published, or one of a handle
-/// that only reads. It records nothing. The call that connects ends with a stop
-/// that the computer answers, and a published store records the name and the
-/// addresses that its connection knows.
+/// that only reads. The call that connects ends with a stop that the computer
+/// answers, and a published store records the address list that its connection
+/// knows. A join can wait for days and go on in a later call, so it alone records
+/// each list as it hears it ([`Self::recording_in`]).
 #[derive(Clone)]
 pub struct SessionIntroduction {
     /// The store it asks for.
@@ -145,6 +163,29 @@ pub struct SessionIntroduction {
     identity: Option<Arc<KeySession<MemberIdentity>>>,
     /// The statement of the code that the device joins or pairs by.
     code: Option<CodeStatement>,
+    /// The unpublished store of a join, whose settings keep the address list
+    /// that the computer told.
+    joining: Option<StoreDir>,
+}
+
+/// `location` with the address list that an earlier call of a join recorded in
+/// `directory` from the same computer, where that one replaces its own (§13.2).
+pub fn with_heard_addresses(
+    directory: &StoreDir,
+    location: StorageConfig,
+) -> Result<StorageConfig, StorageError> {
+    let StorageConfig::OwnComputer { key, addresses } = location else {
+        return Ok(location);
+    };
+    let addresses = match coven_storage::recorded_config(directory)? {
+        Some(StorageConfig::OwnComputer { key: recorded, addresses: Some(heard) })
+            if recorded == key && addresses.as_ref().is_none_or(|known| heard.replaces(known)) =>
+        {
+            Some(heard)
+        }
+        _ => addresses,
+    };
+    Ok(StorageConfig::OwnComputer { key, addresses })
 }
 
 impl SessionIntroduction {
@@ -158,13 +199,20 @@ impl SessionIntroduction {
         location: StorageConfig,
         identity: Option<Arc<KeySession<MemberIdentity>>>,
     ) -> Self {
-        Self { store, device, location, identity, code: None }
+        Self { store, device, location, identity, code: None, joining: None }
     }
 
     /// This introduction with the statement of the code that the device joins
     /// or pairs by.
     pub fn with_code(mut self, code: Option<CodeStatement>) -> Self {
         self.code = code;
+        self
+    }
+
+    /// This introduction of a join, whose next call reads what the computer
+    /// told from the settings in `directory` ([`with_heard_addresses`]).
+    pub fn recording_in(mut self, directory: StoreDir) -> Self {
+        self.joining = Some(directory);
         self
     }
 
@@ -195,7 +243,18 @@ impl Introduction for SessionIntroduction {
         Ok(())
     }
 
-    async fn told(&self, _name: &str, _addresses: &[ComputerAddress]) -> Result<(), StorageError> {
+    /// The connection gives one list at a time.
+    async fn told(&self, list: &AddressList) -> Result<(), StorageError> {
+        let (Some(directory), StorageConfig::OwnComputer { key, .. }) =
+            (&self.joining, &self.location)
+        else {
+            return Ok(());
+        };
+        let told = StorageConfig::OwnComputer { key: *key, addresses: Some(list.clone()) };
+        let latest = with_heard_addresses(directory, told)?;
+        if coven_storage::recorded_config(directory)?.as_ref() != Some(&latest) {
+            coven_storage::record_config(directory, &latest)?;
+        }
         Ok(())
     }
 }

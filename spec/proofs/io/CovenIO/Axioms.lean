@@ -97,6 +97,13 @@ import CovenIO
 #print axioms CovenIO.Waiting.retry_during_attempt_wakes
 #print axioms CovenIO.Waiting.retry_keeps_backoff
 #print axioms CovenIO.Waiting.retry_keeps_cooldown
+#print axioms CovenIO.Waiting.reached_ends_wait
+#print axioms CovenIO.Waiting.reached_keeps_answered_wait
+#print axioms CovenIO.Waiting.found_ends_join_wait
+#print axioms CovenIO.Waiting.found_keeps_join_backoff
+#print axioms CovenIO.Waiting.others_keep_join_wait
+#print axioms CovenIO.Waiting.reached_coalesce
+#print axioms CovenIO.Waiting.reached_rate
 #print axioms CovenIO.RetryAnswer.answer_final
 #print axioms CovenIO.RetryAnswer.answer_final_run
 #print axioms CovenIO.RetryAnswer.inv_run

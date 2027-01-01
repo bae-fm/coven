@@ -79,10 +79,16 @@ fn locations() -> Vec<StorageConfig> {
         StorageConfig::kept_by(coven_crypto::ComputerKeys::generate().unwrap().public()),
         StorageConfig::OwnComputer {
             key: coven_crypto::ComputerKeys::generate().unwrap().public(),
-            name: Some("Ana's Mac".into()),
-            addresses: vec!["192.168.1.20:4710".parse().unwrap(), "mac.net:4710".parse().unwrap()],
+            addresses: Some(list(
+                r#"{"number":3,"full":true,"name":"Ana's Mac","external":"mac.net:4710","local":["192.168.1.20:4710"]}"#,
+            )),
         },
     ]
+}
+
+/// The address list that `json` says.
+fn list(json: &str) -> crate::AddressList {
+    serde_json::from_str(json).unwrap()
 }
 
 fn reencode(bytes: &[u8]) -> Result<SecretBytes, StorageError> {
@@ -188,18 +194,21 @@ fn the_layout_is_the_providers_tag_then_its_own_fields() {
         b"\x02\0\0\0\x01d\0\0\0\x01f\0"
     );
     let key = coven_crypto::ComputerKeys::generate().unwrap().public();
-    assert_eq!(
-        packed(StorageConfig::kept_by(key)),
-        [&[4][..], key.as_bytes(), &[0, 0, 0]].concat()
-    );
+    assert_eq!(packed(StorageConfig::kept_by(key)), [&[4][..], key.as_bytes(), &[0, 0]].concat());
     let told = StorageConfig::OwnComputer {
         key,
-        name: Some("Mac".into()),
-        addresses: vec!["10.0.0.2:258".parse().unwrap()],
+        addresses: Some(list(
+            r#"{"number":5,"full":true,"name":"Mac","external":null,"local":["10.0.0.2:258"]}"#,
+        )),
     };
     assert_eq!(
         packed(told),
-        [&[4][..], key.as_bytes(), b"\x01\0\0\0\x03Mac\x01\0\x0a\0\0\x02\x01\x02\0"].concat()
+        [
+            &[4][..],
+            key.as_bytes(),
+            b"\x01\0\0\0\0\0\0\0\x05\x01\0\0\0\x03Mac\0\x01\0\x0a\0\0\x02\x01\x02\0"
+        ]
+        .concat()
     );
 }
 

@@ -35,7 +35,10 @@ wait would bring it back once the wall clock moved back (`kept_wait_returns`).
 Every start after the first is paid for by a full delay, a commit or a report,
 so in t seconds a wait starts at most 1 + commits + ⌊t / d⌋ times
 (`signal_rate`), and n waits sharing the reports at most n times that
-(`signal_waits_rate`). -/
+(`signal_waits_rate`).
+
+Where a computer keeps the store, two more events are reported the same way: the
+computer was found, and the person needs it now (`heard`, below). -/
 
 namespace CovenIO.Waiting
 
@@ -146,6 +149,75 @@ theorem retry_keeps_cooldown (t : Timer) (now : Nat)
     (ready : due (appRetry t now) now = true) : t.provider ≤ now :=
   app_retry_keeps_cooldown t now ready
 
+/-! ## A computer that keeps the store
+
+Three more things are reported where a computer keeps the store, and each wait
+hears them as one of the two reports above (`heard`). The computer was *found*:
+the app's search of the local network came upon it. The person *needs* it now:
+the app came to the front, or they play a track. Both end the waits that the
+network report ends, since an attempt that no address of the computer answered
+got no provider response: `Reached.found` and `Reached.needed` are that report
+to the connection's, an operation's and an upload's wait (`reached_ends_wait`),
+and leave a wait for an answered failure (`reached_keeps_answered_wait`).
+
+A join waits for its approval between checks that the computer answered, so its
+wait names no network. Yet a computer that was just found may be one the device
+could ask only now, so a found computer ends a join's wait whatever it names
+(`found_ends_join_wait`), keeping its count (`found_keeps_join_backoff`).
+Neither the person's need nor the network ends it (`others_keep_join_wait`): the
+app that shows the wait asks for checks with `JoinControl::check_often`.
+
+However many of these come between two attempts, they end a wait once
+(`reached_coalesce`), and each adds at most one start (`reached_rate`). -/
+
+/-- What tells a device that the computer may answer now. -/
+inductive Reached
+  | network
+  | found
+  | needed
+  deriving DecidableEq
+
+/-- The reports a wait hears: a join's, or any other's. -/
+def heard (join : Bool) : Reached → List Event
+  | .found => [.report join]
+  | .network | .needed => if join then [] else [.report false]
+
+/-- Each of them ends an idle wait for the network. -/
+theorem reached_ends_wait (r : Reached) (s : Session) (a : Armed) (armed : s.armed = some a)
+    (idle : s.running = none) (names : a.prereq = network) :
+    (run s (heard false r)).map (·.ready) = some true := by
+  have ends := signal_ends_network_wait s a armed idle names
+  cases r <;> simpa [heard, run] using ends
+
+/-- None of them ends a wait for an answered failure. -/
+theorem reached_keeps_answered_wait (r : Reached) (s : Session) (a : Armed)
+    (armed : s.armed = some a) (idle : s.running = none) (answered : a.prereq ≠ network) :
+    run s (heard false r) = some s := by
+  have keeps := signal_keeps_answered_wait s a armed idle answered
+  cases r <;> simpa [heard, run] using keeps
+
+/-- A found computer ends a join's idle wait, whatever it names. -/
+theorem found_ends_join_wait (s : Session) (a : Armed) (armed : s.armed = some a)
+    (idle : s.running = none) : (run s (heard true .found)).map (·.ready) = some true := by
+  simpa [heard, run] using retry_ends_wait s a armed idle
+
+/-- It keeps the join's failure count. -/
+theorem found_keeps_join_backoff (s : Session) (idle : s.running = none) :
+    (run s (heard true .found)).map (·.armed.map (·.failures)) =
+      some (s.armed.map (·.failures)) := by
+  simpa [heard, run] using retry_keeps_backoff s idle
+
+/-- Nothing else here ends a join's wait. -/
+theorem others_keep_join_wait (r : Reached) (s : Session) (other : r ≠ .found) :
+    run s (heard true r) = some s := by
+  cases r <;> simp_all [heard, run]
+
+/-- Two of them between attempts, in any order, do what one does. -/
+theorem reached_coalesce (first second : Reached) (s : Session) :
+    run s (heard false first ++ heard false second) = run s (heard false first) := by
+  have once := signals_coalesce s false
+  cases first <;> cases second <;> simpa [heard] using once
+
 /-! ## Each commit pays for at most one start -/
 
 /-- The commits and reports in a run. -/
@@ -233,6 +305,11 @@ theorem signal_rate {d : Nat} {s t : Session} {es : List Event} (positive : 0 < 
   have paid := paid_run h
   simp [Session.credit, idle] at paid
   omega
+
+/-- The events of a run in which `reached` arrive among others, each heard as
+its wait hears it: none of them pays for more than one start. -/
+theorem reached_rate (join : Bool) (r : Reached) : commits (heard join r) ≤ 1 := by
+  cases r <;> cases join <;> simp [heard, commits]
 
 /-- One wait's run: its starting session, where it ended, and its events. -/
 structure WaitRun where

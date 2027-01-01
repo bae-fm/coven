@@ -214,7 +214,10 @@ pub(super) async fn prepare_request(
             }
         },
     };
-    let data = ConnectionCredentials { location: invitation.location().clone(), credentials };
+    // An earlier call can have heard a later address list than the code has.
+    let location = coven_sync::with_heard_addresses(directory, invitation.location().clone())
+        .map_err(SyncError::from)?;
+    let data = ConnectionCredentials { location, credentials };
     // Validation refuses a sign-in without the location's access.
     data.validate().map_err(SyncError::from)?;
     Ok((InviteJoin { identity, invitation, statement, held, parks }, data, custody))

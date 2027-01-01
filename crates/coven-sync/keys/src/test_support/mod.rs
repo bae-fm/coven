@@ -323,6 +323,7 @@ pub fn restore_codes(
                 opened.database.kept_storage().unwrap(),
                 coven_foundation::files::FileBudget::for_test(),
             ),
+            coven_storage::ComputerReach::of_reader(opened.database.bugs().clone()),
         ),
         person,
     )

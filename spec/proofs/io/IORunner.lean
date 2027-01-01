@@ -2,7 +2,7 @@ import CovenIO.Trace
 import CovenIO.Downloads
 import CovenIO.Keep
 import CovenIO.Retired
-import CovenIO.WaitingReopen
+import CovenIO.WaitingNetwork
 import CovenIO.Wakes
 import CovenIO.Activity
 import CovenIO.Standing
@@ -155,7 +155,9 @@ afterward (`evidence_due_once`, `evidence_keeps_backoff`,
 
 `WaitingNetwork` adds the reports, which an owner acts on between attempts:
 a `signal` is the network report, ending a wait for the network
-(`Waiting.network`), and a `retry` the person's retry, ending any wait. Each
+(`Waiting.network`), as do `found`, when the computer that keeps the store was
+found, and `needed`, when the person needs it (`Waiting.heard`), and a `retry`
+is the person's retry, ending any wait. Each
 saves the wait it ends with no full wait left, so a later reopen arms none. A
 report that arrives during an attempt is a report right after it. -/
 private def evidence (j : Json) : Except String Json := do
@@ -182,6 +184,8 @@ private def evidence (j : Json) : Except String Json := do
     | "back" => wall := wall - (← action.getObjValAs? Nat "seconds")
     | "commit" => events := [.event (.commit (← action.getObjValAs? Nat "prereq"))]
     | "signal" => events := [.event (.report false)]
+    | "found" => events := (Waiting.heard false .found).map .event
+    | "needed" => events := (Waiting.heard false .needed).map .event
     | "retry" => events := [.event (.report true)]
     | "attempt" =>
         let prereq ← action.getObjValAs? Nat "prereq"
@@ -192,7 +196,7 @@ private def evidence (j : Json) : Except String Json := do
     let some next := Waiting.live s events | throw "invalid wait transition"
     if op == "attempt" && !started.isEmpty then
       persisted := wall + ((next.armed.map Waiting.Armed.wait).getD 0)
-    if (op == "signal" || op == "retry") && next.armed != s.armed then
+    if op ∈ ["signal", "found", "needed", "retry"] && next.armed != s.armed then
       persisted := wall
     if op == "attempt" || op == "cut" then
       out := out.push (Json.mkObj [("due", toJson s.ready),

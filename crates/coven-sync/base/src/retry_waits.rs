@@ -68,8 +68,8 @@ pub struct RetryWaits {
 }
 
 /// Hears a count `RetryWaits` raises move: the waits and actions `rearmed`
-/// counts, the actions `app_actions_watch` counts, or the network and retry
-/// reports `network_reports` counts.
+/// counts, the actions `app_actions_watch` counts, the network and retry
+/// reports `network_reports` counts, or the finds `finds` counts.
 pub struct CountWatch(tokio::sync::watch::Receiver<u64>);
 
 impl CountWatch {
@@ -77,6 +77,11 @@ impl CountWatch {
     /// gone.
     pub async fn changed(&mut self) -> Result<(), tokio::sync::watch::error::RecvError> {
         self.0.changed().await
+    }
+
+    /// Count what moved so far as heard: `changed` then waits for more.
+    pub fn read(&mut self) {
+        self.0.mark_unchanged();
     }
 }
 

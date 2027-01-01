@@ -184,6 +184,10 @@ impl ProviderOps for OwnComputerStorage {
         StorageConfig::kept_by(self.key)
     }
 
+    async fn saved_addresses(&self) -> Result<Option<AddressList>, StorageError> {
+        self.run("read the computer's address list", crate::computer::saved_addresses).await
+    }
+
     fn single_request_limit(&self) -> u64 {
         session::OWN_COMPUTER_PART_SIZE as u64
     }

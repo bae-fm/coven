@@ -527,13 +527,9 @@ fn typical_codes_keep_their_lengths() {
 /// addresses. The second computer fills the room that a code has for both.
 #[test]
 fn codes_for_a_computer_that_keeps_the_store_keep_their_lengths() {
-    let lengths = |name: String, addresses: Vec<String>| {
+    let lengths = |list: coven_storage::AddressList| {
         let key = coven_crypto::ComputerKeys::generate().unwrap().public();
-        let location = StorageConfig::OwnComputer {
-            key,
-            name: Some(name),
-            addresses: addresses.iter().map(|address| address.parse().unwrap()).collect(),
-        };
+        let location = StorageConfig::OwnComputer { key, addresses: Some(list) }.for_code();
         let maker = MemberId(uuid::Uuid::from_u128(6));
         let signature = coven_crypto::CodeStatement::sign(
             &coven_crypto::MemberKeys::generate().unwrap(),
@@ -567,19 +563,23 @@ fn codes_for_a_computer_that_keeps_the_store_keep_their_lengths() {
             text.len()
         })
     };
-    assert_eq!(
-        lengths(
-            "Ana's living room Mac".into(),
-            vec![
-                "192.168.1.20:4710".into(),
-                "[fd12:3456:789a:1::20]:4710".into(),
-                "household.example.net:4710".into(),
-            ],
-        ),
-        [381, 565, 469]
+    let typical = coven_storage::AddressList::for_test(
+        3,
+        Some("household.example.net:4710"),
+        &["192.168.1.20:4710", "[fd12:3456:789a:1::20]:4710"],
     );
-    let names = (0..5).map(|n| format!("{n}{}.example.net:4710", "a".repeat(44)));
-    assert_eq!(lengths("n".repeat(64), names.collect()), [876, 1060, 964]);
+    assert_eq!(lengths(typical), [378, 562, 466]);
+    // Each packs to 64 bytes, so five fill the room that a code has.
+    let host = |at: usize| format!("{at}{}.example.net:4710", "a".repeat(44));
+    let most = serde_json::from_value(serde_json::json!({
+        "number": u64::MAX,
+        "full": true,
+        "name": "n".repeat(255),
+        "external": host(0),
+        "local": (1..10).map(host).collect::<Vec<_>>(),
+    }))
+    .unwrap();
+    assert_eq!(lengths(most), [1197, 1381, 1285]);
 }
 
 #[test]

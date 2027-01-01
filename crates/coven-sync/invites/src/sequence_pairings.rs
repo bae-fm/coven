@@ -169,7 +169,9 @@ pub(crate) fn make_pairing(
             .to_text()?;
             Ok(SecretText::new(text.to_string()))
         };
-        let grant = match location {
+        // Both codes are for a person to see (format.md D13).
+        let location = location.for_code();
+        let grant = match &location {
             coven_storage::StorageConfig::OwnComputer { key, .. } => {
                 let statement = coven_crypto::CodeStatement::sign(
                     held.keys(),

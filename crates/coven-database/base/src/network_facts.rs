@@ -23,7 +23,7 @@ impl NetworkFacts {
     /// Nothing heard yet: no usable network known, and none metered.
     pub fn new(tables: HostTables) -> Self {
         let facts = Self { tables };
-        facts.set(NetworkState { usable: None, metered: false, joined: 0 });
+        facts.set(NetworkState::UNKNOWN);
         facts
     }
 

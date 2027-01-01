@@ -396,10 +396,14 @@ pub(super) async fn publish(
     if let Err(error) = crate::record_opened(&database, &owners.clock, location, finished).await {
         return combine(Err(error.into()), close(database).await);
     }
+    let computer = match owners.credentials.connection() {
+        Ok(data) => data.and_then(|data| data.another_computer()),
+        Err(error) => return combine(Err(error.into()), close(database).await),
+    };
     match replacement.publish() {
-        Ok(()) => Ok(owners.into_handle(database, kept, waits, configured, false, None)),
+        Ok(()) => Ok(owners.into_handle(database, kept, waits, configured, computer, false, None)),
         Err(error) if error.published_unsynced() => Err(BootstrapError::Published {
-            handle: owners.into_handle(database, kept, waits, configured, false, None),
+            handle: owners.into_handle(database, kept, waits, configured, computer, false, None),
             source: Box::new(error.into()),
         }),
         Err(error) => combine(Err(error.into()), close(database).await),

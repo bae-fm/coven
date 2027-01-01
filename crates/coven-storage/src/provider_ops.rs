@@ -41,6 +41,11 @@ pub trait ProviderOps: Send + Sync {
     async fn folder_label(&self) -> Result<FolderLabel, StorageError> {
         Err(StorageFailure::ProviderUnavailable.into())
     }
+    /// The address list that the computer which keeps the store last saved in
+    /// the store's folder, read on that computer.
+    async fn saved_addresses(&self) -> Result<Option<AddressList>, StorageError> {
+        Ok(None)
+    }
     /// Signed-in account; coven shares nothing on S3, so it has none.
     async fn account(&self) -> Result<String, StorageError> {
         Err(StorageFailure::InvalidConfiguration.with_source("provider has no sharing account"))

@@ -789,6 +789,10 @@ impl Coven {
     /// The device moves to another usable network: a network report (E5).
     pub fn join_network(&self, metered: bool);
 
+    /// The device moves to a cellular network, which is metered: a network
+    /// report.
+    pub fn join_cellular_network(&self);
+
     /// The device loses its network: no report.
     pub fn lose_network(&self);
 
@@ -3064,6 +3068,13 @@ impl CovenBuilder {
     /// iOS and Android require a presenter using the platform's sign-in sheet.
     pub fn oauth_presenter(self, presenter: Arc<dyn OAuthPresenter>) -> Self;
 
+    /// How this device finds a computer that keeps the store on the local
+    /// network (§20.2). Coven asks it for the store that the builder opens, and
+    /// for a restore, a join, a pairing, a reset and a resumed one. Without it, a
+    /// device reaches the computer at the addresses it knows. Other providers
+    /// never use it, nor does a read-only handle.
+    pub fn computer_finder(self, finder: Arc<dyn ComputerFinder>) -> Self;
+
     /// Sign in and commit tokens to coven's session custody for setup, restore
     /// or join. Dropping the future cancels sign-in; failure retains the prior
     /// sign-in. Success returns no tokens to the app.
@@ -4483,14 +4494,15 @@ let moved = handle
   changes too.
 - The sync that a handle runs is the same kind of fact as the network: it
   lasts only as long as the process. `coven_sync_status` shows its location,
-  what its running pass moved and whether a worker's panic halted it, beside
-  how the last pass ended and when sync last finished, which the store's
+  what its running pass moved, whether a worker's panic halted it and which kind
+  of address reaches the computer that keeps the store (§20.2), beside how the
+  last pass ended and when sync last finished, which the store's
   database stores; `coven_retry_effect` shows whether it is started and what
   stops its passes. coven puts the handle's location in memory as the handle
   opens, from the settings file and the keychain, and puts each later change
   in the step that makes it, so a process that ends leaves nothing behind. A
-  read-only handle runs no sync, so it shows sync not running, nothing moving
-  and nothing halted, with the location its own open read and the last pass
+  read-only handle runs no sync, so it shows sync not running, nothing moving,
+  nothing halted and no route, with the location its own open read and the last pass
   that the writer recorded.
 - The app's own facts that last only as long as its process go in its host
   tables (E1, [§4.1](coven.md#41-showing-data)). App SQL reads and joins them
@@ -4693,6 +4705,7 @@ let moved = handle
 | | `last_pass` | how the last pass ended, read as `LastPass`; NULL until a pass ends on this device, which counts as synced, since setup, joining and restoring read the store to its end |
 | | `moved` | what this handle's running pass moved last: `read` for a slot it hadn't read, `claimed` for a slot it claimed; NULL while it has moved nothing, and on a read-only handle |
 | | `halted` | 1 once the upload worker's or the account follower's panic has halted this handle's sync until the store reopens (E15): no pass records how it ended from then on, so the failure the halt recorded stands; 0 until then, and on a read-only handle |
+| | `route` | which kind of address of the computer that keeps the store carries this device's connection to it ([§20.2](coven.md#a-computer-that-keeps-the-store)), read as `ComputerRoute`: `local`, `external`, or `none` while no connection is open; NULL on the keeping computer, with another provider, and on a read-only handle |
 | | `last_synced` | when a pass last reached the end of the sequence, or setup, joining or restoring finished, in milliseconds since the Unix epoch by the store's clock; never earlier than before; NULL until then |
 | `coven_retry_effect`: what the person's retry would do if made now, in one row, from the sync this handle runs, which it stores in memory from its open on (E5) | `effect` | `pass`, `cooling_down`, `failed` or `not_syncing`, computed from the columns below, read as `RetryEffect` with `RetryEffect::read` once or `RetryEffect::live()` in a live query, or, in an app's own query that joins the view, with `RetryEffect::from_columns(effect, cooling_until)` |
 | | `syncing` | 1 while a started connection will plan; 0 from the handle's open until sync starts, and always on a read-only handle |
@@ -5653,12 +5666,19 @@ loop {
   let serving = handle
       .start_serving(ServingOptions {
           listen: "0.0.0.0:4710".parse()?,
-          addresses: vec!["192.168.1.20:4710".parse()?, "household.example.net:4710".parse()?],
+          local: vec!["192.168.1.20".parse()?, "[fd12:3456:789a:1::20]".parse()?],
+          external: Some("household.example.net:4710".parse()?),
           name: "Living room Mac".into(),
       })
       .await?;
   ```
 
+  - An address without a port has the one that the computer listens on. The app
+    calls `start_serving` again with the same `listen` when an address or the
+    name changes: coven raises the number of the address list, saves it in the
+    store's folder, and tells each connected device
+    ([§20.2](coven.md#a-computer-that-keeps-the-store)). A call that changes
+    neither keeps the number.
   - Codes carry the name and the addresses, so the computer serves the store
     before its first invite or pairing. Until then `create_invite` and
     `add_device` fail with `StorageFailure::InvalidConfiguration`.
@@ -5669,6 +5689,31 @@ loop {
   - The app learns the computer's name on the other devices from
     `storage_config()`, such as for "Can't reach Living room Mac" while the
     sync state is `ComputerNotReached`.
+  - `coven_sync_status.route` (E4) says which kind of address reaches the
+    computer now, such as for "Connected at home".
+  - The app calls `computer_needed` as the person needs the computer now: the
+    app came to the front, or they play a track or ask for a pin. The call ends the
+    waits that a network report ends ([§6.7](coven.md#67-waiting-and-retrying)),
+    so a call for each track costs one attempt at most.
+  - The builder's `computer_finder` has the app look for the computer on the
+    local network. Coven stops the search by dropping the stream that `look`
+    returned. Coven does so when a local address carries the connection, when the
+    device loses its network or moves to a cellular one, when sync stops, and when
+    the store closes. Each address the
+    stream gives also ends the waits above, and a join's.
+
+    ```rust
+    struct Bonjour;
+
+    impl ComputerFinder for Bonjour {
+        fn look(&self, computer: ComputerKey) -> FoundAddresses {
+            // Browse for the service that names `computer`, and give each
+            // address it resolves to.
+            Box::pin(browse("_household._tcp", computer.to_string()))
+        }
+    }
+    ```
+
   - An invite to such a store takes `InviteAccess::KeepingComputer` (E10).
     Another provider's store refuses it with
     `StorageFailure::InvalidConfiguration`.
@@ -5803,11 +5848,38 @@ loop {
 
     | Platform | Coven asks | A usable network | Metered |
     |---|---|---|---|
-    | macOS, iOS | Network.framework's path monitor | the path is satisfied; another set of interfaces is another network | the path is expensive (cellular, a phone's hotspot) or constrained (Low Data Mode) |
+    | macOS, iOS | Network.framework's path monitor | the path is satisfied; another set of interfaces, of gateways or of the device's IPv4 addresses on those interfaces is another network | the path is expensive (cellular, a phone's hotspot) or constrained (Low Data Mode) |
     | Android | `ConnectivityManager`'s default-network callback, through coven's Android library (E1) | the default network is validated and not blocked for the app, as Doze and App Standby block it; another default network is another network. Before Android 10 a blocked network isn't reported, so the end of Doze counts as the network coming back | the network has neither `NOT_METERED` nor `TEMPORARILY_NOT_METERED` |
     | Windows | `NetworkInformation`'s internet connection profile, and its `NetworkStatusChanged` event | the profile has internet access; another profile is another network | the profile's cost is fixed or variable, roaming, or over its data limit |
     | Linux | NetworkManager, on the system bus | its connectivity is full, or, where it checks none, it is connected globally; another primary connection is another network | its `Metered` says yes, or guesses yes |
     | Linux without NetworkManager as the store opens, or without a system bus | nothing, and the log says so | never reported | never |
+
+    An IPv6 address is left out on Apple's systems, because a device changes its
+    temporary one several times a day on one network.
+
+    Whether the network is *cellular* decides one thing, whether the app's finder
+    looks for a computer that keeps the store (E1):
+
+    | Platform | A cellular network |
+    |---|---|
+    | macOS, iOS | the path uses a cellular interface, and no Wi-Fi or wired one |
+    | Android | the default network has the transport `TRANSPORT_CELLULAR` |
+    | Windows | the internet connection profile is a mobile broadband one (`IsWwanConnectionProfile`) |
+    | Linux | the type of NetworkManager's primary connection is `gsm` or `cdma` |
+
+    Coven treats a network as not cellular when the platform doesn't say that it
+    is, and while coven can't tell, so the finder looks.
+
+    The finder also looks on a network that isn't usable, such as the home's
+    while its router is cut off from the internet. It stops while the device is on
+    no network:
+
+    | Platform | No network |
+    |---|---|
+    | macOS, iOS | the path isn't satisfied |
+    | Android | there is no default network, or Android blocks it for the app |
+    | Windows | no connection profile is connected |
+    | Linux | NetworkManager's state is below `NM_STATE_CONNECTED_LOCAL` |
 
     Where coven asks nothing, it makes no report, and no network is metered,
     so the setting to move files only on unmetered networks holds nothing
@@ -5815,7 +5887,7 @@ loop {
     `CovenError::NetworkWatch` (E1), since a store that can't watch would
     move files on a metered network the person asked it to keep off; on
     Android that is most often an app that didn't package coven's Android
-    library. Windows and Linux read the network again at each change; a
+    library. macOS, iOS, Windows and Linux read the network again at each change; a
     read that fails after opening logs an error and says coven can't tell,
     so `coven_network.usable` is NULL, until the next read succeeds. On
     Linux that includes NetworkManager stopping, until it starts again, and
@@ -5956,7 +6028,7 @@ loop {
 - Every handle reads the row, and `coven_retry_effect`'s, directly, through
   the app's own view or through `coven_sync_state`, and each shows the sync
   its own process runs. A read-only handle runs none, so it shows sync not
-  running, with nothing moving or halted, the location its own open read
+  running, with nothing moving or halted and no route, the location its own open read
   from the settings file and the keychain, and the last pass and the last
   synced time that the writer recorded. So a widget that reads the sync line
   through a read-only handle shows sync not running beside the last synced
@@ -6198,14 +6270,29 @@ pub enum StorageConfig {
         /// The public key of the computer that keeps the store. The key alone
         /// is the location: the same key at another address is the same one.
         key: ComputerKey,
-        /// What the person calls the computer, as `start_serving` gave it
-        /// there; None before the computer first served the store.
-        name: Option<String>,
-        /// Where the computer can be reached, as `start_serving` gave it
-        /// there, and as the computer told this device at its latest
-        /// connection. Empty before the computer first served the store.
-        addresses: Vec<ComputerAddress>,
+        /// What the computer is called and where it can be reached, as this
+        /// device last heard; None before the computer first served the
+        /// store.
+        addresses: Option<AddressList>,
     },
+}
+
+/// The name and the addresses of a computer that keeps a store, as it tells
+/// them to devices and as codes carry them (§20.2). JSON holds its fields.
+pub struct AddressList { /* private fields */ }
+
+impl AddressList {
+    /// Rises with each change of the name or the addresses on the computer.
+    pub fn number(&self) -> u64;
+    /// What the person calls the computer.
+    pub fn name(&self) -> &str;
+    /// The address that reaches the computer from other networks.
+    pub fn external(&self) -> Option<&ComputerAddress>;
+    /// The addresses that reach it on its own network, in the app's order.
+    pub fn local(&self) -> &[ComputerAddress];
+    /// Whether the list has each address that the computer had under this
+    /// number. A code can leave some out (format.md D13).
+    pub fn is_full(&self) -> bool;
 }
 
 /// The Ed25519 public key that names a computer that keeps a store (§20.2).
@@ -6224,9 +6311,46 @@ impl ComputerAddress {
     pub fn port(&self) -> u16;
 }
 
-/// The text names no host and port: it has no port, port 0, or a name that
-/// DNS can't have.
+/// An address of this computer as the app gives it (§20.2): an IP address or a
+/// DNS name, with a port or without one. `FromStr` reads what
+/// `ComputerAddress` reads, and also `192.168.1.20`, `fd00::20`, `[fd00::20]`
+/// and `mac.example.com`; `Display` writes it back. An `IpAddr` converts into
+/// one.
+pub struct ServingAddress { /* private fields */ }
+
+/// The text names no host, or has no port where one is needed: port 0, or a
+/// name that DNS can't have.
 pub struct InvalidAddress(/* private */);
+
+/// Finds a computer that keeps a store on the local network, where the app on
+/// that computer announces it (§20.2).
+pub trait ComputerFinder: Send + Sync {
+    /// Look for the computer with the key `computer`, and give each address at
+    /// which it announces itself, again when it announces itself again. The
+    /// search lasts until coven drops the stream, and begins with this call.
+    /// An address needs no check: coven dials it, and the computer there
+    /// proves the key. A stream that ends has nothing more to find until coven
+    /// looks again, as after a change of network.
+    fn look(&self, computer: ComputerKey) -> FoundAddresses;
+}
+
+/// The addresses that a `ComputerFinder` finds, as it finds them.
+pub type FoundAddresses = Pin<Box<dyn Stream<Item = ComputerAddress> + Send>>;
+
+/// Which kind of address of the computer that keeps the store carries this
+/// device's connection to it (§20.2), as `coven_sync_status.route` holds it.
+pub enum ComputerRoute {
+    /// A local address of its list, or one that the app found.
+    Local,
+    /// Its external address.
+    External,
+    /// No connection to the computer is open.
+    None,
+}
+impl ComputerRoute { pub fn name(self) -> &'static str; }
+impl FromStr for ComputerRoute { type Err = UnknownName; }
+impl types::ToSql for ComputerRoute;
+impl types::FromSql for ComputerRoute;
 
 /// A Dropbox shared folder's or a OneDrive folder's name and web address,
 /// as the member's account read them at this device's latest connection
@@ -7328,9 +7452,14 @@ pub struct ServingOptions {
     /// The address and port to listen on. Port 0 takes a free one, which
     /// `Serving::listening` tells.
     pub listen: SocketAddr,
-    /// The addresses at which devices reach this computer, at least one. Codes
-    /// carry them, and each device hears them when it connects.
-    pub addresses: Vec<ComputerAddress>,
+    /// The addresses at which devices reach this computer on its own network,
+    /// the most useful first: devices hear the first 16, and a code leaves out
+    /// the last ones that it has no room for (format.md D13). One without a port has the port that
+    /// the computer listens on.
+    pub local: Vec<ServingAddress>,
+    /// The address at which devices reach it from other networks. This or a
+    /// local one is needed.
+    pub external: Option<ServingAddress>,
     /// What the person calls this computer: 1 to 255 bytes with no control
     /// characters.
     pub name: String,
@@ -7339,8 +7468,8 @@ pub struct ServingOptions {
 /// How this computer serves a store now.
 pub struct Serving {
     pub listening: SocketAddr,
-    pub addresses: Vec<ComputerAddress>,
-    pub name: String,
+    /// The address list that devices hear and codes carry.
+    pub addresses: AddressList,
 }
 
 /// Why a serving call failed.
@@ -7513,6 +7642,13 @@ impl CovenHandle {
     /// `coven_retry_effect` says when no pass runs for it. A handle that a
     /// failed write has failed returns that failure.
     pub async fn retry_now(&self) -> Result<RetryAnswer, SyncError>;
+
+    /// The person needs the computer that keeps the store now: the app came to
+    /// the front, or they play a track or ask for a pin. Ends each backoff
+    /// whose last attempt got no answer, as a network report does, and
+    /// coalesces with those (§6.7). Does nothing on the keeping computer and
+    /// with another provider.
+    pub fn computer_needed(&self);
 
     /// Idle passes come at most `interval` apart, instead of every 30
     /// seconds, until the guard drops. The shortest interval held wins.
@@ -7825,6 +7961,12 @@ impl TestNetwork {
     pub fn new(usable: bool, metered: bool) -> Self;
     /// The device moves to another usable network: a network report.
     pub fn join(&self, metered: bool);
+    /// The device moves to a cellular network, which is metered: a network
+    /// report.
+    pub fn join_cellular(&self);
+    /// The device moves to a network without internet access, such as the
+    /// home's while its router is cut off: no report.
+    pub fn join_without_internet(&self);
     /// The device loses its network: no report.
     pub fn lose(&self);
     /// The same network turns metered or unmetered: no report.

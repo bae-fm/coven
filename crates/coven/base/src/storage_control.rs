@@ -137,6 +137,14 @@ impl StorageConnections {
         }
     }
 
+    /// The person needs the computer that keeps the store now (§6.7). Where no
+    /// other computer keeps it, nothing waits for one.
+    pub fn computer_needed(&self) {
+        if let Some(computer) = &self.another_computer {
+            computer.needed();
+        }
+    }
+
     /// Once the connection is released, record whether storage is set up
     /// here as custody holds it now; a release failure, or a failure reading
     /// custody, is recorded as the last pass's failure with its cause.
@@ -168,6 +176,9 @@ impl StorageConnections {
         // The server judges devices over the connection, which goes next.
         self.end_serving().await;
         let released = self.release(&mut *self.live.lock().await).await;
+        if let Some(computer) = &self.another_computer {
+            computer.close().await;
+        }
         self.codes.close().await;
         let keys = lock_unpoisoned(&self.keys).take();
         self.sign_in.close().await;

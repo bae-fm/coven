@@ -12,18 +12,54 @@ fn state(network: &TestNetwork) -> NetworkState {
 #[test]
 fn a_network_found_as_the_watch_starts_counts_as_one_report() {
     let network = TestNetwork::new(true, false);
-    assert_eq!(state(&network), NetworkState { usable: Some(true), metered: false, joined: 1 });
+    assert_eq!(
+        state(&network),
+        NetworkState {
+            usable: Some(true),
+            metered: false,
+            kind: NetworkKind::Other,
+            joined: 1,
+            networks: 1
+        }
+    );
     let offline = TestNetwork::new(false, false);
-    assert_eq!(state(&offline), NetworkState { usable: Some(false), metered: false, joined: 0 });
+    assert_eq!(
+        state(&offline),
+        NetworkState {
+            usable: Some(false),
+            metered: false,
+            kind: NetworkKind::None,
+            joined: 0,
+            networks: 0
+        }
+    );
 }
 
 #[test]
 fn each_network_the_device_moves_to_is_a_report_and_losing_one_is_none() {
     let network = TestNetwork::new(true, false);
     network.lose();
-    assert_eq!(state(&network), NetworkState { usable: Some(false), metered: false, joined: 1 });
+    assert_eq!(
+        state(&network),
+        NetworkState {
+            usable: Some(false),
+            metered: false,
+            kind: NetworkKind::None,
+            joined: 1,
+            networks: 1
+        }
+    );
     network.join(true);
-    assert_eq!(state(&network), NetworkState { usable: Some(true), metered: true, joined: 2 });
+    assert_eq!(
+        state(&network),
+        NetworkState {
+            usable: Some(true),
+            metered: true,
+            kind: NetworkKind::Other,
+            joined: 2,
+            networks: 2
+        }
+    );
     network.join(false);
     assert_eq!(state(&network).joined, 3);
 }
@@ -32,13 +68,22 @@ fn each_network_the_device_moves_to_is_a_report_and_losing_one_is_none() {
 fn a_network_turning_metered_is_no_report() {
     let network = TestNetwork::new(true, false);
     network.set_metered(true);
-    assert_eq!(state(&network), NetworkState { usable: Some(true), metered: true, joined: 1 });
+    assert_eq!(
+        state(&network),
+        NetworkState {
+            usable: Some(true),
+            metered: true,
+            kind: NetworkKind::Other,
+            joined: 1,
+            networks: 1
+        }
+    );
 }
 
 #[test]
 fn the_same_network_reported_again_counts_once() {
     let mut sink = NetworkSink::new();
-    let wifi = UsableNetwork { id: "wifi".into(), metered: false };
+    let wifi = PlatformNetwork { id: "wifi".into(), usable: true, metered: false, cellular: false };
     sink.observe(Some(wifi.clone()));
     sink.observe(Some(wifi.clone()));
     assert_eq!(sink.subscribe().borrow().joined, 1);
@@ -54,12 +99,39 @@ fn the_same_network_reported_again_counts_once() {
 fn a_failed_read_cannot_tell_until_the_next_one() {
     let network = TestNetwork::new(true, false);
     network.cannot_tell();
-    assert_eq!(state(&network), NetworkState { usable: None, metered: true, joined: 1 });
+    assert_eq!(
+        state(&network),
+        NetworkState {
+            usable: None,
+            metered: true,
+            kind: NetworkKind::Other,
+            joined: 1,
+            networks: 1
+        }
+    );
     network.set_metered(false);
-    assert_eq!(state(&network), NetworkState { usable: Some(true), metered: false, joined: 1 });
+    assert_eq!(
+        state(&network),
+        NetworkState {
+            usable: Some(true),
+            metered: false,
+            kind: NetworkKind::Other,
+            joined: 1,
+            networks: 1
+        }
+    );
     network.cannot_tell();
     network.join(false);
-    assert_eq!(state(&network), NetworkState { usable: Some(true), metered: false, joined: 2 });
+    assert_eq!(
+        state(&network),
+        NetworkState {
+            usable: Some(true),
+            metered: false,
+            kind: NetworkKind::Other,
+            joined: 2,
+            networks: 2
+        }
+    );
 }
 
 #[tokio::test]
@@ -74,7 +146,7 @@ async fn a_view_hears_each_change_and_an_unwatched_one_never_does() {
 
     let unwatched = NetworkWatch::unwatched();
     let view = unwatched.view();
-    assert_eq!(view.current(), NetworkState { usable: None, metered: false, joined: 0 });
+    assert_eq!(view.current(), NetworkState::UNKNOWN);
     // Nothing can ever change it: its sender is gone as it is made, and
     // `changed` then waits forever.
     assert!(view.0.has_changed().is_err(), "an unwatched network never changes");
@@ -109,11 +181,25 @@ fn the_platform_watch_knows_the_network_as_it_starts() {
 fn a_panic_in_a_platform_callback_goes_to_the_bug_sink_and_cannot_tell() {
     let sink = Mutex::new(NetworkSink::new());
     let state = lock_unpoisoned(&sink).subscribe();
-    lock_unpoisoned(&sink).observe(Some(UsableNetwork { id: "wifi".into(), metered: false }));
+    lock_unpoisoned(&sink).observe(Some(PlatformNetwork {
+        id: "wifi".into(),
+        usable: true,
+        metered: false,
+        cellular: false,
+    }));
     let bugs = crate::task::HeardBugs::shared();
     heard(&sink, bugs.as_ref(), "read the network's path", || panic!("the path has no interfaces"));
     let panicked_on = line!() - 1;
-    assert_eq!(*state.borrow(), NetworkState { usable: None, metered: true, joined: 1 });
+    assert_eq!(
+        *state.borrow(),
+        NetworkState {
+            usable: None,
+            metered: true,
+            kind: NetworkKind::Other,
+            joined: 1,
+            networks: 1
+        }
+    );
     let reported: Vec<_> = bugs
         .take()
         .into_iter()
@@ -129,8 +215,63 @@ fn a_panic_in_a_platform_callback_goes_to_the_bug_sink_and_cannot_tell() {
     );
     // The platform saying again tells the network: the same one is no report.
     heard(&sink, bugs.as_ref(), "read the network's path", || {
-        lock_unpoisoned(&sink).observe(Some(UsableNetwork { id: "wifi".into(), metered: false }));
+        lock_unpoisoned(&sink).observe(Some(PlatformNetwork {
+            id: "wifi".into(),
+            usable: true,
+            metered: false,
+            cellular: false,
+        }));
     });
-    assert_eq!(*state.borrow(), NetworkState { usable: Some(true), metered: false, joined: 1 });
+    assert_eq!(
+        *state.borrow(),
+        NetworkState {
+            usable: Some(true),
+            metered: false,
+            kind: NetworkKind::Other,
+            joined: 1,
+            networks: 1
+        }
+    );
     assert!(bugs.take().is_empty());
+}
+
+/// A cellular network is metered, and the next network may be neither.
+#[test]
+fn a_cellular_network_is_one_until_the_device_leaves_it() {
+    let network = TestNetwork::new(true, false);
+    network.join_cellular();
+    let cellular = NetworkState {
+        usable: Some(true),
+        metered: true,
+        kind: NetworkKind::Cellular,
+        joined: 2,
+        networks: 2,
+    };
+    assert_eq!(state(&network), cellular);
+    network.set_metered(false);
+    assert_eq!(state(&network).kind, NetworkKind::Cellular, "its cost says nothing of its kind");
+    network.cannot_tell();
+    assert_eq!(state(&network).kind, NetworkKind::Other, "coven can't tell");
+    network.join(false);
+    assert_eq!(state(&network).kind, NetworkKind::Other);
+}
+
+/// Ana's phone goes from one network to another that has no internet access: no
+/// report, and the connections from before are on another network.
+#[test]
+fn a_network_without_internet_is_another_network_and_no_report() {
+    let network = TestNetwork::new(true, false);
+    network.join_without_internet();
+    assert_eq!(
+        state(&network),
+        NetworkState {
+            usable: Some(false),
+            metered: false,
+            kind: NetworkKind::Other,
+            joined: 1,
+            networks: 2
+        }
+    );
+    network.lose();
+    assert_eq!(state(&network).kind, NetworkKind::None);
 }

@@ -1,23 +1,27 @@
 //! The computer that keeps a store serves its storage folder to the devices
 //! of the store's members (§20.2), while the app has it on.
 
+mod address_file;
 mod connection;
 
 use super::access::{ComputerAccess, HistoryRead};
-use super::client::TOGETHER;
+use super::address_list::{InvalidList, MOST_LOCAL};
 use super::tls::ComputerTls;
-use super::wire::{Refusal, ToldLocation};
-use super::ComputerAddress;
+use super::wire::{Refusal, TOGETHER};
+use super::{AddressList, ServingAddress};
 use crate::providers::OwnComputerStorage;
 use crate::{StorageConfig, StorageError};
+pub(crate) use address_file::saved_addresses;
 use connection::Connection;
 use coven_crypto::{AccessKey, ComputerKey, ComputerKeys};
 use coven_foundation::clock::ClockRef;
+use coven_foundation::files::KeptStorage;
 use coven_foundation::id_source::{DeviceId, IdSourceRef, InviteId, StoreId};
 use coven_foundation::locks::lock_unpoisoned;
 use coven_foundation::task::{caught, report, report_carried, spawn_owned, BugSinkRef, OwnedTask};
 use coven_kept_objects::KeptObjects;
 use std::collections::HashMap;
+use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -47,22 +51,41 @@ pub struct ServingOptions {
     /// The address and port this computer listens on. Port 0 takes a free
     /// one, which [`Serving::listening`] tells.
     pub listen: SocketAddr,
-    /// The addresses at which the devices reach this computer, which codes
-    /// carry and each device hears when it connects. At least one: a device
-    /// that heard of none could not connect again.
-    pub addresses: Vec<ComputerAddress>,
+    /// The addresses at which the devices reach this computer on its own
+    /// network, the most useful first: devices hear the first 16, and a code
+    /// leaves out the last ones that it has no room for. One without a port has the port that this
+    /// computer listens on.
+    pub local: Vec<ServingAddress>,
+    /// The address at which the devices reach it from other networks. This or a
+    /// local one is needed: a device that heard of none could not connect
+    /// again.
+    pub external: Option<ServingAddress>,
     /// What the person calls this computer.
     pub name: String,
 }
 
 impl ServingOptions {
-    /// Refuse a name that shows nothing, and an empty list of addresses.
+    /// Refuse a name that shows nothing, and no addresses.
     pub fn check(&self) -> Result<(), NotServing> {
-        if self.addresses.is_empty() {
-            return Err(NotServing::NoAddress);
-        }
-        crate::config::check_computer_name(&self.name)
-            .map_err(|error| NotServing::InvalidName(Arc::new(error)))
+        self.list(self.listen.port()).map(drop)
+    }
+
+    /// The list that these options say, before it has its number, for a
+    /// computer that listens on the port `listening`.
+    fn list(&self, listening: u16) -> Result<AddressList, NotServing> {
+        let external = self.external.clone().map(|address| address.at(listening));
+        let local = self.local.iter().take(MOST_LOCAL);
+        let local = local.cloned().map(|address| address.at(listening)).collect();
+        AddressList::of_computer(0, self.name.clone(), external, local).map_err(|invalid| {
+            match invalid {
+                InvalidList::NoAddress => NotServing::NoAddress,
+                InvalidList::Name(error) => NotServing::InvalidName(Arc::new(error)),
+                InvalidList::TooMany => unreachable!("the list takes the first {MOST_LOCAL}"),
+                InvalidList::OneDevice(address) => {
+                    unreachable!("a `ServingAddress` names no interface, and {address} does")
+                }
+            }
+        })
     }
 }
 
@@ -71,10 +94,9 @@ impl ServingOptions {
 pub struct Serving {
     /// The address and port it listens on.
     pub listening: SocketAddr,
-    /// The addresses at which devices reach it, as codes carry them.
-    pub addresses: Vec<ComputerAddress>,
-    /// What the person calls it.
-    pub name: String,
+    /// What the person calls it and where devices reach it, as devices hear it
+    /// and codes carry it.
+    pub addresses: AddressList,
 }
 
 /// Why the computer doesn't serve the store.
@@ -120,7 +142,14 @@ struct Served {
     store: StoreId,
     key: ComputerKey,
     location: StorageConfig,
-    told: Mutex<ToldLocation>,
+    /// The address list that each device is told.
+    told: watch::Sender<AddressList>,
+    /// Held while the list gets a number, so that one change is saved and told
+    /// before the next has its number.
+    numbering: tokio::sync::Mutex<()>,
+    /// The folder that has the address list's file.
+    folder: KeptStorage,
+    ids: IdSourceRef,
     storage: OwnComputerStorage,
     access: Arc<dyn ComputerAccess>,
     clock: ClockRef,
@@ -162,6 +191,42 @@ impl Served {
         });
         places.insert(holder, Arc::downgrade(&fresh));
         fresh
+    }
+
+    /// Save `given` under its number, which has a device that has `known` take
+    /// the list, and tell each device. The caller holds `numbering`.
+    async fn tell(
+        &self,
+        given: AddressList,
+        known: Option<AddressList>,
+    ) -> Result<AddressList, StorageError> {
+        let list = address_file::numbered(&self.folder, &self.ids, given, known).await?;
+        self.told.send_if_modified(|told| {
+            let changed = *told != list;
+            told.clone_from(&list);
+            changed
+        });
+        Ok(list)
+    }
+
+    /// Have the list replace `known`, which a device that was let in has, and
+    /// have this computer record it as it does a change of its own. When
+    /// the list can't be saved, the device goes on with the one it has until a
+    /// later connection.
+    async fn outnumber(&self, known: AddressList) {
+        if self.told.borrow().is_heard_over(&known) {
+            return;
+        }
+        let _numbering = self.numbering.lock().await;
+        let list = self.told.borrow().clone();
+        match self.tell(list, Some(known)).await {
+            Ok(list) => {
+                if let Err(error) = self.access.renumbered(&list).await {
+                    self.failed("record its address list", &error);
+                }
+            }
+            Err(error) => self.failed("save its address list", &error),
+        }
     }
 
     /// Hand the bug that `error` carries to the app, or log that this
@@ -213,13 +278,15 @@ pub struct ComputerServer {
 impl ComputerServer {
     /// Listen as `options` says, and serve the folder of `objects`, which is
     /// `store`'s, to the devices that `access` lets in. `keys` is the
-    /// computer's pair, whose public half is the store's location.
+    /// computer's pair, whose public half is the store's location. A device that
+    /// has the list `known` takes this computer's.
     pub async fn start(
         store: StoreId,
         keys: ComputerKeys,
         objects: KeptObjects,
         access: Arc<dyn ComputerAccess>,
         options: ServingOptions,
+        known: Option<AddressList>,
         clock: ClockRef,
         ids: IdSourceRef,
         bugs: BugSinkRef,
@@ -232,16 +299,24 @@ impl ComputerServer {
                 error,
             ))
         })?;
-        let storage = OwnComputerStorage::connect(keys.public(), objects, clock.clone(), ids)
-            .await
-            .map_err(storage_failed)?;
+        let folder = objects.storage();
+        let storage =
+            OwnComputerStorage::connect(keys.public(), objects, clock.clone(), ids.clone())
+                .await
+                .map_err(storage_failed)?;
         let listener = TcpListener::bind(options.listen).await?;
         let listening = listener.local_addr()?;
+        let list = address_file::numbered(&folder, &ids, options.list(listening.port())?, known)
+            .await
+            .map_err(storage_failed)?;
         let served = Arc::new(Served {
             store,
             key: keys.public(),
             location: StorageConfig::kept_by(keys.public()),
-            told: Mutex::new(ToldLocation { name: options.name, addresses: options.addresses }),
+            told: watch::channel(list).0,
+            numbering: tokio::sync::Mutex::new(()),
+            folder,
+            ids,
             storage,
             access,
             clock,
@@ -263,20 +338,30 @@ impl ComputerServer {
         !self.task.is_finished() && self.asked == listen
     }
 
-    /// Tell each device that connects from now on the name and the addresses
-    /// of `options`. Connections that are open stay.
-    pub fn tell(&self, options: ServingOptions) -> Result<(), NotServing> {
-        options.check()?;
-        *lock_unpoisoned(&self.served.told) =
-            ToldLocation { name: options.name, addresses: options.addresses };
-        Ok(())
+    /// Tell each device the name and the addresses of `options`, on the
+    /// connections that are open and on each one from now on, and answer with
+    /// the list that they hear. The list with its number is saved first, so that
+    /// no later one has the same number. A device that has the list `known` takes
+    /// it.
+    pub fn tell(
+        &self,
+        options: &ServingOptions,
+        known: Option<AddressList>,
+    ) -> impl Future<Output = Result<AddressList, NotServing>> + Send + 'static {
+        let given = options.list(self.listening.port());
+        let served = self.served.clone();
+        async move {
+            let given = given?;
+            let _numbering = served.numbering.lock().await;
+            served.tell(given, known).await.map_err(|error| NotServing::Storage(Arc::new(error)))
+        }
     }
 
     /// How it serves, or `None` once a bug ended its task.
     pub fn serving(&self) -> Option<Serving> {
-        let ToldLocation { name, addresses } = lock_unpoisoned(&self.served.told).clone();
+        let addresses = self.served.told.borrow().clone();
         let listening = self.listening;
-        (!self.task.is_finished()).then_some(Serving { listening, addresses, name })
+        (!self.task.is_finished()).then_some(Serving { listening, addresses })
     }
 
     /// End the service and each connection.

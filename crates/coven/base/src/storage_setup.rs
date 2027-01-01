@@ -228,8 +228,9 @@ impl StorageConnections {
             StorageCredentials::CloudKit => (ProviderAuth::CloudKit, None),
             StorageCredentials::OwnComputer(access) => {
                 let introduction = self.codes.introduction();
-                let objects = self.objects.clone();
-                (ProviderAuth::own_computer(access.clone(), objects, introduction), None)
+                let (access, objects) = (access.clone(), self.objects.clone());
+                let reach = self.reach.clone();
+                (ProviderAuth::own_computer(access, objects, introduction, reach), None)
             }
             StorageCredentials::OAuth(tokens) => {
                 let sign_in = self.sign_in.session(tokens.clone());

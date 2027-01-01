@@ -38,6 +38,7 @@ coven-storage = { workspace = true, features = ["test-utils"] }
 coven-sync = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 axum.workspace = true
+futures-util.workspace = true
 serde_json.workspace = true
 uuid = { workspace = true, features = ["v7"] }
 tempfile.workspace = true

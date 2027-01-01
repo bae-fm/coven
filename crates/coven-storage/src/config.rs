@@ -108,22 +108,15 @@ pub enum StorageConfig {
     OwnComputer {
         /// The public key of the computer that keeps the store.
         key: coven_crypto::ComputerKey,
-        /// What the person calls that computer, as the app gave it there;
-        /// absent before the computer first served the store. Never routes or
-        /// authorizes.
-        name: Option<String>,
-        /// Where that computer can be reached, as the app gave it there and as
-        /// the computer told this device at its latest connection.
-        addresses: Vec<crate::ComputerAddress>,
+        /// What that computer is called and where it can be reached, as the app
+        /// gave it there and as this device last heard; absent before the
+        /// computer first served the store. Never authorizes.
+        addresses: Option<crate::AddressList>,
     },
 }
 
 /// The longest name of a computer, in bytes.
 const LONGEST_COMPUTER_NAME: usize = 255;
-
-/// The longest name of a computer that a code carries, in bytes (format.md
-/// D13).
-const CODE_COMPUTER_NAME: usize = 64;
 
 /// Refuse a name that shows nothing or that breaks the line it is on.
 pub(crate) fn check_computer_name(name: &str) -> Result<(), crate::StorageError> {
@@ -176,9 +169,22 @@ impl FolderLabel {
 
 impl StorageConfig {
     /// The location of a store that the computer with `key` keeps, before
-    /// that computer has a name and addresses to tell.
+    /// that computer has an address list to tell.
     pub fn kept_by(key: coven_crypto::ComputerKey) -> Self {
-        Self::OwnComputer { key, name: None, addresses: Vec::new() }
+        Self::OwnComputer { key, addresses: None }
+    }
+
+    /// This location for a code that a person sees, as a QR code is: the
+    /// address list of a computer leaves out what such a code has no room for
+    /// (format.md D13).
+    pub fn for_code(&self) -> Self {
+        match self {
+            Self::OwnComputer { key, addresses } => Self::OwnComputer {
+                key: *key,
+                addresses: addresses.as_ref().map(crate::AddressList::for_code),
+            },
+            location => location.clone(),
+        }
     }
 
     /// Refuse a location that a code can't lead a device to: a computer that
@@ -186,7 +192,7 @@ impl StorageConfig {
     /// started.
     pub fn check_reachable(&self) -> Result<(), crate::StorageError> {
         match self {
-            Self::OwnComputer { addresses, .. } if addresses.is_empty() => {
+            Self::OwnComputer { addresses: None, .. } => {
                 Err(crate::StorageFailure::InvalidConfiguration.with_source(
                     "the computer that keeps the store has no address yet: start its server first",
                 ))
@@ -304,13 +310,8 @@ impl StorageConfig {
                 vec![drive_id, folder_id]
             }
             Self::CloudKit { container, owner, zone } => vec![container, owner, zone],
-            // The types of the key and the addresses refuse malformed ones.
-            Self::OwnComputer { key: _, name, addresses: _ } => {
-                if let Some(name) = name {
-                    check_computer_name(name)?;
-                }
-                vec![]
-            }
+            // The types of the key and the address list refuse malformed ones.
+            Self::OwnComputer { .. } => vec![],
         };
         if fields.iter().any(|value| value.trim().is_empty() || value.chars().any(char::is_control))
         {
@@ -364,15 +365,10 @@ impl StorageConfig {
                 out.text(owner)?;
                 out.text(zone)
             }
-            // A code that a QR shows stays small: it carries the name and the
-            // addresses that fit, and the computer tells a device that
-            // connects the rest.
-            Self::OwnComputer { key, name, addresses } => {
+            Self::OwnComputer { key, addresses } => {
                 out.u8(OWN_COMPUTER)?;
                 out.bytes(key.as_bytes())?;
-                let name = name.as_deref().filter(|name| name.len() <= CODE_COMPUTER_NAME);
-                out.option(name, FieldWriter::text)?;
-                crate::ComputerAddress::pack_all(addresses, out)
+                out.option(addresses.as_ref(), |out, list| list.pack(out))
             }
         }
     }
@@ -418,8 +414,7 @@ impl StorageConfig {
             OWN_COMPUTER => Self::OwnComputer {
                 key: coven_crypto::ComputerKey::from_bytes(input.bytes()?)
                     .map_err(|error| crate::StorageFailure::Encoding.with_source(error))?,
-                name: input.option(|input| input.text("computer's name"))?,
-                addresses: crate::ComputerAddress::unpack_all(input)?,
+                addresses: input.option(crate::AddressList::unpack)?,
             },
             tag => return Err(FieldError::UnknownTag { field: "provider", tag }.into()),
         };

@@ -1,9 +1,12 @@
 use super::*;
-use crate::computer::tls::ComputerTls;
-use coven_crypto::{AccessStatement, CodeStatement, ComputerKeys};
+use crate::computer::dialer::{ByteStream, DialError};
+use crate::computer::{AddressList, ComputerAddress, ComputerReach, ComputerStop};
+use coven_crypto::{AccessKey, AccessStatement, CodeStatement, ComputerKeys};
 use coven_foundation::clock::SystemClock;
 use coven_foundation::id_source::UuidIds;
+use coven_foundation::task::HeardBugs;
 use std::collections::HashMap;
+use std::io;
 
 /// What dialing an address gives.
 #[derive(Clone, Copy)]
@@ -24,18 +27,52 @@ impl ComputerDialer for HashMap<String, Dialed> {
     }
 }
 
+/// A device that says nothing of itself.
+struct Nobody;
+
+#[async_trait::async_trait]
+impl Introduction for Nobody {
+    fn store(&self) -> StoreId {
+        StoreId(uuid::Uuid::from_u128(1))
+    }
+    async fn statements(&self, _access: &AccessKey) -> Result<Vec<AccessStatement>, StorageError> {
+        Ok(Vec::new())
+    }
+    fn code(&self) -> Option<CodeStatement> {
+        None
+    }
+    async fn stopped(&self, _stop: ComputerStop) -> Result<(), StorageError> {
+        panic!("no computer answers")
+    }
+    async fn told(&self, _list: &AddressList) -> Result<(), StorageError> {
+        panic!("no computer answers")
+    }
+}
+
 /// What the device says when each of the computer's addresses gives what
 /// `dialed` has for it.
 async fn unreached_says(dialed: &[Dialed], expected: StorageFailure) {
     let host = |at| format!("mac-{at}.example.com");
-    let addresses: Vec<ComputerAddress> =
+    let local: Vec<ComputerAddress> =
         (0..dialed.len()).map(|at| format!("{}:4710", host(at)).parse().unwrap()).collect();
+    let list = (!local.is_empty())
+        .then(|| AddressList::of_computer(1, "Ana's Mac".into(), None, local).unwrap());
     let dialer: HashMap<_, _> =
         dialed.iter().enumerate().map(|(at, dialed)| (host(at), *dialed)).collect();
-    let (computer, access) = (ComputerKeys::generate().unwrap(), AccessKeys::generate().unwrap());
-    let tls = DeviceTls::new(computer.public(), &access).unwrap();
-    let clock: ClockRef = Arc::new(SystemClock);
-    let reached = reach(&addresses, &tls, &dialer, &clock).await;
+    let client = ComputerClient::new(
+        &StorageConfig::OwnComputer {
+            key: ComputerKeys::generate().unwrap().public(),
+            addresses: list,
+        },
+        &AccessKeys::generate().unwrap(),
+        Arc::new(Nobody),
+        ComputerReach::of_reader(HeardBugs::shared()),
+        Arc::new(dialer),
+        Arc::new(SystemClock),
+        Arc::new(UuidIds),
+    )
+    .unwrap();
+    let reached = client.connections.lease().await;
     assert_eq!(reached.err().expect("no address answers").failure(), expected);
 }
 
@@ -54,71 +91,4 @@ coven_foundation::test_cases! {
         &[Dialed::NotFound, REFUSED], StorageFailure::ComputerNotReached);
     a_device_that_knows_no_address_does_not_reach_the_computer(
         &[], StorageFailure::ComputerNotReached);
-}
-
-/// A computer that welcomes each peer and tells it `told`.
-struct Tells {
-    tls: ComputerTls,
-    told: ToldLocation,
-}
-
-#[async_trait::async_trait]
-impl ComputerDialer for Tells {
-    async fn dial(&self, _address: &ComputerAddress) -> Result<Box<dyn ByteStream>, DialError> {
-        let (device, computer) = tokio::io::duplex(DATA_LIMIT);
-        let (tls, told) = (self.tls.clone(), self.told.clone());
-        drop(tokio::spawn(async move {
-            let (stream, _) = tls.meet(computer).await?;
-            let clock: ClockRef = Arc::new(SystemClock);
-            let (mut incoming, mut outgoing) = frames(stream, &clock);
-            let _hello: Hello = incoming.message(false).await?;
-            outgoing.message(&Greeting::Welcome(told)).await
-        }));
-        Ok(Box::new(device))
-    }
-}
-
-/// A device that says nothing of itself and may record nothing.
-struct Nobody;
-
-#[async_trait::async_trait]
-impl Introduction for Nobody {
-    fn store(&self) -> StoreId {
-        StoreId(uuid::Uuid::from_u128(1))
-    }
-    async fn statements(&self, _access: &AccessKey) -> Result<Vec<AccessStatement>, StorageError> {
-        Ok(Vec::new())
-    }
-    fn code(&self) -> Option<CodeStatement> {
-        None
-    }
-    async fn stopped(&self, _stop: ComputerStop) -> Result<(), StorageError> {
-        panic!("the computer names no stop")
-    }
-    async fn told(&self, _name: &str, _addresses: &[ComputerAddress]) -> Result<(), StorageError> {
-        panic!("the device keeps the addresses it has")
-    }
-}
-
-/// A computer that tells no address would leave the device no way back: the
-/// device keeps the address it has.
-#[tokio::test]
-async fn a_device_keeps_its_addresses_from_a_computer_that_tells_none() {
-    let computer = ComputerKeys::generate().unwrap();
-    let address: ComputerAddress = "mac.example.com:4710".parse().unwrap();
-    let config =
-        StorageConfig::OwnComputer { key: computer.public(), name: None, addresses: vec![address] };
-    let told = ToldLocation { name: "Ana's Mac".into(), addresses: Vec::new() };
-    let client = ComputerClient::new(
-        &config,
-        &AccessKeys::generate().unwrap(),
-        Arc::new(Nobody),
-        Arc::new(Tells { tls: ComputerTls::new(&computer).unwrap(), told }),
-        Arc::new(SystemClock),
-        Arc::new(UuidIds),
-    )
-    .unwrap();
-    let failed = client.lease().await.err().expect("the computer breaks the protocol");
-    assert_eq!(failed.failure(), StorageFailure::Protocol);
-    assert_eq!(client.config(), config);
 }

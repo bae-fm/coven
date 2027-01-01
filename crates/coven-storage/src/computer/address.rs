@@ -5,15 +5,11 @@ use crate::{StorageError, StorageFailure};
 use coven_format::code_fields::{FieldReader, FieldWriter};
 use coven_format::Error as FieldError;
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::str::FromStr;
 
 /// The longest name DNS has.
 const LONGEST_NAME: usize = 253;
-
-/// The most bytes a code gives the addresses of the computer that keeps the
-/// store (format.md D13).
-const CODE_ADDRESSES: usize = 320;
 
 const IPV4: u8 = 0;
 const IPV6: u8 = 1;
@@ -26,6 +22,19 @@ const NAME: u8 = 2;
 pub struct ComputerAddress {
     host: Host,
     port: u16,
+    /// The interface of this device that leads to an IPv6 address which each
+    /// link has for itself, `fe80::20%4`, and 0 for any other. It means
+    /// something on this device alone, so no address list has one.
+    interface: u32,
+}
+
+/// An address of this computer as the app gives it: a host, and its port where
+/// that isn't the one the computer listens on. Written `192.168.1.20`,
+/// `fd00::20`, `mac.example.com:4711` or `[fd00::20]:4711`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ServingAddress {
+    host: Host,
+    port: Option<u16>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -34,9 +43,19 @@ enum Host {
     Name(String),
 }
 
+impl Host {
+    /// Read a host name, or an IP address as it is written beside no port.
+    fn read(text: &str) -> Option<Self> {
+        match text.parse::<IpAddr>() {
+            Ok(ip) => Some(Self::Ip(ip)),
+            Err(_) => checked_name(text).map(Self::Name),
+        }
+    }
+}
+
 /// Text that is no address of a computer.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is not a host and a port, such as 192.168.1.20:4710 or mac.example.com:4710")]
+#[error("{0:?} is no address of a computer, such as 192.168.1.20:4710 or mac.example.com:4710")]
 pub struct InvalidAddress(String);
 
 impl ComputerAddress {
@@ -53,7 +72,23 @@ impl ComputerAddress {
         self.port
     }
 
-    fn packed_len(&self) -> usize {
+    /// The address to connect to, where no name has to be looked up.
+    pub(super) fn socket(&self) -> Option<SocketAddr> {
+        match self.host {
+            Host::Ip(IpAddr::V6(ip)) => {
+                Some(SocketAddrV6::new(ip, self.port, 0, self.interface).into())
+            }
+            Host::Ip(ip) => Some(SocketAddr::new(ip, self.port)),
+            Host::Name(_) => None,
+        }
+    }
+
+    /// Whether other devices can use the address too.
+    pub(super) fn is_shareable(&self) -> bool {
+        self.interface == 0
+    }
+
+    pub(super) fn packed_len(&self) -> usize {
         1 + 2
             + match &self.host {
                 Host::Ip(IpAddr::V4(_)) => 4,
@@ -62,7 +97,7 @@ impl ComputerAddress {
             }
     }
 
-    fn pack(&self, out: &mut FieldWriter) -> Result<(), FieldError> {
+    pub(super) fn pack(&self, out: &mut FieldWriter) -> Result<(), FieldError> {
         match &self.host {
             Host::Ip(IpAddr::V4(ip)) => {
                 out.u8(IPV4)?;
@@ -80,7 +115,7 @@ impl ComputerAddress {
         out.u16(self.port)
     }
 
-    fn unpack(input: &mut FieldReader<'_>) -> Result<Self, StorageError> {
+    pub(super) fn unpack(input: &mut FieldReader<'_>) -> Result<Self, StorageError> {
         let host = match input.u8()? {
             IPV4 => Host::Ip(Ipv4Addr::from(input.bytes::<4>()?).into()),
             IPV6 => Host::Ip(Ipv6Addr::from(input.bytes::<16>()?).into()),
@@ -92,35 +127,51 @@ impl ComputerAddress {
             return Err(StorageFailure::Encoding.with_source("a computer's address has no port"));
         }
         // A name is in the one spelling coven writes, and no IP address.
-        let address = Self { host, port };
+        let address = Self { host, port, interface: 0 };
         let written = address.to_string();
         if written.parse().as_ref() != Ok(&address) {
             return Err(StorageFailure::Encoding.with_source(InvalidAddress(written)));
         }
         Ok(address)
     }
+}
 
-    /// Pack as many of `addresses`, in their order, as a code has room for.
-    /// A code that names a few of them still reaches the computer, which
-    /// then tells the device the rest.
-    pub(crate) fn pack_all(addresses: &[Self], out: &mut FieldWriter) -> Result<(), FieldError> {
-        let mut left = CODE_ADDRESSES;
-        let packed: Vec<&Self> = addresses
-            .iter()
-            .take(usize::from(u8::MAX))
-            .take_while(|address| {
-                let fits = address.packed_len() <= left;
-                left = left.saturating_sub(address.packed_len());
-                fits
-            })
-            .collect();
-        out.u8(packed.len() as u8)?;
-        packed.into_iter().try_for_each(|address| address.pack(out))
+impl ServingAddress {
+    /// The address, with the port `listening` where the app gave none.
+    pub(super) fn at(self, listening: u16) -> ComputerAddress {
+        ComputerAddress { host: self.host, port: self.port.unwrap_or(listening), interface: 0 }
     }
+}
 
-    /// Read the addresses packed by [`Self::pack_all`].
-    pub(crate) fn unpack_all(input: &mut FieldReader<'_>) -> Result<Vec<Self>, StorageError> {
-        (0..input.u8()?).map(|_| Self::unpack(input)).collect()
+impl From<IpAddr> for ServingAddress {
+    fn from(ip: IpAddr) -> Self {
+        Self { host: Host::Ip(ip), port: None }
+    }
+}
+
+impl FromStr for ServingAddress {
+    type Err = InvalidAddress;
+
+    fn from_str(text: &str) -> Result<Self, InvalidAddress> {
+        let bare = text.strip_prefix('[').and_then(|text| text.strip_suffix(']')).unwrap_or(text);
+        if let Some(host) = Host::read(bare) {
+            return Ok(Self { host, port: None });
+        }
+        let address: ComputerAddress = text.parse()?;
+        if !address.is_shareable() {
+            return Err(InvalidAddress(text.to_owned()));
+        }
+        Ok(Self { host: address.host, port: Some(address.port) })
+    }
+}
+
+impl fmt::Display for ServingAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (&self.host, self.port) {
+            (host, Some(port)) => ComputerAddress { host: host.clone(), port, interface: 0 }.fmt(f),
+            (Host::Ip(ip), None) => ip.fmt(f),
+            (Host::Name(name), None) => f.write_str(name),
+        }
     }
 }
 
@@ -137,7 +188,11 @@ fn checked_name(name: &str) -> Option<String> {
 
 impl From<SocketAddr> for ComputerAddress {
     fn from(address: SocketAddr) -> Self {
-        Self { host: Host::Ip(address.ip()), port: address.port() }
+        let interface = match address {
+            SocketAddr::V6(address) => address.scope_id(),
+            SocketAddr::V4(_) => 0,
+        };
+        Self { host: Host::Ip(address.ip()), port: address.port(), interface }
     }
 }
 
@@ -154,6 +209,7 @@ impl FromStr for ComputerAddress {
                 Self {
                     host: Host::Name(checked_name(name).ok_or_else(refused)?),
                     port: port.parse().ok().ok_or_else(refused)?,
+                    interface: 0,
                 }
             }
         };
@@ -174,9 +230,10 @@ impl TryFrom<String> for ComputerAddress {
 
 impl fmt::Display for ComputerAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.host {
-            Host::Ip(ip) => SocketAddr::new(*ip, self.port).fmt(f),
-            Host::Name(name) => write!(f, "{name}:{}", self.port),
+        match (self.socket(), &self.host) {
+            (Some(address), _) => address.fmt(f),
+            (None, Host::Name(name)) => write!(f, "{name}:{}", self.port),
+            (None, Host::Ip(ip)) => write!(f, "{ip}:{}", self.port),
         }
     }
 }

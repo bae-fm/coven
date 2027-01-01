@@ -1,8 +1,9 @@
 //! The sync this process runs (§4, §6.7, §19.1): whether a storage location
 //! is recorded on this device and this device holds its credentials, with
 //! the location; whether a started connection will plan, and what holds its
-//! passes; what the running pass moved last; and whether a store-wide
-//! worker's panic halted sync. Nothing about it is stored in the database:
+//! passes; what the running pass moved last; whether a store-wide worker's
+//! panic halted sync; and which kind of address reaches the computer that
+//! keeps the store. Nothing about it is stored in the database:
 //! it is the one row of `_coven_sync_run` (`memory_facts.rs`), which this
 //! process puts before any connection reads it, saying no location is
 //! recorded and sync isn't running. Opening puts the location the settings
@@ -47,6 +48,10 @@ pub struct SyncRun {
     /// change, an update or a reset can clear holds every pass.
     held: bool,
     pass: Pass,
+    /// Which kind of address of the computer that keeps the store carries this
+    /// device's connection to it, by name; none where no other computer keeps
+    /// it (§20.2).
+    route: Option<&'static str>,
 }
 
 /// Whether a started connection will plan, as the row holds it.
@@ -99,6 +104,7 @@ impl SyncRun {
             cooling_until.map_or(SqlValue::Null, |end| SqlValue::Integer(end.millis())),
             text(moved),
             flag(matches!(self.pass, Pass::Halted)),
+            text(self.route),
         ]
     }
 
@@ -117,6 +123,12 @@ impl SyncRun {
     /// location and its labels, is now `location`.
     pub fn record_location(&mut self, location: RecordedLocation<StoredLocation>) {
         self.location = location;
+    }
+
+    /// The address of the kind named `route` reaches the computer that keeps
+    /// the store now.
+    pub fn record_route(&mut self, route: &'static str) {
+        self.route = Some(route);
     }
 
     /// The running pass moved `moved` last. Once a halt holds, it changes
@@ -163,14 +175,16 @@ impl SyncRun {
 }
 
 impl SyncRunFacts {
-    /// No location recorded, sync not started, and nothing held, moved or
-    /// halted, put before any connection reads the table.
+    /// No location recorded, sync not started, nothing held, moved or halted,
+    /// and no other computer that keeps the store, put before any connection
+    /// reads the table.
     pub fn new(tables: HostTables) -> Self {
         let run = SyncRun {
             location: RecordedLocation::None,
             planning: Planning::Stopped,
             held: false,
             pass: Pass::Idle,
+            route: None,
         };
         tables.change(|rows| rows.put(TABLE, run.row()));
         Self { shared: Arc::new(Shared { tables, run: Mutex::new(run) }) }

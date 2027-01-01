@@ -39,8 +39,12 @@ fn cloudkit() -> StorageConfig {
 fn own_computer() -> StorageConfig {
     StorageConfig::OwnComputer {
         key: coven_crypto::ComputerKeys::generate().unwrap().public(),
-        name: Some("Kitchen Mac".into()),
-        addresses: vec!["192.168.1.20:4717".parse().unwrap()],
+        addresses: Some(
+            serde_json::from_str(
+                r#"{"number":2,"full":true,"name":"Kitchen Mac","external":null,"local":["192.168.1.20:4717"]}"#,
+            )
+            .unwrap(),
+        ),
     }
 }
 

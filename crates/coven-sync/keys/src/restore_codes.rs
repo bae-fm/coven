@@ -36,6 +36,17 @@ pub fn location_code(
     })
 }
 
+/// The text of that code, for a person to keep: its address list leaves out what
+/// such a code has no room for (format.md D13).
+fn shown_code(
+    store: coven_foundation::id_source::StoreId,
+    identity: &MemberIdentity,
+    location: &StorageConfig,
+) -> Result<SecretText, SyncError> {
+    let code = location_code(store, identity, location.for_code())?;
+    Ok(SecretText::new(code.to_text()?.to_string()))
+}
+
 /// Owns code generation and credential changes for one open handle, for
 /// its whole lifetime: connected or not, one change runs at a time, and a
 /// read waits for the change in flight. A change that needs the connection
@@ -48,14 +59,16 @@ pub struct RestoreCodes {
     credentials: Arc<DeviceCredentials>,
     /// What this installation tells the computer that keeps the store.
     introduction: Arc<dyn coven_storage::Introduction>,
+    /// How its connections reach that computer.
+    reach: Arc<coven_storage::ComputerReach>,
     /// Where a bug in a replacement its caller stopped waiting for goes.
     bugs: coven_foundation::task::BugSinkRef,
 }
 
 /// Record `location`, which is the recorded one with labels that were just
 /// learned, in the settings and then in the sync status row. Each store has
-/// one caller: the computer that keeps it as it serves, another device of it as
-/// that computer tells its labels, and a device at a provider as it connects.
+/// one caller: its introduction where a computer keeps it, and its connection
+/// at a provider.
 pub(crate) async fn record_labels(
     directory: &StoreDir,
     database: &StoreDatabase,
@@ -107,6 +120,7 @@ impl RestoreCodes {
         credentials: Arc<DeviceCredentials>,
         introduction: Arc<dyn coven_storage::Introduction>,
         objects: KeptObjects,
+        reach: Arc<coven_storage::ComputerReach>,
     ) -> Self {
         Self {
             bugs: database.bugs().clone(),
@@ -119,6 +133,7 @@ impl RestoreCodes {
             }))),
             credentials,
             introduction,
+            reach,
         }
     }
 
@@ -136,6 +151,7 @@ impl RestoreCodes {
             self.credentials.clone(),
             objects,
             self.introduction.clone(),
+            self.reach.clone(),
         ))
     }
 
@@ -153,7 +169,8 @@ impl RestoreCodes {
         let owner = guard.as_ref().ok_or(DbError::StoreClosed)?;
         let location =
             coven_storage::recorded_config(&owner.directory)?.ok_or(SyncError::NoStorage)?;
-        Ok(owner.code(&RestoreStorage::location_only(location)).await?.to_text()?.to_string())
+        let storage = RestoreStorage::location_only(location.for_code());
+        Ok(owner.code(&storage).await?.to_text()?.to_string())
     }
 
     /// Replace this member's pair on `sync`, the connection's sequence
@@ -266,7 +283,7 @@ impl RestoreCodes {
             owner.identity.read()?.ok_or(coven_storage::StorageFailure::MemberKeysMissing)?;
         // The code names the stable id its unchanged private-pair blob belongs to (D13).
         let code = location_code(owner.directory.id(), &identity, data.location.clone())?;
-        let text = SecretText::new(code.to_text()?.to_string());
+        let text = shown_code(owner.directory.id(), &identity, &data.location)?;
         // The creation slot will publish the name chosen locally (§13.1).
         let (name, named_at) = owner.database.named_store().await?;
         let name = coven_sync_history::SavedName { name, named_at };
@@ -351,12 +368,10 @@ impl RestoreCodesInner {
         identity: &MemberIdentity,
         store: &coven_database::StoreIdentity,
     ) -> Result<SecretText, SyncError> {
-        let code = location_code(
-            store.id,
-            identity,
-            coven_storage::recorded_config(&self.directory)?.ok_or(SyncError::NoStorage)?,
-        )?;
-        let text = SecretText::new(code.to_text()?.to_string());
+        let location =
+            coven_storage::recorded_config(&self.directory)?.ok_or(SyncError::NoStorage)?;
+        let text = shown_code(store.id, identity, &location)?;
+        let code = location_code(store.id, identity, location)?;
         self.credentials.write(|keychains| {
             keychains.refresh_restore_code(&code, &coven_sync_history::SavedName::of(store))
         })?;

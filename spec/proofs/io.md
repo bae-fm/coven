@@ -131,6 +131,17 @@ attempts, so a report during an attempt ends the wait that attempt fails
 into. A report ends a wait its timer hasn't ended, and saves it ended, with
 deadline now and no full wait left, keeping its failure count: a reopen then
 finds it due under any wall clock (`report_survives_reopen`).
+
+Where a computer keeps the store, the device's search finds that computer, or
+the app says that the person needs it now. The model's `heard` gives each wait
+the report it hears of them. The connection's wait, an operation's and an
+upload's hear a network report (`reached_ends_wait`,
+`reached_keeps_answered_wait`). A join's wait comes after an answer of the
+computer, so it names no network, and a found computer ends it whatever it names
+(`found_ends_join_wait`, `found_keeps_join_backoff`, `others_keep_join_wait`).
+However many of them come between two attempts, they end a wait once, and each
+adds at most one start (`reached_coalesce`, `reached_rate`).
+
 `connection_retry::tests::io_differential_network_reports` runs the
 connection's wait through offline and answered failures, network reports and
 the person's retry between passes and during them, time passing, the wall

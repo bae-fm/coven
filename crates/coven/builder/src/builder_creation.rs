@@ -223,7 +223,7 @@ async fn prepare(
     {
         return Err(close_failed(&database, error.into()).await);
     }
-    let handle = owners.into_handle(database, kept, waits, false, false, None);
+    let handle = owners.into_handle(database, kept, waits, false, None, false, None);
     match publication {
         None => Ok(handle),
         Some(source) => {

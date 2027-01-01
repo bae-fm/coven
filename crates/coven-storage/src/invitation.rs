@@ -123,7 +123,8 @@ impl StorageInvitation {
     /// the store, an optional share token on OneDrive, the share URL on CloudKit; then, on Dropbox and OneDrive,
     /// the account the folder was shared with.
     pub(crate) fn pack(&self, out: &mut FieldWriter) -> Result<(), coven_format::Error> {
-        self.location.pack(out)?;
+        // An invitation is in an invite's code, which a person sees.
+        self.location.for_code().pack(out)?;
         match &self.acceptance {
             InvitationAcceptance::Granted
                 if self.location.provider() == CloudProvider::OneDrive =>

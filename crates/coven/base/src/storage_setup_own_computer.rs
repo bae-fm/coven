@@ -43,6 +43,7 @@ impl StorageConnections {
                 OwnComputerAccess::Keeping(keys),
                 owner.objects.clone(),
                 owner.codes.introduction(),
+                owner.reach.clone(),
             );
             let journal = owner.begin_setup(call, &auth.credentials()).await?;
             owner

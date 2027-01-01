@@ -9,9 +9,11 @@
 
 mod access;
 mod address;
+mod address_list;
 mod client;
 mod dialer;
 mod link;
+mod reach;
 mod server;
 mod tls;
 mod wire;
@@ -20,8 +22,11 @@ pub use access::{
     CodeStanding, ComputerAccess, ComputerStop, ComputerStopKind, HistoryRead, Introduction,
     ObjectChange, Standing,
 };
-pub use address::{ComputerAddress, InvalidAddress};
+pub use address::{ComputerAddress, InvalidAddress, ServingAddress};
+pub use address_list::AddressList;
 pub(crate) use client::ComputerClient;
 pub use dialer::{ByteStream, ComputerDialer, DialError, TcpDialer};
+pub use reach::{ComputerFinder, ComputerReach, ComputerRoute, FoundAddresses, ReachView};
+pub(crate) use server::saved_addresses;
 pub use server::{ComputerServer, NotServing, Serving, ServingOptions};
 pub(crate) use wire::ComputerAnswer;

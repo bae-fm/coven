@@ -75,6 +75,7 @@ async fn reset_through(
     // Unlocking must succeed; loading acquires any store key it lacks.
     builder.keys = SessionSource::Session(keys);
     let device = directory.settings().map_err(CovenError::from)?.device_id;
+    let (reach, search) = builder.way_there(&data, || {})?;
     // Check the location marker and slot 1 before anything is loaded.
     let storage = builder
         .connector()
@@ -85,6 +86,7 @@ async fn reset_through(
                 &sign_in.clone().map_or(SignInCustody::None, SignInCustody::Session),
                 KeptObjects::new(KeptStorage::reading(&directory), builder.files.clone()),
                 SessionIntroduction::new(store, device, data.location.clone(), Some(identity)),
+                reach,
             )?,
             // The probe only reads, as this installation's device.
             device,
@@ -100,6 +102,7 @@ async fn reset_through(
         .status(&coven_storage::ObjectPath::slot(store, std::num::NonZeroU64::MIN))
         .await
         .map_err(SyncError::from)?;
+    drop((storage, search));
     let code = coven_sync::location_code(store, &member, data.location.clone())?;
     let (_, never) = watch::channel(false);
     // The old database is read only once the checks above passed, so a

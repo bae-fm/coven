@@ -1384,21 +1384,36 @@ does not change the queue, so the model has no step for it. Which writes a claim
 carries is any prefix of the queue; sendable-prefix rules (§17.4, §18.5) are in
 `Holds` and `RaiseQueue`.
 
-## The saved restore code's name
+## The saved restore code's name and addresses
 
-[`SavedName`](sequence/CovenSequence/SavedName.lean) models the name a
-person's saved restore code carries with the slot that set it (coven.md §13.1).
-A device rewrites it only for a later slot than the entry's, and never
-creates an absent entry. The entry holds the restore code too, and a rewrite
-keeps it, as `follow_name` does in Rust: only setup, joining, restoring,
-resetting and member-key replacement save a code over a readable entry.
+[`SavedName`](sequence/CovenSequence/SavedName.lean) models what a device
+rewrites in a person's saved restore code (coven.md §13.1): the store's name,
+with the slot that set it, and the address list of a computer that keeps the
+store, with its number. A device writes a name from a later slot than the
+entry's alone, and never creates an absent entry. The entry holds the restore
+code too, and a rewrite of either kind keeps its keys, as `follow_name` and
+`follow_addresses` do in Rust: only setup, joining, restoring, resetting and
+member-key replacement save a code over a readable entry.
 
 - `saved_latest`, `never_back`: rewrites from any number of devices, in any
   order, leave the latest slot among them and that slot's name; no rewrite
   moves the entry back.
-- `rewrite_keeps_code`, `rewrites_keep_code`: a rewrite leaves the code the
-  entry holds, and so do any number of them in any order.
+- `replaces_iff`: a list replaces another by a higher number, or by being the
+  full one of the same number where the other is incomplete.
+  `incomplete_keeps_full` and `full_replaces_incomplete` are the two cases of
+  one number.
+- `told_latest`, `addresses_latest`: a device that hears lists in any order
+  ends with the latest, and so does an entry that several devices rewrite.
+- `outnumber_heard`, `outnumber_rises`: a computer whose folder went back to a
+  backup hears which list a device has, and gives its own the number after it.
+  The device takes that list, and the computer's number never goes down.
+  `restored_computer_unheard` is the checked counterexample without it.
+- `rewrite_keeps_code`, `readdress_keeps_code`, `rewrites_keep_code`: a
+  rewrite of the name or of the list leaves the keys of the code the entry
+  holds, and so does any mix of them in any order.
 - `absent_stays`: a forgotten entry stays forgotten.
+- `unnumbered_puts_back` is a checked counterexample: a list written without
+  looking at its number puts back addresses that the computer no longer has.
 - `overwrite_puts_back_code` is a checked counterexample: a laptop that
   rewrites with its own code, after the phone replaced the member keys and
   saved code 2, puts its code 1 back.

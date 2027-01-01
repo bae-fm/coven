@@ -10,9 +10,7 @@ use coven_foundation::clock::ClockRef;
 use serde::{de::DeserializeOwned, Serialize};
 use std::future::Future;
 use std::io;
-use std::pin::Pin;
-use std::task::Poll;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf, ReadHalf, WriteHalf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 
 const MESSAGE: u8 = 1;
 const DATA: u8 = 2;
@@ -115,18 +113,6 @@ impl<S: AsyncRead + AsyncWrite> Incoming<S> {
     /// The next frame of an exchange under way.
     pub(super) async fn next(&mut self) -> io::Result<Frame> {
         self.frame(false).await
-    }
-
-    /// Whether the connection is open and the peer has said nothing: what an
-    /// idle connection is before its next exchange.
-    pub(super) fn quiet(&mut self) -> bool {
-        if !self.arrived.is_empty() {
-            return false;
-        }
-        let mut byte = [0; 1];
-        let mut byte = ReadBuf::new(&mut byte);
-        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        matches!(Pin::new(&mut self.stream).poll_read(&mut context, &mut byte), Poll::Pending)
     }
 
     /// Discard what the peer still sends until it closes, for as long as the

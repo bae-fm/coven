@@ -153,13 +153,14 @@ pub(super) async fn join_sign_in(
 
 /// How bootstrap reaches `data`: an S3 key, the Apple account, the store's
 /// `storage` folder on this computer, the computer that keeps the store, to
-/// which `introduction` names this device, or the sign-in in `custody`, with
+/// which `introduction` names this device and `reach` leads, or the sign-in in `custody`, with
 /// the tokens it holds now.
 pub(super) fn provider_auth(
     data: &ConnectionCredentials,
     custody: &SignInCustody,
     objects: KeptObjects,
     introduction: SessionIntroduction,
+    reach: Arc<coven_storage::ComputerReach>,
 ) -> Result<ProviderAuth, BootstrapError> {
     Ok(match (&data.credentials, custody) {
         (StorageCredentials::OAuth(_), SignInCustody::Session(sign_in)) => {
@@ -171,7 +172,7 @@ pub(super) fn provider_auth(
         (StorageCredentials::S3(keys), SignInCustody::None) => ProviderAuth::S3(keys.clone()),
         (StorageCredentials::CloudKit, SignInCustody::None) => ProviderAuth::CloudKit,
         (StorageCredentials::OwnComputer(access), SignInCustody::None) => {
-            ProviderAuth::own_computer(access.clone(), objects, Arc::new(introduction))
+            ProviderAuth::own_computer(access.clone(), objects, Arc::new(introduction), reach)
         }
         _ => {
             return Err(SyncError::from(
@@ -186,13 +187,14 @@ pub(super) fn provider_auth(
 /// Connect to the location `data` names as the device of `introduction`,
 /// replacing the location with the label its provider gives it (§20.2). A
 /// store that this computer keeps is in the folder of `objects`, and another
-/// computer that keeps it hears the introduction.
+/// computer that keeps it hears the introduction, over `reach`.
 pub(super) async fn connect_storage(
     builder: &mut CovenBuilder,
     objects: KeptObjects,
     data: &mut ConnectionCredentials,
     sign_in: &SignInCustody,
     introduction: SessionIntroduction,
+    reach: Arc<coven_storage::ComputerReach>,
     state: &Arc<coven_sync::SequenceState>,
     waits: &Arc<coven_sync::RetryWaits>,
 ) -> Result<Arc<coven_storage::StorageConnection>, BootstrapError> {
@@ -200,7 +202,7 @@ pub(super) async fn connect_storage(
     data.location = crate::label_location(
         builder.connector().as_ref(),
         data.location.clone(),
-        provider_auth(data, sign_in, objects.clone(), introduction.clone())?,
+        provider_auth(data, sign_in, objects.clone(), introduction.clone(), reach.clone())?,
         waits.clone(),
     )
     .await
@@ -209,7 +211,7 @@ pub(super) async fn connect_storage(
         .connector()
         .connect(
             data.location.clone(),
-            provider_auth(data, sign_in, objects, introduction)?,
+            provider_auth(data, sign_in, objects, introduction, reach)?,
             device,
             state.clone(),
             waits.clone(),

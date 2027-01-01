@@ -142,7 +142,7 @@ fn register(env: &mut Env, class: &JClass) -> jni::errors::Result<()> {
                 ),
                 NativeMethod::from_raw_parts(
                     jni_str!("capabilities"),
-                    jni_str!("(JJZZ)V"),
+                    jni_str!("(JJZZZ)V"),
                     capabilities as *mut c_void,
                 ),
                 NativeMethod::from_raw_parts(
@@ -190,9 +190,10 @@ extern "system" fn capabilities(
     network: jlong,
     validated: jboolean,
     metered: jboolean,
+    cellular: jboolean,
 ) {
     told(watch, "hear a network's capabilities", |state| {
-        state.capabilities(network, validated, metered);
+        state.capabilities(network, validated, metered, cellular);
     });
 }
 

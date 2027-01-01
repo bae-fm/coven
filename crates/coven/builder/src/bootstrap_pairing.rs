@@ -139,6 +139,8 @@ pub(super) async fn handed_over(
         );
         let state = Arc::new(SequenceState::new());
         let mut connecting = data.clone();
+        let found = waits.clone();
+        let (reach, _search) = builder.way_there(&data, move || found.report_found())?;
         let introduction =
             SessionIntroduction::new(code.store, device, data.location.clone(), None)
                 .with_code(statement);
@@ -152,6 +154,7 @@ pub(super) async fn handed_over(
             &mut connecting,
             &sign_in,
             introduction,
+            reach,
             &state,
             &waits,
         )
@@ -173,7 +176,7 @@ pub(super) async fn handed_over(
                 }
                 PairingCheck::Handover(handover) => {
                     approval.settled().await?;
-                    return Ok(Some(ask.open(&handover)?));
+                    return Ok(Some((ask.open(&handover)?, storage.config())));
                 }
             }
         }
@@ -185,9 +188,12 @@ pub(super) async fn handed_over(
         result = asking => result,
     };
     let opened = combine(sign_in.refused(provider, opened), close_database(&database).await)?;
-    let Some((member, member_keys)) = opened else {
+    let Some(((member, member_keys), location)) = opened else {
         return Ok(None);
     };
+    // The restore connects with what the pairing learned of the location, such
+    // as the addresses that the computer that keeps the store told.
+    let data = ConnectionCredentials { location, ..data };
     let s3_key = match &data.credentials {
         StorageCredentials::S3(key) => Some(key.clone()),
         _ => None,

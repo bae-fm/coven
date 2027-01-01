@@ -40,28 +40,47 @@ use crate::locks::lock_unpoisoned;
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
+/// The kind of network that the device is on, with or without internet access.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkKind {
+    /// The platform says that the device is on no network.
+    None,
+    /// The platform says that the network is a cellular one.
+    Cellular,
+    /// Another network, or one whose kind the platform can't tell.
+    Other,
+}
+
 /// What coven knows of the device's network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NetworkState {
     /// Whether the device has a usable network; `None` where the platform
-    /// can't tell.
+    /// can't tell. Some platforms call one usable only while it has internet
+    /// access.
     pub usable: Option<bool>,
     /// Whether coven treats that network as metered: the platform says it
     /// is, or failed to answer since the watch started, so it may be. False
     /// with no network, and where the platform never tells.
     pub metered: bool,
+    /// The kind of network that the device is on, usable or not.
+    pub kind: NetworkKind,
     /// How many times a usable network has appeared, or the device moved to
     /// another one, since the watch started, the network it found at the
     /// start included: each is a network report (§6.7).
     pub joined: u64,
+    /// How many networks the device has been on since the watch started,
+    /// usable or not. A connection made under an earlier count can have lost
+    /// its path.
+    pub networks: u64,
 }
 
 impl NetworkState {
     /// The state where the platform can't tell.
-    const UNKNOWN: Self = Self { usable: None, metered: false, joined: 0 };
+    pub const UNKNOWN: Self =
+        Self { usable: None, metered: false, kind: NetworkKind::Other, joined: 0, networks: 0 };
 }
 
-/// One usable network, as the platform names it.
+/// The network that the device is on, as the platform describes it.
 // Only the platforms coven watches, and a test's network, say anything.
 #[cfg(any(
     test,
@@ -72,12 +91,16 @@ impl NetworkState {
     windows
 ))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct UsableNetwork {
+pub(crate) struct PlatformNetwork {
     /// The platform's own name for the network: another name is another
     /// network.
     pub(crate) id: String,
+    /// Whether the platform says it is usable.
+    pub(crate) usable: bool,
     /// Whether the platform says it is metered.
     pub(crate) metered: bool,
+    /// Whether the platform says it is a cellular one.
+    pub(crate) cellular: bool,
 }
 
 /// Turns what the platform says into the watch's state, counting each
@@ -91,8 +114,10 @@ pub(crate) struct UsableNetwork {
     windows
 ))]
 pub(crate) struct NetworkSink {
-    /// The usable network the device was last on.
+    /// The network the device was last on.
     current: Option<String>,
+    /// Whether that network was last usable.
+    usable: bool,
     state: watch::Sender<NetworkState>,
 }
 
@@ -106,27 +131,25 @@ pub(crate) struct NetworkSink {
 ))]
 impl NetworkSink {
     fn new() -> Self {
-        Self { current: None, state: watch::channel(NetworkState::UNKNOWN).0 }
+        Self { current: None, usable: false, state: watch::channel(NetworkState::UNKNOWN).0 }
     }
 
     /// The platform says the device is on `network`, or on none.
-    pub(crate) fn observe(&mut self, network: Option<UsableNetwork>) {
+    pub(crate) fn observe(&mut self, network: Option<PlatformNetwork>) {
         let mut next = *self.state.borrow();
-        match network {
-            Some(network) => {
-                if self.current.as_ref() != Some(&network.id) {
-                    next.joined += 1;
-                }
-                next.usable = Some(true);
-                next.metered = network.metered;
-                self.current = Some(network.id);
-            }
-            None => {
-                next.usable = Some(false);
-                next.metered = false;
-                self.current = None;
-            }
-        }
+        let another = network.as_ref().map(|network| &network.id) != self.current.as_ref();
+        let usable = network.as_ref().is_some_and(|network| network.usable);
+        next.networks += u64::from(another && network.is_some());
+        next.joined += u64::from(usable && (another || !self.usable));
+        next.usable = Some(usable);
+        next.metered = usable && network.as_ref().is_some_and(|network| network.metered);
+        next.kind = match &network {
+            None => NetworkKind::None,
+            Some(network) if network.cellular => NetworkKind::Cellular,
+            Some(_) => NetworkKind::Other,
+        };
+        self.usable = usable;
+        self.current = network.map(|network| network.id);
         self.state.send_if_modified(|state| {
             let changed = *state != next;
             *state = next;
@@ -142,7 +165,8 @@ impl NetworkSink {
     /// that network read again is no report: nothing said it changed.
     pub(crate) fn cannot_tell(&mut self) {
         self.state.send_if_modified(|state| {
-            let next = NetworkState { usable: None, metered: true, joined: state.joined };
+            let next =
+                NetworkState { usable: None, metered: true, kind: NetworkKind::Other, ..*state };
             let changed = *state != next;
             *state = next;
             changed
@@ -155,11 +179,15 @@ impl NetworkSink {
 
     /// The platform says the network the device is on may work again
     /// though it never changed, as Android before 10 says when Doze ends:
-    /// a network report, if the device is on a usable one.
+    /// a network report, if the device is on a usable one. The connections
+    /// from before may be cut, as on another network.
     #[cfg(any(test, target_os = "android"))]
     pub(crate) fn network_returned(&mut self) {
-        if self.current.is_some() {
-            self.state.send_modify(|state| state.joined += 1);
+        if self.usable {
+            self.state.send_modify(|state| {
+                state.joined += 1;
+                state.networks += 1;
+            });
         }
     }
 }
@@ -394,10 +422,26 @@ impl TestNetwork {
 
     /// The device moves to another usable network: a network report.
     pub fn join(&self, metered: bool) {
+        self.join_as(true, metered, false);
+    }
+
+    /// The device moves to a network without internet access, such as the
+    /// home's while its router is cut off: no report.
+    pub fn join_without_internet(&self) {
+        self.join_as(false, false, false);
+    }
+
+    /// The device moves to a cellular network, which is metered: a network
+    /// report.
+    pub fn join_cellular(&self) {
+        self.join_as(true, true, true);
+    }
+
+    fn join_as(&self, usable: bool, metered: bool, cellular: bool) {
         let mut state = lock_unpoisoned(&self.state);
         state.named += 1;
         let id = format!("test network {}", state.named);
-        state.sink.observe(Some(UsableNetwork { id, metered }));
+        state.sink.observe(Some(PlatformNetwork { id, usable, metered, cellular }));
     }
 
     /// The device loses its network: no report.
@@ -417,7 +461,8 @@ impl TestNetwork {
         let Some(id) = state.sink.current.clone() else {
             panic!("a test network turns metered only while the device is on one");
         };
-        state.sink.observe(Some(UsableNetwork { id, metered }));
+        let cellular = state.sink.state.borrow().kind == NetworkKind::Cellular;
+        state.sink.observe(Some(PlatformNetwork { id, usable: true, metered, cellular }));
     }
 }
 

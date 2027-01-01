@@ -3,8 +3,8 @@ use crate::computer::link::{frames, Incoming, Outgoing};
 use crate::computer::tls::DeviceTls;
 use crate::computer::wire::{Greeting, Hello, Request, DATA_LIMIT};
 use crate::computer::{
-    ByteStream, CodeStanding, ComputerDialer, ComputerStop, ComputerStopKind, DialError,
-    Introduction, ObjectChange, Standing, TcpDialer,
+    ByteStream, CodeStanding, ComputerAddress, ComputerDialer, ComputerReach, ComputerStop,
+    ComputerStopKind, DialError, Introduction, ObjectChange, Standing, TcpDialer,
 };
 use crate::providers::{ProviderConnector, StorageConnector};
 use crate::test_utils::{Conformance, UnrestrictedPublications, DEVICE, STORE_ID};
@@ -91,6 +91,9 @@ impl ComputerAccess for Rule {
         }
         Ok(HistoryRead::ToEnd)
     }
+    async fn renumbered(&self, _list: &AddressList) -> Result<(), StorageError> {
+        Ok(())
+    }
     fn changes(&self) -> u64 {
         *self.changes.borrow()
     }
@@ -106,7 +109,9 @@ struct Said {
     keys: Mutex<Vec<MemberKeys>>,
     code: Option<CodeStatement>,
     stopped: Mutex<Vec<ComputerStop>>,
-    told: Mutex<Vec<(String, Vec<ComputerAddress>)>>,
+    told: watch::Sender<Vec<AddressList>>,
+    /// The way that the device takes to the computer.
+    reach: Arc<ComputerReach>,
 }
 
 #[async_trait::async_trait]
@@ -130,8 +135,8 @@ impl Introduction for Said {
         lock_unpoisoned(&self.stopped).push(stop);
         Ok(())
     }
-    async fn told(&self, name: &str, addresses: &[ComputerAddress]) -> Result<(), StorageError> {
-        lock_unpoisoned(&self.told).push((name.into(), addresses.to_vec()));
+    async fn told(&self, list: &AddressList) -> Result<(), StorageError> {
+        self.told.send_modify(|told| told.push(list.clone()));
         Ok(())
     }
 }
@@ -178,6 +183,7 @@ impl Mac {
             KeptObjects::new(self.lock.kept_storage(), FileBudget::for_test()),
             self.rule.clone(),
             options,
+            None,
             self.clock.clone(),
             Arc::new(UuidIds),
             self.bugs.clone(),
@@ -190,13 +196,24 @@ impl Mac {
     }
 
     fn said(&self, keys: &[&MemberKeys], code: Option<CodeStatement>) -> Arc<Said> {
+        self.said_through(ComputerReach::of_reader(self.bugs.clone()), keys, code)
+    }
+
+    /// What a device that reaches the Mac through `reach` says.
+    fn said_through(
+        &self,
+        reach: Arc<ComputerReach>,
+        keys: &[&MemberKeys],
+        code: Option<CodeStatement>,
+    ) -> Arc<Said> {
         Arc::new(Said {
             store: STORE_ID,
             computer: self.keys.public(),
             keys: Mutex::new(keys.iter().map(|keys| copy(keys)).collect()),
             code,
             stopped: Mutex::default(),
-            told: Mutex::default(),
+            told: watch::channel(Vec::new()).0,
+            reach,
         })
     }
 
@@ -210,11 +227,27 @@ impl Mac {
         dialer: Arc<dyn ComputerDialer>,
         said: &Arc<Said>,
     ) -> Arc<StorageConnection> {
-        let location = StorageConfig::OwnComputer {
-            key: self.keys.public(),
-            name: None,
-            addresses: vec![ADDRESS.parse().unwrap()],
-        };
+        self.device_knowing(dialer, said, options().list(0).unwrap()).await
+    }
+
+    /// A device that knows the Mac's addresses from `list`.
+    async fn device_knowing(
+        &self,
+        dialer: Arc<dyn ComputerDialer>,
+        said: &Arc<Said>,
+        list: AddressList,
+    ) -> Arc<StorageConnection> {
+        self.device_at(dialer, said, Some(list)).await
+    }
+
+    /// A device that knows the address list `addresses`, or none.
+    async fn device_at(
+        &self,
+        dialer: Arc<dyn ComputerDialer>,
+        said: &Arc<Said>,
+        addresses: Option<AddressList>,
+    ) -> Arc<StorageConnection> {
+        let location = StorageConfig::OwnComputer { key: self.keys.public(), addresses };
         ProviderConnector::new(self.clock.clone(), Arc::new(UuidIds))
             .with_dialer(dialer)
             .connect(
@@ -222,6 +255,7 @@ impl Mac {
                 ProviderAuth::AnotherComputer {
                     access: AccessKeys::generate().unwrap(),
                     introduction: said.clone(),
+                    reach: said.reach.clone(),
                 },
                 DEVICE,
                 Arc::new(UnrestrictedPublications),
@@ -256,7 +290,8 @@ const ADDRESS: &str = "mac.example.com:4710";
 fn options() -> ServingOptions {
     ServingOptions {
         listen: "127.0.0.1:0".parse().unwrap(),
-        addresses: vec![ADDRESS.parse().unwrap()],
+        local: vec![ADDRESS.parse().unwrap()],
+        external: None,
         name: "Ana's Mac".into(),
     }
 }
@@ -331,7 +366,10 @@ impl Peer {
         let signed =
             |keys| AccessStatement::sign(ANA, keys, STORE_ID, &computer, DEVICE, &access.public());
         let statements = keys.map(signed).into_iter().collect();
-        outgoing.message(&Hello { store: STORE_ID, statements, code: None }).await.unwrap();
+        outgoing
+            .message(&Hello { store: STORE_ID, statements, code: None, addresses: None })
+            .await
+            .unwrap();
         Self { incoming, outgoing }
     }
 }
@@ -367,12 +405,13 @@ async fn it_keeps_each_promise_of_a_provider() {
             mac.clock.set(UNIX_EPOCH + Duration::from_secs(500));
         })
         .await;
-    let told = vec!["mac.example.com:4710".parse().unwrap()];
-    assert_eq!(*lock_unpoisoned(&said.told), [("Ana's Mac".to_owned(), told.clone())]);
-    let StorageConfig::OwnComputer { name, addresses, .. } = storage.config() else {
+    let told = server.serving().unwrap().addresses;
+    assert_eq!((told.number(), told.name()), (1, "Ana's Mac"));
+    assert!(said.told.borrow().iter().all(|heard| *heard == told));
+    let StorageConfig::OwnComputer { addresses, .. } = storage.config() else {
         panic!("a computer's location");
     };
-    assert_eq!((name.as_deref(), addresses), (Some("Ana's Mac"), told));
+    assert_eq!(addresses, Some(told));
     assert!(mac.bugs.take().is_empty());
 }
 
@@ -384,7 +423,9 @@ async fn a_device_reads_a_persons_original_as_an_object() {
     Conformance::new(storage, STORE_ID)
         .described_object(&mac.lock.kept_storage(), mac.temp.path())
         .await;
-    assert_eq!(files_under(mac.lock.kept_storage().path()), Vec::<std::path::PathBuf>::new());
+    // The object is gone, and the computer's address list stays.
+    let folder = mac.lock.kept_storage();
+    assert_eq!(files_under(folder.path()), [folder.path().join(".coven-addresses")]);
 }
 
 /// An object past one part goes up through a session that a new connection
@@ -542,10 +583,10 @@ async fn a_server_says_why_it_cannot_serve() {
     let started = mac.serve_as(ServingOptions { listen, ..options() }).await;
     assert!(matches!(started, Err(NotServing::AddressNotHere)));
     let unnamed = ServingOptions { name: " ".into(), ..options() };
-    let nowhere = ServingOptions { addresses: Vec::new(), ..options() };
+    let nowhere = ServingOptions { local: Vec::new(), ..options() };
     let before = server.serving();
-    assert!(matches!(server.tell(unnamed.clone()), Err(NotServing::InvalidName(_))));
-    assert!(matches!(server.tell(nowhere.clone()), Err(NotServing::NoAddress)));
+    assert!(matches!(server.tell(&unnamed, None).await, Err(NotServing::InvalidName(_))));
+    assert!(matches!(server.tell(&nowhere, None).await, Err(NotServing::NoAddress)));
     assert_eq!(server.serving(), before);
     assert!(matches!(mac.serve_as(unnamed).await, Err(NotServing::InvalidName(_))));
     assert!(matches!(mac.serve_as(nowhere).await, Err(NotServing::NoAddress)));
@@ -794,7 +835,8 @@ async fn a_false_code_gives_nothing() {
     let stream = DeviceTls::new(computer, &access).unwrap().meet(stream).await.unwrap();
     let clock: ClockRef = mac.clock.clone();
     let (mut incoming, mut outgoing) = frames(stream, &clock);
-    let hello = Hello { store: STORE_ID, statements: Vec::new(), code: Some(sign(&maker)) };
+    let code = Some(sign(&maker));
+    let hello = Hello { store: STORE_ID, statements: Vec::new(), code, addresses: None };
     outgoing.message(&hello).await.unwrap();
     let heard = incoming.message(false).await.unwrap();
     assert!(matches!(heard, Greeting::Refused(Refusal::NotAdmitted { ended: true })));
@@ -874,3 +916,6 @@ async fn an_ended_code_creates_no_request_and_still_reads_its_outcome() {
     *lock_unpoisoned(&mac.rule.code) = CodeStanding::Unknown;
     assert_eq!(failure(storage.status(&request).await), ended);
 }
+
+#[path = "server_tests/reaching.rs"]
+mod reaching;

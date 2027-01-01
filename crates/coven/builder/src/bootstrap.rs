@@ -570,29 +570,31 @@ async fn prepare_and_load(
             None => database.kept_storage().map_err(CovenError::from)?,
         };
         let objects = KeptObjects::new(kept, builder.files.clone());
+        let found = waits.clone();
+        let (reach, search) = builder.way_there(&data, move || found.report_found())?;
         let introduction = coven_sync::SessionIntroduction::new(
             settings.id,
             settings.device_id,
             data.location.clone(),
             Some(identity.clone()),
-        )
-        .with_code(match &admission {
-            Admission::Joining(joining) => joining.statement(),
-            Admission::Restoring => None,
-        });
+        );
+        let introduction = match &admission {
+            Admission::Joining(joining) => {
+                introduction.with_code(joining.statement()).recording_in(directory.clone())
+            }
+            Admission::Restoring => introduction,
+        };
         let storage = connect_storage(
             builder,
             objects.clone(),
             &mut data,
             &sign_in,
             introduction,
+            reach,
             &state,
             &waits,
         )
         .await?;
-        if matches!(admission, Admission::Restoring) {
-            storage.check_location_claim(settings.id).await.map_err(SyncError::from)?;
-        }
         tracing::info!(
             ?provider,
             time = ?(clock.elapsed() - connecting),
@@ -631,7 +633,7 @@ async fn prepare_and_load(
         )
         .await;
         match sync {
-            Ok(sync) => Ok::<_, BootstrapError>((waits, storage, files, Arc::new(sync))),
+            Ok(sync) => Ok::<_, BootstrapError>((search, waits, storage, files, Arc::new(sync))),
             Err(error) => {
                 files.close().await;
                 Err(error.into())
@@ -639,7 +641,8 @@ async fn prepare_and_load(
         }
     }
     .await;
-    let (waits, storage, files, sync) = match connected {
+    // The app looks for the computer that keeps the store until this returns.
+    let (_search, waits, storage, files, sync) = match connected {
         Ok(connected) => connected,
         Err(error) => {
             return combine(sign_in.refused(provider, Err(error)), close_database(&database).await)
@@ -669,6 +672,9 @@ async fn prepare_and_load(
             // left to register, and no access to record.
             return Ok(Some(Finishing::Publish { labelled }));
         }
+        // The first request to the location, which a cancel ends as it does
+        // the ones that follow.
+        storage.check_location_claim(settings.id).await.map_err(SyncError::from)?;
         // Reading forward opens this member's copies and loads the floor's
         // snapshots and the slots after them; an interrupted bootstrap's
         // registration is already applied.
@@ -727,7 +733,12 @@ async fn prepare_and_load(
     let result = match loaded {
         // A join that found its admission has nothing left to write.
         Ok(Some(Finishing::Publish { labelled })) => {
-            data.location = labelled;
+            // The wait for the approval can last for days, in which a computer
+            // that keeps the store tells its later address lists.
+            data.location = match storage.config() {
+                told @ StorageConfig::OwnComputer { .. } => told,
+                _ => labelled,
+            };
             Ok(true)
         }
         Ok(Some(Finishing::Register { access, registered, labelled })) => {

@@ -36,8 +36,13 @@ pub struct TcpDialer;
 #[async_trait::async_trait]
 impl ComputerDialer for TcpDialer {
     async fn dial(&self, address: &ComputerAddress) -> Result<Box<dyn ByteStream>, DialError> {
-        let found = tokio::net::lookup_host((address.host(), address.port())).await;
-        let found: Vec<_> = found.map_err(DialError::Lookup)?.collect();
+        let found = match address.socket() {
+            Some(address) => vec![address],
+            None => {
+                let found = tokio::net::lookup_host((address.host(), address.port())).await;
+                found.map_err(DialError::Lookup)?.collect()
+            }
+        };
         let stream = TcpStream::connect(&found[..]).await?;
         stream.set_nodelay(true)?;
         Ok(Box::new(stream))

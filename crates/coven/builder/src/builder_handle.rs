@@ -7,13 +7,16 @@ use coven_kept_objects::KeptObjects;
 use std::sync::Arc;
 
 impl OpeningOwners {
-    /// Construction after publication performs no fallible work and cannot suspend.
+    /// Construction after publication performs no fallible work and cannot
+    /// suspend. `computer` is the key of the computer that keeps the store,
+    /// where that is another one.
     pub(super) fn into_handle(
         self,
         database: coven_database::StoreDatabase,
         kept: KeptStorage,
         waits: Arc<coven_sync::RetryWaits>,
         configured: bool,
+        computer: Option<coven_crypto::ComputerKey>,
         setup_finishing: bool,
         folders: Option<crate::OpenedFolders>,
     ) -> CovenHandle {
@@ -57,6 +60,7 @@ impl OpeningOwners {
                 self.state.clone(),
             )),
             objects.clone(),
+            self.reach.clone(),
         );
         let expiry = coven_sync::InviteExpiry::start(
             database.clone(),
@@ -83,6 +87,8 @@ impl OpeningOwners {
             self.authentication,
             self.storage,
             configured,
+            computer,
+            self.reach,
             self.keychain.clone(),
             setup_finishing,
             self.device,

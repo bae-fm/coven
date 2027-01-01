@@ -2,10 +2,12 @@
 //! E5). The network is usable while NetworkManager's connectivity is full,
 //! or, where it checks none, while it is connected globally; its primary
 //! connection names it, and its `Metered` says whether it is metered, or
-//! guesses so. Without a system bus, or NetworkManager on it, coven can't
-//! tell, and says so in the log as the store opens.
+//! guesses so. Its type says whether it is a cellular one. The device is on no
+//! network while NetworkManager isn't connected, not even locally. Without a
+//! system bus, or NetworkManager on it, coven can't tell, and says so in the log
+//! as the store opens.
 
-use super::{panicked, NetworkSink, NetworkWatchError, UsableNetwork};
+use super::{panicked, NetworkSink, NetworkWatchError, PlatformNetwork};
 use crate::locks::lock_unpoisoned;
 use crate::task::BugSinkRef;
 use futures_lite::StreamExt;
@@ -22,8 +24,13 @@ const PATH: &str = "/org/freedesktop/NetworkManager";
 const CONNECTIVITY_UNKNOWN: u32 = 0;
 /// `NM_CONNECTIVITY_FULL`.
 const CONNECTIVITY_FULL: u32 = 4;
+/// `NM_STATE_CONNECTED_LOCAL`, the least of the connected states.
+const CONNECTED_LOCAL: u32 = 50;
 /// `NM_STATE_CONNECTED_GLOBAL`.
 const CONNECTED_GLOBAL: u32 = 70;
+/// The types of a mobile broadband connection
+/// (`NM_SETTING_GSM_SETTING_NAME`, `NM_SETTING_CDMA_SETTING_NAME`).
+const CELLULAR: [&str; 2] = ["gsm", "cdma"];
 /// `NM_METERED_YES` and `NM_METERED_GUESS_YES`.
 const METERED: [u32; 2] = [1, 3];
 
@@ -148,18 +155,24 @@ impl ManagerWatch {
     }
 }
 
-/// The usable network NetworkManager says the device is on, if any.
-async fn network(manager: &zbus::Proxy<'_>) -> zbus::Result<Option<UsableNetwork>> {
+/// The network NetworkManager says the device is on, if any.
+async fn network(manager: &zbus::Proxy<'_>) -> zbus::Result<Option<PlatformNetwork>> {
     let connectivity: u32 = manager.get_property("Connectivity").await?;
+    let state: u32 = manager.get_property("State").await?;
     let usable = connectivity == CONNECTIVITY_FULL
-        || (connectivity == CONNECTIVITY_UNKNOWN
-            && manager.get_property::<u32>("State").await? == CONNECTED_GLOBAL);
-    if !usable {
+        || (connectivity == CONNECTIVITY_UNKNOWN && state == CONNECTED_GLOBAL);
+    if !usable && state < CONNECTED_LOCAL {
         return Ok(None);
     }
     let primary: OwnedObjectPath = manager.get_property("PrimaryConnection").await?;
     let metered: u32 = manager.get_property("Metered").await?;
-    Ok(Some(UsableNetwork { id: primary.to_string(), metered: METERED.contains(&metered) }))
+    let kind: String = manager.get_property("PrimaryConnectionType").await?;
+    Ok(Some(PlatformNetwork {
+        id: primary.to_string(),
+        usable,
+        metered: METERED.contains(&metered),
+        cellular: CELLULAR.contains(&kind.as_str()),
+    }))
 }
 
 impl Drop for ManagerWatch {

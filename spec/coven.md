@@ -572,7 +572,8 @@ outlast the process, so the store's database stores them, in the one row of
 `_coven_sync_record`. Every other fact is about the sync that a handle runs
 now: whether a storage location is recorded and this device holds its
 credentials, whether sync is started, what stops its passes, what the running
-pass moved last, and whether a worker's panic halted it. Each handle stores
+pass moved last, whether a worker's panic halted it, and which kind of address
+reaches the computer that keeps the store (§20.2). Each handle stores
 those in memory, in the one row of the table `_coven_sync_run`, which coven
 puts before any connection reads it: no location, and sync not running. Its
 open puts the location the settings file and the keychain give, and each
@@ -2077,9 +2078,9 @@ administration's included, follow this one rule.
 
 **A computer that doesn't answer.** Ana's computer keeps Household (§20.2), and
 it is asleep. Ben's phone dials each address it knows for that computer at once
-and takes the first that proves the computer's key. A computer on the same
-network answers within milliseconds and one across the world within a second or
-two, so after 15 seconds the phone stops waiting. The request fails with
+and takes the first that proves the computer's key (§20.2). A computer on the
+same network answers within milliseconds and one across the world within a
+second or two, so after 15 seconds the phone stops waiting. The request fails with
 `ComputerNotReached`, and the state says that the computer isn't reached
 (§19.1). An address where another computer answers counts as one that didn't.
 
@@ -2089,8 +2090,33 @@ with an IP address in it, and finds no IP address for a name such as
 its name server may be what the phone doesn't reach. So the failure is
 `Network`, and the state is offline, unless at least one address shows a
 network: by a refusal, by silence for the 15 seconds, or by another computer's
-answer. Both failures retry on the schedule below, and a change of the phone's
-network ends the wait early. The computer tells no device that it is back.
+answer. Both failures retry on the schedule below.
+
+**When the computer is back.** Ana's computer wakes up. Nothing changes on Ben's
+phone, whose wait between two tries has grown to five minutes, and the computer
+can't call the phone. Three things end that wait early:
+
+- *A change of the phone's network,* as for each provider (below).
+- *The computer is found.* While no local address carries the phone's connection,
+  the app looks for the computer on the local network (§20.2). Each address it
+  finds says that the computer is awake now.
+- *The person needs it.* Ben opens the app, plays a track or pins an album. The
+  app calls `computer_needed` ([api.md E5](api.md#e5-storage-and-sync)).
+
+The last two travel as a network report does (below). They end the waits whose
+last attempt got no answer, and a pass runs. They keep each failure count, a wait
+after an answer and a cooldown, and several that come between two attempts count
+as one
+([`reached_ends_wait`, `reached_keeps_answered_wait`, `reached_coalesce`](proofs/io/CovenIO/WaitingNetwork.lean)).
+So a phone whose app calls `computer_needed` at each track makes at most one
+attempt for each call.
+
+Dan's phone waits to be let in. The computer answered each of the phone's checks,
+so a network report doesn't end the phone's wait. The phone may have left the
+computer's network since then. When the app finds the computer, that ends the wait
+too
+([`found_ends_join_wait`](proofs/io/CovenIO/WaitingNetwork.lean)). The person's
+need doesn't: the screen that shows the wait asks for checks by itself (§13.2).
 
 **A server's failure is a network failure.** An HTTP reply of 500, 502, 503 or
 504, or 408 for a request that took too long, says storage failed on its side.
@@ -2200,10 +2226,12 @@ leave every backoff to run out.
   network, or moves to another one, coven makes a *network report*. A store
   that opens on a usable network makes one too: a wait saved while the
   phone had none ends as the app opens it. Another network is what the
-  platform tells apart: on macOS and iOS that is another set of interfaces,
-  so moving from one Wi-Fi network to another on the same interface, with
-  no moment without a network between them, makes no report, and a wait
-  then ends on its timer. Losing
+  platform tells apart. macOS and iOS give a network no name, so there it is
+  another set of interfaces, of gateways or of the device's own IPv4 addresses.
+  Ana's phone goes from her Wi-Fi to her office's with no moment without a
+  network, and on the same interface: the gateway changes, so the phone reports
+  it. Two networks that give the phone the same gateway and the same address
+  look like one, and a wait then ends on its timer. Losing
   the network makes none: the next attempt finds out, and the state says
   offline (§19.1). Neither does a network that only turns metered or
   unmetered: it was usable before and after.
@@ -2218,8 +2246,12 @@ leave every backoff to run out.
   network the platform then names makes a report only if it is another one.
 
 Whether the network is metered matters only to transfers: an app can ask
-that files move only on unmetered networks (§17.9). What the report does
-follows.
+that files move only on unmetered networks (§17.9). Whether it is a cellular one
+matters only to the search for a computer that keeps the store (§20.2), and
+where the platform can't tell, coven treats the network as not cellular. That
+search also needs to know whether the phone is on a network at all. Ana's router
+loses its line, and her phone calls her Wi-Fi unusable: the phone is on her
+computer's network all the same. What the report does follows.
 
 - **Only a wait for the network ends.** A backoff keeps a device from
   hammering a network it can't reach. Once a usable network appears, waiting
@@ -5211,8 +5243,9 @@ A *restore code* holds:
 - the store's id;
 - the storage location, but never sign-in tokens, and in no code a person sees
   an S3 key (below). When a computer keeps the store, the location is that
-  computer's public key, with its name and the addresses where devices reach it
-  (§20.2). It has neither until that computer first serves the store.
+  computer's public key, with its address list: its name and the addresses where
+  devices reach it (§20.2). It has no list until that computer first serves the
+  store.
 
 Coven returns the code at setup and whenever the member's keys are replaced, and
 `restore_code()` shows it again. On a store that a computer keeps, the code from
@@ -5271,6 +5304,8 @@ keeps the name current:
   the entry's name.
 - Opening the store rewrites the entry's name when the store's is newer.
   On Android it also writes the entries again, unchanged (below).
+- When a computer keeps the store, each of her devices keeps the entry's address
+  list current too (below).
 
 Ana's phone is the only device with Household open, and the app is closed. Ben,
 also an admin, renames Household to Family at slot 41. None of Ana's devices
@@ -5306,6 +5341,40 @@ If the rewrite fails,
 what triggered it fails with the error and changes nothing: a sync pass applies
 nothing and is tried again on the shared schedule (§6.7), and an opening call
 returns the error.
+
+**The saved addresses.** Ana's computer keeps Household, and her router gives it
+another address. Her phone hears of it at its next connection. Her laptop is new,
+and has the saved code alone, so the code has to name the new address. Each
+device that hears a list which replaces its own (§20.2) also rewrites the list
+inside the entry's code:
+
+- The entry's own list decides, by the same order: a higher number replaces it,
+  and so does the full list of its number where the entry's is incomplete. So
+  devices that write in any order leave the latest list that one of them heard
+  ([`addresses_latest`](proofs/sequence/CovenSequence/SavedName.lean)). Without
+  the number, a phone that was away for a month would put back addresses that the
+  computer no longer has
+  ([`unnumbered_puts_back`](proofs/sequence/CovenSequence/SavedName.lean)).
+- The rewrite changes the list alone. The entry keeps the member keys of its code,
+  which another device of Ana's can have replaced since this one last synced
+  ([`readdress_keeps_code`](proofs/sequence/CovenSequence/SavedName.lean)), and
+  its name.
+- An absent entry stays absent. The device leaves an entry that it can't read,
+  and the rewrite of the name replaces that entry.
+- The computer that keeps the store rewrites its own entry as it begins to serve
+  the store, and at each change of its list or of the list's number. An entry
+  with no list, as setup saves it, takes the list. After a restore from a backup
+  the entry can have a later number than the computer, or the same number with
+  other addresses. So the computer reads the entry's list first, as it hears a
+  connecting device's, and gives its own the number after it (§20.2). When the
+  keychain refuses the read or the write, the computer serves all the same, and
+  tries again as it next begins to serve or its list changes.
+- *A failure stops nothing.* The keychain refuses the write while Ana's phone
+  syncs. The phone records the list for itself, goes on with the connection, and
+  logs the failure. It writes the entry at its next connection, or as the store
+  next opens. A saved name fails what triggered it, since the rename waits in
+  history for the next try. The list has no such place to wait, and sync without
+  it is correct.
 
 These two Keychain entries belong to Ana, not to one device: every device on
 her Apple account sees them. So when Ana deletes Household from her phone, the
@@ -5425,9 +5494,13 @@ and changes nothing; the person forgets a code they no longer need. A store
 name too long to fit is saved shortened to fit, cut between characters: the
 name only labels the entry. A code too long even with a one-character name,
 which only an unusually long S3 location makes, fails with
-`SavedEntryTooLarge`. The code of a store that a computer keeps always fits: it
-has room for a limited number of the computer's addresses
-([format.md D13](format.md#storage-parts)). A phone without Google Play services has no Block Store,
+`SavedEntryTooLarge`. The code of a store that a computer keeps always fits. When
+a device saves the computer's list and the full one doesn't fit beside the rest,
+coven saves the shorter list of a code that a person sees
+([format.md D13](format.md#storage-parts)), and shortens the name only when that
+doesn't fit either. A later name doesn't change the list: coven shortens the
+name to fit beside it. iCloud Keychain has no such limit, and
+gets the full list. A phone without Google Play services has no Block Store,
 and keeps no saved entries, as on Linux and Windows. So does an Android app
 built without coven's `block-store` feature (api.md [E1](api.md#e1-opening)):
 it needs nothing of Google's for its keychain.
@@ -6433,6 +6506,12 @@ credentials, so the join resumes without asking him to sign in again either.
 An S3 invite's code carries its key, and CloudKit uses the device's Apple
 account, so no join needs anything from the person to resume.
 
+A computer that keeps the store tells its address list while Dan waits (§20.2),
+and the code has the list of the day when Ana made the invite. So the join
+records each later list in the unfinished store's settings, and connects with the
+recorded one when it resumes. A restore, a pairing and a reset record none: they
+take minutes, and begin again from the addresses that they were given.
+
 The kept sign-in refreshes where it is kept. When Dropbox rejects Dan's token
 while he waits, its one refresh is committed to the keychain before any request
 uses it, so a restart never starts from a token Dropbox has already rejected.
@@ -6777,7 +6856,8 @@ pairing: until its restore records itself, nothing it keeps outlives the call,
 as for a restore before its record (§13.1). It makes its installation, signs
 in, or on S3 takes the key from the QR code or from Ana, sends its request, and
 checks the request's path on the doubling waits a join uses, every few seconds
-while the app shows the wait (api.md `JoinControl::check_often`). Each check
+while the app shows the wait (api.md `JoinControl::check_often`), and at once when
+the app finds the computer that keeps the store (§6.7). Each check
 finds one of:
 
 - its own request: it waits;
@@ -10619,7 +10699,9 @@ keeps the place until it ends.
   backing off keeps the read waiting. Ben's phone opens with no network: the
   attempt backs off,
   and the covers on screen wait, showing their plain tile, then load as it
-  connects. Status (§17.6) waits and fails the same way. Uploads and pins
+  connects. Where a computer keeps the store, the app calls `computer_needed` as
+  the person plays a track, and a connection that backs off tries at once (§6.7).
+  Status (§17.6) waits and fails the same way. Uploads and pins
   don't wait inside an attempt, which would hold the locks a connection change
   takes: they fail with `NoStorage`, and their failure waits for the next
   connection (§17.9).
@@ -14326,8 +14408,8 @@ to and no folder to choose. Setup makes an Ed25519 key pair for the store:
 
 - **The public key is the location.** The key says which computer keeps the
   store, and stays the same when the computer's name or address changes. The
-  recorded location and each code have it, with the computer's name and
-  addresses beside it. Two locations are the same when their keys are.
+  recorded location and each code have it, with the computer's address list
+  beside it (below). Two locations are the same when their keys are.
 - **The private key makes a device the keeping computer.** Coven keeps the
   private key in the device's custody, in the entry of the store's provider
   credentials (Appendix D.6), and never sends it from the device. Coven connects to the folder on
@@ -14346,14 +14428,66 @@ there serves the store. Ana turns that on in her app, which calls
 
 - *where to listen:* an address and a port of this computer, such as
   `0.0.0.0:4710`;
-- *the addresses where devices reach the computer*, such as `192.168.1.20:4710`
-  and `household.example.net:4710`. These can differ from the first, as behind a
-  router that forwards a port, and only Ana or her app knows them. There is at
-  least one: a device that heard of none would have no way back;
+- *the addresses where devices reach the computer*. The *local* ones, such as
+  `192.168.1.20` and `[fd12:3456:789a:1::20]`, lead to it on its own network.
+  The *external* one, such as `household.example.net:4710`, leads to it from
+  elsewhere, and there is at most one. Each is an IP address or a host name,
+  with a port where it differs from the one the computer listens on, as behind a
+  router that forwards another port. Only Ana or her app knows them. There is at
+  least one address: a device that heard of none would have no way back;
 - *the name* she calls the computer: "Living room Mac".
 
-Coven records the name and the addresses in the store's settings, and the codes
-it makes from then on carry them. `stop_serving` ends the service and each open
+The app calls `start_serving` again when one of them changes, and the service
+goes on.
+
+**The address list** is the computer's name with its addresses, and has a
+number that rises with each change. It has the first 16 local addresses that the
+app gives, and the external one. Coven saves it in the store's `storage`
+folder (Appendix E.13) before it tells anyone, so a restart, a reset and a restore
+in place go on from the same number. It records the list in the store's settings
+too, and the codes it makes from then on carry it. The name is part of the list:
+it changes and travels in the same way.
+
+Ben's phone has two connections to Ana's computer as her router gives it another
+address. List 8, with the new address, comes over one of them, and then list 7
+over the other, where it was on its way. So a device that hears a list judges it
+by the number:
+
+- a list with a higher number replaces the device's own;
+- a list with the same number replaces it when the device's is *incomplete*, and
+  the one it hears is full;
+- any other is dropped.
+
+A code that had no room for an address has an incomplete list
+([format.md D13](format.md#storage-parts)). The computer tells full ones. So the
+first connection fills in what a code left out, and a code never takes an address
+from a device that has the full list
+([`incomplete_keeps_full`, `full_replaces_incomplete`, `told_latest`](proofs/sequence/CovenSequence/SavedName.lean)).
+
+*The number can go back.* Ana restores her computer on Friday from Monday's
+backup (§19.3). Monday's list had the number 7, and Ben's phone heard list 9 on
+Wednesday. Ben's phone would drop list 8 with the addresses of Friday, and would
+go on with Wednesday's
+([`restored_computer_unheard`](proofs/sequence/CovenSequence/SavedName.lean)). So
+a device that connects says which list it has. When the computer's own list
+neither is that one nor replaces it, the computer saves its list under the number
+after the device's, and tells each device. Ben's phone hears list 10
+([`outnumber_heard`](proofs/sequence/CovenSequence/SavedName.lean)), and the
+number never goes down by this
+([`outnumber_rises`](proofs/sequence/CovenSequence/SavedName.lean)). The
+computer records the list with its new number as it does a change of its own: in
+the store's settings, which the codes it makes take it from, and in its person's
+saved restore code (§13.1).
+
+- The computer does this for a device that it has let in, and for one that a code
+  brings. It does the same for the list in its own person's saved restore code
+  (§13.1), so that entry follows also while no device connects.
+- It takes no number above 2⁶³. So nobody can use up the numbers, and a device
+  that says a higher one keeps its own list.
+- When the computer can't save the list, it logs why and serves the device, which
+  hears the new number on a later connection.
+
+`stop_serving` ends the service and each open
 connection, and so does closing the store. `stop_sync` doesn't: the folder is
 other devices' storage too. `serving()` says how the store is served now. A
 server that can't start says why: the port is in use, the computer doesn't have
@@ -14388,14 +14522,84 @@ is:
 - *the code's statement*, while it joins or pairs (§13.2).
 
 The computer answers as §14.2 says. When it lets the phone in, it also tells its
-name and its addresses, and the phone records them when they changed. Ana gives
-the computer another address; the phone hears of it at its next connection, and
-finds the computer there when the old one stops working. Each store that the
-computer keeps has a key of its own, so a phone that asks for a store other than
-the key's hears `AnotherStore`.
+address list, which replaces the one that the phone says it has (above), and it
+tells the list again on each open connection when it
+changes. The phone records one that replaces its own. Ben's phone is at his
+office, and reaches the computer at its external address. Ana's router gives the
+computer another local address; the phone hears of it there, and finds the
+computer at it when Ben is back at home. The phone hears of a new external address
+in the same way, over a local connection. Each store that the computer keeps has a
+key of its own, so a phone that asks for a store other than the key's hears
+`AnotherStore`.
 
 One part of the client, the *dialer*, opens a stream of bytes to an address. The
 handshake and what follows run over that stream, whatever carries it.
+
+**The first address that answers carries the work.** The phone dials the
+addresses of its list together, with those its app found (below), and takes the
+first that proves the computer's key. At Ben's office another machine has the
+address `192.168.1.20`. That machine can answer first, but it can't prove the
+key, so the phone counts its answer as none.
+
+Ben leaves the office while the phone still dials. On the next network the phone
+dials each address again, and they have the whole 15 seconds (§6.7) to answer
+there.
+
+**Moving to a local address.** At home the external address can answer before a
+local one. Traffic to the external address goes through the router even at home,
+and that path can stop working while the local one still works. So while an
+external address carries the connection, the phone dials the local ones again:
+
+- after the external one answered;
+- when its network changed (§6.7);
+- when it hears a list that replaces its own;
+- when its app finds an address;
+- when a connection was cut.
+
+Once a local one answers, new requests go to it. Requests under way finish on
+the connection they have, which then closes. When the phone's network changes,
+it uses none of its earlier connections for a new request: the path they took
+may be gone, and a request on it would wait for the 60 seconds of §6.7.
+
+The app reads which *kind of address* carries the connection: `local`, `external`
+or `none` ([api.md E4](api.md#e4-reading)). So it can say "At home with Living
+room Mac". There is no kind on the computer itself, nor with another provider.
+
+**Finding the computer.** Ana prints a pairing code, her router restarts, and the
+computer has another address than the code says. On its own network the computer
+announces itself, and how it does is the app's: coven gives each app a place to
+look. The app hands the builder a *finder*
+([api.md E1](api.md#e1-opening)), which names the addresses where a computer with
+the store's key announces itself. Anyone on the network can announce any key, so
+a found address is one more address to dial, and the key check judges it. Coven
+counts a found address as a local one.
+
+- *When the finder looks.* It looks from the first try on, and not after a
+  failure: looking takes seconds, in which a stored address may answer as well.
+  It goes on while no local address carries the connection, also while an
+  external one does. The finder stops when a local address carries the
+  connection, when the phone is on no network, when the phone is on a cellular
+  network (the household's computer is not on it), when sync stops, and when the
+  store closes. A network without internet access doesn't stop it: the computer
+  can be on that network too. Where the platform can't tell, the finder looks.
+- *What the finder finds* belongs to the network it was found on. When the phone
+  moves to another, coven forgets the found addresses. Coven doesn't record them:
+  the computer tells its list once the phone is connected. Coven keeps the last
+  16 addresses that the finder found.
+- *Before a store is open.* A restore, a join, a pairing and a reset use the
+  finder too, and so does each of them that resumes. Nothing tries again for
+  them as an open store's passes do. So while the finder looks, a try that no
+  address answers waits for what it finds, for 60 seconds in all, and then fails
+  with `ComputerNotReached`. So a code on paper with old addresses works on the
+  computer's own network. Cancelling the call ends the wait. An approved join
+  opens its store and loads it before the call returns, and that first load
+  waits for the finder in the same way, though sync isn't started yet.
+- *While a join or a pairing waits for its answer*, the computer can stop
+  serving. The next check finds no address that answers, and waits for the finder
+  for 60 seconds from then. When the app finds the computer, the wait for the
+  answer goes on. When it doesn't, the call ends with `ComputerNotReached`. The app
+  can resume the join (§13.2). A pairing has kept nothing, and the person scans
+  a new code.
 
 **What the computer serves** are the operations of §20.1, on Household's objects
 alone. Reads, listings and uploads go in steps, so one request takes at most one
@@ -16036,7 +16240,8 @@ device consistent with the database.
   when sync last finished, and `_coven_sync_run`, a table the handle stores
   in memory (§4) whose one row contains the facts of the sync it runs: the
   location, whether sync is started, what stops its passes, what the running
-  pass moved and whether sync halted. `coven_retry_effect`, what the person's
+  pass moved, whether sync halted and which kind of address reaches the computer
+  that keeps the store (§20.2). `coven_retry_effect`, what the person's
   retry would do (§6.7), reads `_coven_sync_run` alone. Neither is a table,
   so no trigger follows either.
 - `coven_files` is coven's own synced table of file records (§17.2): `id`,
@@ -17438,6 +17643,14 @@ coven aborts the session as it resumes, and the upload starts again. The
 published object has the session's id, so a finish that a crash cut after the
 rename finds its own object there and settles.
 
+**The address list's file.** `.coven-addresses`, at the root of `storage`, has
+the computer's address list (§20.2), as JSON. Coven writes a new list to
+`.coven-staged`, flushes it, and renames it over the old one. Only then does it
+tell the list, so no device has a number that a power loss can give out again. A
+listing of the store's objects skips the file: its name is no object's path. A
+file that coven can't read fails `start_serving`: it shows a damaged folder, and
+coven tells Ana so and doesn't write over it.
+
 **What a crash leaves.** A file in `.coven-staged` has no recording and no
 name, so nothing can refer to it. The first use of the folder after a process
 takes the store's lock deletes those files, before a connection writes there. A
@@ -17467,9 +17680,17 @@ gives its bytes. Coven speaks TLS 1.3 with raw public keys (RFC 7250) on both
 ends. An end that offers less, or no raw key, is refused in the handshake.
 
 - *Reaching.* A device dials the addresses it knows together, and takes the first
-  that proves the key, within 15 seconds.
+  that proves the key, within 15 seconds. An address that its app finds meanwhile
+  joins them. On another network it dials each again, and the 15 seconds begin
+  again.
 - *Reuse.* A device keeps a connection that has ended an exchange for the next
   one, for up to 60 seconds. The computer closes one that is idle for 5 minutes.
+  A device keeps none that it opened on an earlier network, and no external one
+  while a local one is open.
+- *Telling the list.* The computer sends its address list on an open connection
+  as soon as it waits for that device's next request. Sending it doesn't extend
+  the 5 minutes. The device hears it as it arrives, and a connection that the
+  computer closes counts as none from then on.
   A phone that changed networks leaves connections behind that the computer hears
   nothing of, so the limit of 64 is above the 16 that a device uses at once.
 - *A request that was refused* did nothing. A device can send it again after it
@@ -18463,6 +18684,7 @@ Write-ups explain each model and state its assumptions:
 | A reopened wait keeps its backoff and is due within its full wait under any wall clock; without a forward wall-clock jump, each reopen adds at most one start, and a forward jump can end a wait early | `reopen_within_wait`, `reopened_due`, `reopen_rate`, `reopen_unchanged_rate`, `forward_jump_ends_wait` | `proofs/io/CovenIO/WaitingReopen.lean` | §6.7, §21.2 |
 | A network report ends a wait for the network, at once or after the attempt it arrives during, and keeps its backoff; a wait after a provider's answer and a provider cooldown hold, and repeated reports coalesce. Each report adds at most one start to each wait, so n waits gain at most n per report. The ended wait, saved with no full wait left, reopens due under any wall clock; keeping its full wait would bring it back after the wall clock moved backward | `signal_ends_network_wait`, `signal_during_attempt_wakes`, `signal_keeps_backoff`, `signal_keeps_answered_wait`, `signal_keeps_cooldown`, `signals_coalesce`, `signal_rate`, `signal_waits_rate`, `report_survives_reopen`, `ended_reopens_due`, `kept_wait_returns` | `proofs/io/CovenIO/WaitingNetwork.lean` | §6.7, §21.2 |
 | The person's retry ends every ordinary wait, whatever it names, at once or after the attempt it arrives during, and keeps its backoff, saving the end so a reopen finds the wait due; a provider cooldown holds | `retry_ends_wait`, `retry_during_attempt_wakes`, `retry_keeps_backoff`, `report_survives_reopen`, `retry_keeps_cooldown` | `proofs/io/CovenIO/WaitingNetwork.lean` | §6.7 |
+| *Body.* A computer that the device's search finds, and the person's need of it, end the waits that a network report ends, and leave a wait after an answer. A found computer ends a join's wait too, whatever it names, and keeps its backoff; the other two leave it. Several of them between two attempts end a wait once, and each adds at most one start | `reached_ends_wait`, `reached_keeps_answered_wait`, `found_ends_join_wait`, `found_keeps_join_backoff`, `others_keep_join_wait`, `reached_coalesce`, `reached_rate` | `proofs/io/CovenIO/WaitingNetwork.lean` | §6.7 |
 | The person's retry is answered once, by the first pass that begins after the connection's owner acted on it, never by a pass already running, and requests made together share that pass. A pass held by a provider cooldown, or by a failure only the person can clear, answers at once, and the owner answers a request already waiting when the hold begins, running nothing. Stopping answers every waiting request "not syncing" and leaves a running pass to answer its own. From every reachable state, the owner's own steps answer every request | `answer_final`, `pass_answers_acted_on`, `running_pass_skips`, `next_pass_answers`, `concurrent_requests_share`, `held_answers`, `held_runs_no_pass`, `stopped_answers_at_once`, `stop_lets_pass_answer`, `waits_only_while_syncing`, `never_stranded` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
 | What `coven_retry_effect` says the person's retry would do is how a retry made then is answered, decided in the step that takes it: at once with the answer it names, or by the next pass when it names a pass. Only starting, stopping, new credentials and a change of what holds the pass change it | `ask_answers_by_effect`, `effect_answers_at_once`, `effect_pass_runs`, `effect_steady` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
 | Starting sync, started already or not, tries again a failure a person clears: the next pass runs and answers a retry made then. A start made while an attempt runs is not lost when that attempt then fails on such a failure. With no such failure, another start changes nothing, and a failure only an update or a reset can clear lets no pass begin. | `start_retries`, `start_during_pass_retries`, `start_again_keeps`, `start_keeps_final` | `proofs/io/CovenIO/RetryAnswer.lean` | §6.7 |
@@ -18608,7 +18830,7 @@ Write-ups explain each model and state its assumptions:
 | An invite ends together with every operation it started for its own entries, its share and the share's end, and leaves no claim open; from every reachable state, crashes between a claim landing and its end included, its own slots read before their claims settle, slots lost to other devices and a cancel while the share's record is claimed, coven's own steps end the invite with no claim open, so the device's writes go out | `children_end_with_invite`, `settles` | `proofs/sequence/CovenSequence/InviteClaims.lean` | §5.1, §13.2 |
 | *Body.* An ended invite that looks only at history leaves a claim open for good: its share's end, when its own slot showed the share ended before the claim settled, or its share's record, when the app cancelled it while that claim landed | `ended_share_strands_claim`, `cancelled_share_strands_claim` | `proofs/sequence/CovenSequence/InviteClaims.lean` | §13.2 |
 | While history names a restoring device as active, or a claim of its registration is open, the restore is published or listed for the app to finish; from every reachable state, crashes, dropped calls, failures, cancels, lost slots, the member's removal and the replacement of its keys included, coven's own steps and the app resuming what is listed end the restore published, with its device registered, or with no installation left, its device not active and no claim open; a call that learns the device is gone for good ends the restore whatever its journal holds | `registered_listed`, `settles`, `settled_outcome` | `proofs/sequence/CovenSequence/RestoreRegistration.lean` | §11.6, §13.1 |
-| *Body.* A saved restore code's name, rewritten by each device only for a later slot than the entry's, ends at the latest slot any device saw and that slot's name, whatever order the devices write in, and a forgotten entry stays absent; the rewrite keeps the code the entry holds, in any order of rewrites; overwriting without the slot puts back a name a behind device still holds, and a rewrite that saves the device's own code puts back a code the person's other device has replaced | `saved_latest`, `never_back`, `absent_stays`, `rewrite_keeps_code`, `rewrites_keep_code`, `slotless_puts_back`, `overwrite_puts_back_code` | `proofs/sequence/CovenSequence/SavedName.lean` | §13.1 |
+| *Body.* A saved restore code's name, rewritten by each device only for a later slot than the entry's, ends at the latest slot any device saw and that slot's name, whatever order the devices write in. The address list of a computer that keeps the store replaces another by a higher number, or as the full list of the number where the other is incomplete, so a device that hears lists in any order, and an entry that devices rewrite in any order, end with the latest. A computer whose number went back with a restored folder gives its list the number after that of a device that connects, and the device takes the list; without that the device keeps the earlier addresses. A forgotten entry stays absent, and each rewrite keeps the keys of the code the entry holds, in any order of rewrites. Overwriting without the slot or the number puts back a name or addresses a behind device still holds, and a rewrite that saves the device's own code puts back a code the person's other device has replaced | `saved_latest`, `never_back`, `replaces_iff`, `incomplete_keeps_full`, `full_replaces_incomplete`, `told_latest`, `outnumber_heard`, `outnumber_rises`, `restored_computer_unheard`, `addresses_latest`, `absent_stays`, `rewrite_keeps_code`, `readdress_keeps_code`, `rewrites_keep_code`, `slotless_puts_back`, `unnumbered_puts_back`, `overwrite_puts_back_code` | `proofs/sequence/CovenSequence/SavedName.lean` | §13.1, §20.2 |
 | *Body.* A failure part way through forgetting a store's saved entries leaves the store listed, never an unlisted key, and calling again finishes; deleting the code first would strand the key. Replacing a saved entry, writing the first group's copy and then deleting the others, leaves it present and, with copies in several groups, unreadable at every cut, and repeating the change leaves one copy of the new bytes; deleting before the write would leave it absent | `forget_cut_listed`, `forget_finishes`, `code_first_strands`, `replace_cut_present`, `replace_cut_ambiguous`, `replace_finishes`, `delete_then_write_loses` | `proofs/sequence/CovenSequence/SavedEntries.lean` | §13.1 |
 | *Body.* A restore that doesn't record itself before registering leaves its device registered with nothing listed after a crash; a cancel that doesn't wait for the registration leaves it registered with nothing on the device | `crashed_registration_ghost`, `cancelled_registration_ghost` | `proofs/sequence/CovenSequence/RestoreRegistration.lean` | §13.1 |
 | *Body.* A restore whose facts count only a removal stays listed for good once its member's keys are replaced after it registers: every resume fails | `replaced_restore_stuck` | `proofs/sequence/CovenSequence/RestoreRegistration.lean` | §13.1, §14.1 |

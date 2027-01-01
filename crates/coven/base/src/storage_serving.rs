@@ -6,8 +6,8 @@ use crate::error::ServingError;
 use crate::PendingReason;
 use coven_crypto::{AccessStatement, CodeStatement};
 use coven_storage::{
-    CodeStanding, ComputerAccess, ComputerServer, HistoryRead, ObjectChange, OwnComputerAccess,
-    Serving, ServingOptions, Standing,
+    AddressList, CodeStanding, ComputerAccess, ComputerServer, HistoryRead, ObjectChange,
+    OwnComputerAccess, Serving, ServingOptions, Standing,
 };
 use std::sync::Weak;
 
@@ -77,6 +77,19 @@ impl ComputerAccess for KeptAccess {
         }
     }
 
+    /// Runs in a task of its own, as the reading does, so the settings and the
+    /// sync status get the same list.
+    async fn renumbered(&self, list: &AddressList) -> Result<(), StorageError> {
+        let Some(connections) = self.connections.upgrade() else {
+            return Err(StorageFailure::ComputerUnavailable.with_source(KeyError::StoreClosed));
+        };
+        let (bugs, list) = (connections.database.bugs().clone(), list.clone());
+        let keeping = async move { connections.codes.introduction().told(&list).await };
+        crate::task::spawn_completing("record this computer's address list", bugs, keeping)
+            .await
+            .unwrap_or_else(|failed| Err(failed.into()))
+    }
+
     fn changes(&self) -> u64 {
         self.applied.changes()
     }
@@ -89,11 +102,11 @@ impl ComputerAccess for KeptAccess {
 impl StorageConnections {
     /// Serve the store to its members' devices as `options` says, until
     /// `stop_serving` or the store closes. While it is served at the same
-    /// address already, the name and the addresses replace those the devices
-    /// are told, and open connections stay. Otherwise the server that runs
+    /// address already, the devices are told the name and the addresses on
+    /// their open connections, which stay. Otherwise the server that runs
     /// stops first, and a call that then fails leaves the store unserved. The
-    /// store's settings keep the name and the addresses, and codes carry them
-    /// (format.md D13).
+    /// store's settings keep the address list, and codes carry it (format.md
+    /// D13).
     pub async fn start_serving(
         self: &Arc<Self>,
         options: ServingOptions,
@@ -108,16 +121,13 @@ impl StorageConnections {
                 return Err(ServingError::NotKeeping);
             };
             options.check()?;
-            let location = StorageConfig::OwnComputer {
-                key: keys.public(),
-                name: Some(options.name.clone()),
-                addresses: options.addresses.clone(),
-            };
-            if owner.listens(&options) {
-                owner.codes.record_labels(&location).await?;
-                if let Some(server) = &*lock_unpoisoned(&owner.serving) {
-                    server.tell(options)?;
-                }
+            let known = owner.saved_addresses(&keys);
+            let telling = lock_unpoisoned(&owner.serving)
+                .as_ref()
+                .filter(|server| server.listens(options.listen))
+                .map(|server| server.tell(&options, known.clone()));
+            if let Some(telling) = telling {
+                owner.keep_addresses(&telling.await?).await?;
                 return owner.serving().ok_or(ServingError::Ended);
             }
             owner.end_serving().await;
@@ -131,15 +141,20 @@ impl StorageConnections {
                 owner.objects.clone(),
                 Arc::new(access),
                 options,
+                known,
                 owner.clock.clone(),
                 owner.ids.clone(),
                 owner.database.bugs().clone(),
             )
             .await?;
+            let kept = match server.serving() {
+                Some(serving) => owner.keep_addresses(&serving.addresses).await,
+                None => Err(ServingError::Ended),
+            };
             // A call that fails leaves the store unserved.
-            if let Err(error) = owner.codes.record_labels(&location).await {
+            if let Err(error) = kept {
                 server.stop().await;
-                return Err(error.into());
+                return Err(error);
             }
             *lock_unpoisoned(&owner.serving) = Some(server);
             owner.serving().ok_or(ServingError::Ended)
@@ -147,9 +162,23 @@ impl StorageConnections {
         .await
     }
 
-    /// Whether the server runs, and listens where `options` say.
-    fn listens(&self, options: &ServingOptions) -> bool {
-        lock_unpoisoned(&self.serving).as_ref().is_some_and(|server| server.listens(options.listen))
+    /// The address list in the person's saved restore code, which this
+    /// computer's own has to replace (§13.1). One that can't be read now is none,
+    /// and the next start or change reads it again.
+    fn saved_addresses(&self, keys: &coven_crypto::ComputerKeys) -> Option<AddressList> {
+        coven_sync::saved_addresses(&self.person, keys.public()).unwrap_or_else(|error| {
+            if !crate::task::report_carried(self.database.bugs().as_ref(), &error) {
+                tracing::warn!(%error, "can't read the addresses in the saved restore code");
+            }
+            None
+        })
+    }
+
+    /// Keep `list`, which devices are told, in this computer's own record of
+    /// the location and in the person's saved restore code, as a device that
+    /// hears it does.
+    async fn keep_addresses(&self, list: &AddressList) -> Result<(), ServingError> {
+        Ok(self.codes.introduction().told(list).await.map_err(SyncError::from)?)
     }
 
     /// Stop serving the store: each connection ends, and this returns once

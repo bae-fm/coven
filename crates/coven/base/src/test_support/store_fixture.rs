@@ -267,6 +267,8 @@ impl ClosedStore {
             clock.clone(),
             network.view(),
         );
+        let reach =
+            coven_storage::ComputerReach::of_store(None, network.view(), database.bugs().clone());
         let network_follow = NetworkFollow::start(network, waits.clone(), database.clone());
         let steps = OperationSteps::new(
             device,
@@ -292,6 +294,7 @@ impl ClosedStore {
                 state.clone(),
             )),
             objects.clone(),
+            reach.clone(),
         );
         let connections = Arc::new(StorageConnections::new(
             database.clone(),
@@ -312,6 +315,8 @@ impl ClosedStore {
             None,
             None,
             configured,
+            None,
+            reach,
             keychain,
             finishing,
             device,

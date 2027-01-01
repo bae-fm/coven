@@ -1,20 +1,30 @@
 //! The device's network on macOS and iOS: Network.framework's path monitor
 //! (api.md E5). The path is usable when satisfied, and metered when it is
 //! expensive, as cellular and a phone's hotspot are, or constrained, as Low
-//! Data Mode makes it. Another set of interfaces is another network.
+//! Data Mode makes it. Apple's systems give a network no name, so another set of
+//! interfaces, of gateways, or of this device's IPv4 addresses on those
+//! interfaces is another network: two Wi-Fi networks use one interface. An IPv6
+//! address names none, since a device replaces its temporary one on one network.
 //!
 //! No crate binds Network.framework (`objc2-network` is a reserved name with
 //! no bindings), so coven declares the few C functions it calls here.
 
-use super::{heard, NetworkSink, NetworkWatchError, UsableNetwork};
+use super::{heard, NetworkSink, NetworkWatchError, PlatformNetwork};
 use crate::locks::lock_unpoisoned;
 use crate::task::BugSinkRef;
 use block2::RcBlock;
+use core::net::Ipv4Addr;
 use std::ffi::{c_char, c_void, CStr};
+use std::io;
 use std::sync::{mpsc, Arc, Mutex};
 
 /// `nw_path_status_satisfied`.
 const SATISFIED: i32 = 1;
+/// `nw_interface_type_wifi`, `nw_interface_type_cellular` and
+/// `nw_interface_type_wired`.
+const WIFI: i32 = 1;
+const CELLULAR: i32 = 2;
+const WIRED: i32 = 3;
 
 #[link(name = "Network", kind = "framework")]
 unsafe extern "C" {
@@ -35,7 +45,15 @@ unsafe extern "C" {
         // objc2 encodes no Rust `bool`, since Objective-C's `BOOL` differs.
         enumerate: &block2::Block<dyn Fn(*mut c_void) -> u8 + '_>,
     );
+    fn nw_path_enumerate_gateways(
+        path: *mut c_void,
+        // As above.
+        enumerate: &block2::Block<dyn Fn(*mut c_void) -> u8 + '_>,
+    );
+    fn nw_path_uses_interface_type(path: *mut c_void, kind: i32) -> bool;
     fn nw_interface_get_name(interface: *mut c_void) -> *const c_char;
+    /// An address endpoint's address as text, which the caller frees, or null.
+    fn nw_endpoint_copy_address_string(endpoint: *mut c_void) -> *mut c_char;
     fn nw_release(object: *mut c_void);
 }
 
@@ -69,7 +87,16 @@ impl PathMonitor {
         let first = Mutex::new(Some(first));
         let handler = RcBlock::new(move |path: *mut c_void| {
             heard(&sink, bugs.as_ref(), "read the network's path", || {
-                lock_unpoisoned(&sink).observe(network(path));
+                let network = network(path);
+                let mut sink = lock_unpoisoned(&sink);
+                match network {
+                    Ok(network) => sink.observe(network),
+                    // Coven can't tell until the monitor reports again.
+                    Err(error) => {
+                        tracing::error!(%error, "listing this device's addresses failed");
+                        sink.cannot_tell();
+                    }
+                }
             });
             if let Some(first) = lock_unpoisoned(&first).take() {
                 // The opener waiting for it may have gone; nothing is lost.
@@ -106,27 +133,91 @@ impl Drop for PathMonitor {
     }
 }
 
-/// The usable network a path describes, named by its interfaces.
-fn network(path: *mut c_void) -> Option<UsableNetwork> {
+/// The network a path describes, which is usable when the path is satisfied.
+fn network(path: *mut c_void) -> io::Result<Option<PlatformNetwork>> {
     // Safety: the monitor hands its handler a valid path for the call.
     unsafe {
         if nw_path_get_status(path) != SATISFIED {
-            return None;
+            return Ok(None);
         }
-        let names = Mutex::new(Vec::new());
+        let interfaces = Mutex::new(Vec::new());
         let enumerate = block2::StackBlock::new(|interface: *mut c_void| -> u8 {
             let name = nw_interface_get_name(interface);
             if !name.is_null() {
-                lock_unpoisoned(&names).push(CStr::from_ptr(name).to_string_lossy().into_owned());
+                lock_unpoisoned(&interfaces)
+                    .push(CStr::from_ptr(name).to_string_lossy().into_owned());
             }
             1
         });
         nw_path_enumerate_interfaces(path, &enumerate);
-        let mut names = crate::locks::into_unpoisoned(names);
-        names.sort();
-        Some(UsableNetwork {
-            id: names.join(","),
+        let gateways = Mutex::new(Vec::new());
+        let enumerate = block2::StackBlock::new(|gateway: *mut c_void| -> u8 {
+            let address = nw_endpoint_copy_address_string(gateway);
+            if !address.is_null() {
+                lock_unpoisoned(&gateways)
+                    .push(CStr::from_ptr(address).to_string_lossy().into_owned());
+                libc::free(address.cast());
+            }
+            1
+        });
+        nw_path_enumerate_gateways(path, &enumerate);
+        let interfaces = crate::locks::into_unpoisoned(interfaces);
+        let addresses = own_addresses(&interfaces)?;
+        let id = identity(interfaces, crate::locks::into_unpoisoned(gateways), addresses);
+        Ok(Some(PlatformNetwork {
+            id,
+            usable: true,
             metered: nw_path_is_expensive(path) || nw_path_is_constrained(path),
-        })
+            cellular: nw_path_uses_interface_type(path, CELLULAR)
+                && !nw_path_uses_interface_type(path, WIFI)
+                && !nw_path_uses_interface_type(path, WIRED),
+        }))
     }
 }
+
+/// What tells one network from another: the interfaces that lead to it, its
+/// gateways, and this device's IPv4 addresses on those interfaces, each in
+/// order, since the system lists them in any.
+fn identity(
+    mut interfaces: Vec<String>,
+    mut gateways: Vec<String>,
+    mut addresses: Vec<Ipv4Addr>,
+) -> String {
+    interfaces.sort();
+    gateways.sort();
+    addresses.sort();
+    let addresses: Vec<String> = addresses.iter().map(Ipv4Addr::to_string).collect();
+    format!("{} via {} as {}", interfaces.join(","), gateways.join(","), addresses.join(","))
+}
+
+/// This device's IPv4 addresses on `interfaces`.
+fn own_addresses(interfaces: &[String]) -> io::Result<Vec<Ipv4Addr>> {
+    let mut first: *mut libc::ifaddrs = std::ptr::null_mut();
+    // Safety: the call stores a list there that this function frees once.
+    if unsafe { libc::getifaddrs(&raw mut first) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut addresses = Vec::new();
+    let mut next = first;
+    // Safety: each entry is valid until the list is freed below, its name is
+    // a C string, and an address of the family AF_INET is a `sockaddr_in`.
+    unsafe {
+        while let Some(entry) = next.as_ref() {
+            next = entry.ifa_next;
+            let Some(address) = entry.ifa_addr.as_ref() else { continue };
+            let name = CStr::from_ptr(entry.ifa_name).to_string_lossy();
+            if i32::from(address.sa_family) == libc::AF_INET
+                && interfaces.iter().any(|interface| *interface == name)
+            {
+                let address = entry.ifa_addr.cast::<libc::sockaddr_in>().read_unaligned();
+                addresses.push(Ipv4Addr::from(u32::from_be(address.sin_addr.s_addr)));
+            }
+        }
+        libc::freeifaddrs(first);
+    }
+    Ok(addresses)
+}
+
+#[cfg(test)]
+#[path = "network_watch_apple_tests.rs"]
+mod tests;

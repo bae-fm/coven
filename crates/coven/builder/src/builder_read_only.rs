@@ -86,6 +86,7 @@ impl CovenBuilder {
                             credentials,
                             objects.clone(),
                             Arc::new(introduction),
+                            coven_storage::ComputerReach::of_reader(directory.bugs().clone()),
                         ),
                         device,
                         Arc::new(crate::NoPublications),

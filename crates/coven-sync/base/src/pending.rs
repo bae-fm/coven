@@ -498,9 +498,9 @@ pub enum Clears {
 }
 
 /// A failure that received no usable provider response: the device is
-/// offline, or the computer that keeps the store didn't answer (E5), and only
-/// a change in the device's network can end the wait early (§6.7). A server's
-/// error response is an answer, so it is not offline.
+/// offline, or the computer that keeps the store didn't answer (E5). A network
+/// report ends its wait early, and so do the reports of that computer (§6.7). A
+/// server's error response is an answer, so it is not offline.
 pub(crate) fn offline(failure: StorageFailure, answered: bool) -> bool {
     failure == StorageFailure::ComputerNotReached
         || (failure == StorageFailure::Network && !answered)

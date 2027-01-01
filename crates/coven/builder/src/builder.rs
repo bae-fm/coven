@@ -20,6 +20,12 @@ use std::sync::Arc;
 mod joining;
 use joining::JoiningHook;
 
+#[path = "builder_opening.rs"]
+mod opening;
+
+#[path = "builder_reach.rs"]
+mod reach;
+
 #[path = "builder_before_commit.rs"]
 mod before_commit;
 use before_commit::BeforeCommit;
@@ -40,6 +46,8 @@ pub struct CovenBuilder {
     files: coven_foundation::files::FileBudget,
     /// Where the store's watch hears about the device's network (§6.7).
     network: coven_foundation::network_watch::NetworkSource,
+    /// How the app finds a computer that keeps a store on the local network.
+    finder: Option<Arc<dyn coven_storage::ComputerFinder>>,
     oauth: Option<OAuthClients>,
     presenter: Option<Arc<dyn OAuthPresenter>>,
     /// The latest sign-in, held for this session until bootstrap or setup
@@ -141,6 +149,7 @@ impl CovenBuilder {
             transfers: Arc::new(coven_storage::TransferBudget::new(TransferLimits::default())),
             files,
             network,
+            finder: None,
             keys: SessionSource::Configured(CustodyChoice::Keyring),
             identity: SessionSource::Configured(CustodyChoice::Keyring),
             sqlite: SqliteSettings::default(),
@@ -338,7 +347,7 @@ impl CovenBuilder {
         // future holding this call stays small.
         Box::pin(async move {
             let opening = self.open_graph(store, Opening::ForUse).await?;
-            let progress = opening.database.subscribe_progress();
+            let progress = opening.subscribe_progress();
             progress.forward(opening.open(), on_progress).await
         })
         .await
@@ -576,69 +585,6 @@ impl CovenBuilder {
         Ok(self.keychain.clone())
     }
 
-    async fn open_graph(self, store: StoreId, opening: Opening) -> CovenResult<OpeningStore> {
-        let directory = self.directories.store_dir(&store);
-        let database = self.database(directory.clone())?;
-        let lock = directory.lock_for_open().await?;
-        let closing = lock.closing_guard();
-        let bugs = directory.bugs().clone();
-        let result =
-            crate::task::blocking_completing("open the store's custody", bugs, move || {
-                let mut builder = self;
-                let settings = lock.settings()?;
-                let keychain = Arc::new(StoreKeychain::new(builder.keychain()?, settings.id));
-                // An interrupted replacement resumes only through the call that
-                // began it (§19.3).
-                refuse_unfinished_replacement(&directory, settings.id)?;
-                // A store this device is leaving opens only to finish that.
-                if opening == Opening::ForUse {
-                    refuse_unfinished_deletion(&directory, settings.id)?;
-                }
-                // A copy restored without its non-backed-up custody id, or a
-                // keychain that no longer names it, changes nothing (§19.3).
-                if keychain.device_id()? != Some(settings.device_id) {
-                    let identity = Self::make_session(
-                        std::mem::replace(
-                            &mut builder.identity,
-                            SessionSource::Configured(CustodyChoice::InMemory),
-                        ),
-                        &directory,
-                        settings.id,
-                        keychain,
-                    );
-                    let store = settings.id;
-                    // Without member keys a connected store can only be restored
-                    // with its code; reset_device reads them from custody.
-                    let connected = coven_storage::recorded_config(&directory)
-                        .map_err(|error| SettingsError::Corrupt(Box::new(error)))?
-                        .is_some();
-                    return Err(match identity?.read()? {
-                        None if connected => CovenError::MemberKeysMissing { store },
-                        _ => CovenError::DeviceKeyMissing { store },
-                    });
-                }
-                // Before the database opens, so its WAL and shared-memory files
-                // are made with the class (E1).
-                coven_foundation::files::settle_files(&directory, &lock).map_err(|error| {
-                    match error {
-                        coven_foundation::files::FileError::DeviceLocked { path } => {
-                            CovenError::DeviceLocked { path }
-                        }
-                        error => DbError::from(error).into(),
-                    }
-                })?;
-                // A join that published and stopped before deleting its code (§13.4).
-                if !directory.is_unpublished().map_err(DbError::from)? {
-                    keychain.delete_invite_code()?;
-                }
-                Ok(OpeningStore { database, lock, builder, directory, keychain })
-            })
-            .await
-            .unwrap_or_else(|shutdown| Err(shutdown.into()));
-        closing.disarm();
-        result
-    }
-
     fn owners(
         mut self,
         directory: StoreDir,
@@ -672,6 +618,11 @@ impl CovenBuilder {
             self.directories.bugs(),
         )
         .map_err(CovenError::NetworkWatch)?;
+        let reach = coven_storage::ComputerReach::of_store(
+            self.finder,
+            network.view(),
+            self.directories.bugs().clone(),
+        );
         Ok(OpeningOwners {
             directory,
             custody: StoreCustody::new(keys.clone(), identity.clone(), keychain.clone()),
@@ -685,6 +636,7 @@ impl CovenBuilder {
             transfers: self.transfers,
             files: self.files,
             network,
+            reach,
             device: settings.device_id,
             keys,
             identity,
@@ -719,20 +671,13 @@ impl CovenBuilder {
     }
 }
 
-/// Retains the graph while its asynchronous database opening is in progress.
-struct OpeningStore {
-    database: DatabaseBuilder,
-    lock: coven_foundation::files::StoreLock,
-    builder: CovenBuilder,
-    directory: StoreDir,
-    keychain: Arc<StoreKeychain>,
-}
-
 pub(crate) struct OpeningOwners {
     transfers: Arc<coven_storage::TransferBudget>,
     files: coven_foundation::files::FileBudget,
     /// The store's watch of the device's network, from opening to closing.
     network: coven_foundation::network_watch::NetworkWatch,
+    /// How the store's connections reach another computer that keeps it.
+    reach: Arc<coven_storage::ComputerReach>,
     keychain: Arc<StoreKeychain>,
     /// The person's entries, deleted when they leave the store (§14.1).
     person: Arc<PersonEntries>,
@@ -755,68 +700,6 @@ pub(crate) struct OpeningOwners {
     /// Stop the commit right after it writes the device id.
     #[cfg(test)]
     interrupt_commit: bool,
-}
-
-impl OpeningStore {
-    async fn open(self) -> CovenResult<CovenHandle> {
-        let database = self.database.open_locked(self.lock).await?;
-        let state = database.store_state().await?;
-        if let Some(identity) = &state.store {
-            check_store_settings(identity, &self.directory)?;
-        }
-        let waits = Arc::new(
-            coven_sync::RetryWaits::open(database.clone(), self.builder.clock.clone()).await?,
-        );
-        let bugs = database.bugs().clone();
-        let owners = crate::task::blocking_completing("open the store's owners", bugs, move || {
-            let owners = self.builder.owners(self.directory, self.keychain, Continuing::Fresh)?;
-            // The saved restore code's name catches up with this store's
-            // when the store's is newer, and an unreadable entry is replaced
-            // with this device's current code (§13.1). A store never set up
-            // has no saved code.
-            if let Some(identity) = &state.store {
-                coven_sync::follow_name(
-                    &owners.person,
-                    &coven_sync::SavedName::of(identity),
-                    || {
-                        let location = coven_storage::recorded_config(&owners.directory)
-                            .map_err(|error| CovenError::from(SyncError::from(error)))?;
-                        coven_sync::replacement_code(
-                            &state,
-                            owners.identity.read()?.as_ref(),
-                            location.as_ref(),
-                        )
-                        .map_err(CovenError::from)
-                    },
-                )?;
-                // Where each write chooses the cloud backup, as Block Store's
-                // does, the entries are stored again, so a screen lock added
-                // since they were written lets them reach it (§13.1).
-                owners.person.store_again()?;
-            }
-            Ok::<_, CovenError>(owners)
-        })
-        .await??;
-        let location = owners.credentials.location().map_err(CovenError::from)?;
-        let configured = location.is_connected();
-        // A setup a crash cut is undone, or left for the first connection
-        // to finish, before the handle exists (§11.6).
-        let finishing = Box::pin(crate::settle_opened(&database, &owners.keychain))
-            .await
-            .map_err(CovenError::from)?;
-        // The new connection follows the Dropbox sharing jobs a close or
-        // crash left (§20.3).
-        let folders = Box::pin(crate::settle_opened_folders(&database, &owners.keychain))
-            .await
-            .map_err(CovenError::from)?;
-        let kept = database.kept_storage().map_err(CovenError::from)?;
-        // Boxed, so `open`'s future stays as small as an app's stack needs
-        // (`application_api_tests.rs`).
-        Box::pin(crate::record_opened(&database, &owners.clock, location, None))
-            .await
-            .map_err(CovenError::from)?;
-        Ok(owners.into_handle(database, kept, waits, configured, finishing, Some(folders)))
-    }
 }
 
 /// Why the store opens.

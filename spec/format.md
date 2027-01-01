@@ -2809,6 +2809,11 @@ code      bytes
 - `code` holds a whole restore code frame (kind 10), as above. Its store id
   names the entry's store. It carries no S3 key: the key is its own saved
   entry beside it (§13.1), and a reader refuses a saved code that carries one.
+- For a store that a computer keeps, `code` has that computer's full address
+  list. Where that makes the entry too long for Block Store, it has the shorter
+  list that a code for a person has (below), and `name` is shortened after that.
+  A device replaces the list inside `code` by the list's number, and changes
+  nothing else there (§13.1).
 - It has no text form: it is never typed, scanned or shown.
 
 ### Invite code (kind 11)
@@ -2926,7 +2931,7 @@ more byte says whether a key follows.
 | 1 | Dropbox | `0` for the App folder, or `1 \| namespace_id:text` for a shared folder; then `account_label:Option<text>` |
 | 2 | OneDrive | `drive_id:text \| folder_id:text \| account_label:Option<text>` |
 | 3 | CloudKit | `container:text \| owner:text \| zone:text` |
-| 4 | A computer that keeps the store | `key:32 bytes \| name:Option<text> \| count:u8 \| addresses`: the computer's Ed25519 public key, its name, and `count` addresses |
+| 4 | A computer that keeps the store | `key:32 bytes \| addresses:Option<AddressList>`: the computer's Ed25519 public key, and its address list once it has served the store |
 
 - `endpoint` is the URL as it serializes itself: `https://s3.example.net/`, with
   its slash. A reader refuses any other spelling, so a location has one
@@ -2935,13 +2940,22 @@ more byte says whether a key follows.
   for custom settings (Appendix E.3). The names are 0 AWS, 1 GCS, 2 R2,
   3 RustFS, 4 SeaweedFS, 5 Ceph RGW and 6 Versity Gateway.
 - A reader refuses a `key` that is no Ed25519 public key.
+- `AddressList` is `number:u64 | complete:u8 | name:text |
+  external:Option<Address> | count:u8 | local`: the list's number, whether it is
+  the full one of that number (1) or has some left out (0), the computer's name,
+  its external address, and `count` local ones (§20.2). A list has at least one
+  address and at most 16 local ones. A reader refuses any other.
 - An address is `host | port:u16`, and the host is `0 | 4 bytes` for an IPv4
   address, `1 | 16 bytes` for an IPv6 one, or `2 | text` for a name in lowercase.
   A reader refuses port 0 and a name that DNS can't have.
-- A code carries the computer's name when it is at most 64 bytes long, and the
-  first of its addresses that fit in 320 bytes together. Any one of them leads to
-  the computer, which tells the device its name and the rest (D15). With more, a
-  phone's camera couldn't read the QR code.
+- A code that a person sees, whether a restore code, an invite or a pairing code,
+  has room for 320 bytes of addresses. Coven adds the external address first,
+  since the local ones are of no use away from home and the app can find the
+  computer on its own network (§20.2). Coven then adds the local ones in the app's
+  order while they fit, and leaves out the rest. When coven leaves out an address,
+  it writes `complete` as 0. Any address in the list leads to the computer, which
+  tells the device the full list (D15). A phone's camera couldn't read a QR code
+  with many more addresses.
 - The account label only tells the person which account it is. It never
   routes or authorizes.
 - A reader checks the location as setup checks one: an empty bucket, a
@@ -2963,13 +2977,14 @@ bits are zero.
 | 10 | response headers | 0 S3, 1 Google |
 | 11 | reads request checksums | 0 no, 1 yes |
 
-*Example.* "Ana's living room Mac" keeps Household, at `192.168.1.20:4710`,
+*Example.* A computer called "Ana's Mac" keeps Household, at `192.168.1.20:4710`,
 `[fd12:3456:789a:1::20]:4710` and `household.example.net:4710`. An invite for
-Dan takes 565 characters, a QR code of version 15 at error correction M, and a
-pairing code takes 469, one of version 13. Ana writes down a restore code of 381
+Dan takes 562 characters, a QR code of version 15 at error correction M, and a
+pairing code takes 466, one of version 13. Ana writes down a restore code of 378
 characters. With the longest name and addresses that a code takes, they are
-1,060, 964 and 876, versions 22, 20 and 19. The saved restore code always fits in
-Block Store's 1,024 bytes (§13.1): as a frame, the longest is 540 bytes.
+1,381, 1,285 and 1,197, versions 25, 24 and 23. The saved restore code always fits
+in Block Store's 1,024 bytes (§13.1): as a frame, the longest of these is 741
+bytes.
 
 **After the location** comes what the code's provider needs, and nothing else.
 
@@ -3146,9 +3161,21 @@ doesn't know.
 | `store` | the store it wants |
 | `statements` | at most two statements of who connects (below), none for a device that pairs and has no pair of its member's yet |
 | `code` | the statement of the code it joins or pairs by, or null |
+| `addresses` | the address list of this computer that the device has, or null |
 
-The computer answers `Welcome`, with its `name` and `addresses`, or `Refused`, with
-one of the refusals below, and then closes.
+The computer answers `Welcome` with its address list, or `Refused`, with one of
+the refusals below, and then closes. The list has a `number`, `full`, the
+computer's `name`, its `external` address or null, and its `local` addresses
+(§20.2). `full` is true: the computer tells the whole list. The list in the hello
+has the same fields, and its `full` can be false. The list in a `Welcome` is the
+one that the device said, or one that replaces it (§20.2), except where the device
+said a number above 2⁶³ or the computer can't save its list.
+
+**A list that changes.** While the computer waits for a request, it sends `Told`
+with its address list each time the list has changed. A device listens for it on
+each open connection. A `Told` can cross with a request on its way, so a device
+also takes one wherever it waits for the reply to a request, and goes on
+waiting.
 
 **Requests.** After a `Welcome` the device sends one request at a time, and the
 computer answers each. A request with a `length` is followed by that many bytes in

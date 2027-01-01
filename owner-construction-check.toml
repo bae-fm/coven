@@ -557,8 +557,8 @@ task_types = [
     # object that arrives in one, and the device the computer serves (§20.2).
     "coven_storage::computer::link::Incoming",
     "coven_storage::computer::link::Outgoing",
-    "coven_storage::computer::client::Connection",
-    "coven_storage::computer::client::Lease",
+    "coven_storage::computer::client::connections::Connection",
+    "coven_storage::computer::client::connections::Lease",
     "coven_storage::computer::client::ArrivingBody",
     "coven_storage::computer::server::connection::Connection",
 ]
@@ -629,6 +629,12 @@ closed_session_types = [
 # What the store's watch knows of the device's network, for each owner that
 # acts on it (§6.7, §17.9).
 "coven_foundation::network_watch::NetworkView" = "coven_foundation::network_watch::NetworkWatch"
+# Each change of the way to another computer that keeps the store, for what
+# shows it and for the connections; one open connection as the way counts it;
+# and one call whose tries wait for what the app finds (§20.2).
+"coven_storage::computer::reach::ReachView" = "coven_storage::computer::reach::ComputerReach"
+"coven_storage::computer::reach::OpenRoute" = "coven_storage::computer::reach::ComputerReach"
+"coven_storage::computer::reach::Call" = "coven_storage::computer::reach::ComputerReach"
 # Sync starting and stopping, for the upload worker, which runs only while
 # sync is started (§17.4).
 "coven_sync_base::retry_waits::SyncingWatch" = "coven_sync_base::retry_waits::RetryWaits"
@@ -1776,7 +1782,19 @@ tables = [
 # the computer that keeps it, with the task that accepts its connections
 # (§20.2).
 "crates/coven-storage/src/computer/client.rs" = ["ComputerClient::new"]
+"crates/coven-storage/src/computer/client/connections.rs" = ["Connections::new"]
+# How a device reaches that computer: one for each open store, and one for each
+# call that connects before there is one.
+"crates/coven-storage/src/computer/reach.rs" = [
+    "ComputerReach::new",
+    "ComputerReach::of_store",
+    "ComputerReach::of_bootstrap",
+    "ComputerReach::of_reader",
+]
 "crates/coven-storage/src/computer/server.rs" = ["ComputerServer::start", "accept"]
+# Saving the address list runs on a blocking task to its end, also once the
+# call that changes the list stops waiting.
+"crates/coven-storage/src/computer/server/address_file.rs" = ["numbered"]
 "crates/coven-storage/src/providers/dropbox.rs" = ["DropboxStorage::new"]
 "crates/coven-storage/src/providers/oauth.rs" = [
     "OAuthFlow::new",
@@ -1908,11 +1926,13 @@ tables = [
 # setup's caller stops waiting (§20.3).
 "crates/coven/base/src/storage_setup_own_computer.rs" = ["make_folder"]
 # The app's serving of the store starts the server with the rule by which it
-# judges devices. Reading history forward for one of them runs to its end,
-# also once that device hangs up (§20.2).
+# judges devices. Reading history forward for one of them runs to its end, and so
+# does recording the list's number that one of them raised, also once that device
+# hangs up (§20.2).
 "crates/coven/base/src/storage_serving.rs" = [
     "StorageConnections::start_serving",
     "KeptAccess::read_forward",
+    "KeptAccess::renumbered",
 ]
 "crates/coven/builder/src/bootstrap.rs" = [
     "bootstrap_device",
@@ -2004,7 +2024,6 @@ tables = [
     "CovenBuilder::oauth_exchange",
     "CovenBuilder::oauth_flow",
     "CovenBuilder::open",
-    "CovenBuilder::open_graph",
     "CovenBuilder::reset_device",
     "CovenBuilder::restore_device",
     "CovenBuilder::resume_join",
@@ -2013,8 +2032,16 @@ tables = [
     # Resuming a recorded deletion opens the store to finish leaving it (§11.6).
     "CovenBuilder::resume_deletion",
     "CovenBuilder::owners",
+]
+# An opening reads the store's custody, and settles what an earlier handle left
+# before it makes the handle.
+"crates/coven/builder/src/builder_opening.rs" = [
+    "CovenBuilder::open_graph",
     "OpeningStore::open",
 ]
+# The way to another computer that keeps the store, for one call that has no
+# open store yet: its watch of the network, and the app's search (§20.2).
+"crates/coven/builder/src/builder_reach.rs" = ["CovenBuilder::way_there"]
 "crates/coven/builder/src/builder_creation.rs" = [
     "CovenBuilder::create_store",
     "create",
@@ -2079,6 +2106,9 @@ tables = [
     # A connection's storage, built through its connector.
     "StorageConnections::connect_with",
 ]
+# The way to another computer that keeps the store, followed while the store is
+# open (§20.2).
+"crates/coven/base/src/storage_computer.rs" = ["AnotherComputer::follow"]
 # A completed sign-in becomes this session's custody.
 "crates/coven/base/src/storage_sign_in.rs" = [
     "StorageSignIn::new",

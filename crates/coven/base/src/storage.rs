@@ -125,6 +125,10 @@ pub struct StorageConnections {
     /// What follows the account the location's provider signs in to outside
     /// coven, while sync is started.
     account: std::sync::Mutex<Option<account::AccountFollower>>,
+    /// How connections reach the computer that keeps the store.
+    reach: Arc<coven_storage::ComputerReach>,
+    /// The way to that computer, followed where it is another one.
+    another_computer: Option<computer::AnotherComputer>,
     device: DeviceId,
     ids: IdSourceRef,
     clock: ClockRef,
@@ -150,7 +154,9 @@ pub struct StorageConnections {
 }
 
 impl StorageConnections {
-    /// The connections of one open store, with none made yet.
+    /// The connections of one open store, with none made yet. `computer` is
+    /// the key of the computer that keeps it, where that is another one, which
+    /// they reach through `reach`.
     pub fn new(
         database: coven_database::StoreDatabase,
         files: coven_sync::Files,
@@ -170,6 +176,8 @@ impl StorageConnections {
         authentication: Option<Arc<SessionSignIn>>,
         storage: Option<Arc<StorageConnection>>,
         configured: bool,
+        computer: Option<coven_crypto::ComputerKey>,
+        reach: Arc<coven_storage::ComputerReach>,
         keychain: Arc<coven_crypto::custody::StoreKeychain>,
         setup_finishing: bool,
         device: DeviceId,
@@ -190,6 +198,10 @@ impl StorageConnections {
         let runs = Arc::new(setup_run::SetupRuns::new(database.clone(), keychain, setup_finishing));
         let location = location::LocationRecord::new(database.clone(), credentials, configured);
         let attempts = Arc::new(attempt::ConnectionAttempts::new(database.clone(), waits.clone()));
+        let another_computer = computer.map(|computer| {
+            let (reach, waits) = (reach.clone(), waits.clone());
+            computer::AnotherComputer::follow(computer, reach, waits, database.clone())
+        });
         Self {
             codes,
             database,
@@ -214,6 +226,8 @@ impl StorageConnections {
             location,
             attempts,
             account: std::sync::Mutex::new(None),
+            reach,
+            another_computer,
             device,
             ids,
             clock,
@@ -636,14 +650,20 @@ impl StorageConnections {
         progress: tokio::sync::watch::Sender<Option<Progress<coven_database::LoadStep>>>,
     ) -> Result<(), SyncError> {
         self.call(|owner| async move {
-            let mut live = owner.live.lock().await;
-            if !matches!(&*live, ConnectionState::Active(_)) {
-                owner.connect(&mut live).await?;
-            }
-            let ConnectionState::Active(candidate) = &*live else {
-                return Err(SyncError::NoStorage);
+            let load = async {
+                let mut live = owner.live.lock().await;
+                if !matches!(&*live, ConnectionState::Active(_)) {
+                    owner.connect(&mut live).await?;
+                }
+                let ConnectionState::Active(candidate) = &*live else {
+                    return Err(SyncError::NoStorage);
+                };
+                candidate.sync.sequence().load_joined(progress).await
             };
-            candidate.sync.sequence().load_joined(progress).await
+            match &owner.another_computer {
+                Some(computer) => computer.during_join(load).await,
+                None => load.await,
+            }
         })
         .await
     }
@@ -691,6 +711,9 @@ mod account;
 
 #[path = "storage_attempt.rs"]
 mod attempt;
+
+#[path = "storage_computer.rs"]
+mod computer;
 
 #[path = "storage_control.rs"]
 mod control;

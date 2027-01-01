@@ -61,6 +61,54 @@ async fn a_report_ends_an_offline_wait_and_keeps_its_backoff() {
     database.close().await.unwrap();
 }
 
+/// Ana's phone failed five times to reach her Mac, which slept. `report` says
+/// that the Mac is back, or that she needs it: the wait ends at once and keeps
+/// its failure count, and the provider cooldown stays (§6.7).
+async fn a_report_of_the_computer_ends_the_wait_for_it(report: fn(&RetryWaits)) {
+    let fixture = Fixture::new().await;
+    let (database, waits) = fixture.open().await;
+    let mut retry = ConnectionRetry::Automatic;
+    for _ in 0..5 {
+        let reason = crate::PendingReason::Storage {
+            provider: CloudProvider::OwnComputer,
+            failure: StorageFailure::ComputerNotReached,
+            answered: false,
+        };
+        let error = SyncError::Storage(StorageFailure::ComputerNotReached.into());
+        retry
+            .failed(
+                &database,
+                &waits,
+                reason,
+                waits.app_actions(),
+                error,
+                crate::connection_failure,
+            )
+            .await
+            .unwrap();
+    }
+    assert!(!due(&database, &waits, SYNC).await);
+    // Two reports before the owner acts end the wait once.
+    report(&waits);
+    report(&waits);
+    assert!(waits.end_reported_waits(crate::NetworkOwner::Connection).await.unwrap());
+    assert!(!waits.end_reported_waits(crate::NetworkOwner::Connection).await.unwrap());
+    assert!(due(&database, &waits, SYNC).await);
+    assert_eq!(database.retry_wait(SYNC).await.unwrap().unwrap().failures, 5);
+    waits.record(Duration::from_secs(600)).await.unwrap();
+    report(&waits);
+    assert!(waits.end_reported_waits(crate::NetworkOwner::Connection).await.unwrap());
+    assert!(!due(&database, &waits, SYNC).await);
+    database.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_report_of_the_computer_ends_the_wait_for_it;
+    a_found_computer_ends_the_wait_for_it(RetryWaits::report_found);
+    a_needed_computer_ends_the_wait_for_it(RetryWaits::report_needed);
+}
+
 /// A provider that answered decided the wait, and its cooldown holds every
 /// consumer: a new network changes neither (§6.7).
 #[tokio::test]
@@ -190,6 +238,10 @@ enum Step {
 #[derive(Clone, Copy)]
 enum Report {
     Network,
+    /// The app found the computer that keeps the store.
+    Found,
+    /// The person needs that computer now.
+    Needed,
     Retry,
 }
 
@@ -197,6 +249,8 @@ impl Report {
     fn send(self, waits: &RetryWaits) {
         match self {
             Self::Network => waits.report_network(),
+            Self::Found => waits.report_found(),
+            Self::Needed => waits.report_needed(),
             Self::Retry => {
                 waits.report(crate::retry_waits::Ending::Every);
             }
@@ -206,6 +260,8 @@ impl Report {
     fn op(self) -> &'static str {
         match self {
             Self::Network => "signal",
+            Self::Found => "found",
+            Self::Needed => "needed",
             Self::Retry => "retry",
         }
     }
@@ -278,14 +334,14 @@ async fn connection_history(steps: &[Step]) -> serde_json::Value {
 }
 
 /// IO `WaitingNetwork` through the connection's wait: offline and answered
-/// failures, network reports and the person's retry between passes and
-/// during them, time passing, the wall clock set back, and reopening after a
+/// failures, network reports, the finds and needs of the computer that keeps
+/// the store, and the person's retry between passes and during them, time passing, the wall clock set back, and reopening after a
 /// report ended a wait. Compares, after each attempted pass, whether it was
 /// due and the saved failure count with the IO model's `evidence` case.
 #[tokio::test]
 #[ignore = "requires COVEN_IO_LEAN"]
 async fn io_differential_network_reports() {
-    use Report::{Network, Retry};
+    use Report::{Found, Needed, Network, Retry};
     use Step::{Advance, Attempt, Back, Reopen, Report as Reported};
     let offline = |during| Attempt { answered: false, during };
     let answered = |during| Attempt { answered: true, during };
@@ -319,6 +375,15 @@ async fn io_differential_network_reports() {
         Back(50),
         Reopen,
         offline(None),
+        Reported(Found),
+        offline(None),
+        Reported(Needed),
+        offline(Some(Found)),
+        offline(Some(Needed)),
+        answered(None),
+        Reported(Found),
+        Reported(Needed),
+        answered(None),
     ]];
     // Pseudo-random histories over the same steps.
     let mut seed = 0x2545_f491_4f6c_dd1du64;
@@ -331,14 +396,15 @@ async fn io_differential_network_reports() {
     for _ in 0..6 {
         let mut steps = Vec::new();
         for _ in 0..40 {
-            let report = |choice| [None, Some(Network), Some(Retry)][choice as usize];
+            let reports = [Network, Found, Needed, Retry];
+            let report = |choice| (choice > 0).then(|| reports[choice as usize - 1]);
             steps.push(match pick(8) {
                 0 => Advance(pick(400)),
                 1 => Back(pick(400)),
-                2 => Reported(if pick(2) == 0 { Network } else { Retry }),
+                2 => Reported(reports[pick(4) as usize]),
                 3 => Reopen,
-                4 | 5 => offline(report(pick(3))),
-                _ => answered(report(pick(3))),
+                4 | 5 => offline(report(pick(5))),
+                _ => answered(report(pick(5))),
             });
         }
         histories.push(steps);

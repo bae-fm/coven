@@ -2,7 +2,7 @@
 //! (format.md D15): JSON messages, and an object's bytes in data frames.
 
 use super::access::ComputerStop;
-use super::ComputerAddress;
+use super::AddressList;
 use crate::{StorageError, StorageFailure, StoredObject};
 use coven_crypto::{AccessStatement, CodeStatement};
 use coven_format::path::{ObjectPath, ObjectPrefix};
@@ -17,6 +17,10 @@ pub(super) const MESSAGE_LIMIT: usize = 256 * 1024;
 /// The most bytes of an object in one data frame.
 pub(super) const DATA_LIMIT: usize = 64 * 1024;
 
+/// The exchanges that the computer takes of one device together, and so the
+/// connections that a device opens to it.
+pub(super) const TOGETHER: usize = 16;
+
 /// The first message of a connection: which store the device wants, and who
 /// it is.
 #[derive(Debug, Serialize, Deserialize)]
@@ -26,24 +30,19 @@ pub(super) struct Hello {
     /// At most two ([`super::Introduction::statements`]).
     pub(super) statements: Vec<AccessStatement>,
     pub(super) code: Option<CodeStatement>,
+    /// The address list of this computer that the device has, so that the
+    /// computer's own has a number that replaces it.
+    pub(super) addresses: Option<AddressList>,
 }
 
 /// The computer's answer to a [`Hello`].
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) enum Greeting {
-    /// The device may ask.
-    Welcome(ToldLocation),
+    /// The device may ask, and here is the computer's address list.
+    Welcome(AddressList),
     /// The connection ends.
     Refused(Refusal),
-}
-
-/// The computer's name and the addresses at which it can be reached.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ToldLocation {
-    pub(super) name: String,
-    pub(super) addresses: Vec<ComputerAddress>,
 }
 
 /// One request. An object's bytes follow a request that has a `length`.
@@ -98,7 +97,8 @@ pub(super) struct Upload {
     pub(super) confirmed: u64,
 }
 
-/// The computer's answer to a [`Request`].
+/// The computer's answer to a [`Request`], or the one thing that it says
+/// unasked.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) enum Reply {
@@ -121,6 +121,9 @@ pub(super) enum Reply {
     },
     Uploads(Vec<Uuid>),
     Done,
+    /// The computer's address list has changed. This answers no request: the
+    /// computer says it while it waits for one, which can be on its way.
+    Told(AddressList),
 }
 
 /// Why the computer does not serve a device, or not this request.

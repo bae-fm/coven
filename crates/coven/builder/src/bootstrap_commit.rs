@@ -143,7 +143,8 @@ pub(super) async fn publish_bootstrap(
         &owners,
         pending,
     )?;
-    let handle = owners.into_handle(database, kept, waits, true, false, None);
+    let computer = ConnectionCredentials { location, credentials }.another_computer();
+    let handle = owners.into_handle(database, kept, waits, true, computer, false, None);
     let cleanup = directory
         .owned_file(StoreFile::Bootstrap)
         .remove_with_temporaries()

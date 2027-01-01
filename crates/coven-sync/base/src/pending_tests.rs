@@ -244,6 +244,8 @@ fn only_an_unanswered_network_failure_is_offline() {
         answered,
     };
     assert!(storage(StorageFailure::Network, false).offline());
+    // No address of the computer that keeps the store answered.
+    assert!(storage(StorageFailure::ComputerNotReached, false).offline());
     // A server's error response is an answer.
     assert!(!storage(StorageFailure::Network, true).offline());
     assert!(!storage(StorageFailure::RateLimited, true).offline());

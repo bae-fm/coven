@@ -1,15 +1,16 @@
 //! The person's restore code as iCloud Keychain or Block Store saves it, with
-//! the store's name as their devices last saw it (§13.1).
+//! the store's name and, where a computer keeps the store, that computer's
+//! address list, as their devices last saw them (§13.1).
 
 use coven_crypto::{
     custody::{KeyError, PersonEntries, PersonRestoreCode, RestoreCodeChange},
-    MaterialError, MemberIdentity, SecretBytes,
+    ComputerKey, MaterialError, MemberIdentity, SecretBytes,
 };
 use coven_database::StoreState;
 use coven_format::codes::{KeychainRestoreCode, RestoreCode};
 use coven_foundation::id_source::StoreId;
 use coven_merge::Slot;
-use coven_storage::{RestoreStorage, StorageConfig};
+use coven_storage::{AddressList, RestoreStorage, StorageConfig, StorageError};
 use coven_sync_base::SyncError;
 
 /// This member's restore code from the applied `state`: their stable id and
@@ -124,9 +125,75 @@ pub fn follow_name<E: From<KeyError>>(
             to = name.named_at.get(),
             "rewriting the saved restore code's store name"
         );
-        let bytes = encode(person, &name.name, name.named_at, &saved.code)?;
+        let bytes = with_name(person, &name.name, name.named_at, &saved.code)?;
         Ok(RestoreCodeChange::Write(bytes))
     })
+}
+
+/// Rewrite the address list in the entry's code when `list`, which the
+/// computer with the key `computer` told, takes the place of the entry's
+/// (§13.1). The entry keeps its name and its code's member keys, which another
+/// device can have replaced since this one last synced. An absent entry stays
+/// absent, and so does one that this device can't read or that names another
+/// computer: [`follow_name`] replaces the unreadable one as the store opens.
+pub fn follow_addresses(
+    person: &PersonEntries,
+    computer: ComputerKey,
+    list: &AddressList,
+) -> Result<(), SyncError> {
+    if !person.supported() {
+        return Ok(());
+    }
+    person.change_restore_code(|saved| {
+        let Some(PersonRestoreCode::Saved(bytes)) = saved else {
+            return Ok(RestoreCodeChange::Keep);
+        };
+        // The reading logs why an entry can't be read.
+        let Ok((saved, location)) = read_saved_code(person.store(), bytes.as_bytes()) else {
+            return Ok(RestoreCodeChange::Keep);
+        };
+        let StorageConfig::OwnComputer { key, addresses } = location else {
+            return Ok(RestoreCodeChange::Keep);
+        };
+        if key != computer || addresses.is_some_and(|known| !list.replaces(&known)) {
+            return Ok(RestoreCodeChange::Keep);
+        }
+        let location = StorageConfig::OwnComputer { key, addresses: Some(list.clone()) };
+        let storage = RestoreStorage::location_only(location).encode()?;
+        let code = RestoreCode { storage, ..saved.code };
+        let rewritten = encode(person, &saved.name, saved.named_at, &code)?;
+        if rewritten.as_bytes() == bytes.as_bytes() {
+            // The entry has no room for more of the list.
+            return Ok(RestoreCodeChange::Keep);
+        }
+        tracing::debug!(number = list.number(), "rewriting the saved restore code's addresses");
+        Ok(RestoreCodeChange::Write(rewritten))
+    })
+}
+
+/// The address list in the entry's code, where the entry names the computer with
+/// the key `computer` and has one. None for an entry that is absent or that this
+/// device can't read.
+pub fn saved_addresses(
+    person: &PersonEntries,
+    computer: ComputerKey,
+) -> Result<Option<AddressList>, SyncError> {
+    let mut saved = None;
+    if person.supported() {
+        person.change_restore_code(|entry| {
+            if let Some(PersonRestoreCode::Saved(bytes)) = entry {
+                saved = match read_saved_code(person.store(), bytes.as_bytes()) {
+                    Ok((_, StorageConfig::OwnComputer { key, addresses })) if key == computer => {
+                        addresses
+                    }
+                    // The reading logs why an entry can't be read.
+                    _ => None,
+                };
+            }
+            Ok::<_, SyncError>(RestoreCodeChange::Keep)
+        })?;
+    }
+    Ok(saved)
 }
 
 /// The code a device with the store open saves in place of an unreadable
@@ -192,14 +259,44 @@ pub fn read_saved_code(
     Ok((saved, storage.location))
 }
 
-/// The saved entry's bytes for `code` under `name`. Where the keychain limits
-/// an entry, as Block Store does, a name too long to fit is saved shortened,
-/// cut at a character boundary: the name only labels the entry, and restore
-/// finds the store by its id (§13.1). A code that doesn't fit even with a
-/// one-character name fails with `SavedEntryTooLarge`.
+/// `code` with the shorter address list of a code that a person sees, or
+/// `None` where its location has none to shorten.
+fn with_short_list(code: &RestoreCode) -> Result<Option<RestoreCode>, StorageError> {
+    let location = RestoreStorage::decode(code.storage.as_bytes())?.location;
+    let short = location.for_code();
+    if short == location {
+        return Ok(None);
+    }
+    Ok(Some(RestoreCode {
+        store: code.store,
+        member: code.member,
+        member_keys: code.member_keys.clone(),
+        storage: RestoreStorage::location_only(short).encode()?,
+    }))
+}
+
+/// The most bytes that one character of a name takes. An entry keeps room for
+/// them, so a later name needs no change of its code.
+const ONE_CHARACTER: usize = 4;
+
+/// An entry with these parts, whatever its length.
 #[expect(
     clippy::map_err_ignore,
-    reason = "the encoder fails only on a name past its bound or on memory: Encoding"
+    reason = "the encoder fails only on a name past its bound, on a storage part that no location packs to, or on memory: Encoding"
+)]
+fn entry(name: &str, named_at: Slot, code: &RestoreCode) -> Result<SecretBytes, KeyError> {
+    let bytes = KeychainRestoreCode::encode(name, named_at, code)
+        .map_err(|_| KeyError::from(MaterialError::Encoding))?;
+    Ok(SecretBytes::new(bytes.to_vec()))
+}
+
+/// The saved entry's bytes for `code` under `name`. Where the keychain limits
+/// an entry, as Block Store does, the address list of a computer that keeps the
+/// store leaves out what a code for a person leaves out, and then the name is
+/// shortened.
+#[expect(
+    clippy::map_err_ignore,
+    reason = "the code's own storage part decodes, and its shorter one packs: Encoding"
 )]
 fn encode(
     person: &PersonEntries,
@@ -207,18 +304,32 @@ fn encode(
     named_at: Slot,
     code: &RestoreCode,
 ) -> Result<SecretBytes, KeyError> {
-    let encode = |name: &str| {
-        KeychainRestoreCode::encode(name, named_at, code)
-            .map_err(|_| KeyError::from(MaterialError::Encoding))
-    };
-    let whole = encode(name)?;
-    let Some(limit) = person.restore_code_limit() else {
-        return Ok(SecretBytes::new(whole.to_vec()));
-    };
-    if whole.len() <= limit {
-        return Ok(SecretBytes::new(whole.to_vec()));
+    let whole = entry(name, named_at, code)?;
+    let Some(limit) = person.restore_code_limit() else { return Ok(whole) };
+    if whole.as_bytes().len() + ONE_CHARACTER.saturating_sub(name.len()) <= limit {
+        return Ok(whole);
     }
-    let room = limit.checked_sub(whole.len() - name.len()).ok_or(KeyError::SavedEntryTooLarge)?;
+    let short = with_short_list(code).map_err(|_| KeyError::from(MaterialError::Encoding))?;
+    with_name(person, name, named_at, short.as_ref().unwrap_or(code))
+}
+
+/// The saved entry's bytes for `code`, as it is, under `name`. Where the
+/// keychain limits an entry, a name too long to fit is saved shortened, cut at
+/// a character boundary: the name only labels the entry, and restore finds the
+/// store by its id (§13.1). A code that doesn't fit even with a one-character
+/// name fails with `SavedEntryTooLarge`.
+fn with_name(
+    person: &PersonEntries,
+    name: &str,
+    named_at: Slot,
+    code: &RestoreCode,
+) -> Result<SecretBytes, KeyError> {
+    let whole = entry(name, named_at, code)?;
+    let length = whole.as_bytes().len();
+    let Some(limit) = person.restore_code_limit().filter(|limit| length > *limit) else {
+        return Ok(whole);
+    };
+    let room = limit.checked_sub(length - name.len()).ok_or(KeyError::SavedEntryTooLarge)?;
     let shortened = &name[..name.floor_char_boundary(room)];
     if shortened.is_empty() {
         return Err(KeyError::SavedEntryTooLarge);
@@ -228,7 +339,7 @@ fn encode(
         to = shortened.len(),
         "saving the store's name shortened to fit the entry"
     );
-    Ok(SecretBytes::new(encode(shortened)?.to_vec()))
+    entry(shortened, named_at, code)
 }
 
 #[cfg(test)]

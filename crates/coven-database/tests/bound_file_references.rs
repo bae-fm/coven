@@ -230,7 +230,7 @@ async fn the_pause_shows_on_trailing_uploads_only() {
     db.record_network(coven_foundation::network_watch::NetworkState {
         usable: Some(true),
         metered: true,
-        joined: 1,
+        ..coven_foundation::network_watch::NetworkState::UNKNOWN
     });
     let metered = db
         .read(|sql| {

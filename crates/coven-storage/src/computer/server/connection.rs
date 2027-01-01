@@ -4,21 +4,19 @@ use super::{Holder, Places, Served};
 use crate::computer::access::ObjectChange;
 use crate::computer::dialer::ByteStream;
 use crate::computer::link::{frames, BrokenProtocol, Frame, Incoming, Outgoing};
-use crate::computer::wire::{
-    Failed, Greeting, Hello, Refusal, Reply, Request, ToldLocation, Upload, DATA_LIMIT,
-};
+use crate::computer::wire::{Failed, Greeting, Hello, Refusal, Reply, Request, Upload, DATA_LIMIT};
+use crate::computer::AddressList;
 use crate::left_upload::Left;
 use crate::session::OWN_COMPUTER_PART_SIZE;
 use crate::*;
 use caller::{Caller, CallerStanding, WhileInside};
-use coven_foundation::locks::lock_unpoisoned;
 use serde::Serialize;
 use std::future::Future;
 use std::io;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{watch, OwnedSemaphorePermit};
 
 mod caller;
 
@@ -93,6 +91,9 @@ pub(super) struct Connection<S> {
     caller: Caller,
     incoming: Incoming<tokio_rustls::server::TlsStream<S>>,
     outgoing: Outgoing<tokio_rustls::server::TlsStream<S>>,
+    /// Each address list that this computer has told since the last one that
+    /// went out here.
+    told: watch::Receiver<AddressList>,
     /// How often history had changed when the caller was last judged.
     judged_at: u64,
 }
@@ -115,6 +116,7 @@ impl<S: ByteStream> Connection<S> {
         let places = served.places(Holder::Key(access));
         let place = take_place(&places)?;
         let another = hello.store != served.store;
+        let known = hello.addresses.clone();
         // Read before the caller is judged, so no change is missed.
         let judged_at = served.access.changes();
         let mut connection = Self {
@@ -125,6 +127,7 @@ impl<S: ByteStream> Connection<S> {
             incoming,
             outgoing,
             judged_at,
+            told: served.told.subscribe(),
             served,
         };
         let welcome = if another {
@@ -142,6 +145,9 @@ impl<S: ByteStream> Connection<S> {
                     let place = take_place(&places)?;
                     connection._code_place = Some((places, place));
                 }
+                if let Some(known) = known {
+                    connection.served.outnumber(known).await;
+                }
                 connection.welcome().await?;
                 Ok(Some(connection))
             }
@@ -152,12 +158,10 @@ impl<S: ByteStream> Connection<S> {
         }
     }
 
-    /// Let the peer in, and tell it what this computer is called and where it
-    /// can be reached.
+    /// Let the peer in, and tell it this computer's address list.
     async fn welcome(&mut self) -> io::Result<()> {
-        let told: ToldLocation = lock_unpoisoned(&self.served.told).clone();
+        let welcome = Greeting::Welcome(self.told.borrow_and_update().clone());
         let late = self.served.clock.deadline(CLOSING_WINDOW);
-        let welcome = Greeting::Welcome(told);
         tokio::select! {
             sent = self.outgoing.message(&welcome) => sent,
             () = late => Err(io::ErrorKind::TimedOut.into()),
@@ -192,14 +196,23 @@ impl<S: ByteStream> Connection<S> {
         }
     }
 
-    /// Hear one request and answer it.
+    /// Hear one request and answer it. While the device asks nothing, it hears
+    /// each change of this computer's address list.
     async fn exchange(&mut self) -> Result<(), End> {
-        let idle = self.served.clock.deadline(IDLE_WINDOW);
-        let next = self.incoming.message::<Request>(true);
+        let mut idle = self.served.clock.deadline(IDLE_WINDOW);
+        let Self { incoming, outgoing, told, .. } = self;
         let next = async {
-            tokio::select! {
-                request = next => request,
-                () = idle => Err(io::ErrorKind::UnexpectedEof.into()),
+            loop {
+                tokio::select! {
+                    biased;
+                    request = incoming.message::<Request>(true) => return request,
+                    () = &mut idle => return Err(io::ErrorKind::UnexpectedEof.into()),
+                    // The list's sender lasts as long as the connection.
+                    _ = told.changed() => {
+                        let list = told.borrow_and_update().clone();
+                        outgoing.message(&Reply::Told(list)).await?;
+                    }
+                }
             }
         };
         let request = while_inside(&mut self.judged_at, &self.caller, &self.served, next).await?;

@@ -176,8 +176,9 @@ handle
     .start_serving(ServingOptions {
         // Where this computer listens.
         listen: "0.0.0.0:4710".parse()?,
-        // Where the other devices reach it.
-        addresses: vec!["192.168.1.20:4710".parse()?, "household.example.net:4710".parse()?],
+        // Where devices on the same network reach it, then where others do.
+        local: vec!["192.168.1.20".parse()?],
+        external: Some("household.example.net:4710".parse()?),
         name: "Living room Mac".into(),
     })
     .await?;
@@ -192,8 +193,20 @@ system's firewall or forward a port of the router.
   the computer's name and addresses. Until then both fail with
   `StorageFailure::InvalidConfiguration`. Show the person their restore code
   after that too: the code that setup returns has no address, so other devices
-  can't restore from it. Each device hears later changes of the
-  name and the addresses when it connects.
+  can't restore from it.
+- Call `start_serving` again when an address or the name changes. Each device
+  hears the change over its open connection or its next one, and coven puts the
+  new addresses in the person's saved restore code.
+- A device tries all the computer's addresses together. The device uses a local
+  address when one answers. If only the external address answers at first, the
+  device moves to a local address as soon as one answers. `coven_sync_status.route` says which kind
+  carries the connection: `local`, `external` or `none`.
+- Give the builder a `computer_finder` that browses the local network for the
+  computer, as with Bonjour. Coven asks it to look while no local address answers,
+  so a printed code with old addresses still works on the computer's own network.
+- Call `computer_needed()` when the app comes to the front or the person opens
+  something that the computer has. A device that waits between two tries then
+  tries at once.
 - An invite takes `InviteAccess::KeepingComputer`. There is no account to share
   with and no key to hand over.
 - A device accepts the computer by its public key, which the codes carry, at

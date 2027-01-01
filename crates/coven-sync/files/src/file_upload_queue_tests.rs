@@ -117,7 +117,7 @@ async fn the_view_shows_each_phase_that_uploads_gives_and_follows_it() {
     let network = |metered| coven_foundation::network_watch::NetworkState {
         usable: Some(true),
         metered,
-        joined: 1,
+        ..coven_foundation::network_watch::NetworkState::UNKNOWN
     };
     f.database.record_network(network(true));
     shown.wait_for(|rows| waits(rows, photo, UploadWait::Metered)).await;
@@ -239,7 +239,7 @@ async fn a_read_of_the_phases_files_alone_follows_the_network() {
     f.database.record_network(coven_foundation::network_watch::NetworkState {
         usable: Some(true),
         metered: true,
-        joined: 1,
+        ..coven_foundation::network_watch::NetworkState::UNKNOWN
     });
     assert!(files.is_marked_for_rerun());
 }

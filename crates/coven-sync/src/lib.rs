@@ -33,8 +33,8 @@ pub use coven_sync_files::{
     UploadQueue, UploadSettings,
 };
 pub use coven_sync_history::{
-    decide_creation, follow_name, read_saved_code, replacement_code, AppliedHistory, Creation,
-    NewCircle, SavedName, UnreadableSavedCode,
+    decide_creation, follow_addresses, follow_name, read_saved_code, replacement_code,
+    saved_addresses, AppliedHistory, Creation, NewCircle, SavedName, UnreadableSavedCode,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_sync_invites::{
@@ -45,9 +45,9 @@ pub use coven_sync_invites::{
     JoinPoll, NewInvite, OperationSteps,
 };
 pub use coven_sync_keys::{
-    commit_credentials, location_code, read_connection, read_location, CredentialKeychains,
-    CredentialRollback, DeviceCredentials, Keys, RestoreCodes, SessionIntroduction, SessionSignIn,
-    StorageCommit, StorageRollback, StoreIntroduction,
+    commit_credentials, location_code, read_connection, read_location, with_heard_addresses,
+    CredentialKeychains, CredentialRollback, DeviceCredentials, Keys, RestoreCodes,
+    SessionIntroduction, SessionSignIn, StorageCommit, StorageRollback, StoreIntroduction,
 };
 pub use coven_sync_loop::{SequenceSync, SyncLoop};
 #[cfg(any(test, feature = "test-utils"))]

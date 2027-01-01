@@ -269,12 +269,13 @@ impl ProviderConnector {
             }
             (
                 StorageConfig::OwnComputer { .. },
-                ProviderAuth::AnotherComputer { access, introduction },
+                ProviderAuth::AnotherComputer { access, introduction, reach },
             ) => {
                 return Ok(Arc::new(ComputerClient::new(
                     &config,
                     &access,
                     introduction,
+                    reach,
                     self.dialer.clone(),
                     self.clock.clone(),
                     self.ids.clone(),

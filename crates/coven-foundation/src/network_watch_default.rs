@@ -1,28 +1,37 @@
 //! The device's default network as Android reports it, piece by piece
 //! (api.md E5): which network is the default, whether it is validated,
 //! whether Android blocks it for the app, as Doze and App Standby do, and
-//! whether it is metered. The default network is usable once validated and
-//! not blocked; another default network is another network. Each report
-//! settles what the watch's sink hears.
+//! whether it is metered or cellular. The default network is usable once
+//! validated. One that Android blocks is none for the app, and so is one whose
+//! capabilities Android hasn't said yet. Another default network is another
+//! network. Each report settles what the watch's sink hears.
 
-use super::{NetworkSink, UsableNetwork};
+use super::{NetworkSink, PlatformNetwork};
 use crate::locks::lock_unpoisoned;
 use std::sync::{Arc, Mutex};
+
+/// What Android says that a network can do.
+#[derive(Clone, Copy)]
+struct Capabilities {
+    validated: bool,
+    metered: bool,
+    cellular: bool,
+}
 
 /// What Android last said of the default network.
 pub(crate) struct DefaultNetwork {
     sink: Arc<Mutex<NetworkSink>>,
     /// The default network, by Android's handle for it.
     network: Option<i64>,
-    validated: bool,
+    /// `None` until Android has said them of this network.
+    capabilities: Option<Capabilities>,
     blocked: bool,
-    metered: bool,
 }
 
 impl DefaultNetwork {
     /// No default network yet.
     pub(crate) fn new(sink: Arc<Mutex<NetworkSink>>) -> Self {
-        Self { sink, network: None, validated: false, blocked: false, metered: false }
+        Self { sink, network: None, capabilities: None, blocked: false }
     }
 
     /// `network` became the default; its capabilities and blocked state
@@ -34,17 +43,21 @@ impl DefaultNetwork {
             return;
         }
         self.network = Some(network);
-        self.validated = false;
+        self.capabilities = None;
         self.blocked = false;
-        self.metered = false;
         self.settle();
     }
 
     /// The default network's capabilities; another network's are ignored.
-    pub(crate) fn capabilities(&mut self, network: i64, validated: bool, metered: bool) {
+    pub(crate) fn capabilities(
+        &mut self,
+        network: i64,
+        validated: bool,
+        metered: bool,
+        cellular: bool,
+    ) {
         if self.network == Some(network) {
-            self.validated = validated;
-            self.metered = metered;
+            self.capabilities = Some(Capabilities { validated, metered, cellular });
             self.settle();
         }
     }
@@ -72,10 +85,14 @@ impl DefaultNetwork {
     }
 
     fn settle(&self) {
-        let usable = self.network.filter(|_| self.validated && !self.blocked);
-        lock_unpoisoned(&self.sink).observe(
-            usable.map(|network| UsableNetwork { id: network.to_string(), metered: self.metered }),
-        );
+        let network = self.network.filter(|_| !self.blocked).zip(self.capabilities);
+        let network = network.map(|(network, can)| PlatformNetwork {
+            id: network.to_string(),
+            usable: can.validated,
+            metered: can.metered,
+            cellular: can.cellular,
+        });
+        lock_unpoisoned(&self.sink).observe(network);
     }
 }
 

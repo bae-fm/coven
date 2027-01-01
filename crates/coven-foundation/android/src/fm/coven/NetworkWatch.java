@@ -89,7 +89,8 @@ public final class NetworkWatch extends ConnectivityManager.NetworkCallback {
                 watch,
                 network.getNetworkHandle(),
                 capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
-                !unmetered);
+                !unmetered,
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR));
     }
 
     @Override
@@ -115,7 +116,7 @@ public final class NetworkWatch extends ConnectivityManager.NetworkCallback {
     private static native void available(long watch, long network);
 
     private static native void capabilities(
-            long watch, long network, boolean validated, boolean metered);
+            long watch, long network, boolean validated, boolean metered, boolean cellular);
 
     private static native void blocked(long watch, long network, boolean blocked);
 

@@ -78,6 +78,33 @@ async fn a_new_label_rewrites_the_location() {
     db.close().await.unwrap();
 }
 
+/// Another computer keeps Household, and Ana's phone comes home: a live query
+/// of the route hears each kind of address that carries the connection. The
+/// route belongs to the process, so the store opens again with none known.
+#[tokio::test]
+async fn a_live_query_of_the_route_runs_again_as_it_changes() {
+    let route = || {
+        let sql = "SELECT route FROM coven_sync_status";
+        coven_database_base::CovenRead::new(sql, coven_database_base::unbound, |row| {
+            row.get::<_, Option<String>>(0)
+        })
+        .one()
+    };
+    let store = TestStore::new();
+    let open = || store.builder(notes_tables(), crate::test_utils::notes_migrations()).open();
+    let db = open().await.unwrap();
+    let mut routes = db.subscribe::<_, DbError>(route());
+    assert_eq!(routes.next_inline().await.unwrap().unwrap(), None);
+    for shown in ["none", "external", "local"] {
+        db.record_route(shown);
+        assert_eq!(routes.next_inline().await.unwrap().unwrap().as_deref(), Some(shown));
+    }
+    db.close().await.unwrap();
+    let db = open().await.unwrap();
+    assert_eq!(db.subscribe::<_, DbError>(route()).next_inline().await.unwrap().unwrap(), None);
+    db.close().await.unwrap();
+}
+
 /// The last synced time never goes backward: a write keeps the later of
 /// the kept time and its own, so a clock set back moves nothing, and a pass
 /// that didn't reach the end leaves it. Ending a pass records that no pass

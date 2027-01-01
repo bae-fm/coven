@@ -248,11 +248,12 @@ impl ApprovalWaits {
 }
 
 /// An approval's wait for its next poll: its persisted delay, armed again
-/// after reopening, any provider cooldown (§6.7), and the intervals the app
-/// holds (§13.2).
+/// after reopening, any provider cooldown (§6.7), the intervals the app holds
+/// (§13.2), and the finds of the computer that keeps the store.
 pub struct JoinPoll {
     waits: ApprovalWaits,
     held: HeldIntervals,
+    found: coven_sync_base::retry_waits::CountWatch,
     parks: coven_sync_base::Parks,
 }
 
@@ -260,19 +261,23 @@ impl JoinPoll {
     /// The wait on `waits`, honoring the intervals `held` reads and telling
     /// `parks` where it parks.
     pub fn new(waits: ApprovalWaits, held: HeldIntervals, parks: coven_sync_base::Parks) -> Self {
-        Self { waits, held, parks }
+        let found = waits.waits.finds();
+        Self { waits, held, found, parks }
     }
 
     /// Wait until the next approval poll is due. While a guard is held, the
     /// wait also ends once the shortest interval held has passed since the
     /// last check ended, keeping its failure count; a provider cooldown still
-    /// holds (§13.2).
+    /// holds (§13.2). It ends the same way when the app finds the computer that
+    /// keeps the store, also one found while the last check ran (§6.7).
     pub async fn due(&mut self) -> Result<(), SyncError> {
         let sync = &self.waits;
         let subject = coven_database::RetrySubject::Join;
         loop {
             let persisted = sync.database.retry_wait(subject).await?;
             if sync.waits.due(subject, persisted.as_ref()) {
+                // The check that follows uses what was found until now.
+                self.found.read();
                 return Ok(());
             }
             let wake = sync
@@ -291,6 +296,7 @@ impl JoinPoll {
                     asked?;
                     sync.waits.end_wait(subject).await?
                 }
+                Ok(()) = self.found.changed() => sync.waits.end_wait(subject).await?,
                 () = self.held.changed() => (),
                 never = self.parks.parked() => match never {},
             }

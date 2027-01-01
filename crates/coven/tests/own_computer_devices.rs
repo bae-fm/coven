@@ -18,6 +18,9 @@ use kept_computer::read_from_storage;
 mod served_computer;
 use served_computer::{installation, options, serving, Elsewhere, Route};
 
+#[path = "own_computer_devices/reaching.rs"]
+mod reaching;
+
 /// An invite for Ben from Ana's Mac.
 async fn invites_ben(mac: &CovenHandle) -> Invite {
     invite(mac, MemberRole::Member, InviteAccess::KeepingComputer, InviteLifetime::SevenDays).await
@@ -26,6 +29,16 @@ async fn invites_ben(mac: &CovenHandle) -> Invite {
 /// Ben asks to join with `made`, and closes the app once his request waits
 /// for its answer.
 async fn asks_and_closes(route: &Route, app: &Coven, made: &Invite) {
+    asks_and_closes_after(route, app, made, async |_, _| {}).await;
+}
+
+/// The same, where he closes it once `then` ran too.
+async fn asks_and_closes_after(
+    route: &Route,
+    app: &Coven,
+    made: &Invite,
+    then: impl AsyncFnOnce(&Coven, &JoinControl),
+) {
     let control = JoinControl::new();
     let (waiting, mut waits) = tokio::sync::watch::channel(false);
     let joining = join_with_invite(
@@ -43,7 +56,10 @@ async fn asks_and_closes(route: &Route, app: &Coven, made: &Invite) {
     );
     tokio::select! {
         ended = joining => panic!("the join waits for an answer: {:?}", ended.map(drop)),
-        waited = waits.wait_for(|waiting| *waiting) => drop(waited.unwrap()),
+        () = async {
+            waits.wait_for(|waiting| *waiting).await.unwrap();
+            then(app, &control).await;
+        } => {}
     }
 }
 
@@ -57,13 +73,26 @@ async fn no_invites(mac: &CovenHandle) {
 impl Elsewhere {
     /// Ben's phone, joined with an invite that Ana's Mac made and approved.
     async fn joined(mac: &CovenHandle, route: &Route) -> Self {
+        Self::joined_with(mac, |app| route.builder(app)).await
+    }
+
+    /// The same, where `builder` opens the store.
+    async fn joined_with(mac: &CovenHandle, builder: impl Fn(&Coven) -> CovenBuilder) -> Self {
+        Self::joined_after(mac, builder, async |_, _| {}).await
+    }
+
+    /// The same, where Ana's Mac approves the join once `first` ran.
+    async fn joined_after(
+        mac: &CovenHandle,
+        builder: impl Fn(&Coven) -> CovenBuilder,
+        first: impl AsyncFnOnce(&Coven, &JoinControl),
+    ) -> Self {
         let made = invites_ben(mac).await;
         let (app, root) = installation();
         let control = JoinControl::new();
-        let _often = control.check_often(Duration::ZERO);
         let (waiting, mut waits) = tokio::sync::watch::channel(false);
         let joining = join_with_invite(
-            route.builder(&app),
+            builder(&app),
             made.shown_code(),
             Some("Ben".into()),
             CIRCLE,
@@ -75,10 +104,13 @@ impl Elsewhere {
             },
             &control,
         );
-        let (joined, ()) = join_with_response(joining, async {
+        let (joined, _often) = join_with_response(joining, async {
             waits.wait_for(|waiting| *waiting).await.unwrap();
+            first(&app, &control).await;
+            let often = control.check_often(Duration::ZERO);
             passed(mac).await;
             approve(mac, &next_join_request(mac).await).await;
+            often
         })
         .await;
         let handle = joined.unwrap().expect("the approved join opens");
@@ -87,13 +119,26 @@ impl Elsewhere {
 
     /// Ana's laptop, paired with the code that her Mac shows.
     async fn paired(mac: &CovenHandle, route: &Route) -> Self {
+        Self::paired_with(mac, |app| route.builder(app)).await
+    }
+
+    /// The same, where `builder` opens the store.
+    async fn paired_with(mac: &CovenHandle, builder: impl Fn(&Coven) -> CovenBuilder) -> Self {
+        Self::paired_after(mac, builder, async |_, _| {}).await
+    }
+
+    /// The same, where Ana's Mac approves the pairing once `first` ran.
+    async fn paired_after(
+        mac: &CovenHandle,
+        builder: impl Fn(&Coven) -> CovenBuilder,
+        first: impl AsyncFnOnce(&Coven, &JoinControl),
+    ) -> Self {
         let pairing = mac.add_device().await.unwrap();
         let (app, root) = installation();
         let control = JoinControl::new();
-        let _often = control.check_often(Duration::ZERO);
         let (waiting, mut waits) = tokio::sync::watch::channel(false);
         let asking = join_with_pairing(
-            route.builder(&app),
+            builder(&app),
             &pairing.qr_code,
             None,
             "Ana’s laptop",
@@ -104,14 +149,17 @@ impl Elsewhere {
             },
             &control,
         );
-        let (paired, ()) = join_with_response(asking, async {
+        let (paired, _often) = join_with_response(asking, async {
             waits.wait_for(|waiting| *waiting).await.unwrap();
+            first(&app, &control).await;
+            let often = control.check_often(Duration::ZERO);
             passed(mac).await;
             let status = mac.add_device_status(pairing.id).await.unwrap();
             let Some(AddDeviceStatus::Waiting { request: Some(request) }) = status else {
                 panic!("the pass reads the request: {status:?}");
             };
             mac.approve_add_device(&request).await.unwrap();
+            often
         })
         .await;
         let handle = paired.unwrap().expect("the approved pairing opens");
@@ -133,6 +181,14 @@ async fn assert_syncs_both_ways(mac: &CovenHandle, other: &CovenHandle) {
     assert_eq!(read_from_storage(mac, "forest").await, vec![8; 3000]);
 }
 
+/// The Mac's address list as `handle`'s device has recorded it.
+async fn known(handle: &CovenHandle) -> AddressList {
+    match handle.storage_config().await.unwrap() {
+        Some(StorageConfig::OwnComputer { addresses: Some(list), .. }) => list,
+        location => panic!("a computer keeps the store: {location:?}"),
+    }
+}
+
 /// Ana's phone restores Household from her code over the network, and both
 /// devices read what the other adds. The phone knows the Mac by its name.
 #[tokio::test]
@@ -140,12 +196,7 @@ async fn a_restored_device_syncs_with_the_keeping_computer() {
     let (_computer, mac, route) = serving().await;
     let phone = Elsewhere::restored(&mac, &route).await;
     assert_syncs_both_ways(&mac, &phone.handle).await;
-    let Some(StorageConfig::OwnComputer { name, .. }) =
-        phone.handle.storage_config().await.unwrap()
-    else {
-        panic!("a computer keeps the store");
-    };
-    assert_eq!(name.as_deref(), Some("Ana’s Mac"));
+    assert_eq!(known(&phone.handle).await.name(), "Ana’s Mac");
     phone.close().await;
     mac.close().await.unwrap();
 }
@@ -509,8 +560,10 @@ async fn serving_again_changes_what_is_told_or_moves_the_server() {
     let before = mac.serving().expect("the Mac serves");
     let kitchen = ServingOptions { name: "Kitchen Mac".into(), ..options() };
     let told = mac.start_serving(kitchen.clone()).await.unwrap();
-    assert_eq!(told, Serving { name: "Kitchen Mac".into(), ..before });
-    let refused = mac.start_serving(ServingOptions { addresses: Vec::new(), ..kitchen }).await;
+    assert_eq!(told.listening, before.listening);
+    assert_eq!(told.addresses.name(), "Kitchen Mac");
+    assert_eq!(told.addresses.number(), before.addresses.number() + 1);
+    let refused = mac.start_serving(ServingOptions { external: None, ..kitchen }).await;
     assert!(matches!(refused, Err(ServingError::NotServing(NotServing::NoAddress))), "{refused:?}");
     assert_eq!(mac.serving().as_ref(), Some(&told));
     passed(&phone.handle).await;

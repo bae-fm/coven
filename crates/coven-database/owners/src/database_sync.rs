@@ -421,6 +421,13 @@ impl StoreDatabase {
         .await
     }
 
+    /// The address of the kind named `route` reaches the computer that keeps
+    /// the store now: `coven_sync_status` shows it, and a live query that read
+    /// it runs again (§4, §20.2).
+    pub fn record_route(&self, route: &'static str) {
+        self.facts.change_sync_run(|run| run.record_route(route));
+    }
+
     /// Record what the running pass moved last: a slot it read that it
     /// hadn't, or one it claimed, on the writer, as every status step is.
     /// Once a halt holds, it records nothing.
