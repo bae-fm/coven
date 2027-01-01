@@ -4,7 +4,7 @@
 use super::Advanced;
 use crate::SequenceHistory;
 use coven_crypto::{MemberIdentity, StoreKeyring};
-use coven_database::{LoadStep, SnapshotInput, SnapshotSource, SnapshotStaging};
+use coven_database::{LoadStagings, LoadStep, SnapshotInput, SnapshotSource, SnapshotStaging};
 use coven_format::{
     sequence::{SnapshotAnnouncement, SnapshotFile},
     snapshot::LastClaim,
@@ -224,28 +224,18 @@ impl SequenceHistory {
         Ok(ReadFile { file: file.clone(), path: object.path().clone(), body })
     }
 
-    /// Read a selected snapshot's files once each and stage their records for
-    /// loading, reporting them to `progress` as one Streaming step for its
-    /// audience. A failed read removes what it staged before reporting (§16.2),
-    /// and a refusal stands only once a second staging agrees (§19.1).
+    /// Read a selected snapshot's files once each and stage their records with
+    /// the others of `load`, the load that reads them, reporting them to
+    /// `progress` as one Streaming step for its audience. A failed read removes
+    /// what it staged before reporting (§16.2), and a refusal stands only once a
+    /// second staging agrees (§19.1). A file that storage doesn't have is named
+    /// by the failure.
     pub async fn select(
         &self,
         announcement: SnapshotAnnouncement,
         ring: &StoreKeyring,
-        progress: Option<&mut ProgressReport<LoadStep>>,
-    ) -> Result<SelectedSnapshot, SyncError> {
-        self.select_into(announcement, ring, progress, None).await
-    }
-
-    /// [`Self::select`], staging into the rebuild's store `rebuild` when
-    /// given, which loads it, and into this one's otherwise. A file that
-    /// storage doesn't have is named by the failure.
-    pub(crate) async fn select_into(
-        &self,
-        announcement: SnapshotAnnouncement,
-        ring: &StoreKeyring,
+        load: &LoadStagings,
         mut progress: Option<&mut ProgressReport<LoadStep>>,
-        rebuild: Option<&coven_database::RebuildDatabase>,
     ) -> Result<SelectedSnapshot, SyncError> {
         if let Some(progress) = progress.as_deref_mut() {
             let total = announcement.files().iter().map(|file| file.size).sum();
@@ -261,7 +251,7 @@ impl SequenceHistory {
             };
             let staged = match snapshot_object::path(self.store(), &announcement.id(file)) {
                 Ok(path) => self
-                    .stage_file(&announcement, file, ring, &mut arrived, rebuild)
+                    .stage_file(&announcement, file, ring, &mut arrived, load)
                     .await
                     .map_err(|error| error.absent_at(&path)),
                 Err(error) => Err(error),
@@ -290,15 +280,12 @@ impl SequenceHistory {
         file: &SnapshotFile,
         ring: &StoreKeyring,
         progress: &mut BodyProgress<'_>,
-        rebuild: Option<&coven_database::RebuildDatabase>,
+        load: &LoadStagings,
     ) -> Result<(ReadFile, SnapshotObject, SnapshotStaging), SyncError> {
         let object = self.snapshot_prefix(announcement, file).await?;
         let path = object.path().clone();
-        let (id, prefix) = (announcement.id(file), object.prefix().clone());
-        let mut staging = match rebuild {
-            Some(rebuild) => rebuild.stage_snapshot(id, prefix).await?,
-            None => self.database.stage_snapshot(id, prefix).await?,
-        };
+        let mut staging =
+            load.stage_snapshot(announcement.id(file), object.prefix().clone()).await?;
         let read = self
             .read_file(announcement, file, &object, ring, Some(&mut staging), Some(progress))
             .await;

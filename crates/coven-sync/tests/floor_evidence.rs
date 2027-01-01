@@ -210,7 +210,7 @@ async fn restore_refused(
     let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
     let result = laptop.sync.pass().await;
     assert!(matches!(&result, Err(SyncError::Damaged(damaged)) if refused(damaged)), "{result:?}");
-    assert_eq!(laptop.database().staged_snapshot_records().await.unwrap(), 0);
+    coven_database::test_support::assert_no_staging(laptop.database()).await;
     assert_eq!(laptop.database().applied_slot().await.unwrap(), 0);
     assert!(laptop.database().kept_slots().await.unwrap().is_empty());
     assert!(rows(laptop.database()).await.is_empty());

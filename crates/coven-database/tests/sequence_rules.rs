@@ -687,7 +687,7 @@ async fn snapshot_claim_digests_survive_loading_and_writing() {
     bytes.extend(encoder.finish().unwrap());
     for _ in 0..2 {
         let staged = coven_database::test_utils::stage_plaintext(
-            &db,
+            &db.begin_load().await.unwrap(),
             id.clone(),
             prefix.clone(),
             Cursor::new(bytes),

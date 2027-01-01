@@ -2,7 +2,6 @@
 //! turn the circle loaded at its version into the circle at the app's.
 
 use super::{removed_after, RebuildDatabase, RebuildError};
-use crate::database::StoreDatabase;
 use crate::SnapshotStaging;
 use coven_database_base::DbError;
 use coven_database_transactions::migrations::migration_run::RebuildWrite;
@@ -113,8 +112,8 @@ impl RebuildDatabase {
     }
 
     /// Stage the circle's counted state at the slot the rebuild's store has
-    /// applied into `into` as the snapshot `id`, sealed under `key`, then
-    /// remove the rebuild (§18.3). The rows are the circle's, migrated, as
+    /// applied as the snapshot `id`, sealed under `key`, beside the others of
+    /// `into`, the load that installs it, then remove the rebuild (§18.3). The rows are the circle's, migrated, as
     /// a device that held the circle and migrated would write them; the
     /// raise captures the rebuild's store made are not consulted, since it
     /// sends nothing. Returns the staging, finished, for the caller to load,
@@ -126,7 +125,7 @@ impl RebuildDatabase {
         id: coven_format::admin::SnapshotFileId,
         key: KeyId,
         hasher: coven_crypto::AuthorshipHasher,
-        into: &StoreDatabase,
+        into: &crate::LoadStagings,
     ) -> Result<(SnapshotStaging, Option<coven_database_domains::AttestingRaise>), RebuildError>
     {
         let exported = self.stage_export(id, key, hasher, into).await;
@@ -147,7 +146,7 @@ impl RebuildDatabase {
         id: coven_format::admin::SnapshotFileId,
         key: KeyId,
         hasher: coven_crypto::AuthorshipHasher,
-        into: &StoreDatabase,
+        into: &crate::LoadStagings,
     ) -> Result<(SnapshotStaging, Option<coven_database_domains::AttestingRaise>), RebuildError>
     {
         let Some(database) = &self.database else {

@@ -172,3 +172,35 @@ async fn a_rebuild_directory_replaces_one_a_crash_left() {
     assert!(!again.area_path(FileArea::Cache).join("left").exists());
     store.remove_rebuild_directory().unwrap();
 }
+
+/// An earlier open's staging files go, with the files that SQLite keeps beside
+/// them, and no other file of the store's folder goes.
+#[test]
+fn removing_staging_files_leaves_the_store_s_other_files() {
+    let root = tempfile::tempdir().unwrap();
+    let layout = StoreDirectories::new(root.path().to_owned(), crate::task::HeardBugs::shared());
+    let store = layout.create_store_dir(StoreId(Uuid::from_u128(1)), &UuidIds).unwrap();
+    store.remove_staging_databases().unwrap();
+    let names = || {
+        let folder = std::fs::read_dir(store.database_path().parent().unwrap()).unwrap();
+        folder.map(|entry| entry.unwrap().file_name()).collect::<std::collections::BTreeSet<_>>()
+    };
+    std::fs::write(store.database_path(), b"the library").unwrap();
+    std::fs::write(store.audience_database_path(), b"an index").unwrap();
+    let kept = names();
+    for number in [1, 12] {
+        let path = store.staging_database_path(number);
+        std::fs::write(&path, b"records").unwrap();
+        std::fs::write(path.with_extension("db-journal"), b"a batch").unwrap();
+    }
+    store.remove_staging_database(1).unwrap();
+    assert!(!store.staging_database_taken(1).unwrap());
+    assert!(store.staging_database_taken(12).unwrap());
+    // One that can't be deleted, as a folder can't, stays alone.
+    let stuck = store.staging_database_path(3);
+    std::fs::create_dir(&stuck).unwrap();
+    std::fs::write(store.staging_database_path(4), b"records").unwrap();
+    store.remove_staging_databases().unwrap_err();
+    std::fs::remove_dir(&stuck).unwrap();
+    assert_eq!(names(), kept);
+}

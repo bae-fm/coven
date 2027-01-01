@@ -4,139 +4,47 @@
 
 use coven_database_base::snapshot_error::StagedDigest;
 use coven_database_base::sqlite::StoreSql;
+use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
-use coven_database_domains::history::snapshot_metadata::{STAGED_WRITES, STAGE_WRITE};
 use coven_database_domains::staging::snapshot_layout::{staged_table_name, SnapshotLayout};
+pub(super) use coven_database_domains::staging::staged_tables::Beside;
+use coven_database_domains::staging::staged_tables::{self, filed, Declared, BESIDE};
+use coven_database_transactions::snapshots::snapshot_judging::{judge, Unjudged};
 use sqlive::rusqlite::types::{ToSqlOutput, ValueRef};
-use sqlive::rusqlite::{params_from_iter, ToSql};
+use sqlive::rusqlite::{params_from_iter, Params, ToSql};
 
-/// A staging's tables beside those of its rows, which come before them in the
-/// order that [`StagedTables`] has.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Beside {
-    Generations,
-    Columns,
-    Listed,
-    Past,
-    Creations,
-    Losses,
-    Records,
-    /// The applied writes, in the table that every staging shares.
-    Writes,
-}
-
-/// How a staging declares one of its tables.
-struct Declared {
-    name: &'static str,
-    /// Each column's name and what follows it in the declaration.
-    columns: &'static [(&'static str, &'static str)],
-    key: &'static str,
-}
-
-/// The tables that [`Beside`] names but the last, in its order. A row's values
-/// are in the order of the columns. Each table is sorted by the row, or the
-/// section, that its records are of, and then by the snapshot's own order, so
-/// reading a table back gives its rows in the order that staging wrote them.
-/// None has a column for the audience: a staging has one, its header's. A past
-/// change's own entry has an empty column name and foreign key, and the entries
-/// of its references have theirs.
-const BESIDE: [Declared; 7] = [
-    Declared {
-        name: "generations",
-        columns: &[
-            ("table_name", "TEXT NOT NULL"),
-            ("key", "BLOB NOT NULL"),
-            ("generation", "BLOB NOT NULL"),
-            ("device", "BLOB NOT NULL"),
-            ("number", "BLOB NOT NULL"),
-        ],
-        key: "table_name,key,generation",
-    },
-    Declared {
-        name: "columns",
-        columns: &[("table_name", "TEXT NOT NULL"), ("column_name", "TEXT NOT NULL")],
-        key: "table_name,column_name",
-    },
-    Declared {
-        name: "listed",
-        columns: &[("table_name", "TEXT NOT NULL"), ("key", "BLOB NOT NULL")],
-        key: "table_name,key",
-    },
-    Declared {
-        name: "past",
-        columns: &[
-            ("table_name", "TEXT NOT NULL"),
-            ("key", "BLOB NOT NULL"),
-            ("position", "INTEGER NOT NULL"),
-            ("device", "BLOB NOT NULL"),
-            ("number", "BLOB NOT NULL"),
-            ("column_name", "TEXT NOT NULL"),
-            ("foreign_key", "BLOB NOT NULL"),
-            ("ended", "BLOB NOT NULL"),
-            ("incarnation", "BLOB"),
-            ("reference", "BLOB"),
-        ],
-        key: "table_name,key,position",
-    },
-    Declared {
-        name: "creations",
-        columns: &[
-            ("table_name", "TEXT NOT NULL"),
-            ("key", "BLOB NOT NULL"),
-            ("write_id", "BLOB NOT NULL"),
-            ("creator", "BLOB"),
-        ],
-        key: "table_name,key",
-    },
-    Declared {
-        name: "losses",
-        columns: &[
-            ("table_name", "TEXT NOT NULL"),
-            ("key", "BLOB NOT NULL"),
-            ("position", "INTEGER NOT NULL"),
-            ("record", "BLOB NOT NULL"),
-        ],
-        key: "table_name,key,position",
-    },
-    Declared {
-        name: "records",
-        columns: &[
-            ("section", "INTEGER NOT NULL"),
-            ("position", "INTEGER NOT NULL"),
-            ("record", "BLOB NOT NULL"),
-        ],
-        key: "section,position",
-    },
-];
-
-/// One staging's number and the tables that hold its records on the input
-/// connection: its rows' tables in the layout's order, then those beside them.
+/// One staging's number and the tables that have its records, on the connection
+/// that staged them: its rows' tables in the layout's order, then those beside
+/// them.
 #[derive(Clone)]
 pub(super) struct StagedTables {
     pub(super) id: i64,
     pub(super) names: Vec<String>,
+    /// The load whose staging file has the records, which the names are views
+    /// of. None for temporary tables of the input connection.
+    pub(super) load: Option<u64>,
 }
 
 impl StagedTables {
-    /// Create the tables of the staging `id`.
-    pub(super) fn create(db: &StoreSql, layout: &SnapshotLayout, id: i64) -> Result<Self, DbError> {
-        let mut names = Vec::new();
-        for table in &layout.tables {
-            db.batch(&table.create_staged(id))?;
-            names.push(table.staged(id));
+    /// Create the tables of the staging `id`, or its views of the staging file
+    /// of the load `load`.
+    pub(super) fn create(
+        db: &StoreSql,
+        layout: &SnapshotLayout,
+        id: i64,
+        load: Option<u64>,
+    ) -> Result<Self, DbError> {
+        match load {
+            None => staged_tables::create(db, layout, id)?,
+            Some(_) => staged_tables::create_views(db, layout, "main", id)?,
         }
-        for Declared { name, columns, key } in BESIDE {
-            let name = staged_table_name(id, name);
-            let columns: Vec<_> =
-                columns.iter().map(|(column, kind)| format!("{column} {kind}")).collect();
-            db.batch(&format!(
-                "CREATE TEMP TABLE {}({},PRIMARY KEY({key})) WITHOUT ROWID",
-                name.trim_start_matches("temp."),
-                columns.join(",")
-            ))?;
-            names.push(name);
-        }
-        Ok(Self { id, names })
+        Ok(Self { id, names: staged_tables::names(layout, id), load })
+    }
+
+    /// How many of the tables, the first ones, have columns that staging works
+    /// out of the rows.
+    pub(super) fn computed(&self, layout: &SnapshotLayout) -> usize {
+        self.load.map_or(0, |_| layout.tables.len())
     }
 
     /// Where `table` is in the order of a staging's tables.
@@ -145,105 +53,229 @@ impl StagedTables {
     }
 }
 
-/// Drop a staging's tables whole.
-pub(super) fn remove(db: &StoreSql, staging: &StagedTables) -> Result<(), DbError> {
-    for table in &staging.names {
-        db.batch(&format!("DROP TABLE {table}"))?;
-    }
-    coven_database_domains::history::snapshot_metadata::remove(db, staging.id)
+/// The digests of what one staging has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Digests {
+    /// Of its records, which are the same for each staging of a snapshot's file,
+    /// wherever its tables are.
+    pub(super) records: StagedDigest,
+    /// Of the columns that staging works out of its rows in a staging file. A
+    /// default such as `CURRENT_TIMESTAMP` gives each staging another one.
+    computed: StagedDigest,
 }
 
-/// Read back every record that `tables` hold and digest them, each table's
-/// rows in the order of its key, which is the order staging wrote them in.
+/// Read back each record of `tables` and digest them, each table's rows in the
+/// order of its key, which is the order staging wrote them in.
 pub(super) fn digest(db: &StoreSql, tables: &StagedTables) -> Result<StagedDigest, DbError> {
-    let mut digests = TableDigests::new(tables);
-    let mut encoding = Vec::new();
-    let mut table = |at: usize, select: &str, params: &[&dyn ToSql]| {
-        db.for_each(select, params, |row| {
-            encoding.clear();
-            for column in 0..row.as_ref().column_count() {
-                encode(row.get_ref(column)?, &mut encoding);
-            }
-            digests.0[at].update(&encoding);
-            Ok::<_, DbError>(())
-        })
-    };
+    let mut digests = TableDigests::new(tables, 0);
     for (at, name) in tables.names.iter().enumerate() {
-        table(at, &format!("SELECT * FROM {name}"), &[])?;
+        read_back(db, &format!("SELECT * FROM {name}"), [], at, usize::MAX, &mut digests)?;
     }
-    table(tables.names.len(), &format!("{STAGED_WRITES} ORDER BY device,number"), &[&tables.id])?;
+    Ok(digests.finish().records)
+}
+
+/// [`digest`], with the digest of the computed columns that a staging file has.
+pub(super) fn digests(
+    db: &StoreSql,
+    schema: &WriteSchema,
+    layout: &SnapshotLayout,
+    tables: &StagedTables,
+) -> Result<Digests, DbError> {
+    let mut digests = TableDigests::new(tables, tables.computed(layout));
+    for (at, name) in tables.names.iter().enumerate() {
+        let (select, records) = match layout.tables.get(at) {
+            Some(table) if tables.load.is_some() => {
+                let mut columns = table.staged_names();
+                let records = columns.len();
+                columns.extend(table.computed_names(schema));
+                let select = format!(
+                    "SELECT {} FROM {} WHERE {}={} ORDER BY {}",
+                    columns.join(","),
+                    table.filed("main"),
+                    table.staging(),
+                    tables.id,
+                    table.column("key")
+                );
+                (select, records)
+            }
+            _ => (format!("SELECT * FROM {name}"), usize::MAX),
+        };
+        read_back(db, &select, [], at, records, &mut digests)?;
+    }
     Ok(digests.finish())
 }
 
-/// The statements that write one staging's rows, one for each of its tables.
-pub(super) struct Inserts {
-    staging: i64,
-    statements: Vec<String>,
+/// Add each row that `select` gives, run with `parameters`, of the table at `at`:
+/// its first `records` columns are a record's, and the others computed.
+fn read_back(
+    db: &StoreSql,
+    select: &str,
+    parameters: impl Params,
+    at: usize,
+    records: usize,
+    digests: &mut TableDigests,
+) -> Result<(), DbError> {
+    let mut encoding = Vec::new();
+    db.for_each(select, parameters, |row| {
+        let columns = row.as_ref().column_count();
+        for (columns, hasher) in [
+            (0..columns.min(records), Some(&mut digests.records[at])),
+            (columns.min(records)..columns, digests.computed.get_mut(at)),
+        ] {
+            let Some(hasher) = hasher.filter(|_| !columns.is_empty()) else { continue };
+            encoding.clear();
+            for column in columns {
+                encode(row.get_ref(column)?, &mut encoding);
+            }
+            hasher.update(&encoding);
+        }
+        Ok(())
+    })
 }
 
+/// The statements that write one staging's rows, one for each of its tables.
+pub(super) struct Inserts(Vec<String>);
+
 impl Inserts {
-    pub(super) fn new(layout: &SnapshotLayout, staging: i64) -> Self {
-        let insert = |table: &str, columns: &[String]| {
-            format!(
-                "INSERT INTO {}({}) VALUES({})",
-                table,
-                columns.join(","),
-                vec!["?"; columns.len()].join(",")
-            )
+    pub(super) fn new(layout: &SnapshotLayout, tables: &StagedTables) -> Self {
+        let parameters = |count: usize| (1..=count).map(|number| format!("?{number}"));
+        let insert = |table: &str, columns: Vec<String>, values: Vec<String>| {
+            format!("INSERT INTO {table}({}) VALUES({})", columns.join(","), values.join(","))
         };
-        let rows =
-            layout.tables.iter().map(|table| insert(&table.staged(staging), &table.staged_names()));
-        let beside = BESIDE.iter().map(|Declared { name, columns, .. }| {
-            let columns: Vec<_> = columns.iter().map(|(column, _)| (*column).to_owned()).collect();
-            insert(&staged_table_name(staging, name), &columns)
+        let staging = tables.id.to_string();
+        let filed_in = tables.load.is_some();
+        let rows = layout.tables.iter().map(|table| {
+            let mut columns = table.staged_names();
+            let mut values: Vec<_> = parameters(columns.len()).collect();
+            if !filed_in {
+                return insert(&table.staged(tables.id), columns, values);
+            }
+            columns.extend([table.staging(), table.row()]);
+            columns.extend(table.app_columns());
+            // The row's number in its table comes after the record's values. The
+            // audience, which they leave out, is before each value of a cell.
+            values.extend([staging.clone(), format!("?{}", values.len() + 1)]);
+            values.extend(table.app_values(|at| at));
+            insert(&table.filed("main"), columns, values)
         });
-        Self { staging, statements: rows.chain(beside).chain([STAGE_WRITE.to_owned()]).collect() }
+        let beside = BESIDE.iter().map(|Declared { name, columns, .. }| {
+            let mut names: Vec<_> =
+                columns.iter().map(|(column, _)| (*column).to_owned()).collect();
+            let mut values: Vec<_> = parameters(names.len()).collect();
+            if !filed_in {
+                return insert(&staged_table_name(tables.id, name), names, values);
+            }
+            names.push("staging".to_owned());
+            values.push(staging.clone());
+            insert(&filed("main", name), names, values)
+        });
+        Self(rows.chain(beside).collect())
     }
 }
 
-/// Write `row` to its table by the statement of `inserts`.
+/// The rows that a staging put in each rows table of its staging file: how
+/// many, and the key of the last.
+#[derive(Clone, Default)]
+pub(super) struct FiledRows {
+    count: i64,
+    last: Vec<u8>,
+}
+
+/// Write `row` to its table by the statement of `inserts`. `filed` has what the
+/// staging put in each rows table of a staging file, and nothing for temporary
+/// tables.
 pub(super) fn write_row(
     db: &StoreSql,
     inserts: &Inserts,
+    filed: &mut [FiledRows],
     row: StagedRow<'_>,
 ) -> Result<(), DbError> {
-    // The stagings' shared table of applied writes names the staging first.
-    let shared = row.table + 1 == inserts.statements.len();
-    let staging = shared.then_some(ToSqlOutput::from(inserts.staging));
-    let values = staging.into_iter().chain(row.values().map(ToSqlOutput::Borrowed));
-    db.execute(&inserts.statements[row.table], params_from_iter(values))?;
+    let number = match filed.get_mut(row.table) {
+        Some(rows) => {
+            rows.count += 1;
+            if let Some(ValueRef::Blob(key)) = row.values().next() {
+                rows.last.clear();
+                rows.last.extend_from_slice(key);
+            }
+            Some(ToSqlOutput::from(rows.count))
+        }
+        None => None,
+    };
+    let values = row.values().map(ToSqlOutput::Borrowed).chain(number);
+    db.execute(&inserts.0[row.table], params_from_iter(values))?;
+    Ok(())
+}
+
+/// Judge the rows that a batch of the staging `id` put in its staging file,
+/// which are those after `before`, and add what staging worked out of them to
+/// `digests`.
+pub(super) fn judge_filed(
+    db: &StoreSql,
+    schema: &WriteSchema,
+    layout: &SnapshotLayout,
+    id: i64,
+    before: &[FiledRows],
+    filed: &[FiledRows],
+    digests: &mut TableDigests,
+) -> Result<(), DbError> {
+    for (at, (before, after)) in before.iter().zip(filed).enumerate() {
+        if before.count == after.count {
+            continue;
+        }
+        let table = &layout.tables[at];
+        judge(db, schema, Unjudged::filed(table, id, &before.last))?;
+        let computed = format!(
+            "SELECT {} FROM {} WHERE {}=?1 AND {key}>?2 ORDER BY {key}",
+            table.computed_names(schema).join(","),
+            table.filed("main"),
+            table.staging(),
+            key = table.column("key")
+        );
+        read_back(db, &computed, (id, &before.last), at, 0, digests)?;
+    }
     Ok(())
 }
 
 /// The digest of each of a staging's tables, as staging writes their rows or as
 /// the disk gives them back.
-pub(super) struct TableDigests(Vec<coven_crypto::ContentHasher>);
+pub(super) struct TableDigests {
+    records: Vec<coven_crypto::ContentHasher>,
+    /// The computed columns of each of the first tables, those of the rows.
+    computed: Vec<coven_crypto::ContentHasher>,
+}
 
 impl TableDigests {
-    pub(super) fn new(tables: &StagedTables) -> Self {
+    /// Of a staging with `tables`, whose first `rows` are those of its rows.
+    pub(super) fn new(tables: &StagedTables, rows: usize) -> Self {
         // A table is named for its staging; the digest names it without.
         let staging = format!("_coven_staged_{}_", tables.id);
-        let names = tables.names.iter().map(|name| name.replacen(&staging, "", 1));
-        let hashers = names.chain(["_coven_snapshot_writes".to_owned()]).map(|name| {
+        let hasher = |name: &String| {
+            let name = name.replacen(&staging, "", 1);
             let mut hasher = coven_crypto::ContentHasher::new();
             hasher.update(&(name.len() as u64).to_be_bytes());
             hasher.update(name.as_bytes());
             hasher
-        });
-        Self(hashers.collect())
+        };
+        Self {
+            records: tables.names.iter().map(hasher).collect(),
+            computed: tables.names[..rows].iter().map(hasher).collect(),
+        }
     }
 
     /// Add the next row of its table.
     pub(super) fn add(&mut self, row: StagedRow<'_>) {
-        self.0[row.table].update(row.bytes);
+        self.records[row.table].update(row.bytes);
     }
 
-    pub(super) fn finish(self) -> StagedDigest {
-        let mut hasher = coven_crypto::ContentHasher::new();
-        for table in self.0 {
-            hasher.update(table.finish().as_bytes());
-        }
-        StagedDigest(*hasher.finish().as_bytes())
+    pub(super) fn finish(self) -> Digests {
+        let digest = |tables: Vec<coven_crypto::ContentHasher>| {
+            let mut hasher = coven_crypto::ContentHasher::new();
+            for table in tables {
+                hasher.update(table.finish().as_bytes());
+            }
+            StagedDigest(*hasher.finish().as_bytes())
+        };
+        Digests { records: digest(self.records), computed: digest(self.computed) }
     }
 }
 

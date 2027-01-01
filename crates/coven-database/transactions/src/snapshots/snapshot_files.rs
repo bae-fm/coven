@@ -15,6 +15,8 @@
 //! losses, and the rules' own rows are after materializing.
 
 use crate::local::file_write::FileWrite;
+use crate::snapshots::snapshot_materialize::clean;
+use crate::snapshots::snapshot_preparation::StagedIn;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
@@ -23,34 +25,44 @@ use coven_foundation::id_source::FileId;
 use sqlive::rusqlite::params;
 use sqlive::sql::identifier;
 
-/// Protect the stored files that the snapshot's staged rows name.
-pub fn protect(
+/// Protect the stored files that the snapshot's staged rows name. A load that
+/// reads them in place showed each one the rules didn't reach.
+pub(crate) fn protect(
     db: &StoreSql,
     schema: &WriteSchema,
     layout: &SnapshotLayout,
+    staged: StagedIn<'_>,
     files: &FileWrite<'_>,
 ) -> Result<(), DbError> {
     for table in &layout.tables {
         let record = coven_database_base::file_table::is_files(&table.table);
         let columns = schema.file_columns(&table.table);
         if record || !columns.is_empty() {
+            let changed = if staged.in_place() {
+                format!(
+                    "SELECT i.{} AS key FROM {} AS i WHERE {}",
+                    table.column("key"),
+                    table.installed(),
+                    clean(table)
+                )
+            } else {
+                "SELECT key FROM temp._coven_install_changed WHERE table_name=?1".to_owned()
+            };
             db.execute(
-                "INSERT INTO temp._coven_install_protected(table_name,key)
-                 SELECT c.table_name,c.key FROM (
-                   SELECT table_name,key FROM temp._coven_install_changed WHERE table_name=?1
-                   UNION SELECT table_name,key FROM temp._coven_download_lost WHERE table_name=?1) AS c
+                &format!("INSERT INTO temp._coven_install_protected(table_name,key)
+                 SELECT ?1,c.key FROM ({changed}
+                   UNION SELECT key FROM temp._coven_download_lost WHERE table_name=?1) AS c
                  WHERE NOT EXISTS(SELECT 1 FROM temp._coven_install_region g WHERE g.table_name=?1 AND g.key=c.key)
                  AND NOT EXISTS(SELECT 1 FROM _coven_lost l WHERE l.table_name=?1 AND l.key=c.key)
                  AND NOT EXISTS(SELECT 1 FROM _coven_rows r WHERE r.table_name=?1 AND r.key=c.key
-                   AND r.audience NOT IN (SELECT audience FROM temp._coven_download_replaced))",
+                   AND r.audience NOT IN (SELECT audience FROM temp._coven_download_replaced))"),
                 [&table.table],
             )?;
             db.for_each(
-                "SELECT c.key FROM (
-                   SELECT key FROM temp._coven_install_changed WHERE table_name=?1
+                &format!("SELECT c.key FROM ({changed}
                    UNION SELECT key FROM temp._coven_download_lost WHERE table_name=?1) AS c
                  WHERE NOT EXISTS(SELECT 1 FROM temp._coven_install_protected p WHERE p.table_name=?1 AND p.key=c.key)
-                 ORDER BY c.key",
+                 ORDER BY c.key"),
                 [&table.table],
                 |r| files.retain_received(&(table.table.clone(), r.get(0)?)),
             )?;

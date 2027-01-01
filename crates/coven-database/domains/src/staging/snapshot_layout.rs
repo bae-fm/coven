@@ -1,9 +1,12 @@
 //! Where a snapshot's rows wait: one table per synced table, with a column
 //! for each of the row's values, its cells' setters and their references'
 //! parents, so one row of the snapshot is one SQL row. Staging writes them
-//! on the input connection as the body streams; installing copies each to
-//! the writer once and works on them there with SQL (§16.2, §21.2).
+//! as the body streams, and a load works on them with SQL (§16.2, §21.2). A
+//! library with rows has them staged on the input connection, and its load
+//! copies each to the writer once. An empty library has them staged in a file,
+//! with the columns that the writer's copy has, and its load reads them there.
 
+use crate::staging::staged_tables::{not_replaced, selected, text};
 use coven_database_base::removal_schema::UniqueSql;
 use coven_database_base::schema::TableSchema;
 use coven_database_base::write_schema::WriteSchema;
@@ -86,18 +89,23 @@ impl TableLayout {
         self.column(&format!("g{pair}"))
     }
 
-    /// The column of coven's in the writer's table that says whether a
-    /// present row passes its table's schema (§9.3): 1 or 0, and NULL until
-    /// the reload judges the row. A table with nothing in its schema to fail
-    /// has 1.
+    /// The column of coven's that says whether a present row passes its
+    /// table's schema (§9.3): 1 or 0, and NULL until the row is judged. A
+    /// table with nothing in its schema to fail has 1.
     pub fn passes(&self) -> String {
         self.column("passes")
     }
 
-    /// The integer primary key of the writer's table, by which a statement
-    /// names one installed row.
+    /// The number of a row, by which a statement that judges a batch of rows
+    /// names one. It is the primary key of the writer's table.
     pub fn row(&self) -> String {
         self.column("row")
+    }
+
+    /// The column of a staging file's table that has the number of the row's
+    /// staging, and of the installed rows that a load reads from it.
+    pub fn staging(&self) -> String {
+        self.column("staging")
     }
 
     /// The value SQLite is given to store for app column `column` of a row:
@@ -107,6 +115,27 @@ impl TableLayout {
             "CASE WHEN {setter} IS NOT NULL THEN {value} ELSE {} END",
             self.defaults[column].as_deref().unwrap_or("NULL")
         )
+    }
+
+    /// The app's columns that a row is given values for.
+    pub fn app_columns(&self) -> impl Iterator<Item = String> + '_ {
+        self.columns.iter().map(|name| identifier(name))
+    }
+
+    /// The value that SQLite is given for each of [`Self::app_columns`], where
+    /// the parameter that `parameter` numbers has the value at a position of
+    /// [`Self::names`].
+    pub fn app_values<'a>(
+        &'a self,
+        parameter: impl Fn(usize) -> usize + 'a,
+    ) -> impl Iterator<Item = String> + 'a {
+        (0..self.columns.len()).map(move |j| {
+            self.set_or_default(
+                j,
+                &format!("?{}", parameter(self.setter_at(j))),
+                &format!("?{}", parameter(self.value_at(j))),
+            )
+        })
     }
 
     /// `unique`'s terms on an installed row, each NULL unless the row passes
@@ -199,6 +228,16 @@ impl TableLayout {
         format!("temp.{}", identifier(&format!("_coven_install_table_{}", self.table)))
     }
 
+    /// The table of a staging file, in the database that a connection has the
+    /// file as.
+    pub fn filed(&self, database: &str) -> String {
+        format!(
+            "{}.{}",
+            identifier(database),
+            identifier(&format!("_coven_staged_rows_{}", self.table))
+        )
+    }
+
     /// The input connection's tables: coven's columns only, untyped, so each
     /// value keeps the storage class the snapshot gave it. A table is sorted by
     /// its rows' keys, the order in which a snapshot has them.
@@ -216,20 +255,77 @@ impl TableLayout {
     /// unique expressions read. The reload fills each generated column of a
     /// row that passes its schema.
     pub fn create_installed(&self, schema: &WriteSchema) -> String {
-        let rules = &schema.rules[&self.table];
-        let unjudged = if rules.parts.is_empty() { " DEFAULT 1" } else { "" };
         format!(
-            "CREATE TEMP TABLE {}({},{} INTEGER PRIMARY KEY,{} INTEGER{unjudged},{},UNIQUE({},{}));",
+            "CREATE TEMP TABLE {}({},{} INTEGER PRIMARY KEY,{},UNIQUE({},{}));",
             self.installed().trim_start_matches("temp."),
             self.names().join(","),
             self.row(),
-            self.passes(),
-            rules.plain_columns.join(","),
+            self.computed(schema),
             self.column("key"),
             self.column("audience")
         )
     }
+
+    /// The staging file's table, in the file's own connection: the number of
+    /// the row's staging, then the columns of the writer's table but the
+    /// audience, which each staging has one of.
+    pub fn create_filed(&self, schema: &WriteSchema) -> String {
+        format!(
+            "CREATE TABLE {}({staging} INTEGER NOT NULL,{},{} INTEGER NOT NULL,{},PRIMARY KEY({staging},{})) WITHOUT ROWID;",
+            self.filed("main"),
+            self.staged_names().join(","),
+            self.row(),
+            self.computed(schema),
+            self.column("key"),
+            staging = self.staging(),
+        )
+    }
+
+    /// What coven works out of a row's records: its verdict, and the app's
+    /// columns.
+    fn computed(&self, schema: &WriteSchema) -> String {
+        let rules = &schema.rules[&self.table];
+        let unjudged = if rules.parts.is_empty() { " DEFAULT 1" } else { "" };
+        format!("{} INTEGER{unjudged},{}", self.passes(), rules.plain_columns.join(","))
+    }
+
+    /// The columns that [`Self::computed`] declares.
+    pub fn computed_names(&self, schema: &WriteSchema) -> Vec<String> {
+        let columns = &schema.table(&self.table).columns;
+        std::iter::once(self.passes())
+            .chain(columns.iter().map(|column| identifier(&column.name)))
+            .collect()
+    }
+
+    /// The writer's view that an empty library's load reads in place of its
+    /// table: the rows of the staging file attached as `database`, of each
+    /// staging that [`FILES`] names, with the audience it gives and without
+    /// those that another file replaces. The rows of a
+    /// snapshot's furthest file are read without a look for replaced ones.
+    pub fn create_installed_view(&self, schema: &WriteSchema, database: &str) -> String {
+        let key = self.column("key");
+        let staging = self.staging();
+        format!(
+            "CREATE TEMP VIEW {view} AS SELECT f.staging AS {staging},f.audience AS {audience},{columns}
+             FROM {FILES} AS f CROSS JOIN {filed} AS s ON s.{staging}=f.staging
+             WHERE f.older=0 OR {kept};",
+            view = self.installed().trim_start_matches("temp."),
+            audience = self.column("audience"),
+            columns =
+                selected(self.staged_names().into_iter().chain(self.computed_names(schema))),
+            filed = self.filed(database),
+            kept = not_replaced(&format!("s.{staging}"), &text(&self.table), &format!("s.{key}")),
+        )
+    }
 }
+
+/// The stagings whose rows an empty library's load installs: each with the
+/// audience of its file, and whether another file of the snapshot reaches
+/// further and replaces rows of it.
+pub const FILES: &str = "temp._coven_install_files";
+
+/// Create [`FILES`].
+pub const CREATE_FILES: &str = "CREATE TEMP TABLE _coven_install_files(staging INTEGER PRIMARY KEY,audience TEXT NOT NULL,older INTEGER NOT NULL)";
 
 /// The layout of every synced table, in declaration order.
 pub struct SnapshotLayout {

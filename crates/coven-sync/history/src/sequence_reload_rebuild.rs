@@ -578,8 +578,9 @@ impl SequenceHistory {
         };
         let key = session.history().sending_key(ring, member.member(), audience)?;
         let hasher = coven_sync_base::write_seal::derive(ring, audience, key)?.authorship_hasher();
+        let load = self.database.begin_load().await?;
         let (staging, raise) =
-            database.export(id.clone(), key, hasher, &self.database).await.map_err(failed)?;
+            database.export(id.clone(), key, hasher, &load).await.map_err(failed)?;
         let authorship = Arc::new(SnapshotAuthorship {
             store: self.store(),
             history: session.history().clone(),
@@ -780,9 +781,9 @@ impl RebuildRun<'_> {
         store_through: u64,
     ) -> Result<(), Stopped> {
         let mut selected = Vec::new();
+        let load = self.database.begin_load().await.map_err(SyncError::from)?;
         for announcement in stored {
-            match self.sync.select_into(announcement, &self.ring, None, Some(&self.database)).await
-            {
+            match self.sync.select(announcement, &self.ring, &load, None).await {
                 Ok(snapshot) => selected.push(snapshot),
                 Err(error) => return Err(self.release(selected, error.into()).await),
             }

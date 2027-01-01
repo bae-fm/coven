@@ -49,17 +49,17 @@ pub use coven_database_domains::{
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database_domains::{FillCheckError, UploadReadError};
-#[cfg(any(test, feature = "test-utils"))]
-pub use coven_database_owners::StagedDamage;
 pub use coven_database_owners::{
     closed_sync_facts, discarded_operations, discarded_store_name, next_result,
     read_device_id_in_use, read_store_name, BulkSqlContext, CacheBytes, CacheReservation,
     CopyReservation, DatabaseBuilder, ExportStopped, FileCandidate, FileDatabase, FileEvidence,
-    InputBudget, LiveResult, LocalBytes, LocalEvidence, Mode, NamespaceBytes, PendingRead,
-    PinProgress, PreparedDeviceOnly, ReadOnly, RebuildDatabase, RebuildError, RetainedBytes,
-    RetainedInput, RetainedRange, SnapshotStaging, SqlContext, SqlReadContext, SqlWrite,
-    StoreDatabase, Writer,
+    InputBudget, LiveResult, LoadStagings, LocalBytes, LocalEvidence, Mode, NamespaceBytes,
+    PendingRead, PinProgress, PreparedDeviceOnly, ReadOnly, RebuildDatabase, RebuildError,
+    RetainedBytes, RetainedInput, RetainedRange, SnapshotStaging, SqlContext, SqlReadContext,
+    SqlWrite, StoreDatabase, Writer,
 };
+#[cfg(any(test, feature = "test-utils"))]
+pub use coven_database_owners::{AttachRefusal, StagedDamage};
 pub use coven_database_transactions::{
     newest_breaking_version, AdminEffect, BoundaryCoverage, DeviceOnlyCopy, DownloadedPartStream,
     DownloadedWriteStream, IncomingSlot, Joining, JoiningWrite, Journal, Migration,

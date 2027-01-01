@@ -152,7 +152,8 @@ async fn refused(files: &[SnapshotFrames]) -> (SnapshotFileId, DbError) {
         Err(DbError::Snapshot(SnapshotError::Body { snapshot, error, staged })) => {
             let file = files.iter().find(|file| file.input().0 == snapshot).unwrap();
             let (id, prefix, bytes) = file.input();
-            let again = stage_plaintext(&db, id, prefix, bytes).await.unwrap();
+            let again =
+                stage_plaintext(&db.begin_load().await.unwrap(), id, prefix, bytes).await.unwrap();
             assert_eq!(staged, Some(again.digest().await.unwrap()));
             again.discard().await.unwrap();
             (snapshot, *error)

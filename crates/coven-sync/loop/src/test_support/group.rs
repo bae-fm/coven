@@ -531,7 +531,8 @@ impl Device {
         announcement: coven_format::sequence::SnapshotAnnouncement,
     ) -> Result<(), SyncError> {
         let ring = self.ring();
-        self.history.select(announcement, &ring, None).await.map(drop)
+        let load = self.database.begin_load().await?;
+        self.history.select(announcement, &ring, &load, None).await.map(drop)
     }
 }
 

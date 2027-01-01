@@ -26,7 +26,8 @@ fn write(device: u64, number: u64, slot: u64, through: u64, milliseconds: u64) -
     }
 }
 
-/// Stage `writes` as snapshot 1's on a store's writer, then run `check`.
+/// Put `writes` in the table of the snapshot that a load installs, on a store's
+/// writer, then run `check`.
 async fn staged<T>(
     writes: &[AppliedWrite],
     check: impl FnOnce(&mut StoreSql, &StoreCall<'_>) -> T,
@@ -36,9 +37,9 @@ async fn staged<T>(
     let checked = database.inspect_writer(|db, call| {
         coven_database_domains::history::snapshot_metadata::create_table(db).unwrap();
         let sql = &*db;
-        let metadata = SnapshotMetadata::staged(sql, 1);
+        let metadata = SnapshotMetadata::new(sql);
         for write in writes {
-            metadata.stage(write).unwrap();
+            metadata.put(write).unwrap();
         }
         drop(metadata);
         check(db, call)
@@ -69,9 +70,7 @@ fn refused_as_uncovered(result: Result<(), DbError>) {
 /// slot, is refused.
 async fn an_uncovered_write_is_refused(slot: u64, through: u64) {
     let writes = [write(1, 1, slot, through, 1_000), write(2, 1, 1, 0, 2_000)];
-    refused_as_uncovered(
-        staged(&writes, |db, _| SnapshotMetadata::staged(db, 1).validate(2)).await,
-    );
+    refused_as_uncovered(staged(&writes, |db, _| SnapshotMetadata::new(db).validate(2)).await);
 }
 
 coven_foundation::test_cases! {
@@ -85,9 +84,8 @@ coven_foundation::test_cases! {
 #[tokio::test]
 async fn a_write_stamped_before_one_it_read_is_refused() {
     let writes = [write(1, 1, 1, 0, 2_000), write(2, 1, 2, 1, 1_500)];
-    let refused = refused_as_causal(
-        staged(&writes, |db, _| SnapshotMetadata::staged(db, 1).validate(2)).await,
-    );
+    let refused =
+        refused_as_causal(staged(&writes, |db, _| SnapshotMetadata::new(db).validate(2)).await);
     assert_eq!(refused, writes[1].id);
 }
 
@@ -96,9 +94,8 @@ async fn a_write_stamped_before_one_it_read_is_refused() {
 #[tokio::test]
 async fn a_write_stamped_before_its_devices_earlier_write_is_refused() {
     let writes = [write(1, 1, 1, 0, 2_000), write(1, 2, 2, 0, 1_500)];
-    let refused = refused_as_causal(
-        staged(&writes, |db, _| SnapshotMetadata::staged(db, 1).validate(2)).await,
-    );
+    let refused =
+        refused_as_causal(staged(&writes, |db, _| SnapshotMetadata::new(db).validate(2)).await);
     assert_eq!(refused, writes[1].id);
 }
 
@@ -107,7 +104,7 @@ async fn a_write_stamped_before_its_devices_earlier_write_is_refused() {
 #[tokio::test]
 async fn a_write_need_not_follow_an_earlier_slot_it_did_not_read() {
     let writes = [write(1, 1, 1, 0, 2_000), write(2, 1, 2, 0, 1_500)];
-    staged(&writes, |db, _| SnapshotMetadata::staged(db, 1).validate(2)).await.unwrap();
+    staged(&writes, |db, _| SnapshotMetadata::new(db).validate(2)).await.unwrap();
 }
 
 /// Checking a snapshot's writes reads each write a bounded number of times,
@@ -122,7 +119,7 @@ async fn checking_a_snapshots_writes_takes_steps_in_proportion_to_them() {
         .map(|slot| write(slot % 10 + 1, slot / 10 + 1, slot, slot - 1, 1_000 + slot))
         .collect();
     let steps = staged(&writes, |db, _| {
-        db.with_profile(|db| SnapshotMetadata::staged(db, 1).validate(WRITES)).unwrap();
+        db.with_profile(|db| SnapshotMetadata::new(db).validate(WRITES)).unwrap();
         // Each statement's count is its total so far, so its last one counts.
         let mut steps: BTreeMap<String, i32> = BTreeMap::new();
         for statement in db.profiled_statements() {
@@ -140,9 +137,8 @@ async fn checking_a_snapshots_writes_takes_steps_in_proportion_to_them() {
 async fn a_landed_write_is_known() {
     let writes = [write(1, 3, 1, 0, 1_000), write(1, 5, 2, 0, 2_000)];
     let named = [4, 1, 5, 6].map(|number| WriteId { device: DeviceId(1), number });
-    let read = staged(&writes, |db, _| SnapshotMetadata::staged(db, 1).read_ahead([], named))
-        .await
-        .unwrap();
+    let read =
+        staged(&writes, |db, _| SnapshotMetadata::new(db).read_ahead([], named)).await.unwrap();
     assert_eq!(named.map(|id| read.landed(id).unwrap()), [true, true, true, false]);
 }
 
@@ -151,7 +147,7 @@ async fn a_landed_write_is_known() {
 async fn a_device_without_writes_has_landed_none() {
     let other = WriteId { device: DeviceId(2), number: 1 };
     let read = staged(&[write(1, 1, 1, 0, 1_000)], |db, _| {
-        SnapshotMetadata::staged(db, 1).read_ahead([], [other])
+        SnapshotMetadata::new(db).read_ahead([], [other])
     })
     .await
     .unwrap();
@@ -166,7 +162,7 @@ async fn writes_read_ahead_answer_as_the_connection_does() {
     let [first, second] = [writes[0].id, writes[1].id];
     let missing = WriteId { device: DeviceId(3), number: 1 };
     staged(&writes, |db, _| {
-        let metadata = SnapshotMetadata::staged(db, 1);
+        let metadata = SnapshotMetadata::new(db);
         let read = metadata.read_ahead([first, second, missing], []).unwrap();
         for id in [first, second, missing] {
             assert_eq!(read.timestamp(id).unwrap(), metadata.timestamp(id).unwrap());
@@ -191,7 +187,7 @@ async fn a_failed_read_of_a_staged_write_keeps_its_error() {
     staged(&writes, |db, _| {
         db.batch("DROP TABLE temp._coven_snapshot_writes").unwrap();
         let sql = &*db;
-        let metadata = SnapshotMetadata::staged(sql, 1);
+        let metadata = SnapshotMetadata::new(sql);
         for result in [
             metadata.timestamp(id).map(drop),
             metadata.had_read(id, id).map(drop),

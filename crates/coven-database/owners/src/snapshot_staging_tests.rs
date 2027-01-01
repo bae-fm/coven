@@ -28,7 +28,7 @@ async fn fixture() -> (TestStore, StoreDatabase, SnapshotFrames) {
 
 async fn staged(db: &StoreDatabase, snapshot: &SnapshotFrames) -> SnapshotStaging {
     crate::test_utils::stage_plaintext(
-        db,
+        &db.begin_load().await.unwrap(),
         id(Audience::Store),
         snapshot.prefix.clone(),
         Cursor::new(snapshot.concat()),
@@ -134,8 +134,13 @@ async fn a_creation_by_a_write_that_never_landed_is_refused(together: bool) {
         bytes.extend(encoder.record(record).unwrap());
     }
     bytes.extend(encoder.finish().unwrap());
-    let mut staging =
-        db.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await.unwrap();
+    let mut staging = db
+        .begin_load()
+        .await
+        .unwrap()
+        .stage_snapshot(id(Audience::Store), snapshot.prefix.clone())
+        .await
+        .unwrap();
     if !together {
         staging.stage(bytes.drain(..before).collect()).await.unwrap();
     }
@@ -158,11 +163,14 @@ async fn digests_around(change: impl FnOnce(i64) -> String + Send + 'static) -> 
     let (_store, db, snapshot) = fixture().await;
     let staged = staged(&db, &snapshot).await;
     let before = staged.digest().await.unwrap();
-    let id = staged.id().unwrap();
+    let (id, load) = {
+        let tables = staged.tables.as_ref().unwrap();
+        (tables.id, tables.load)
+    };
     staged
         .database
         .call(move |inner| {
-            inner.inputs.write(|db, _| {
+            inner.inputs.on_staging(load, |db| {
                 assert!(db.execute(&change(id), [])? > 0);
                 Ok::<_, DbError>(())
             })
@@ -178,9 +186,8 @@ async fn digests_around(change: impl FnOnce(i64) -> String + Send + 'static) -> 
 #[tokio::test]
 async fn a_staged_writes_schema_version_is_in_the_digest() {
     let [before, after] = digests_around(|id| {
-        format!(
-            "UPDATE temp._coven_snapshot_writes SET schema_version=schema_version+1 WHERE source={id}"
-        )
+        let writes = staged_table_name(id, "writes");
+        format!("UPDATE {writes} SET schema_version=schema_version+1")
     })
     .await;
     assert_ne!(before, after);
@@ -247,8 +254,13 @@ async fn a_failed_load_removes_the_records_it_staged() {
 async fn an_unfinished_staging_does_not_load() {
     let (_store, db, snapshot) = fixture().await;
     let bytes = snapshot.concat();
-    let mut staging =
-        db.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await.unwrap();
+    let mut staging = db
+        .begin_load()
+        .await
+        .unwrap()
+        .stage_snapshot(id(Audience::Store), snapshot.prefix.clone())
+        .await
+        .unwrap();
     staging.stage(bytes[..bytes.len() / 2].to_vec()).await.unwrap();
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
     assert!(matches!(
@@ -270,8 +282,13 @@ async fn an_unfinished_staging_does_not_load() {
 async fn a_failed_batch_ends_its_staging() {
     let (_store, db, snapshot) = fixture().await;
     let (first, rest) = snapshot.frames.split_at(snapshot.frames.len() / 2);
-    let mut staging =
-        db.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await.unwrap();
+    let mut staging = db
+        .begin_load()
+        .await
+        .unwrap()
+        .stage_snapshot(id(Audience::Store), snapshot.prefix.clone())
+        .await
+        .unwrap();
     staging.stage(first.concat()).await.unwrap();
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
     // A second header is no record.
@@ -360,8 +377,13 @@ async fn a_record_of_a_row_that_the_snapshot_does_not_list_is_refused() {
         assert_eq!(header.counts[section::LISTED], 1);
         header.counts[section::LISTED] = 0;
     });
-    let mut staging =
-        db.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await.unwrap();
+    let mut staging = db
+        .begin_load()
+        .await
+        .unwrap()
+        .stage_snapshot(id(Audience::Store), snapshot.prefix.clone())
+        .await
+        .unwrap();
     staging.stage(unlisted).await.unwrap();
     let refused = staging.finish().await;
     assert!(

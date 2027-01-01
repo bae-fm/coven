@@ -1,6 +1,7 @@
 //! Which of the app's fills a load uses (§16.5).
 
 use crate::snapshots::snapshot_materialize::present;
+use crate::snapshots::snapshot_preparation::StagedIn;
 use coven_database_base::migration_snapshot::key_sql;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_schema::WriteSchema;
@@ -13,8 +14,13 @@ use sqlive::sql::identifier;
 /// triggers follow synced tables that the load brings most of their rows,
 /// counted over those tables together. None stands in while a temporary table
 /// or view hides one of the main schema: a fill's SQL names tables without a
-/// schema, and would take the temporary one.
-pub(crate) fn used(db: &StoreSql, schema: &WriteSchema) -> Result<Vec<Fill>, DbError> {
+/// schema, and would take the temporary one. Every row is new where the load
+/// reads the staged ones in place.
+pub(crate) fn used(
+    db: &StoreSql,
+    schema: &WriteSchema,
+    staged: StagedIn<'_>,
+) -> Result<Vec<Fill>, DbError> {
     if schema.fills.is_empty() || hidden(db)? {
         return Ok(Vec::new());
     }
@@ -38,11 +44,15 @@ pub(crate) fn used(db: &StoreSql, schema: &WriteSchema) -> Result<Vec<Fill>, DbE
         let names: Vec<_> = followed.iter().map(|table| table.table.as_str()).collect();
         // Telling which staged rows are new reads the app's tables, so first
         // ask whether all of them would be enough.
-        let mut staged = 0;
+        let mut given = 0;
         for table in &followed {
-            staged += count(db, table, &format!("SELECT count(*) FROM ({})", keys(table)))?;
+            given += count(db, table, &format!("SELECT count(*) FROM ({})", keys(table)))?;
         }
-        if !db.brings_most_rows(&names, staged)? {
+        if !db.brings_most_rows(&names, given)? {
+            continue;
+        }
+        if staged.in_place() {
+            used.push(*fill);
             continue;
         }
         let mut brought = 0;

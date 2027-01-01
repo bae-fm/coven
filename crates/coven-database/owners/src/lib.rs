@@ -21,10 +21,10 @@ pub use database::file_database::{
 };
 pub use database::file_retention::FileCandidate;
 #[cfg(any(test, feature = "test-utils"))]
-pub use database::input_database::StagedDamage;
+pub use database::input_database::{AttachRefusal, StagedDamage};
 pub use database::input_database::{
-    FileEvidence, InputBudget, RetainedBytes, RetainedInput, RetainedRange, SnapshotStaging,
-    StagedDigest,
+    FileEvidence, InputBudget, LoadStagings, RetainedBytes, RetainedInput, RetainedRange,
+    SnapshotStaging, StagedDigest,
 };
 pub use database::local_bytes::{CacheBytes, LocalBytes, NamespaceBytes};
 pub use database::{

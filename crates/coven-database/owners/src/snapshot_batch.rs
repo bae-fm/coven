@@ -1,5 +1,5 @@
 //! One batch of a snapshot's body, decoded and checked on several threads and
-//! written by the thread that has the input connection (§16.2, §21.2).
+//! written by the thread that has the staging's connection (§16.2, §21.2).
 //!
 //! The batch is cut into frames, and the frames into runs. The threads read the
 //! records of the runs, the connection's thread reads the metadata of the
@@ -10,7 +10,8 @@
 
 use super::records::RecordChecks;
 use super::tables::{
-    write_row, Beside, Inserts, StagedRow, StagedRows, StagedTables, TableDigests,
+    judge_filed, write_row, Beside, FiledRows, Inserts, StagedRow, StagedRows, StagedTables,
+    TableDigests,
 };
 use super::{check_header, unlisted, StagingState};
 use coven_database_base::snapshot_error::SnapshotError;
@@ -65,6 +66,7 @@ pub(super) fn stage(
     let Some(decoder) = state.decoder.after_header() else {
         return cut.refused.map_or(Ok(()), |refused| Err(SnapshotError::Format(refused).into()));
     };
+    let filed_before = state.filed.clone();
     // The checks of the other records read the applied writes and the
     // columns, so those are staged first.
     let first = decoder.left_before(section::LISTED).min(cut.frames.len() as u64);
@@ -78,6 +80,7 @@ pub(super) fn stage(
             layout: &state.layout,
             inserts: &state.inserts,
             digests: &mut state.digests,
+            filed: &mut state.filed,
             records: &mut state.records,
             refusal: &mut state.refusal,
             unlisted: &mut state.unlisted,
@@ -95,8 +98,17 @@ pub(super) fn stage(
     if unchecked {
         check_header(staging.schema, staging.expected, decoder.header())?;
     }
-    Ok(())
+    judge_filed(
+        db,
+        staging.schema,
+        &state.layout,
+        staging.id,
+        &filed_before,
+        &state.filed,
+        &mut state.digests,
+    )
 }
+
 /// Frames that follow each other, which one thread decodes at a time.
 struct Run<'f> {
     decoded: SnapshotRun,
@@ -239,6 +251,7 @@ struct Writing<'a> {
     layout: &'a SnapshotLayout,
     inserts: &'a Inserts,
     digests: &'a mut TableDigests,
+    filed: &'a mut [FiledRows],
     records: &'a mut i64,
     refusal: &'a mut Option<(usize, DbError)>,
     unlisted: &'a mut bool,
@@ -302,7 +315,7 @@ impl Writing<'_> {
             let cut = super::damage::cut_record(row)?;
             return cut.iter().try_for_each(|row| self.write(row));
         }
-        write_row(self.db, self.inserts, row)?;
+        write_row(self.db, self.inserts, self.filed, row)?;
         self.digests.add(row);
         Ok(())
     }

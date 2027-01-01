@@ -1,37 +1,81 @@
 //! Install a staged snapshot's rows on the writer: copy each staged row from
-//! the input connection once, check the copies with SQL, and write the merge
-//! records from them one table at a time (§16.2, §21.2).
+//! the connection that staged it once, unless the library has no rows and the
+//! writer reads the staging file in place; check the rows with SQL; and write
+//! the merge records from them one table at a time (§16.2, §21.2).
 
-use crate::snapshots::snapshot_preparation::{PreparedFile, PreparedSnapshot};
+use crate::snapshots::snapshot_judging::{judge, Unjudged};
+use crate::snapshots::snapshot_preparation::{
+    drop_views, PreparedFile, PreparedSnapshot, StagedIn,
+};
 use coven_database_base::internal_schema::WRITE_DEVICE_SQL;
-use coven_database_base::removal_sql;
 use coven_database_base::snapshot_error::invalid;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
-use coven_database_base::write_encoding::sql_value;
-use coven_database_base::write_schema::{evaluation_name, ordinal, WriteSchema};
+use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, LoadStep};
-use coven_database_domains::staging::snapshot_layout::{SnapshotLayout, TableLayout};
+use coven_database_domains::staging::snapshot_layout::{
+    SnapshotLayout, TableLayout, CREATE_FILES, FILES,
+};
 use coven_foundation::progress::ProgressReport;
-use coven_merge::{Audience, RowId};
-use sqlive::rusqlite::types::{ToSqlOutput, Value};
+use coven_merge::Audience;
+use sqlive::rusqlite::types::ToSqlOutput;
 use sqlive::rusqlite::{params, params_from_iter};
 use sqlive::sql::identifier;
 use std::collections::BTreeSet;
 
 /// The passes installing makes over each snapshot's tables, one table at a
-/// time: `copy_rows` and `persist_rows`. Each table counts once in each pass
-/// toward the `Installing` step (§13.4).
-pub const TABLE_PASSES: u64 = 2;
+/// time: `copy_rows`, unless the writer reads the staged rows in place, and
+/// `persist_rows`. Each table counts once in each pass toward the `Installing`
+/// step (§13.4).
+pub(crate) fn table_passes(staged: StagedIn<'_>) -> u64 {
+    if staged.in_place() {
+        1
+    } else {
+        2
+    }
+}
+
+/// Whether the library has no merge row, loss, unsent write, published state
+/// kept beside the queue, or row of a synced table. A load into one reads the
+/// staged rows in place (§16.2).
+pub fn library_is_empty(db: &StoreSql, schema: &WriteSchema) -> Result<bool, DbError> {
+    let has = |table: &str| -> Result<bool, DbError> {
+        Ok(db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM main.{table})"), [], |r| r.get(0))?)
+    };
+    if has("_coven_rows")?
+        || coven_database_domains::merge::loss_record::exists(db)?
+        || coven_database_domains::sending::upload::waiting(db)?
+        || coven_database_domains::history::published::exists(db)?
+    {
+        return Ok(false);
+    }
+    for table in &schema.declarations {
+        if has(&identifier(&table.name))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
 
 /// The writer's tables for the snapshots one reload installs: each synced
-/// table's rows, their earlier generations, and their past changes; and
-/// what installing works out from them: the rows shown before, those the
-/// removal rules start from and reach, the app rows changed, and what those
-/// rows protect.
-pub fn create_tables(db: &StoreSql, schema: &WriteSchema) -> Result<(), DbError> {
-    for table in &SnapshotLayout::new(schema).tables {
-        db.batch(&table.create_installed(schema))?;
+/// table's rows, a view where the writer reads them in place, their earlier
+/// generations, and their past changes; and what installing works out from
+/// them: the rows shown before, those the removal rules start from and reach,
+/// the app rows changed, and what those rows protect.
+pub(crate) fn create_tables(
+    db: &StoreSql,
+    schema: &WriteSchema,
+    layout: &SnapshotLayout,
+    staged: StagedIn<'_>,
+) -> Result<(), DbError> {
+    if staged.in_place() {
+        db.batch(CREATE_FILES)?;
+    }
+    for table in &layout.tables {
+        db.batch(&match staged {
+            StagedIn::Attached(database) => table.create_installed_view(schema, database),
+            StagedIn::Temporary | StagedIn::File => table.create_installed(schema),
+        })?;
     }
     Ok(db.batch(
         "CREATE TEMP TABLE _coven_install_generations(table_name TEXT NOT NULL,key BLOB NOT NULL,audience TEXT NOT NULL,generation BLOB NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL);
@@ -48,10 +92,21 @@ pub fn create_tables(db: &StoreSql, schema: &WriteSchema) -> Result<(), DbError>
     )?)
 }
 
-/// Drop the install's tables whole.
-pub fn drop_tables(db: &StoreSql, schema: &WriteSchema) -> Result<(), DbError> {
-    for table in &SnapshotLayout::new(schema).tables {
-        db.batch(&format!("DROP TABLE {}", table.installed()))?;
+/// Drop the install's tables whole, and what names the tables of an attached
+/// staging file, which has `stagings`.
+pub(crate) fn drop_tables(
+    db: &StoreSql,
+    layout: &SnapshotLayout,
+    staged: StagedIn<'_>,
+    stagings: &[i64],
+) -> Result<(), DbError> {
+    let kind = if staged.in_place() { "VIEW" } else { "TABLE" };
+    for table in &layout.tables {
+        db.batch(&format!("DROP {kind} {}", table.installed()))?;
+    }
+    if staged.in_place() {
+        drop_views(db, layout, stagings)?;
+        db.batch(&format!("DROP TABLE {FILES}"))?;
     }
     Ok(db.batch(
         "DROP TABLE temp._coven_install_generations; DROP TABLE temp._coven_install_past;
@@ -64,7 +119,7 @@ pub fn drop_tables(db: &StoreSql, schema: &WriteSchema) -> Result<(), DbError> {
 /// Copy `select`'s rows from `file`'s staged tables into the writer with
 /// `insert`, which takes each row's columns as its parameters, in order.
 /// `select` gives the file's audience, its parameter, as a column.
-pub fn copy(
+fn copy_each(
     db: &StoreSql,
     file: &PreparedFile<'_>,
     select: &str,
@@ -80,11 +135,53 @@ pub fn copy(
     })
 }
 
-/// Copy the snapshot's rows and earlier generations, a file at a time. A row's
-/// app columns are given as SQLite stores them: a column a cell sets takes the
-/// cell's value, any other its default. Each copied row is judged by its
-/// table's schema.
-pub fn copy_rows(
+/// Put `select`'s rows from `file`'s staged tables in the `columns` of `table`,
+/// a table of the writer. `select` gives a value for each column, the file's
+/// audience, its parameter, as one of them.
+fn put(
+    db: &StoreSql,
+    file: &PreparedFile<'_>,
+    table: &str,
+    columns: &[&str],
+    select: &str,
+) -> Result<(), DbError> {
+    let insert = format!("INSERT INTO {table}({})", columns.join(","));
+    if file.in_place() {
+        db.execute(&format!("{insert} {select}"), [&file.header().id.audience])?;
+        return Ok(());
+    }
+    let values: Vec<_> = (1..=columns.len()).map(|number| format!("?{number}")).collect();
+    copy_each(db, file, select, &format!("{insert} VALUES({})", values.join(",")))
+}
+
+/// The conditions on the installed row `i` that together give each row of
+/// `table` once, of `audience` if given: one statement reads the rows of each in
+/// the order of their keys without sorting them. The writer's copies are in that
+/// order together, and the rows of a staging file are for each staging. The file
+/// that has the most rows of a snapshot, its whole one, comes first.
+pub(crate) fn in_key_order(
+    db: &StoreSql,
+    table: &TableLayout,
+    staged: StagedIn<'_>,
+    audience: Option<&Audience>,
+) -> Result<Vec<String>, DbError> {
+    if !staged.in_place() {
+        return Ok(vec!["1".to_owned()]);
+    }
+    Ok(db.query(
+        &format!(
+            "SELECT staging FROM {FILES} WHERE audience=?1 OR ?1 IS NULL ORDER BY older DESC,staging DESC"
+        ),
+        [audience],
+        |r| Ok(format!("i.{}={}", table.staging(), r.get::<_, i64>(0)?)),
+    )?)
+}
+
+/// Copy the snapshot's rows, a file at a time. A row's app columns are given as
+/// SQLite stores them: a column a cell sets takes the cell's value, any other
+/// its default. Each copied row is judged by its table's schema. A row an
+/// earlier snapshot added has its verdict already.
+pub(crate) fn copy_rows(
     db: &StoreSql,
     schema: &WriteSchema,
     prepared: &mut PreparedSnapshot<'_>,
@@ -95,24 +192,15 @@ pub fn copy_rows(
         let names = table.names();
         let mut staged = names.clone();
         staged[TableLayout::AUDIENCE] = "?1".to_owned();
-        let mut columns = names.clone();
-        let mut values: Vec<String> = (1..=names.len()).map(|i| format!("?{i}")).collect();
-        for (j, name) in table.columns.iter().enumerate() {
-            columns.push(identifier(name));
-            values.push(table.set_or_default(
-                j,
-                &format!("?{}", table.setter_at(j) + 1),
-                &format!("?{}", table.value_at(j) + 1),
-            ));
-        }
+        let values = (1..=names.len()).map(|i| format!("?{i}"));
         let insert = format!(
             "INSERT INTO {}({}) VALUES({})",
             table.installed(),
-            columns.join(","),
-            values.join(",")
+            names.iter().cloned().chain(table.app_columns()).collect::<Vec<_>>().join(","),
+            values.chain(table.app_values(|at| at + 1)).collect::<Vec<_>>().join(",")
         );
         prepared.each_file(|file| {
-            copy(
+            copy_each(
                 db,
                 file,
                 &format!(
@@ -124,164 +212,37 @@ pub fn copy_rows(
                 &insert,
             )
         })?;
-        judge_rows(db, schema, table).map_err(|error| prepared.refused(error))?;
+        judge(db, schema, Unjudged::installed(table)).map_err(|error| prepared.refused(error))?;
         progress.advance();
     }
-    prepared.each_file(|file| {
-        copy(
-            db,
-            file,
-            &format!(
-                "SELECT table_name,key,?1,generation,device,number FROM {} ORDER BY table_name,key,generation",
-                file.table("generations")
-            ),
-            "INSERT INTO temp._coven_install_generations(table_name,key,audience,generation,device,number) VALUES(?1,?2,?3,?4,?5,?6)",
-        )
-    })
-}
-
-/// How many rows a load judges with one statement for each part of
-/// their table's schema. The temporary tables that judge them hold no more,
-/// whatever the table's size.
-pub const JUDGED_AT_ONCE: u16 = 500;
-
-/// Judge each present row the copy added to a table whose schema can fail
-/// one (§9.3), a batch at a time: a batch passes when SQLite takes it in the
-/// table of each part, and the rows of a batch SQLite refuses are judged one
-/// at a time, so that an error on a row's values fails that row alone. A row
-/// that passes takes the generated values SQLite computes from its merged
-/// values. A row an earlier snapshot added has its verdict already.
-fn judge_rows(db: &StoreSql, schema: &WriteSchema, table: &TableLayout) -> Result<(), DbError> {
-    let rules = &schema.rules[&table.table];
-    if rules.parts.is_empty() {
-        return Ok(());
-    }
-    let schema_table = schema.table(&table.table);
-    let generated: Vec<_> = schema_table
-        .columns
-        .iter()
-        .filter(|column| column.generated)
-        .map(|column| identifier(&column.name))
-        .collect();
-    let installed = table.installed();
-    let key = table.column("key");
-    let audience_column = table.column("audience");
-    let present = table.column("present");
-    let passes = table.passes();
-    let next = format!(
-        "SELECT {key},{audience_column} FROM {installed} WHERE {present}=1 AND {passes} IS NULL
-         AND ({key},{audience_column})>(?1,?2) ORDER BY {key},{audience_column} LIMIT ?3"
-    );
-    // The rows of one batch: those `next` gave, from after the last batch's
-    // last row through this one's.
-    let batch = format!(
-        "{present}=1 AND {passes} IS NULL AND ({key},{audience_column})>(?1,?2)
-         AND ({key},{audience_column})<=(?3,?4)"
-    );
-    let merged: Vec<_> = (0..table.columns.len())
-        .map(|j| table.set_or_default(j, &table.setter_device(j), &table.value(j)))
-        .collect();
-    let evaluation = evaluation_name(schema_table);
-    let ordinal = identifier(&ordinal(schema_table));
-    // A row's ordinal in the temporary tables is one more than its number
-    // here: ordinal 1 is the row that is judged or evaluated alone.
-    let source =
-        format!("SELECT {}+1,{} FROM {installed} WHERE {batch}", table.row(), merged.join(","));
-    let passed = format!("UPDATE {installed} SET {passes}=1 WHERE {batch}");
-    let assignments: Vec<_> = std::iter::once(format!("{passes}=1"))
-        .chain(generated.iter().map(|column| format!("{column}=e.{column}")))
-        .collect();
-    let filled = format!(
-        "UPDATE {installed} AS i SET {} FROM temp.{} AS e WHERE i.{}=e.{ordinal}-1",
-        assignments.join(","),
-        identifier(&evaluation),
-        table.row()
-    );
-    // Every key is above the empty one.
-    let mut last = (Value::Blob(Vec::new()), Value::Text(String::new()));
-    loop {
-        let rows = db.query(&next, params![last.0, last.1, JUDGED_AT_ONCE], |r| {
-            Ok(RowId {
-                table: table.table.clone(),
-                key: r.get(0)?,
-                audience: coven_database_base::write_encoding::audience(r, 1)?,
-            })
-        })?;
-        let Some(end) = rows.last() else { break };
-        let end = (Value::Blob(end.key.clone()), Value::from(&end.audience));
-        let bounds = [last.0, last.1, end.0.clone(), end.1.clone()];
-        removal_sql::clear(db, schema_table, rules)?;
-        if !removal_sql::all_pass(db, schema_table, rules, &source, &bounds)? {
-            removal_sql::clear(db, schema_table, rules)?;
-            for row in &rows {
-                judge_row(db, schema, table, row)?;
-            }
-        } else if generated.is_empty() {
-            db.execute(&passed, params_from_iter(&bounds))?;
-        } else {
-            db.execute(
-                &removal_sql::staging_rows(&evaluation, schema_table, &source),
-                params_from_iter(&bounds),
-            )?;
-            db.execute(&filled, [])?;
-        }
-        last = end;
-    }
-    removal_sql::clear(db, schema_table, rules)
-}
-
-/// Judge the one installed row `row`, finding each part of its table's schema
-/// that fails on it.
-fn judge_row(
-    db: &StoreSql,
-    schema: &WriteSchema,
-    table: &TableLayout,
-    row: &RowId,
-) -> Result<(), DbError> {
-    let rules = &schema.rules[&table.table];
-    let schema_table = schema.table(&table.table);
-    let generated: Vec<_> = schema_table.columns.iter().filter(|column| column.generated).collect();
-    let values =
-        coven_database_domains::staging::staged_rows::installed_values(db, &schema.schema, row)?;
-    let passing = removal_sql::failures(db, schema_table, rules, &values)?.is_empty();
-    let computed = if passing && !generated.is_empty() {
-        Some(removal_sql::evaluate_values(db, schema_table, &values)?)
-    } else {
-        None
-    };
-    let assignments: Vec<_> = std::iter::once(table.passes())
-        .chain(generated.iter().map(|column| identifier(&column.name)))
-        .map(|column| format!("{column}=?"))
-        .collect();
-    let mut parameters = vec![Value::Integer(passing.into())];
-    parameters.extend(generated.iter().map(|column| match &computed {
-        Some(computed) => sql_value(&computed[&column.name]),
-        None => Value::Null,
-    }));
-    parameters.push(Value::Blob(row.key.clone()));
-    parameters.push(Value::from(&row.audience));
-    db.execute(
-        &format!(
-            "UPDATE {} SET {} WHERE {}=? AND {}=?",
-            table.installed(),
-            assignments.join(","),
-            table.column("key"),
-            table.column("audience")
-        ),
-        params_from_iter(parameters),
-    )?;
     Ok(())
+}
+
+/// Put a file's earlier generations of its rows with those to install.
+pub(crate) fn generations(db: &StoreSql, file: &PreparedFile<'_>) -> Result<(), DbError> {
+    put(
+        db,
+        file,
+        "temp._coven_install_generations",
+        &["table_name", "key", "audience", "generation", "device", "number"],
+        &format!(
+            "SELECT table_name,key,?1,generation,device,number FROM {} ORDER BY table_name,key,generation",
+            file.table("generations")
+        ),
+    )
 }
 
 /// Write the merge records of the audience's rows, one statement per table
 /// for its rows and its earlier generations, one per column for the cells that
-/// another write than their row's set, and one per reference for their parents. The audience's records were
-/// deleted first, so nothing conflicts.
-pub fn persist_rows(
+/// another write than their row's set, and one per reference for their parents.
+/// A table's rows take a statement for each of [`in_key_order`]'s conditions.
+/// The audience's records were deleted first, so nothing conflicts.
+pub(crate) fn persist_rows(
     db: &StoreSql,
     call: &StoreCall<'_>,
     layout: &SnapshotLayout,
     audience: &Audience,
+    staged: StagedIn<'_>,
     progress: &mut ProgressReport<LoadStep>,
 ) -> Result<(), DbError> {
     db.execute(
@@ -307,19 +268,21 @@ pub fn persist_rows(
             })
             .collect::<Result<Vec<_>, _>>()?;
         let edited = store_sets(db, table, audience, &ids)?;
-        db.execute(
-            &format!(
-                "INSERT INTO _coven_rows(table_name,key,audience,generation,write_id,columns_id)
-                 SELECT ?2,i.{key},i.{audience_column},i.{generation},
-                   (SELECT id FROM _coven_writes WHERE {WRITE_DEVICE_SQL}=i.{device} AND number=i.{number}),
-                   (SELECT id FROM temp._coven_install_sets WHERE own={own})
-                 FROM {installed} AS i WHERE i.{audience_column}=?1 ORDER BY i.{key}",
-                device = table.column("device"),
-                number = table.column("number"),
-                own = own_columns(table),
-            ),
-            params![audience, table.table],
-        )?;
+        for rows in in_key_order(db, table, staged, Some(audience))? {
+            db.execute(
+                &format!(
+                    "INSERT INTO _coven_rows(table_name,key,audience,generation,write_id,columns_id)
+                     SELECT ?2,i.{key},i.{audience_column},i.{generation},
+                       (SELECT id FROM _coven_writes WHERE {WRITE_DEVICE_SQL}=i.{device} AND number=i.{number}),
+                       (SELECT id FROM temp._coven_install_sets WHERE own={own})
+                     FROM {installed} AS i WHERE i.{audience_column}=?1 AND {rows} ORDER BY i.{key}",
+                    device = table.column("device"),
+                    number = table.column("number"),
+                    own = own_columns(table),
+                ),
+                params![audience, table.table],
+            )?;
+        }
         for j in edited {
             db.execute(
                 &format!(
@@ -485,9 +448,9 @@ pub enum PendingStops {
     Refused,
 }
 
-/// Copy a file's entries of past changes (D7.3), for `past_changes::install`.
+/// Put a file's entries of past changes with those to install (D7.3), for `past_changes::install`.
 /// `pending` says what the file may say of stops with no slot.
-pub fn copy_past_changes(
+pub(crate) fn past_changes(
     db: &StoreSql,
     file: &PreparedFile<'_>,
     pending: PendingStops,
@@ -504,27 +467,40 @@ pub fn copy_past_changes(
             Err(invalid("a snapshot no raise made has a stop with no slot"))
         })?;
     }
-    copy(
+    put(
         db,
         file,
+        "temp._coven_install_past",
+        &[
+            "device",
+            "number",
+            "table_name",
+            "key",
+            "audience",
+            "ended",
+            "column_name",
+            "foreign_key",
+            "incarnation",
+            "reference",
+        ],
         &format!(
             "SELECT device,number,table_name,key,?1,{ended},nullif(column_name,''),nullif(foreign_key,x''),incarnation,reference FROM {past} ORDER BY table_name,key,position"
         ),
-        "INSERT INTO temp._coven_install_past(device,number,table_name,key,audience,ended,column_name,foreign_key,incarnation,reference) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
     )
 }
 
 /// A file's creations, after `ownership::clear_audience` removed the
 /// audience's earlier ones.
-pub fn creations(db: &StoreSql, file: &PreparedFile<'_>) -> Result<(), DbError> {
-    copy(
+pub(crate) fn creations(db: &StoreSql, file: &PreparedFile<'_>) -> Result<(), DbError> {
+    put(
         db,
         file,
+        "_coven_creations",
+        &["table_name", "key", "audience", "write_id", "creator"],
         &format!(
             "SELECT table_name,key,?1,write_id,creator FROM {} ORDER BY table_name,key",
             file.table("creations")
         ),
-        coven_database_domains::store::ownership::LOADED,
     )
 }
 
@@ -542,10 +518,9 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
         || sql.starts_with("INSERT INTO _coven_cells(")
         || sql.starts_with("INSERT INTO _coven_references(") =>
     Some("installing writes the merge records of every row of the snapshot, one statement per table, column and reference; each lookup is indexed"),
+("snapshot_files.rs", sql, "i")
+    if sql.starts_with("INSERT INTO temp._coven_install_protected(") =>
+    Some("installing protects the files that each new row of the snapshot names; each lookup is indexed"),
         _ => None,
     }
 }
-
-#[cfg(test)]
-#[path = "snapshot_install_tests.rs"]
-mod tests;

@@ -101,7 +101,7 @@ async fn a_store_damaged_in_a_load_fails_the_reload() {
         matches!(&result, Err(SyncError::Database(coven_database::DbError::DamagedDatabase))),
         "{result:?}"
     );
-    assert_eq!(ben.database().staged_snapshot_records().await.unwrap(), 0);
+    coven_database::test_support::assert_no_staging(ben.database()).await;
     ben.database().inspect_writer(|db, _| db.on_test_point(|_, _| {}));
     ben.sync.sequence().reload_from_snapshot().await.unwrap();
     assert_eq!(rows(ben.database()).await, rows(ana.database()).await);

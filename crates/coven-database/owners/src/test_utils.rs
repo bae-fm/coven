@@ -105,15 +105,15 @@ pub fn signer() -> coven_crypto::SigningKey {
     coven_format::test_utils::keys_from_seed(0xA5).public_keys().signing
 }
 
-/// Stage a snapshot's whole plaintext from `input`, one batch at a time, as
-/// sync stages an opened body (§16.2).
+/// Stage a snapshot's whole plaintext from `input` for `load`, one batch at a
+/// time, as sync stages an opened body (§16.2).
 pub async fn stage_plaintext(
-    database: &crate::StoreDatabase,
+    load: &crate::LoadStagings,
     id: coven_format::admin::SnapshotFileId,
     prefix: coven_format::sealed_snapshot::SnapshotObjectPrefix,
     mut input: impl std::io::Read,
 ) -> Result<crate::SnapshotStaging, coven_database_base::DbError> {
-    let mut staging = database.stage_snapshot(id, prefix).await?;
+    let mut staging = load.stage_snapshot(id, prefix).await?;
     loop {
         let mut batch = Vec::new();
         let mut next = std::io::Read::take(&mut input, crate::SnapshotStaging::BATCH as u64);

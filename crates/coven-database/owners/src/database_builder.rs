@@ -374,6 +374,11 @@ impl DatabaseBuilder {
         coven_foundation::task::operation_step("checking the store's lock");
         // Refuse a directory that is not a store before creating its database.
         coven_foundation::files::verify_lock(&self.directory, &lock)?;
+        // A crash left the files that its loads staged in. Nothing reads them, so
+        // one that can't be deleted takes space alone.
+        if let Err(error) = self.directory.remove_staging_databases() {
+            tracing::warn!(%error, "deleting the staging files of an earlier open failed");
+        }
         let settings = lock.settings()?;
         let clock = match self.clock {
             Some(clock) => clock,
@@ -603,7 +608,14 @@ impl DatabaseBuilder {
         });
         #[cfg(any(test, feature = "test-utils"))]
         let cores = self.cores.unwrap_or(cores);
-        let inputs = input_database::InputDatabase::new(input, cores)?;
+        let staging_files = input_database::staging::StagingFiles::new(
+            self.directory.clone(),
+            tables,
+            host_tables,
+            self.functions,
+            self.sqlite,
+        );
+        let inputs = input_database::InputDatabase::new(input, cores, staging_files)?;
         tracing::info!(
             migrations = migrations.len(),
             migrating = ?(migrated - migrating),

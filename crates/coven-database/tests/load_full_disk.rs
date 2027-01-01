@@ -6,7 +6,7 @@
 //! tests run one at a time.
 
 use coven_database::test_support::library::{library, Held, LIBRARY, TABLES};
-use coven_database::test_support::snapshots::{frames, id, SnapshotFrames};
+use coven_database::test_support::snapshots::{file_after, frames, id, load_files, SnapshotFrames};
 use coven_database::test_support::{self, TestStore};
 use coven_database::test_utils::{LiveSql, TestAuthorship};
 use coven_database::{SnapshotStaging, StoreDatabase};
@@ -111,7 +111,8 @@ async fn fixture(
 }
 
 async fn stage(db: &StoreDatabase, snapshot: &SnapshotFrames) -> Result<SnapshotStaging, DbError> {
-    let mut staging = db.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await?;
+    let mut staging =
+        db.begin_load().await?.stage_snapshot(id(Audience::Store), snapshot.prefix.clone()).await?;
     let mut staged = Ok(());
     for chunk in snapshot.concat().chunks(coven_format::chunks::CHUNK_SIZE) {
         staged = staging.stage(chunk.to_vec()).await;
@@ -210,16 +211,23 @@ fn assert_full(error: &DbError) {
     assert!(error.is_disk_full() && error.is_disk(), "{error:?}");
 }
 
+/// Give `db`'s library a row, so that it stages in temporary tables and its
+/// load copies them to the writer's.
+async fn have_a_row(db: &StoreDatabase) {
+    run(db, "INSERT INTO releases VALUES('had','had',1,2)".into()).await.unwrap();
+}
+
 /// The store that failed a load for a full disk reads and takes writes, has
 /// what it had, and loads once there is room, without a restart. `left` is
 /// the staged records that the full disk refused to remove, which that load
 /// neither reads nor changes.
 async fn goes_on(db: &StoreDatabase, before: Held, left: u64, snapshot: &SnapshotFrames) {
     assert_eq!(Held::of(db), before);
+    let had = releases_held(db);
     run(db, "INSERT INTO releases VALUES('mine','kept',1,2)".into()).await.unwrap();
-    assert_eq!(releases_held(db), 1);
+    assert_eq!(releases_held(db), had + 1);
     stage_and_load(db, snapshot).await.unwrap();
-    assert!(releases_held(db) > 1);
+    assert!(releases_held(db) > had + 1);
     assert_eq!(db.staged_snapshot_records().await.unwrap(), left);
 }
 
@@ -231,6 +239,7 @@ async fn goes_on(db: &StoreDatabase, before: Held, left: u64, snapshot: &Snapsho
 async fn a_staging_that_fills_the_disk_stages_into_the_same_pages_once_there_is_room() {
     let _alone = alone().await;
     let (_store, db, snapshot) = fixture(200, 1000, &schema(), SqliteSettings::default()).await;
+    have_a_row(&db).await;
     let before = Held::of(&db);
     let pages = input_pragma(&db, "temp.page_count");
     on_inputs(&db, &format!("PRAGMA temp.max_page_count={}", pages + 40));
@@ -248,14 +257,75 @@ async fn a_staging_that_fills_the_disk_stages_into_the_same_pages_once_there_is_
     assert_eq!(input_pragma(&db, "temp.page_count"), filled);
     on_inputs(&db, &format!("PRAGMA temp.max_page_count={ROOM}"));
     load(&db, staging, snapshot.prefix.through).await.unwrap();
-    assert_eq!(releases_held(&db), 200);
+    assert_eq!(releases_held(&db), 201);
     db.close().await.unwrap();
 }
 
-/// The install fills the store's database, or its writer's temporary tables.
-async fn an_install_that_allocates_past_the_disk_changes_nothing(database: &str) {
+/// A load of an empty library stages in a file. A disk that fills as staging
+/// writes it, or has no room for it at all, gives its space back with the file.
+async fn a_staging_file_that_fills_the_disk_is_deleted(room: u64) {
     let _alone = alone().await;
     let (_store, db, snapshot) = fixture(200, 1000, &schema(), SqliteSettings::default()).await;
+    let before = Held::of(&db);
+    let full = full_disk::fill(&[DiskFile::Database], room);
+    let error = stage(&db, &snapshot).await.map(drop).unwrap_err();
+    assert_full(&error);
+    assert!(full.refused(DiskFile::Database) > 0);
+    drop(full);
+    test_support::assert_no_staging(&db).await;
+    goes_on(&db, before, 0, &snapshot).await;
+    db.close().await.unwrap();
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_staging_file_that_fills_the_disk_is_deleted;
+    a_staging_file_with_no_room_is_deleted(0);
+    a_staging_file_with_room_for_some_batches_is_deleted(200_000);
+}
+
+/// A load writes nothing to its staging file, for a snapshot of several files
+/// too: with no room for a page of it at the store's COMMIT, the load commits
+/// and the library has its rows.
+#[tokio::test]
+async fn a_load_commits_with_no_room_in_its_staging_file() {
+    let _alone = alone().await;
+    let ids = SequentialIds::new();
+    let (source_store, store) = (TestStore::with_ids(&ids), TestStore::with_ids(&ids));
+    let source = open(&source_store, &schema(), SqliteSettings::default()).await;
+    run(&source, releases(20, 100)).await.unwrap();
+    test_support::library::publish(&source, &[&source]).await;
+    let whole = file_after(&source, 0, 1).await;
+    run(&source, "UPDATE releases SET title='edited' WHERE id='r1'".into()).await.unwrap();
+    test_support::library::publish(&source, &[&source]).await;
+    let files = [whole.clone(), file_after(&source, whole.prefix.through, 2).await];
+    let db = open(&store, &schema(), SqliteSettings::default()).await;
+    let full: Arc<Mutex<Option<FullDisk>>> = Arc::default();
+    let filling = full.clone();
+    db.inspect_writer(|db, _| {
+        db.on_commit_point(move |point| {
+            *filling.lock().unwrap() = match point {
+                CommitPoint::Judged => Some(full_disk::fill(&[DiskFile::Database], 0)),
+                CommitPoint::Committed | CommitPoint::Observed => None,
+            };
+        })
+    });
+    load_files(&db, &files).await.unwrap();
+    db.inspect_writer(|db, _| db.on_commit_point(|_| {}));
+    test_support::library::assert_installed(&source, &db, &[Audience::Store]).await;
+    test_support::assert_no_staging(&db).await;
+    for db in [source, db] {
+        db.close().await.unwrap();
+    }
+}
+
+/// The install fills the store's database, or its writer's temporary tables.
+async fn an_install_that_allocates_past_the_disk_changes_nothing(database: &str, rows: bool) {
+    let _alone = alone().await;
+    let (_store, db, snapshot) = fixture(200, 1000, &schema(), SqliteSettings::default()).await;
+    if rows {
+        have_a_row(&db).await;
+    }
     db.inspect_writer(|db, _| db.test_fill_without_indexes_from(1));
     let before = Held::of(&db);
     // A temporary database a load has used has pages of its own.
@@ -271,8 +341,10 @@ async fn an_install_that_allocates_past_the_disk_changes_nothing(database: &str)
 coven_foundation::test_cases! {
     tokio::test;
     an_install_that_allocates_past_the_disk_changes_nothing;
-    a_full_store_database_fails_the_install_whole("main");
-    a_full_temporary_database_of_the_writer_fails_the_install_whole("temp");
+    a_full_store_database_fails_the_install_whole("main", true);
+    a_full_temporary_database_of_the_writer_fails_the_install_whole("temp", true);
+    a_full_store_database_fails_the_first_install_whole("main", false);
+    a_full_temporary_database_of_the_writer_fails_the_first_install_whole("temp", false);
 }
 
 /// Fill the store's database as the writer passes `point`, and tell when it
@@ -388,6 +460,7 @@ coven_foundation::test_cases! {
 async fn a_temporary_file_with_no_room_fails_the_staging_and_the_install_whole() {
     let _alone = alone().await;
     let (_store, db, snapshot) = fixture(200, 1000, &schema(), SqliteSettings::default()).await;
+    have_a_row(&db).await;
     let before = Held::of(&db);
     on_inputs(&db, "PRAGMA temp.cache_size=50");
     db.inspect_writer(|db, _| db.batch("PRAGMA temp.cache_size=50").unwrap());
@@ -444,6 +517,7 @@ async fn a_sort_file_with_no_room_fails_the_install_whole() {
 async fn a_load_that_committed_succeeds_though_its_staging_cant_be_removed() {
     let _alone = alone().await;
     let (_store, db, snapshot) = fixture(200, 1000, &schema(), SqliteSettings::default()).await;
+    have_a_row(&db).await;
     let staging = stage(&db, &snapshot).await.unwrap();
     on_inputs(&db, "PRAGMA temp.cache_size=50");
     let full: Arc<Mutex<Option<FullDisk>>> = Arc::default();
@@ -462,10 +536,10 @@ async fn a_load_that_committed_succeeds_though_its_staging_cant_be_removed() {
     // The staging's removal runs again as it drops, on a disk still full.
     tokio::time::timeout(HANG_GUARD, db.abandoned_stagings_removed()).await.unwrap();
     drop(full);
-    assert_eq!(releases_held(&db), 200);
+    assert_eq!(releases_held(&db), 201);
     db.inspect_writer(|db, _| db.on_commit_point(|_| {}));
     stage_and_load(&db, &snapshot).await.unwrap();
-    assert_eq!(releases_held(&db), 200);
+    assert_eq!(releases_held(&db), 201);
     db.close().await.unwrap();
 }
 

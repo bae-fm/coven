@@ -2,24 +2,32 @@
 //! snapshot's own (§19.1), by the digest of what a staging wrote and of what
 //! the disk holds, and, for tests, making such damage.
 
-use super::tables::digest;
+use super::tables::{digest, digests};
 #[cfg(any(test, feature = "test-utils"))]
-use super::tables::{StagedRow, StagedRows};
+use super::tables::{StagedRow, StagedRows, StagedTables};
 use super::{Phase, SnapshotStaging};
 use coven_database_base::snapshot_error::{SnapshotError, StagedDigest};
 use coven_database_base::sqlite::StoreSql;
+use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
+use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
 #[cfg(any(test, feature = "test-utils"))]
-use coven_database_domains::staging::snapshot_layout::staged_table_name;
+use coven_database_domains::staging::{snapshot_layout::staged_table_name, staged_tables::filed};
 
-/// Fail with `DamagedDatabase` unless the records the disk holds are the
-/// ones `staging` wrote (§16.2). A staging whose stream hasn't ended
-/// has no digest yet, and the load refuses it.
-pub(super) fn unchanged(db: &StoreSql, staging: &SnapshotStaging) -> Result<(), DbError> {
-    let (Phase::Staged { digest, .. }, Some(tables)) = (&staging.phase, &staging.tables) else {
+/// Fail with `DamagedDatabase` unless the disk has the records that `staging`
+/// wrote, and the columns that it worked out of them (§16.2). A staging whose
+/// stream hasn't ended has no digests yet, and the load refuses it.
+pub(super) fn unchanged(
+    db: &StoreSql,
+    schema: &WriteSchema,
+    layout: &SnapshotLayout,
+    staging: &SnapshotStaging,
+) -> Result<(), DbError> {
+    let (Phase::Staged { digests: staged, .. }, Some(tables)) = (&staging.phase, &staging.tables)
+    else {
         return Ok(());
     };
-    if super::tables::digest(db, tables)? != *digest {
+    if digests(db, schema, layout, tables)? != *staged {
         tracing::warn!("a snapshot's staged records changed on this device since staging");
         return Err(DbError::DamagedDatabase);
     }
@@ -29,7 +37,7 @@ pub(super) fn unchanged(db: &StoreSql, staging: &SnapshotStaging) -> Result<(), 
 /// A failure of a staged snapshot's body carries the digest of its staging
 /// as the failed read left it, for its caller to tell damage on this device
 /// from the snapshot's own (§19.1). When the staging can't be read back,
-/// that failure is the one reported: the input database failed.
+/// that failure is the one reported: this device's disk failed.
 pub(super) fn with_staged_digest(
     db: &StoreSql,
     stagings: &[SnapshotStaging],
@@ -62,50 +70,62 @@ pub enum StagedDamage {
     /// Its first staged row is gone: the records that remain are valid, and
     /// a load finds nothing wrong with them.
     Row,
+    /// The schema's verdict on its first present row in a staging file is
+    /// another one: no record of the snapshot changed.
+    Verdict,
 }
 
-/// Make `damage` to the staging `staging`.
+/// Make `damage` to the staging of `tables` on the connection that has them.
 #[cfg(any(test, feature = "test-utils"))]
-pub(super) fn damage(db: &StoreSql, staging: i64, damage: StagedDamage) -> Result<(), DbError> {
+pub(super) fn damage(
+    db: &StoreSql,
+    layout: &SnapshotLayout,
+    tables: &StagedTables,
+    damage: StagedDamage,
+) -> Result<(), DbError> {
+    let id = tables.id;
+    // One of the staging's tables beside its rows', and the condition on its
+    // rows.
+    let beside = |name: &str| match tables.load {
+        None => (staged_table_name(id, name), "1".to_owned()),
+        Some(_) => (filed("main", name), format!("staging={id}")),
+    };
     let changed = match damage {
         StagedDamage::Record => {
-            let records = staged_table_name(staging, "records");
+            let (records, of) = beside("records");
             db.execute(
                 &format!(
-                    "UPDATE {records} SET record=substr(record,1,1) WHERE (section,position)=(SELECT section,position FROM {records} ORDER BY section,position LIMIT 1)"
+                    "UPDATE {records} SET record=substr(record,1,1) WHERE {of} AND (section,position)=(SELECT section,position FROM {records} WHERE {of} ORDER BY section,position LIMIT 1)"
                 ),
                 [],
             )?
         }
-        StagedDamage::Writes => db.execute(
-            "UPDATE temp._coven_snapshot_writes SET read_through=slot WHERE source=?1",
-            [staging],
-        )?,
-        StagedDamage::Row => {
-            let others: Vec<String> =
-                ["generations", "columns", "listed", "past", "creations", "losses", "records"]
-                    .iter()
-                    .map(|name| {
-                        staged_table_name(staging, name).trim_start_matches("temp.").to_owned()
-                    })
-                    .collect();
-            let rows = db.query(
-                "SELECT name FROM temp.sqlite_schema WHERE type='table' AND name GLOB ?1
-                 ORDER BY rootpage",
-                [format!("_coven_staged_{staging}_*")],
-                |row| row.get::<_, String>(0),
-            )?;
+        StagedDamage::Writes => {
+            let (writes, of) = beside("writes");
+            db.execute(&format!("UPDATE {writes} SET read_through=slot WHERE {of}"), [])?
+        }
+        StagedDamage::Row | StagedDamage::Verdict => {
             let mut changed = 0;
-            for name in rows.into_iter().filter(|name| !others.contains(name)) {
-                let key: String = db.query_row(
-                    "SELECT name FROM pragma_table_info(?1,'temp') WHERE pk=1",
-                    [&name],
-                    |row| row.get(0),
-                )?;
-                let key = sqlive::sql::identifier(&key);
-                let name = format!("temp.{}", sqlive::sql::identifier(&name));
+            for table in &layout.tables {
+                let (rows, of) = match tables.load {
+                    None => (table.staged(id), "1".to_owned()),
+                    Some(_) => (table.filed("main"), format!("{}={id}", table.staging())),
+                };
+                let key = table.column("key");
+                let (change, of) = match damage {
+                    StagedDamage::Verdict => {
+                        let passes = table.passes();
+                        (
+                            format!("UPDATE {rows} SET {passes}=1-{passes}"),
+                            format!("{of} AND {}=1", table.column("present")),
+                        )
+                    }
+                    _ => (format!("DELETE FROM {rows}"), of),
+                };
                 changed = db.execute(
-                    &format!("DELETE FROM {name} WHERE {key}=(SELECT min({key}) FROM {name})"),
+                    &format!(
+                        "{change} WHERE {of} AND {key}=(SELECT min({key}) FROM {rows} WHERE {of})"
+                    ),
                     [],
                 )?;
                 if changed > 0 {
@@ -149,13 +169,25 @@ pub(super) fn removal_failure() -> DbError {
 }
 
 impl crate::StoreDatabase {
-    /// Fail the next removal of the stagings a failed load
-    /// ends, as a disk error would; the stagings keep their records until
-    /// they are dropped (§16.2).
+    /// Fail the next removal of the stagings that a load ends, as a disk error
+    /// would: a staging file stays in the store's directory, and stagings in
+    /// temporary tables keep their records until they are dropped (§16.2).
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn fail_next_staging_removal(&self) -> Result<(), DbError> {
         self.call(|inner| {
-            inner.inputs.fail_removal.store(true, std::sync::atomic::Ordering::SeqCst);
+            inner.inputs.files.faults.removal.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok::<_, DbError>(())
+        })
+        .await
+    }
+
+    /// Have the next load's attach of its staging file refused as `refusal`
+    /// says (§16.2).
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn refuse_next_attach(&self, refusal: crate::AttachRefusal) -> Result<(), DbError> {
+        self.call(move |inner| {
+            *coven_foundation::locks::lock_unpoisoned(&inner.inputs.files.faults.attach) =
+                Some(refusal);
             Ok::<_, DbError>(())
         })
         .await
@@ -165,8 +197,9 @@ impl crate::StoreDatabase {
 impl SnapshotStaging {
     /// The digest of the records it holds now (§19.1).
     pub async fn digest(&self) -> Result<StagedDigest, DbError> {
-        self.id()?;
-        let tables = self.tables.clone().expect("a staging with an id holds its tables");
-        self.database.call(move |inner| inner.inputs.write(|db, _| digest(db, &tables))).await
+        let tables = self.tables()?.clone();
+        self.database
+            .call(move |inner| inner.inputs.on_staging(tables.load, |db| digest(db, &tables)))
+            .await
     }
 }

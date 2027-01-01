@@ -127,6 +127,16 @@ impl Held {
         })
     }
 
+    /// Assert that the two stores have the same schema and rows, naming the table
+    /// whose rows differ.
+    #[track_caller]
+    pub fn assert_same(&self, other: &Self) {
+        assert_eq!(self.schema, other.schema);
+        for (table, rows) in &self.tables {
+            assert_eq!(rows, &other.tables[table], "{table}");
+        }
+    }
+
     /// The rows of each of `tables`.
     pub fn rows(&self, tables: &[&str]) -> Vec<&[Vec<coven_database_base::types::Value>]> {
         tables.iter().map(|table| self.tables[*table].as_slice()).collect()

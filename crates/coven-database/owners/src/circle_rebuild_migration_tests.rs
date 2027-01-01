@@ -1,6 +1,7 @@
 use super::*;
 use crate::database::circle_rebuild::tests::{garden, rebuild_folder, reload_into};
 use crate::database::snapshots::tests::load_stops::{self, Report, Stop};
+use crate::database::StoreDatabase;
 use crate::test_support::library::Held;
 use crate::test_support::migrations::connect;
 use crate::test_support::snapshots::SnapshotFrames;
@@ -632,12 +633,13 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
     }
     let (store, app) = rebuilding_app(&holder, FILL, OldWrites::Drop).await;
     let rebuild = rebuilt_to_the_end(&app, &holder, &marker, &next).await;
+    let load = app.begin_load().await.unwrap();
     let (staging, _) = rebuild
         .export(
             circle_snapshot_id(&holder),
             KeyId(uuid::Uuid::from_u128(7)),
             crate::test_utils::TestAuthorship::key().derive().authorship_hasher(),
-            &app,
+            &load,
         )
         .await
         .unwrap();
@@ -646,7 +648,7 @@ async fn an_exported_circle_loads_as_the_circle_of_the_holder_and_the_rebuild_is
     let store_frames = counted_frames(&holder.db, Audience::Store).await;
     let (store_id, store_prefix, store_input) = store_frames.input();
     let store_staging =
-        crate::test_utils::stage_plaintext(&app, store_id.clone(), store_prefix, store_input)
+        crate::test_utils::stage_plaintext(&load, store_id.clone(), store_prefix, store_input)
             .await
             .unwrap();
     install(&app, &holder, &marker, &next, (store_id, store_staging), staging).await;
@@ -683,19 +685,20 @@ async fn install_garden(app: &StoreDatabase, stop: Option<(&Report, Stop)>) -> S
         holder.db.receive(write.clone().into()).await.unwrap();
     }
     let rebuild = rebuilt_to_the_end(app, &holder, &marker, &next).await;
+    let load = app.begin_load().await.unwrap();
     let (staging, _) = rebuild
         .export(
             circle_snapshot_id(&holder),
             KeyId(uuid::Uuid::from_u128(7)),
             crate::test_utils::TestAuthorship::key().derive().authorship_hasher(),
-            app,
+            &load,
         )
         .await
         .unwrap();
     let (store_id, store_prefix, store_input) =
         counted_frames(&holder.db, Audience::Store).await.input();
     let body = store_input.into_inner();
-    let mut store_staging = app.stage_snapshot(store_id.clone(), store_prefix).await.unwrap();
+    let mut store_staging = load.stage_snapshot(store_id.clone(), store_prefix).await.unwrap();
     let (first, rest) = body.split_at(body.len() / 2);
     store_staging.stage(first.to_vec()).await.unwrap();
     if let Some((report, stop)) = stop {
@@ -821,12 +824,13 @@ async fn a_failed_export_leaves_no_folder_and_no_staged_records() {
     let (store, app) = rebuilding_app(&holder, FILL, OldWrites::Drop).await;
     let rebuild = rebuilt_to_the_end(&app, &holder, &marker, &next).await;
     app.damage_staged_finishes(crate::StagedDamage::Writes, 1).await.unwrap();
+    let load = app.begin_load().await.unwrap();
     let error = rebuild
         .export(
             circle_snapshot_id(&holder),
             KeyId(uuid::Uuid::from_u128(7)),
             crate::test_utils::TestAuthorship::key().derive().authorship_hasher(),
-            &app,
+            &load,
         )
         .await
         .err()
@@ -850,7 +854,8 @@ async fn an_export_whose_staging_finds_the_disk_full_ends_with_the_full_disk() {
     }
     let (store, app) = rebuilding_app(&holder, FILL, OldWrites::Drop).await;
     let rebuild = rebuilt_to_the_end(&app, &holder, &marker, &next).await;
-    // No room for the staging's temporary tables.
+    // A library with rows, and no room for the staging's temporary tables.
+    run(&app, "INSERT INTO notes VALUES('n1','alpha')".into()).await;
     app.inspect_connections(|connection| {
         let file: String = connection
             .query_row("SELECT file FROM pragma_database_list WHERE name='main'", [], |r| r.get(0))
@@ -859,11 +864,12 @@ async fn an_export_whose_staging_finds_the_disk_full_ends_with_the_full_disk() {
             connection.batch("PRAGMA temp.max_page_count=1").unwrap();
         }
     });
+    let load = app.begin_load().await.unwrap();
     let export = rebuild.export(
         circle_snapshot_id(&holder),
         KeyId(uuid::Uuid::from_u128(7)),
         crate::test_utils::TestAuthorship::key().derive().authorship_hasher(),
-        &app,
+        &load,
     );
     let error = tokio::time::timeout(coven_foundation::clock::HANG_GUARD, export)
         .await

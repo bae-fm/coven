@@ -1,6 +1,9 @@
 use super::*;
+use crate::snapshots::snapshot_install::{create_tables, drop_tables};
+use crate::snapshots::snapshot_preparation::StagedIn;
 use crate::test_support::AppStore;
 use coven_database_base::{RowIdentity, SyncedTable};
+use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
 
 const SCHEMA: &str = "
 CREATE TABLE c(id TEXT NOT NULL PRIMARY KEY, audience TEXT NOT NULL,
@@ -54,8 +57,8 @@ fn a_key_of_two_audiences_takes_each_rows_own_verdict() {
     let declared = SyncedTable::new("c", RowIdentity::IndependentUuid).audience_column("audience");
     let store = AppStore::open(vec![declared], SCHEMA);
     store.on_writer(|db, _| {
-        create_tables(db, &store.schema).unwrap();
         let layout = SnapshotLayout::new(&store.schema);
+        create_tables(db, &store.schema, &layout, StagedIn::Temporary).unwrap();
         let table = layout.table("c");
         // `low` is below `high`, 3, in a row that passes.
         for (key, audience, low, title) in [
@@ -67,7 +70,7 @@ fn a_key_of_two_audiences_takes_each_rows_own_verdict() {
             (3, CIRCLE, 1, "Circle Three"),
         ] {
             add(db, table, key, audience, low, title);
-            judge_rows(db, &store.schema, table).unwrap();
+            judge(db, &store.schema, Unjudged::installed(table)).unwrap();
         }
         let judged = db
             .query(
@@ -102,7 +105,7 @@ fn a_key_of_two_audiences_takes_each_rows_own_verdict() {
                 (vec![3], false, true, slug("circle three")),
             ]
         );
-        drop_tables(db, &store.schema).unwrap();
+        drop_tables(db, &layout, StagedIn::Temporary, &[]).unwrap();
     });
 }
 
@@ -113,12 +116,12 @@ fn a_batch_without_generated_columns_passes_and_keeps_earlier_verdicts() {
     let declared = SyncedTable::new("c", RowIdentity::IndependentUuid).audience_column("audience");
     let store = AppStore::open(vec![declared], &SCHEMA.replace(GENERATED, ""));
     store.on_writer(|db, _| {
-        create_tables(db, &store.schema).unwrap();
         let layout = SnapshotLayout::new(&store.schema);
+        create_tables(db, &store.schema, &layout, StagedIn::Temporary).unwrap();
         let table = layout.table("c");
         for (key, low) in [(1, 5), (2, 1)] {
             add(db, table, key, "store", low, "Title");
-            judge_rows(db, &store.schema, table).unwrap();
+            judge(db, &store.schema, Unjudged::installed(table)).unwrap();
         }
         let verdicts = db
             .query(
@@ -133,6 +136,6 @@ fn a_batch_without_generated_columns_passes_and_keeps_earlier_verdicts() {
             )
             .unwrap();
         assert_eq!(verdicts, [false, true]);
-        drop_tables(db, &store.schema).unwrap();
+        drop_tables(db, &layout, StagedIn::Temporary, &[]).unwrap();
     });
 }

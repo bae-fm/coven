@@ -377,11 +377,12 @@ pub async fn reload<R: std::io::Read, W>(
     writes: Vec<DownloadedWriteStream<W>>,
     authorship: std::sync::Arc<dyn coven_database_domains::Authorship>,
 ) -> coven_database_transactions::SnapshotReload<crate::SnapshotStaging, DownloadedWriteStream<W>> {
+    let load = db.begin_load().await.unwrap();
     let mut staged = Vec::new();
     for (id, prefix, input) in snapshots {
         let covers = prefix.through;
         let snapshot =
-            crate::test_utils::stage_plaintext(db, id.clone(), prefix, input).await.unwrap();
+            crate::test_utils::stage_plaintext(&load, id.clone(), prefix, input).await.unwrap();
         staged.push((id, covers, snapshot));
     }
     let (applied, state, boundaries) = db.inspect_writer(|db, _| {

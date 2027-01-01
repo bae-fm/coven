@@ -254,7 +254,7 @@ async fn an_install_stopped_by_the_device_leaves_the_circle_waiting(stop: Stop) 
     for circle in circles {
         assert!(!record(&ben, circle).await.is_some_and(|record| record.keeps_audience_back()));
     }
-    assert_eq!(ben.database().staged_snapshot_records().await.unwrap(), 0);
+    coven_database::test_support::assert_no_staging(ben.database()).await;
 
     ben.database().inspect_writer(|db, _| {
         db.on_test_point(|_, _| {});

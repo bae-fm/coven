@@ -156,7 +156,7 @@ which takes the file's path and the name by which the host's SQL calls the
 database, and detaches it with `HostSql::detach`. SQLite refuses to attach a
 database in a transaction, and to detach one in a transaction that has read it.
 SQLite begins each write transaction on every database that the connection has,
-so a write waits for another connection that reads or writes the attached file.
+so a write waits for another connection that writes the attached file.
 So coven attaches a file only for the transaction that reads it. Live queries and the
 capture of a write see the main database alone.
 

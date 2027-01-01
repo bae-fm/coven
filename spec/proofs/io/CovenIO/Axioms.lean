@@ -246,6 +246,15 @@ import CovenIO
 #print axioms CovenIO.Reread.unchecked_load_installs_damage
 #print axioms CovenIO.Reread.checked_load_fails_damage
 #print axioms CovenIO.Reread.read_back_digest_installs_damage
+#print axioms CovenIO.Reread.computed_load_reads_staged
+#print axioms CovenIO.Reread.computed_load_fails_damage
+#print axioms CovenIO.Reread.whole_digest_never_refuses
+#print axioms CovenIO.Reread.records_digest_refuses
+#print axioms CovenIO.Reread.kept_rows_digest_blames_disk
+#print axioms CovenIO.Reread.every_row_digest_refuses
+#print axioms CovenIO.EmptyLoad.judged_load_agrees
+#print axioms CovenIO.EmptyLoad.stale_judgment_keeps_row
+#print axioms CovenIO.EmptyLoad.stale_judgment_repeats_key
 #print axioms CovenIO.Reread.waited_forget_reads_afresh
 #print axioms CovenIO.Reread.refused_read_stays_refused
 #print axioms CovenIO.Reread.early_forget_strands

@@ -311,3 +311,29 @@ pub async fn until_waiting<F: std::future::Future>(
 pub fn local_device(database: &crate::StoreDatabase) -> coven_foundation::id_source::DeviceId {
     database.local_device().unwrap()
 }
+
+/// Nothing is left of any staging of `database`: no record, no file, and no
+/// database attached to the writer.
+pub async fn assert_no_staging(database: &crate::StoreDatabase) {
+    assert_eq!(database.staged_snapshot_records().await.unwrap(), 0);
+    let attached = database.inspect_writer(|db, _| {
+        db.query("SELECT name,file FROM pragma_database_list WHERE name!='temp'", [], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+    });
+    let [(_, main)] = attached.as_slice() else { panic!("the writer has {attached:?}") };
+    let directory = std::path::Path::new(main).parent().unwrap();
+    assert_eq!(staging_files_in(directory), [""; 0]);
+}
+
+/// The names of the staging files in the store at `directory` (§16.2).
+pub fn staging_files(directory: &StoreDir) -> Vec<String> {
+    staging_files_in(directory.staging_database_path(0).parent().unwrap())
+}
+
+fn staging_files_in(folder: &std::path::Path) -> Vec<String> {
+    let entries = std::fs::read_dir(folder).unwrap();
+    let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    names.filter(|name| name.starts_with("snapshots-")).collect()
+}

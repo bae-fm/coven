@@ -1,5 +1,7 @@
 //! The decoder's oracle reads only identities carried by this snapshot.
 
+use crate::staging::snapshot_layout::staged_table_name;
+use crate::staging::staged_tables::declarations;
 use coven_database_base::snapshot_error::{invalid, SnapshotError};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_encoding::{counter, decoded, encoded, slot_counter};
@@ -18,9 +20,11 @@ use std::collections::{BTreeMap, BTreeSet};
 /// their headers or supplying additional oracle entries.
 pub struct SnapshotMetadata<'a> {
     database: &'a StoreSql,
-    /// The snapshot staged under this number on the input connection, or 0
-    /// for the one snapshot a loading transaction installs at a time.
-    source: i64,
+    /// The table of the applied writes: a staging's, or the one of the
+    /// snapshot that a loading transaction installs.
+    table: String,
+    /// The statement that reads one write of it, by its id.
+    one: String,
     /// The applied writes read so far, so a decoder naming the same writes
     /// in many records reads each once. A staged write never changes. This
     /// holds at most the snapshot's writes, a few counters each; staging
@@ -28,52 +32,76 @@ pub struct SnapshotMetadata<'a> {
     read: RefCell<BTreeMap<WriteId, AppliedWrite>>,
 }
 
-/// The applied writes of the snapshot staged as `?1`, as [`applied`] reads
-/// them.
-pub const STAGED_WRITES: &str = "SELECT device,number,timestamp,read_through,slot,schema_version FROM temp._coven_snapshot_writes WHERE source=?1";
+/// The applied writes of the snapshot that a loading transaction installs.
+const INSTALLING: &str = "temp._coven_snapshot_writes";
 
-/// Keep an applied write with the snapshot staged as `?1`; the values after it
-/// are the write's, as [`stored`] gives them.
-pub const STAGE_WRITE: &str = "INSERT INTO temp._coven_snapshot_writes(source,device,number,timestamp,read_through,slot,schema_version) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT DO NOTHING";
+/// The columns of a table of applied writes: each one's name and what follows
+/// it in the declaration. Their order is that of the values [`stored`] gives
+/// and [`applied`] reads.
+pub(crate) const COLUMNS: &[(&str, &str)] = &[
+    ("device", "BLOB NOT NULL"),
+    ("number", "BLOB NOT NULL"),
+    ("timestamp", "BLOB NOT NULL"),
+    ("read_through", "BLOB NOT NULL"),
+    ("slot", "BLOB NOT NULL"),
+    ("schema_version", "INTEGER NOT NULL"),
+];
 
-/// The source of the snapshot a loading transaction is installing.
-pub const INSTALLING: i64 = 0;
-
-/// Create the table of staged snapshots' applied writes, in the connection's
-/// temporary storage.
-pub fn create_table(db: &StoreSql) -> Result<(), DbError> {
-    Ok(db.batch("CREATE TEMP TABLE _coven_snapshot_writes(source INTEGER NOT NULL,device BLOB NOT NULL,number BLOB NOT NULL,timestamp BLOB NOT NULL,read_through BLOB NOT NULL,slot BLOB NOT NULL,schema_version INTEGER NOT NULL,PRIMARY KEY(source,device,number)) WITHOUT ROWID")?)
+/// The names of [`COLUMNS`], in their order.
+fn names() -> String {
+    COLUMNS.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(",")
 }
 
-/// Forget the applied writes of the snapshot staged as `source`.
-pub fn remove(db: &StoreSql, source: i64) -> Result<(), DbError> {
-    db.execute("DELETE FROM temp._coven_snapshot_writes WHERE source=?1", [source])?;
-    Ok(())
+/// The applied writes in `table`, in the order of their ids, as [`applied`]
+/// reads them.
+fn writes(table: &str) -> String {
+    format!("SELECT {} FROM {table} ORDER BY device,number", names())
+}
+
+/// The applied writes of the snapshot staged as `staging`, as [`applied`] reads
+/// them.
+pub fn staged_writes(staging: i64) -> String {
+    writes(&staged_table_name(staging, "writes"))
+}
+
+/// Create the table of the applied writes of the snapshot that a loading
+/// transaction installs.
+pub fn create_table(db: &StoreSql) -> Result<(), DbError> {
+    Ok(db.batch(&format!(
+        "CREATE TABLE {INSTALLING}({},PRIMARY KEY(device,number)) WITHOUT ROWID",
+        declarations(COLUMNS)
+    ))?)
 }
 
 impl<'a> SnapshotMetadata<'a> {
-    /// The applied writes' metadata on `database`.
+    /// The applied writes of the snapshot that the loading transaction on
+    /// `database` installs.
     pub fn new(database: &'a StoreSql) -> Self {
-        Self::staged(database, INSTALLING)
+        Self::of(database, INSTALLING.to_owned())
     }
 
-    /// The applied writes of the snapshot staged as `source` (§16.2).
-    pub fn staged(database: &'a StoreSql, source: i64) -> Self {
-        Self { database, source, read: RefCell::new(BTreeMap::new()) }
+    /// The applied writes of the snapshot staged as `staging` (§16.2).
+    pub fn staged(database: &'a StoreSql, staging: i64) -> Self {
+        Self::of(database, staged_table_name(staging, "writes"))
+    }
+
+    fn of(database: &'a StoreSql, table: String) -> Self {
+        let one = format!("SELECT {} FROM {table} WHERE device=?1 AND number=?2", names());
+        Self { database, table, one, read: RefCell::new(BTreeMap::new()) }
     }
 
     /// Keep `write`'s metadata, which another file of the snapshot may have
     /// given already. One that differs from what the device keeps is refused.
     pub fn put(&self, write: &AppliedWrite) -> Result<(), DbError> {
         crate::merge::write_commit::retain_metadata(self.database, write)?;
-        self.stage(write)
-    }
-    /// Keep `write`'s metadata with a snapshot being staged, whose decoder
-    /// refuses a repeated write.
-    pub fn stage(&self, write: &AppliedWrite) -> Result<(), DbError> {
-        let source = ToSqlOutput::from(self.source);
-        let values = std::iter::once(source).chain(stored(write)?);
-        self.database.execute(STAGE_WRITE, params_from_iter(values))?;
+        self.database.execute(
+            &format!(
+                "INSERT INTO {}({}) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT DO NOTHING",
+                self.table,
+                names()
+            ),
+            params_from_iter(stored(write)?),
+        )?;
         Ok(())
     }
 
@@ -104,8 +132,8 @@ impl<'a> SnapshotMetadata<'a> {
             return Ok(Some(write.clone()));
         }
         let row = self.database.query(
-            &format!("{STAGED_WRITES} AND device=?2 AND number=?3"),
-            params![self.source, id.device, id.number.to_be_bytes().as_slice()],
+            &self.one,
+            params![id.device, id.number.to_be_bytes().as_slice()],
             applied,
         )?;
         let write = row.into_iter().next();
@@ -122,8 +150,11 @@ impl<'a> SnapshotMetadata<'a> {
         Ok(self
             .database
             .query(
-                "SELECT number FROM temp._coven_snapshot_writes WHERE source=?1 AND device=?2 ORDER BY number DESC LIMIT 1",
-                params![self.source, device],
+                &format!(
+                    "SELECT number FROM {} WHERE device=?1 ORDER BY number DESC LIMIT 1",
+                    self.table
+                ),
+                [device],
                 |r| counter(r.get(0)?),
             )?
             .pop())
@@ -139,11 +170,7 @@ impl<'a> SnapshotMetadata<'a> {
     /// each device's number order, the latest stamp so far answers its
     /// earlier writes. This holds the snapshot's writes, a few counters each.
     pub fn validate(&self, covers: u64) -> Result<(), DbError> {
-        let writes = self.database.query(
-            &format!("{STAGED_WRITES} ORDER BY device,number"),
-            [self.source],
-            applied,
-        )?;
+        let writes = self.database.query(&writes(&self.table), [], applied)?;
         let mut by_slot: Vec<(u64, Timestamp)> =
             writes.iter().map(|write| (write.slot.get(), write.timestamp)).collect();
         by_slot.sort_unstable();
@@ -182,7 +209,7 @@ impl<'a> SnapshotMetadata<'a> {
     }
 }
 
-/// The values of `write` in the columns that [`STAGED_WRITES`] selects.
+/// The values of `write` in [`COLUMNS`].
 pub fn stored(write: &AppliedWrite) -> Result<[ToSqlOutput<'static>; 6], DbError> {
     let bytes = |bytes: Vec<u8>| ToSqlOutput::Owned(bytes.into());
     Ok([
@@ -195,8 +222,7 @@ pub fn stored(write: &AppliedWrite) -> Result<[ToSqlOutput<'static>; 6], DbError
     ])
 }
 
-/// An applied write as `_coven_snapshot_writes` holds it, selected as
-/// [`STAGED_WRITES`] selects it.
+/// The applied write in a row of [`COLUMNS`].
 pub fn applied(r: &sqlive::rusqlite::Row<'_>) -> sqlive::rusqlite::Result<AppliedWrite> {
     Ok(AppliedWrite {
         id: WriteId { device: r.get::<_, DeviceId>(0)?, number: counter(r.get(1)?)? },

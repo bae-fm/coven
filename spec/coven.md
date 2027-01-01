@@ -6753,9 +6753,11 @@ everything is encrypted.
   2. streaming each of the floor's snapshots the member reads, the store's
      first and then each circle's, counted in the snapshot's bytes. Its rows
      are staged as they arrive, so streaming and staging are one step;
-  3. installing their rows, counted in tables. Installing passes over each
-     snapshot's tables twice: it copies their rows and writes their merge
-     records. Each pass counts each table once;
+  3. installing their rows, counted in tables. Into a library with no rows,
+     which a new phone's is, installing passes over each snapshot's tables
+     once, to write their merge records. Into a library with rows it passes
+     over them twice, since it copies their rows first (§16.2). Each pass
+     counts each table once;
   4. applying, in that same transaction, the slots from the snapshots'
      coverage to the common target (§16.5), counted in slots;
   5. reading the slots after the target, counted in slots;
@@ -7947,12 +7949,12 @@ Ana's new laptop restores the Household store, whose snapshot is one file. That
 file is 100 MB. The laptop reads its body as one stream, after the prefix, and
 keeps none of its sealed bytes. As each 64 KiB chunk arrives, the laptop adds it
 to the hash and opens it. It decodes and checks the records on up to four
-threads, 1 MiB of plaintext at a time, and stages each such batch in
-`inputs.db`'s temporary storage in a transaction of its own. Nothing reads the
-staged records until the whole body has arrived and checks out: the announced
-hash, then the signature and the prefix. Without this, the laptop would hold the
-whole body, and then every decoded record, at once, and a body larger than the
-64 MiB a device sets aside for bytes read from storage could never load.
+threads, 1 MiB of plaintext at a time, and stages each such batch on its disk in
+a transaction of its own. Nothing reads the staged records until the whole body
+has arrived and checks out: the announced hash, then the signature and the
+prefix. Without this, the laptop would hold the whole body, and then every
+decoded record, at once, and a body larger than the 64 MiB a device sets aside
+for bytes read from storage could never load.
 
 On iCloud, reading any byte of a part moves the whole 8 MiB part (Appendix
 E.1), so the prefix's two range requests and the body's stream would each move
@@ -7963,25 +7965,79 @@ where the part ends. Every part then moves once. Ana's 100 MB store snapshot
 on iCloud would otherwise move up to 16 MiB more than its size, and a snapshot
 of up to 8 MiB, held whole in its record, up to three times its size.
 
+**Where the staged records wait.** The library on Ana's new laptop is empty: it
+has no merge records, lost values or unsent writes, no published rows kept
+beside unsent ones, and no row in the app's synced tables. The laptop stages
+every file of the snapshot into one database file in the store's folder, the
+*staging file*, and the load reads the rows there. Coven names the file
+`snapshots-`, a number and `.db`, as in `snapshots-2.db`. Ben's laptop has rows
+when it reloads (§16.5). It stages in `inputs.db`'s temporary storage. Its load
+copies each staged row to the writer, and works out which rows are new, which
+changed and which are gone. An empty library needs neither. For a library of
+20,000,000 rows, the copy, that work and dropping the staged tables took 146 of
+the 429 seconds that the load took.
+
+The app can write while the laptop stages, which takes minutes for a large
+store. So the load looks for rows once more when it has the writer, and no other
+write can come between. Say Ana adds a note while her new laptop restores. The
+load then goes on as Ben's does, and reads the staged records through the
+connection that staged them, with no second download. A load that went by what
+the library had as staging began could keep a row that the snapshot doesn't have
+([`stale_judgment_keeps_row`](proofs/io/CovenIO/EmptyLoad.lean)), or put a second
+row at one key
+([`stale_judgment_repeats_key`](proofs/io/CovenIO/EmptyLoad.lean)).
+
+A connection of its own writes the staging file. It has the app's functions and
+collations, because it works out what the app's tables will store for each
+record: each default, each generated column, and whether the row passes the
+table's CHECKs. The input database's connection has none of these, so for Ben's
+laptop the writer works them out in its copies. The writer attaches the staging
+file as the load begins, and detaches it once the load's transaction has ended.
+If the writer attached the file any earlier, each of the app's writes would wait
+for the batch that is staging, since SQLite's `BEGIN IMMEDIATE` begins a write
+on each attached database.
+
+On an iPhone the app can choose a protection class with which a locked phone
+goes on reading an open file and refuses to open a closed one (§3). The staging
+connection has the file open. If Ana's phone is locked as the load begins, the
+writer can't attach the file, and the load reads the records through the staging
+connection, as when she had added a note. When attaching fails for another
+reason, the load fails.
+
+The load writes nothing to the staging file. With a WAL, SQLite doesn't commit
+two database files as one, so a full disk could refuse the change to the staging
+file after the library had committed, and the load would report a failure for a
+library that has the snapshot.
+
+Coven deletes the staging file once: when the last of its stagings ends and no
+load took them, when the load returns, whether it committed or failed, or when
+the store closes, before it releases the store's lock. A crash leaves the file.
+The next open that can write deletes it once it has the store's lock, and a
+read-only open leaves it. No open reads the records that an earlier one staged,
+so coven never syncs the file to the disk. The file takes the protection class
+of the store's folder, as the store's database does (§3). Each load's file has a
+new number, so a file that could not be deleted stops no later load.
+
 Each record is staged as the fields loading needs, so loading never decodes it
 again. A row's merge record becomes one row of a table for the row's table, with
 a column for each of its values, its cells' setters and their references'
 parents, sorted by the row's key. The entries of past changes and of past
 references, the creations and the lost values have tables of their own, sorted
 by row. Only the few records loading handles one at a time keep their frames:
-lost values, write evidence, history and claims. Checks that need nothing but the schema run as
-each record stages; the first record that fails one is remembered, and loading
-refuses the body with that reason when it reaches that record's section, as it
-would had it met the record there. Loading copies each staged row to the writer
-once, judges the copies by their tables' schemas in SQL, and writes the merge
-records from them a table at a time. The slots after the snapshot and the
-device's unsent writes then apply over those merge records, reading a row's
-values from its copy. Once the removal rules have run, loading checks that the
-cells of the rows they don't reach are what SQLite stores (§16.5). Loading drops
-the staging's tables once the load has committed. A record stages with one
-statement and copies with one;
-reading the records back one at a time and writing each row's merge records
-through the merge took 32 statements a row for Ana's library.
+lost values, write evidence, history and claims. Checks that need nothing but
+the schema run as each record stages; the first record that fails one is
+remembered, and loading refuses the body with that reason when it reaches that
+record's section, as it would had it met the record there. SQL judges each row
+by its table's schema: in the staging file as the row stages, or in the writer's
+copy of it. Loading writes the merge records from the judged rows a table at a
+time. The slots after the snapshot and the device's unsent writes then apply
+over those merge records, reading a row's values from the staging file or the
+copy. Once the removal rules have run, loading checks that the cells of the rows
+they don't reach are what SQLite stores (§16.5). Loading removes the staged
+records once the load has committed. A record stages with one statement, and
+copies with one where it is copied; reading the records back one at a time and
+writing each row's merge records through the merge took 32 statements a row for
+Ana's library.
 
 **Several threads decode a batch, and one writes it.** A connection runs one
 statement at a time, and decoding and checking a batch takes one core about as
@@ -8024,17 +8080,24 @@ agree before the laptop refuses it (§19.1), could differ
   reported, and the next attempt reads the body again from its start. So does a
   failed load: staging a snapshot and loading it are one operation, which ends
   with the load whether it commits or fails, and a reload that needs the
-  snapshot again stages it afresh. Staged records belong to the connection, so a
-  restart finds none.
-- **Removing the staged records can fail on a full disk too.** SQLite writes
-  staged records to temporary files. When the disk has no room for them, the
-  call fails with `DiskFull` (§19.1). Coven then removes the records, and when
-  that fails as well, it tries once more as the call ends. A load that has
-  committed still succeeds (§16.5). When both removals fail, the tables stay
-  until the store closes, and no load reads them: each staging has tables of
-  its own. SQLite keeps the pages of a dropped temporary table in its
-  temporary file and fills them with the next table, so the app gets that
-  disk space back only when it closes the store.
+  snapshot again stages it afresh. No load reads the records that an earlier
+  open of the store staged: temporary tables go with their connection, and the
+  next open that can write deletes a staging file that a crash left.
+- **Removing the staged records can fail too.** When the disk has no room for
+  staged records, the call fails with `DiskFull` (§19.1), and coven removes the
+  records. A load that has committed still succeeds when the removal after it
+  fails, and coven logs that failure (§16.5). After a load that failed, the call
+  reports the failed removal beside the load's own error. Detaching the staging
+  file from the writer can fail as well, and coven reports that in the same way.
+  - *The staging file.* Deleting it gives its space back at once. A file that
+    could not be deleted stays until the next open that can write, and no load
+    reads it.
+  - *Temporary tables.* When dropping them fails, coven tries once more as the
+    call ends. When both fail, the tables stay until the store closes, and no
+    load reads them: each staging has tables of its own. SQLite keeps the pages
+    of a dropped temporary table in its temporary file and fills them with the
+    next table, so the app gets that disk space back only when it closes the
+    store.
 - **Staging ends with a digest of its records, and the load compares it.**
   Records on this device's disk can change after they are staged, to others
   that are still valid, which no check of the records would notice. Staging
@@ -8050,6 +8113,19 @@ agree before the laptop refuses it (§19.1), could differ
   ([`checked_load_fails_damage`](proofs/io/CovenIO/Reread.lean)). A digest that
   staging read back from the disk as it ended would miss a row lost before then
   ([`read_back_digest_installs_damage`](proofs/io/CovenIO/Reread.lean)).
+- **What coven works out has a digest of its own.** A row of a staging file also
+  has its defaults, its generated columns and the schema's verdict, and damage
+  to one of them would change what the load installs. The load compares their
+  digest too, and a difference fails it with `DamagedDatabase`
+  ([`computed_load_fails_damage`](proofs/io/CovenIO/Reread.lean)). Two stagings
+  of one snapshot can work out different values: a column whose default is
+  `CURRENT_TIMESTAMP` gets another time. A refusal needs two stagings with one
+  digest (§19.1), so one digest over the records and these values would keep the
+  device from ever refusing a bad snapshot
+  ([`whole_digest_never_refuses`](proofs/io/CovenIO/Reread.lean)). The digest of
+  the records is the same in a staging file and in temporary tables, since the
+  two stagings that a refusal compares can be one of each: Ana can add her note
+  between them.
 - **Reading only the history.** A device that needs only a store snapshot's
   original slots and claims, to authenticate the floor (§16.4) or settle a claim
   (§5.3), reads each file the same way and stages nothing.
@@ -8464,10 +8540,12 @@ with its new name, and track 8's deletion, from the second file, and each other
 track from the first.
 
 A row of a renamed table can have records under two names, and the load picks
-the file for each name by itself. The load compares the lists alone: it deletes
-from each staging the records of the rows that a file reaching further lists. So
-its extra work grows with the rows that the newer files list, and not with those
-of the whole file.
+the file for each name by itself. The load compares the lists alone. From
+temporary tables it deletes the records of the rows that a file reaching further
+lists. It writes nothing to a staging file (§16.2). There it puts the keys of
+those rows in a temporary table, and its reads of the staged records leave them
+out. So its extra work grows with the rows that the newer files list, and not
+with those of the whole file.
 
 The load takes the applied writes, the columns, the evidence and the history of
 each of the files. It refuses the snapshot when two files have different entries
@@ -13243,11 +13321,15 @@ read, never a refusal.
   Ben's laptop staged while his reload reads its slots: that reload fails, and
   his next one loads the snapshot
   ([`refusal_judges_stored`](proofs/io/CovenIO/Reread.lean), with the two
-  stagings as its reads). A failed check ends its staging (§16.2), and when
-  removing the staging fails too, that failure is this device's and says nothing
-  about the snapshot's bytes: the check is judged as it would be alone, and the
-  call fails with its outcome, a refusal or `DamagedDatabase`, and the failed
-  removal beside it.
+  stagings as its reads). The digest that is compared covers each record of the
+  file, also those of rows that a later file of the snapshot replaces (§16.5).
+  Without those rows it would never be the second staging's, and the device
+  would take the snapshot's own fault for damage to its disk
+  ([`kept_rows_digest_blames_disk`](proofs/io/CovenIO/Reread.lean)). A failed
+  check ends its staging (§16.2), and when removing the staging fails too, that
+  failure is this device's and says nothing about the snapshot's bytes: the
+  check is judged as it would be alone, and the call fails with its outcome, a
+  refusal or `DamagedDatabase`, and the failed removal beside it.
 - A file's cached copy is kept only once it checked (§17.8), so a cached header
   or chunk that fails its check changed on this device, and says nothing about
   the stored file. Coven fetches those bytes from storage, judges them as any
@@ -14905,18 +14987,20 @@ OneDrive's metadata fetches and rechecks (§20.5), a container-existence check.
 - **Loading a snapshot holds one chunk and one batch.** While each of its files
   streams, a device keeps one chunk of sealed bytes, one batch of opened
   plaintext (1 MiB) and that batch's decoded records in memory, which take a few
-  times the batch's size. The staged records wait in
+  times the batch's size. The staged records of an empty library wait in the
+  staging file (§16.2), and the connection that writes it keeps the pages of one
+  batch in memory until the batch commits. Those of a library with rows wait in
   `inputs.db`'s temporary tables, which spill to a file once the connection's
   cache, about 2 MB, fills, on Android too, where the app names the folder
-  (api.md E1). Installing reads each staged row back once, to copy it to the
-  writer; everything after that is SQL over the copies, and it holds in memory
-  only the rows the removal rules reach (§16.5). When coven makes an index after
-  its rows (§16.5), SQLite sorts the entries on four helper threads if the app
-  leaves `threads` unset, and on the app's number if the app sets one. Each
-  thread, and the one that reads the rows, sorts up to a cache's worth of
-  entries in memory, about 2 MB, and writes the rest to a temporary file. Only a
-  store snapshot's original slots and claims, and the write evidence a snapshot
-  carries, are held whole (§16.2).
+  (api.md E1). From there installing reads each staged row back once, to copy it
+  to the writer. Everything else is SQL over the staging file or the copies, and
+  it holds in memory only the rows the removal rules reach (§16.5). When coven
+  makes an index after its rows (§16.5), SQLite sorts the entries on four helper
+  threads if the app leaves `threads` unset, and on the app's number if the app
+  sets one. Each thread, and the one that reads the rows, sorts up to a cache's
+  worth of entries in memory, about 2 MB, and writes the rest to a temporary
+  file. Only a store snapshot's original slots and claims, and the write
+  evidence a snapshot carries, are held whole (§16.2).
 - **A snapshot's files don't grow without end.** A device whose next file would
   take them past two rows for each of the audience's records writes a whole file
   instead (§16.2). Two devices that announce at once can pass that until one of
@@ -18208,6 +18292,8 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A file's cached copy is kept only once it checked, and only the stored bytes pass an authenticated check, so the stored bytes pass: a file whose cached copy fails its check is never refused, and a copy that passes applies with no read of storage; refused on the copy, a file whose stored bytes pass is refused | `cached_stored_passes`, `damaged_copy_never_refused`, `passing_copy_applies`, `copy_once_refuses_honest` | `proofs/io/CovenIO/Reread.lean` | §17.8, §19.1 |
 | A snapshot, read once and kept nowhere whole, is judged at once when its digest is the announced one, and otherwise refused as not the announced snapshot only when a second read's digest is the first's: a refusal is then a verdict on what storage holds, and an honestly stored snapshot that passes is never refused; refused as soon as its digest differs, one fault makes it not the announced one | `announced_refusal_judges_stored`, `honest_announced_never_refused`, `digest_once_refuses_honest`, `announced_fault_recovers` | `proofs/io/CovenIO/Reread.lean` | §19.1 |
 | *Body.* A load reads only the records staging wrote, and reads them whenever the disk kept them; records that changed on this device to valid ones install as the snapshot without the comparison with the digest of what staging wrote, and fail the load with it, whether they changed before staging ended or after; compared with a digest read back from the disk as staging ends, records that changed before that install too | `checked_load_reads_staged`, `intact_load_reads_staged`, `unchecked_load_installs_damage`, `checked_load_fails_damage`, `read_back_digest_installs_damage` | `proofs/io/CovenIO/Reread.lean` | §16.2 |
+| *Body.* A load from a staging file reads only the records that staging wrote and the values that it worked out from them, and damage to either fails it; a digest over both can differ between two stagings of one snapshot and refuses none, where the digest of the records alone refuses a bad one; a digest that leaves out the rows that a later file replaces takes the snapshot's fault for damage to the disk, and one over each row doesn't | `computed_load_reads_staged`, `computed_load_fails_damage`, `whole_digest_never_refuses`, `records_digest_refuses`, `kept_rows_digest_blames_disk`, `every_row_digest_refuses` | `proofs/io/CovenIO/Reread.lean` | §16.2, §19.1 |
+| *Body.* A load that judges the library once it has the writer gives what the load into a library with rows gives, whatever the library has; one that goes by what the library had as staging began can keep a row that the snapshot doesn't have, and can put a second row at one key | `judged_load_agrees`, `stale_judgment_keeps_row`, `stale_judgment_repeats_key` | `proofs/io/CovenIO/EmptyLoad.lean` | §16.2 |
 | *Body.* Threads that decode runs of a snapshot's frames apart from each other stage what one thread stages and fail with the fault that comes first in the body, however a batch is cut into runs, so what a staging holds when it ends, and why it ended, depend on the body's batches alone; reporting the fault that a thread finds first depends on timing, and keeping the runs written before a batch's fault leaves records that depend on the cut | `runs_stage_as_one`, `cut_changes_nothing`, `staging_judges_the_bytes`, `first_found_depends_on_timing`, `kept_runs_depend_on_the_cut` | `proofs/io/CovenIO/Staging.lean` | §16.2, §19.1 |
 | *Body.* A device that finds a stored slot differing from the one it applied forgets what it saw of the slot once the reads under way have recorded it, so the next read takes what storage holds; if it forgets at once, a read under way records the replaced object afterwards, and every later read refuses the right object | `waited_forget_reads_afresh`, `early_forget_strands`, `refused_read_stays_refused` | `proofs/io/CovenIO/Reread.lean` | §19.1 |
 | A refusal is rechecked by every build of coven other than the one that recorded it, so by every build that would judge it differently, and never by its own; waiting loses nothing, and a recheck that refuses again records its build, so each build rechecks once and never loops. Keyed to a number several builds share, a refusal is never rechecked by a build that would accept it | `other_build_rechecks`, `differing_build_rechecks`, `own_refusal_waits`, `waiting_loses_nothing`, `recheck_once`, `shared_key_strands` | `proofs/io/CovenIO/Recheck.lean` | §19.1 |

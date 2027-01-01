@@ -321,6 +321,14 @@ fn locked_or(path: &Path, protected: &Path, failure: FileError) -> FileError {
     }
 }
 
+/// Whether the device's lock refuses to open the closed file at `path`.
+pub(super) fn locked(path: &Path) -> bool {
+    fs::File::open(path).is_err_and(|source| {
+        let failure = FileError::at("open store file", path, source);
+        matches!(locked_or(path, path, failure), FileError::DeviceLocked { .. })
+    })
+}
+
 /// The attributes `getattrlist` returns for `ATTR_CMN_DATA_PROTECT_FLAGS`:
 /// their length, then the class.
 #[repr(C)]

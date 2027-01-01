@@ -70,6 +70,13 @@ async fn staged_records_spill_to_files_in_the_named_temporary_folder() {
         .await
         .unwrap();
     assert_eq!(db.input_temp_store().await.unwrap(), 1, "temp_store=FILE");
+    // A library with rows stages in temporary tables.
+    coven_database::test_support::sql(
+        &db,
+        "INSERT INTO notes(id,title,body) VALUES('00000000-0000-4000-8000-000000000001','mine','')",
+    )
+    .await
+    .unwrap();
 
     // 60,000 records, about 3 MB staged: past the connection's 2 MiB
     // cache, so the temporary database must be a file.
@@ -82,10 +89,14 @@ async fn staged_records_spill_to_files_in_the_named_temporary_folder() {
         purpose: Purpose::Ordinary,
     };
     let bytes = claims_snapshot(&id, prefix.through, 60_000);
-    let staged =
-        coven_database::test_utils::stage_plaintext(&db, id, prefix, std::io::Cursor::new(bytes))
-            .await
-            .unwrap();
+    let staged = coven_database::test_utils::stage_plaintext(
+        &db.begin_load().await.unwrap(),
+        id,
+        prefix,
+        std::io::Cursor::new(bytes),
+    )
+    .await
+    .unwrap();
     assert!(db.staged_snapshot_records().await.unwrap() >= 60_000);
     let open = coven_foundation::files::open_files_under(folder.path());
     assert!(!open.is_empty(), "no temporary file open under {}", folder.path().display());

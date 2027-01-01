@@ -17,7 +17,7 @@ use sqlive::sql::identifier;
 
 /// The staging of one transaction's merged values: the rows its writes
 /// staged one at a time, and the audiences a reload replaces whole, whose
-/// other rows are staged in the snapshot's install tables; and the keys whose
+/// other rows are in the snapshot's install tables; and the keys whose
 /// lost values it changed ([`note_lost`]). The tables stay on
 /// the writer's connection, empty between transactions: creating or dropping
 /// a temporary table expires every statement prepared on the connection, so
@@ -198,20 +198,27 @@ pub fn installed_values(
 ) -> Result<AppValues, DbError> {
     let table = &schema.tables[&row.table.to_ascii_lowercase()];
     let layout = TableLayout::new(schema, table);
+    let of_row = format!("{}=?1 AND {}=?2", layout.column("key"), layout.column("audience"));
+    merged_values(db, &layout, &layout.installed(), &of_row, params![row.key, &row.audience])
+}
+
+/// The merged values of the row of `rows` that `of_row` and its `parameters`
+/// name: each value its cells give. `rows` has the columns of `layout`.
+pub fn merged_values(
+    db: &StoreSql,
+    layout: &TableLayout,
+    rows: &str,
+    of_row: &str,
+    parameters: impl sqlive::rusqlite::Params,
+) -> Result<AppValues, DbError> {
     let mut select = Vec::new();
     for j in 0..layout.columns.len() {
         select.push(layout.value(j));
         select.push(layout.setter_device(j));
     }
     Ok(db.query_row(
-        &format!(
-            "SELECT {} FROM {} WHERE {}=?1 AND {}=?2",
-            select.join(","),
-            layout.installed(),
-            layout.column("key"),
-            layout.column("audience")
-        ),
-        params![row.key, &row.audience],
+        &format!("SELECT {} FROM {rows} WHERE {of_row}", select.join(",")),
+        parameters,
         |r| {
             let mut values = AppValues::new();
             for (j, name) in layout.columns.iter().enumerate() {

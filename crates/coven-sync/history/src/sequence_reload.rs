@@ -4,7 +4,8 @@ use crate::sequence_history::sequence_applied::AppliedSlots;
 use crate::{next_slot, SequenceHistory, Session};
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::{
-    IncomingSlot, LoadStep, OperationUpdate, SlotContent, SnapshotReload, SnapshotSource, Unloaded,
+    IncomingSlot, LoadStagings, LoadStep, OperationUpdate, SlotContent, SnapshotReload,
+    SnapshotSource, Unloaded,
 };
 use coven_format::{
     sequence::{SlotFrame, SnapshotAnnouncement, SnapshotFile},
@@ -219,16 +220,17 @@ impl SequenceHistory {
         Ok((history, snapshot))
     }
 
-    /// The floor's history and its store snapshot, staged to install.
+    /// The floor's history and its store snapshot, staged for `load` to install.
     async fn floor_start(
         &self,
         floor: &FloorObject,
+        load: &LoadStagings,
         ring: &mut StoreKeyring,
         member: &MemberIdentity,
         progress: Option<&mut ProgressReport<LoadStep>>,
     ) -> Result<(History, SelectedSnapshot), SyncError> {
         let announcement = self.floor_store_announcement(floor, ring)?;
-        let selected = self.select(announcement, ring, progress).await?;
+        let selected = self.select(announcement, ring, load, progress).await?;
         match self.history_from_selected(floor, &selected, ring, member).await {
             Ok(history) => Ok((history, selected)),
             Err(error) => release(vec![ReloadStart::Stored(selected)], Err(error)).await,
@@ -391,6 +393,7 @@ impl SequenceHistory {
         let breaking = self.database.breaking_version().await?;
         loop {
             let mut tentative_ring = ring.clone();
+            let load = self.database.begin_load().await?;
             // A store snapshot below this database's version can't be staged
             // in it: the history is read from it alone (§18.3).
             let below = breaking > 0
@@ -406,14 +409,26 @@ impl SequenceHistory {
                     history
                 } else {
                     let (history, selected) = self
-                        .floor_start(&floor, &mut tentative_ring, member, progress.as_deref_mut())
+                        .floor_start(
+                            &floor,
+                            &load,
+                            &mut tentative_ring,
+                            member,
+                            progress.as_deref_mut(),
+                        )
                         .await?;
                     store_snapshot = Some(selected);
                     history
                 }
             } else {
                 let (history, selected) = self
-                    .floor_start(&floor, &mut tentative_ring, member, progress.as_deref_mut())
+                    .floor_start(
+                        &floor,
+                        &load,
+                        &mut tentative_ring,
+                        member,
+                        progress.as_deref_mut(),
+                    )
                     .await?;
                 store_snapshot = Some(selected);
                 history
@@ -445,6 +460,7 @@ impl SequenceHistory {
                             self.select(
                                 announcement.clone(),
                                 &tentative_ring,
+                                &load,
                                 progress.as_deref_mut(),
                             )
                             .await?,
@@ -557,20 +573,21 @@ impl SequenceHistory {
             _ => None,
         };
         let readable = history.state.readable_audiences(&member.member());
+        let load = self.database.begin_load().await?;
         let mut starts = Vec::new();
         let mut rebuilds = Vec::new();
         let selected = async {
             for audience in required {
                 starts.extend(match (own(audience), &supply) {
                     (own, Some(supply)) => {
-                        match supply.required(self, audience, own, &ring, member).await? {
+                        match supply.required(self, &load, audience, own, &ring, member).await? {
                             Ok(start) => start,
                             Err(deleted) => return Ok(Some(deleted)),
                         }
                     }
-                    (Some(own), None) => {
-                        Some(ReloadStart::Stored(self.select(own.clone(), &ring, None).await?))
-                    }
+                    (Some(own), None) => Some(ReloadStart::Stored(
+                        self.select(own.clone(), &ring, &load, None).await?,
+                    )),
                     // No slot is deleted: a newly readable circle without a
                     // snapshot loads every slot from the start.
                     (None, None) => Some(ReloadStart::Empty(audience.clone(), 0)),
@@ -594,7 +611,7 @@ impl SequenceHistory {
                 if supply.history.state.rebuilt_by(audience, breaking) {
                     rebuilds.push(audience.clone());
                 } else {
-                    starts.push(supply.start(self, audience, &ring).await?);
+                    starts.push(supply.start(self, &load, audience, &ring).await?);
                 }
             }
             Ok::<_, SyncError>(None)

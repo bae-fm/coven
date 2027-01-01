@@ -1,8 +1,10 @@
 //! Snapshot streams and atomic reload through the database owner.
 
 use super::StoreDatabase;
+use coven_database_base::sqlite::StoreSql;
 use coven_database_base::DbError;
 use coven_database_domains::history::snapshot_evidence::Attester;
+use coven_database_transactions::snapshots::snapshot_preparation::StagedIn;
 use coven_foundation::progress::ProgressReport;
 
 impl StoreDatabase {
@@ -319,9 +321,10 @@ impl StoreDatabase {
 
     /// Load authenticated snapshots and gap writes supplied by sync. Each stored
     /// snapshot supplies its identity and its staging, of a body whose stream
-    /// checked out to its end; their write evidence is authenticated, and write
-    /// parts are staged on the input connection, before taking the application
-    /// writer. Inputs name a fixed target and consecutive retained slots.
+    /// checked out to its end, each of the same [`crate::LoadStagings`]; their
+    /// write evidence is authenticated, and write parts are staged on the input
+    /// connection, before taking the application writer. Inputs name a fixed
+    /// target and consecutive retained slots.
     ///
     /// Replaces the selected audiences and replays uncovered parts and waiting
     /// uploads in one transaction. The load is each staging's last phase: it
@@ -420,12 +423,16 @@ impl StoreDatabase {
         if !stagings.iter().all(|staging| staging.staged_by(self)) {
             return Err(super::input_database::staging::refuse(stagings, STAGED_ELSEWHERE).await);
         }
+        if !super::input_database::staging::of_one_load(&stagings) {
+            return Err(super::input_database::staging::refuse(stagings, STAGED_APART).await);
+        }
         let authorship = reload.authorship;
         self.call(move |inner| {
             let started = inner.clock.elapsed();
             let mut progress =
                 progress.unwrap_or_else(|| ProgressReport::unwatched(inner.clock.clone()));
-            inner.inputs.read_staged(&mut stagings, |input_db, inputs, stagings| {
+            let schema = &inner.access.write_schema;
+            inner.inputs.read_staged(schema, &mut stagings, |records, file, inputs, stagings| {
                 let reload = coven_database_transactions::SnapshotReload {
                     slots: reload
                         .slots
@@ -460,7 +467,7 @@ impl StoreDatabase {
                         .map(|file| {
                             super::input_database::staging::prepare_staged(
                                 &mut stagings[file.input],
-                                input_db,
+                                records,
                                 reload.authorship.as_ref(),
                             )
                             .map_err(|error| {
@@ -473,11 +480,6 @@ impl StoreDatabase {
                             })
                         })
                         .collect::<Result<Vec<_>, DbError>>()
-                        .map(|files| {
-                            coven_database_transactions::snapshots::snapshot_preparation::PreparedFiles::new(
-                                input_db, files,
-                            )
-                        })
                 };
                 let staged = prepare()?;
                 let prepared = inner.clock.elapsed();
@@ -492,30 +494,35 @@ impl StoreDatabase {
                     }
                 });
                 let loaded = inner.with_files("load a snapshot", |writer, call, files| {
-                    inner.access.with_leased(&reader, |reader, reader_call| {
-                        coven_database_base::transaction_constants::read_with_constants(
-                            reader,
-                            reader_call,
-                            || {
-                                coven_database_transactions::snapshots::snapshot_load::load::<P>(
-                                    writer,
-                                    call,
-                                    reader,
-                                    reader_call,
-                                    &inner.access.write_schema,
-                                    &reload,
-                                    staged,
-                                    prepare,
-                                    files,
-                                    &mut progress,
-                                    rebuilding.as_ref(),
-                                    inner.joining_write.as_deref(),
-                                    inner.clock.now(),
-                                    rebuilt.as_ref(),
-                                )
-                            },
-                        )
-                    })
+                    let load = |writer: &mut StoreSql, staged_in: StagedIn<'_>| {
+                        inner.access.with_leased(&reader, |reader, reader_call| {
+                            coven_database_base::transaction_constants::read_with_constants(
+                                reader,
+                                reader_call,
+                                || {
+                                    coven_database_transactions::snapshots::snapshot_load::load::<P>(
+                                        writer,
+                                        call,
+                                        reader,
+                                        reader_call,
+                                        schema,
+                                        &reload,
+                                        staged,
+                                        records,
+                                        staged_in,
+                                        prepare,
+                                        files,
+                                        &mut progress,
+                                        rebuilding.as_ref(),
+                                        inner.joining_write.as_deref(),
+                                        inner.clock.now(),
+                                        rebuilt.as_ref(),
+                                    )
+                                },
+                            )
+                        })
+                    };
+                    super::input_database::staging::reading_staged(file, writer, schema, load)
                 });
                 tracing::info!(
                     preparing = ?(prepared - started),
@@ -529,10 +536,14 @@ impl StoreDatabase {
     }
 }
 
-/// A staging another store made: its records are on that store's input
-/// connection, not this one's.
+/// A staging another store made: that store's connections have its records, not
+/// this one's.
 const STAGED_ELSEWHERE: DbError =
     DbError::Invariant { what: "a snapshot is loaded by the store that staged it" };
+
+/// Stagings of more than one load: the writer attaches the file of one.
+const STAGED_APART: DbError =
+    DbError::Invariant { what: "a load reads the stagings that were begun for it" };
 
 #[cfg(test)]
 #[path = "database_snapshots_tests.rs"]

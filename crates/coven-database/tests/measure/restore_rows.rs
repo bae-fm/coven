@@ -274,8 +274,14 @@ async fn restore(
     let bytes = Arc::new(AtomicU64::new(0));
     let body = Body { chunks, current: std::io::Cursor::new(Vec::new()), bytes: bytes.clone() };
     let started = Instant::now();
-    let staged =
-        stage_plaintext(&database, header.id.clone(), prefix(&header), body).await.unwrap();
+    let staged = stage_plaintext(
+        &database.begin_load().await.unwrap(),
+        header.id.clone(),
+        prefix(&header),
+        body,
+    )
+    .await
+    .unwrap();
     let staging = started.elapsed();
     let started = Instant::now();
     load_staged(&database, header.id, header.through, staged, Arc::new(TestAuthorship))

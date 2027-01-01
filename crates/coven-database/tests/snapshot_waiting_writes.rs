@@ -344,7 +344,7 @@ async fn snapshots_with_the_same_key_in_different_audiences_recompute_together()
     let original = contents(&c);
     // A truncated body never stages, so no reload can install it.
     assert!(coven_database::test_utils::stage_plaintext(
-        &c,
+        &c.begin_load().await.unwrap(),
         id(circle.clone()),
         gifts_prefix.clone(),
         Cursor::new(gifts[..gifts.len() - 1].to_vec()),

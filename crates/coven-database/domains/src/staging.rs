@@ -3,3 +3,4 @@
 pub mod input_preparation;
 pub mod snapshot_layout;
 pub mod staged_rows;
+pub mod staged_tables;

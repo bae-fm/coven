@@ -6,7 +6,10 @@
 use coven_format::admin::StoreChange;
 use coven_foundation::id_source::CircleId;
 use coven_merge::Audience;
-use coven_storage::{test_utils::Faults, ObjectPath, ObjectPrefix, Storage, StorageFailure};
+use coven_storage::{
+    test_utils::{Faults, MemoryRequest},
+    ObjectPath, ObjectPrefix, Storage, StorageFailure,
+};
 use coven_sync::test_support::group::{insert, pin, pins, rows, Device, Group};
 use coven_sync::{DamagedObject, Refusal, SyncError};
 use coven_sync_objects::snapshot_object;
@@ -79,7 +82,7 @@ async fn a_restored_device_starts_from_a_fresh_snapshot_while_every_slot_is_kept
         .request_trace()
         .into_iter()
         .filter_map(|request| match request {
-            coven_storage::test_utils::MemoryRequest::Read(path, _) => path.slot_number(),
+            MemoryRequest::Read(path, _) => path.slot_number(),
             _ => None,
         })
         .collect();
@@ -187,7 +190,7 @@ async fn a_restored_device_loads_a_floor_snapshot_larger_than_its_input_budget()
     restoring.await.unwrap();
     assert_eq!(rows(laptop.database()).await.len(), 96);
     assert_eq!(rows(laptop.database()).await, rows(ana.database()).await);
-    assert_eq!(database.staged_snapshot_records().await.unwrap(), 0);
+    coven_database::test_support::assert_no_staging(&database).await;
     // The body streamed once, from the end of its prefix.
     let bodies: Vec<_> = group
         .storage
@@ -239,12 +242,12 @@ async fn an_interrupted_snapshot_stream_stages_nothing_and_starts_over() {
         matches!(&result, Err(SyncError::Storage(error)) if error.failure() == coven_storage::StorageFailure::Network),
         "{result:?}"
     );
-    assert_eq!(laptop.database().staged_snapshot_records().await.unwrap(), 0);
+    coven_database::test_support::assert_no_staging(laptop.database()).await;
     assert!(rows(laptop.database()).await.is_empty());
     group.storage.set_faults(coven_storage::test_utils::Faults::none()).await;
     laptop.sync.pass().await.unwrap();
     assert_eq!(rows(laptop.database()).await, rows(ana.database()).await);
-    assert_eq!(laptop.database().staged_snapshot_records().await.unwrap(), 0);
+    coven_database::test_support::assert_no_staging(laptop.database()).await;
     for device in [&ana, &laptop] {
         device.database().close().await.unwrap();
     }
@@ -268,7 +271,7 @@ async fn a_tampered_snapshot_body_is_refused_for_its_digest() {
         ),
         "{result:?}"
     );
-    assert_eq!(laptop.database().staged_snapshot_records().await.unwrap(), 0);
+    coven_database::test_support::assert_no_staging(laptop.database()).await;
     assert!(rows(laptop.database()).await.is_empty());
     assert_eq!(laptop.database().applied_slot().await.unwrap(), 0);
     for device in [&ana, &laptop] {
@@ -430,6 +433,106 @@ async fn a_store_snapshot_waits_while_a_removed_member_has_the_newest_key() {
     assert_eq!(uploads().await, before + 1);
     restores_from(&group, &ana).await;
     for device in [&ana, &ben, &carol] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// Ana's store with one note, and the store snapshot that its floor names.
+async fn floor_snapshot_of_a_note(group: &Group) -> Device {
+    static NOTE: MadeStores = MadeStores::new();
+    let ([ana], ()) = NOTE
+        .copy_into(group, |storage| async move {
+            let group = Group::on(storage);
+            let ana = group.created().await;
+            insert(ana.database(), "note", "a note").await;
+            ana.sync.pass().await.unwrap();
+            ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+            ana.sync.pass().await.unwrap();
+            group.made([&ana], ()).await
+        })
+        .await;
+    group.open_copy(ana).await
+}
+
+/// Retention moves the floor on once a new device has staged the snapshot that
+/// the floor named, and deletes a slot after it. The load finds the newer floor
+/// and starts over from its snapshot, and what it had staged is gone (§16.2,
+/// §16.5).
+#[tokio::test]
+async fn a_floor_that_moves_after_a_snapshot_stages_leaves_no_staging() {
+    let group = Group::new();
+    let ana = floor_snapshot_of_a_note(&group).await;
+    let (path, size) = floor_store_snapshot(&group, &ana).await;
+    let after = ana.stored_floor().await.header.at + 1;
+    insert(ana.database(), "x", "after the snapshot").await;
+    ana.sync.pass().await.unwrap();
+    let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
+    let (observed, held) = tokio::sync::oneshot::channel();
+    let (release, resume) = tokio::sync::oneshot::channel();
+    group.storage.hold_body_at(path.clone(), size / 2, observed, resume).await;
+    let restoring = laptop.sync.pass();
+    tokio::pin!(restoring);
+    tokio::select! {
+        result = &mut restoring => panic!("the restore ended with the body held: {result:?}"),
+        held = held => held.unwrap(),
+    }
+    // The load reads the floor again once the snapshot has staged.
+    let (reading, read) = tokio::sync::oneshot::channel();
+    let (release_floor, resume) = tokio::sync::oneshot::channel();
+    let floor = MemoryRequest::Read(ObjectPath::floor(group.store), None);
+    group.storage.hold_next_request_of(floor, reading, resume).await;
+    release.send(()).unwrap();
+    tokio::select! {
+        result = &mut restoring => panic!("the restore ended with the floor held: {result:?}"),
+        read = read => read.unwrap(),
+    }
+    assert!(laptop.database().staged_snapshot_records().await.unwrap() > 0);
+    // The next snapshot's files are whole, and replace each file of this one.
+    group.age_snapshot_files();
+    ana.sync.operations().snapshot(Audience::Store).await.unwrap();
+    group.clock.advance(coven_sync_base::GRACE + std::time::Duration::from_secs(1));
+    ana.sync.pass().await.unwrap();
+    ana.sync.pass().await.unwrap();
+    let slot = ObjectPath::slot(group.store, after.try_into().unwrap());
+    assert!(group.storage.status(&slot).await.unwrap().is_none());
+    let (newer, _) = floor_store_snapshot(&group, &ana).await;
+    assert_ne!(newer, path);
+    release_floor.send(()).unwrap();
+    restoring.await.unwrap();
+    assert!(laptop
+        .storage
+        .request_trace()
+        .iter()
+        .any(|request| { matches!(request, MemoryRequest::Read(read, _) if *read == newer) }));
+    assert_eq!(rows(laptop.database()).await, rows(ana.database()).await);
+    coven_database::test_support::assert_no_staging(laptop.database()).await;
+    for device in [&ana, &laptop] {
+        device.database().close().await.unwrap();
+    }
+}
+
+/// A new device refuses a snapshot once a second staging agrees with the first
+/// (§19.1). Neither staging leaves its file.
+#[tokio::test]
+async fn a_refusal_that_a_second_staging_confirms_leaves_no_staging() {
+    let group = Group::new();
+    let ana = floor_snapshot_of_a_note(&group).await;
+    let laptop = group.newcomer(ana.identity.clone(), group.storage.for_device()).await;
+    // The first staging of each file, and the second staging of the refused one.
+    let floor = ana.stored_floor().await;
+    let history = ana.history().await;
+    let files = history.announcements[&floor.header.snapshots[0]].files().len();
+    laptop.database().cut_staged_records(files as u32 + 1).await.unwrap();
+    let result = laptop.sync.pass().await;
+    assert!(
+        matches!(
+            &result,
+            Err(SyncError::Damaged(DamagedObject { failure: Refusal::Parse { .. }, .. }))
+        ),
+        "{result:?}"
+    );
+    coven_database::test_support::assert_no_staging(laptop.database()).await;
+    for device in [&ana, &laptop] {
         device.database().close().await.unwrap();
     }
 }

@@ -18,6 +18,10 @@ use crate::task::BugSinkRef;
 /// The store database file, also its name in a discarded device archive.
 pub(super) const DATABASE: &str = "store.db";
 
+/// How the name of each staging file starts: a load's number and `.db` follow.
+const STAGING_DATABASE: &str = "snapshots-";
+const REMOVE_STAGING: &str = "remove a staging file";
+
 /// One file owned by a crate, beside the database and store settings.
 /// The enum reserves the name so a caller cannot replace the database or settings.
 #[derive(Clone, Copy, Debug)]
@@ -367,6 +371,25 @@ pub trait StoreDirAccess: Sized {
     /// Remove that database's file and the files SQLite keeps beside it; one
     /// that is absent is already removed.
     fn remove_audience_database(&self) -> Result<(), FileError>;
+    /// The file numbered `number` that one load of an empty library stages its
+    /// snapshots in, which lives only for that load (§16.2).
+    fn staging_database_path(&self, number: u64) -> PathBuf;
+    /// Whether a file has that name: one that an earlier open of the store left
+    /// and this open could not delete.
+    fn staging_database_taken(&self, number: u64) -> Result<bool, FileError>;
+    /// Remove that file and the files SQLite keeps beside it; one that is absent
+    /// is already removed.
+    fn remove_staging_database(&self, number: u64) -> Result<(), FileError>;
+    /// Remove each staging file that an earlier open of the store left, and go
+    /// on past one that can't be deleted. The first failure is the one returned;
+    /// the log has the others. The caller has the store's writer lock and has
+    /// begun no load.
+    fn remove_staging_databases(&self) -> Result<(), FileError>;
+    /// Whether the device's lock refuses to open that file, closed. It opens
+    /// the file, so no connection of this process may have a lock on it:
+    /// closing any descriptor of a file drops each POSIX lock the process has
+    /// there.
+    fn staging_database_locked(&self, number: u64) -> bool;
     /// The store a rebuild runs in (§18.3): a store of its own in the
     /// folder `rebuild` of this store's folder, with this store's id and this
     /// device's, the file areas empty and the class this layout gives the
@@ -542,6 +565,26 @@ pub fn settle_files(directory: &StoreDir, lock: &StoreLock) -> Result<(), FileEr
     directory.protection.apply(lock.directory())
 }
 
+/// Remove the database at `path` and the files SQLite keeps beside it.
+fn remove_database(action: &'static str, path: &std::path::Path) -> Result<(), FileError> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        remove_file(action, &PathBuf::from(file))?;
+    }
+    Ok(())
+}
+
+/// Remove the file at `path`, unless it is absent.
+fn remove_file(action: &'static str, path: &std::path::Path) -> Result<(), FileError> {
+    match std::fs::remove_file(path) {
+        Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
+            Err(FileError::at(action, path, source))
+        }
+        _ => Ok(()),
+    }
+}
+
 impl StoreDirAccess for StoreDir {
     fn database_path(&self) -> PathBuf {
         self.path.join(DATABASE)
@@ -553,22 +596,38 @@ impl StoreDirAccess for StoreDir {
         self.path.join("audiences.db")
     }
     fn remove_audience_database(&self) -> Result<(), FileError> {
-        let path = self.audience_database_path();
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let mut file = path.as_os_str().to_owned();
-            file.push(suffix);
-            match std::fs::remove_file(PathBuf::from(&file)) {
-                Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(FileError::at(
-                        "remove the audience database",
-                        &PathBuf::from(file),
-                        source,
-                    ));
+        remove_database("remove the audience database", &self.audience_database_path())
+    }
+    fn staging_database_path(&self, number: u64) -> PathBuf {
+        self.path.join(format!("{STAGING_DATABASE}{number}.db"))
+    }
+    fn staging_database_taken(&self, number: u64) -> Result<bool, FileError> {
+        let path = self.staging_database_path(number);
+        path.try_exists().map_err(|source| FileError::at("look for a staging file", &path, source))
+    }
+    fn remove_staging_database(&self, number: u64) -> Result<(), FileError> {
+        remove_database(REMOVE_STAGING, &self.staging_database_path(number))
+    }
+    fn remove_staging_databases(&self) -> Result<(), FileError> {
+        let listed = |source| FileError::at("list the store's folder", &self.path, source);
+        let mut removed = Ok(());
+        for entry in std::fs::read_dir(&self.path).map_err(listed)? {
+            let entry = entry.map_err(listed)?;
+            if !entry.file_name().as_encoded_bytes().starts_with(STAGING_DATABASE.as_bytes()) {
+                continue;
+            }
+            if let Err(error) = remove_file(REMOVE_STAGING, &entry.path()) {
+                if removed.is_ok() {
+                    removed = Err(error);
+                } else {
+                    tracing::warn!(%error, "another staging file could not be deleted");
                 }
-                _ => (),
             }
         }
-        Ok(())
+        removed
+    }
+    fn staging_database_locked(&self, number: u64) -> bool {
+        super::protection::locked(&self.staging_database_path(number))
     }
     async fn rebuild_directory(&self) -> Result<StoreDir, SettingsError> {
         let settings = self.settings()?;

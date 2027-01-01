@@ -340,6 +340,88 @@ theorem read_back_digest_installs_damage :
     loadReadBack damagedWhileStaging = some 1 ∧ damagedWhileStaging.wrote = 0 := by
   decide
 
+/-! A load into a library with no rows stages into a file whose rows also have
+what the app's tables will store: each default, each generated column and the
+schema's verdict (§16.2). Coven computes those, and two stagings can compute
+different ones, as a default of the current time does. So staging digests the
+records and the computed values apart (`ComputedStaging`). The load compares
+both with what the disk holds (`loadComputed`), and the comparison of two
+stagings that a refusal needs reads the records alone.
+
+Proved here: such a load reads only what staging wrote and computed
+(`computed_load_reads_staged`), and damage to either fails it
+(`computed_load_fails_damage`). With one digest over both, two stagings of the
+stored bytes can differ, and a snapshot whose records are refused never is
+(`whole_digest_never_refuses`), where the records' digest refuses it
+(`records_digest_refuses`). A snapshot of several files takes each row from one
+of them, and the digest of an older file that a refused load reads back covers
+the rows that a later file replaces too: without them it differs from the second
+staging's, and the snapshot's own fault passes for one of this device's disk
+(`kept_rows_digest_blames_disk`, `every_row_digest_refuses`). -/
+
+/-- One staging into a file: the records, and what coven computed from them. -/
+structure ComputedStaging (Records Computed Digest : Type) where
+  records : Staged Records Digest
+  computed : Staged Computed Digest
+
+/-- The load compares each digest, and reads nothing unless both match. -/
+def loadComputed {Records Computed Digest : Type} [DecidableEq Digest]
+    (s : ComputedStaging Records Computed Digest) : Option (Records × Computed) :=
+  match loadStaged s.records, loadStaged s.computed with
+  | some records, some computed => some (records, computed)
+  | _, _ => none
+
+theorem computed_load_reads_staged {Records Computed Digest : Type} [DecidableEq Digest]
+    (s : ComputedStaging Records Computed Digest) (r : Records × Computed)
+    (loaded : loadComputed s = some r) : r = (s.records.wrote, s.computed.wrote) := by
+  unfold loadComputed at loaded
+  split at loaded
+  · rename_i records computed one other
+    cases loaded
+    rw [checked_load_reads_staged s.records records one,
+      checked_load_reads_staged s.computed computed other]
+  · cases loaded
+
+/-- A staging whose records and computed values the disk kept. -/
+def intactStaging : Staged Nat Nat := { damagedStaging with held := 0 }
+
+theorem computed_load_fails_damage :
+    loadComputed ⟨damagedStaging, intactStaging⟩ = none ∧
+      loadComputed ⟨intactStaging, damagedStaging⟩ = none ∧
+      loadComputed ⟨intactStaging, intactStaging⟩ = some (0, 0) := by
+  decide
+
+/-- What a pass makes of a refused staging and the one after it, comparing what
+`compared` takes from each. -/
+def judge {Held Compared : Type} [DecidableEq Compared] (compared : Held → Compared)
+    (first second : Held) : Outcome :=
+  if compared second = compared first then .refused else .failedRead
+
+/-- The `i`th staging of one snapshot, whose records are `0` and whose default is
+the time it staged at. -/
+def stagedAt (i : Nat) : Nat × Nat := (0, i)
+
+theorem whole_digest_never_refuses (i : Nat) :
+    judge id (stagedAt i) (stagedAt (i + 1)) = .failedRead := by
+  simp [judge, stagedAt]
+
+theorem records_digest_refuses (i : Nat) :
+    judge Prod.fst (stagedAt i) (stagedAt (i + 1)) = .refused := by
+  simp [judge, stagedAt]
+
+/-- An older file's rows, by key, and whether a later file replaces each. -/
+def olderFile : List (Nat × Bool) := [(7, true), (8, false)]
+
+/-- The rows that a load takes from the file. -/
+def kept (rows : List (Nat × Bool)) : List (Nat × Bool) := rows.filter fun row => !row.2
+
+theorem kept_rows_digest_blames_disk :
+    judge id (kept olderFile) olderFile = .failedRead := by
+  decide
+
+theorem every_row_digest_refuses : judge id olderFile olderFile = .refused := by
+  decide
+
 /-! When a stored slot differs from the one the device applied there (§16.4),
 the device also forgets what it saw of the slot. A slot object never changes,
 so a read that sees another size or publication time than the recorded one

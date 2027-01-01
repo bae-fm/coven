@@ -1,22 +1,55 @@
 //! The staged files of one audience's snapshot, read for the load that
 //! installs them (§16.2, §16.5): each file's write evidence authenticated, and
-//! each row's records left in the one file they are taken from. The staged
-//! tables are read back without decoding a file again.
+//! each row's records taken from the one file they are in the snapshot by. The
+//! staged tables are read back without decoding a file again.
 use coven_database_base::snapshot_error::{invalid, SnapshotError};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_metadata::MetadataFailure;
 use coven_database_base::DbError;
 use coven_database_domains::history::snapshot_evidence::{Authenticated, Authorship};
 use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
-use coven_database_domains::staging::snapshot_layout::{staged_table_name, SnapshotLayout};
+use coven_database_domains::staging::snapshot_layout::{staged_table_name, SnapshotLayout, FILES};
+use coven_database_domains::staging::staged_tables::{self, REPLACED};
 use coven_format::snapshot::{section, SnapshotHeader, SnapshotRecord};
 use coven_merge::Audience;
 use sqlive::rusqlite::params;
 use std::collections::VecDeque;
 
+/// Where the records of a load's stagings are (§16.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StagedIn<'a> {
+    /// In temporary tables of the input connection, whose open transaction the
+    /// load reads them in. The load copies their rows to the writer.
+    Temporary,
+    /// In a staging file, which the load reads by the connection that wrote it.
+    /// The load copies their rows to the writer, and writes nothing to the file.
+    File,
+    /// In a staging file that the writer has attached under this name. The
+    /// library has no rows, and the load reads the staged ones in place.
+    Attached(&'a str),
+}
+
+impl<'a> StagedIn<'a> {
+    /// The database that the connection reading the records has the staging file
+    /// as, if they are in one.
+    fn database(self) -> Option<&'a str> {
+        match self {
+            Self::Temporary => None,
+            Self::File => Some("main"),
+            Self::Attached(database) => Some(database),
+        }
+    }
+
+    /// Whether the load reads the staged rows in place, into a library with no
+    /// rows.
+    pub(crate) fn in_place(self) -> bool {
+        matches!(self, Self::Attached(_))
+    }
+}
+
 /// What a load knows of a staged file that is ready to install. Its evidence
-/// is authenticated, in staged order; its other records stay on the input
-/// connection.
+/// is authenticated, in staged order; its other records stay where it was
+/// staged.
 pub struct StagedFile {
     staging: i64,
     header: SnapshotHeader,
@@ -27,9 +60,9 @@ pub struct StagedFile {
 }
 
 /// Authenticate each staged write evidence of the staging `staging`, whose
-/// stream carried `header`, once the snapshot's history is known (D7.5),
-/// on the input transaction `db` has open. Staging checked every record but
-/// this one, and found `refusal`.
+/// stream carried `header`, once the snapshot's history is known (D7.5), on the
+/// connection `db` that staged it. Staging checked every record but this one,
+/// and found `refusal`.
 pub fn prepare(
     db: &StoreSql,
     staging: i64,
@@ -61,6 +94,11 @@ pub fn prepare(
 }
 
 impl StagedFile {
+    /// The staging its records are in.
+    pub(crate) fn staging(&self) -> i64 {
+        self.staging
+    }
+
     /// The header its stream carried.
     pub fn header(&self) -> &SnapshotHeader {
         &self.header
@@ -82,10 +120,11 @@ impl StagedFile {
     }
 }
 
-/// One file of a snapshot, read on the input connection for one step of the
-/// load (`PreparedSnapshot::each_file`).
+/// One file of a snapshot, read for one step of the load
+/// (`PreparedSnapshot::each_file`).
 pub struct PreparedFile<'a> {
     db: &'a StoreSql,
+    in_place: bool,
     file: &'a mut StagedFile,
 }
 
@@ -113,8 +152,14 @@ impl PreparedFile<'_> {
         }
     }
 
-    /// Visit each row `sql` selects from the staged tables, on the input
-    /// connection.
+    /// Whether the writer reads the staged tables, as in an empty library's
+    /// load.
+    pub(crate) fn in_place(&self) -> bool {
+        self.in_place
+    }
+
+    /// Visit each row `sql` selects from the staged tables, on the connection
+    /// that reads them.
     pub fn each<P: sqlive::rusqlite::Params>(
         &self,
         sql: &str,
@@ -181,17 +226,34 @@ impl PreparedFile<'_> {
     }
 }
 
-/// The staged files that a load reads, by their places in its reload, on the
-/// input connection's transaction.
+/// The staged files that a load reads, by their places in its reload.
 pub struct PreparedFiles<'a> {
     db: &'a StoreSql,
+    staged: StagedIn<'a>,
     files: Vec<Option<StagedFile>>,
 }
 
 impl<'a> PreparedFiles<'a> {
-    /// The files that a reload names by their places in `files`.
-    pub fn new(db: &'a StoreSql, files: Vec<StagedFile>) -> Self {
-        Self { db, files: files.into_iter().map(Some).collect() }
+    /// The files that a reload names by their places in `files`, which the load
+    /// reads on `db`. For a staging file, that connection gets the table of
+    /// replaced rows, and a writer that has the file attached gets the views
+    /// that name its tables. Each goes with the connection's transaction, or
+    /// with [`drop_views`].
+    pub(crate) fn new(
+        db: &'a StoreSql,
+        staged: StagedIn<'a>,
+        layout: &SnapshotLayout,
+        files: Vec<StagedFile>,
+    ) -> Result<Self, DbError> {
+        if staged.database().is_some() {
+            staged_tables::create_replaced(db)?;
+        }
+        if let StagedIn::Attached(database) = staged {
+            for file in &files {
+                staged_tables::create_views(db, layout, database, file.staging)?;
+            }
+        }
+        Ok(Self { db, staged, files: files.into_iter().map(Some).collect() })
     }
 
     /// The snapshot of `audience` that the files at `places`, in the
@@ -210,19 +272,33 @@ impl<'a> PreparedFiles<'a> {
                     .ok_or(DbError::Invariant { what: "a load reads each staging once" })
             })
             .collect::<Result<_, _>>()?;
-        PreparedSnapshot::new(self.db, audience, files, layout)
+        PreparedSnapshot::new(self.db, self.staged, audience, files, layout)
     }
+}
+
+/// Drop what [`PreparedFiles::new`] created on the writer, which has the staging
+/// file of `stagings` attached: it is detached once the transaction ends.
+pub(crate) fn drop_views(
+    writer: &StoreSql,
+    layout: &SnapshotLayout,
+    stagings: &[i64],
+) -> Result<(), DbError> {
+    for staging in stagings {
+        staged_tables::drop_views(writer, layout, *staging)?;
+    }
+    Ok(writer.batch(&format!("DROP TABLE {REPLACED}"))?)
 }
 
 /// The staged files that are together one audience's snapshot.
 ///
 /// A row's records are all in the file that lists it and reaches furthest: a
 /// file lists each row that its slots could have changed, so no later file has
-/// news of the row (`SnapshotFiles.load_is_state`). The records that other
-/// files have of the row are deleted from their stagings, which costs in step
-/// with the rows of the newer files and not with those of the whole one.
+/// news of the row (`SnapshotFiles.load_is_state`). The load takes none of the
+/// records that other files have of the row, which costs in step with the rows
+/// of the newer files and not with those of the whole one.
 pub struct PreparedSnapshot<'a> {
     db: &'a StoreSql,
+    staged: StagedIn<'a>,
     audience: Audience,
     /// The file that reaches furthest comes first. Of those that reach equally
     /// far, the one that the announcement names first does.
@@ -232,6 +308,7 @@ pub struct PreparedSnapshot<'a> {
 impl<'a> PreparedSnapshot<'a> {
     fn new(
         db: &'a StoreSql,
+        staged: StagedIn<'a>,
         audience: Audience,
         mut files: Vec<StagedFile>,
         layout: &SnapshotLayout,
@@ -256,11 +333,24 @@ impl<'a> PreparedSnapshot<'a> {
             return Err(furthest.refused(invalid("snapshot's files leave out a slot")));
         }
         for (at, older) in files.iter().enumerate().skip(1) {
-            for newer in &files[..at] {
-                leave_to(db, older, newer, layout)?;
+            match staged.database() {
+                Some(database) => replace(db, database, older, &files[..at], layout)?,
+                None => {
+                    for newer in &files[..at] {
+                        leave_to(db, older, newer, layout)?;
+                    }
+                }
             }
         }
-        Ok(Self { db, audience, files })
+        if staged.in_place() {
+            for (at, file) in files.iter().enumerate() {
+                db.execute(
+                    &format!("INSERT INTO {FILES}(staging,audience,older) VALUES(?1,?2,?3)"),
+                    params![file.staging, audience, at > 0],
+                )?;
+            }
+        }
+        Ok(Self { db, staged, audience, files })
     }
 
     /// The audience whose snapshot it is.
@@ -284,7 +374,8 @@ impl<'a> PreparedSnapshot<'a> {
         mut step: impl FnMut(&mut PreparedFile<'_>) -> Result<(), DbError>,
     ) -> Result<(), DbError> {
         for file in &mut self.files {
-            step(&mut PreparedFile { db: self.db, file: &mut *file })
+            let in_place = self.staged.in_place();
+            step(&mut PreparedFile { db: self.db, in_place, file: &mut *file })
                 .map_err(|error| file.refused(error))?;
         }
         Ok(())
@@ -317,7 +408,30 @@ impl<'a> PreparedSnapshot<'a> {
     }
 }
 
-/// Delete `older`'s staged records of each row that `newer` lists.
+/// Leave out of the views of `older`, in the staging file that `db` has as
+/// `database`, its records of each row that one of `newer` lists. The staging
+/// file keeps them.
+fn replace(
+    db: &StoreSql,
+    database: &str,
+    older: &StagedFile,
+    newer: &[StagedFile],
+    layout: &SnapshotLayout,
+) -> Result<(), DbError> {
+    for newer in newer {
+        db.execute(
+            &format!(
+                "INSERT INTO {REPLACED}(staging,table_name,key) SELECT ?1,table_name,key FROM {} WHERE true ON CONFLICT DO NOTHING",
+                newer.table("listed")
+            ),
+            [older.staging],
+        )?;
+    }
+    staged_tables::leave_out_replaced(db, layout, database, older.staging)
+}
+
+/// Delete `older`'s staged records of each row that `newer` lists, from
+/// temporary tables.
 fn leave_to(
     db: &StoreSql,
     older: &StagedFile,
@@ -335,11 +449,11 @@ fn leave_to(
             [&table.table],
         )?;
     }
-    for name in ["generations", "losses", "past", "creations", "listed"] {
+    for declared in staged_tables::BESIDE.iter().filter(|declared| declared.of_rows) {
         db.execute(
             &format!(
                 "DELETE FROM {} WHERE (table_name,key) IN (SELECT table_name,key FROM {listed})",
-                older.table(name)
+                older.table(declared.name)
             ),
             [],
         )?;

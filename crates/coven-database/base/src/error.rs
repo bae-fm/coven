@@ -768,14 +768,16 @@ pub enum DbError {
         /// Each failed byte removal or pending-record update.
         failures: Vec<DbError>,
     },
-    /// A snapshot load failed, and so did removing the records
-    /// it staged, which its failure ends (§16.2); both failures are kept,
-    /// and sync judges the load's own as it would alone (§19.1).
-    #[error("removing staged snapshot records failed: {cleanup}; after: {operation}")]
+    /// A snapshot load failed, and so did removing the records it staged,
+    /// which its failure ends, or detaching the file they are in (§16.2). Both
+    /// failures are kept, and sync judges the load's own as it would alone
+    /// (§19.1).
+    #[error("coven could not remove the staged snapshot records or detach their file: {cleanup}; the load had failed first: {operation}")]
     StagingCleanup {
         /// The load's own failure.
         operation: Box<DbError>,
-        /// Removing the staged records' tables.
+        /// Dropping the staged records' tables, deleting the file they are in,
+        /// or detaching it from the writer.
         cleanup: Box<DbError>,
     },
     /// An operation no longer has the state expected by its caller.

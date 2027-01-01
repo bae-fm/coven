@@ -347,6 +347,11 @@ pub fn put_rules_loss(
     Ok(())
 }
 
+/// Whether any loss is kept.
+pub fn exists(database: &StoreSql) -> Result<bool, DbError> {
+    Ok(database.query_row("SELECT EXISTS(SELECT 1 FROM _coven_lost)", [], |r| r.get(0))?)
+}
+
 /// Whether `loss` is the queue's: it keeps the change of a write that hasn't
 /// landed. The counted state has none of these, so no kept state records one
 /// and no snapshot carries one (§6.2).

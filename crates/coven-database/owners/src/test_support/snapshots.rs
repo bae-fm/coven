@@ -238,8 +238,9 @@ pub async fn load_one_by<R: std::io::Read + Send + 'static>(
     authorship: Arc<dyn coven_database_domains::Authorship>,
 ) -> Result<(), coven_database_base::DbError> {
     let target = prefix.through;
+    let load = database.begin_load().await?;
     let staged =
-        crate::test_utils::stage_plaintext(database, expected.clone(), prefix, plaintext).await?;
+        crate::test_utils::stage_plaintext(&load, expected.clone(), prefix, plaintext).await?;
     load_staged(database, expected, target, staged, authorship).await
 }
 
@@ -267,7 +268,7 @@ pub async fn load_staged(
 }
 
 /// Load the snapshot `source`, which covers the slots through `target`.
-async fn load_source(
+pub async fn load_source(
     database: &StoreDatabase,
     source: coven_database_transactions::SnapshotSource<crate::SnapshotStaging>,
     target: u64,
@@ -347,9 +348,9 @@ pub fn encode(mut header: SnapshotHeader, records: Vec<SnapshotRecord>) -> Snaps
     SnapshotFrames { prefix, frames }
 }
 
-/// Stage `files` as the snapshot of their audience.
-async fn stage_files(
-    database: &StoreDatabase,
+/// Stage `files` for `load` as the snapshot of their audience.
+pub async fn stage_files(
+    load: &crate::LoadStagings,
     files: &[SnapshotFrames],
 ) -> Result<
     coven_database_transactions::SnapshotSource<crate::SnapshotStaging>,
@@ -358,8 +359,7 @@ async fn stage_files(
     let mut staged = Vec::new();
     for file in files {
         let (id, prefix, plaintext) = file.input();
-        let input =
-            crate::test_utils::stage_plaintext(database, id.clone(), prefix, plaintext).await?;
+        let input = crate::test_utils::stage_plaintext(load, id.clone(), prefix, plaintext).await?;
         staged.push(coven_database_transactions::SnapshotInput { id, input });
     }
     Ok(coven_database_transactions::SnapshotSource::Stored {
@@ -373,7 +373,7 @@ pub async fn load_files(
     database: &StoreDatabase,
     files: &[SnapshotFrames],
 ) -> Result<(), coven_database_base::DbError> {
-    let source = stage_files(database, files).await?;
+    let source = stage_files(&database.begin_load().await?, files).await?;
     let target = files.iter().map(|file| file.prefix.through).max().unwrap();
     load_source(database, source, target, Arc::new(crate::test_utils::TestAuthorship)).await
 }
@@ -428,7 +428,8 @@ pub async fn load_raised_files(
     )
     .await;
     let files: Vec<_> = std::iter::once(snapshot).chain(later).cloned().collect();
-    reload.snapshots = vec![stage_files(target, &files).await.unwrap()];
+    reload.snapshots =
+        vec![stage_files(&target.begin_load().await.unwrap(), &files).await.unwrap()];
     boundary.apply(&mut reload.state);
     let change = coven_format::admin::StoreChange::RaiseSchema {
         version: header.schema_version,

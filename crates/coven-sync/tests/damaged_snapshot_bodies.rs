@@ -108,7 +108,7 @@ impl Snapshotted {
     }
 
     async fn unchanged(&self, before: Vec<(String, String)>) {
-        assert_eq!(self.ben.database().staged_snapshot_records().await.unwrap(), 0);
+        coven_database::test_support::assert_no_staging(self.ben.database()).await;
         assert!(rows(self.ben.database()).await == before, "Ben's rows changed");
     }
 
@@ -214,7 +214,7 @@ async fn a_read_of_another_size_fails_and_the_next_one_loads(extra: bool) {
     group.storage.set_faults(Faults::none()).await;
     ben.sync.sequence().reload_from_snapshot().await.unwrap();
     assert_eq!(rows(ben.database()).await.len(), rows(ana.database()).await.len() + 1);
-    assert_eq!(ben.database().staged_snapshot_records().await.unwrap(), 0);
+    coven_database::test_support::assert_no_staging(ben.database()).await;
     snapshotted.close().await;
 }
 

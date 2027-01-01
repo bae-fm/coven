@@ -2,6 +2,7 @@
 use super::{Advanced, ReloadStart, SequenceHistory};
 use crate::next_slot;
 use coven_crypto::{MemberIdentity, StoreKeyring};
+use coven_database::LoadStagings;
 use coven_format::sequence::SnapshotAnnouncement;
 use coven_merge::{Audience, Slot};
 use coven_sync_base::{PendingReason, PendingRecord, PendingSubject, Prerequisite, SyncError};
@@ -78,6 +79,7 @@ impl FloorSupply<'_> {
     pub(crate) async fn required(
         &self,
         sync: &SequenceHistory,
+        load: &LoadStagings,
         audience: &Audience,
         own: Option<&SnapshotAnnouncement>,
         ring: &StoreKeyring,
@@ -87,11 +89,11 @@ impl FloorSupply<'_> {
             return Ok(Ok(None));
         }
         if self.replaced.contains(audience) {
-            return self.start(sync, audience, ring).await.map(|start| Ok(Some(start)));
+            return self.start(sync, load, audience, ring).await.map(|start| Ok(Some(start)));
         }
         if let Some(own) = own {
             if own.covers.saturating_add(1) >= self.floor.header.first.get() {
-                let selected = sync.select(own.clone(), ring, None).await?;
+                let selected = sync.select(own.clone(), ring, load, None).await?;
                 return Ok(Ok(Some(ReloadStart::Stored(selected))));
             }
         }
@@ -112,7 +114,7 @@ impl FloorSupply<'_> {
         }
         match (self.named(audience), own) {
             (None, Some(own)) => Ok(Err(next_slot(own.covers)?)),
-            _ => self.start(sync, audience, ring).await.map(|start| Ok(Some(start))),
+            _ => self.start(sync, load, audience, ring).await.map(|start| Ok(Some(start))),
         }
     }
 
@@ -122,11 +124,14 @@ impl FloorSupply<'_> {
     pub(crate) async fn start(
         &self,
         sync: &SequenceHistory,
+        load: &LoadStagings,
         audience: &Audience,
         ring: &StoreKeyring,
     ) -> Result<ReloadStart, SyncError> {
         match self.named(audience) {
-            Some(named) => Ok(ReloadStart::Stored(sync.select(named.clone(), ring, None).await?)),
+            Some(named) => {
+                Ok(ReloadStart::Stored(sync.select(named.clone(), ring, load, None).await?))
+            }
             None => Ok(ReloadStart::Empty(audience.clone(), self.floor.header.at)),
         }
     }

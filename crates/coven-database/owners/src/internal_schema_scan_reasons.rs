@@ -199,7 +199,8 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ) => Some(
             "only once this installation stops for good, ending the running operations that the app's writes journaled",
         ),
-        ("operation.rs", "SELECT EXISTS(SELECT 1 FROM _coven_held_keys)", "_coven_held_keys") => {
+        ("operation.rs", "SELECT EXISTS(SELECT 1 FROM _coven_held_keys)", "_coven_held_keys")
+        | ("loss_record.rs", "SELECT EXISTS(SELECT 1 FROM _coven_lost)", "_coven_lost") => {
             Some("an unfiltered EXISTS stops after its first row")
         }
         ("coven_operations", "SELECT * FROM coven_operations", "a") => Some(

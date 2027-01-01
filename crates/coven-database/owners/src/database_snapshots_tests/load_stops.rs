@@ -6,7 +6,7 @@
 
 use crate::test_support::library::{self, Held};
 use crate::test_support::snapshots::{frames, prefix, SnapshotFrames};
-use crate::test_support::{MadeStores, TestStore};
+use crate::test_support::{assert_no_staging, staging_files, MadeStores, TestStore};
 use crate::StoreDatabase;
 use coven_database_base::{RowIdentity, SyncedTable};
 use coven_database_transactions::{SnapshotReload, SnapshotSource};
@@ -165,7 +165,7 @@ impl Case {
         }
     }
 
-    async fn open(self, directory: StoreDir) -> StoreDatabase {
+    fn builder(self, directory: StoreDir) -> crate::DatabaseBuilder {
         let (tables, schema) = match self {
             Self::First | Self::Reload => (library::library(), library::LIBRARY),
             Self::TwoAudiences => (
@@ -181,9 +181,10 @@ impl Case {
         crate::DatabaseBuilder::new(directory, crate::test_utils::BUILD)
             .synced_tables(tables)
             .migrations(vec![coven_database_transactions::Migration::addition(1, "schema", schema)])
-            .open()
-            .await
-            .unwrap()
+    }
+
+    async fn open(self, directory: StoreDir) -> StoreDatabase {
+        self.builder(directory).open().await.unwrap()
     }
 }
 
@@ -275,10 +276,11 @@ async fn prepare(case: Case, ids: &SequentialIds, target: &TestStore) -> Vec<Sna
 /// Stage `snapshots` and load them into `db`. With `stop`, end the process
 /// where it says.
 async fn load(db: &StoreDatabase, snapshots: &[SnapshotFrames], stop: Option<(&Report, Stop)>) {
+    let load = db.begin_load().await.unwrap();
     let mut sources = Vec::new();
     for (index, snapshot) in snapshots.iter().enumerate() {
         let (id, prefix, _) = snapshot.input();
-        let mut staging = db.stage_snapshot(id.clone(), prefix).await.unwrap();
+        let mut staging = load.stage_snapshot(id.clone(), prefix).await.unwrap();
         let body = snapshot.concat();
         let (first, rest) = body.split_at(body.len() / 2);
         staging.stage(first.to_vec()).await.unwrap();
@@ -478,8 +480,16 @@ async fn a_load_that_a_process_stops_in_leaves_the_store_whole(case: usize, stop
     let what = format!("{case} {stop}");
     Report::run_child(shared.path(), "database::snapshots::tests::load_stops::child", &what);
 
-    let db = case_of.open(target.directory()).await;
     let stopped = STOPS[stop](case_of);
+    // The file that a load of an empty library staged in is there until an open
+    // that writes.
+    let left = staging_files(&target.directory());
+    let filed = !matches!(case_of, Case::Reload) && stopped != Stop::Loaded;
+    assert_eq!(left.len(), usize::from(filed), "{stopped:?}: {left:?}");
+    case_of.builder(target.directory()).open_read_only().await.unwrap().close().await.unwrap();
+    assert_eq!(staging_files(&target.directory()), left);
+    let db = case_of.open(target.directory()).await;
+    assert_no_staging(&db).await;
     let left = Held::of(&db);
     let expected = if stopped.landed() { &after } else { &before };
     assert_eq!(&left, expected.as_ref(), "{stopped:?}");
@@ -494,7 +504,7 @@ async fn a_load_that_a_process_stops_in_leaves_the_store_whole(case: usize, stop
     } else {
         assert_eq!(again, *after);
     }
-    assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
+    assert_no_staging(&db).await;
     db.close().await.unwrap();
 }
 

@@ -146,10 +146,6 @@ pub(super) fn statements(db: &Connection) -> Vec<Statement> {
                     "{RULES_REMOVED_SQL}",
                     coven_database_base::internal_schema::RULES_REMOVED_SQL,
                 )
-                .replace(
-                    "{STAGED_WRITES}",
-                    coven_database_domains::history::snapshot_metadata::STAGED_WRITES,
-                )
                 .replace("{select}", &losses)
                 .replace("{SELECT}", if file == "pending.rs" { &pending } else { &losses });
             let sql = if sql.starts_with("{} WHERE l.") || sql.starts_with("{} ORDER BY l.") {
@@ -406,6 +402,10 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
         // it reads no persistent internal table or index.
         return Vec::new();
     }
+    if file.ends_with("staged_tables.rs") || file == "snapshot_metadata.rs" {
+        // The tables of a staging, or of a load's snapshot, and no other.
+        return Vec::new();
+    }
     if matches!(
         file,
         "snapshot_install.rs"
@@ -415,6 +415,16 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
             | "snapshot_fills.rs"
             | "staged_rows.rs"
     ) {
+        // The keys that file protection takes, in a load of each form.
+        if sql.contains("{changed}") {
+            return [
+                "SELECT i.{key} AS key FROM {installed} AS i WHERE {clean}",
+                "SELECT key FROM temp._coven_install_changed WHERE table_name=?1",
+            ]
+            .into_iter()
+            .flat_map(|changed| expand(db, file, line, &sql.replace("{changed}", changed), source))
+            .collect();
+        }
         // A synced table's install table, as the fixture lays out one.
         let expanded = [
             ("{installed}", "temp._coven_install_table_fixture"),
@@ -425,6 +435,7 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
             ("{number}", "coven_number"),
             ("{present}", "coven_present"),
             ("{passes}", "coven_passes"),
+            ("{rows}", "i.coven_row>0"),
             ("{stored}", "i.coven_d0 IS NOT NULL"),
             ("{own}", "(i.coven_d0 IS i.coven_device AND i.coven_n0 IS i.coven_number)"),
             ("{setter_device}", "coven_d0"),
@@ -557,6 +568,7 @@ fn expand(db: &Connection, file: &str, line: usize, sql: &str, source: &Source) 
                 | "scope_lookup.rs"
                 | "scope_row.rs"
                 | "snapshot_batch.rs"
+                | "snapshot_judging.rs"
                 | "snapshot_layout.rs"
                 | "snapshot_load.rs"
                 | "snapshot_preparation.rs"

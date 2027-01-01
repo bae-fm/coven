@@ -406,8 +406,11 @@ pub enum Audience {
   which ones the app can choose, and why the rest are fixed, and §4 says which
   of the fixed ones coven's guarantees rest on. Coven passes the settings to the
   writer and readers of a writable handle, and to every connection of a
-  read-only one. Connections coven opens to its own files, such as `inputs.db`
-  beside the database, keep SQLite's defaults, with the same
+  read-only one. The connection that writes a staging file
+  ([§16.2](coven.md#162-taking-a-snapshot)) gets them too, except that the file
+  has no auto-vacuum, its connection never spills its cache, its journal is in
+  memory, and nothing syncs it. Connections coven opens to its other files, such
+  as `inputs.db` beside the database, keep SQLite's defaults, with the same
   `checkpoint_fullfsync` on macOS and iOS and sqlive's own checkpoints and
   `journal_size_limit`.
 - Coven creates its temporary triggers, the tables the writer keeps for
@@ -2044,8 +2047,9 @@ pub enum DbError {
     /// after a failed write, whose error it retains (Appendix C.3).
     FileCleanup { write: Result<(), Box<DbError>>, failures: Vec<DbError> },
     /// A snapshot load failed, and so did removing the records it staged,
-    /// which its failure ends (§16.2); both failures are kept, and sync
-    /// judges the load's own as it would alone (§19.1).
+    /// which its failure ends, or detaching the file they are in (§16.2). Both
+    /// failures are kept, and sync judges the load's own as it would alone
+    /// (§19.1).
     StagingCleanup { operation: Box<DbError>, cleanup: Box<DbError> },
     /// A transaction failed and rolling it back failed too. Later calls fail
     /// with `RollbackFailed` until the store is reopened (§4).
@@ -10486,8 +10490,10 @@ pub enum LoadStep {
     /// arrive: the store's first, then each circle's the member reads.
     /// Counted in the snapshot's bytes.
     Streaming(Audience),
-    /// Installing the staged snapshots' rows. Counted in tables, once in each
-    /// of installing's two passes over each snapshot's tables.
+    /// Installing the staged snapshots' rows. Counted in tables: installing
+    /// passes over each snapshot's tables once into a library with no rows, and
+    /// twice into one with rows, whose load copies the rows first. Each pass
+    /// counts each table once.
     Installing,
     /// Applying, in the same transaction, the slots from the snapshots'
     /// coverage to the load's target. Counted in slots.

@@ -10,6 +10,7 @@
 //! Every other installed row is shown as its merged values, with no loss,
 //! claim or written value.
 
+use crate::snapshots::snapshot_preparation::StagedIn;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::DbError;
@@ -23,10 +24,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The rows with a reason the rules can take out, or whose removal can
 /// change, among the audiences the reload replaces and the rows that
-/// depend on them.
-pub fn rows(
+/// depend on them. Where the load reads the staged rows in place, the app's
+/// tables have no row that shows a unique value yet.
+pub(crate) fn rows(
     db: &StoreSql,
     schema: &WriteSchema,
+    staged: StagedIn<'_>,
     deleted: &BTreeMap<CircleId, coven_merge::Slot>,
 ) -> Result<BTreeSet<RowId>, DbError> {
     let layout = SnapshotLayout::new(schema);
@@ -101,7 +104,9 @@ pub fn rows(
                 ),
                 params![table.table],
             )?;
-            taken(db, schema, table, unique)?;
+            if !staged.in_place() {
+                taken(db, schema, table, unique)?;
+            }
         }
         // A key a row of another audience has, one this reload replaces too.
         if audiences.len() > 1 {

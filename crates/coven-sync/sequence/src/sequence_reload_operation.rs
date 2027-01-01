@@ -238,11 +238,12 @@ impl Sequence {
                     ))
                     .into());
             }
+            let load = self.database.begin_load().await?;
             let mut starts = Vec::new();
             for selection in chosen {
                 let start = match selection {
                     Selection::Stored((_, announcement)) => {
-                        match self.history.select(announcement.clone(), ring, None).await {
+                        match self.history.select(announcement.clone(), ring, &load, None).await {
                             Ok(snapshot) => ReloadStart::Stored(snapshot),
                             Err(error) => {
                                 // A body retention deleted ends it the same way.

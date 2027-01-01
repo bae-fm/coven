@@ -18,10 +18,11 @@ pub enum LoadStep {
     /// as they arrive: the store's first, then each circle's this member
     /// reads. Done and total count bytes of the snapshot's object.
     Streaming(Audience),
-    /// Installing the staged snapshots' rows. Done and total count tables:
-    /// installing passes over each snapshot's tables twice, to copy their
-    /// rows and to write their merge records, and each table counts once in
-    /// each pass.
+    /// Installing the staged snapshots' rows. Done and total count tables.
+    /// Into a library with no rows, installing passes over each snapshot's
+    /// tables once, to write their merge records. Into one with rows it passes
+    /// over them twice, since it copies their rows first. Each pass counts
+    /// each table once.
     Installing,
     /// Applying the slots from the snapshots' coverage to the load's target,
     /// in the same transaction. Done and total count slots.

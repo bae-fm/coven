@@ -85,7 +85,7 @@ async fn a_damaged_file_of_a_snapshot_is_the_one_refused() {
                 && matches!(object.failure, Refusal::WrongIdentity { .. })),
         "{refused:?}"
     );
-    assert_eq!(ben.database().staged_snapshot_records().await.unwrap(), 0);
+    coven_database::test_support::assert_no_staging(ben.database()).await;
     assert_eq!(rows(ben.database()).await, before);
     for device in [&ana, &ben] {
         device.database().close().await.unwrap();

@@ -325,6 +325,12 @@ task_types = [
     # One snapshot's staging: its records, from the first batch of its
     # body to the load that reads them.
     "coven_database_owners::database::input_database::staging::SnapshotStaging",
+    # One load's stagings, and the file that they share until the last of them
+    # ends or the load that reads them does.
+    "coven_database_owners::database::input_database::staging::LoadStagings",
+    "coven_database_owners::database::input_database::staging::LoadFile",
+    "coven_database_owners::database::input_database::staging::file::FiledLoad",
+    "coven_database_owners::database::input_database::staging::file::StagingFile",
     # One rebuild's store, in the real store's folder, until the rebuild
     # discards it (§18.3).
     "coven_database_owners::database::circle_rebuild::RebuildDatabase",
@@ -1604,6 +1610,9 @@ tables = [
 # keeps what a connection is made from.
 "crates/sqlive/src/database.rs" = ["Database::open_with", "Connections::open"]
 "crates/coven-database/owners/src/input_database.rs" = ["InputDatabase::new"]
+# An open store makes the owner of its staging files, which opens one
+# connection for each load of an empty library (§16.2).
+"crates/coven-database/owners/src/staging_file.rs" = ["StagingFiles::new", "StagingFile::create"]
 # A reconfigurable live query makes the request state its handles share;
 # dropping the query closes it (api.md E4).
 "crates/sqlive/src/live_query.rs" = ["ReconfigurableLiveQuery::new"]

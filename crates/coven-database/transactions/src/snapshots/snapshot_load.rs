@@ -1,14 +1,15 @@
 //! Install prepared records with row replacement and local replay in one commit.
 
 use crate::snapshots::snapshot_install::PendingStops;
-use crate::snapshots::snapshot_preparation::{PreparedFile, PreparedFiles, PreparedSnapshot};
+use crate::snapshots::snapshot_preparation::{
+    PreparedFile, PreparedFiles, PreparedSnapshot, StagedFile, StagedIn,
+};
 use coven_database_base::snapshot_error::invalid;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
 use coven_database_base::write_schema::WriteSchema;
 use coven_database_base::{DbError, LoadStep};
-use coven_database_domains::history::snapshot_metadata::SnapshotMetadata;
-use coven_database_domains::history::snapshot_metadata::STAGED_WRITES;
+use coven_database_domains::history::snapshot_metadata::{staged_writes, SnapshotMetadata};
 use coven_database_domains::staging::snapshot_layout::SnapshotLayout;
 use coven_format::snapshot::{section, SnapshotRecord};
 use coven_foundation::progress::ProgressReport;
@@ -26,17 +27,22 @@ pub struct Rebuilt<'a> {
 }
 
 /// Load an audience's snapshot and apply what follows it. `inputs` are the
-/// prepared files, which `reload` names by their places, and `again` prepares
-/// them once more if the load turns a verdict and runs again (§18.5).
-pub fn load<'a, P: coven_database_base::PendingValue>(
+/// prepared files, which `reload` names by their places and whose records are
+/// in `staged`. `records` is the connection that staged them, and `again`
+/// prepares them once more if the load turns a verdict and runs again (§18.5).
+/// The writer reads an attached staging file itself, into a library with no
+/// rows, as the caller judged once it had the writer.
+pub fn load<P: coven_database_base::PendingValue>(
     database: &mut StoreSql,
     call: &StoreCall<'_>,
     before: &StoreSql,
     before_call: &StoreCall<'_>,
     schema: &WriteSchema,
     reload: &crate::SnapshotReload<usize, crate::slots::download_stream::PreparedWrite<'_>>,
-    inputs: PreparedFiles<'a>,
-    mut again: impl FnMut() -> Result<PreparedFiles<'a>, DbError>,
+    inputs: Vec<StagedFile>,
+    records: &StoreSql,
+    staged: StagedIn<'_>,
+    mut again: impl FnMut() -> Result<Vec<StagedFile>, DbError>,
     files: &crate::local::file_write::WriteFiles<'_>,
     progress: &mut ProgressReport<LoadStep>,
     rebuilding: Option<&coven_database_base::snapshot_coverage::Rebuilding>,
@@ -50,22 +56,48 @@ pub fn load<'a, P: coven_database_base::PendingValue>(
             Some(inputs) => inputs,
             None => again()?,
         };
-        load_once::<P>(
-            database,
-            call,
-            before,
-            before_call,
-            schema,
-            reload,
-            inputs,
-            files,
-            progress,
-            rebuilding,
-            joining,
-            now,
-            rebuilt,
-            turned,
-        )
+        let run = || {
+            load_once::<P>(
+                database,
+                call,
+                before,
+                before_call,
+                schema,
+                reload,
+                inputs,
+                records,
+                staged,
+                files,
+                progress,
+                rebuilding,
+                joining,
+                now,
+                rebuilt,
+                turned,
+            )
+        };
+        match staged {
+            // What the run puts beside the staging file goes with this
+            // transaction, and the next run begins without it.
+            StagedIn::File => {
+                // The run commits the library, so its outcome stands however this
+                // transaction ends.
+                let mut landed = false;
+                let ended = records.discarded_transaction(|_| {
+                    run()?;
+                    landed = true;
+                    Ok(())
+                });
+                match ended {
+                    Err(error) if landed => {
+                        tracing::warn!(%error, "a load landed; ending its transaction on the staging file failed");
+                        Ok(())
+                    }
+                    ended => ended,
+                }
+            }
+            StagedIn::Temporary | StagedIn::Attached(_) => run(),
+        }
     })
 }
 
@@ -77,7 +109,9 @@ fn load_once<P: coven_database_base::PendingValue>(
     before_call: &StoreCall<'_>,
     schema: &WriteSchema,
     reload: &crate::SnapshotReload<usize, crate::slots::download_stream::PreparedWrite<'_>>,
-    mut inputs: PreparedFiles<'_>,
+    inputs: Vec<StagedFile>,
+    records: &StoreSql,
+    staged: StagedIn<'_>,
     files: &crate::local::file_write::WriteFiles<'_>,
     progress: &mut ProgressReport<LoadStep>,
     rebuilding: Option<&coven_database_base::snapshot_coverage::Rebuilding>,
@@ -209,14 +243,18 @@ fn load_once<P: coven_database_base::PendingValue>(
         let mut touched =
             coven_database_domains::history::published::restore(database, call, schema, &waiting)?;
         coven_database_domains::history::snapshot_state::create_tables(database)?;
-        crate::snapshots::snapshot_install::create_tables(database, schema)?;
+        let layout = SnapshotLayout::new(schema);
+        crate::snapshots::snapshot_install::create_tables(database, schema, &layout, staged)?;
+        let stagings: Vec<_> = inputs.iter().map(StagedFile::staging).collect();
+        // The writer reads an attached file itself.
+        let records = if staged.in_place() { database } else { records };
+        let mut inputs = PreparedFiles::new(records, staged, &layout, inputs)?;
         let mut selected = BTreeSet::new();
         let stored = snapshots
             .iter()
             .filter(|source| matches!(source, crate::SnapshotSource::Stored { .. }))
             .count();
-        begin_installing(schema, stored, progress);
-        let layout = SnapshotLayout::new(schema);
+        begin_installing(&layout, stored, staged, progress);
         let mut installed = Vec::new();
         for source in snapshots {
             match source {
@@ -241,7 +279,7 @@ fn load_once<P: coven_database_base::PendingValue>(
                     let places = files.iter().map(|file| file.input);
                     let mut snapshot = inputs.snapshot(audience.clone(), places, &layout)?;
                     let own = rebuilt.is_some_and(|rebuilt| rebuilt.circle == *audience);
-                    read(database, call, schema, &mut snapshot, own, progress)?;
+                    read(database, call, schema, &layout, &mut snapshot, staged, own, progress)?;
                     coven_database_domains::staging::staged_rows::replace(database, audience)?;
                     coverage.loaded(audience.clone(), snapshot.through())?;
                     // One of them is the raise's own file, or a later one at
@@ -332,7 +370,9 @@ fn load_once<P: coven_database_base::PendingValue>(
         // The removal rules run only where they can reach; every other
         // installed row shows its merged values (§8.4).
         let deleted = coven_database_domains::store::store_state_tables::deleted_circles(database)?;
-        touched.extend(crate::snapshots::snapshot_conflicts::rows(database, schema, &deleted)?);
+        touched.extend(crate::snapshots::snapshot_conflicts::rows(
+            database, schema, staged, &deleted,
+        )?);
         crate::slots::queued_writes::overlay(
             database,
             call,
@@ -346,7 +386,7 @@ fn load_once<P: coven_database_base::PendingValue>(
         crate::migrations::rebuild_wait::check_verdicts(database, call)?;
         // A fill that this load uses runs once, in place of its triggers for
         // each row that the rules and the install put in (§16.5).
-        let fills = crate::snapshots::snapshot_fills::used(database, schema)?;
+        let fills = crate::snapshots::snapshot_fills::used(database, schema, staged)?;
         let triggers: Vec<_> = fills.iter().flat_map(|fill| fill.triggers).copied().collect();
         database.without_triggers(&triggers, |database| {
             let region = crate::slots::download_stage::rules(
@@ -372,7 +412,9 @@ fn load_once<P: coven_database_base::PendingValue>(
                         .refused(invalid("cell values disagree with their schema")));
                 }
             }
-            crate::snapshots::snapshot_materialize::materialize(database, schema, &layout, files)?;
+            crate::snapshots::snapshot_materialize::materialize(
+                database, schema, &layout, staged, files,
+            )?;
             files.retain_rows(
                 region.into_iter().map(|row| (row.table, row.key)).collect(),
                 &coven_database_domains::merge::file_protection::Merged::new(),
@@ -380,7 +422,7 @@ fn load_once<P: coven_database_base::PendingValue>(
             )?;
             crate::snapshots::snapshot_files::list_unnamed(database)?;
             crate::slots::download_stage::finish(database)?;
-            crate::snapshots::snapshot_install::drop_tables(database, schema)?;
+            crate::snapshots::snapshot_install::drop_tables(database, &layout, staged, &stagings)?;
             coven_database_base::pending::clear_covered_slots(database)?;
             // A reload skips the slots it replaces, and with them any change that
             // named a candidate's path and left it unnamed again, so every
@@ -401,13 +443,14 @@ fn load_once<P: coven_database_base::PendingValue>(
 
 /// Begin the `Installing` step for `stored` snapshots, each counting every
 /// table once in each of installing's passes, when there are any (§13.4).
-pub fn begin_installing(
-    schema: &WriteSchema,
+fn begin_installing(
+    layout: &SnapshotLayout,
     stored: usize,
+    staged: StagedIn<'_>,
     progress: &mut ProgressReport<LoadStep>,
 ) {
-    let tables = SnapshotLayout::new(schema).tables.len() as u64;
-    let passes = stored as u64 * tables * crate::snapshots::snapshot_install::TABLE_PASSES;
+    let tables = layout.tables.len() as u64;
+    let passes = stored as u64 * tables * crate::snapshots::snapshot_install::table_passes(staged);
     if passes > 0 {
         progress.begin(LoadStep::Installing, passes);
     }
@@ -460,18 +503,19 @@ fn read(
     database: &StoreSql,
     call: &StoreCall<'_>,
     schema: &WriteSchema,
+    layout: &SnapshotLayout,
     prepared: &mut PreparedSnapshot<'_>,
+    staged: StagedIn<'_>,
     rebuilt: bool,
     progress: &mut ProgressReport<LoadStep>,
 ) -> Result<(), DbError> {
     let audience = &prepared.audience().clone();
-    let layout = SnapshotLayout::new(schema);
     coven_database_domains::history::snapshot_state::begin(database, audience)?;
     coven_database_domains::store::ownership::clear_audience(database, audience)?;
     coven_database_domains::history::snapshot_evidence::clear_attestations(database, audience)?;
     let metadata = SnapshotMetadata::new(database);
     prepared.each_file(|file| {
-        file.each(&format!("{STAGED_WRITES} ORDER BY device,number"), [file.staging()], |r| {
+        file.each(&staged_writes(file.staging()), [], |r| {
             metadata.put(&coven_database_domains::history::snapshot_metadata::applied(r)?)
         })?;
         columns(database, schema, file)?;
@@ -482,12 +526,19 @@ fn read(
         // that a file has against those that another one has.
         metadata.validate(prepared.through()).map_err(|error| prepared.refused(error))?;
     }
-    crate::snapshots::snapshot_install::copy_rows(database, schema, prepared, &layout, progress)?;
+    if !staged.in_place() {
+        crate::snapshots::snapshot_install::copy_rows(
+            database, schema, prepared, layout, progress,
+        )?;
+    }
+    prepared.each_file(|file| crate::snapshots::snapshot_install::generations(database, file))?;
     prepared.each_file(|file| file.refuse(section::MERGE))?;
     let rows = prepared.files().iter().map(|file| file.header().counts[section::MERGE]).sum();
     database
         .fill_then_index(&["_coven_rows", "_coven_cells", "_coven_references"], rows, |db| {
-            crate::snapshots::snapshot_install::persist_rows(db, call, &layout, audience, progress)
+            crate::snapshots::snapshot_install::persist_rows(
+                db, call, layout, audience, staged, progress,
+            )
         })
         .map_err(|error| prepared.refused(error))?;
     let mut loss_state = None;
@@ -504,7 +555,7 @@ fn read(
         })?;
         file.refuse(section::PAST_CHANGE)?;
         let pending = pending_stops(database, &file.header().id, rebuilt)?;
-        crate::snapshots::snapshot_install::copy_past_changes(database, file, pending)
+        crate::snapshots::snapshot_install::past_changes(database, file, pending)
     })?;
     coven_database_domains::history::past_changes::install(database, audience)
         .map_err(|error| prepared.refused(error))?;

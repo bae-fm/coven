@@ -104,9 +104,9 @@ async fn copy_version_one(
     (store, db, circle, store_frames)
 }
 
-async fn stage(rebuild: &RebuildDatabase, snapshot: &SnapshotFrames) -> crate::SnapshotStaging {
+async fn stage(load: &crate::LoadStagings, snapshot: &SnapshotFrames) -> crate::SnapshotStaging {
     let (id, prefix, _) = snapshot.input();
-    let mut staging = rebuild.stage_snapshot(id, prefix).await.unwrap();
+    let mut staging = load.stage_snapshot(id, prefix).await.unwrap();
     for chunk in snapshot.concat().chunks(coven_format::chunks::CHUNK_SIZE) {
         staging.stage(chunk.to_vec()).await.unwrap();
     }
@@ -172,12 +172,13 @@ async fn load_version_one_into_a_rebuild(app: StoreDatabase) {
     let rebuild = app.open_rebuild(Audience::Circle(garden()), 1, Vec::new()).await.unwrap();
     let state = source.store_state().await.unwrap();
     let target = circle.prefix.through.max(store_frames.prefix.through);
+    let load = rebuild.begin_load().await.unwrap();
     let mut snapshots = Vec::new();
     for snapshot in [&store_frames, &circle] {
         let (id, _, _) = snapshot.input();
         snapshots.push(coven_database_transactions::SnapshotSource::file(
             id,
-            stage(&rebuild, snapshot).await,
+            stage(&load, snapshot).await,
         ));
     }
     rebuild

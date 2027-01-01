@@ -213,16 +213,13 @@ impl StoreDatabase {
 }
 
 impl RebuildDatabase {
-    /// Begin staging a snapshot into the rebuild's store (§16.2).
-    pub async fn stage_snapshot(
-        &self,
-        id: coven_format::admin::SnapshotFileId,
-        prefix: coven_format::sealed_snapshot::SnapshotObjectPrefix,
-    ) -> Result<crate::SnapshotStaging, DbError> {
+    /// Begin staging the snapshots that a load of the rebuild's store reads
+    /// (§16.2).
+    pub async fn begin_load(&self) -> Result<crate::LoadStagings, DbError> {
         let Some(database) = &self.database else {
             return Err(DbError::StoreClosed);
         };
-        database.stage_snapshot(id, prefix).await
+        database.begin_load().await
     }
 
     /// Load snapshots staged here and the slots after them into the

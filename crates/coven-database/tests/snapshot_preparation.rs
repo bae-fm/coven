@@ -39,7 +39,8 @@ async fn staging_a_snapshot_leaves_the_application_writer_available() {
     let bytes = frames.concat();
     let (first, rest) = bytes.split_at(bytes.len() / 2);
     let through = prefix.through;
-    let mut staging = db.stage_snapshot(id(Audience::Store), prefix).await.unwrap();
+    let begun = db.begin_load().await.unwrap();
+    let mut staging = begun.stage_snapshot(id(Audience::Store), prefix).await.unwrap();
     staging.stage(first.to_vec()).await.unwrap();
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
     tokio::time::timeout(HANG_GUARD, sql(&db, "UPDATE notes SET title='while staging'"))

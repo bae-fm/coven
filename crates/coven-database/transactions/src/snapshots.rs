@@ -5,6 +5,7 @@ pub mod snapshot_conflicts;
 pub mod snapshot_files;
 pub(crate) mod snapshot_fills;
 pub mod snapshot_install;
+pub mod snapshot_judging;
 pub mod snapshot_load;
 pub mod snapshot_materialize;
 pub mod snapshot_preparation;

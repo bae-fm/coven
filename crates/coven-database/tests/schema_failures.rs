@@ -11,7 +11,7 @@ use coven_database::StoreDatabase;
 use coven_database_base::types::Value;
 use coven_database_base::{DbError, RowIdentity, SyncedTable};
 use coven_database_domains::sql::sql_functions::{Determinism, SqlFunctions};
-use coven_database_transactions::snapshots::snapshot_install::JUDGED_AT_ONCE;
+use coven_database_transactions::snapshots::snapshot_judging::JUDGED_AT_ONCE;
 use coven_database_transactions::Migration;
 use coven_foundation::id_source::SequentialIds;
 use coven_merge::{Audience, ForeignKey, Rule};

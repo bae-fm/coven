@@ -1,8 +1,8 @@
 //! Show the installed rows the removal rules don't reach (§8.4, §16.5).
 //!
 //! Each such row is shown as SQLite stores its merged values. A new device
-//! inserts them a table at a time, parents first. A device that already has
-//! rows changes in place each one its app's table shows differently, then
+//! inserts them a table at a time, parents first, and reads them from the
+//! staging file they are in. A device that already has rows changes in place each one its app's table shows differently, then
 //! deletes, children first, each one the snapshot no longer has. The rules
 //! ran first over the rows they reach, so a key or unique value one of those
 //! gives up is free before an installed row takes it, and each of the app's
@@ -10,6 +10,8 @@
 //! children's. The load drops the triggers of each fill that it uses, and runs
 //! the fill's SQL after these changes (§16.5).
 
+use crate::snapshots::snapshot_install::in_key_order;
+use crate::snapshots::snapshot_preparation::StagedIn;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::write_encoding::{sql_value, value};
 use coven_database_base::write_rows::{key_columns, key_parameters, key_predicate, AppValues};
@@ -35,17 +37,22 @@ pub fn reached(db: &StoreSql, region: &BTreeSet<RowId>) -> Result<(), DbError> {
 }
 
 /// Write the installed rows that the rules didn't reach into the app's
-/// tables.
-pub fn materialize(
+/// tables. Where the load reads them in place, the library has no other row, so
+/// each is inserted.
+pub(crate) fn materialize(
     db: &StoreSql,
     schema: &WriteSchema,
     layout: &SnapshotLayout,
+    staged: StagedIn<'_>,
     files: &crate::local::file_write::FileWrite<'_>,
 ) -> Result<(), DbError> {
     let order = crate::snapshots::snapshot_conflicts::parents_first(schema);
     coven_database_domains::apply::removal::applying(db, |db| {
+        if staged.in_place() {
+            return order.iter().try_for_each(|name| insert(db, layout.table(name), staged, None));
+        }
         for name in &order {
-            insert(db, schema, layout.table(name))?;
+            insert_new(db, schema, layout.table(name), staged)?;
         }
         for name in &order {
             update(db, schema, layout.table(name))?;
@@ -55,7 +62,7 @@ pub fn materialize(
         }
         Ok(())
     })?;
-    crate::snapshots::snapshot_files::protect(db, schema, layout, files)
+    crate::snapshots::snapshot_files::protect(db, schema, layout, staged, files)
 }
 
 /// The installed row in `i` is one the rules didn't reach.
@@ -97,36 +104,63 @@ pub fn same_key(schema: &WriteSchema, table: &TableLayout, a: &str, b: &str) -> 
         .join(" AND ")
 }
 
-/// Insert the rows the app's table doesn't have yet, in key order.
-pub fn insert(db: &StoreSql, schema: &WriteSchema, table: &TableLayout) -> Result<(), DbError> {
+/// Insert the rows the app's table doesn't have yet, and list them as changed.
+fn insert_new(
+    db: &StoreSql,
+    schema: &WriteSchema,
+    table: &TableLayout,
+    staged: StagedIn<'_>,
+) -> Result<(), DbError> {
+    let absent = absent_from_app(schema, table);
+    db.execute(
+        &format!(
+            "INSERT INTO temp._coven_install_changed(table_name,key,kind) SELECT ?1,i.{},'insert' FROM {} AS i WHERE {} AND {absent}",
+            table.column("key"),
+            table.installed(),
+            clean(table),
+        ),
+        [&table.table],
+    )?;
+    insert(db, table, staged, Some(&absent))
+}
+
+/// Insert the rows that the rules didn't reach and that `new`, if given, holds
+/// for, in key order.
+fn insert(
+    db: &StoreSql,
+    table: &TableLayout,
+    staged: StagedIn<'_>,
+    new: Option<&str>,
+) -> Result<(), DbError> {
     let schema_table = format!("main.{}", identifier(&table.table));
     let new = format!(
         "FROM {} AS i WHERE {} AND {}",
         table.installed(),
         clean(table),
-        absent_from_app(schema, table)
+        new.unwrap_or("1")
     );
     let count: i64 =
         db.query_row(&format!("SELECT count(*) {new}"), [&table.table], |r| r.get(0))?;
     if count == 0 {
         return Ok(());
     }
-    db.execute(
-        &format!(
-            "INSERT INTO temp._coven_install_changed(table_name,key,kind) SELECT ?1,i.{},'insert' {new}",
-            table.column("key")
-        ),
-        [&table.table],
-    )?;
     let columns = written_columns(table);
-    let statement = format!(
-        "INSERT INTO {schema_table}({}) SELECT {} {new} ORDER BY i.{}",
-        columns.join(","),
-        columns.iter().map(|column| format!("i.{column}")).collect::<Vec<_>>().join(","),
-        table.column("key")
-    );
+    let statements: Vec<_> = in_key_order(db, table, staged, None)?
+        .iter()
+        .map(|rows| {
+            format!(
+                "INSERT INTO {schema_table}({}) SELECT {} {new} AND {rows} ORDER BY i.{}",
+                columns.join(","),
+                columns.iter().map(|column| format!("i.{column}")).collect::<Vec<_>>().join(","),
+                table.column("key")
+            )
+        })
+        .collect();
     let inserted = db.fill_then_index(&[&table.table], count.unsigned_abs(), |db| {
-        change_app_rows(db, || Ok(db.execute(&statement, [&table.table])?))
+        statements.iter().try_fold(0, |inserted, statement| {
+            let rows = change_app_rows(db, || Ok(db.execute(statement, [&table.table])?))?;
+            Ok::<_, DbError>(inserted + rows)
+        })
     })?;
     if inserted as i64 != count {
         return Err(sqlive::rusqlite::Error::StatementChangedRows(inserted).into());

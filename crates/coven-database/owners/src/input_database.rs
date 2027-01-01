@@ -18,8 +18,8 @@ pub use bytes::RetainedBytes;
 #[path = "snapshot_staging.rs"]
 pub(crate) mod staging;
 #[cfg(any(test, feature = "test-utils"))]
-pub use staging::StagedDamage;
-pub use staging::{SnapshotStaging, StagedDigest};
+pub use staging::{AttachRefusal, StagedDamage};
+pub use staging::{LoadStagings, SnapshotStaging, StagedDigest};
 
 /// The input database, `None` once the store closes it. The store shares it
 /// with the retained bytes read from it, whose reads after the close fail.
@@ -52,6 +52,8 @@ pub(crate) struct InputDatabase {
     active: Arc<Mutex<BTreeMap<i64, Weak<InputRead>>>>,
     /// The next snapshot staging's number; 0 is the installing snapshot's.
     stagings: std::sync::atomic::AtomicI64,
+    /// The files of the loads that stage in one.
+    files: staging::StagingFiles,
     /// How many cores the computer has, for the threads that decode snapshots.
     cores: std::num::NonZeroUsize,
     /// A test's request to damage a staging before the next load reads it,
@@ -67,10 +69,6 @@ pub(crate) struct InputDatabase {
     /// asked.
     #[cfg(any(test, feature = "test-utils"))]
     damage_records: std::sync::atomic::AtomicU32,
-    /// A test's request to fail the next removal of the stagings a failed
-    /// load ends, as a disk error would.
-    #[cfg(any(test, feature = "test-utils"))]
-    fail_removal: std::sync::atomic::AtomicBool,
 }
 
 struct InputRead {
@@ -217,18 +215,20 @@ impl InputDatabase {
         self.tests.track_work(counter.clone());
     }
     /// The input database `database`. Its writer's temporary storage, on
-    /// disk, holds prepared inputs and staged snapshots. The computer has
-    /// `cores` cores.
+    /// disk, has prepared inputs, and the staged snapshots of a library with
+    /// rows; `files` has those of an empty one. The computer has `cores` cores.
     pub(crate) fn new(
         database: Database<CovenPolicy>,
         cores: std::num::NonZeroUsize,
+        files: staging::StagingFiles,
     ) -> Result<Self, DbError> {
-        database.host(|writer| staging::create_tables(writer))?;
+        database.host(|writer| staging::keep_tables_in_files(writer))?;
         Ok(Self {
             database: Arc::new(RwLock::new(Some(database))),
             tests: TestRecords::new(),
             active: Arc::new(Mutex::new(BTreeMap::new())),
             stagings: std::sync::atomic::AtomicI64::new(1),
+            files,
             cores,
             #[cfg(any(test, feature = "test-utils"))]
             damage_staged: Mutex::new(None),
@@ -236,8 +236,6 @@ impl InputDatabase {
             damage_finishing: Mutex::new(None),
             #[cfg(any(test, feature = "test-utils"))]
             damage_records: std::sync::atomic::AtomicU32::new(0),
-            #[cfg(any(test, feature = "test-utils"))]
-            fail_removal: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -255,10 +253,15 @@ impl InputDatabase {
         reading
     }
 
+    /// End the stagings, deleting their files, and close the connections. The
+    /// store releases its lock after this: the next open deletes the files that
+    /// it finds.
     pub(crate) fn close(self) -> Vec<DbError> {
+        let mut failures = self.files.close();
         let database = write_unpoisoned(&self.database).take();
         let database = database.expect("the store closes its input database once");
-        database.close().into_iter().map(DbError::from).collect()
+        failures.extend(database.close().into_iter().map(DbError::from));
+        failures
     }
 
     fn read<R>(
@@ -861,12 +864,13 @@ pub enum FileEvidence {
 
 #[cfg(any(test, feature = "test-utils"))]
 impl InputDatabase {
-    /// Visit each of the input database's connections, each under its own
-    /// lock.
+    /// Visit each of the input database's connections, and that of each staging
+    /// file, each under its own lock.
     pub(crate) fn each_connection(
         &self,
-        visit: impl FnMut(&coven_database_base::sqlite::StoreSql),
+        mut visit: impl FnMut(&coven_database_base::sqlite::StoreSql),
     ) {
+        self.files.each_connection(&mut visit);
         let database = coven_foundation::locks::read_unpoisoned(&self.database);
         database.as_ref().expect("the store keeps its input database open").each_connection(visit);
     }

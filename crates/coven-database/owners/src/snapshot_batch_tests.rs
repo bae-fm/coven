@@ -49,14 +49,23 @@ async fn stage_on(store: &TestStore, body: &SnapshotFrames, cores: usize) -> Sta
         .open()
         .await
         .unwrap();
-    let mut staging = db.stage_snapshot(id(Audience::Store), body.prefix.clone()).await.unwrap();
+    let mut staging = db
+        .begin_load()
+        .await
+        .unwrap()
+        .stage_snapshot(id(Audience::Store), body.prefix.clone())
+        .await
+        .unwrap();
     let result = async {
         staging.stage(body.concat()).await?;
         staging.finish().await?;
-        let Phase::Staged { digest, refusal, .. } = &staging.phase else {
+        let Phase::Staged { digests, refusal, .. } = &staging.phase else {
             unreachable!("the staging ended")
         };
-        Ok((*digest, refusal.as_ref().map(|(section, error)| (*section, error.to_string()))))
+        Ok((
+            digests.records,
+            refusal.as_ref().map(|(section, error)| (*section, error.to_string())),
+        ))
     }
     .await;
     let staged = Staged {
@@ -381,7 +390,13 @@ async fn a_full_disk_is_reported_before_a_later_undecodable_frame(cores: usize, 
         .open()
         .await
         .unwrap();
-    let mut staging = db.stage_snapshot(id(Audience::Store), body.prefix.clone()).await.unwrap();
+    let mut staging = db
+        .begin_load()
+        .await
+        .unwrap()
+        .stage_snapshot(id(Audience::Store), body.prefix.clone())
+        .await
+        .unwrap();
     // The tables have their first pages, and room for no other.
     db.inspect_connections(|connection| {
         let pages: i64 = connection.query_row("PRAGMA temp.page_count", [], |r| r.get(0)).unwrap();

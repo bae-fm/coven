@@ -148,11 +148,6 @@ pub fn offer_change(
     Ok(())
 }
 
-/// A loaded snapshot's creation, as `snapshot_install` copies each from the
-/// staged snapshot after `clear_audience` removed the audience's earlier ones.
-pub const LOADED: &str =
-    "INSERT INTO _coven_creations(table_name,key,audience,write_id,creator) VALUES(?1,?2,?3,?4,?5)";
-
 /// Put back the creation the counted projection kept of `row`, if it kept
 /// one (`published`).
 pub fn restore_published(db: &StoreSql, row: &RowId) -> Result<(), DbError> {

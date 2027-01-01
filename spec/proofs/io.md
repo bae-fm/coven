@@ -616,6 +616,35 @@ and `staged_snapshots::a_staged_snapshot_changed_to_valid_records_is_not_loaded`
 each remove a staged row, one before staging ends and one after: the reload fails
 with `DamagedDatabase`, and the next one loads the snapshot.
 
+A load into an empty library reads a staging file, whose rows also have what
+coven worked out from each record (§16.2). `ComputedStaging` gives the records
+and those values a digest each. The load reads only what staging wrote and
+worked out (`computed_load_reads_staged`), and damage to either fails it
+(`computed_load_fails_damage`). One digest over both can differ between two
+stagings of one snapshot, so no snapshot would ever be refused
+(`whole_digest_never_refuses`), where the digest of the records refuses it
+(`records_digest_refuses`). A refused load reports a digest that also covers
+the rows that a later file of the snapshot replaces. Without those rows the
+digest differs from the second staging's, and the device reports damage to its
+disk when the snapshot itself is bad
+(`kept_rows_digest_blames_disk`, `every_row_digest_refuses`).
+`snapshot_staging::file::tests::a_changed_verdict_is_damage_to_this_device`
+changes a value that staging worked out, and
+`snapshot_staging::file::tests::a_refused_file_has_one_digest_in_both_forms`
+stages a bad older file in a staging file and in temporary tables, alone and
+beside the file that replaces one of its rows.
+
+[EmptyLoad.lean](io/CovenIO/EmptyLoad.lean) models which load a snapshot's rows
+take (§16.2). A load that judges the library once it has the writer gives what
+the load into a library with rows gives (`judged_load_agrees`). One that goes by
+what the library had as staging began can keep a row that the snapshot doesn't
+have (`stale_judgment_keeps_row`), or put a second row at one key
+(`stale_judgment_repeats_key`).
+The cases of `snapshot_staging::file::tests::each_form_gives_one_library` load
+one snapshot in both ways, and
+`snapshot_staging::file::tests::a_row_written_after_staging_loads_as_one_written_before_it`
+writes a row between the staging and the load.
+
 [Staging.lean](io/CovenIO/Staging.lean) models how several threads stage one
 snapshot (§16.2). They decode runs of a batch's frames apart from each other,
 and the one that writes takes the runs in the body's order and compares the first

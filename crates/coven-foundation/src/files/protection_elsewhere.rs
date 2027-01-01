@@ -26,3 +26,8 @@ impl Protection {
         Ok(())
     }
 }
+
+/// No file has a class that a lock closes.
+pub(super) fn locked(_path: &Path) -> bool {
+    false
+}

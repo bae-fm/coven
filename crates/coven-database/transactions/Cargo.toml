@@ -22,6 +22,7 @@ coven-schema.workspace = true
 sqlive.workspace = true
 sqlite3-parser.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]

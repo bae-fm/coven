@@ -137,8 +137,11 @@ impl SequenceHistory {
     ) -> Result<StagedDigest, SyncError> {
         let object = self.snapshot_prefix(announcement, file).await?;
         let path = object.path().clone();
+        // Its digest alone is read, so it is the one staging of a load that
+        // never runs.
+        let load = self.database.begin_load().await?;
         let mut staging =
-            self.database.stage_snapshot(announcement.id(file), object.prefix().clone()).await?;
+            load.stage_snapshot(announcement.id(file), object.prefix().clone()).await?;
         let staged = async {
             object
                 .read_body(
