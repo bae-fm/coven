@@ -561,6 +561,11 @@ task_types = [
     "coven_storage::computer::client::connections::Lease",
     "coven_storage::computer::client::ArrivingBody",
     "coven_storage::computer::server::connection::Connection",
+    # One WebSocket to the relay, and one stream through it, as its user has it
+    # and as what moves its bytes does (§20.2).
+    "coven_storage::relay::socket::Socket",
+    "coven_storage::relay::lane::RelayedStream",
+    "coven_storage::relay::lane::Lane",
 ]
 internal_dependency_types = ["sqlive::connection::HostSql"]
 closed_session_types = [
@@ -1791,7 +1796,18 @@ tables = [
     "ComputerReach::of_bootstrap",
     "ComputerReach::of_reader",
 ]
-"crates/coven-storage/src/computer/server.rs" = ["ComputerServer::start", "accept"]
+"crates/coven-storage/src/computer/server.rs" = [
+    "ComputerServer::start",
+    "accept",
+    "Relayed::start",
+]
+# How a device reaches the computer through the relay that the app named, with the
+# task that carries each connection; the computer's own socket to the relay; and
+# what opens either over HTTPS (§20.2).
+"crates/coven-storage/src/relay.rs" = ["Relay::named"]
+"crates/coven-storage/src/relay/dialer.rs" = ["RelayDialer::new", "RelayDialer::dial"]
+"crates/coven-storage/src/relay/computer.rs" = ["ServedRelay::new", "RelaySocket::new"]
+"crates/coven-storage/src/providers/https_relays.rs" = ["HttpsRelays::new"]
 # Saving the address list runs on a blocking task to its end, also once the
 # call that changes the list stops waiting.
 "crates/coven-storage/src/computer/server/address_file.rs" = ["numbered"]

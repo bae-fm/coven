@@ -4,14 +4,20 @@
 
 use super::address_list::AddressKind;
 use super::ComputerAddress;
+use crate::relay::{NotThrough, Relay, RelayDialer, RelayHeld, RelayedStream};
 use coven_crypto::ComputerKey;
+use coven_foundation::clock::ClockRef;
+use coven_foundation::counted::{Count, CountWatch};
 use coven_foundation::network_watch::{NetworkKind, NetworkView, NetworkWatch};
 use coven_foundation::task::BugSinkRef;
 use futures_util::stream::{Stream, StreamExt};
 use std::convert::Infallible;
+use std::future::Future;
+use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::watch;
 
 /// How many found addresses a device keeps. A network can announce any number.
@@ -31,14 +37,16 @@ pub trait ComputerFinder: Send + Sync {
     fn look(&self, computer: ComputerKey) -> FoundAddresses;
 }
 
-/// Which kind of address of the computer that keeps the store carries this
-/// device's connection to it (§20.2).
+/// What carries this device's connection to the computer that keeps the store
+/// (§20.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComputerRoute {
     /// A local address of its list, or one that the app found.
     Local,
     /// Its external address.
     External,
+    /// The relay that the app named.
+    Relay,
     /// No connection to the computer is open.
     None,
 }
@@ -47,8 +55,27 @@ pub enum ComputerRoute {
 coven_foundation::column_names!(ComputerRoute, "computer route", {
     Local => "local",
     External => "external",
+    Relay => "relay",
     None => "none",
 });
+
+/// A way that a connection takes, the better one first. New requests go to the
+/// best that is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Path {
+    Local,
+    External,
+    Relay,
+}
+
+impl From<AddressKind> for Path {
+    fn from(kind: AddressKind) -> Self {
+        match kind {
+            AddressKind::Local => Self::Local,
+            AddressKind::External => Self::External,
+        }
+    }
+}
 
 /// What a device knows of the way to the computer on the network that it is
 /// on. Another network starts it again: a connection of the earlier one can
@@ -57,23 +84,29 @@ coven_foundation::column_names!(ComputerRoute, "computer route", {
 struct Way {
     /// How many networks the watch had heard of when this one began.
     joined: u64,
-    /// How many connections of each kind are open.
-    local: usize,
-    external: usize,
+    /// How many connections are open on each path, by its place in `Path`.
+    open: [usize; 3],
     /// The addresses that the app found, each with a number that its finding
     /// gave it, so that one found again is dialed again.
     found: Vec<(u64, ComputerAddress)>,
     finds: u64,
-    /// How many reasons came to try the local addresses, on any network.
+    /// How many reasons came to try the better paths, on any network.
     reasons: u64,
 }
 
 impl Way {
+    /// The best path that a connection has open.
+    fn path(&self) -> Option<Path> {
+        let paths = [Path::Local, Path::External, Path::Relay];
+        paths.into_iter().find(|path| self.open[*path as usize] > 0)
+    }
+
     fn route(&self) -> ComputerRoute {
-        match (self.local, self.external) {
-            (0, 0) => ComputerRoute::None,
-            (0, _) => ComputerRoute::External,
-            _ => ComputerRoute::Local,
+        match self.path() {
+            Some(Path::Local) => ComputerRoute::Local,
+            Some(Path::External) => ComputerRoute::External,
+            Some(Path::Relay) => ComputerRoute::Relay,
+            None => ComputerRoute::None,
         }
     }
 }
@@ -83,12 +116,16 @@ impl Way {
 struct SharedWay {
     network: NetworkView,
     way: watch::Sender<Way>,
+    /// The device joined another network, or the app found the computer.
+    events: Count,
+    /// What the store's waits hear that says that the computer may answer now.
+    reports: Option<CountWatch>,
 }
 
 impl SharedWay {
     /// The way on the network that the device is on now.
     fn settled(&self) -> Way {
-        self.way.send_if_modified(|way| {
+        let moved = self.way.send_if_modified(|way| {
             // Read under the lock of the way, so that the way never goes back
             // to an earlier network.
             let joined = self.network.current().networks;
@@ -99,6 +136,9 @@ impl SharedWay {
             }
             moved
         });
+        if moved {
+            self.events.raise();
+        }
         self.way.borrow().clone()
     }
 
@@ -117,44 +157,60 @@ pub struct ComputerReach {
     /// restore, a join or a pairing doesn't.
     calls: AtomicUsize,
     bugs: BugSinkRef,
+    /// The relay that the app named, with what it answered last.
+    relay: Option<RelayDialer>,
     shared: Arc<SharedWay>,
 }
 
 impl ComputerReach {
-    /// How an open store reaches its computer.
+    /// How an open store reaches its computer: through `relay` where no address
+    /// answers, if the app named one. Each of `reports` says that the computer
+    /// may answer now, and ends the relay's wait unless the relay gave a time.
     pub fn of_store(
         finder: Option<Arc<dyn ComputerFinder>>,
+        relay: Option<Relay>,
+        reports: CountWatch,
         network: NetworkView,
+        clock: ClockRef,
         bugs: BugSinkRef,
     ) -> Arc<Self> {
-        Self::new(finder, network, 0, bugs)
+        Self::new(finder, relay.map(|relay| (relay, clock)), Some(reports), network, 0, bugs)
     }
 
     /// How a call that has no open store yet reaches the computer: where no
     /// address answers, its tries wait for what the finder finds.
     pub fn of_bootstrap(
         finder: Option<Arc<dyn ComputerFinder>>,
+        relay: Option<Relay>,
         network: NetworkView,
+        clock: ClockRef,
         bugs: BugSinkRef,
     ) -> Arc<Self> {
-        Self::new(finder, network, 1, bugs)
+        Self::new(finder, relay.map(|relay| (relay, clock)), None, network, 1, bugs)
     }
 
     /// How a handle that only reads reaches the computer: at the addresses it
     /// knows. It hears nothing of the network, and nothing looks for it.
     pub fn of_reader(bugs: BugSinkRef) -> Arc<Self> {
-        Self::new(None, NetworkWatch::unwatched().view(), 0, bugs)
+        Self::new(None, None, None, NetworkWatch::unwatched().view(), 0, bugs)
     }
 
     fn new(
         finder: Option<Arc<dyn ComputerFinder>>,
+        relay: Option<(Relay, ClockRef)>,
+        reports: Option<CountWatch>,
         network: NetworkView,
         calls: usize,
         bugs: BugSinkRef,
     ) -> Arc<Self> {
+        let events = Count::new();
+        let relay = relay.map(|(relay, clock)| {
+            let may_answer = reports.iter().cloned().chain([events.watch()]).collect();
+            RelayDialer::new(relay, may_answer, clock, bugs.clone())
+        });
         let way = Way { joined: network.current().networks, ..Way::default() };
-        let shared = Arc::new(SharedWay { network, way: watch::channel(way).0 });
-        Arc::new(Self { finder, calls: AtomicUsize::new(calls), bugs, shared })
+        let shared = Arc::new(SharedWay { network, way: watch::channel(way).0, events, reports });
+        Arc::new(Self { finder, calls: AtomicUsize::new(calls), bugs, relay, shared })
     }
 
     /// Count one more call, until what this returns is dropped.
@@ -170,7 +226,7 @@ impl ComputerReach {
         &self,
         computer: ComputerKey,
         found: impl Fn(),
-        call: impl std::future::Future<Output = T>,
+        call: impl Future<Output = T>,
     ) -> T {
         let _counted = self.begin_call();
         tokio::select! {
@@ -184,7 +240,57 @@ impl ComputerReach {
         &self.bugs
     }
 
-    /// Which kind of address carries the device's connections now.
+    /// Give `show` the limit of the relay that holds this device back, or none, as
+    /// that changes, for as long as this runs.
+    pub async fn show_relay_limits(&self, show: impl Fn(Option<RelayHeld>)) -> Infallible {
+        match &self.relay {
+            Some(relay) => relay.show_limits(show).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// The limit that the relay told this device last.
+    #[cfg(test)]
+    pub(super) fn relay_limit(&self) -> Option<RelayHeld> {
+        self.relay.as_ref().and_then(RelayDialer::limit)
+    }
+
+    /// Whether the app named a relay.
+    pub(super) fn has_relay(&self) -> bool {
+        self.relay.is_some()
+    }
+
+    /// How long the relay is left alone from now on, or `None` when it may be
+    /// dialed.
+    pub(super) fn relay_held(&self) -> Option<Duration> {
+        self.relay.as_ref().and_then(RelayDialer::held)
+    }
+
+    /// Reach the computer with the key `computer` through the relay, and have
+    /// `prove` check that it is at the other end. Without a relay, this never
+    /// ends.
+    pub(super) async fn through_relay<T, P>(
+        &self,
+        computer: &ComputerKey,
+        prove: impl FnOnce(RelayedStream) -> P,
+    ) -> Result<T, NotThrough>
+    where
+        P: Future<Output = io::Result<T>>,
+    {
+        match &self.relay {
+            Some(relay) => relay.dial(computer, prove).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// The relay answered nothing in the time that the computer has to answer.
+    pub(super) fn relay_unanswered(&self) {
+        if let Some(relay) = &self.relay {
+            relay.unanswered();
+        }
+    }
+
+    /// What carries the device's connections now.
     pub fn route(&self) -> ComputerRoute {
         self.shared.route()
     }
@@ -193,7 +299,13 @@ impl ComputerReach {
     pub fn follow(&self) -> ReachView {
         let mut network = self.shared.network.clone();
         network.read();
-        ReachView { shared: self.shared.clone(), way: self.shared.way.subscribe(), network }
+        let reports = self.shared.reports.clone();
+        ReachView {
+            shared: self.shared.clone(),
+            way: self.shared.way.subscribe(),
+            network,
+            reports,
+        }
     }
 
     /// The network that the device is on, as a count of those before it.
@@ -220,29 +332,33 @@ impl ComputerReach {
         self.calls.load(Ordering::SeqCst) > 0 && self.looks()
     }
 
-    /// A connection of `kind` opened, on the network that was `joined`. An
-    /// external one is a reason to try the local addresses again.
-    pub(super) fn opened(&self, kind: AddressKind, joined: u64) -> OpenRoute {
-        let open = OpenRoute { shared: self.shared.clone(), kind, joined };
+    /// A connection opened on `path`, on the network that was `joined`. Where a
+    /// better path can be, it is a reason to try that again.
+    pub(super) fn opened(&self, path: Path, joined: u64) -> OpenRoute {
+        let open = OpenRoute { shared: self.shared.clone(), path, joined };
         open.count(|open| *open += 1);
-        if kind == AddressKind::External {
-            self.try_local();
+        if path != Path::Local {
+            self.try_better();
         }
         open
     }
 
-    /// There is a new reason to try the local addresses: the computer told a
+    /// There is a new reason to try the better paths: the computer told a
     /// later list, or a connection was cut.
-    pub(super) fn try_local(&self) {
+    pub(super) fn try_better(&self) {
         self.shared.way.send_modify(|way| way.reasons += 1);
     }
 
-    /// How many reasons to try the local addresses came so far, while an
-    /// external address carries the connections, and none otherwise: a new
-    /// connection tries each address anyway.
-    pub(super) fn reasons_to_move(&self) -> Option<u64> {
+    /// The path that carries the connections, and how many reasons to try the
+    /// better ones came so far. While the relay carries them, each report of the
+    /// store's counts as one. None while there is no better path, and while no
+    /// connection is open: a new one tries each path anyway.
+    pub(super) fn reasons_to_move(&self) -> Option<(Path, u64)> {
         let way = self.shared.settled();
-        (way.route() == ComputerRoute::External).then_some(way.reasons)
+        let path = way.path().filter(|path| *path != Path::Local)?;
+        let reports = self.shared.reports.as_ref().filter(|_| path == Path::Relay);
+        let reported = reports.map_or(0, CountWatch::count);
+        Some((path, way.reasons + reported))
     }
 
     /// Look for the computer with the key `computer` wherever a local address
@@ -294,7 +410,10 @@ impl ComputerReach {
                 way.found.remove(0);
             }
             true
-        })
+        }) && {
+            self.shared.events.raise();
+            true
+        }
     }
 }
 
@@ -312,13 +431,24 @@ pub struct ReachView {
     shared: Arc<SharedWay>,
     way: watch::Receiver<Way>,
     network: NetworkView,
+    reports: Option<CountWatch>,
 }
 
 impl ReachView {
     /// Resolves once the way has changed since this last resolved: a
-    /// connection opened or closed, the app found an address, or the device's
-    /// network changed.
+    /// connection opened or closed, the app found an address, the device's
+    /// network changed, or a report came.
     pub async fn changed(&mut self) {
+        let reported = async {
+            let heard = match &mut self.reports {
+                Some(reports) => reports.changed().await.is_ok(),
+                None => false,
+            };
+            // The store's waits end with the store.
+            if !heard {
+                std::future::pending::<()>().await;
+            }
+        };
         tokio::select! {
             biased;
             () = self.network.changed() => {
@@ -327,6 +457,7 @@ impl ReachView {
             }
             // The shared way has the sender.
             _ = self.way.changed() => {}
+            () = reported => {}
         }
     }
 }
@@ -334,17 +465,20 @@ impl ReachView {
 /// Counts one open connection until it is dropped.
 pub(super) struct OpenRoute {
     shared: Arc<SharedWay>,
-    kind: AddressKind,
+    path: Path,
     joined: u64,
 }
 
 impl OpenRoute {
+    pub(super) fn path(&self) -> Path {
+        self.path
+    }
+
     /// Whether the next request may use the connection: it was opened on this
-    /// network, and it is a local one where one is open.
+    /// network, and none is open on a better path.
     pub(super) fn is_current(&self) -> bool {
         let way = self.shared.settled();
-        way.joined == self.joined
-            && (self.kind == AddressKind::Local || way.route() != ComputerRoute::Local)
+        way.joined == self.joined && way.path().is_none_or(|best| self.path <= best)
     }
 
     fn count(&self, change: impl FnOnce(&mut usize)) {
@@ -352,10 +486,7 @@ impl OpenRoute {
         self.shared.way.send_if_modified(|way| {
             let counted = way.joined == self.joined;
             if counted {
-                change(match self.kind {
-                    AddressKind::Local => &mut way.local,
-                    AddressKind::External => &mut way.external,
-                });
+                change(&mut way.open[self.path as usize]);
             }
             counted
         });

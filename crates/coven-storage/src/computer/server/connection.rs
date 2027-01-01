@@ -20,18 +20,41 @@ use tokio::sync::{watch, OwnedSemaphorePermit};
 
 mod caller;
 
-/// How long a peer has to prove its key and say who it is, and this computer
-/// to judge it. A computer that hasn't read its history by then can't tell
-/// yet, and a later greeting finds it read.
-const GREETING_WINDOW: Duration = Duration::from_secs(10);
+/// How a peer's bytes reach this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Via {
+    /// A connection of the peer's own.
+    Socket,
+    /// A stream that the relay opened.
+    Relay,
+}
+
+impl Via {
+    /// How long a peer has to prove its key and say who it is, and this
+    /// computer to judge it. A computer that hasn't read its history by then
+    /// can't tell yet, and a later greeting finds it read. The relay holds a
+    /// stream's bytes back at times, so a peer there has longer.
+    fn greeting_window(self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Socket => 10,
+            Self::Relay => 30,
+        })
+    }
+
+    /// How long a connection may wait for the device's next request. Through
+    /// the relay, a device's idle passes are five minutes apart.
+    fn idle_window(self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Socket => 300,
+            Self::Relay => 900,
+        })
+    }
+}
 
 /// How long the last message to a peer may take to go out and the peer to
 /// close, however slowly its bytes move. A peer that closed late hears the
 /// same when it connects again.
 const CLOSING_WINDOW: Duration = Duration::from_secs(5);
-
-/// How long a connection may wait for the device's next request.
-const IDLE_WINDOW: Duration = Duration::from_secs(300);
 
 /// Why a connection ends.
 enum End {
@@ -96,13 +119,18 @@ pub(super) struct Connection<S> {
     told: watch::Receiver<AddressList>,
     /// How often history had changed when the caller was last judged.
     judged_at: u64,
+    via: Via,
 }
 
 impl<S: ByteStream> Connection<S> {
     /// Meet the peer over `stream`, and hear and answer its greeting: none
     /// when the peer was refused.
-    pub(super) async fn greeted(served: Arc<Served>, stream: S) -> io::Result<Option<Self>> {
-        let mut late = served.clock.deadline(GREETING_WINDOW);
+    pub(super) async fn greeted(
+        served: Arc<Served>,
+        stream: S,
+        via: Via,
+    ) -> io::Result<Option<Self>> {
+        let mut late = served.clock.deadline(via.greeting_window());
         let greeting = async {
             let (stream, access) = served.tls.meet(stream).await?;
             let (mut incoming, outgoing) = frames(stream, &served.clock);
@@ -129,6 +157,7 @@ impl<S: ByteStream> Connection<S> {
             judged_at,
             told: served.told.subscribe(),
             served,
+            via,
         };
         let welcome = if another {
             Err(Refusal::AnotherStore)
@@ -197,10 +226,12 @@ impl<S: ByteStream> Connection<S> {
     }
 
     /// Hear one request and answer it. While the device asks nothing, it hears
-    /// each change of this computer's address list.
+    /// each change of this computer's address list. One that says that the relay
+    /// is off ends the connection that came through it.
     async fn exchange(&mut self) -> Result<(), End> {
-        let mut idle = self.served.clock.deadline(IDLE_WINDOW);
-        let Self { incoming, outgoing, told, .. } = self;
+        let mut idle = self.served.clock.deadline(self.via.idle_window());
+        let Self { incoming, outgoing, told, via, .. } = self;
+        let via = *via;
         let next = async {
             loop {
                 tokio::select! {
@@ -210,7 +241,12 @@ impl<S: ByteStream> Connection<S> {
                     // The list's sender lasts as long as the connection.
                     _ = told.changed() => {
                         let list = told.borrow_and_update().clone();
+                        let leaves = via == Via::Relay && !list.has_relay();
                         outgoing.message(&Reply::Told(list)).await?;
+                        if leaves {
+                            outgoing.close().await?;
+                            return Err(io::ErrorKind::UnexpectedEof.into());
+                        }
                     }
                 }
             }

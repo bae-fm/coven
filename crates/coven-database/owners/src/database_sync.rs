@@ -428,6 +428,12 @@ impl StoreDatabase {
         self.facts.change_sync_run(|run| run.record_route(route));
     }
 
+    /// The relay told this installation `relay` last: `coven_sync_status` shows
+    /// it, as it does the route (§20.2).
+    pub fn record_relay(&self, relay: coven_database_base::sync_run_facts::RelayFacts) {
+        self.facts.change_sync_run(|run| run.record_relay(relay));
+    }
+
     /// Record what the running pass moved last: a slot it read that it
     /// hadn't, or one it claimed, on the writer, as every status step is.
     /// Once a halt holds, it records nothing.

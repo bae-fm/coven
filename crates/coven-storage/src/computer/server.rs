@@ -8,11 +8,12 @@ use super::access::{ComputerAccess, HistoryRead};
 use super::address_list::{InvalidList, MOST_LOCAL};
 use super::tls::ComputerTls;
 use super::wire::{Refusal, TOGETHER};
-use super::{AddressList, ServingAddress};
+use super::{AddressList, ByteStream, ServingAddress};
 use crate::providers::OwnComputerStorage;
+use crate::relay::{Relay, RelaySocket, RelayedStream, ServedRelay};
 use crate::{StorageConfig, StorageError};
 pub(crate) use address_file::saved_addresses;
-use connection::Connection;
+use connection::{Connection, Via};
 use coven_crypto::{AccessKey, ComputerKey, ComputerKeys};
 use coven_foundation::clock::ClockRef;
 use coven_foundation::files::KeptStorage;
@@ -27,14 +28,18 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
 /// How many peers may be proving their key and saying who they are at once.
 /// Each has the greeting's window for it, so peers that say nothing leave
 /// room for a device within seconds.
 const GREETED_TOGETHER: usize = 64;
+
+/// How many streams of the relay's this computer serves at once: as many as
+/// the relay opens for one computer.
+const RELAYED_TOGETHER: usize = 16;
 
 /// How many connections one access key, or one code, may have open. More than
 /// its exchanges under way: a phone that changed networks leaves connections
@@ -62,11 +67,19 @@ pub struct ServingOptions {
     pub external: Option<ServingAddress>,
     /// What the person calls this computer.
     pub name: String,
+    /// Whether devices also reach this computer through the relay that the
+    /// builder was given, where no address of the computer answers them. The
+    /// devices hear whether it is on, and dial the relay only then.
+    pub relay: bool,
 }
 
 impl ServingOptions {
-    /// Refuse a name that shows nothing, and no addresses.
-    pub fn check(&self) -> Result<(), NotServing> {
+    /// Refuse a name that shows nothing, no addresses, and a relay that is on
+    /// where the app named none, as `relay` says.
+    pub fn check(&self, relay: Option<&Relay>) -> Result<(), NotServing> {
+        if self.relay && relay.is_none() {
+            return Err(NotServing::NoRelay);
+        }
         self.list(self.listen.port()).map(drop)
     }
 
@@ -76,16 +89,16 @@ impl ServingOptions {
         let external = self.external.clone().map(|address| address.at(listening));
         let local = self.local.iter().take(MOST_LOCAL);
         let local = local.cloned().map(|address| address.at(listening)).collect();
-        AddressList::of_computer(0, self.name.clone(), external, local).map_err(|invalid| {
-            match invalid {
+        AddressList::of_computer(0, self.name.clone(), external, local, self.relay).map_err(
+            |invalid| match invalid {
                 InvalidList::NoAddress => NotServing::NoAddress,
                 InvalidList::Name(error) => NotServing::InvalidName(Arc::new(error)),
                 InvalidList::TooMany => unreachable!("the list takes the first {MOST_LOCAL}"),
                 InvalidList::OneDevice(address) => {
                     unreachable!("a `ServingAddress` names no interface, and {address} does")
                 }
-            }
-        })
+            },
+        )
     }
 }
 
@@ -117,6 +130,9 @@ pub enum NotServing {
     /// The app gave no address at which the devices reach this computer.
     #[error("the app gave no address at which other devices reach this computer")]
     NoAddress,
+    /// The options turn the relay on, and the app gave the builder none.
+    #[error("the app named no relay")]
+    NoRelay,
     /// The store's folder or this computer's key can't be used.
     #[error("coven can't use the store's storage folder or this computer's key")]
     Storage(#[source] Arc<StorageError>),
@@ -273,13 +289,32 @@ pub struct ComputerServer {
     serving: watch::Sender<bool>,
     served: Arc<Served>,
     task: OwnedTask,
+    /// The way in through the relay, where the app named one.
+    relayed: Option<Relayed>,
+}
+
+/// The relay's part of a server.
+struct Relayed {
+    on: watch::Sender<bool>,
+    task: OwnedTask,
+}
+
+impl Relayed {
+    /// Keep the socket of `socket` while the relay is on.
+    fn start(mut socket: RelaySocket, on: bool, bugs: BugSinkRef) -> Self {
+        let (turned, heard) = watch::channel(on);
+        let work = async move { socket.keep(heard).await };
+        let task = spawn_owned("serve the store through the relay", bugs, work, |_| async {});
+        Self { on: turned, task }
+    }
 }
 
 impl ComputerServer {
     /// Listen as `options` says, and serve the folder of `objects`, which is
     /// `store`'s, to the devices that `access` lets in. `keys` is the
     /// computer's pair, whose public half is the store's location. A device that
-    /// has the list `known` takes this computer's.
+    /// has the list `known` takes this computer's. While the options have the
+    /// relay on, devices also come through `relay`.
     pub async fn start(
         store: StoreId,
         keys: ComputerKeys,
@@ -287,12 +322,13 @@ impl ComputerServer {
         access: Arc<dyn ComputerAccess>,
         options: ServingOptions,
         known: Option<AddressList>,
+        relay: Option<ServedRelay>,
         clock: ClockRef,
         ids: IdSourceRef,
         bugs: BugSinkRef,
     ) -> Result<Self, NotServing> {
         let storage_failed = |error| NotServing::Storage(Arc::new(error));
-        options.check()?;
+        options.check(relay.as_ref().map(ServedRelay::relay))?;
         let tls = ComputerTls::new(&keys).map_err(|error| {
             storage_failed(crate::providers::own_computer_error(
                 crate::StorageFailure::InvalidConfiguration,
@@ -319,7 +355,7 @@ impl ComputerServer {
             ids,
             storage,
             access,
-            clock,
+            clock: clock.clone(),
             tls,
             bugs: bugs.clone(),
             greetings: Arc::new(Semaphore::new(GREETED_TOGETHER)),
@@ -328,9 +364,14 @@ impl ComputerServer {
             slots_read: AtomicU64::new(0),
         });
         let (serving, stop) = watch::channel(true);
-        let work = accept(listener, served.clone(), stop, bugs.clone());
-        let task = spawn_owned("serve the store", bugs, work, |_| async {});
-        Ok(Self { asked: options.listen, listening, serving, served, task })
+        let (streams, opened) = mpsc::unbounded_channel();
+        let work = accept(listener, opened, served.clone(), stop, bugs.clone());
+        let task = spawn_owned("serve the store", bugs.clone(), work, |_| async {});
+        let relayed = relay.map(|relay| {
+            let socket = RelaySocket::new(relay, keys, streams, clock, bugs.clone());
+            Relayed::start(socket, options.relay, bugs)
+        });
+        Ok(Self { asked: options.listen, listening, serving, served, task, relayed })
     }
 
     /// Whether this server runs and listens where the app asked for `listen`.
@@ -342,18 +383,25 @@ impl ComputerServer {
     /// connections that are open and on each one from now on, and answer with
     /// the list that they hear. The list with its number is saved first, so that
     /// no later one has the same number. A device that has the list `known` takes
-    /// it.
+    /// it. Where the options turn the relay off, each device that is connected
+    /// through it hears the list there first. The caller checked `options`.
     pub fn tell(
         &self,
         options: &ServingOptions,
         known: Option<AddressList>,
     ) -> impl Future<Output = Result<AddressList, NotServing>> + Send + 'static {
         let given = options.list(self.listening.port());
+        let turned = self.relayed.as_ref().map(|relayed| (relayed.on.clone(), options.relay));
         let served = self.served.clone();
         async move {
             let given = given?;
             let _numbering = served.numbering.lock().await;
-            served.tell(given, known).await.map_err(|error| NotServing::Storage(Arc::new(error)))
+            let told = served.tell(given, known).await;
+            let told = told.map_err(|error| NotServing::Storage(Arc::new(error)))?;
+            if let Some((relay, on)) = turned {
+                relay.send_if_modified(|was| std::mem::replace(was, on) != on);
+            }
+            Ok(told)
         }
     }
 
@@ -366,6 +414,10 @@ impl ComputerServer {
 
     /// End the service and each connection.
     pub async fn stop(self) {
+        if let Some(relayed) = self.relayed {
+            relayed.task.abort();
+            relayed.task.ended().await;
+        }
         self.serving.send_replace(false);
         self.task.ended().await;
     }
@@ -375,11 +427,13 @@ impl ComputerServer {
 /// own, so that one waits for no other.
 async fn accept(
     listener: TcpListener,
+    mut relayed: mpsc::UnboundedReceiver<RelayedStream>,
     served: Arc<Served>,
     mut stop: watch::Receiver<bool>,
     bugs: BugSinkRef,
 ) {
     let mut connections = JoinSet::new();
+    let places = Arc::new(Semaphore::new(RELAYED_TOGETHER));
     // The server's end, which drops the sender, counts as its stop.
     let stopped = async { drop(stop.wait_for(|serving| !serving).await) };
     let mut stopped = std::pin::pin!(stopped);
@@ -392,10 +446,26 @@ async fn accept(
                     report(bugs.as_ref(), &bug);
                 }
             }
+            // Ends with the relay's socket, which the server outlasts.
+            Some(stream) = relayed.recv() => match places.clone().try_acquire_owned() {
+                Ok(place) => {
+                    let served = served.clone();
+                    let work = ended_quietly(async move {
+                        let _place = place;
+                        greet(served, stream, Via::Relay, None).await
+                    });
+                    connections.spawn(caught("serve a device through the relay", work));
+                }
+                Err(_) => tracing::warn!("the relay opened more streams than it may"),
+            },
             accepted = listener.accept() => match accepted {
                 Ok((stream, peer)) => match served.greetings.clone().try_acquire_owned() {
                     Ok(greeting) => {
-                        let work = greet(served.clone(), stream, greeting);
+                        let served = served.clone();
+                        let work = ended_quietly(async move {
+                            stream.set_nodelay(true)?;
+                            greet(served, stream, Via::Socket, Some(greeting)).await
+                        });
                         connections.spawn(caught("serve a device", work));
                     }
                     Err(_) => {
@@ -412,19 +482,26 @@ async fn accept(
     connections.shutdown().await;
 }
 
-/// Serve one connection until it ends.
-async fn greet(served: Arc<Served>, stream: TcpStream, greeting: OwnedSemaphorePermit) {
-    let served = async {
-        stream.set_nodelay(true)?;
-        match Connection::greeted(served, stream).await? {
-            Some(connection) => {
-                drop(greeting);
-                connection.serve().await
-            }
-            None => Ok(()),
+/// Serve one connection until it ends. A peer that connected to this computer
+/// has the place `greeting` until it has said who it is.
+async fn greet<S: ByteStream>(
+    served: Arc<Served>,
+    stream: S,
+    via: Via,
+    greeting: Option<OwnedSemaphorePermit>,
+) -> io::Result<()> {
+    match Connection::greeted(served, stream, via).await? {
+        Some(connection) => {
+            drop(greeting);
+            connection.serve().await
         }
-    };
-    if let Err(error) = served.await {
+        None => Ok(()),
+    }
+}
+
+/// Log how a connection ended that `serving` served.
+async fn ended_quietly(serving: impl Future<Output = io::Result<()>>) {
+    if let Err(error) = serving.await {
         tracing::debug!(%error, "a device's connection to the store ended");
     }
 }

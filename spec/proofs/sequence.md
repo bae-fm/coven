@@ -2382,6 +2382,12 @@ names, reads forward to the end of the sequence, and judges again.
   it isn't admitted. The approving device lands the admission before it changes
   the path, so a computer that reads the path first and history second reads the
   admission too.
+- `relayed_as_socket`: a stream that a relay opened gets the answers that a
+  direct connection gets, at each moment. The relay adds no judgement of its own.
+- `silent_ends`, `presented_outlasts_window`: a stream that presents nothing ends
+  at its window, so a stranger who knows the computer's key takes no place for
+  long. One that presented its statement in time doesn't end by its age, so a
+  pairing waits for a person's approval through the relay too.
 - `replacing_device_keeps_its_way_in`: a device that replaced its member's pair
   and lost the reply is told that its old pair is replaced, which records no
   stop, and the new pair, which it kept, is let in.
@@ -2401,7 +2407,7 @@ Two counterexamples show why the rules are as they are:
 
 The model takes as given that the signature of a statement was checked, that the
 connection proved its access key, and that no two members register one device id.
-It has no connections: that the computer judges each open connection again when
+Of a connection it has its age and when its statement came: that the computer judges each open connection again when
 its slots change is tested against the Rust.
 
 ## Which announcements a device keeps

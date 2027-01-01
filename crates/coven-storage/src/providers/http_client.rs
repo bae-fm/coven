@@ -83,6 +83,26 @@ fn start_android_verifier() -> Result<(), TlsSetupError> {
     .map_err(TlsSetupError::AndroidVerifier)
 }
 
+/// Build a client that checks each certificate with the platform's verifier.
+#[allow(clippy::disallowed_methods, reason = "the one place a reqwest client is built")]
+fn client(
+    setup: impl FnOnce(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+) -> Result<reqwest::Client, TlsSetupError> {
+    #[cfg(target_os = "android")]
+    start_android_verifier()?;
+    let builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never());
+    Ok(setup(builder).build()?)
+}
+
+/// The client that opens WebSockets to a relay (§20.2). HTTP/2 has no upgrade
+/// of a connection, so this client never offers it, whichever features the
+/// app's own build gives reqwest.
+pub(super) fn relay_client() -> Result<reqwest::Client, TlsSetupError> {
+    client(reqwest::ClientBuilder::http1_only)
+}
+
 /// A reqwest client with the clock its stall window is measured by.
 #[derive(Clone)]
 pub(crate) struct HttpClient {
@@ -99,15 +119,8 @@ impl fmt::Debug for HttpClient {
 impl HttpClient {
     /// Build the client. A TLS setup failure, such as a platform verifier
     /// that cannot start, is returned, never a panic.
-    #[allow(clippy::disallowed_methods, reason = "the one place a reqwest client is built")]
     pub(crate) fn new(clock: ClockRef) -> Result<Self, TlsSetupError> {
-        #[cfg(target_os = "android")]
-        start_android_verifier()?;
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .build()?;
-        Ok(Self { client, clock })
+        Ok(Self { client: client(|builder| builder)?, clock })
     }
 
     /// Start a request; `send` sends it.

@@ -286,3 +286,14 @@ import CovenIO
 #print axioms CovenIO.PendingRecords.reopen_keeps_condition
 #print axioms CovenIO.PendingRecords.ended_only_by_its_end
 #print axioms CovenIO.PendingRecords.condition_changes_only_by_save
+#print axioms CovenIO.Relay.direct_never_held
+#print axioms CovenIO.Relay.waiting_dials_direct
+#print axioms CovenIO.Relay.mark_down_dials_no_relay
+#print axioms CovenIO.Relay.event_ends_wait
+#print axioms CovenIO.Relay.event_keeps_count
+#print axioms CovenIO.Relay.event_keeps_limit
+#print axioms CovenIO.Relay.event_keeps_fault
+#print axioms CovenIO.Relay.limit_ends_at_its_time
+#print axioms CovenIO.Relay.past_limit_waits
+#print axioms CovenIO.Relay.not_reached_ends_early
+#print axioms CovenIO.Relay.dial_rate

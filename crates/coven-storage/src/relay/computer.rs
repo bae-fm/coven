@@ -1,0 +1,456 @@
+//! The socket that the computer that keeps a store has to the relay, and the
+//! devices' streams that the relay opens over it (§20.2).
+
+use super::lane::{lane, Arrived, LaneEnd, RelayedStream};
+use super::messages::{Closed, FromRelay, Reason, ToRelay};
+use super::socket::{Socket, OUTGOING};
+use super::{grown, path_of, Relay, LONG_WAIT};
+use coven_crypto::{ComputerKeys, Signature};
+use coven_foundation::clock::ClockRef;
+use coven_foundation::counted::CountWatch;
+use coven_foundation::task::{caught, report, Bug, BugSinkRef};
+use futures_util::stream::{FuturesUnordered, StreamExt};
+use std::collections::HashMap;
+use std::time::{Duration, SystemTime};
+use tokio::sync::{mpsc, watch};
+
+/// The wait after another computer proved the same key, so that two copies of
+/// one computer don't replace each other in a loop.
+const REPLACED_WAIT: Duration = Duration::from_secs(600);
+
+/// How the computer that keeps the store stands with the relay (§20.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelayServing {
+    /// The app has the relay off, or gave none.
+    Off,
+    /// The computer has yet to hear from the relay.
+    Connecting,
+    /// Devices reach the computer through the relay.
+    Open,
+    /// The relay knows the computer, and no phone vouches for it, so no
+    /// device reaches it there.
+    NoVouch,
+    /// The day's bytes are used up, until the relay's next day begins.
+    OverLimit,
+    /// The relay can't be reached. The computer tries again after a second,
+    /// and doubles that wait up to a minute.
+    Unreachable,
+    /// The relay's owner blocked the computer. It tries again each hour.
+    Blocked,
+    /// Another computer has the same key, as after its disk was copied, and it
+    /// connected later. This one tries again after 10 minutes.
+    Replaced,
+    /// A fault of coven's keeps the computer from the relay. It tries again
+    /// each hour.
+    Fault,
+}
+
+coven_foundation::column_names!(RelayServing, "computer's standing with the relay", {
+    Off => "off",
+    Connecting => "connecting",
+    Open => "open",
+    NoVouch => "no_vouch",
+    OverLimit => "over_limit",
+    Unreachable => "unreachable",
+    Blocked => "blocked",
+    Replaced => "replaced",
+    Fault => "fault",
+});
+
+/// How the computer stands with the relay, and until when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelayStatus {
+    /// How it stands.
+    pub serving: RelayServing,
+    /// When a day's limit ends. None with each other standing.
+    pub until: Option<SystemTime>,
+}
+
+impl From<RelayServing> for RelayStatus {
+    fn from(serving: RelayServing) -> Self {
+        Self { serving, until: None }
+    }
+}
+
+/// The relay through which a computer serves its store, where the app named one.
+pub struct ServedRelay {
+    relay: Relay,
+    /// The reports that end a wait: the computer joined a network, or the
+    /// person retries.
+    reports: CountWatch,
+    show: Box<dyn Fn(RelayStatus) + Send + Sync>,
+}
+
+impl ServedRelay {
+    /// Serve through `relay`, have each of `reports` end the wait before a relay
+    /// that couldn't be reached is tried again, and give `show` how the computer
+    /// stands with it, as that changes.
+    pub fn new(
+        relay: Relay,
+        reports: CountWatch,
+        show: impl Fn(RelayStatus) + Send + Sync + 'static,
+    ) -> Self {
+        Self { relay, reports, show: Box::new(show) }
+    }
+
+    /// The relay.
+    pub(crate) fn relay(&self) -> &Relay {
+        &self.relay
+    }
+}
+
+/// The socket of one computer to its relay.
+pub(crate) struct RelaySocket {
+    relay: Relay,
+    keys: ComputerKeys,
+    /// Where each stream that a device opens goes to be served.
+    streams: mpsc::UnboundedSender<RelayedStream>,
+    /// How the computer stands with the relay, as `show` was told last.
+    shown: Option<RelayStatus>,
+    show: Box<dyn Fn(RelayStatus) + Send + Sync>,
+    reports: CountWatch,
+    /// When the day's limit that the relay told last ends. The relay names it
+    /// only as it ends a stream, so it outlasts a connection.
+    limit: Option<SystemTime>,
+    clock: ClockRef,
+    bugs: BugSinkRef,
+}
+
+/// What a connection led to.
+struct Ended {
+    closed: Closed,
+    /// Whether the relay accepted the computer's proof.
+    opened: bool,
+}
+
+/// How long the computer waits after an end, and what it shows meanwhile.
+struct Wait {
+    shown: RelayServing,
+    wait: Duration,
+}
+
+/// Resolves once the app has the relay off.
+async fn off(on: &mut watch::Receiver<bool>) {
+    // A server that is gone serves nobody through the relay either.
+    drop(on.wait_for(|on| !on).await);
+}
+
+impl RelaySocket {
+    pub(crate) fn new(
+        served: ServedRelay,
+        keys: ComputerKeys,
+        streams: mpsc::UnboundedSender<RelayedStream>,
+        clock: ClockRef,
+        bugs: BugSinkRef,
+    ) -> Self {
+        let ServedRelay { relay, reports, show } = served;
+        Self { relay, keys, streams, shown: None, show, reports, limit: None, clock, bugs }
+    }
+
+    /// Keep the socket while `on` says that the relay is on, until the server
+    /// that says so is gone.
+    pub(crate) async fn keep(&mut self, mut on: watch::Receiver<bool>) {
+        loop {
+            self.show(RelayServing::Off);
+            if on.wait_for(|on| *on).await.is_err() {
+                return;
+            }
+            self.show(RelayServing::Connecting);
+            self.keep_while_on(&mut on).await;
+        }
+    }
+
+    /// Connect again after each end, once its wait is over, until the relay is
+    /// off.
+    async fn keep_while_on(&mut self, on: &mut watch::Receiver<bool>) {
+        let mut failures = 0;
+        loop {
+            self.reports.read();
+            let Wait { shown, wait } = match caught(SERVING, self.connect(on)).await {
+                Ok(None) => return,
+                Ok(Some(Ended { closed, opened })) => {
+                    if opened {
+                        // A report from before the end says nothing of it.
+                        self.reports.read();
+                        failures = 0;
+                    }
+                    self.after(closed, &mut failures)
+                }
+                Err(bug) => {
+                    report(self.bugs.as_ref(), &bug);
+                    Wait { shown: RelayServing::Fault, wait: LONG_WAIT }
+                }
+            };
+            self.show(shown);
+            let over = self.clock.wait_out(wait);
+            let report = async {
+                // The store's waits end with the store.
+                if self.reports.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            };
+            tokio::select! {
+                biased;
+                () = off(on) => return,
+                () = over => {}
+                () = report => {}
+            }
+        }
+    }
+
+    fn show(&mut self, status: impl Into<RelayStatus>) {
+        let status = status.into();
+        if self.shown.replace(status) != Some(status) {
+            (self.show)(status);
+        }
+    }
+
+    /// What follows an end of the socket.
+    fn after(&self, closed: Closed, failures: &mut u32) -> Wait {
+        let fault = |said: &'static str| {
+            report(self.bugs.as_ref(), &Bug::new(SERVING, said));
+            Wait { shown: RelayServing::Fault, wait: LONG_WAIT }
+        };
+        match closed.reason {
+            Some(Reason::Blocked) => Wait { shown: RelayServing::Blocked, wait: LONG_WAIT },
+            Some(Reason::Replaced) => Wait { shown: RelayServing::Replaced, wait: REPLACED_WAIT },
+            Some(Reason::BrokenMessage) => {
+                fault("the relay says that this computer broke the protocol")
+            }
+            Some(Reason::WrongProof) => {
+                fault("the relay says that this computer's signature is wrong")
+            }
+            _ => {
+                let wait = grown(*failures);
+                *failures += 1;
+                Wait { shown: RelayServing::Unreachable, wait }
+            }
+        }
+    }
+
+    /// Open a WebSocket to the relay, and sign its challenge.
+    async fn meet(&self) -> Result<(Socket, Signature), Closed> {
+        let path = path_of("computer", &self.keys.public());
+        let stream = tokio::select! {
+            opened = self.relay.open(&path) => opened.map_err(|error| {
+                tracing::debug!(%error, "the relay can't be reached");
+                Closed::UNSAID
+            })?,
+            () = self.clock.deadline(OPENING_WINDOW) => return Err(Closed::UNSAID),
+        };
+        let mut socket = Socket::new(stream, self.clock.clone()).await;
+        match socket.first().await? {
+            FromRelay::Challenge(challenge) => {
+                let proof = self.keys.relay_proof(self.relay.name().as_str(), &challenge);
+                Ok((socket, proof))
+            }
+            _ => Err(Closed::UNSAID),
+        }
+    }
+
+    /// Connect, and serve until the connection ends, or until the relay is off:
+    /// none then. The streams that are open at that moment have [`LAST_WORDS`]
+    /// to end.
+    async fn connect(&mut self, on: &mut watch::Receiver<bool>) -> Option<Ended> {
+        let met = tokio::select! {
+            met = self.meet() => met,
+            () = off(on) => return None,
+        };
+        let (socket, proof) = match met {
+            Ok(met) => met,
+            Err(closed) => return Some(Ended { closed, opened: false }),
+        };
+        let (out, outgoing) = mpsc::channel(OUTGOING);
+        let (hears, heard) = mpsc::unbounded_channel();
+        let hear = move |message| {
+            // The other half ends with this one.
+            drop(hears.send(message));
+            Ok(())
+        };
+        let (clock, leaves) = (self.clock.clone(), on.clone());
+        let serving = async {
+            tokio::join!(socket.carry(outgoing, hear), self.answer(proof, heard, out, leaves))
+        };
+        tokio::select! {
+            (closed, answered) = serving => match answered {
+                Answered::Left => None,
+                Answered::Ended { opened } => Some(Ended { closed, opened }),
+            },
+            () = async { off(on).await; clock.deadline(LAST_WORDS).await } => None,
+        }
+    }
+
+    /// How the computer stands now, which the relay last told of its vouches.
+    fn standing(&self, vouched: RelayServing) -> RelayStatus {
+        match (vouched, self.limit) {
+            (RelayServing::Open, Some(until)) if until > self.clock.now() => {
+                RelayStatus { serving: RelayServing::OverLimit, until: Some(until) }
+            }
+            _ => vouched.into(),
+        }
+    }
+
+    /// Ends as the day's limit does.
+    fn limit_over(&self) -> Deadline {
+        match self.limit {
+            Some(until) => {
+                self.clock.deadline(until.duration_since(self.clock.now()).unwrap_or_default())
+            }
+            None => Box::pin(std::future::pending()),
+        }
+    }
+
+    /// Prove the key, then act on each message until the connection ends. Once
+    /// the relay is off, this ends with the last stream.
+    async fn answer(
+        &mut self,
+        proof: Signature,
+        mut heard: mpsc::UnboundedReceiver<FromRelay>,
+        out: mpsc::Sender<ToRelay>,
+        mut on: watch::Receiver<bool>,
+    ) -> Answered {
+        let mut opened = false;
+        if out.send(ToRelay::Proof(*proof.as_bytes())).await.is_err() {
+            return Answered::Ended { opened };
+        }
+        // The streams wait for places among the messages that go out, and need
+        // this loop to take theirs. So the loop's own answers wait beside it, in
+        // their order.
+        let (post, mut posted) = mpsc::unbounded_channel();
+        let posting = async {
+            while let Some(answer) = posted.recv().await {
+                if out.send(answer).await.is_err() {
+                    return;
+                }
+            }
+        };
+        let mut posting = std::pin::pin!(posting);
+        let mut streams: HashMap<u32, mpsc::UnboundedSender<Arrived>> = HashMap::new();
+        let mut lanes = FuturesUnordered::new();
+        // What the relay said of the vouches.
+        let mut vouched = RelayServing::Connecting;
+        let mut limit_over = self.limit_over();
+        let mut leaves = false;
+        while !leaves || !lanes.is_empty() {
+            let answer = tokio::select! {
+                biased;
+                message = heard.recv() => match message {
+                    None => return Answered::Ended { opened },
+                    Some(FromRelay::Vouches(vouches)) => {
+                        opened = true;
+                        vouched = match vouches.is_empty() {
+                            true => RelayServing::NoVouch,
+                            false => RelayServing::Open,
+                        };
+                        self.show(self.standing(vouched));
+                        None
+                    }
+                    Some(FromRelay::AgreementAsked(phone, challenge)) => {
+                        Some(ToRelay::Disagree(phone, challenge))
+                    }
+                    Some(FromRelay::AgreementEnded(_) | FromRelay::AgreementNotEnded(_)) => None,
+                    Some(FromRelay::Opened(number)) => {
+                        let (lane, stream) = lane(number, self.clock.clone());
+                        let (arrives, arrived) = mpsc::unbounded_channel();
+                        streams.insert(number, arrives);
+                        let out = &out;
+                        lanes.push(async move { (number, lane.carry(arrived, out).await) });
+                        // A server that stops ends the stream with its drop.
+                        drop(self.streams.send(stream));
+                        None
+                    }
+                    Some(FromRelay::Ended(number, closed)) => {
+                        // The lane hands over what arrived before, and ends.
+                        streams.remove(&number);
+                        tracing::debug!(number, reason = ?closed.reason, "a relayed stream ended");
+                        match (closed.reason, closed.until) {
+                            (Some(Reason::DayLimit), Some(until)) => {
+                                self.limit = Some(until);
+                                limit_over = self.limit_over();
+                                self.show(self.standing(vouched));
+                            }
+                            (Some(Reason::DayLimit), None) => {
+                                tracing::warn!("the relay told a day's limit without its end");
+                            }
+                            _ => {}
+                        }
+                        None
+                    }
+                    Some(FromRelay::Data(number, bytes)) => {
+                        pass(&streams, number, Arrived::Data(bytes));
+                        None
+                    }
+                    Some(FromRelay::Grant(number, count)) => {
+                        pass(&streams, number, Arrived::Grant(count));
+                        None
+                    }
+                    // The relay challenges a computer once.
+                    Some(FromRelay::Challenge(_)) => {
+                        tracing::warn!("the relay challenged this computer again");
+                        return Answered::Ended { opened };
+                    }
+                },
+                () = &mut posting => return Answered::Ended { opened },
+                () = &mut limit_over => {
+                    self.limit = None;
+                    limit_over = self.limit_over();
+                    self.show(vouched);
+                    None
+                }
+                () = off(&mut on), if !leaves => {
+                    leaves = true;
+                    None
+                }
+                Some((number, end)) = lanes.next() => {
+                    streams.remove(&number);
+                    match end {
+                        LaneEnd::There => None,
+                        LaneEnd::Here => Some(ToRelay::EndStream(number)),
+                        LaneEnd::Broken => {
+                            tracing::debug!(number, "a peer sent more than this computer granted");
+                            Some(ToRelay::EndStream(number))
+                        }
+                    }
+                }
+            };
+            if let Some(answer) = answer {
+                post.send(answer).expect("the loop has the other end");
+            }
+        }
+        drop(post);
+        posting.await;
+        Answered::Left
+    }
+}
+
+/// Why the computer stopped answering a connection.
+enum Answered {
+    /// The connection ended. `opened` says whether the relay accepted the
+    /// computer's proof on it.
+    Ended { opened: bool },
+    /// The relay is off, and each stream has ended.
+    Left,
+}
+
+type Deadline = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+/// What serving through the relay is called in a bug.
+const SERVING: &str = "serve the store through the relay";
+
+/// How long the open streams have to tell their devices that the relay is off.
+const LAST_WORDS: Duration = Duration::from_secs(5);
+
+/// How long the relay has to take the computer's connection.
+const OPENING_WINDOW: Duration = Duration::from_secs(30);
+
+/// Give a stream what arrived for it. A message and the stream's end can
+/// cross, and then nobody takes it.
+fn pass(streams: &HashMap<u32, mpsc::UnboundedSender<Arrived>>, number: u32, arrived: Arrived) {
+    if let Some(stream) = streams.get(&number) {
+        drop(stream.send(arrived));
+    }
+}
+
+#[cfg(test)]
+#[path = "computer_tests.rs"]
+mod tests;

@@ -180,6 +180,8 @@ handle
         local: vec!["192.168.1.20".parse()?],
         external: Some("household.example.net:4710".parse()?),
         name: "Living room Mac".into(),
+        // Whether devices also come through the relay that the builder has.
+        relay: false,
     })
     .await?;
 ```
@@ -194,13 +196,22 @@ system's firewall or forward a port of the router.
   `StorageFailure::InvalidConfiguration`. Show the person their restore code
   after that too: the code that setup returns has no address, so other devices
   can't restore from it.
-- Call `start_serving` again when an address or the name changes. Each device
+- Call `start_serving` again when an address, the name or `relay` changes. Each device
   hears the change over its open connection or its next one, and coven puts the
   new addresses in the person's saved restore code.
 - A device tries all the computer's addresses together. The device uses a local
   address when one answers. If only the external address answers at first, the
-  device moves to a local address as soon as one answers. `coven_sync_status.route` says which kind
-  carries the connection: `local`, `external` or `none`.
+  device moves to a local address as soon as one answers. `coven_sync_status.route`
+  says which kind carries the connection: `local`, `external`, `relay` or `none`.
+- To reach the computer where no address of it answers, as behind a router that
+  forwards no port, name a relay: `builder.relay(Relay::named("relay.example.net".parse()?))`
+  on each device, and `relay: true` in the computer's `ServingOptions`. Coven has no
+  relay of its own. A device tries the addresses first, and moves back to one as
+  soon as it answers. The relay [can't read what it
+  passes](/docs/threat-model#a-computer-that-keeps-the-store).
+- On the computer, `coven_sync_status.relay_serving` says how it stands with the
+  relay. On the other devices `relay_limit` names a limit for which the relay
+  refused them, beside the sync state `ComputerNotReached`.
 - Give the builder a `computer_finder` that browses the local network for the
   computer, as with Bonjour. Coven asks it to look while no local address answers,
   so a printed code with old addresses still works on the computer's own network.

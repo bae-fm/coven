@@ -1,9 +1,11 @@
 //! The way to another computer that keeps the store (§6.7, §20.2): which kind
-//! of address reaches it now, which coven's views show, and the app's search
-//! for it on the local network, which runs while sync is started.
+//! of address reaches it now and the relay's limit, which coven's views show,
+//! and the app's search for it on the local network, which runs while sync is
+//! started.
 
 use super::*;
 use coven_crypto::ComputerKey;
+use coven_database::RelayFacts;
 use coven_storage::ComputerReach;
 
 /// Another computer keeps the store, and this follows the way to it while the
@@ -36,6 +38,7 @@ impl AnotherComputer {
             async move {
                 tokio::join!(
                     show_route(&followed, shown, &database),
+                    show_limit(&followed, &database),
                     look_while_syncing(&followed, computer, &found),
                 );
             },
@@ -92,6 +95,22 @@ async fn show_route(
         }
         way.changed().await;
     }
+}
+
+/// Show the limit of the relay's that holds this device back, as it changes.
+async fn show_limit(reach: &ComputerReach, database: &coven_database::StoreDatabase) {
+    let show = |held: Option<coven_storage::RelayHeld>| {
+        database.record_relay(held.map_or(RelayFacts::Silent, |held| {
+            RelayFacts::Limit(held.limit.name(), held.until.map(millis))
+        }));
+    };
+    match reach.show_relay_limits(show).await {}
+}
+
+/// A time of the relay's as the status row holds it.
+pub(super) fn millis(time: std::time::SystemTime) -> i64 {
+    let since = time.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_millis()).expect("the relay's times end with the year 9999")
 }
 
 /// Have the app look for the computer while sync is started. Each address it

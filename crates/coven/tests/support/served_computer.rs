@@ -18,6 +18,7 @@ pub(crate) const AWAY: &str = "mac.example.com:4710";
 /// reached at the address that each [`Route`] leads from.
 pub(crate) fn options() -> ServingOptions {
     ServingOptions {
+        relay: false,
         listen: "127.0.0.1:0".parse().unwrap(),
         local: Vec::new(),
         external: Some(AWAY.parse().unwrap()),
@@ -64,7 +65,12 @@ impl ComputerDialer for Route {
 impl Route {
     /// Have the Mac serve the store, and lead to it.
     pub(crate) async fn serve(&self, mac: &CovenHandle) {
-        let serving = mac.start_serving(options()).await.unwrap();
+        self.serve_with(mac, options()).await;
+    }
+
+    /// The same, as `options` says.
+    pub(crate) async fn serve_with(&self, mac: &CovenHandle, options: ServingOptions) {
+        let serving = mac.start_serving(options).await.unwrap();
         self.0.lock().unwrap().listening = Some(serving.listening);
     }
 

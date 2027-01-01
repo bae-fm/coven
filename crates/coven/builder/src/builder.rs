@@ -48,6 +48,9 @@ pub struct CovenBuilder {
     network: coven_foundation::network_watch::NetworkSource,
     /// How the app finds a computer that keeps a store on the local network.
     finder: Option<Arc<dyn coven_storage::ComputerFinder>>,
+    /// The relay between a store's devices and the computer that keeps it,
+    /// where the app names one.
+    relay: Option<coven_storage::Relay>,
     oauth: Option<OAuthClients>,
     presenter: Option<Arc<dyn OAuthPresenter>>,
     /// The latest sign-in, held for this session until bootstrap or setup
@@ -150,6 +153,7 @@ impl CovenBuilder {
             files,
             network,
             finder: None,
+            relay: None,
             keys: SessionSource::Configured(CustodyChoice::Keyring),
             identity: SessionSource::Configured(CustodyChoice::Keyring),
             sqlite: SqliteSettings::default(),
@@ -618,11 +622,6 @@ impl CovenBuilder {
             self.directories.bugs(),
         )
         .map_err(CovenError::NetworkWatch)?;
-        let reach = coven_storage::ComputerReach::of_store(
-            self.finder,
-            network.view(),
-            self.directories.bugs().clone(),
-        );
         Ok(OpeningOwners {
             directory,
             custody: StoreCustody::new(keys.clone(), identity.clone(), keychain.clone()),
@@ -636,7 +635,8 @@ impl CovenBuilder {
             transfers: self.transfers,
             files: self.files,
             network,
-            reach,
+            finder: self.finder,
+            relay: self.relay,
             device: settings.device_id,
             keys,
             identity,
@@ -676,8 +676,10 @@ pub(crate) struct OpeningOwners {
     files: coven_foundation::files::FileBudget,
     /// The store's watch of the device's network, from opening to closing.
     network: coven_foundation::network_watch::NetworkWatch,
-    /// How the store's connections reach another computer that keeps it.
-    reach: Arc<coven_storage::ComputerReach>,
+    /// How the app finds a computer that keeps the store.
+    finder: Option<Arc<dyn coven_storage::ComputerFinder>>,
+    /// The relay that the app named.
+    relay: Option<coven_storage::Relay>,
     keychain: Arc<StoreKeychain>,
     /// The person's entries, deleted when they leave the store (§14.1).
     person: Arc<PersonEntries>,

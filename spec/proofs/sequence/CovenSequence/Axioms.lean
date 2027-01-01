@@ -765,6 +765,9 @@ import SequenceApply
 #print axioms CovenSequence.PersonLeaves.removal_applies_after_follow
 #print axioms CovenSequence.PersonLeaves.apply_first_leaves_code
 #print axioms CovenSequence.ComputerAccess.served_is_in_or_code
+#print axioms CovenSequence.ComputerAccess.relayed_as_socket
+#print axioms CovenSequence.ComputerAccess.silent_ends
+#print axioms CovenSequence.ComputerAccess.presented_outlasts_window
 #print axioms CovenSequence.ComputerAccess.after_a_stop_nothing_else
 #print axioms CovenSequence.ComputerAccess.stop_is_final
 #print axioms CovenSequence.ComputerAccess.registered_stop_never_changes

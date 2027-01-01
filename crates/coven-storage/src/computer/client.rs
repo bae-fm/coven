@@ -60,6 +60,7 @@ impl ComputerClient {
             .map_err(|error| own_computer_error(StorageFailure::InvalidConfiguration, error))?;
         let bugs = reach.bugs().clone();
         let connections = Arc::new(Connections::new(
+            *key,
             addresses.clone(),
             access.public(),
             tls,

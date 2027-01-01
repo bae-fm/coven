@@ -18,6 +18,7 @@ mod object_digest;
 mod randomness;
 #[cfg(any(test, feature = "test-utils"))]
 pub use randomness::refuse_randomness;
+mod relay_statement;
 mod s3_signing;
 mod secret;
 mod transfer_checksum;

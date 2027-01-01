@@ -38,6 +38,9 @@ axum = { workspace = true, optional = true }
 futures-util.workspace = true
 # The connection to a computer that keeps a store.
 tokio-rustls = { workspace = true, features = ["aws_lc_rs"] }
+# The relay's messages (§20.2). The crate opens no connection of its own, so
+# its TLS features stay off.
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
 
 # Desktop sign-in opens the system browser; iOS and Android apps present
 # the sign-in themselves.

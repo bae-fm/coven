@@ -1,5 +1,5 @@
 {
-  "checksum": "ec7b1d92221efc99e3ca16fac4a6e9ce04cb7ace4a332268f8f2dbfff33c7075",
+  "checksum": "65e7ca0307460a95917352f65ebab692812cf3b314882e9484d4fcbf66d8427e",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -1737,6 +1737,7 @@
       "common_attrs": {
         "crate_features": [
           "cipher",
+          "rng",
           "xchacha",
           "zeroize"
         ],
@@ -1749,6 +1750,10 @@
             {
               "id": "cipher 0.5.2",
               "target": "cipher"
+            },
+            {
+              "id": "rand_core 0.10.1",
+              "target": "rand_core"
             },
             {
               "id": "zeroize 1.9.0",
@@ -2575,6 +2580,11 @@
                 "target": "cmov"
               },
               {
+                "alias": "const_oid_0_10_2",
+                "id": "const-oid 0.10.2",
+                "target": "const_oid"
+              },
+              {
                 "alias": "core_foundation_0_10_1",
                 "id": "core-foundation 0.10.1",
                 "target": "core_foundation"
@@ -2618,6 +2628,11 @@
                 "alias": "curve25519_dalek_5_1_0",
                 "id": "curve25519-dalek 5.1.0",
                 "target": "curve25519_dalek"
+              },
+              {
+                "alias": "data_encoding_2_12_0",
+                "id": "data-encoding 2.12.0",
+                "target": "data_encoding"
               },
               {
                 "alias": "deranged_0_5_8",
@@ -2708,6 +2723,11 @@
                 "alias": "futures_lite_2_6_1",
                 "id": "futures-lite 2.6.1",
                 "target": "futures_lite"
+              },
+              {
+                "alias": "futures_sink_0_3_34",
+                "id": "futures-sink 0.3.34",
+                "target": "futures_sink"
               },
               {
                 "alias": "futures_task_0_3_34",
@@ -3105,6 +3125,11 @@
                 "target": "rand"
               },
               {
+                "alias": "rand_0_10_3",
+                "id": "rand 0.10.3",
+                "target": "rand"
+              },
+              {
                 "alias": "rand_chacha_0_3_1",
                 "id": "rand_chacha 0.3.1",
                 "target": "rand_chacha"
@@ -3380,6 +3405,11 @@
                 "target": "tokio_rustls"
               },
               {
+                "alias": "tokio_tungstenite_0_30_0",
+                "id": "tokio-tungstenite 0.30.0",
+                "target": "tokio_tungstenite"
+              },
+              {
                 "alias": "toml_1_1_6_spec_1_1_0",
                 "id": "toml 1.1.6+spec-1.1.0",
                 "target": "toml"
@@ -3438,6 +3468,11 @@
                 "alias": "try_lock_0_2_5",
                 "id": "try-lock 0.2.5",
                 "target": "try_lock"
+              },
+              {
+                "alias": "tungstenite_0_30_0",
+                "id": "tungstenite 0.30.0",
+                "target": "tungstenite"
               },
               {
                 "alias": "typenum_1_20_1",
@@ -3702,6 +3737,11 @@
                 "target": "combine"
               },
               {
+                "alias": "const_oid_0_10_2",
+                "id": "const-oid 0.10.2",
+                "target": "const_oid"
+              },
+              {
                 "alias": "cpufeatures_0_2_17",
                 "id": "cpufeatures 0.2.17",
                 "target": "cpufeatures"
@@ -3735,6 +3775,11 @@
                 "alias": "curve25519_dalek_5_1_0",
                 "id": "curve25519-dalek 5.1.0",
                 "target": "curve25519_dalek"
+              },
+              {
+                "alias": "data_encoding_2_12_0",
+                "id": "data-encoding 2.12.0",
+                "target": "data_encoding"
               },
               {
                 "alias": "deranged_0_5_8",
@@ -3815,6 +3860,11 @@
                 "alias": "futures_lite_2_6_1",
                 "id": "futures-lite 2.6.1",
                 "target": "futures_lite"
+              },
+              {
+                "alias": "futures_sink_0_3_34",
+                "id": "futures-sink 0.3.34",
+                "target": "futures_sink"
               },
               {
                 "alias": "futures_task_0_3_34",
@@ -4167,6 +4217,11 @@
                 "target": "rand"
               },
               {
+                "alias": "rand_0_10_3",
+                "id": "rand 0.10.3",
+                "target": "rand"
+              },
+              {
                 "alias": "rand_chacha_0_3_1",
                 "id": "rand_chacha 0.3.1",
                 "target": "rand_chacha"
@@ -4402,6 +4457,11 @@
                 "target": "tokio_rustls"
               },
               {
+                "alias": "tokio_tungstenite_0_30_0",
+                "id": "tokio-tungstenite 0.30.0",
+                "target": "tokio_tungstenite"
+              },
+              {
                 "alias": "toml_1_1_6_spec_1_1_0",
                 "id": "toml 1.1.6+spec-1.1.0",
                 "target": "toml"
@@ -4460,6 +4520,11 @@
                 "alias": "try_lock_0_2_5",
                 "id": "try-lock 0.2.5",
                 "target": "try_lock"
+              },
+              {
+                "alias": "tungstenite_0_30_0",
+                "id": "tungstenite 0.30.0",
+                "target": "tungstenite"
               },
               {
                 "alias": "typenum_1_20_1",
@@ -4719,6 +4784,11 @@
                 "target": "cmov"
               },
               {
+                "alias": "const_oid_0_10_2",
+                "id": "const-oid 0.10.2",
+                "target": "const_oid"
+              },
+              {
                 "alias": "cpufeatures_0_2_17",
                 "id": "cpufeatures 0.2.17",
                 "target": "cpufeatures"
@@ -4752,6 +4822,11 @@
                 "alias": "curve25519_dalek_5_1_0",
                 "id": "curve25519-dalek 5.1.0",
                 "target": "curve25519_dalek"
+              },
+              {
+                "alias": "data_encoding_2_12_0",
+                "id": "data-encoding 2.12.0",
+                "target": "data_encoding"
               },
               {
                 "alias": "deranged_0_5_8",
@@ -4837,6 +4912,11 @@
                 "alias": "futures_lite_2_6_1",
                 "id": "futures-lite 2.6.1",
                 "target": "futures_lite"
+              },
+              {
+                "alias": "futures_sink_0_3_34",
+                "id": "futures-sink 0.3.34",
+                "target": "futures_sink"
               },
               {
                 "alias": "futures_task_0_3_34",
@@ -5204,6 +5284,11 @@
                 "target": "rand"
               },
               {
+                "alias": "rand_0_10_3",
+                "id": "rand 0.10.3",
+                "target": "rand"
+              },
+              {
                 "alias": "rand_chacha_0_3_1",
                 "id": "rand_chacha 0.3.1",
                 "target": "rand_chacha"
@@ -5469,6 +5554,11 @@
                 "target": "tokio_rustls"
               },
               {
+                "alias": "tokio_tungstenite_0_30_0",
+                "id": "tokio-tungstenite 0.30.0",
+                "target": "tokio_tungstenite"
+              },
+              {
                 "alias": "toml_1_1_6_spec_1_1_0",
                 "id": "toml 1.1.6+spec-1.1.0",
                 "target": "toml"
@@ -5527,6 +5617,11 @@
                 "alias": "try_lock_0_2_5",
                 "id": "try-lock 0.2.5",
                 "target": "try_lock"
+              },
+              {
+                "alias": "tungstenite_0_30_0",
+                "id": "tungstenite 0.30.0",
+                "target": "tungstenite"
               },
               {
                 "alias": "typenum_1_20_1",
@@ -5911,6 +6006,11 @@
                 "target": "curve25519_dalek"
               },
               {
+                "alias": "data_encoding_2_12_0",
+                "id": "data-encoding 2.12.0",
+                "target": "data_encoding"
+              },
+              {
                 "alias": "deranged_0_5_8",
                 "id": "deranged 0.5.8",
                 "target": "deranged"
@@ -5999,6 +6099,11 @@
                 "alias": "futures_lite_2_6_1",
                 "id": "futures-lite 2.6.1",
                 "target": "futures_lite"
+              },
+              {
+                "alias": "futures_sink_0_3_34",
+                "id": "futures-sink 0.3.34",
+                "target": "futures_sink"
               },
               {
                 "alias": "futures_task_0_3_34",
@@ -6426,6 +6531,11 @@
                 "target": "rand"
               },
               {
+                "alias": "rand_0_10_3",
+                "id": "rand 0.10.3",
+                "target": "rand"
+              },
+              {
                 "alias": "rand_chacha_0_3_1",
                 "id": "rand_chacha 0.3.1",
                 "target": "rand_chacha"
@@ -6701,6 +6811,11 @@
                 "target": "tokio_rustls"
               },
               {
+                "alias": "tokio_tungstenite_0_30_0",
+                "id": "tokio-tungstenite 0.30.0",
+                "target": "tokio_tungstenite"
+              },
+              {
                 "alias": "toml_1_1_6_spec_1_1_0",
                 "id": "toml 1.1.6+spec-1.1.0",
                 "target": "toml"
@@ -6759,6 +6874,11 @@
                 "alias": "try_lock_0_2_5",
                 "id": "try-lock 0.2.5",
                 "target": "try_lock"
+              },
+              {
+                "alias": "tungstenite_0_30_0",
+                "id": "tungstenite 0.30.0",
+                "target": "tungstenite"
               },
               {
                 "alias": "typenum_1_20_1",
@@ -7527,6 +7647,39 @@
       ],
       "version": "0.1.1"
     },
+    "data-encoding 2.12.0": {
+      "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "default",
+          "std"
+        ],
+        "edition": "2018"
+      },
+      "library_target_name": "data_encoding",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "MIT"
+      ],
+      "name": "data-encoding",
+      "package_url": "https://github.com/ia0/data-encoding",
+      "repository": {
+        "Http": {
+          "sha256": "759826d540d3707afbe81a6bf65c19d99a57c83859d0b79679db04f0513c2a92",
+          "url": "https://static.crates.io/crates/data-encoding/2.12.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "data_encoding",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "2.12.0"
+    },
     "deranged 0.5.8": {
       "common_attrs": {
         "crate_features": [
@@ -7607,49 +7760,37 @@
     },
     "digest 0.11.3": {
       "common_attrs": {
-        "crate_features": {
-          "common": [
-            "block-api",
-            "default",
-            "mac",
-            "zeroize"
-          ],
-          "selects": {
-            "x86_64-unknown-linux-gnu": [
-              "alloc",
-              "oid"
-            ]
+        "crate_features": [
+          "alloc",
+          "block-api",
+          "default",
+          "mac",
+          "oid",
+          "zeroize"
+        ],
+        "deps": [
+          {
+            "id": "block-buffer 0.12.1",
+            "target": "block_buffer"
+          },
+          {
+            "id": "const-oid 0.10.2",
+            "target": "const_oid"
+          },
+          {
+            "alias": "common",
+            "id": "crypto-common 0.2.2",
+            "target": "crypto_common"
+          },
+          {
+            "id": "ctutils 0.4.8",
+            "target": "ctutils"
+          },
+          {
+            "id": "zeroize 1.9.0",
+            "target": "zeroize"
           }
-        },
-        "deps": {
-          "common": [
-            {
-              "id": "block-buffer 0.12.1",
-              "target": "block_buffer"
-            },
-            {
-              "alias": "common",
-              "id": "crypto-common 0.2.2",
-              "target": "crypto_common"
-            },
-            {
-              "id": "ctutils 0.4.8",
-              "target": "ctutils"
-            },
-            {
-              "id": "zeroize 1.9.0",
-              "target": "zeroize"
-            }
-          ],
-          "selects": {
-            "x86_64-unknown-linux-gnu": [
-              {
-                "id": "const-oid 0.10.2",
-                "target": "const_oid"
-              }
-            ]
-          }
-        },
+        ],
         "edition": "2024"
       },
       "library_target_name": "digest",
@@ -8392,6 +8533,35 @@
       ],
       "version": "0.3.34"
     },
+    "futures-sink 0.3.34": {
+      "common_attrs": {
+        "edition": "2018"
+      },
+      "library_target_name": "futures_sink",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "futures-sink",
+      "package_url": "https://github.com/rust-lang/futures-rs",
+      "repository": {
+        "Http": {
+          "sha256": "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d",
+          "url": "https://static.crates.io/crates/futures-sink/0.3.34/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "futures_sink",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.3.34"
+    },
     "futures-task 0.3.34": {
       "common_attrs": {
         "crate_features": [
@@ -8433,6 +8603,8 @@
           "async-await-macro",
           "default",
           "futures-macro",
+          "futures-sink",
+          "sink",
           "slab",
           "std"
         ],
@@ -8440,6 +8612,10 @@
           {
             "id": "futures-core 0.3.34",
             "target": "futures_core"
+          },
+          {
+            "id": "futures-sink 0.3.34",
+            "target": "futures_sink"
           },
           {
             "id": "futures-task 0.3.34",
@@ -8601,19 +8777,19 @@
         "use_cc_toolchain": 0
       },
       "common_attrs": {
-        "crate_features": {
-          "common": [],
-          "selects": {
-            "x86_64-pc-windows-msvc": [
-              "std"
-            ]
-          }
-        },
+        "crate_features": [
+          "std",
+          "sys_rng"
+        ],
         "deps": {
           "common": [
             {
               "id": "cfg-if 1.0.5",
               "target": "cfg_if"
+            },
+            {
+              "id": "rand_core 0.10.1",
+              "target": "rand_core"
             }
           ],
           "selects": {
@@ -13286,7 +13462,23 @@
     },
     "rand 0.10.3": {
       "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "default",
+          "std",
+          "std_rng",
+          "sys_rng",
+          "thread_rng"
+        ],
         "deps": [
+          {
+            "id": "chacha20 0.10.2",
+            "target": "chacha20"
+          },
+          {
+            "id": "getrandom 0.4.3",
+            "target": "getrandom"
+          },
           {
             "id": "rand_core 0.10.1",
             "target": "rand_core"
@@ -15523,6 +15715,11 @@
     },
     "sha1 0.11.0": {
       "common_attrs": {
+        "crate_features": [
+          "alloc",
+          "default",
+          "oid"
+        ],
         "deps": {
           "common": [
             {
@@ -17105,6 +17302,55 @@
       ],
       "version": "0.26.6"
     },
+    "tokio-tungstenite 0.30.0": {
+      "common_attrs": {
+        "crate_features": [
+          "handshake"
+        ],
+        "deps": [
+          {
+            "id": "futures-util 0.3.34",
+            "target": "futures_util"
+          },
+          {
+            "id": "log 0.4.34",
+            "target": "log"
+          },
+          {
+            "id": "tokio 1.54.1",
+            "target": "tokio"
+          },
+          {
+            "id": "tungstenite 0.30.0",
+            "target": "tungstenite"
+          }
+        ],
+        "edition": "2018"
+      },
+      "library_target_name": "tokio_tungstenite",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_ids": [
+        "MIT"
+      ],
+      "name": "tokio-tungstenite",
+      "package_url": "https://github.com/snapview/tokio-tungstenite",
+      "repository": {
+        "Http": {
+          "sha256": "17a073bfed563fa236697a068031408a93cd9522e08abf9933ead3e73411bd71",
+          "url": "https://static.crates.io/crates/tokio-tungstenite/0.30.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "tokio_tungstenite",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.30.0"
+    },
     "toml 1.1.6+spec-1.1.0": {
       "common_attrs": {
         "crate_features": [
@@ -17717,6 +17963,76 @@
         }
       ],
       "version": "0.2.5"
+    },
+    "tungstenite 0.30.0": {
+      "common_attrs": {
+        "crate_features": [
+          "data-encoding",
+          "handshake",
+          "http",
+          "httparse",
+          "sha1"
+        ],
+        "deps": [
+          {
+            "id": "bytes 1.12.1",
+            "target": "bytes"
+          },
+          {
+            "id": "data-encoding 2.12.0",
+            "target": "data_encoding"
+          },
+          {
+            "id": "http 1.5.0",
+            "target": "http"
+          },
+          {
+            "id": "httparse 1.10.1",
+            "target": "httparse"
+          },
+          {
+            "id": "log 0.4.34",
+            "target": "log"
+          },
+          {
+            "id": "rand 0.10.3",
+            "target": "rand"
+          },
+          {
+            "id": "sha1 0.11.0",
+            "target": "sha1"
+          },
+          {
+            "id": "thiserror 2.0.21",
+            "target": "thiserror"
+          }
+        ],
+        "edition": "2021"
+      },
+      "library_target_name": "tungstenite",
+      "license": "MIT OR Apache-2.0",
+      "license_file": "LICENSE-APACHE",
+      "license_ids": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "name": "tungstenite",
+      "package_url": "https://github.com/snapview/tungstenite-rs",
+      "repository": {
+        "Http": {
+          "sha256": "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22",
+          "url": "https://static.crates.io/crates/tungstenite/0.30.0/download"
+        }
+      },
+      "targets": [
+        {
+          "Library": {
+            "crate_name": "tungstenite",
+            "crate_root": "src/lib.rs"
+          }
+        }
+      ],
+      "version": "0.30.0"
     },
     "typenum 1.20.1": {
       "common_attrs": {
@@ -21466,6 +21782,7 @@
     "ctutils 0.4.8",
     "curve25519-dalek 5.1.0",
     "curve25519-dalek-derive 0.1.1",
+    "data-encoding 2.12.0",
     "deranged 0.5.8",
     "digest 0.10.7",
     "digest 0.11.3",
@@ -21487,6 +21804,7 @@
     "futures-io 0.3.34",
     "futures-lite 2.6.1",
     "futures-macro 0.3.34",
+    "futures-sink 0.3.34",
     "futures-task 0.3.34",
     "futures-util 0.3.34",
     "generic-array 0.14.7",
@@ -21582,6 +21900,7 @@
     "proc-macro2 1.0.107",
     "quote 1.0.47",
     "rand 0.8.8",
+    "rand 0.10.3",
     "rand_chacha 0.3.1",
     "rand_core 0.6.4",
     "rand_core 0.10.1",
@@ -21645,6 +21964,7 @@
     "tokio 1.54.1",
     "tokio-macros 2.7.2",
     "tokio-rustls 0.26.6",
+    "tokio-tungstenite 0.30.0",
     "toml 1.1.6+spec-1.1.0",
     "toml_datetime 1.1.1+spec-1.1.0",
     "toml_parser 1.1.3+spec-1.1.0",
@@ -21658,6 +21978,7 @@
     "tracing-core 0.1.36",
     "tracing-subscriber 0.3.23",
     "try-lock 0.2.5",
+    "tungstenite 0.30.0",
     "typenum 1.20.1",
     "unicode-ident 1.0.26",
     "universal-hash 0.6.1",

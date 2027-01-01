@@ -568,7 +568,7 @@ fn codes_for_a_computer_that_keeps_the_store_keep_their_lengths() {
         Some("household.example.net:4710"),
         &["192.168.1.20:4710", "[fd12:3456:789a:1::20]:4710"],
     );
-    assert_eq!(lengths(typical), [378, 562, 466]);
+    assert_eq!(lengths(typical), [380, 564, 468]);
     // Each packs to 64 bytes, so five fill the room that a code has.
     let host = |at: usize| format!("{at}{}.example.net:4710", "a".repeat(44));
     let most = serde_json::from_value(serde_json::json!({
@@ -577,9 +577,10 @@ fn codes_for_a_computer_that_keeps_the_store_keep_their_lengths() {
         "name": "n".repeat(255),
         "external": host(0),
         "local": (1..10).map(host).collect::<Vec<_>>(),
+        "relay": true,
     }))
     .unwrap();
-    assert_eq!(lengths(most), [1197, 1381, 1285]);
+    assert_eq!(lengths(most), [1199, 1383, 1287]);
 }
 
 #[test]

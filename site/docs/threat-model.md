@@ -56,7 +56,14 @@ in the devices that the store's history has, and the device of an open invite or
 pairing. The second reaches its own join request and the marker that says the
 device that made its code is gone, and nothing else in the store.
 
-**What a dishonest one could do.** A dishonest computer can withhold or delete the
+**What a relay sees.** An app can name a relay for devices that no address of the
+computer leads to. The relay passes the same encrypted connection. The
+relay learns the computer's public key, the network addresses of both sides, and when
+and how much they send. The relay doesn't learn a name, a member or what the store
+contains, and a byte that it changes ends the connection. The relay can refuse and cut
+connections. Coven connects to no relay unless the app names one.
+
+**What a dishonest computer could do.** A dishonest computer can withhold or delete the
 storage, as a provider can. It can also tell a device that history stopped it,
 and the device believes the computer. Carol's phone would then stop for good and delete her saved
 restore code. Her rows and her unsent writes stay on the phone, and the computer

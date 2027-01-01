@@ -142,6 +142,31 @@ computer, so it names no network, and a found computer ends it whatever it names
 However many of them come between two attempts, they end a wait once, and each
 adds at most one start (`reached_coalesce`, `reached_rate`).
 
+[RelayWait.lean](io/CovenIO/RelayWait.lean) models the wait of a device's relay
+dialer ([§20.2](../coven.md#a-computer-that-keeps-the-store)). `End` is how the
+device hears that the relay's connection ended, `Dialer` has the count of
+unanswered ends and the wait, and `tries` says which paths a try dials.
+
+- `direct_never_held`, `waiting_dials_direct`: a try dials each address that the
+  device knows, and while the relay waits it dials those alone.
+- `mark_down_dials_no_relay`: a computer whose list has the relay off is never
+  asked for at a relay.
+- `event_ends_wait`, `event_keeps_count`: a network report, a found computer, the
+  person's need and their retry end the wait after an end that gives no time. The
+  next wait is the next longer one.
+- `event_keeps_limit`, `limit_ends_at_its_time`, `event_keeps_fault`: the day's
+  limit lasts until the relay's time, and the hour after a fault lasts an hour.
+- `past_limit_waits`: a limit whose time is over counts as an end with no answer, so
+  the relay isn't dialed again at once.
+- `not_reached_ends_early`: however the relay ended, the pass that it failed has a
+  wait that names the network, so each of the events ends it.
+- `dial_rate`: an unanswering relay is dialed at most once a minute after six
+  failures.
+
+The model takes the relay's answer as given. That each code of the relay gives
+the right `End`, and that the wait for a limit is at least a minute and at most a
+day, is tested against the Rust (`relay::dialer::tests`).
+
 `connection_retry::tests::io_differential_network_reports` runs the
 connection's wait through offline and answered failures, network reports and
 the person's retry between passes and during them, time passing, the wall

@@ -2941,9 +2941,10 @@ more byte says whether a key follows.
   3 RustFS, 4 SeaweedFS, 5 Ceph RGW and 6 Versity Gateway.
 - A reader refuses a `key` that is no Ed25519 public key.
 - `AddressList` is `number:u64 | complete:u8 | name:text |
-  external:Option<Address> | count:u8 | local`: the list's number, whether it is
-  the full one of that number (1) or has some left out (0), the computer's name,
-  its external address, and `count` local ones (§20.2). A list has at least one
+  external:Option<Address> | count:u8 | local | relay:u8`: the list's number,
+  whether it is the full one of that number (1) or has some left out (0), the
+  computer's name, its external address, `count` local ones, and whether devices
+  also reach the computer through a relay (1) or not (0) (§20.2). A list has at least one
   address and at most 16 local ones. A reader refuses any other.
 - An address is `host | port:u16`, and the host is `0 | 4 bytes` for an IPv4
   address, `1 | 16 bytes` for an IPv6 one, or `2 | text` for a name in lowercase.
@@ -2979,11 +2980,11 @@ bits are zero.
 
 *Example.* A computer called "Ana's Mac" keeps Household, at `192.168.1.20:4710`,
 `[fd12:3456:789a:1::20]:4710` and `household.example.net:4710`. An invite for
-Dan takes 562 characters, a QR code of version 15 at error correction M, and a
-pairing code takes 466, one of version 13. Ana writes down a restore code of 378
+Dan takes 564 characters, a QR code of version 15 at error correction M, and a
+pairing code takes 468, one of version 13. Ana writes down a restore code of 380
 characters. With the longest name and addresses that a code takes, they are
-1,381, 1,285 and 1,197, versions 25, 24 and 23. The saved restore code always fits
-in Block Store's 1,024 bytes (§13.1): as a frame, the longest of these is 741
+1,383, 1,287 and 1,199, versions 25, 24 and 23. The saved restore code always fits
+in Block Store's 1,024 bytes (§13.1): as a frame, the longest of these is 742
 bytes.
 
 **After the location** comes what the code's provider needs, and nothing else.
@@ -3165,9 +3166,10 @@ doesn't know.
 
 The computer answers `Welcome` with its address list, or `Refused`, with one of
 the refusals below, and then closes. The list has a `number`, `full`, the
-computer's `name`, its `external` address or null, and its `local` addresses
-(§20.2). `full` is true: the computer tells the whole list. The list in the hello
-has the same fields, and its `full` can be false. The list in a `Welcome` is the
+computer's `name`, its `external` address or null, its `local` addresses, and
+`relay`, which is true while the computer has the relay on (§20.2). `full` is
+true: the computer tells the whole list. The list in the hello has the same
+fields, and its `full` can be false. The list in a `Welcome` is the
 one that the device said, or one that replaces it (§20.2), except where the device
 said a number above 2⁶³ or the computer can't save its list.
 
@@ -3230,6 +3232,88 @@ Each is an Ed25519 signature over a context (D11), which starts with the label.
   checks it against each pair that history has bound to that member, since the
   maker may have replaced theirs after making the code.
 - The keeper proof is the `keeps` field of an add-device entry (D6).
+
+## D16 The relay
+
+Where no address of the keeping computer answers, a device reaches it through a
+relay that the app names
+([coven.md §20.2](coven.md#202-the-providers-and-signing-in)). The device and the
+computer each open a WebSocket (RFC 6455) to the relay, over HTTPS at port 443. The
+bytes of a D15 connection, its TLS included, go over the two as a *stream*. This
+section has each message that coven sends the relay or hears from it.
+
+| Path | Who opens it |
+| --- | --- |
+| `/computer/<key>` | the computer, whose public key is the store's location |
+| `/device/<key>` | a device, for the computer with this key |
+
+`<key>` is the key's 32 bytes as 64 lowercase hexadecimal digits. A message is one
+binary WebSocket message: `kind:u8`, then the fields. Numbers have the high byte
+first, as in D1, and a time is a `u64` of seconds since 1970 in UTC, with 0 for no
+time. The last field runs to the end of the message.
+
+| Kind | Who sends it | Message | Fields |
+| --- | --- | --- | --- |
+| 1 | relay, to the computer | challenge | `challenge:32 bytes` |
+| 32 | computer | proof | `signature:64 bytes` (below) |
+| 2 | relay, to the computer | vouches | for each phone that vouches for the computer: `phone:32 bytes \| end:time` |
+| 3 | relay, to the computer | agreement asked | `phone:32 bytes \| challenge:32 bytes` |
+| 34 | computer | disagree | `phone:32 bytes \| challenge:32 bytes` |
+| 4, 10 | relay, to the computer | agreement ended, or not ended | `phone:32 bytes` |
+| 5 | relay, to both | opened | `stream:u32` |
+| 6 | relay, to the computer | ended | `stream:u32 \| reason:u16 \| time` |
+| 36 | computer | end stream | `stream:u32` |
+| 16 | device, computer, relay | data | `stream:u32 \| bytes`, from 1 to 65,536 of them |
+| 17 | device, computer, relay | grant | `stream:u32 \| count:u32` |
+
+- **The computer's proof** is an Ed25519 signature with the computer's private key
+  over `"bae relay computer" \| 0 \| length:u8 \| relay \| challenge`, where
+  `relay` is the relay's name in lowercase. The label keeps the signature from
+  being valid anywhere else in coven or in TLS, and the name keeps another server
+  from passing a challenge on. The computer proves its key once, as the connection
+  opens. The relay accepts the proof by sending the vouches. Until they arrive, the
+  computer doesn't count itself as connected, and its next wait keeps growing.
+- **Vouches.** A vouch says that a phone lets the computer use the relay until a
+  time (§20.2). For a new one the relay asks for the computer's agreement. Coven
+  answers each such question with *disagree* for now.
+- **A stream's number** is 0 on the device's connection, which has the one stream.
+  The relay numbers a computer's streams from 1 up for each connection.
+- **Credit.** Each direction of a stream starts with room for no bytes. The
+  receiver grants the sender the bytes that it has room for, at most 524,288
+  granted and not yet received, and the sender sends no more. So a device that
+  reads slowly holds up its own stream and no other. Coven grants the most as the
+  stream opens, and then again after each 131,072 bytes that were taken, since each
+  message wakes the relay.
+- **The end of a stream.** A device closes its connection with the code 1000, and
+  the computer sends *end stream*. A message about a stream that has ended can cross
+  with the end, and its receiver drops it.
+- **Still there.** Each side sends the text message `ping` every 30 seconds, which
+  the relay answers with the text `pong`. A side that hears nothing for 90 seconds
+  takes the connection as lost.
+
+The relay closes a connection with a code, or says it as the `reason` of *ended*.
+The text of the close is a name, and after a space the time from which the relay
+accepts again, if there is one: `day-limit 1798848000`. §20.2 says what coven does
+after each.
+
+| Code | What it says |
+| --- | --- |
+| 1000 | the other side finished |
+| 4000 | the side broke the protocol |
+| 4001 | the computer's signature is wrong |
+| 4002 | the side was silent, or proved no key in time |
+| 4003 | a later connection proved the same key |
+| 4004 | the relay's owner blocked the computer |
+| 4005 | the relay failed |
+| 4006 | too many connections from this network |
+| 4010 | the computer isn't there |
+| 4011 | too many devices are connected to the computer |
+| 4012 | the day's bytes of the computer are used up, until the time given |
+| 4013 | the last vouch for the computer ended |
+| 4014 | the relay lost the device |
+
+Coven takes a connection that ends with no code, or with one that this table
+lacks, as one that got no answer.
 
 ---
 

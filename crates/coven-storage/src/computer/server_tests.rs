@@ -13,6 +13,7 @@ use coven_crypto::{AccessKeys, AccessStatement, CodeStatement, MemberKeys};
 use coven_format::invite_end::InviteEnd;
 use coven_format::value::StorageTime;
 use coven_foundation::clock::{within, FixedClock};
+use coven_foundation::counted::Count;
 use coven_foundation::files::{
     files_under, FileBudget, StoreDirAccess, StoreDirectories, StoreLock,
 };
@@ -24,6 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::UNIX_EPOCH;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
+use tokio::net::TcpStream;
 
 const ANA: MemberId = MemberId(uuid::Uuid::from_u128(1));
 const INVITE: InviteId = InviteId(uuid::Uuid::from_u128(7));
@@ -147,6 +149,10 @@ struct Mac {
     keys: ComputerKeys,
     rule: Arc<Rule>,
     bugs: Arc<HeardBugs>,
+    /// Each report that ends the store's waits.
+    reports: Count,
+    /// How the Mac stands with the relay, as it is shown.
+    relayed: Arc<watch::Sender<Option<RelayStatus>>>,
     lock: StoreLock,
     temp: tempfile::TempDir,
 }
@@ -171,12 +177,23 @@ impl Mac {
                 changes: watch::channel(0).0,
             }),
             bugs,
+            reports: Count::new(),
+            relayed: Arc::new(watch::channel(None).0),
             lock,
             temp,
         }
     }
 
     async fn serve_as(&self, options: ServingOptions) -> Result<ComputerServer, NotServing> {
+        self.serve_through(options, None).await
+    }
+
+    /// Serve with the relay that the app names, if it names one.
+    async fn serve_through(
+        &self,
+        options: ServingOptions,
+        relay: Option<Relay>,
+    ) -> Result<ComputerServer, NotServing> {
         ComputerServer::start(
             STORE_ID,
             self.keys.clone(),
@@ -184,6 +201,12 @@ impl Mac {
             self.rule.clone(),
             options,
             None,
+            relay.map(|relay| {
+                let shown = self.relayed.clone();
+                ServedRelay::new(relay, self.reports.watch(), move |status| {
+                    shown.send_replace(Some(status));
+                })
+            }),
             self.clock.clone(),
             Arc::new(UuidIds),
             self.bugs.clone(),
@@ -293,6 +316,7 @@ fn options() -> ServingOptions {
         local: vec![ADDRESS.parse().unwrap()],
         external: None,
         name: "Ana's Mac".into(),
+        relay: false,
     }
 }
 
@@ -331,7 +355,7 @@ impl Pipe {
         let (device, computer) = tokio::io::duplex(self.unread);
         let served = self.served.clone();
         drop(tokio::spawn(async move {
-            if let Some(connection) = Connection::greeted(served, computer).await? {
+            if let Some(connection) = Connection::greeted(served, computer, Via::Socket).await? {
                 connection.serve().await?;
             }
             Ok::<_, io::Error>(())
@@ -919,3 +943,5 @@ async fn an_ended_code_creates_no_request_and_still_reads_its_outcome() {
 
 #[path = "server_tests/reaching.rs"]
 mod reaching;
+#[path = "server_tests/relayed.rs"]
+mod relayed;

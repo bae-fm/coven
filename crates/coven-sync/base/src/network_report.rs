@@ -183,7 +183,8 @@ impl RetryWaits {
         self.network.handled[owner.index()].load(Ordering::SeqCst)
     }
 
-    /// Changes with every report, for an owner that waits on its own timers.
+    /// Counts each report, for an owner that waits on its own timers, and for
+    /// the relay, whose waits each of them ends (§20.2).
     pub fn network_reports(&self) -> CountWatch {
         self.network.reported.watch()
     }

@@ -23,6 +23,7 @@ pub struct AddressList {
     name: String,
     external: Option<ComputerAddress>,
     local: Vec<ComputerAddress>,
+    relay: bool,
 }
 
 /// A list as JSON has it, before it is checked.
@@ -34,6 +35,7 @@ struct ListFields {
     name: String,
     external: Option<ComputerAddress>,
     local: Vec<ComputerAddress>,
+    relay: bool,
 }
 
 /// Where an address of the computer leads from.
@@ -64,7 +66,7 @@ impl TryFrom<ListFields> for AddressList {
     type Error = InvalidList;
 
     fn try_from(fields: ListFields) -> Result<Self, InvalidList> {
-        let ListFields { number, full, name, external, local } = fields;
+        let ListFields { number, full, name, external, local, relay } = fields;
         if external.is_none() && local.is_empty() {
             return Err(InvalidList::NoAddress);
         }
@@ -76,14 +78,14 @@ impl TryFrom<ListFields> for AddressList {
         {
             return Err(InvalidList::OneDevice(address.clone()));
         }
-        Ok(Self { number, full, name, external, local })
+        Ok(Self { number, full, name, external, local, relay })
     }
 }
 
 impl From<AddressList> for ListFields {
     fn from(list: AddressList) -> Self {
-        let AddressList { number, full, name, external, local } = list;
-        Self { number, full, name, external, local }
+        let AddressList { number, full, name, external, local, relay } = list;
+        Self { number, full, name, external, local, relay }
     }
 }
 
@@ -94,8 +96,9 @@ impl AddressList {
         name: String,
         external: Option<ComputerAddress>,
         local: Vec<ComputerAddress>,
+        relay: bool,
     ) -> Result<Self, InvalidList> {
-        ListFields { number, full: true, name, external, local }.try_into()
+        ListFields { number, full: true, name, external, local, relay }.try_into()
     }
 
     /// The full list with `number` of a computer called "Ana's Mac", with these
@@ -104,7 +107,7 @@ impl AddressList {
     pub fn for_test(number: u64, external: Option<&str>, local: &[&str]) -> Self {
         let address = |text: &str| text.parse().expect("a test gives an address");
         let (external, local) = (external.map(address), local.iter().copied().map(address));
-        Self::of_computer(number, "Ana's Mac".into(), external, local.collect())
+        Self::of_computer(number, "Ana's Mac".into(), external, local.collect(), false)
             .expect("a test gives a list")
     }
 
@@ -114,7 +117,14 @@ impl AddressList {
         Self { name, ..self }
     }
 
-    /// Rises with each change of the name or the addresses on the computer.
+    /// This list of a computer that has the relay on, for tests.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn relayed(self) -> Self {
+        Self { relay: true, ..self }
+    }
+
+    /// Rises with each change of the name, the addresses or the relay on the
+    /// computer.
     pub fn number(&self) -> u64 {
         self.number
     }
@@ -133,6 +143,12 @@ impl AddressList {
     /// app's order.
     pub fn local(&self) -> &[ComputerAddress] {
         &self.local
+    }
+
+    /// Whether the app on the computer has the relay on (§20.2). The list
+    /// doesn't say which relay, or whether a phone vouches for the computer.
+    pub fn has_relay(&self) -> bool {
+        self.relay
     }
 
     /// Whether the list has each address that the computer had under this
@@ -157,7 +173,8 @@ impl AddressList {
     /// Whether both lists say the same of the computer, whatever their
     /// numbers.
     pub(super) fn says_what(&self, other: &Self) -> bool {
-        (&self.name, &self.external, &self.local) == (&other.name, &other.external, &other.local)
+        let Self { number: _, full: _, name, external, local, relay } = self;
+        (name, external, local, relay) == (&other.name, &other.external, &other.local, &other.relay)
     }
 
     /// This list with the number after this one's, for a change of it.
@@ -186,7 +203,7 @@ impl AddressList {
             self.local.iter().take_while(|address| fits(address)).cloned().collect();
         let whole = external == self.external && local.len() == self.local.len();
         let (number, name) = (self.number, self.name.clone());
-        Self { number, full: self.full && whole, name, external, local }
+        Self { number, full: self.full && whole, name, external, local, relay: self.relay }
     }
 
     pub(crate) fn pack(&self, out: &mut FieldWriter) -> Result<(), FieldError> {
@@ -196,16 +213,13 @@ impl AddressList {
         out.option(self.external(), |out, address| address.pack(out))?;
         // `MOST_LOCAL` bounds them.
         out.u8(self.local.len() as u8)?;
-        self.local.iter().try_for_each(|address| address.pack(out))
+        self.local.iter().try_for_each(|address| address.pack(out))?;
+        out.u8(self.relay.into())
     }
 
     pub(crate) fn unpack(input: &mut FieldReader<'_>) -> Result<Self, StorageError> {
         let number = u64::from_be_bytes(input.bytes()?);
-        let full = match input.u8()? {
-            0 => false,
-            1 => true,
-            tag => return Err(FieldError::UnknownTag { field: "full address list", tag }.into()),
-        };
+        let full = flag(input, "full address list")?;
         let fields = ListFields {
             number,
             full,
@@ -214,8 +228,18 @@ impl AddressList {
             local: (0..input.u8()?)
                 .map(|_| ComputerAddress::unpack(input))
                 .collect::<Result<_, _>>()?,
+            relay: flag(input, "relay mark")?,
         };
         fields.try_into().map_err(|error: InvalidList| StorageFailure::Encoding.with_source(error))
+    }
+}
+
+/// A byte that is 0 or 1.
+fn flag(input: &mut FieldReader<'_>, field: &'static str) -> Result<bool, StorageError> {
+    match input.u8()? {
+        0 => Ok(false),
+        1 => Ok(true),
+        tag => Err(FieldError::UnknownTag { field, tag }.into()),
     }
 }
 

@@ -62,6 +62,7 @@ pub mod store_failure;
 pub mod store_state;
 pub mod stored_millis;
 pub mod sync_run_facts;
+pub use sync_run_facts::RelayFacts;
 pub mod transaction_constants;
 pub mod transfer_watch;
 pub mod transfers_in_flight;

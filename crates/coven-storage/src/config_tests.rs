@@ -214,7 +214,7 @@ fn a_computer_is_the_same_location_by_its_key_alone() {
 /// The list of a computer at home that the person can also reach from away.
 fn list() -> crate::AddressList {
     serde_json::from_str(
-        r#"{"number":3,"full":true,"name":"Ana's Mac","external":"mac.net:4710","local":["192.168.1.20:4710"]}"#,
+        r#"{"number":3,"full":true,"name":"Ana's Mac","external":"mac.net:4710","local":["192.168.1.20:4710"],"relay":true}"#,
     )
     .unwrap()
 }

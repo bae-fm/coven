@@ -1,11 +1,11 @@
 //! How what a builder makes reaches another computer that keeps the store
-//! (§20.2): the app's finder, which each open store and each call that has none
-//! yet uses, and the way of one such call.
+//! (§20.2): the app's finder and relay, which each open store and each call that
+//! has none yet uses, and the way of one such call.
 
 use super::*;
 use coven_foundation::network_watch::NetworkWatch;
 use coven_foundation::task::{spawn_owned, OwnedTask};
-use coven_storage::{ComputerFinder, ComputerReach, ConnectionCredentials};
+use coven_storage::{ComputerFinder, ComputerReach, ConnectionCredentials, Relay};
 
 impl CovenBuilder {
     /// How this device finds a computer that keeps the store on the local
@@ -15,6 +15,17 @@ impl CovenBuilder {
     /// does a read-only handle.
     pub fn computer_finder(mut self, finder: Arc<dyn ComputerFinder>) -> Self {
         self.finder = Some(finder);
+        self
+    }
+
+    /// The relay through which a device reaches the computer that keeps the store
+    /// where no address of it answers (§20.2), for the store this builder opens,
+    /// and for a restore, a join, a pairing, a reset and a resumed one. A device
+    /// uses it while the computer's app has it on (`ServingOptions::relay`).
+    /// Without it, nothing of coven's asks a relay for anything. Other providers
+    /// never use it, nor does a read-only handle.
+    pub fn relay(mut self, relay: Relay) -> Self {
+        self.relay = Some(relay);
         self
     }
 
@@ -34,7 +45,13 @@ impl CovenBuilder {
         };
         let network =
             NetworkWatch::start(&self.network, &bugs).map_err(CovenError::NetworkWatch)?;
-        let reach = ComputerReach::of_bootstrap(self.finder.clone(), network.view(), bugs.clone());
+        let reach = ComputerReach::of_bootstrap(
+            self.finder.clone(),
+            self.relay.clone(),
+            network.view(),
+            self.clock.clone(),
+            bugs.clone(),
+        );
         let searched = reach.clone();
         let looking = spawn_owned(
             "look for the computer that keeps the store",

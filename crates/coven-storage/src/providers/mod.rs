@@ -4,7 +4,9 @@ mod error_text;
 mod http;
 mod http_body;
 mod http_client;
+mod https_relays;
 pub(crate) use http_client::{Stalled, STALL_WINDOW};
+pub(crate) use https_relays::HttpsRelays;
 mod oauth;
 mod oauth_folders;
 pub use oauth_folders::{

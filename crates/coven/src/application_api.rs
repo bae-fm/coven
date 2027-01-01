@@ -156,7 +156,8 @@ pub use coven_storage::test_utils::{
 pub use coven_storage::Storage;
 pub use coven_storage::{
     AddressList, ComputerAddress, ComputerFinder, ComputerRoute, ComputerStop, ComputerStopKind,
-    FoundAddresses, InvalidAddress, NotServing, Serving, ServingAddress, ServingOptions,
+    FoundAddresses, InvalidAddress, InvalidRelayName, NotServing, Relay, RelayLimit, RelayName,
+    RelayServing, Serving, ServingAddress, ServingOptions,
 };
 pub use coven_storage::{
     ByteRange, ChecksumValue, CloudProvider, DropboxAccess, DropboxLocation, FolderLabel,
@@ -167,6 +168,8 @@ pub use coven_storage::{
     StoredObject,
 };
 pub use coven_storage::{ProviderSignOut, RetainedAccess, RetainedAccessReason};
+#[cfg(any(test, feature = "test-utils"))]
+pub use coven_storage::{RelayAnswers, TestRelay};
 pub use coven_storage::{StorageCheck, StorageCheckError};
 pub use coven_sync::BuildIdentityError;
 pub use coven_sync::{

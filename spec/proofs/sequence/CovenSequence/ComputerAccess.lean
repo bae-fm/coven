@@ -16,6 +16,10 @@ reads forward to the end of the sequence, and judges again (`answer`).
 * `ended_was_never_admitted`: an invite that an approval ended is never told as
   ended without an admission. `forward_first_declines_admitted` is the
   counterexample for reading forward before the look at the path.
+* `relayed_as_socket`: a stream that a relay opened gets the answers that a
+  socket gets. `silent_ends`, `presented_outlasts_window`: one that presents
+  nothing ends, and one that presented a statement in time doesn't end by its
+  age.
 * `replacing_device_keeps_its_way_in`: a device that replaced its member's keys
   and lost the reply is told that its keys are old, not that it is stopped, and
   its kept candidate is let in.
@@ -590,6 +594,60 @@ theorem unread_is_no_refusal {applied : State} {t : Statement} {place : Place}
     (unread : applied.verdict t = .unknown) :
     answer applied t .elsewhere place none = .cantTell := by
   simp [answer, unread, Verdict.atOnce]
+
+/-! ## The way a connection comes
+
+A device connects to the computer itself, or through a relay, which opens a
+stream for whoever knows the computer's key. -/
+
+/-- How a device's bytes reach the computer. -/
+inductive Via
+  | socket | relay
+  deriving DecidableEq, Repr
+
+/-- How many seconds a connection has to present a statement. -/
+def Via.window : Via → Nat
+  | .socket => 10
+  | .relay => 30
+
+/-- What a connection stands at. -/
+inductive Standing
+  | waiting
+  /-- The computer ended it, as it presented nothing in time. -/
+  | ended
+  | answered (a : Answer)
+  deriving DecidableEq, Repr
+
+/-- What a connection stands at when it is `age` seconds old. `presented` is when
+it presented a statement, with the computer's answer to that, which
+`answer` gives and which doesn't depend on the way. -/
+def standing (via : Via) (presented : Option (Nat × Answer)) (age : Nat) : Standing :=
+  match presented with
+  | some (at_, a) =>
+      if at_ < via.window then (if at_ ≤ age then .answered a else .waiting)
+      else if age < via.window then .waiting else .ended
+  | none => if age < via.window then .waiting else .ended
+
+/-- **A stream from a relay gets the answers that a socket gets,** at each
+moment, for a statement that a socket takes. -/
+theorem relayed_as_socket {at_ : Nat} (a : Answer) (soon : at_ < Via.socket.window) (age : Nat) :
+    standing .relay (some (at_, a)) age = standing .socket (some (at_, a)) age := by
+  have later : at_ < Via.relay.window := Nat.lt_of_lt_of_le soon (by decide)
+  simp [standing, soon, later]
+
+/-- **A stream that presents nothing ends,** so a stranger who knows the
+computer's key takes none of the relay's few streams for long. -/
+theorem silent_ends (via : Via) {age : Nat} (old : via.window ≤ age) :
+    standing via none age = .ended := by
+  simp [standing, Nat.not_lt.mpr old]
+
+/-- **A stream that presented a statement in time doesn't end by its age,** so a
+pairing and a join wait for a person's approval through the relay as they do on a
+socket. -/
+theorem presented_outlasts_window {via : Via} {at_ age : Nat} (a : Answer)
+    (soon : at_ < via.window) (since : at_ ≤ age) :
+    standing via (some (at_, a)) age = .answered a := by
+  simp [standing, soon, since]
 
 /-- A pair that a log binds to the statement's member is known from then on,
 while no other member registers the statement's device. -/

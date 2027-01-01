@@ -267,8 +267,14 @@ impl ClosedStore {
             clock.clone(),
             network.view(),
         );
-        let reach =
-            coven_storage::ComputerReach::of_store(None, network.view(), database.bugs().clone());
+        let reach = coven_storage::ComputerReach::of_store(
+            None,
+            None,
+            waits.network_reports(),
+            network.view(),
+            clock.clone(),
+            database.bugs().clone(),
+        );
         let network_follow = NetworkFollow::start(network, waits.clone(), database.clone());
         let steps = OperationSteps::new(
             device,
@@ -317,6 +323,7 @@ impl ClosedStore {
             configured,
             None,
             reach,
+            None,
             keychain,
             finishing,
             device,
