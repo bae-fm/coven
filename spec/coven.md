@@ -14815,17 +14815,18 @@ vouches at once, and the withdrawal that is still on its way ends nothing of tha
 
 The answer to an id also says whether the relay lists the phone. A phone whose vouch
 ended early, as after a damaged file, so hears it on its next connection, and asks
-for another one. The relay tells the phone of a new vouch and sends the computer its
-new list on two connections, so Ben's phone can give its id again before the list is
-there. The list that the computer has then lacks a vouch that stands, and a phone
-that took this for its end would ask the relay twice. So once the computer agreed to
-a phone, it answers that it can't tell, until a list has the phone or the agreement
-is withdrawn
+for another one. The relay's answer that the computer isn't there is no sign that the
+vouch ended, as a computer that is off gives the same one. The relay tells the phone
+of a new vouch and sends the computer its new list on two connections, so Ben's phone
+can give its id again before the list is there. The list that the computer has then
+lacks a vouch that stands, and a phone that took this for its end would ask the relay
+twice. So once the computer agreed to a phone, it answers that it can't tell, until a
+list has the phone or the computer withdraws its agreement
 ([`standing_vouch_not_denied`](proofs/sequence/CovenSequence/RelayAgreement.lean)).
-The phone then keeps its vouch, and gives its id again on its next connection. When
-the computer fails to keep the id, the phone gives the id again on the same
-connection, after 1 minute, doubled up to an hour. The relay's answer that the
-computer isn't there is no such sign, as a computer that is off gives the same one.
+A computer with no list from the relay, as while it isn't connected there, also
+answers that it can't tell. After that answer the phone keeps its vouch, and gives its
+id again on its next connection. When the computer fails to keep the id, the phone
+gives the id again on the same connection, after 1 minute, doubled up to an hour.
 
 *After an answer to a phone that asks for a vouch,* the phone waits as the table
 says, and shows the status beside the end of the vouch that it has
