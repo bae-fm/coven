@@ -209,7 +209,8 @@ impl<'a> SnapshotMetadata<'a> {
     }
 }
 
-/// The values of `write` in [`COLUMNS`].
+/// The values of `write`, in the order of the columns of a table of applied
+/// writes.
 pub fn stored(write: &AppliedWrite) -> Result<[ToSqlOutput<'static>; 6], DbError> {
     let bytes = |bytes: Vec<u8>| ToSqlOutput::Owned(bytes.into());
     Ok([
@@ -222,7 +223,8 @@ pub fn stored(write: &AppliedWrite) -> Result<[ToSqlOutput<'static>; 6], DbError
     ])
 }
 
-/// The applied write in a row of [`COLUMNS`].
+/// The applied write in a row whose values are in the order that [`stored`]
+/// gives them.
 pub fn applied(r: &sqlive::rusqlite::Row<'_>) -> sqlive::rusqlite::Result<AppliedWrite> {
     Ok(AppliedWrite {
         id: WriteId { device: r.get::<_, DeviceId>(0)?, number: counter(r.get(1)?)? },

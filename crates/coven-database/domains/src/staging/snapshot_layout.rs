@@ -289,7 +289,8 @@ impl TableLayout {
         format!("{} INTEGER{unjudged},{}", self.passes(), rules.plain_columns.join(","))
     }
 
-    /// The columns that [`Self::computed`] declares.
+    /// The names of the columns that coven works out of a row's records: its
+    /// verdict, then the app's columns.
     pub fn computed_names(&self, schema: &WriteSchema) -> Vec<String> {
         let columns = &schema.table(&self.table).columns;
         std::iter::once(self.passes())
