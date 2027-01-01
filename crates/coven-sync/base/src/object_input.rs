@@ -126,12 +126,22 @@ impl ObjectInput {
             return Err(StorageFailure::Protocol.with_source("stream names another path").into());
         }
         let input = Self::observe(database, response.metadata()).await?;
-        let mut stream = input.stream(storage).await;
-        if !input.retains_bytes().await? {
+        let mut response = Some(response);
+        let receiving = match input.retained.receiving_if_free() {
+            Some(receiving) => receiving,
+            None => {
+                // Another consumer receives the object, and may wait for the
+                // connection that this response has.
+                response = None;
+                input.retained.receiving().await
+            }
+        };
+        let retains = input.retains_bytes().await?;
+        let mut stream = input.stream_under(storage, receiving);
+        // The missing suffix of retained bytes needs its own response and
+        // download capacity.
+        if let Some(response) = response.filter(|_| !retains) {
             stream.start_with(response);
-        } else {
-            // The missing suffix needs its own response and download capacity.
-            drop(response);
         }
         stream.drain().await?;
         drop(stream);

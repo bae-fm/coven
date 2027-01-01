@@ -27,10 +27,19 @@ impl ObjectInput {
     /// A stream of the object's bytes from its start, which holds the observation's receiving guard
     /// until it is dropped.
     pub(crate) async fn stream<'a>(&'a self, storage: &'a dyn Storage) -> InputStream<'a> {
+        self.stream_under(storage, self.retained.receiving().await)
+    }
+
+    /// [`Self::stream`], for a caller that has the receiving guard.
+    pub(crate) fn stream_under<'a>(
+        &'a self,
+        storage: &'a dyn Storage,
+        receiving: tokio::sync::MutexGuard<'a, ()>,
+    ) -> InputStream<'a> {
         InputStream {
             input: self,
             storage,
-            _receiving: self.retained.receiving().await,
+            _receiving: receiving,
             response: None,
             chunk: Cursor::new(Vec::new()),
             position: 0,

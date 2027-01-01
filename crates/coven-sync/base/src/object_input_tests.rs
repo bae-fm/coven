@@ -49,6 +49,49 @@ async fn a_partial_response_retries_with_one_download_slot() {
     receiver.db.close().await.unwrap();
 }
 
+/// A response's bytes, which hold a connection to storage until they are dropped.
+struct OnConnection {
+    bytes: std::io::Cursor<&'static [u8]>,
+    _connection: tokio::sync::oneshot::Sender<()>,
+}
+
+#[async_trait::async_trait]
+impl coven_storage::ObjectBody for OnConnection {
+    async fn read(&mut self, output: &mut [u8]) -> Result<usize, coven_storage::StorageError> {
+        coven_storage::ObjectBody::read(&mut self.bytes, output).await
+    }
+}
+
+/// A consumer with a response for an object waits for the one that receives the
+/// object, which may need the response's connection. The response goes first.
+#[tokio::test]
+async fn a_response_is_let_go_while_another_consumer_receives() {
+    let storage = MemoryStorage::builder().build().unwrap();
+    let receiver = Fixture::new().await;
+    let path = ObjectPath::slot(store(), 1.try_into().unwrap());
+    storage.create(&path, b"abcdefghij").await.unwrap();
+    let object = storage.status(&path).await.unwrap().unwrap();
+    let first = ObjectInput::observe(&receiver.db, &object).await.unwrap();
+    let mut receiving = first.stream(&storage).await;
+    let (_connection, freed) = tokio::sync::oneshot::channel();
+    let body = OnConnection { bytes: std::io::Cursor::new(b"abcdefghij"), _connection };
+    let response = coven_storage::ObjectStream::new(object, None, body).unwrap();
+    let both = async {
+        tokio::join!(
+            ObjectInput::receive_response(&receiver.db, &storage, &path, response),
+            async {
+                freed.await.unwrap_err();
+                receiving.drain().await.unwrap();
+                drop(receiving);
+            }
+        )
+    };
+    let (second, ()) =
+        tokio::time::timeout(HANG_GUARD, both).await.expect("neither waits for the other");
+    assert!(second.unwrap().received().await.unwrap());
+    receiver.db.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn overlapping_ranges_reopen_and_changed_native_ids_do_not_fetch_retained_bytes() {
     let storage = Arc::new(MemoryStorage::builder().build().unwrap());

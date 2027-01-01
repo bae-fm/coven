@@ -621,6 +621,10 @@ impl RetainedInput {
     pub async fn receiving(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.reading.receiving.lock().await
     }
+    /// The guard, unless another consumer has it.
+    pub fn receiving_if_free(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        self.reading.receiving.try_lock().ok()
+    }
     async fn read<R: Send + 'static>(
         &self,
         run: impl FnOnce(&StoreSql, &StoreCall<'_>, i64) -> Result<R, DbError> + Send + 'static,
