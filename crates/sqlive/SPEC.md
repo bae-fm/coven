@@ -151,6 +151,15 @@ had. So are SQLite's own
 `sqlive_statistics_gathered`, which a statistics run creates and drops in one
 transaction (section 10).
 
+The host attaches another database file to a connection with `HostSql::attach`,
+which takes the file's path and the name by which the host's SQL calls the
+database, and detaches it with `HostSql::detach`. SQLite refuses to attach a
+database in a transaction, and to detach one in a transaction that has read it.
+SQLite begins each write transaction on every database that the connection has,
+so a write waits for another connection that reads or writes the attached file.
+So coven attaches a file only for the transaction that reads it. Live queries and the
+capture of a write see the main database alone.
+
 `Setup` registers the host's SQL functions, its collations, and the tables it
 keeps in memory (section 3), on every connection as it
 opens and before any statement runs there. A collation is `Sync`, since SQLite

@@ -3,6 +3,8 @@
 
 #[path = "app_statements.rs"]
 mod app_statements;
+#[path = "attached_database.rs"]
+mod attached_database;
 #[path = "bulk_write.rs"]
 mod bulk_write;
 #[path = "database_file.rs"]
