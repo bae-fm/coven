@@ -2407,12 +2407,44 @@ starts with:
 
 - The record is no part of the object: a status gives the size without it, and
   a range counts from the byte after it.
-- A file shorter than its record, or of another kind, is a failure of the read,
-  never an absent object.
+- A file shorter than its record, or of a kind that isn't one of the two here,
+  is a failure of the read, never an absent object.
 - The file of an upload session (`.coven-uploads`) has 52 bytes of room in
   front, which publication fills with the record.
 - `.coven-staged`, beside the store's id in the folder, is for files that have
   no name yet. No path of an object starts with it.
+
+**A described object.** The keeping computer stores no copy of its person's own
+files (§20.3). At the path of such an object, the file has a *description* in
+place of the object's bytes: what coven needs to make those bytes from the
+person's original. The file starts with the same record of 52 bytes under a kind
+of its own, so neither form can be read as the other:
+
+```
+kind        8 bytes   63 6F 76 65 6E 6F 64 01   "covenod", then the layout's version
+seconds, nanos, object, revision                as in the record above
+header      11 bytes  the object's own header (D12): its kind, version and size
+key         32 bytes  the file's key
+modified    13 bytes  the original's modification time: u8 0 from the Unix epoch on
+                      and 1 before it, then the u64 seconds and u32 nanoseconds
+                      between the time and the epoch
+path        u32 length, then the original's path in the operating system's bytes
+hashes      32 bytes for each 64 KiB chunk of the original: its SHA-256
+```
+
+*Example.* Ana's computer keeps Household and has the track
+`/Users/ana/Music/Intro.flac`, 100,000 bytes. Its description has a path of 27
+bytes and two hashes, so the file is 52 + 11 + 32 + 13 + 4 + 27 + 64 = 203 bytes
+long. A status of the object gives 100,043: the header, and two chunks with a
+tag of 16 bytes each (D12).
+
+- The object's bytes are those of D12 for that header, key, path and plaintext.
+  The path and index that each chunk authenticates are the object's, and not the
+  original's.
+- A range reads the hashes of the chunks that it covers, and no others.
+- The file ends after the last hash. A description of any other length, with a
+  header that isn't a file's, or with more than 999,999,999 nanoseconds, is a
+  failure of the read.
 
 ---
 
@@ -2702,7 +2734,11 @@ hex digits of its key.
 
 - No write carries `file` coordinates before their object is stored. The
   staging write carries `device` coordinates, and the write completing the
-  upload switches them.
+  upload switches them. On the computer that keeps the store, staging stores the
+  object first, so the staging write carries `file` coordinates (§20.3). The
+  write that makes a computer the keeping one has one exception: a cover whose
+  bytes there the disk lost gets `file` coordinates with no object, and reads as
+  lost.
 - The content hash is set exactly when the coordinates are `file`: a record
   change carries both together (D5.5).
 - Pinning and caching never change the coordinates.
@@ -3141,7 +3177,10 @@ Any request can be answered by one of these instead:
   `Unavailable` (§14.2, Appendix E.13). It can come before the request's bytes
   have gone out.
 - `Failed`, and the connection goes on: `AlreadyExists`, `Conflict`, `NotFound`,
-  `InvalidRange`, `SessionExpired`, `DiskFull` or `Unavailable`.
+  `InvalidRange`, `SessionExpired`, `DiskFull`, `Unavailable`, or `Original` with
+  what is wrong with the person's original that the object is made from:
+  `Missing`, `Changed`, `PermissionDenied` or `Unreadable` (§17.6). `Original`
+  can also come between the data frames of a `Reading`, and ends them.
 
 The `kind` of a stop is `DeviceRemoved`, `MemberRemoved`, `DeviceReplaced`, or
 `MemberKeysReplaced` with the `member`.

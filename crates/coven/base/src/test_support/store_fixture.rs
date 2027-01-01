@@ -21,6 +21,7 @@ use coven_foundation::id_source::{
 use coven_foundation::network_watch::{NetworkSource, NetworkWatch, TestNetwork};
 use coven_foundation::progress::RecordingClock;
 use coven_foundation::task::HeardBugs;
+use coven_kept_objects::KeptObjects;
 use coven_storage::providers::{OAuthExchange, OAuthFlow, StorageConnector};
 use coven_storage::test_utils::{MemoryCopy, MemoryStorage, SignIn};
 use coven_storage::{CloudProvider, Storage, TransferBudget, TransferLimits};
@@ -252,9 +253,11 @@ impl ClosedStore {
         let network =
             NetworkWatch::start(&NetworkSource::Test(self.network.clone()), database.bugs())
                 .unwrap();
+        let objects = KeptObjects::new(database.kept_storage().unwrap(), FileBudget::for_test());
         let files = Files::new(
             FileDatabase::new(database.clone()),
             directory.clone(),
+            objects.clone(),
             None,
             state.clone(),
             waits.clone(),
@@ -288,10 +291,12 @@ impl ClosedStore {
                 person.clone(),
                 state.clone(),
             )),
+            objects.clone(),
         );
         let connections = Arc::new(StorageConnections::new(
             database.clone(),
             files.clone(),
+            objects,
             identity,
             person,
             credentials,

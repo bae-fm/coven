@@ -213,13 +213,17 @@ async fn prepare(
         Ok(owners) => owners,
         Err(error) => return Err(close_failed(&database, error).await),
     };
+    let kept = match database.kept_storage() {
+        Ok(kept) => kept,
+        Err(error) => return Err(close_failed(&database, CovenError::from(error).into()).await),
+    };
     if let Err(error) =
         crate::record_opened(&database, &owners.clock, coven_database::RecordedLocation::None, None)
             .await
     {
         return Err(close_failed(&database, error.into()).await);
     }
-    let handle = owners.into_handle(database, waits, false, false, None);
+    let handle = owners.into_handle(database, kept, waits, false, false, None);
     match publication {
         None => Ok(handle),
         Some(source) => {

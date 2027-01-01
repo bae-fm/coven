@@ -1,9 +1,12 @@
+use crate::local::file_write::{StagedBytes, StagedFile};
 use crate::test_support::{local_write, AppStore};
 use coven_database_base::file_hashes::FileHasher;
 use coven_database_base::user_file::UserFile;
 use coven_database_base::{
-    DbError, FileColumn, Namespace, Place, PreparedUserFile, Provenance, RowIdentity, SyncedTable,
+    DbError, FileColumn, Namespace, Place, Provenance, RowIdentity, SyncedTable,
 };
+use coven_database_domains::files::file_queue::StagedSource;
+use coven_foundation::id_source::FileId;
 
 #[test]
 fn a_bound_reference_to_a_users_file_fails_the_write() {
@@ -20,12 +23,16 @@ fn a_bound_reference_to_a_users_file_fails_the_write() {
     for place in [Place::DeviceOnly, Place::Cloud] {
         let mut hasher = FileHasher::new();
         hasher.update(b"the person's bytes");
-        let prepared = PreparedUserFile {
-            original: UserFile { path: path.clone(), size: 18, modified_at },
-            hashes: hasher.finish(),
-        };
+        let original = UserFile { path: path.clone(), size: 18, modified_at };
+        let file = FileId(uuid::Uuid::from_u128(7));
         let staged = local_write(&store, |files| {
-            let file = files.put_user_file("originals", prepared, place)?;
+            files.files.staged.borrow_mut().push(StagedFile {
+                id: file,
+                namespace: "originals".into(),
+                size: 18,
+                hashes: hasher.finish(),
+                bytes: StagedBytes::Here { source: StagedSource::Original(original), place },
+            });
             files.execute("INSERT INTO originals(id,file) VALUES('1',?1)", [file])?;
             Ok::<_, DbError>(())
         });

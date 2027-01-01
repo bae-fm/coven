@@ -33,9 +33,14 @@ pub struct Completion {
 /// coven's copy of app bytes, each with the hashes its first read found,
 /// which an upload checks if the file moves to the cloud. Its staging
 /// cleanup record goes before anything names the copy.
-pub fn keep_source(db: &StoreSql, id: FileId, file: &StagedFile) -> Result<(), DbError> {
-    release_source(db, id, file)?;
-    if let StagedSource::Copy(name) = &file.source {
+pub fn keep_source(
+    db: &StoreSql,
+    id: FileId,
+    source: &StagedSource,
+    file: &StagedFile,
+) -> Result<(), DbError> {
+    release_source(db, id, source, file)?;
+    if let StagedSource::Copy(name) = source {
         coven_database_domains::files::file_queue::keep_copy(db, id, name.as_str(), &file.hashes)?;
     }
     Ok(())
@@ -45,8 +50,13 @@ pub fn keep_source(db: &StoreSql, id: FileId, file: &StagedFile) -> Result<(), D
 /// For a copy, it deletes the copy's staging cleanup record and counts its
 /// size among the store's own files; for a user's original, it records the
 /// original.
-pub fn release_source(db: &StoreSql, id: FileId, file: &StagedFile) -> Result<(), DbError> {
-    match &file.source {
+pub fn release_source(
+    db: &StoreSql,
+    id: FileId,
+    source: &StagedSource,
+    file: &StagedFile,
+) -> Result<(), DbError> {
+    match source {
         StagedSource::Copy(name) => {
             coven_database_domains::files::file_removals::keep(db, "files", name.as_str())?;
             coven_database_domains::files::file_queue::count_copy(db, name.as_str(), file.size)

@@ -12,6 +12,8 @@ mod file_error;
 mod file_failure;
 #[path = "file_keep.rs"]
 mod file_keep;
+#[path = "file_originals.rs"]
+mod file_originals;
 #[path = "file_read.rs"]
 mod file_read;
 #[path = "file_status.rs"]
@@ -41,11 +43,13 @@ use coven_foundation::{
     files::{FileBudget, StoreDir},
     id_source::IdSourceRef,
 };
+use coven_kept_objects::KeptObjects;
 use coven_storage::Storage;
 use coven_sync_base::upload_phase::held_on_metered;
 use coven_sync_base::SyncError;
 pub use file_device_only::{DeviceOnlyError, DeviceOnlyStep};
 pub use file_error::FileReadError;
+pub use file_originals::UnavailableOriginal;
 pub use file_read::{FileRangeStream, FileStream, ReadProgress};
 pub use file_status::FileStatus;
 pub use file_storage::ConnectionComing;
@@ -114,6 +118,12 @@ struct ChangesSeen {
 struct FilesInner<M: FilesMode = Writer> {
     database: FileDatabase<M>,
     directory: StoreDir,
+    /// The objects in the store's own folder, which exists on disk only on the
+    /// computer that keeps the store (§20.3).
+    objects: KeptObjects,
+    /// Counts the setups that stored the files here, whose originals are then
+    /// checked.
+    check_originals: watch::Sender<u64>,
     /// Whether storage is connected, and if not why: the one place it is
     /// kept, written by the connection's owner through `set_storage` and
     /// `expect_connection`, and by `close`. Readers wait on it.
@@ -189,9 +199,17 @@ struct FilesInner<M: FilesMode = Writer> {
 }
 struct FileWorker {
     stop: watch::Sender<bool>,
-    /// The writer's upload worker, until the owner closes; a read-only
-    /// handle runs none.
-    task: tokio::sync::Mutex<Option<coven_foundation::task::OwnedTask>>,
+    /// The writer's upload worker and its check of the person's originals
+    /// (§20.3), until the owner closes; a read-only handle runs none.
+    tasks: tokio::sync::Mutex<Vec<coven_foundation::task::OwnedTask>>,
+}
+impl FileWorker {
+    /// Wait for the tasks, which `stop` ends.
+    async fn ended(&self) {
+        for task in self.tasks.lock().await.drain(..) {
+            task.ended().await;
+        }
+    }
 }
 impl Drop for FileWorker {
     fn drop(&mut self) {
@@ -204,6 +222,7 @@ impl Files<ReadOnly> {
     pub fn read_only(
         database: FileDatabase<ReadOnly>,
         directory: StoreDir,
+        objects: KeptObjects,
         storage: Option<Arc<dyn Storage>>,
         send: Arc<coven_sync_base::SequenceState>,
         waits: Arc<coven_sync_base::RetryWaits>,
@@ -216,6 +235,7 @@ impl Files<ReadOnly> {
         let inner = Arc::new(FilesInner::new(
             database,
             directory,
+            objects,
             storage,
             send,
             waits,
@@ -226,8 +246,10 @@ impl Files<ReadOnly> {
             network,
             (),
         ));
-        let worker =
-            FileWorker { stop: watch::channel(false).0, task: tokio::sync::Mutex::new(None) };
+        let worker = FileWorker {
+            stop: watch::channel(false).0,
+            tasks: tokio::sync::Mutex::new(Vec::new()),
+        };
         Self { inner, worker: Arc::new(worker) }
     }
 }
@@ -235,6 +257,7 @@ impl<M: FilesMode> FilesInner<M> {
     fn new(
         database: FileDatabase<M>,
         directory: StoreDir,
+        objects: KeptObjects,
         storage: Option<Arc<dyn Storage>>,
         send: Arc<coven_sync_base::SequenceState>,
         waits: Arc<coven_sync_base::RetryWaits>,
@@ -248,6 +271,8 @@ impl<M: FilesMode> FilesInner<M> {
         Self {
             database,
             directory,
+            objects,
+            check_originals: watch::channel(0).0,
             storage: watch::channel(file_storage::StorageSlot::opened(storage)).0,
             send,
             waits,
@@ -294,9 +319,8 @@ impl<M: FilesMode> Files<M> {
         // A pin's download waiting for the network fails as the store closes.
         self.inner.hold_wake.notify_waiters();
         self.worker.stop.send_replace(true);
-        if let Some(task) = self.worker.task.lock().await.take() {
-            task.ended().await;
-        }
+        self.worker.ended().await;
+        self.inner.objects.close();
         let _drain = self.inner.drain.lock().await;
         let _pins = self.inner.pins.lock().await;
         let _cache = self.inner.cache.write().await;
@@ -319,6 +343,7 @@ impl Files {
     pub fn new(
         database: FileDatabase,
         directory: StoreDir,
+        objects: KeptObjects,
         storage: Option<Arc<dyn Storage>>,
         send: Arc<coven_sync_base::SequenceState>,
         waits: Arc<coven_sync_base::RetryWaits>,
@@ -333,6 +358,7 @@ impl Files {
         let inner = Arc::new(FilesInner::new(
             database,
             directory,
+            objects,
             storage,
             send,
             waits,
@@ -347,7 +373,7 @@ impl Files {
         // until the store reopens, as the sync loop's own panic does, and
         // fails the app retries it would have served (E15).
         let owner = Arc::downgrade(&inner);
-        let task = coven_foundation::task::spawn_owned(
+        let uploads = coven_foundation::task::spawn_owned(
             "the upload worker",
             inner.database.bugs().clone(),
             upload_worker(Arc::downgrade(&inner), stop.subscribe(), uploads_changes),
@@ -358,7 +384,13 @@ impl Files {
                 }
             },
         );
-        let worker = FileWorker { stop, task: tokio::sync::Mutex::new(Some(task)) };
+        let originals = coven_foundation::task::spawn_owned(
+            "the check of the originals",
+            inner.database.bugs().clone(),
+            file_originals::check_originals(Arc::downgrade(&inner), stop.subscribe()),
+            |_| async {},
+        );
+        let worker = FileWorker { stop, tasks: tokio::sync::Mutex::new(vec![uploads, originals]) };
         Self { inner, worker: Arc::new(worker) }
     }
     /// The limits shared by this handle's transfer consumers.

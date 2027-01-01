@@ -1,7 +1,7 @@
 //! Bound references (§17.4): the write setting one goes out only once its
 //! file is stored, so other devices get the row and the stored file together.
 
-use super::FileWrite;
+use super::{FileWrite, StagedBytes};
 use coven_database_base::file_location::Place;
 use coven_database_base::file_table::Record;
 use coven_database_base::write_rows::{AppKey, AppView};
@@ -93,7 +93,9 @@ impl FileWrite<'_> {
     /// Whether this write stages `file` for the cloud.
     pub fn stages_for_cloud(&self, file: coven_foundation::id_source::FileId) -> bool {
         self.files.staged.borrow().iter().any(|staged| {
-            staged.id == file && staged.place != coven_database_base::Place::DeviceOnly
+            staged.id == file
+                && matches!(&staged.bytes, StagedBytes::Here { place, .. }
+                    if *place != coven_database_base::Place::DeviceOnly)
         })
     }
 }

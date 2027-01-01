@@ -4,8 +4,10 @@
 mod files;
 pub mod recorded_upload;
 
+pub use coven_kept_objects::OriginalProblemWatch;
 pub use files::{
     read_upload_queue, ConnectionComing, DeviceOnlyError, DeviceOnlyStep, DrainOutcome,
     FileRangeStream, FileReadError, FileStatus, FileStream, Files, FilesMode, PinProgress,
-    QueuedUpload, ReadProgress, TransferLimits, UploadProgress, UploadQueue, UploadSettings,
+    QueuedUpload, ReadProgress, TransferLimits, UnavailableOriginal, UploadProgress, UploadQueue,
+    UploadSettings,
 };

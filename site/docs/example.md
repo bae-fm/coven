@@ -234,8 +234,13 @@ coven::write!(AddAttachment(id: coven::UuidText, note: coven::UuidText, name: St
 let attachment = UuidText(Uuid::now_v7());
 let lease = files.lease(1).await?;
 let prepared = coven::prepare_user_file(&path, &lease, |read| show_progress(read)).await?;
+let staged = handle
+    .stage_files(move |batch| {
+        Ok::<_, CovenError>(batch.put_user_file("attachments", prepared, coven::Place::Cloud))
+    })
+    .await?;
 let file = handle.write(move |sql| {
-    let file = sql.put_user_file("attachments", prepared, coven::Place::Cloud)?;
+    let file = sql.put_staged(staged)?;
     let name = "receipt.pdf".to_owned();
     sql.run(&AddAttachmentParams { id: attachment, note, name, file })?;
     Ok::<_, CovenError>(file)

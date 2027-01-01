@@ -213,11 +213,15 @@ async fn stored_track(
             .await
             .unwrap();
     let track = db
-        .write_as::<_, _, DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
-            insert(&sql, "photos", 1, "store", file)?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database_base::Place::Cloud))
+            },
+            move |sql, file| {
+                insert(&sql, "photos", 1, "store", file)?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     complete_uploads(db).await;
@@ -466,12 +470,15 @@ async fn a_device_only_source_gives_a_file_on_this_device_with_the_same_original
             .await
             .unwrap();
     let track = db
-        .write_as::<_, _, DbError>(move |sql| {
-            let file =
-                sql.put_user_file("files", prepared, coven_database_base::Place::DeviceOnly)?;
-            insert(&sql, "photos", 1, "store", file)?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database_base::Place::DeviceOnly))
+            },
+            move |sql, file| {
+                insert(&sql, "photos", 1, "store", file)?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     let copy = share_into(&db, 2, CIRCLE, track).await;
@@ -517,12 +524,15 @@ async fn a_new_file_over_a_file_on_another_device_only_fails() {
             .await
             .unwrap();
     let track = a
-        .write_as::<_, _, DbError>(move |sql| {
-            let file =
-                sql.put_user_file("files", prepared, coven_database_base::Place::DeviceOnly)?;
-            insert(&sql, "photos", 1, "store", file)?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database_base::Place::DeviceOnly))
+            },
+            move |sql, file| {
+                insert(&sql, "photos", 1, "store", file)?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     for write in records(&a) {

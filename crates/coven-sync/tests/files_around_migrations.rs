@@ -160,14 +160,16 @@ async fn photo(group: &Group, ana: &Device, id: &'static str) -> Photo {
         .unwrap();
     let staged = ana
         .database()
-        .write_as::<_, _, DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, Place::Cloud)?;
-            sql.execute(
-                "INSERT INTO files(id,file) VALUES(?1,?2)",
-                coven_database::params![id, file],
-            )?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, DbError>(
+            move |batch| Ok(batch.put_user_file("files", prepared, Place::Cloud)),
+            move |sql, file| {
+                sql.execute(
+                    "INSERT INTO files(id,file) VALUES(?1,?2)",
+                    coven_database::params![id, file],
+                )?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     ana.files.retry_uploads_now().await.unwrap();

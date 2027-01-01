@@ -1,20 +1,76 @@
-//! Staging app bytes before the write that puts them in rows (§17.2): async
-//! sources are consumed without holding SQLite or a blocking worker.
+//! Staging files before the write that puts them in rows (§17.2): async
+//! sources are consumed without holding SQLite or a blocking worker. On the
+//! computer that keeps the store, a staging then makes each file's object in
+//! the store's folder (§20.3).
 
-use super::DatabaseInner;
+use super::{finish_blocking, DatabaseInner, StoreDatabase};
 use coven_database_base::file_hashes::FileHasher;
-use coven_database_base::write_batch::BatchFile;
-use coven_database_base::{DbError, FileSource, Place, Provenance, WriteBatch};
+use coven_database_base::file_location::{FileLocation, FileLocationKey};
+use coven_database_base::write_batch::{BatchFile, BatchSource};
+use coven_database_base::{keeping, DbError, FileSource, Place, WriteBatch};
 use coven_database_domains::files::file_queue::StagedSource;
-use coven_database_domains::files::file_removals::OwnedFile;
-use coven_database_transactions::local::file_write::StagedFile;
+use coven_database_domains::files::file_removals::{self, OwnedFile};
+use coven_database_transactions::local::file_write::{StagedBytes, StagedFile};
 use coven_database_transactions::StagedFiles;
 use coven_foundation::files::StoreDirAccess;
 use coven_foundation::files::{FileName, FlushBatch, Flushed, StagedName, WriterFolder};
+use coven_foundation::id_source::FileId;
 use coven_foundation::locks::read_unpoisoned;
-use std::collections::VecDeque;
+use coven_foundation::task::blocking_completing;
+use coven_kept_objects::{make_objects, NewObject, NewObjectSource};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, RwLock};
 use tokio::sync::OwnedRwLockReadGuard;
+
+impl StoreDatabase {
+    /// Stage files for a later write (§17.2): `stage` names each file's
+    /// namespace and place and returns what that write's SQL needs, such as
+    /// the ids staging gave them. App bytes are streamed to coven's own
+    /// copies, each synced, and flushed, before this returns; a user's
+    /// original stays where it is. On the computer that keeps the store, each
+    /// file's object is made in the store's folder too, durable before this
+    /// returns (§20.3). Close waits for that, and for its cleanup if it fails
+    /// or is cancelled. The result holds nothing close waits for. A write
+    /// takes it with `put_staged`.
+    pub async fn stage_files<F, T, E>(&self, stage: F) -> Result<StagedFiles<T>, E>
+    where
+        F: FnOnce(&mut WriteBatch<'_>) -> Result<T, E> + Send + 'static,
+        T: Send + 'static,
+        E: coven_database_base::WriteFailure + Send + 'static,
+    {
+        let lease = self.writer.file_tasks.clone().read_owned().await;
+        let database = self.inner.clone();
+        let (staging, value) = finish_blocking(
+            blocking_completing(
+                "stage files",
+                self.bugs.clone(),
+                coven_database_base::commit_task::bind(move || {
+                    FileStaging::new(database, lease, stage)
+                }),
+            )
+            .await,
+        )?;
+        let (staging, flushed) =
+            staging.write().await.map_err(|failed| E::from(DbError::from(failed)))?;
+        match flushed {
+            Ok(_flushed) => Ok(staging.into_staged(value)),
+            // A failed copy or flush removes what the staging wrote.
+            // The discard's result is the call's failure, so a bug it
+            // carries reaches the sink too once no caller waits.
+            Err(error) => finish_blocking(
+                blocking_completing(
+                    "discard staged files",
+                    self.bugs.clone(),
+                    coven_database_base::commit_task::bind(move || {
+                        Err::<std::convert::Infallible, E>(staging.discard::<E>(error))
+                    }),
+                )
+                .await,
+            )
+            .map(|never| match never {}),
+        }
+    }
+}
 
 /// App bytes still to write to coven's copy of them, and where their file is
 /// to be.
@@ -26,7 +82,7 @@ struct StagingSource {
 /// Where a staged copy is to be and what it is for, apart from its bytes.
 struct StagingCopy {
     namespace: String,
-    id: coven_foundation::id_source::FileId,
+    id: FileId,
     name: StagedName,
     place: Place,
 }
@@ -47,9 +103,8 @@ impl StagingCopy {
             id: self.id,
             namespace: self.namespace,
             size,
-            source: StagedSource::Copy(self.name),
             hashes: hash.finish(),
-            place: self.place,
+            bytes: StagedBytes::Here { source: StagedSource::Copy(self.name), place: self.place },
         }
     }
 }
@@ -63,6 +118,19 @@ pub(super) struct FileStaging {
     names: Vec<OwnedFile>,
     sources: VecDeque<StagingSource>,
     staged: Vec<StagedFile>,
+    /// Where each file's object goes, when this computer keeps the store.
+    objects: BTreeMap<FileId, FileLocation>,
+}
+
+/// What a staging's first transaction decided: the app bytes to copy, the
+/// files whose bytes stay where they are, where each object goes when this
+/// computer keeps the store, and the names recorded for removal.
+#[derive(Default)]
+struct Chosen {
+    names: Vec<OwnedFile>,
+    sources: VecDeque<StagingSource>,
+    staged: Vec<StagedFile>,
+    objects: BTreeMap<FileId, FileLocation>,
 }
 
 impl FileStaging {
@@ -71,7 +139,7 @@ impl FileStaging {
         lease: OwnedRwLockReadGuard<()>,
         build: impl FnOnce(&mut WriteBatch<'_>) -> Result<T, E>,
     ) -> Result<(Self, T), E> {
-        let (sources, value, reserved) = {
+        let (chosen, value, reserved) = {
             let slot = read_unpoisoned(&database);
             let inner = slot.as_ref().ok_or(DbError::StoreClosed)?;
             if let Some(error) = inner.access.observer.error() {
@@ -88,11 +156,12 @@ impl FileStaging {
             let prepared = inner.access.with_writer(|writer, call| {
                 let prepared = built.and_then(|(files, value)| {
                     if files.is_empty() {
-                        return Ok((VecDeque::new(), value));
+                        return Ok((Chosen::default(), value));
                     }
                     writer
                         .transaction(|db| {
-                            let mut sources = VecDeque::new();
+                            let mut chosen = Chosen::default();
+                            let keeping = keeping::keeping(db)?;
                             // The staging's own folder, which its copies'
                             // names name (Appendix C.3).
                             let folder = FileName::new(inner.ids.new_id().to_string())
@@ -101,40 +170,58 @@ impl FileStaging {
                                 inner
                                     .access
                                     .write_schema
-                                    .namespace_of(&namespace, Provenance::AppProvided)?;
+                                    .namespace_of(&namespace, source.provenance())?;
+                                if keeping {
+                                    let location =
+                                        FileLocation::new(inner.access.device, inner.ids.as_ref())?;
+                                    chosen.names.push(new_object(db, &location)?);
+                                    chosen.objects.insert(id, location);
+                                }
+                                let source = match source {
+                                    BatchSource::App(source) => source,
+                                    BatchSource::User(prepared) => {
+                                        chosen.staged.push(StagedFile {
+                                            id,
+                                            namespace,
+                                            size: prepared.original.size,
+                                            hashes: prepared.hashes,
+                                            bytes: StagedBytes::Here {
+                                                source: StagedSource::Original(prepared.original),
+                                                place,
+                                            },
+                                        });
+                                        continue;
+                                    }
+                                };
                                 let copy = FileName::new(inner.ids.new_id().to_string())
                                     .expect("UUID is a portable filename");
                                 let name = StagedName::new(&folder, &copy);
-                                if !coven_database_domains::files::file_removals::record_unnamed(
-                                    db,
-                                    name.as_str(),
-                                )? {
+                                if !file_removals::record_unnamed(db, name.as_str())? {
                                     return Err(DbError::FileNameReused {
                                         name: name.as_str().to_owned(),
                                     });
                                 }
-                                sources.push_back(StagingSource {
+                                chosen.names.push(OwnedFile::Staged(name.clone()));
+                                chosen.sources.push_back(StagingSource {
                                     copy: StagingCopy { namespace, id, name, place },
                                     source,
                                 });
                             }
-                            Ok((sources, value))
+                            Ok((chosen, value))
                         })
                         .map_err(E::from)
                 });
                 match prepared {
-                    Ok((sources, value)) => {
-                        inner.staging.reserve(
-                            sources.iter().map(|s| OwnedFile::Staged(s.copy.name.clone())),
-                        );
-                        Ok::<_, E>(Ok((sources, value)))
+                    Ok((chosen, value)) => {
+                        inner.staging.reserve(chosen.names.iter().cloned());
+                        Ok::<_, E>(Ok((chosen, value)))
                     }
                     Err(error) => Ok(Err((error, super::released(writer, call, inner)))),
                 }
             })?;
             // A refused batch's recorded names go once the writer is free.
             match prepared {
-                Ok((sources, value)) => (sources, value, inner.staging.clone()),
+                Ok((chosen, value)) => (chosen, value, inner.staging.clone()),
                 Err((error, chosen)) => return inner.finish_removals(Err(error), chosen),
             }
         };
@@ -143,9 +230,10 @@ impl FileStaging {
                 reserved,
                 database,
                 lease: Some(lease),
-                names: sources.iter().map(|s| OwnedFile::Staged(s.copy.name.clone())).collect(),
-                sources,
-                staged: Vec::new(),
+                names: chosen.names,
+                sources: chosen.sources,
+                staged: chosen.staged,
+                objects: chosen.objects,
             },
             value,
         ))
@@ -257,8 +345,67 @@ impl FileStaging {
             }
             self.staged.push(copy.staged(size, hash));
         }
-        let flushed = batch.flush().await.map_err(DbError::from);
-        Ok((self, flushed))
+        match batch.flush().await {
+            Ok(flushed) => self.store(bugs, flushed).await,
+            Err(error) => Ok((self, Err(error.into()))),
+        }
+    }
+
+    /// On the computer that keeps the store, make each file's object in the
+    /// store's folder, durable when this returns (§20.3). Coven's copies of the
+    /// app bytes have then served: their names go free, so the next removal
+    /// takes them.
+    async fn store(
+        mut self,
+        bugs: coven_foundation::task::BugSinkRef,
+        flushed: Flushed,
+    ) -> Result<(Self, Result<Flushed, DbError>), coven_foundation::task::TaskFailed> {
+        if self.objects.is_empty() {
+            return Ok((self, Ok(flushed)));
+        }
+        Ok(coven_foundation::task::blocking_completing(
+            "store staged files",
+            bugs,
+            coven_database_base::commit_task::bind(move || {
+                let stored = self.make_objects();
+                Ok::<_, std::convert::Infallible>((self, stored.map(|()| flushed)))
+            }),
+        )
+        .await?
+        .unwrap_or_else(|never| match never {}))
+    }
+
+    fn make_objects(&mut self) -> Result<(), DbError> {
+        let slot = read_unpoisoned(&self.database);
+        let inner = slot.as_ref().expect("staging holds close guard");
+        let access = &inner.access;
+        let mut objects = Vec::with_capacity(self.staged.len());
+        for file in &self.staged {
+            let StagedBytes::Here { source, .. } = &file.bytes else { continue };
+            let location = &self.objects[&file.id];
+            objects.push(new_object_of(access, location, source, file.size, &file.hashes)?);
+        }
+        let damaged = make_objects(&access.storage, &inner.clock, inner.ids.as_ref(), &objects)?;
+        if let Some(path) = damaged.first() {
+            return Err(DbError::StorageFolder(
+                format!("coven's copy of the bytes for {} changed", path.as_str()).into(),
+            ));
+        }
+        for file in &mut self.staged {
+            let Some(location) = self.objects.remove(&file.id) else { continue };
+            let StagedBytes::Here { source, .. } = &file.bytes else { continue };
+            let original = match source {
+                StagedSource::Original(original) => Some(original.clone()),
+                StagedSource::Copy(_) => None,
+            };
+            file.bytes = StagedBytes::Stored { location, original };
+        }
+        let (copies, objects) = std::mem::take(&mut self.names)
+            .into_iter()
+            .partition::<Vec<_>, _>(|name| matches!(name, OwnedFile::Staged(_)));
+        self.names = objects;
+        inner.release_file_reservations(&copies);
+        Ok(())
     }
 
     /// The sources up to the next stream, in order, as the bytes the app
@@ -311,6 +458,37 @@ impl FileStaging {
             value,
         )
     }
+}
+
+/// Record the object to make at `location` for removal, and return its name.
+pub(crate) fn new_object(
+    db: &coven_database_base::sqlite::StoreSql,
+    location: &FileLocation,
+) -> Result<OwnedFile, DbError> {
+    let (uploader, object) = (location.uploader(), location.object());
+    if !file_removals::record_unnamed_object(db, uploader, object)? {
+        return Err(DbError::FileNameReused { name: object.0.to_string() });
+    }
+    Ok(OwnedFile::Stored { uploader, object })
+}
+
+/// The object to make at `location` in the folder of the store that `access`
+/// has open, from `source`.
+pub(crate) fn new_object_of<L>(
+    access: &super::DatabaseAccess<L>,
+    location: &FileLocation,
+    source: &StagedSource,
+    size: u64,
+    hashes: &coven_database_base::file_hashes::FileHashes,
+) -> Result<NewObject, DbError> {
+    let source = match source {
+        StagedSource::Original(original) => NewObjectSource::Original(original.clone()),
+        StagedSource::Copy(name) => {
+            NewObjectSource::Copy { file: access.directory.staged_file(name), size }
+        }
+    };
+    let path = location.path(access.directory.id());
+    Ok(NewObject::new(path, location.reference()?.key, hashes.chunks().to_vec(), source))
 }
 
 /// The staging's folder, which its copies are made in: `held` once the

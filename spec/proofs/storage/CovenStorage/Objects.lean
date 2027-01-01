@@ -63,8 +63,18 @@ theorem stored_history_preserved (s : Storage) (requests : List Publication)
   | nil => exact h
   | cons r rs ih => exact ih _ (create_preserves s r.path p r.bytes r.time o h)
 
+/-- §20.3: why a computer that keeps the store can't make an object's bytes
+now from the person's original, which the object's description names: nothing
+is at its path, its size, time or bytes aren't those recorded, or the computer
+can't read it for another reason. -/
+inductive OriginalProblem where
+  | missing | changed | unreadable
+  deriving DecidableEq, Repr
+
 inductive ReadFailure where
   | network | permission | noStorage
+  /-- The object is there as a description whose original has this problem. -/
+  | original (problem : OriginalProblem)
   deriving DecidableEq, Repr
 
 inductive Settlement where

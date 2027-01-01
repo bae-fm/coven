@@ -7,7 +7,7 @@ repository.workspace = true
 description = "Reads a coven store's sequence forward, claims its slots and sends queued writes."
 
 [features]
-test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-format/test-utils", "coven-foundation/test-utils", "coven-merge/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "coven-sync-files/test-utils", "coven-sync-history/test-utils", "coven-sync-objects/test-utils", "dep:tempfile"]
+test-utils = ["coven-crypto/test-utils", "coven-database/test-utils", "coven-format/test-utils", "coven-foundation/test-utils", "coven-merge/test-utils", "coven-storage/test-utils", "coven-sync-base/test-utils", "coven-sync-files/test-utils", "coven-sync-history/test-utils", "coven-sync-objects/test-utils", "dep:coven-kept-objects", "dep:tempfile"]
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
@@ -24,6 +24,7 @@ coven-sync-base.workspace = true
 coven-sync-files.workspace = true
 coven-sync-objects.workspace = true
 coven-sync-history.workspace = true
+coven-kept-objects = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -32,6 +33,7 @@ coven-crypto = { workspace = true, features = ["test-utils"] }
 coven-merge = { workspace = true, features = ["test-utils"] }
 coven-format = { workspace = true, features = ["test-utils"] }
 coven-database = { workspace = true, features = ["test-utils"] }
+coven-kept-objects.workspace = true
 coven-storage = { workspace = true, features = ["test-utils"] }
 coven-sync-base = { workspace = true, features = ["test-utils"] }
 coven-sync-files = { workspace = true, features = ["test-utils"] }

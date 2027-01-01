@@ -27,9 +27,15 @@ impl Files {
     /// whose record goes, or leaves its stored bytes, while they download
     /// (`NoLongerStored`). While the network is metered and the app moves
     /// files only on unmetered networks, the downloads wait before asking
-    /// storage for bytes (§17.8).
+    /// storage for bytes (§17.8). The computer that keeps the store has each
+    /// file already, and refuses (`StoredHere`, §20.3).
     pub async fn prepare_pin(&self, files: &[FileRef]) -> Result<PreparedPin, FileReadError> {
         self.inner.check_open()?;
+        if let Some(file) = files.first() {
+            if self.inner.database.keeps_store().await? {
+                return Err(DbError::StoredHere { file: file.id() }.into());
+            }
+        }
         let (mut copies, mut kept) = (Vec::new(), Vec::new());
         let mut waiting = files.to_vec();
         loop {

@@ -40,30 +40,16 @@ impl<'write> CovenWrite<'write> {
 
     /// Puts files `CovenHandle::stage_files` staged into this write, and
     /// returns what its batch returned, such as their ids, for this write's
-    /// rows to reference (§17.2). The write makes each file's record, in the
+    /// rows to reference (§17.3). The write makes each file's record, in the
     /// audience of the rows that name it, and queues its upload for the
-    /// cloud. Files staged by another open store, or by this one before it
-    /// closed, fail with `PreparedElsewhere`; a file no row names fails the
-    /// write with `FileUnreferenced`.
+    /// cloud; on the computer that keeps the store the record is a stored
+    /// file's, and nothing uploads (§20.3). Files another open store staged,
+    /// or this one before it closed, fail with `PreparedElsewhere`, and files
+    /// staged before this computer became the one that keeps the store with
+    /// `StagedBeforeSetup`. A file no row names fails the write with
+    /// `FileUnreferenced`.
     pub fn put_staged<T>(&self, staged: StagedFiles<T>) -> Result<T, DbError> {
         self.sql.put_staged(staged)
-    }
-
-    /// Stages a user's original, read whole once already, as a new file in
-    /// a user namespace and returns its id for a row to reference: on this
-    /// device only, or for the cloud, with its upload queued. Coven records
-    /// the original's path, size, modification time and the hashes its read
-    /// found, which its upload checks, now or when the file moves to the
-    /// cloud; it never changes the original, nor reads it here (§17.1,
-    /// §17.3). An undeclared namespace fails with `UndeclaredNamespace`, an
-    /// app one with `NamespaceKind`.
-    pub fn put_user_file(
-        &self,
-        namespace: &str,
-        original: PreparedUserFile,
-        place: Place,
-    ) -> Result<FileId, DbError> {
-        self.sql.put_user_file(namespace, original, place)
     }
 
     /// Stages a new file over an existing file's bytes, for a row in any

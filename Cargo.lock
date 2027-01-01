@@ -475,6 +475,7 @@ dependencies = [
  "coven-database",
  "coven-format",
  "coven-foundation",
+ "coven-kept-objects",
  "coven-merge",
  "coven-storage",
  "coven-sync",
@@ -498,6 +499,7 @@ dependencies = [
  "coven-format",
  "coven-foundation",
  "coven-handle",
+ "coven-kept-objects",
  "coven-merge",
  "coven-storage",
  "coven-sync",
@@ -574,6 +576,7 @@ dependencies = [
  "coven-crypto",
  "coven-format",
  "coven-foundation",
+ "coven-kept-objects",
  "coven-merge",
  "coven-schema",
  "serde",
@@ -619,6 +622,7 @@ dependencies = [
  "coven-database-transactions",
  "coven-format",
  "coven-foundation",
+ "coven-kept-objects",
  "coven-merge",
  "coven-schema",
  "proc-macro2",
@@ -717,6 +721,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "coven-kept-objects"
+version = "0.1.0"
+dependencies = [
+ "coven-crypto",
+ "coven-format",
+ "coven-foundation",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "coven-merge"
 version = "0.1.0"
 dependencies = [
@@ -746,6 +764,7 @@ dependencies = [
  "coven-crypto",
  "coven-format",
  "coven-foundation",
+ "coven-kept-objects",
  "coven-merge",
  "futures-util",
  "hex",
@@ -839,6 +858,7 @@ dependencies = [
  "coven-database",
  "coven-format",
  "coven-foundation",
+ "coven-kept-objects",
  "coven-merge",
  "coven-storage",
  "coven-sync-base",
@@ -906,6 +926,7 @@ dependencies = [
  "coven-database",
  "coven-format",
  "coven-foundation",
+ "coven-kept-objects",
  "coven-merge",
  "coven-storage",
  "coven-sync-base",
@@ -1021,6 +1042,7 @@ dependencies = [
  "coven-database",
  "coven-format",
  "coven-foundation",
+ "coven-kept-objects",
  "coven-merge",
  "coven-storage",
  "coven-sync-base",

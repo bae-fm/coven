@@ -244,11 +244,13 @@ async fn stalled_pin_downloads_leave_sequence_passes_free() {
         .unwrap();
     let staged = ana
         .database()
-        .write_as::<_, _, coven_database::DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES('recording',?1)", [file])?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, coven_database::DbError>(
+            move |batch| Ok(batch.put_user_file("files", prepared, coven_database::Place::Cloud)),
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES('recording',?1)", [file])?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     ana.files().retry_uploads_now().await.unwrap();
@@ -420,11 +422,13 @@ async fn stored_recording(
         .unwrap();
     let staged = device
         .database()
-        .write_as::<_, _, coven_database::DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (id, file))?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, coven_database::DbError>(
+            move |batch| Ok(batch.put_user_file("files", prepared, coven_database::Place::Cloud)),
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (id, file))?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     device.files().retry_uploads_now().await.unwrap();
@@ -713,11 +717,13 @@ async fn stored_objects_never_hold_a_files_key_hashes_or_path() {
         .unwrap();
     let staged = ana
         .database()
-        .write_as::<_, _, coven_database::DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES('recording',?1)", [file])?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, coven_database::DbError>(
+            move |batch| Ok(batch.put_user_file("files", prepared, coven_database::Place::Cloud)),
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES('recording',?1)", [file])?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     ana.files().retry_uploads_now().await.unwrap();
@@ -836,11 +842,13 @@ async fn file_deletion_reads_no_snapshot_whose_announcement_was_forgotten() {
             .unwrap();
     let staged = ana
         .database()
-        .write_as::<_, _, coven_database::DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES('recording',?1)", [file])?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, coven_database::DbError>(
+            move |batch| Ok(batch.put_user_file("files", prepared, coven_database::Place::Cloud)),
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES('recording',?1)", [file])?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     ana.files().retry_uploads_now().await.unwrap();

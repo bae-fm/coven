@@ -273,6 +273,7 @@ import CovenIO
 #print axioms CovenIO.Retired.every_gone_folder_cleaned
 #print axioms CovenIO.Keep.original_only_here
 #print axioms CovenIO.Keep.stored_reads_no_original
+#print axioms CovenIO.Keep.keeping_computer_reads_its_folder
 #print axioms CovenIO.PendingRecords.time_keeps
 #print axioms CovenIO.PendingRecords.repeat_keeps
 #print axioms CovenIO.PendingRecords.reopen_keeps_condition

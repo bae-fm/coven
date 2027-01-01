@@ -51,7 +51,8 @@ pub struct MoveUpload {
 }
 
 impl FileWrite<'_> {
-    /// Record a move of these files to the cloud (§17.3). Each must be on
+    /// Record a move of these files to the cloud (§17.3), which the computer
+    /// that keeps the store refuses (`StoredHere`, §20.3). Each must be on
     /// this device only (`NotThisDevice`, `NotDeviceOnlyHere`) and in no
     /// move, whether one this write recorded or a moving or failed one
     /// (`FileInMove`). A user's original uploads with the facts and hashes
@@ -71,6 +72,7 @@ impl FileWrite<'_> {
                 continue;
             }
             let record = Record::read(db, id)?.ok_or(DbError::FileAbsent { file: id })?;
+            coven_database_base::keeping::refuse(db, id)?;
             match record.place {
                 Place::DeviceOnly(device) if device == self.files.device => {}
                 Place::DeviceOnly(_) => return Err(DbError::NotThisDevice { file: id }),

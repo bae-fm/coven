@@ -353,18 +353,20 @@ async fn originals_owned_copies_ranges_references_and_deletion_use_the_app_api()
     let note = note_id.clone();
     let attachment = attachment_id.clone();
     let recorded = handle
-        .write(move |sql| {
-            let file = sql.put_user_file("attachments", prepared, Place::Cloud)?;
-            sql.execute(
-                "INSERT INTO notes (id,title,audience) VALUES (?1,?2,'store')",
-                (&note, "Paint colors"),
-            )?;
-            sql.execute(
-                "INSERT INTO attachments (id,note_id,title,file) VALUES (?1,?2,?3,?4)",
-                (&attachment, &note, "Swatches", file),
-            )?;
-            Ok::<_, CovenError>(file)
-        })
+        .test_staged_write(
+            move |batch| Ok(batch.put_user_file("attachments", prepared, Place::Cloud)),
+            move |sql, file| {
+                sql.execute(
+                    "INSERT INTO notes (id,title,audience) VALUES (?1,?2,'store')",
+                    (&note, "Paint colors"),
+                )?;
+                sql.execute(
+                    "INSERT INTO attachments (id,note_id,title,file) VALUES (?1,?2,?3,?4)",
+                    (&attachment, &note, "Swatches", file),
+                )?;
+                Ok::<_, CovenError>(file)
+            },
+        )
         .await
         .unwrap();
     let recording = handle.file_ref(recorded).await.unwrap();
@@ -684,15 +686,17 @@ async fn the_apps_sql_reads_uploads_pins_and_pending_records() {
     // thumbnail's alone (§17.3).
     let parent = note.clone();
     let take = handle
-        .write(move |sql| {
-            let take = sql.put_user_file("attachments", prepared, Place::Cloud)?;
-            sql.execute("INSERT INTO notes VALUES(?1,'note','store')", [&parent])?;
-            sql.execute(
-                "INSERT INTO attachments(id,note_id,title,file) VALUES(?1,?2,'take',?3)",
-                (&recorded, &parent, take),
-            )?;
-            Ok::<_, CovenError>(take)
-        })
+        .test_staged_write(
+            move |batch| Ok(batch.put_user_file("attachments", prepared, Place::Cloud)),
+            move |sql, take| {
+                sql.execute("INSERT INTO notes VALUES(?1,'note','store')", [&parent])?;
+                sql.execute(
+                    "INSERT INTO attachments(id,note_id,title,file) VALUES(?1,?2,'take',?3)",
+                    (&recorded, &parent, take),
+                )?;
+                Ok::<_, CovenError>(take)
+            },
+        )
         .await
         .unwrap();
     let preview = handle

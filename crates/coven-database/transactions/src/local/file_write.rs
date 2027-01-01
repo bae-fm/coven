@@ -25,6 +25,10 @@ use std::{
 /// location its upload goes to.
 pub struct Trailing<'f> {
     file: &'f StagedFile,
+    /// Where its bytes are.
+    source: &'f StagedSource,
+    /// Whether this device keeps the file whole once it is stored.
+    keep: bool,
     id: FileId,
     of: coven_database_base::MoveId,
     location: FileLocation,
@@ -40,16 +44,14 @@ pub fn queue_trailing(
 ) -> Result<(), DbError> {
     let copies: Vec<_> = trailing
         .iter()
-        .filter_map(|queued| match &queued.file.source {
+        .filter_map(|queued| match queued.source {
             StagedSource::Copy(name) => Some((queued.id, name.as_str(), &queued.file.hashes)),
             StagedSource::Original(_) => None,
         })
         .collect();
     coven_database_domains::files::file_queue::keep_copies(db, &copies)?;
-    let files: Vec<[(FileId, bool); 1]> = trailing
-        .iter()
-        .map(|queued| [(queued.id, queued.file.place == coven_database_base::Place::CloudKeptHere)])
-        .collect();
+    let files: Vec<[(FileId, bool); 1]> =
+        trailing.iter().map(|queued| [(queued.id, queued.keep)]).collect();
     let uploads: Vec<_> = trailing
         .iter()
         .zip(&files)
@@ -58,7 +60,7 @@ pub fn queue_trailing(
                 coven_database_domains::files::file_queue::Queued {
                     files,
                     size: queued.file.size,
-                    source: &queued.file.source,
+                    source: queued.source,
                     hashes: &queued.file.hashes,
                     of: queued.of,
                     holds: None,
@@ -99,14 +101,18 @@ pub mod cache;
 #[path = "file_write_staging.rs"]
 pub mod staging;
 
+#[path = "file_write_kept.rs"]
+pub mod kept;
+pub use kept::{files_here, hashes_here, BytesHere};
+
 #[path = "journal.rs"]
 pub mod journal;
 pub(crate) use copies::Copied;
 pub use journal::Journal;
 
-/// One file a write's steps staged: its new id, namespace, size, where its
-/// bytes are, the hashes from its first read, which an upload checks, now
-/// or when the file moves to the cloud, and where it is to be.
+/// One file a write's steps staged: its new id, namespace, size, the hashes
+/// from its first read, which an upload checks, now or when the file moves to
+/// the cloud, and where its bytes are.
 pub struct StagedFile {
     /// The new file's id.
     pub id: FileId,
@@ -114,12 +120,29 @@ pub struct StagedFile {
     pub namespace: String,
     /// The file's plaintext length.
     pub size: u64,
-    /// Where its bytes are.
-    pub source: StagedSource,
     /// The content hash and chunk hashes of its bytes.
     pub hashes: coven_database_base::file_hashes::FileHashes,
-    /// Where the file is to be.
-    pub place: coven_database_base::Place,
+    /// Where its bytes are.
+    pub bytes: StagedBytes,
+}
+
+/// Where a staged file's bytes are as the write takes it.
+pub enum StagedBytes {
+    /// On this device alone, in `source`, to be where `place` says.
+    Here {
+        /// The bytes' file.
+        source: StagedSource,
+        /// Where the file is to be.
+        place: coven_database_base::Place,
+    },
+    /// In an object of the folder of the store that this computer keeps, so
+    /// the file is stored from this write on (§20.3).
+    Stored {
+        /// The object's location, with the file's key.
+        location: FileLocation,
+        /// The person's original, which a described object is made from.
+        original: Option<coven_database_base::UserFile>,
+    },
 }
 
 /// The reference error of a row naming no file of its audience (§17.2).
@@ -156,8 +179,7 @@ pub struct WriteFiles<'a> {
     reservations: &'a coven_database_domains::files::reserved_names::ReservedNames,
     /// The facts that hold the paths reserved for a device-only switch (§17.3).
     facts: &'a coven_database_domains::sql::memory_facts::ProcessFacts,
-    /// The files the write's steps stage: app bytes `put_staged` brings,
-    /// and users' originals.
+    /// The files `put_staged` brings into the write.
     staged: RefCell<Vec<StagedFile>>,
     /// The new files the write's steps make over existing files' bytes.
     existing: RefCell<Vec<coven_database_base::write_batch::ExistingFile>>,
@@ -495,9 +517,10 @@ impl<'a> FileWrite<'a> {
         Ok(())
     }
 
-    /// Make the record of each staged file a row names, device-only on this
-    /// device until its upload completes, in the audience of the rows naming
-    /// it. A staged file no row names fails the write.
+    /// Make the record of each staged file a row names, in the audience of the
+    /// rows naming it: device-only on this device until its upload completes,
+    /// or stored, when the store's folder here has its object. A staged file
+    /// no row names fails the write.
     pub fn make_staged(
         &self,
         captured: &BTreeMap<AppKey, coven_database_base::write_capture::CapturedRow>,
@@ -522,14 +545,20 @@ impl<'a> FileWrite<'a> {
                 self.files.device,
                 &audience,
             )?;
+            let (place, hash) = match &file.bytes {
+                StagedBytes::Here { .. } => (Place::DeviceOnly(self.files.device), None),
+                StagedBytes::Stored { location, .. } => {
+                    (Place::Cloud(location.clone()), Some(file.hashes.content))
+                }
+            };
             file_table::insert(
                 db,
                 &Record {
                     id: file.id,
                     audience,
                     size: file.size,
-                    hash: None,
-                    place: Place::DeviceOnly(self.files.device),
+                    hash,
+                    place,
                     namespace: file.namespace.clone(),
                 },
             )?;
@@ -722,9 +751,10 @@ impl<'a> FileWrite<'a> {
     }
 
     /// Keep the bytes of each staged file a row names on this device, for
-    /// it and each new file this write made over it, and queue the uploads
-    /// of those staged for the cloud, as one move, and of each move this
-    /// write recorded (§17.3, §17.9). A file a bound
+    /// it and each new file this write made over it, or the object that has
+    /// them in the folder of the store that this computer keeps, and queue the
+    /// uploads of those staged for the cloud, as one move, and of each move
+    /// this write recorded (§17.3, §17.9). A file a bound
     /// reference names is a move of its own, whose upload holds `write`,
     /// this write's number, or the first write another queued bound upload
     /// holds: that upload's completion follows that write, so the two can go
@@ -751,20 +781,30 @@ impl<'a> FileWrite<'a> {
                     holders.push(id);
                 }
             }
+            let (source, place) = match &file.bytes {
+                StagedBytes::Here { source, place } => (source, *place),
+                StagedBytes::Stored { location, original } => {
+                    kept::keep_stored(db, &holders, location, original.as_ref(), &file.hashes)?;
+                    continue;
+                }
+            };
             let Some((&first, others)) = holders.split_first() else {
                 continue;
             };
+            let keep = place == coven_database_base::Place::CloudKeptHere;
             let held = self.files.held.borrow().contains(&file.id);
             // A file over its own bytes alone, trailing in the write's one
             // move, queues with the others in statements for the whole run.
-            if others.is_empty() && !held && file.place != coven_database_base::Place::DeviceOnly {
-                uploads::release_source(db, first, file)?;
+            if others.is_empty() && !held && place != coven_database_base::Place::DeviceOnly {
+                uploads::release_source(db, first, source, file)?;
                 let of = match group {
                     Some(of) => of,
                     None => *group.insert(coven_database_base::file_moves::create(db)?),
                 };
                 batch.push(Trailing {
                     file,
+                    source,
+                    keep,
                     id: first,
                     of,
                     location: FileLocation::new(self.files.device, self.files.ids)?,
@@ -773,8 +813,8 @@ impl<'a> FileWrite<'a> {
             }
             // What follows reads the uploads queued so far.
             queue_trailing(db, &mut batch, now)?;
-            uploads::keep_source(db, first, file)?;
-            if file.place == coven_database_base::Place::DeviceOnly {
+            uploads::keep_source(db, first, source, file)?;
+            if place == coven_database_base::Place::DeviceOnly {
                 for other in others {
                     uploads::share(db, first, *other)?;
                 }
@@ -803,9 +843,9 @@ impl<'a> FileWrite<'a> {
             coven_database_domains::files::file_queue::enqueue(
                 db,
                 coven_database_domains::files::file_queue::Queued {
-                    files: &[(first, file.place == coven_database_base::Place::CloudKeptHere)],
+                    files: &[(first, keep)],
                     size: file.size,
-                    source: &file.source,
+                    source,
                     hashes,
                     of,
                     holds,
@@ -851,7 +891,7 @@ impl<'a> FileWrite<'a> {
         let db = self.database;
         coven_database_domains::merge::reset_bytes::settle(db, self.call)?;
         for file in self.files.staged.borrow().iter() {
-            if let StagedSource::Copy(name) = &file.source {
+            if let StagedBytes::Here { source: StagedSource::Copy(name), .. } = &file.bytes {
                 self.files.obsolete.borrow_mut().insert(name.clone());
             }
         }

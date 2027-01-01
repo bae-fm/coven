@@ -267,11 +267,13 @@ async fn a_missing_original_fails_its_phase_not_the_state_until_it_uploads() {
     dan.handle.set_uploads_paused(true).await.unwrap();
     let track = dan
         .handle
-        .write(move |sql| {
-            let track = sql.put_user_file("tracks", prepared, Place::Cloud)?;
-            sql.execute("INSERT INTO photos(id,file) VALUES('track',?1)", [track])?;
-            Ok::<_, CovenError>(track)
-        })
+        .test_staged_write(
+            move |batch| Ok(batch.put_user_file("tracks", prepared, Place::Cloud)),
+            move |sql, track| {
+                sql.execute("INSERT INTO photos(id,file) VALUES('track',?1)", [track])?;
+                Ok::<_, CovenError>(track)
+            },
+        )
         .await
         .unwrap();
     let aside = drive.path().join("unplugged");

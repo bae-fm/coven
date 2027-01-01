@@ -3,6 +3,9 @@ use coven_foundation::id_source::{DeviceId, ObjectId, StoreId};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
+#[path = "conformance_described.rs"]
+mod described;
+
 /// Run identical object, range, prefix and immutable-create checks on any provider.
 /// The caller supplies the capability at construction, like production composition.
 pub struct Conformance {

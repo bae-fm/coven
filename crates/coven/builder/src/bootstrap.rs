@@ -13,6 +13,7 @@ use coven_foundation::files::{
     BootstrapDirectoryError, BootstrapStore, KeptStorage, Registration, ReplacedBy,
     ReplacementStore,
 };
+use coven_kept_objects::KeptObjects;
 use coven_storage::{
     ConnectionCredentials, InviteStorage, OwnComputerAccess, RestoreStorage, StorageCredentials,
     StorageFailure,
@@ -568,6 +569,7 @@ async fn prepare_and_load(
             Some(kept) => kept,
             None => database.kept_storage().map_err(CovenError::from)?,
         };
+        let objects = KeptObjects::new(kept, builder.files.clone());
         let introduction = coven_sync::SessionIntroduction::new(
             settings.id,
             settings.device_id,
@@ -578,9 +580,16 @@ async fn prepare_and_load(
             Admission::Joining(joining) => joining.statement(),
             Admission::Restoring => None,
         });
-        let storage =
-            connect_storage(builder, kept, &mut data, &sign_in, introduction, &state, &waits)
-                .await?;
+        let storage = connect_storage(
+            builder,
+            objects.clone(),
+            &mut data,
+            &sign_in,
+            introduction,
+            &state,
+            &waits,
+        )
+        .await?;
         if matches!(admission, Admission::Restoring) {
             storage.check_location_claim(settings.id).await.map_err(SyncError::from)?;
         }
@@ -595,6 +604,7 @@ async fn prepare_and_load(
         let files = coven_sync::Files::new(
             coven_database::FileDatabase::new(database.clone()),
             directory.clone(),
+            objects,
             None,
             state.clone(),
             waits.clone(),
@@ -788,7 +798,12 @@ async fn prepare_and_load(
                     if builder.fail_device_reset_notice {
                         database.test_fail_device_reset().await.map_err(CovenError::from)?;
                     }
-                    reset::carry_discarded_provider_work(&sync, &database, replacement).await?;
+                    let keeps = matches!(
+                        data.credentials,
+                        StorageCredentials::OwnComputer(OwnComputerAccess::Keeping(_))
+                    );
+                    reset::carry_discarded_provider_work(&sync, &database, replacement, keeps)
+                        .await?;
                 }
                 Ok::<_, BootstrapError>(true)
             };

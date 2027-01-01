@@ -2,13 +2,13 @@
 //! file in the device's reserved folder collects a session's parts, behind
 //! room for the object's record, and publication renames that file.
 
-use super::object::{ObjectRecord, RECORD_LEN};
 use super::OwnComputerStorage;
 use crate::session::SessionState;
 use crate::transfer::with_cleanup;
 use crate::*;
 use coven_foundation::files::{KeptFiles, Publication};
 use coven_foundation::id_source::{DeviceId, StoreId};
+use coven_kept_objects::{KeptObject, ObjectRecord, RECORD_LEN};
 use uuid::Uuid;
 
 /// The id of the session's file, which the published object keeps.
@@ -40,9 +40,9 @@ enum Settled {
 /// Settle a session whose file is not there. A publication that a failure
 /// cut after its rename left the object, with the session's id.
 fn settle(files: &KeptFiles<'_>, session: &UploadSession) -> Result<Settled, StorageError> {
-    match files.open(session.path.as_str())? {
+    match KeptObject::open(files, &session.path)? {
         Some(object) => {
-            if ObjectRecord::read(&object)?.0.object == session_id(session)? {
+            if object.record().object == session_id(session)? {
                 Ok(Settled::Published)
             } else {
                 Err(StorageFailure::AlreadyExists.into())

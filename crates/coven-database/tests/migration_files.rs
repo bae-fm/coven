@@ -36,11 +36,15 @@ async fn a_file_reference_follows_a_rename(rename: &'static str, table: &str, co
     .await
     .unwrap();
     let file = db
-        .write_as::<_, _, DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database_base::Place::Cloud))
+            },
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     let recorded = db.user_file(file).await.unwrap();

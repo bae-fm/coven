@@ -256,11 +256,11 @@ impl ProviderConnector {
     ) -> Result<Arc<dyn ProviderOps>, StorageError> {
         // A store that a computer keeps needs no HTTPS client.
         let auth = match (&config, auth) {
-            (StorageConfig::OwnComputer { key, .. }, ProviderAuth::OwnComputer { storage, .. }) => {
+            (StorageConfig::OwnComputer { key, .. }, ProviderAuth::OwnComputer { objects, .. }) => {
                 return Ok(Arc::new(
                     OwnComputerStorage::connect(
                         *key,
-                        storage,
+                        objects,
                         self.clock.clone(),
                         self.ids.clone(),
                     )

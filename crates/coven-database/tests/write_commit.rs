@@ -187,30 +187,26 @@ async fn a_refused_attachment_rolls_back_its_file(kind: coven_database_base::Pro
     .await
     .unwrap();
     let user = kind == coven_database_base::Provenance::UserProvided;
-    let insert = |sql: &coven_database::SqlContext<'_, '_>, file| {
-        sql.execute("INSERT INTO files(id,file,audience) VALUES(?1,?2,?3)", (ROOT, file, CIRCLE))
-    };
-    let error = if user {
-        db.write(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
-            insert(&sql, file)?;
-            Ok(())
-        })
-        .await
-        .unwrap_err()
-    } else {
-        db.staged_write::<_, _, _, _, coven_database_base::DbError>(
+    let error = db
+        .staged_write::<_, _, _, _, coven_database_base::DbError>(
             move |batch| {
-                Ok(batch.put_file("files", b"original".to_vec(), coven_database_base::Place::Cloud))
+                let place = coven_database_base::Place::Cloud;
+                Ok(if user {
+                    batch.put_user_file("files", prepared, place)
+                } else {
+                    batch.put_file("files", b"original".to_vec(), place)
+                })
             },
             move |sql, file| {
-                insert(&sql, file)?;
+                sql.execute(
+                    "INSERT INTO files(id,file,audience) VALUES(?1,?2,?3)",
+                    (ROOT, file, CIRCLE),
+                )?;
                 Ok(())
             },
         )
         .await
-        .unwrap_err()
-    };
+        .unwrap_err();
     assert!(matches!(error, coven_database_base::DbError::NotInCircle(id) if id == circle()));
     assert_eq!(contents(&db), before);
     assert!(coven_database::test_support::files::owned_paths(&store).is_empty());

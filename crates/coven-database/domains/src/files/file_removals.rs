@@ -7,6 +7,9 @@
 //! open removes the bytes the same way, from that list rather than a scan.
 //! A staged copy's staging folder goes with its last copy, also before the
 //! record, so the next removal finds an empty one again.
+//! On the computer that keeps the store, an object's path in the store's
+//! folder is recorded before the object is made, and the write that names the
+//! object in a file's record clears it (§20.3).
 //! A cache range being written is recorded in `_coven_cache_writes` instead,
 //! which no removal here reads until opening finds it abandoned.
 //!
@@ -23,7 +26,13 @@ use std::collections::BTreeSet;
 
 use coven_database_base::internal_schema::FILE_NAMED_SQL;
 use coven_database_base::DbError;
-use coven_foundation::files::{FileArea, FileName, MadeFolder, RecordedCopy, StagedName, StoreDir};
+use coven_format::path::ObjectPath;
+use coven_foundation::files::{
+    FileArea, FileName, KeptStorage, KeptStorageError, MadeFolder, RecordedCopy, StagedName,
+    StoreDir,
+};
+use coven_foundation::id_source::{canonical_uuid, DeviceId, ObjectId};
+use std::borrow::Cow;
 
 /// The removals to perform, or the failure choosing them.
 pub type Chosen = Result<Vec<Released>, DbError>;
@@ -156,6 +165,14 @@ pub enum OwnedFile {
     Staged(StagedName),
     /// A cache file, or a range or pin being written, in `cache`.
     Cached(FileName),
+    /// An object made for a file in the folder of a store that this computer
+    /// keeps, in `storage` (§20.3).
+    Stored {
+        /// The device that stores it, which is this one as it made the object.
+        uploader: DeviceId,
+        /// The object's id.
+        object: ObjectId,
+    },
 }
 
 impl OwnedFile {
@@ -165,16 +182,24 @@ impl OwnedFile {
         match area {
             "files" => StagedName::parse(path).map(Self::Staged),
             "cache" => FileName::new(path).ok().map(Self::Cached),
+            "storage" => path.split_once('/').and_then(|(uploader, object)| {
+                let uploader = DeviceId(uploader.parse().ok()?);
+                let object = ObjectId(canonical_uuid(object).ok()?);
+                Some(Self::Stored { uploader, object })
+            }),
             _ => None,
         }
         .ok_or(DbError::DamagedDatabase)
     }
 
     /// The area and path its removal record holds.
-    pub fn record(&self) -> (&'static str, &str) {
+    pub fn record(&self) -> (&'static str, Cow<'_, str>) {
         match self {
-            Self::Staged(name) => ("files", name.as_str()),
-            Self::Cached(name) => ("cache", name.as_str()),
+            Self::Staged(name) => ("files", name.as_str().into()),
+            Self::Cached(name) => ("cache", name.as_str().into()),
+            Self::Stored { uploader, object } => {
+                ("storage", super::cache_records::object_path(*uploader, *object).into())
+            }
         }
     }
 }
@@ -241,6 +266,7 @@ pub fn pending(db: &StoreSql, active: &BTreeSet<OwnedFile>) -> Chosen {
 /// whose records stay for the next attempt.
 pub fn remove_bytes(
     directory: &StoreDir,
+    storage: &KeptStorage,
     released: Vec<Released>,
 ) -> (Vec<Released>, Vec<DbError>) {
     let mut removed = Vec::new();
@@ -250,6 +276,22 @@ pub fn remove_bytes(
             Released::Owned(OwnedFile::Staged(name)) => directory.remove_staged(name),
             Released::Owned(OwnedFile::Cached(name)) => {
                 directory.file(FileArea::Cache, name).remove()
+            }
+            Released::Owned(OwnedFile::Stored { uploader, object }) => {
+                let path = ObjectPath::file(directory.id(), *uploader, *object);
+                match storage.with_files(|files| files.remove(path.as_str())) {
+                    Ok(()) => Ok(()),
+                    // The person moved the store's folder away. Whether the
+                    // object is in it shows once the folder is back.
+                    Err(error @ KeptStorageError::Missing(_)) => {
+                        tracing::warn!(%error, path = path.as_str(), "an object waits for its removal");
+                        continue;
+                    }
+                    Err(error) => {
+                        failures.push(error.into());
+                        continue;
+                    }
+                }
             }
             Released::Copy { bytes: CopyBytes::Temporary(temporary), .. } => {
                 RecordedCopy::writing(temporary.clone()).remove()
@@ -288,6 +330,32 @@ pub fn record_unnamed(db: &StoreSql, path: &str) -> Result<bool, DbError> {
     Ok(recorded == 1)
 }
 
+/// Record the new object `object` of `uploader`, this device, for removal from
+/// the folder of the store that this computer keeps, unless a file's record
+/// names it, returning whether it was recorded: a staging makes the object
+/// next, so a crash before the write that names it leaves nothing behind.
+pub fn record_unnamed_object(
+    db: &StoreSql,
+    uploader: DeviceId,
+    object: ObjectId,
+) -> Result<bool, DbError> {
+    let recorded = db.execute(
+        "INSERT INTO _coven_file_removals(area,path) SELECT 'storage',?1
+         WHERE NOT EXISTS(SELECT 1 FROM _coven_stored_files WHERE device=?2 AND object=?3)
+         ON CONFLICT DO NOTHING",
+        (super::cache_records::object_path(uploader, object), uploader, object),
+    )?;
+    Ok(recorded == 1)
+}
+
+/// The object `object` of `uploader` is named by a file's record: its removal
+/// record goes.
+pub fn keep_object(db: &StoreSql, uploader: DeviceId, object: ObjectId) -> Result<(), DbError> {
+    let stored = OwnedFile::Stored { uploader, object };
+    let (area, path) = stored.record();
+    keep(db, area, &path)
+}
+
 /// Record coven's copy at `path`, which nothing names any more, for
 /// removal; one already recorded stays so.
 pub fn record_released(db: &StoreSql, path: &str) -> Result<(), DbError> {
@@ -317,7 +385,7 @@ pub fn forget(
         match file {
             Released::Owned(file) => {
                 let (area, path) = file.record();
-                keep(db, area, path)?;
+                keep(db, area, &path)?;
             }
             Released::Copy { path, state, .. } => {
                 crate::files::folder_copies::forget(db, path, state)?;
@@ -339,11 +407,12 @@ pub fn finish_at_open(
     writer: &mut StoreSql,
     call: &StoreCall<'_>,
     directory: &StoreDir,
+    storage: &KeptStorage,
 ) -> Result<(), DbError> {
     abandon_cache_writes(writer, directory)?;
     // Nothing is staging or copying before the first write runs.
     let released = choose(writer, call, &BTreeSet::new(), &|_| false)?;
-    let (removed, mut failures) = remove_bytes(directory, released);
+    let (removed, mut failures) = remove_bytes(directory, storage, released);
     if !removed.is_empty() {
         if let Err(error) = writer.transaction(|db| forget(db, call, &removed)) {
             failures.push(error);

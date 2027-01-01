@@ -115,8 +115,9 @@ pub use coven_foundation::files::{
 pub use coven_foundation::files::{
     path_bytes, path_from_bytes, path_text, write_atomic, BootstrapDirectoryError, CopyPathError,
     DeletionStep, DeviceReset, DirectoryCreationError, FileBudget, FileError, FileLease, FileLock,
-    FileName, FileNameError, LeasePlace, LeaseTooLarge, LeasedFile, LockMode, PathBytesError,
-    RelativePath, RelativePathError, ReplacedBy, SettingsError, StoreDir, StoreLockError,
+    FileName, FileNameError, LeasePlace, LeaseTooLarge, LeasedFile, LockMode, OriginalProblem,
+    PathBytesError, RelativePath, RelativePathError, ReplacedBy, SettingsError, StoreDir,
+    StoreLockError,
 };
 pub use coven_foundation::id_source::MemberId;
 pub use coven_foundation::id_source::{
@@ -189,8 +190,9 @@ pub use coven_sync::{
 };
 pub use coven_sync::{
     DeviceOnlyError, DeviceOnlyStep, DrainOutcome, FileRangeStream, FileReadError, FileStatus,
-    FileStream, FilesMode, PinProgress, QueuedUpload, ReadProgress, TransferLimits, UploadPhase,
-    UploadProgress, UploadQueue, UploadSettings, UploadWait,
+    FileStream, FilesMode, OriginalProblemWatch, PinProgress, QueuedUpload, ReadProgress,
+    TransferLimits, UnavailableOriginal, UploadPhase, UploadProgress, UploadQueue, UploadSettings,
+    UploadWait,
 };
 
 #[cfg(any(test, doctest))]

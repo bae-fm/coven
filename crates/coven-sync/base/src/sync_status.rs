@@ -420,7 +420,8 @@ fn storage_names(failure: StorageFailure) -> Option<Named> {
         | CopyTooLarge { .. }
         | Encoding
         | File
-        | MemberKeysMissing => None,
+        | MemberKeysMissing
+        | Original(_) => None,
     }
 }
 

@@ -213,6 +213,10 @@ pub async fn open_history(
     let files = Files::new(
         coven_database::FileDatabase::new(database.clone()),
         directory.clone(),
+        coven_kept_objects::KeptObjects::new(
+            database.kept_storage().unwrap(),
+            coven_foundation::files::FileBudget::for_test(),
+        ),
         Some(Arc::new(storage.clone())),
         state.clone(),
         waits.clone(),

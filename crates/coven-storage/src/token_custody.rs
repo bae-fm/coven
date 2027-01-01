@@ -3,7 +3,7 @@
 
 use crate::{OAuthTokens, OwnComputerAccess, S3Credentials, StorageCredentials, StorageError};
 use coven_crypto::{AccessKeys, ComputerKeys};
-use coven_foundation::files::KeptStorage;
+use coven_kept_objects::KeptObjects;
 use std::sync::Arc;
 
 /// The custody of a connection's sign-in: coven's session custody before
@@ -36,8 +36,8 @@ pub enum ProviderAuth {
     OwnComputer {
         /// The pair whose public half is the store's location.
         keys: ComputerKeys,
-        /// The folder of the store's storage.
-        storage: KeptStorage,
+        /// The objects of the store's storage folder.
+        objects: KeptObjects,
     },
     /// A store that another computer keeps.
     AnotherComputer {
@@ -51,13 +51,13 @@ pub enum ProviderAuth {
 
 impl ProviderAuth {
     /// Committed credentials, with the custody that refreshes an OAuth
-    /// sign-in, the folder of the store's storage, which a store that this
-    /// computer keeps has, and this device's `introduction` to another
+    /// sign-in, the `objects` of the store's storage folder, which a store that
+    /// this computer keeps has, and this device's `introduction` to another
     /// computer that keeps it.
     pub fn new(
         credentials: StorageCredentials,
         custody: Arc<dyn TokenCustody>,
-        storage: KeptStorage,
+        objects: KeptObjects,
         introduction: Arc<dyn crate::Introduction>,
     ) -> Self {
         match credentials {
@@ -65,21 +65,21 @@ impl ProviderAuth {
             StorageCredentials::OAuth(tokens) => Self::OAuth { tokens, custody },
             StorageCredentials::CloudKit => Self::CloudKit,
             StorageCredentials::OwnComputer(access) => {
-                Self::own_computer(access, storage, introduction)
+                Self::own_computer(access, objects, introduction)
             }
         }
     }
 
     /// What this device has for a store that a computer keeps: with the
-    /// computer's pair, `storage` is the store's folder on this computer, and
+    /// computer's pair, `objects` is the store's folder on this computer, and
     /// with an access pair, `introduction` tells the computer who connects.
     pub fn own_computer(
         access: OwnComputerAccess,
-        storage: KeptStorage,
+        objects: KeptObjects,
         introduction: Arc<dyn crate::Introduction>,
     ) -> Self {
         match access {
-            OwnComputerAccess::Keeping(keys) => Self::OwnComputer { keys, storage },
+            OwnComputerAccess::Keeping(keys) => Self::OwnComputer { keys, objects },
             OwnComputerAccess::Elsewhere(access) => Self::AnotherComputer { access, introduction },
         }
     }

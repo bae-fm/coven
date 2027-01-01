@@ -10,7 +10,7 @@
 use super::*;
 use crate::error::reported_stop;
 use coven_database::{DeviceStop, StorageSetupOutcome};
-use coven_storage::CheckEnd;
+use coven_storage::{CheckEnd, OwnComputerAccess};
 use coven_sync::{DeviceIdEvidence, SetupJournal};
 #[cfg(any(test, feature = "test-utils"))]
 use setup_run::{crashed, SetupHook};
@@ -227,9 +227,9 @@ impl StorageConnections {
             StorageCredentials::S3(keys) => (ProviderAuth::S3(keys.clone()), None),
             StorageCredentials::CloudKit => (ProviderAuth::CloudKit, None),
             StorageCredentials::OwnComputer(access) => {
-                let storage = self.database.kept_storage()?;
                 let introduction = self.codes.introduction();
-                (ProviderAuth::own_computer(access.clone(), storage, introduction), None)
+                let objects = self.objects.clone();
+                (ProviderAuth::own_computer(access.clone(), objects, introduction), None)
             }
             StorageCredentials::OAuth(tokens) => {
                 let sign_in = self.sign_in.session(tokens.clone());
@@ -270,8 +270,9 @@ impl StorageConnections {
 
     /// Past the point of no return: claim what creating the store or a
     /// changed access needs on the candidate's own connection, commit its
-    /// store connection, end the
-    /// journal row with its outcome and install `sync`. With `starting`, the
+    /// store connection, make each file here stored when this computer keeps
+    /// the store (§20.3), end the journal row with its outcome and install
+    /// `sync`. With `starting`, the
     /// owner of this connection, start its loop and follow the location's
     /// account (§11.6, §6.7). A reconnect resumed after a crash catches up
     /// first, when `catch_up`. A claim refused before it landed undoes setup,
@@ -321,13 +322,27 @@ impl StorageConnections {
                 Err(error) => return self.end_unclaimed(journal, error).await.map(Err),
             };
             self.runs.reached(SetupStop::Created).await?;
+            let keeps = matches!(
+                credentials,
+                StorageCredentials::OwnComputer(OwnComputerAccess::Keeping(_))
+            );
             let (commit, restore_code) = self
                 .codes
                 .prepare_setup(ConnectionCredentials { location, credentials }, sign_in)
                 .await?;
-            // Claims may use file transfers; only the custody commit runs
-            // inside the transfer exclusion needed to replace their provider.
-            self.files.set_storage(Some(storage), async { commit().map(drop) }).await?;
+            // Claims may use file transfers; only the custody commit, and on
+            // the computer that keeps the store the change of each file here
+            // to a stored one, run inside the transfer exclusion needed to
+            // replace their provider.
+            let ready = async {
+                drop(commit()?);
+                if keeps {
+                    self.runs.reached(SetupStop::Keeping).await?;
+                    self.files.keep_store().await?;
+                }
+                Ok(())
+            };
+            self.files.set_storage(Some(storage), ready).await?;
             self.runs.reached(SetupStop::Committed).await?;
             Ok::<_, SyncError>(Ok((slot, restore_code)))
         })

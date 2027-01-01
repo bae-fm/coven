@@ -159,6 +159,16 @@ pub fn set(db: &StoreSql, id: MoveId, state: MoveState) -> Result<(), DbError> {
     Ok(())
 }
 
+/// The moves that list files: each moving one, and each failed one that the
+/// app hasn't cancelled.
+pub fn unended(db: &StoreSql) -> Result<Vec<MoveId>, DbError> {
+    Ok(db.query(
+        "SELECT id FROM _coven_moves WHERE state IN ('moving','failed') ORDER BY id",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 /// The moving moves none of whose uploads that still store a file waits to
 /// be stored, each with those uploads: what one write switches now. A move
 /// whose files all dropped out has none.
@@ -221,6 +231,11 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
         ("file_moves.rs", "INSERT INTO _coven_move_files(move,file) VALUES{values}", "2-ROW") => {
             Some("the listed files' rows are the statement's own values")
         }
+        (
+            "file_moves.rs",
+            "SELECT id FROM _coven_moves WHERE state IN ('moving','failed') ORDER BY id",
+            "_coven_moves",
+        ) => Some("a store's setup ends its moves once"),
         _ => None,
     }
 }

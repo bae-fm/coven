@@ -151,9 +151,10 @@ budget, so places always come back. The examples below name the budget `files`.
 
 ## Staging a file
 
-A file comes in as a step of a write, which gives it a new id for the write's
-SQL to put in the rows that reference it. A user's file is read once before the
-write, with `prepare_user_file`, and the write stages it with `put_user_file`:
+An app stages a file before the write that references it, with `stage_files`,
+whose batch gives the file a new id. The write then puts the staged files in its
+rows with `put_staged`. `prepare_user_file` reads a user's file once, and the
+batch's `put_user_file` stages it:
 
 ```rust
 coven::write!(AddNote(id: coven::UuidText, title: String, audience: coven::Audience), r#"
@@ -168,8 +169,13 @@ let attachment = UuidText(Uuid::now_v7());
 let lease = files.lease(1).await?;
 let prepared = prepare_user_file(&path, &lease, |read| show_progress(read)).await?;
 
+let staged = handle
+    .stage_files(move |batch| {
+        Ok::<_, CovenError>(batch.put_user_file("attachments", prepared, Place::Cloud))
+    })
+    .await?;
 let file = handle.write(move |sql| {
-    let file = sql.put_user_file("attachments", prepared, Place::Cloud)?;
+    let file = sql.put_staged(staged)?;
     let title = "Paint colors".to_owned();
     sql.run(&AddNoteParams { id: note, title, audience: Audience::Store })?;
     sql.run(&AttachParams { id: attachment, note, title: "Swatches".to_owned(), file })?;
@@ -177,10 +183,9 @@ let file = handle.write(move |sql| {
 }).await?;
 ```
 
-App-provided bytes are staged first, outside any write, with `stage_files`:
-its batch's `put_file` takes a byte buffer or a stream, read once, and a
-`Place`, and coven writes and flushes its own copy before the call returns.
-The write then puts the staged files in its rows with `put_staged`:
+The batch's `put_file` stages app-provided bytes. It takes a byte buffer or a
+stream, read once, and a `Place`, and coven writes and flushes its own copy
+before `stage_files` returns:
 
 ```rust
 coven::write!(SetCover(cover: coven::FileId, note: coven::UuidText), r#"
@@ -216,8 +221,13 @@ That device reads it from its bytes there; others get
 ```rust
 let lease = files.lease(1).await?;
 let prepared = prepare_user_file(&path, &lease, |read| show_progress(read)).await?;
+let staged = handle
+    .stage_files(move |batch| {
+        Ok::<_, CovenError>(batch.put_user_file("attachments", prepared, Place::DeviceOnly))
+    })
+    .await?;
 handle.write(move |sql| {
-    let file = sql.put_user_file("attachments", prepared, Place::DeviceOnly)?;
+    let file = sql.put_staged(staged)?;
     sql.run(&AttachParams { id: attachment, note, title: "Swatches".to_owned(), file })?;
     Ok::<_, CovenError>(())
 }).await?;

@@ -3,7 +3,6 @@
 //! drops, while another open waits for their release.
 
 use coven_database_base::store_call::StoreCall;
-use coven_database_transactions::StagedFiles;
 #[cfg(any(test, feature = "test-utils"))]
 use coven_foundation::locks::lock_unpoisoned;
 use coven_foundation::locks::{read_unpoisoned, write_unpoisoned};
@@ -29,7 +28,7 @@ mod mode;
 pub use mode::{Mode, ReadOnly, Writer};
 
 #[path = "file_staging.rs"]
-mod file_staging;
+pub(crate) mod file_staging;
 
 #[path = "input_database.rs"]
 pub(crate) mod input_database;
@@ -52,7 +51,7 @@ mod snapshots;
 pub use circle_rebuild::{ExportStopped, RebuildDatabase, RebuildError};
 
 use coven_foundation::clock::{ClockRef, SystemClock};
-use coven_foundation::files::{StoreDir, StoreLock};
+use coven_foundation::files::{KeptStorage, StoreDir, StoreLock};
 use coven_foundation::id_source::FileId;
 use coven_foundation::id_source::{DeviceId, IdSourceRef, UuidIds};
 
@@ -242,6 +241,9 @@ pub struct DatabaseAccess<L> {
     write_schema: coven_database_base::write_schema::WriteSchema,
     directory: StoreDir,
     device: DeviceId,
+    /// The folder of the store's storage, which exists on disk only when this
+    /// computer keeps the store (§20.3).
+    storage: KeptStorage,
     /// The build of coven that opened the store (§19.1).
     build: coven_database_base::BuildId,
     lock: L,
@@ -294,8 +296,11 @@ impl<L> DatabaseAccess<L> {
             Ok(released) => released,
             Err(error) => return vec![error],
         };
-        let (removed, mut failures) =
-            coven_database_domains::files::file_removals::remove_bytes(&self.directory, released);
+        let (removed, mut failures) = coven_database_domains::files::file_removals::remove_bytes(
+            &self.directory,
+            &self.storage,
+            released,
+        );
         if !removed.is_empty() {
             let forgotten = self.with_writer(|writer, call| {
                 writer.transaction(|db| {
@@ -637,6 +642,14 @@ impl<M: Mode> StoreDatabase<M> {
 }
 
 impl<M: Mode> StoreDatabase<M> {
+    /// The folder of the store's storage, which exists on disk only when this
+    /// computer keeps the store (§20.3). The writer lock that a writer's
+    /// database holds is the folder's too; a read-only open only reads it.
+    pub fn kept_storage(&self) -> Result<KeptStorage, DbError> {
+        let inner = read_unpoisoned(&self.inner);
+        Ok(M::access(inner.as_ref().ok_or(DbError::StoreClosed)?).storage.clone())
+    }
+
     /// Run `work`, which may wait on the network, until it ends or the store
     /// begins closing, which drops it where it waits: what it recorded stays,
     /// as after a crash. Answers `StoreClosed` for work it dropped. Closing
@@ -743,51 +756,6 @@ impl StoreDatabase {
             })
         })
         .await
-    }
-
-    /// Stage app bytes for a later write (§17.2): `stage` names each file's
-    /// namespace and place and returns what that write's SQL needs, such as
-    /// the ids staging gave them. Their bytes are streamed to coven's own
-    /// copies, each synced, and flushed, before this returns; close waits for
-    /// that, and for its cleanup if it fails or is cancelled. The result
-    /// holds nothing close waits for. A write takes it with `put_staged`.
-    pub async fn stage_files<F, T, E>(&self, stage: F) -> Result<StagedFiles<T>, E>
-    where
-        F: FnOnce(&mut coven_database_base::WriteBatch<'_>) -> Result<T, E> + Send + 'static,
-        T: Send + 'static,
-        E: coven_database_base::WriteFailure + Send + 'static,
-    {
-        let lease = self.writer.file_tasks.clone().read_owned().await;
-        let database = self.inner.clone();
-        let (staging, value) = finish_blocking(
-            blocking_completing(
-                "stage files",
-                self.bugs.clone(),
-                coven_database_base::commit_task::bind(move || {
-                    file_staging::FileStaging::new(database, lease, stage)
-                }),
-            )
-            .await,
-        )?;
-        let (staging, flushed) =
-            staging.write().await.map_err(|failed| E::from(DbError::from(failed)))?;
-        match flushed {
-            Ok(_flushed) => Ok(staging.into_staged(value)),
-            // A failed copy or flush removes what the staging wrote.
-            // The discard's result is the call's failure, so a bug it
-            // carries reaches the sink too once no caller waits.
-            Err(error) => finish_blocking(
-                blocking_completing(
-                    "discard staged files",
-                    self.bugs.clone(),
-                    coven_database_base::commit_task::bind(move || {
-                        Err::<std::convert::Infallible, E>(staging.discard::<E>(error))
-                    }),
-                )
-                .await,
-            )
-            .map(|never| match never {}),
-        }
     }
 
     /// Stage app bytes, then run a write that puts them in its rows, as an

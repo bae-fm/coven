@@ -392,13 +392,14 @@ pub(super) async fn publish(
     finished: Option<std::time::SystemTime>,
 ) -> Result<CovenHandle, BootstrapError> {
     let configured = location.is_connected();
+    let kept = database.kept_storage().map_err(CovenError::from)?;
     if let Err(error) = crate::record_opened(&database, &owners.clock, location, finished).await {
         return combine(Err(error.into()), close(database).await);
     }
     match replacement.publish() {
-        Ok(()) => Ok(owners.into_handle(database, waits, configured, false, None)),
+        Ok(()) => Ok(owners.into_handle(database, kept, waits, configured, false, None)),
         Err(error) if error.published_unsynced() => Err(BootstrapError::Published {
-            handle: owners.into_handle(database, waits, configured, false, None),
+            handle: owners.into_handle(database, kept, waits, configured, false, None),
             source: Box::new(error.into()),
         }),
         Err(error) => combine(Err(error.into()), close(database).await),

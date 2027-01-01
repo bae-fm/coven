@@ -8,6 +8,7 @@ use coven_crypto::{
 use coven_database::{DbError, StoreDatabase};
 use coven_format::codes::RestoreCode;
 use coven_foundation::files::StoreDir;
+use coven_kept_objects::KeptObjects;
 use coven_storage::{
     ConnectionCredentials, RestoreStorage, S3Credentials, Storage, StorageConfig,
     StorageCredentials,
@@ -75,6 +76,8 @@ struct RestoreCodesInner {
     database: StoreDatabase,
     identity: Arc<KeySession<MemberIdentity>>,
     credentials: Arc<DeviceCredentials>,
+    /// The objects of this store's storage folder.
+    objects: KeptObjects,
 }
 
 impl RestoreCodes {
@@ -103,6 +106,7 @@ impl RestoreCodes {
         identity: Arc<KeySession<MemberIdentity>>,
         credentials: Arc<DeviceCredentials>,
         introduction: Arc<dyn coven_storage::Introduction>,
+        objects: KeptObjects,
     ) -> Self {
         Self {
             bugs: database.bugs().clone(),
@@ -111,6 +115,7 @@ impl RestoreCodes {
                 database,
                 identity,
                 credentials: credentials.clone(),
+                objects,
             }))),
             credentials,
             introduction,
@@ -125,11 +130,11 @@ impl RestoreCodes {
         credentials: StorageCredentials,
     ) -> Result<coven_storage::ProviderAuth, SyncError> {
         let owner = self.inner.lock().await;
-        let storage = owner.as_ref().ok_or(DbError::StoreClosed)?.database.kept_storage()?;
+        let objects = owner.as_ref().ok_or(DbError::StoreClosed)?.objects.clone();
         Ok(coven_storage::ProviderAuth::new(
             credentials,
             self.credentials.clone(),
-            storage,
+            objects,
             self.introduction.clone(),
         ))
     }

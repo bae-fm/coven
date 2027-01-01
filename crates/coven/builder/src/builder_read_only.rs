@@ -1,7 +1,7 @@
 //! Open a store for reading only, beside a handle that has it open.
 
 use super::*;
-use coven_foundation::files::KeptStorage;
+use coven_kept_objects::KeptObjects;
 use coven_storage::{OwnComputerAccess, StorageCredentials};
 
 impl CovenBuilder {
@@ -66,9 +66,10 @@ impl CovenBuilder {
         // The handle runs no sync: its sync status shows the location, with
         // sync not running (E5).
         coven_sync::record_read_only_location(&database, location)?;
+        let objects =
+            KeptObjects::new(database.kept_storage().map_err(CovenError::from)?, files.clone());
         let storage: Option<Arc<dyn Storage>> = match data {
             Some(data) => {
-                let kept = KeptStorage::reading(&directory);
                 // Another computer that keeps the store hears which device
                 // reads.
                 let introduction = coven_sync::SessionIntroduction::new(
@@ -83,7 +84,7 @@ impl CovenBuilder {
                         coven_storage::ProviderAuth::new(
                             data.credentials,
                             credentials,
-                            kept,
+                            objects.clone(),
                             Arc::new(introduction),
                         ),
                         device,
@@ -101,6 +102,7 @@ impl CovenBuilder {
         let files = coven_sync::Files::read_only(
             coven_database::FileDatabase::new(database.clone()),
             directory,
+            objects,
             storage,
             Arc::new(coven_sync::SequenceState::new()),
             waits,

@@ -362,6 +362,7 @@ private def failures : List (String × CovenIO.SyncState.Failure) := [
     ("encoding", .encoding),
     ("file", .file),
     ("memberKeysMissing", .memberKeysMissing),
+    ("originalUnavailable", .originalUnavailable),
     ("bug", .bug)]
 
 private def reasons : List (String × Reason) := [
@@ -380,6 +381,7 @@ private def reasons : List (String × Reason) := [
     ("accessRemains", .accessRemains),
     ("fileLost", .fileLost),
     ("fileSource", .fileSource),
+    ("fileOriginal", .fileOriginal),
     ("originalMissing", .originalMissing),
     ("originalChanged", .originalChanged),
     ("rebuildFailed", .rebuildFailed),

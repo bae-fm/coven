@@ -16,6 +16,7 @@ PACKAGES = [
     "crates/coven-database/transactions",
     "crates/coven-format",
     "crates/coven-foundation",
+    "crates/coven-kept-objects",
     "crates/coven-merge",
     "crates/coven-schema",
     "crates/coven-storage",

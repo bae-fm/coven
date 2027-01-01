@@ -1,9 +1,9 @@
 use super::{files_runner, stored as location, Fixture, CHUNK};
-use crate::files::file_status::{status, FileStatus, Local};
+use crate::files::file_status::{status, FileStatus, Local, Observed};
 use crate::FileReadError;
 use coven_database::{FileRef, Provenance};
 use coven_format::file::FileHeader;
-use coven_foundation::files::FileLease;
+use coven_foundation::files::{FileLease, OriginalProblem};
 use coven_foundation::id_source::DeviceId;
 use coven_storage::{test_utils::MemoryRequest, Storage, StorageFailure};
 use coven_sync_base::FileMissingReason;
@@ -285,19 +285,29 @@ fn failure_name(failure: FileSourceFailure) -> &'static str {
     }
 }
 
+fn problem_name(problem: OriginalProblem) -> &'static str {
+    match problem {
+        OriginalProblem::Missing => "missing",
+        OriginalProblem::Changed => "changed",
+        OriginalProblem::PermissionDenied | OriginalProblem::Unreadable => "unreadable",
+    }
+}
+
 fn status_json(result: Result<FileStatus, ()>) -> Value {
     match result {
         Err(()) => json!({"error": true}),
         Ok(FileStatus::Available) => json!("available"),
         Ok(FileStatus::Uploading) => json!("uploading"),
         Ok(FileStatus::DeviceOnly { device }) => json!({"deviceOnly": device.0}),
-        Ok(FileStatus::Missing { device, reason }) => json!({
-            "missing": device.0,
-            "reason": match reason {
-                FileMissingReason::Lost => "lost",
-                FileMissingReason::Source(failure) => failure_name(failure),
-            },
-        }),
+        Ok(FileStatus::Missing { device, reason }) => match reason {
+            FileMissingReason::Lost => json!({"missing": device.0, "reason": "lost"}),
+            FileMissingReason::Source(failure) => {
+                json!({"missing": device.0, "reason": failure_name(failure)})
+            }
+            FileMissingReason::Original(problem) => {
+                json!({"missing": device.0, "original": problem_name(problem)})
+            }
+        },
     }
 }
 
@@ -359,7 +369,9 @@ async fn observe(
 async fn st_differential_file_status() {
     let mut cases = Vec::new();
     let mut actual = Vec::new();
-    for remote in ["present", "absent", "error"] {
+    for remote in
+        ["present", "absent", "error", "originalMissing", "originalChanged", "originalUnreadable"]
+    {
         let locals: [(bool, Option<FileSourceFailure>); 5] = [
             (false, None),
             (true, None),
@@ -377,8 +389,11 @@ async fn st_differential_file_status() {
                 "report": report.map(failure_name),
             }));
             let observed = match remote {
-                "present" => Ok(true),
-                "absent" => Ok(false),
+                "present" => Ok(Observed::Present),
+                "absent" => Ok(Observed::Absent),
+                "originalMissing" => Ok(Observed::Original(OriginalProblem::Missing)),
+                "originalChanged" => Ok(Observed::Original(OriginalProblem::Changed)),
+                "originalUnreadable" => Ok(Observed::Original(OriginalProblem::Unreadable)),
                 _ => Err(()),
             };
             let here: Local = pending.then_some(report);

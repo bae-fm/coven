@@ -102,6 +102,11 @@ private def sourceFailureJson : SourceFailure → Json
   | .changed => "changed"
   | .integrity => "integrity"
 
+private def problemJson : OriginalProblem → Json
+  | .missing => "missing"
+  | .changed => "changed"
+  | .unreadable => "unreadable"
+
 private def verdictJson : Status → Json
   | .available => "available"
   | .uploading => "uploading"
@@ -110,6 +115,8 @@ private def verdictJson : Status → Json
     Json.mkObj [("missing", toJson device), ("reason", "lost")]
   | .missing device (.source failure) =>
     Json.mkObj [("missing", toJson device), ("reason", sourceFailureJson failure)]
+  | .missing device (.original problem) =>
+    Json.mkObj [("missing", toJson device), ("original", problemJson problem)]
 
 private def fileErrorJson : FileError → Json
   | .failed _ => Json.mkObj [("error", true)]
@@ -145,6 +152,9 @@ private def statusCase (j : Json) : Except String Json := do
       pure (.ok (some ⟨List.replicate length 0, 0⟩))
     | "absent" => pure (.ok none)
     | "error" => pure (.error .network)
+    | "originalMissing" => pure (.error (.original .missing))
+    | "originalChanged" => pure (.error (.original .changed))
+    | "originalUnreadable" => pure (.error (.original .unreadable))
     | other => throw s!"unknown storage observation {other}"
   let pending ← j.getObjValAs? Bool "pending"
   let report ← match j.getObjVal? "report" with

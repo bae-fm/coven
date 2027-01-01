@@ -6,6 +6,7 @@ use super::ComputerAddress;
 use crate::{StorageError, StorageFailure, StoredObject};
 use coven_crypto::{AccessStatement, CodeStatement};
 use coven_format::path::{ObjectPath, ObjectPrefix};
+use coven_foundation::files::OriginalProblem;
 use coven_foundation::id_source::{DeviceId, StoreId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -151,6 +152,9 @@ pub(crate) enum Failed {
     SessionExpired,
     /// The computer's disk is full.
     DiskFull,
+    /// The computer can't read the person's file that the object is made from
+    /// as the store recorded it. It can come between the data of a reply.
+    Original(OriginalProblem),
     /// The computer's folder or its disk failed, and it may have stored what
     /// it was sent. Its own record of the failure stays there.
     Unavailable,
@@ -165,6 +169,7 @@ impl From<&StorageError> for Failed {
             Some(StorageFailure::InvalidRange) => Self::InvalidRange,
             Some(StorageFailure::SessionExpired) => Self::SessionExpired,
             Some(StorageFailure::QuotaExceeded) => Self::DiskFull,
+            Some(StorageFailure::Original(problem)) => Self::Original(problem),
             _ => Self::Unavailable,
         }
     }
@@ -207,6 +212,7 @@ impl From<ComputerAnswer> for StorageError {
                 Failed::InvalidRange => StorageFailure::InvalidRange,
                 Failed::SessionExpired => StorageFailure::SessionExpired,
                 Failed::DiskFull => StorageFailure::QuotaExceeded,
+                Failed::Original(problem) => StorageFailure::Original(problem),
                 Failed::Unavailable => StorageFailure::ComputerUnavailable,
             },
         };

@@ -4733,7 +4733,7 @@ These calls, and the work passes do for them, follow the rule:
 | Deleting a store from the device (`discard_store`, and the last step of `delete_store`, api.md [E1](api.md#e1-opening)) | the store's directory, renamed to its deletion name | none: it writes nothing to a cloud provider's storage, and only goes forward. On the keeping computer it deletes the storage folder with the directory (§20.3) |
 | Deleting a store from the device and leaving it (`delete_store`, api.md [E1](api.md#e1-opening)) | the deletion's record in the store's directory, then the removal's operation | the record, kept just before the removal's journal |
 | Sending writes and uploading files (§4, §17.9) | the send queue and the upload queue | the writes slot's claim; a file's confirmed upload |
-| Setting up storage (`setup_s3_storage`, `setup_oauth_storage`, `setup_cloudkit_storage`, `setup_own_computer_storage`, §20.8) | its operation, with the credentials it connects with kept apart from the committed ones; on the keeping computer those are the new key pair, and the storage folder is made after them | the location marker or slot 1 when creating, which setup sends as creation kept it, before it claims Set up storage; the `Set access` claim, or committing, when reconnecting |
+| Setting up storage (`setup_s3_storage`, `setup_oauth_storage`, `setup_cloudkit_storage`, `setup_own_computer_storage`, §20.8) | its operation, with the credentials it connects with kept apart from the committed ones; on the keeping computer those are the new key pair, the storage folder is made after them, and each object made from a file of the store is recorded for removal before it is made | the location marker or slot 1 when creating, which setup sends as creation kept it, before it claims Set up storage; the `Set access` claim, or committing, when reconnecting |
 | Making a new Dropbox shared folder (`create_dropbox_shared_folder`, §20.3) | a record for the account and name, kept before the share request, and, while Dropbox runs a job, a copy of the sign-in | none: it commits no location; asking again or the next open goes on from the record, and a committed setup ends it |
 | Detecting S3 settings (`detect_s3_settings`, and setup's detection, §20.7) | the run's record, kept before its first probe until a cleanup confirms its probes and uploads gone | none: it writes only probes nothing refers to |
 
@@ -9615,6 +9615,11 @@ as a song in their music folder.
   storage. Coven never reads the original again, and it stays where it is. So
   if the file must stay on this device, pinned or kept here (§17.8), the device
   downloads its cache copy from storage like any other device.
+- **The computer that keeps the store is the exception** (§20.3). There an
+  original is the store's one copy of the file. Coven uploads nothing, and reads
+  the original again each time a device asks for the file, this one included. So
+  *stored* lasts there as long as the person keeps the original as it was. Coven
+  tells the devices when it is missing or changed (§17.6).
 - **An original and the cache are separate things.** Coven never reads an
   original for the cache, never moves one into it, and never puts a cache copy
   in its place. The cache holds only copies of stored files.
@@ -9635,6 +9640,8 @@ memory.
   here (§17.8) is the exception: its cache copy is made from coven's copy, which
   stays a separate copy until then. The copy itself goes once no reset can
   switch the file back to this device only (§17.11).
+- On the computer that keeps the store, the encrypted object in the storage
+  folder is coven's one copy of an app file, from its staging on (§20.3).
 
 For both kinds, the first read records the whole-file content hash and a SHA-256
 hash of each 64 KiB chunk of plaintext (the last chunk may be shorter). That read
@@ -9847,12 +9854,13 @@ app's id source (api.md E1), and the write's SQL puts that id in the rows that
 reference it. The app never makes a file id. A staged file no row references
 fails the write with `FileUnreferenced`.
 
-There are three ways in. A user's original, read whole once beforehand (below),
-is staged by a step of the write itself: nothing is read under the writer. So
-is a new file over an existing file's bytes (§17.2), which copies no bytes. App
-bytes are different: coven writes its own copy of them, which can take a while
-for a large file or a stream, and no write should hold the writer that long.
-So the app stages app bytes first, outside any write: coven writes each copy,
+There are three ways in. A new file over an existing file's bytes (§17.2) copies
+no bytes, so a step of the write itself stages it. App bytes are different:
+coven writes its own copy of them, which can take a while for a large file or a
+stream, and no write should hold the writer that long. A user's original, read
+whole once beforehand (below), needs no copy, but on the computer that keeps the
+store coven writes a file that describes it (§20.3). So the app stages
+app bytes and originals first, outside any write: coven writes what it needs,
 syncs it and flushes the batch (Appendix C.3), and hands back the staged files.
 A write then puts them in its rows with `put_staged`. Between the two, nothing
 names the copies but their recorded cleanup, so the staged files hold nothing
@@ -9872,6 +9880,9 @@ stages, where the file is to be.
 - **For the cloud.** The write records the file on this device only, as above,
   and queues its upload. A user's original is read whole once before the write,
   the same way, and its upload checks against what that read found.
+
+On the computer that keeps the store neither applies: the write records each
+file as stored, wherever the app asked for it to be (§20.3).
 
 Ana imports an album she keeps on her laptop only. Each track is staged on her
 laptop only: coven reads each original once, records where it is and what its
@@ -9908,7 +9919,9 @@ stream holds one place from its open until it closes. A piece of work takes
 every place it will hold in one wait, and then opens inside them. So work that
 holds places never waits for the budget, and every place comes back. Making
 files device-only waits once, before it reads or makes anything, and then reads
-each file in turn. Coven's own files (its store, its locks, its cache, its
+each file in turn. On the computer that keeps the store, each step of a reply
+that reads an original for another device holds one place while it reads, and
+none while the bytes go out (Appendix E.13). Coven's own files (its store, its locks, its cache, its
 copies, and a pin's reading of coven's copy) take none.
 
 **This device keeps the bytes** of each of its files on this device only, by
@@ -10068,6 +10081,9 @@ upload: the same copy, or the same original as one staging recorded it.
   fails with `FileInMove`, which names the move so the app can point at it,
   and cancel it if it failed. A file this device has no record of fails with
   `FileAbsent`.
+- **Nothing moves on the computer that keeps the store** (§20.3). Each file that
+  it can read is stored here already, as the person's original or as an object in
+  the store's folder, so the move fails with `StoredHere`.
 
 Ana's laptop holds an album she imported locally. She moves it to the cloud as
 one move. Her laptop uploads its twelve tracks over an hour; Ben's phone keeps
@@ -10212,6 +10228,9 @@ laptop.
   stored bytes to download (`NotInCloud`). An app file is kept in coven's own
   copy, never in the person's folder, so its namespace refuses the call
   (`NamespaceKind`).
+- **Not on the computer that keeps the store.** It has each stored file already,
+  as the person's original or in its storage folder (§20.3), and a download would
+  make a second copy. The call fails with `StoredHere`.
 - **Other devices drop what they kept.** When the switch arrives, a device's
   pin of the file ends and its cached bytes go (§17.8): a file on one device
   only is on that device alone. An original another device recorded for the
@@ -10449,24 +10468,34 @@ any chunk can be read and checked without the rest of the file.
 A record says a file is stored only once storage holds it (§17.3), so a stored
 file can be read at once. The app still needs to know whether storage has it: a
 provider can lose an object, or hand back other bytes. Status reads the fixed
-path's metadata in storage ([api.md E8](api.md#e8-files-and-the-cache)):
+path's metadata in storage, and on the computer that keeps the store in the
+store's own folder (§20.3, [api.md E8](api.md#e8-files-and-the-cache)):
 
 | Status | When |
 |---|---|
 | **available** | storage holds an object at the path, of the file's complete encrypted size |
 | **damaged** (integrity error) | storage holds an object at the path of any other size; never available, never absent |
 | **missing** | storage confirms nothing at the path the record names |
+| **missing, original unavailable** | the computer that keeps the store has the file as its person's original, and the original is missing, changed, or can't be read (§20.3) |
 | **uploading** | the file is on this device only, queued here (§17.3) |
 | **missing, source failed** | the file is on this device only, uploading, and its source failed: its original is missing, as its move's record says, or coven's copy fails its check (§17.3, §17.9). A changed original fails the move, and the file is then device-only |
 | **device-only** | the file is on one device only, with no upload: another device, and this one can't read it, or this one, which reads it from its bytes here |
 
 - A network or permission failure is an error, never proof of absence. While a
   connection is coming, the call waits for it (§17.7); with sync stopped or no
-  storage set up, it returns `NoStorage`, except for a file on one device
-  only, whose status needs no storage.
+  storage set up, it returns `NoStorage`, with two exceptions. The status of a
+  file on one device only needs no storage. On the computer that keeps the store,
+  coven reads a stored file's status from the store's folder, with sync stopped
+  too (§20.3).
 - Nothing deletes stored bytes a record names (§17.10), so a missing file was
   lost by storage. Nothing will bring it back on its own: the app can stage it
   again.
+- An original that is unavailable isn't lost. The person can plug the drive in
+  again, or put the file back, and the file is then available. So its reason is
+  `Original` with what is wrong, apart from `Lost`: `Missing`, `Changed`,
+  `PermissionDenied`, or `Unreadable` for any other failure of the disk. A status
+  compares the original's size and modification time. Only reading its bytes
+  finds an edit that keeps both.
 - Only the staging device can read a file on it only, uploading or not. Other
   devices see it as that device's only, and never wait for an upload. What
   storage holds decides a stored file's status; no source failure is evidence
@@ -10530,6 +10559,10 @@ keeps the place until it ends.
     can put the file back on this device only, and a read that looked again
     would then fail with `DeviceOnly` naming this device, whose bytes are
     still here (§17.11).
+- **On the computer that keeps the store,** a stored file is read from the
+  person's original or from the storage folder, each chunk checked as it is read
+  (§20.3). Nothing of it goes into the cache, and the read needs no connection:
+  it works with sync stopped, and in a read-only open.
 - **A stored file not in the cache** is read by fetching only the chunks that
   cover the range, with ranged requests to the provider.
   - Its checked header is reused across opens while it stays cached. If it's
@@ -10633,6 +10666,7 @@ again.
 | no storage connected and none coming: sync stopped, or none set up | `NoStorage` | |
 | network or provider failure | the provider's `Storage` category | the next read or pin tries again |
 | storage confirms nothing at the path the record names | `FileUnavailable(Lost)` | needs the app to act |
+| the computer that keeps the store can't read its person's original (§20.3) | `FileUnavailable(Original)`, with `Missing`, `Changed`, `PermissionDenied` or `Unreadable` | the next read or pin tries again |
 | the file is on this device only and uploading, and its source fails the read's check | the upload's record (§17.9) | the upload retries, or its move fails (§17.9) |
 | a complete chunk fails authentication, and a second fetch returns the same bytes | `Refused(Decryption)` | the same bytes are never retried on their own; another build of coven rechecks them once (§19.1) |
 | a fetch's bytes fail their check, and a second fetch returns other bytes | the `Storage` category `Corrupted` | the next read or pin tries again (§19.1) |
@@ -10782,6 +10816,9 @@ it in a write of its own that ends its request too.
   goes or leaves the cloud (§17.3). This is unlike the
   app's own pin, whose failure goes back to its call and is retried only by the
   app's next pin or read (§17.7).
+- **No such request meets an unavailable original.** The object that it downloads
+  is one that this same device uploaded, so the computer that keeps a store has
+  its bytes, and makes it from no original (§20.3).
 - **Its wait ends with its request.** Each request has its own id, never reused,
   and its wait belongs to that id, whether saved, held because it couldn't be
   saved, or waiting for a person's fix. Ana's laptop fails to keep track 7
@@ -10812,6 +10849,9 @@ after the app released it, and track 7 would go on downloading.
   could never fill, or a pin the upload's completion would have to carry.
 - A pin belongs to the file, not to a row. `coven_pins` (§4) lists the pinned
   files, so a file two rows reference is pinned once.
+- The computer that keeps the store pins nothing: each stored file is there
+  already (§20.3). Preparing a pin fails with `StoredHere`, and a file staged to
+  be kept here makes no pin request.
 
 The app can remove a stored file from the cache, pinned or not, as a step of a
 write (§4), and clear a namespace's cache, every unpinned file and chunk, as a
@@ -11504,6 +11544,10 @@ longer current by the same test, with its own landed writes counted too
 - **Ownership stays known.** A file's storage path and coordinates carry the
   uploader's device id, so whose bytes they are stays known after the last
   record naming them disappears.
+- **On the computer that keeps the store** an object can be a description of the
+  person's original (§20.3). Another record can name it as it can name any
+  object, so the description goes by the rules here, and not with the record that
+  staged it. Deleting it never touches the original (§17.1).
 
 **Uploads no file waits for.** Only an upload's completion would switch a record
 to its location, so the bytes of an upload whose files were all deleted
@@ -13850,6 +13894,9 @@ laptop in place from her current restore code instead (§13.1).
   (§10.1), so from that slot on it is the device that keeps the store. The
   computer serves no other device until the reset has finished and the app
   starts serving again. The others find it at the same key and addresses.
+  The descriptions of Ana's own files are in the folder, so the other devices
+  play them as before. What the old database alone had is gone: `coven_user_files`
+  lists no original for them.
 - **Past the record, only forward.** A failure, a cancel or an interruption
   leaves the replacement for the next call to finish with the recorded new
   id: nothing moves back. A commit of the keys that fails, or is cut, keeps
@@ -14508,6 +14555,130 @@ reads the database.
   computer not reached. The deletion publishes no removal of the computer:
   history refuses one (§10.1), and no device could read it afterwards.
 
+##### The person's own files on the keeping computer
+
+Ana's music is on the computer that keeps Household: 400 GB of albums in her
+music folder. A cloud store would hold a second, encrypted copy of each track.
+Here the copy would be on the same disk as the original, and would protect
+nothing. So coven stores none. When Ben's phone asks for a track, the computer
+reads the piece from Ana's file, encrypts it and sends it.
+
+This works because an object's bytes follow from what it is made of. The object
+of one original, under one file key at one path, is the same bytes each time
+([format.md D12](format.md#d12-files)). So the computer can make the object, or
+a range of it, whenever a device asks.
+
+**A described object.** At the object's path in the storage folder, coven writes
+a *description* in place of the bytes: the original's path, size and
+modification time, the file's key, and the SHA-256 of each 64 KiB chunk
+([format.md D10](format.md#the-files-of-a-store-that-a-computer-keeps)). Ben's
+phone can't tell the two forms apart. Status, ranged reads, listings, a create
+at an occupied path and a delete answer as they do for stored bytes, over the
+server and on the computer itself.
+
+- **The description belongs to the object, and not to a file's record.** Ben puts
+  one of Ana's tracks in a Gifts row with `existing_file` (§17.2). His new record
+  names the same location, and Ana's computer may not be in Gifts. So the
+  description ends when §17.10 deletes the object, and deleting it leaves Ana's
+  file where it is (§17.1).
+- **It is part of the store's storage.** A reset and a restore in place keep it
+  with the folder (§13.1, §19.3). The computer then has a new device id, and goes
+  on serving the objects under the old id's path.
+
+**Staging stores the file at once.** Ana imports an album on the computer. Coven
+writes a description for each track, and encrypts the cover, whose bytes the app
+provides, into an ordinary object. Her write then records each file as stored,
+with its content hash. Nothing uploads, and no file waits for anything, so a
+bound cover (§17.4) holds no write. The place the app asked for makes no
+difference, since here a file on this device is in the store's storage.
+
+- The staging first commits each object's path as recorded for removal, then
+  writes the files and flushes them together, and the write that names them
+  clears the records (Appendix C.3). So a crash, a refused write or a staging the
+  app drops leaves no object that nothing names. Nothing else would find one:
+  §17.10 lists a files folder for a device gone for good alone.
+- The cover's object is coven's one copy of the cover. A stream's bytes go
+  through a staged copy first, because the object's header gives the size and
+  each chunk authenticates the header. That copy goes once the object is made.
+- A reset can leave an object whose write it discarded. The reset stops the old
+  device id for good, so the cleanup of that id's folder finds the object
+  (§17.10).
+
+**Each chunk is checked before it is encrypted.** Ana's tag editor rewrites a
+track and keeps its size and modification time. Encrypted under the same key and
+the same chunk index, the new bytes would share a key and a nonce with the old
+ones, and someone who has both encrypted chunks learns how the plaintexts
+differ. So coven reads a chunk into memory, compares its SHA-256 with the
+description's, and encrypts those same bytes. It reads nothing twice, so an edit
+between the check and the encryption changes nothing.
+
+**When an original is unavailable.** Ana unplugs the drive that her albums are
+on. The computer answers a request for a track with what is wrong with the
+original, as one of four: `Missing`, `Changed`, `PermissionDenied`, or
+`Unreadable` for another failure of the disk. The answer is apart from *lost*
+and from a failed decryption (§17.6, §17.7), because here waiting can help.
+
+- Coven compares the original's size and modification time at each request. An
+  original that differs is changed, and coven reads none of it.
+- A chunk whose hash differs ends the reply with `Changed`, also in the middle of
+  one. The device hears that name, and not a cut connection, and keeps the chunks
+  before it.
+- Ben's app shows the track as unavailable on Ana's computer. His next read or pin
+  asks again (§17.7).
+
+**The list of originals with a problem.** Ana's app on the computer shows which
+of her files the other devices can't play. It reads `original_problems`
+([api.md E8](api.md#e8-files-and-the-cache)): each original with a problem, its
+path, the reason, and this device's files over it.
+
+- Opening the store checks the size and modification time of each described
+  original, in the background. Each request checks them again for the one it
+  reads, and `check_originals` checks those on the list.
+- Opening reads no original whole, as the music folder can be hundreds of
+  gigabytes. So coven finds an edit that kept the size and the time when a device
+  reads that part of the file.
+- **A check of the same kind ends a finding.** A track whose chunk 7 failed stays
+  on the list while its size and time match, until coven reads chunk 7 again and
+  the hash matches. Otherwise the next request for another part of the track would
+  take it off the list, and the track would still not play. `check_originals`
+  reads the failed chunks again
+  ([`failed_chunk_outlives_facts`](proofs/storage/CovenStorage/Files.lean)).
+- The findings are in memory. An opening makes them again.
+
+**This computer's own reads** use the folder itself: an original through its
+description, each chunk checked, and an object by decrypting it. They need no
+connection to storage, so Ana plays her albums with sync stopped, while the
+computer is still connecting, and in a read-only open. Coven puts nothing of
+them in the cache (§17.8). Staging needs no connection either.
+
+**What has no meaning here.** Moving a file to the cloud, pinning it, keeping it
+here, and making it device-only each make or keep a second copy of a file that
+the computer has. Each fails with `StoredHere`, for Ana's own files and for those
+that other devices sent.
+
+**Turning it on.** Before its storage is set up, a store has one device, and its
+files are on that device only. Ana has imported 2,000 tracks when she sets the
+computer up as the store's keeper. Setup makes each file's description or object
+first, recorded for removal as a staging's are. Then, right after the setup
+commits the credentials and before any transfer uses them, one transaction
+records that this computer keeps the store and switches each file to stored. It
+ends the queued uploads, the moves and the requests to keep a file here, and with
+them the holds of §17.4, so the waiting writes go out. The setup's journal row
+ends after it (§20.8).
+
+- When the app stages a file while setup makes the objects, and a write puts it
+  in a row, setup makes that file's object too, before the transaction. When an
+  app staged files before the transaction and puts them in a write after it, coven
+  refuses the write with `StagedBeforeSetup`, and the app stages them again.
+- A track that is missing or changed by then is included, with the description of
+  what its staging recorded, and is on the list.
+- The disk can have lost or damaged coven's own copy of a cover by then. Setup
+  switches the cover to stored with no object at its path, so it reads as lost on
+  each device (§17.6), and the app stages it again.
+- A crash before the transaction leaves the files as they were, and the setup's
+  journal goes on with it (§20.8). One between the transaction and the row's end
+  repeats the step, which finds no file left to switch.
+
 ##### A location of its own
 
 On Dropbox and OneDrive a folder is shared with a store's members whole: each
@@ -15019,6 +15190,11 @@ connection at that bucket removes (§20.7).
 - **Only finishing commits.** The location, the sign-in and the restore code
   are saved on the device once the claim has landed, and setup's own copy of
   the credentials goes; its outcome is `Landed` at its slot, or `Satisfied`.
+  On the computer that keeps the store, a transaction between the saved
+  credentials and the one that ends setup's row makes each file stored (§20.3),
+  before the first upload can start. A crash before or after that transaction
+  leaves the setup running, and the next connection repeats the step and finishes
+  the setup.
   Setup's own copy goes after the row ends. If the keychain refuses that
   delete, the setup stands and is activated, and the call fails with the
   keychain's failure so its caller knows the provider's secrets are still
@@ -15967,6 +16143,7 @@ Coven's other tables, besides the merge records Appendix B.1 lists:
 | `_coven_reset_bounds` | for each audience, the lowest coverage a later reset of it may name: the highest coverage announced for it, or the slot of its last raise or reset, whichever is later; it only rises (§16.3, §17.11) |
 | `_coven_pending` | one record per thing that can't proceed, with the stored object it describes and whether it is about its upload or its downloads, or the move it describes, or the own write a raise wait holds, if any, the text of the error behind it that this run met, and the build of coven that recorded it, numbered in the order the records arose (§19.1) |
 | `_coven_device_reset` | the reset notice with old and new device ids (§19.3) |
+| `_coven_keeping` | the one row of a computer that keeps the store: the transaction of its setup that stores the files of this device here writes it, and a reset and a restore in place write it in the new installation. Staging, reads and the refusals of §20.3 go by it, in each state of the connection |
 | `_coven_device_id_in_use` | the one row a copy writes when it stops because another installation uses its device id: the slot that showed it, kept until a reset or deletion (§19.3) |
 | `_coven_told_stop` | the one row a device writes when the computer that keeps the store tells it that it stopped for good: what stopped it and the slot that did, which the device didn't apply; kept until a reset or deletion (§14.1) |
 | `_coven_sql_versions` | the version of each app collation and deterministic function the store's indexes were last built with, and of the SQLite that last opened the store for writing (§4) |
@@ -16027,6 +16204,13 @@ pins) consistent with its database across crashes.
   most of the time each imported track took.
 - If the flush fails, the staging fails: no write takes its files, and the
   copies are removed at once, like a failed write's.
+- **On the computer that keeps the store** a staging makes objects and
+  descriptions in the storage folder (§20.3) by the same rules. It records each
+  object's path for removal before the file exists, flushes the files of the
+  batch and the folders that name them once, and the write that names them clears
+  the records. Removing one removes the file at its path in the storage folder,
+  and leaves the original. When the storage folder is gone (§20.3), the record
+  stays for a later open.
 - Elsewhere on Unix, `fsync` already reaches the drive's permanent storage,
   and the write's flush is the folders' `fsync`. Windows writes coven's files
   through, with no folder to sync, and each file's `FlushFileBuffers` already
@@ -17222,6 +17406,25 @@ pointer is replaced meanwhile, the read goes on in the file it opened, so its
 record and its bytes are of one revision. A file whose record is damaged fails
 the read with `Protocol`. Coven does not report the object as absent.
 
+**Described objects.** The file of an object that is made from the person's
+original has a description in place of the bytes (§20.3). A create, a status, a
+listing and a delete treat the two forms alike, and each gives the size of the
+encrypted object. A status also opens the original and compares its size and
+modification time. A read takes up to 16 chunks at a time: it opens the original
+in a place of the app's budget (§17.3), compares its size and time, reads the
+chunks, checks each against its hash, encrypts them, and closes the original
+before it answers. So a phone that takes its bytes slowly keeps no place, and an
+edit in the middle of a reply ends the reply. While an import on the computer
+has each place, a phone's request waits and the phone hears nothing. Once no
+byte has come for its stall window (§6.7), the phone ends the request as a failed
+connection, and tries it again as it does any such failure.
+
+**Many at once.** Ana's setup makes 2,000 descriptions, and a full flush of the
+drive for each would take minutes. So coven writes them in batches of at most
+32, since each keeps its file open and a process may open few. It flushes each
+file of a batch with a plain `fsync`, then the drive's cache once, then renames
+the files to their paths, and flushes each folder once.
+
 **Upload sessions.** Beginning one makes nothing on the disk, so nothing is
 left there that no recording names. Its first part makes the file
 `<store>/.coven-uploads/<device>/<session>`, with room for the record in front.
@@ -17253,6 +17456,7 @@ to act on it:
 | `PermissionDenied` | the operating system refuses coven the folder, or the disk is read-only |
 | `File` | the disk failed in another way |
 | `ClockSkew` | the computer's clock reads a time before 1970, which no object can be dated with |
+| `Original` | the person's original that a described object is made from is missing, changed, or can't be read, with which of them (§20.3). A device that asks over the network hears the same |
 
 A device that asks over the network hears of a full disk as `QuotaExceeded`. It
 hears the other failures of the folder as `ComputerUnavailable`: the person at
@@ -17295,8 +17499,7 @@ How the Rust is organised, and the rules a checker enforces on it.
 
 ### F.1 Crates
 
-Coven is a Cargo workspace of twenty-two crates, each owning one part of this
-document:
+Coven is a Cargo workspace. Each crate owns one part of this document:
 
 | Crate | Owns | Sections |
 | --- | --- | --- |
@@ -17310,6 +17513,7 @@ document:
 | `coven-crypto` | ciphers, sealed boxes, derived keys, file keys, member keys and their custody, the key pair of a computer that keeps a store, the access pair of a device that connects to it, and the statements that each signs | §12, §13.2, §14.2 |
 | `coven-merge` | timestamps, the merged state, the removal rules and lost values, as functions with no I/O | §7, §8, §15 |
 | `coven-format` | the bytes in storage: slots, inner writes, snapshots, file headers and chunks, encoded, decoded and checked, using merge's and crypto's types | format.md |
+| `coven-kept-objects` | the objects in the storage folder of the computer that keeps a store: each file's record or description, making objects from the store's own files, reading them, and what is wrong with the person's originals | §20.3, Appendix E.13 |
 | `coven-schema` | the SQL each domain uses to define its tables, views and triggers, and the SQL that reads and records sync status. Its `compiler` feature supplies the objects an app's build can read. The crate uses no connections or runtime, so the compiler can use the same definitions without compiling async code | §4, §9, api.md E4 |
 | `coven-database-base` | the database's connections and their failures, coven's policy for them, reading a schema, encoding rows, coven's internal tables and the values the database's parts share | §4, §9 |
 | `coven-database-domains` | what each domain does with its tables, in nine groups: the store's members, devices and circles; file records, pins, the upload queue and removals; where a transaction's incoming rows wait; the merge store, losses and file protection; the writes waiting for upload, their sequence claims and the operation journal; coven's SQL functions and each connection's setup; authored sources, forgetting and the published state; the merge's outcome for one write; and the permission check on each row change | §4, §8, §9, §11, §17 |
@@ -18570,6 +18774,10 @@ Write-ups explain each model and state its assumptions:
 | A confirmed absence at a stored file's path is missing, never uploading; only a file on this device only, while it uploads here, is uploading; a file on one device only is judged with no storage request, and on any other device is that device's only | `absence_is_lost`, `uploading_only_here`, `device_needs_no_storage`, `device_only_elsewhere` | `proofs/storage/CovenStorage/Files.lean` | §17.6 |
 | A read's absence error matches status | `read_absence_matches_status` | `proofs/storage/CovenStorage/Files.lean` | §17.6 |
 | Reads and status agree on every storage read; a wrong size and a range past the end are damage; a present object is never absent | `read_agrees_with_status`, `wrong_size_read_is_damage`, `past_end_is_damage`, `present_never_absent`, `complete_object_reads` | `proofs/storage/CovenStorage/Files.lean` | §17.6 |
+| An original that the computer keeping the store can't read is missing with that reason, never lost, and a read says the same as status | `original_problem_not_lost`, `read_original_matches_status` | `proofs/storage/CovenStorage/Files.lean` | §17.6, §20.3 |
+| What that computer serves from an original, whole or from any chunk on, is a run of the bytes that an upload of the original stores; two requests encrypt the same bytes at one chunk, where unchecked ones could encrypt two under one key and nonce | `served_is_uploaded`, `file_retries_fixed`, `unchecked_original_reuses_nonce` | `proofs/storage/CovenStorage/Files.lean` | §20.3 |
+| *Body.* A failed chunk stays on that computer's list whatever a check of size and time finds, until a read of the chunk matches | `failed_chunk_outlives_facts` | `proofs/storage/CovenStorage/Files.lean` | §20.3 |
+| Staging on that computer queues no upload, and turning its storage on leaves no file on this device only and no upload queued | `stage_stored_queues_nothing`, `start_keeping_stores_all` | `proofs/storage/CovenStorage/Files.lean` | §20.3 |
 | Where downloads are checked, including disk-full failures injected through the real Rust reader | (specification) | `proofs/io.md` | §17.7 |
 | A failed pin records its first unmet condition and keeps the verified ranges; a failed read leaves the record as it was, so nothing is pending after it | `failure_atomic`, `failed_read_records_nothing` | `proofs/io/CovenIO/Downloads.lean` | §17.7 |
 | A read that succeeds records no condition of its own: one that completes the file settles every condition pending for its bytes, and one that stops short settles all but a refusal, the file unavailable or a required update, which stay as they were until a whole read or a later pin settles them | `read_settles` | `proofs/io/CovenIO/Downloads.lean` | §17.7, §19.1 |
@@ -18607,15 +18815,17 @@ Write-ups explain each model and state its assumptions:
 | A kept file's pin request is recorded in the write switching it to the cloud, and ends only when the pin is made, the app unpins the file, the file's record goes or the file leaves the cloud; the app's unpin ends it with the pin | `requested_by_switch`, `unkept_unrequested`, `unpin_ends_request`, `request_ends_made_unpinned_or_gone` | `proofs/storage/CovenStorage/Keep.lean` | §17.3, §17.8 |
 | A kept file's pin that waits for a person tries again once credentials or the connection change or sync starts, and such a change during an attempt counts for it | `change_ends_pin_wait`, `change_in_pin_attempt_counts` | `proofs/storage/CovenStorage/Keep.lean` | §17.8 |
 | Making files device-only is one write that switches every file it names to this device, or changes nothing, and makes no path a candidate before it is published; so is the app's write that carries the switch beside its own change, refused whole if that change removes a switched file's last reference | `make_local_whole`, `make_local_keeps_candidates`, `make_local_with_whole`, `make_local_with_keeps_candidates` | `proofs/storage/CovenStorage/Files.lean` | §17.3, §17.10 |
-| Across crashes, no row names bytes that aren't durable on disk, every file on disk is named by a row or recorded for cleanup, and a deletion never takes bytes a row names | `rows_durable`, `bytes_findable`, `delete_spares_rows` | `proofs/storage/CovenStorage/LocalBytes.lean` | §17.11, C.3 |
+| Across crashes, no row names bytes that aren't durable on disk, every file on disk is named by a row, is an object of the storage folder or is recorded for cleanup, and a deletion by its record never takes bytes a row names or a named object | `rows_durable`, `objects_durable`, `bytes_findable`, `delete_spares_rows` | `proofs/storage/CovenStorage/LocalBytes.lean` | §17.11, §20.3, C.3 |
 | Across resets, every record that puts a file on this device has its bytes here, and so does every change that took a record off them while a later reset may still undo it; the lowest coverage a later reset may name never falls | `reset_finds_bytes`, `kept_until_bound`, `bound_rises` | `proofs/storage/CovenStorage/ResetBytes.lean` | §17.11, §19.4 |
 | *Body.* Forgetting a file's bytes with the change that took its record off this device, once this device's write landed, or with another device's change, lets a reset bring back a record whose bytes are gone | `forget_on_change_strands`, `forget_on_landing_strands`, `forget_on_receipt_strands` | `proofs/storage/CovenStorage/ResetBytes.lean` | §17.11 |
 | *Body.* A row committed before its bytes are durable names missing bytes after a crash; a file created before its name is recorded is left where no deletion finds it | `early_commit_strands`, `unrecorded_file_lost` | `proofs/storage/CovenStorage/LocalBytes.lean` | C.3 |
 | Removing a copy coven placed, as it left it, leaves nothing at its path; no step of coven's, a call's own abandon included, takes away a file the person wrote or changed, or a kept copy, and none writes onto such a file or marks it as coven's own; a call's switch keeps all its copies, each placed before it | `removal_takes_unchanged`, `person_files_stay`, `abandon_person_files_stay`, `person_files_unchanged`, `abandon_person_files_unchanged`, `kept_stays`, `abandon_kept_stays`, `switch_whole` | `proofs/storage/CovenStorage/DeviceOnly.lean` | §17.1, §17.3, C.3 |
 | A folder counts as made only where the call's mkdir found nothing; only an empty made folder no recorded copy needs is taken, so a folder that was there stays; while a call reserves a copy, no step but its own abandon takes the copy, its record or its folders, and once the reservation drops the next write can | `made_only_by_mkdir`, `folder_removal_made_empty`, `found_folder_stays`, `needed_folder_stays`, `reserved_stays`, `released_removable` | `proofs/storage/CovenStorage/DeviceOnly.lean` | §17.3, C.3 |
+| Ending a description leaves the person's original where it is | `ended_description_leaves_original` | `proofs/storage/CovenStorage/DeviceOnly.lean` | §17.1, §20.3 |
 | A pin coven keeps for an app file reads no storage when coven's copy checks out, and no attempt reads a user's original for the cache | `copy_reads_no_storage`, `failed_copy_downloads`, `user_downloads`, `original_never_read` | `proofs/io/CovenIO/Keep.lean` | §17.1, §17.8 |
 | A member's removal stops every one of its devices, and a replacement of its keys every one added before it but its author; every gone device's folder has a device not gone to clean it up, its own member's or an active admin's, while some active admin has a device not gone | `member_cutoff_covers`, `every_gone_folder_cleaned` | `proofs/io/CovenIO/Retired.lean` | §14.1, §17.10 |
-| A read reaches a user's original only while the record keeps the file on this device and its bytes are there; a stored file reads the cache or storage, and an open racing the upload's switch goes where the record now points | `original_only_here`, `stored_reads_no_original` | `proofs/io/CovenIO/Keep.lean` | §17.1, §17.7 |
+| On a device that doesn't keep the store, a read reaches a user's original only while the record keeps the file on this device and its bytes are there; a stored file reads the cache or storage, and an open racing the upload's switch goes where the record now points | `original_only_here`, `stored_reads_no_original` | `proofs/io/CovenIO/Keep.lean` | §17.1, §17.7 |
+| The computer that keeps the store reads a stored file from the person's original that its folder describes, or from the folder's object, and neither from the cache nor through a connection | `keeping_computer_reads_its_folder` | `proofs/io/CovenIO/Keep.lean` | §17.7, §20.3 |
 | A complete listing of the folder of a device gone for good makes every file in it a candidate; a pass lists once and the app's cleanup finds later uploads | `listing_finds_every_file`, `pass_lists_once`, `cleanup_finds_a_later_upload` | `proofs/io/CovenIO/Retired.lean` | §17.10 |
 
 ### G.7 Schema changes and resets (§18, §19)
@@ -18802,6 +19012,9 @@ maps them are with each provider in Appendix E.
 | `DbError::DeviceOnly` | a bound reference names a file on one device only that no bound upload stores | §17.4 |
 | `DbError::NotThisDevice` | a move to the cloud names a file on another device only, or a write makes a new file over one, by `existing_file` or by moving its row | §17.2, §17.3 |
 | `DbError::NotDeviceOnlyHere` | a move names a file in the cloud | §17.3 |
+| `DbError::StoredHere` | a move to the cloud, a pin or a call making files device-only names a file on the computer that keeps the store, which has the file already | §20.3 |
+| `DbError::StagedBeforeSetup` | a write takes files that the app staged before this computer became the one that keeps the store, so their objects were never made | §20.3 |
+| `DbError::StorageFolder` | the storage folder of the store that this computer keeps failed while coven made or removed an object there | §20.3 |
 | `DbError::FileInMove` | a move names a file already in a move, moving or failed, which the error names | §17.3 |
 | `DbError::FileAbsent` | a move, a call making files device-only, or a new file over an existing file's bytes names a file this device has no record of | §17.2, §17.3 |
 | `DbError::UserFileChanged` | a move's original no longer has its recorded path, size and modification time | §17.3 |
@@ -18846,7 +19059,7 @@ the constraint or foreign key (§9, §15.1, §15.2, Appendix A).
 | `LastPass` | how the last pass ended: synced, offline, blocked at a slot with a reason, or failed | §6.4, F.5 |
 | `NoStorage` | no storage is connected and none is coming: sync is stopped or none is set up; a read or status call waits while a connection is coming | §17.6, §17.7 |
 | `Storage` | a network or provider failure, kept with the provider's category | §17.7 |
-| `FileUnavailable(FileMissingReason)` | storage confirms nothing at the path a file's record names (`Lost`), or the source of a file this device uploads failed (`Source`) | §17.6, §17.7, §17.9 |
+| `FileUnavailable(FileMissingReason)` | storage confirms nothing at the path a file's record names (`Lost`), the source of a file this device uploads failed (`Source`), or the computer that keeps the store can't read its person's original (`Original`) | §17.6, §17.7, §17.9, §20.3 |
 | `DeviceOnly` | a file is on one device only: its status, except on the device that uploads it; the error a read returns on any other device; and the error a pin returns on every device, the one that has the file included | §17.3, §17.6, §17.7, §17.8 |
 | `Keep` (a pending subject) | a pin coven keeps for a file kept here; its failures retry under the shared backoff | §17.7, §17.8 |
 | `Original { path, failure }` | a move's original is missing, and the move waits for it, or changed, and the move failed | §17.3 |
@@ -18963,6 +19176,7 @@ pass's failure, kept for its retry.
 | `StorageSetupError::SetupRunning` | another setup call is running on this device, or a setup past its point of no return is still finishing | §20.8 |
 | `StorageFailure::ComputerNotReached` | no address of the computer that keeps the store answered as that computer, while this device has a network | §6.7, §19.1, E.13 |
 | `StorageFailure::ComputerUnavailable` | the computer that keeps the store can't judge the device now, or its folder failed the request; it says nothing of the device | §14.2, E.13 |
+| `StorageFailure::Original(OriginalProblem)` | the computer that keeps the store makes the object from its person's original, which is missing, changed or unreadable, or which the system refuses coven | §20.3 |
 | `StorageFailure::AnotherStore` | the computer with this key serves another store | §20.2, E.13 |
 | `StorageFailure::Stopped(ComputerStop)` | the computer that keeps the store says that history stopped this device, with the kind and the slot; the device records it and stops for good | §14.1, §14.2 |
 | `StorageFailure::NotAdmitted { ended }` | the history of the computer that keeps the store has no admission of this device; `ended` says that the invite or the pairing has ended too | §13.2, §14.2 |

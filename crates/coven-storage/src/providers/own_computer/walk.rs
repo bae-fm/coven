@@ -1,8 +1,8 @@
 //! A listing of the store's storage folder, a page at a time.
 
-use super::object::ObjectRecord;
-use super::OwnComputerStorage;
+use super::{object, OwnComputerStorage};
 use crate::{ObjectListing, ObjectPath, ObjectPrefix, StorageError, StoredObject};
+use coven_kept_objects::KeptObject;
 
 /// How many objects a listing reads while it keeps other calls waiting, and
 /// so the most that one page has.
@@ -61,9 +61,8 @@ impl ObjectWalk<'_> {
                     for path in paths {
                         // One deleted since its folder was listed is no
                         // object of the listing.
-                        if let Some(file) = files.open(path.as_str())? {
-                            let (record, size) = ObjectRecord::read(&file)?;
-                            objects.push(record.metadata(path, size));
+                        if let Some(opened) = KeptObject::open(files, &path)? {
+                            objects.push(object::opened(&opened));
                         }
                     }
                     Ok(objects)

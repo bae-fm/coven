@@ -469,11 +469,13 @@ async fn a_counted_edit_leaves_no_file_reference_under_its_old_name(
         .await
         .unwrap();
     ben.database()
-        .write_as::<_, _, DbError>(move |sql| {
-            let file = sql.put_user_file("photos", prepared, Place::DeviceOnly)?;
-            sql.execute("INSERT INTO clips(id,title,file) VALUES('y','ben',?1)", [file])?;
-            Ok(())
-        })
+        .staged_write::<_, _, _, _, DbError>(
+            move |batch| Ok(batch.put_user_file("photos", prepared, Place::DeviceOnly)),
+            move |sql, file| {
+                sql.execute("INSERT INTO clips(id,title,file) VALUES('y','ben',?1)", [file])?;
+                Ok(())
+            },
+        )
         .await
         .unwrap();
     ben_is(&ana, &ben, MemberRole::Member).await;

@@ -35,16 +35,7 @@ impl PreparedUserFile {
     }
 }
 
-/// The facts recorded for the user's original, which coven never changes.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UserFile {
-    /// The user's original path.
-    pub path: PathBuf,
-    /// Its recorded size in bytes.
-    pub size: u64,
-    /// Its recorded modification time.
-    pub modified_at: SystemTime,
-}
+pub use coven_foundation::files::UserFile;
 
 /// Read a user's original once, recording its whole-file hash and each upload
 /// chunk's hash from the same bytes, and reporting total bytes read. Changes
@@ -110,24 +101,16 @@ pub fn unix_seconds_and_nanos(time: SystemTime) -> (i64, u32) {
 
 /// `time` as coven stores it.
 pub fn encode_time(time: SystemTime) -> Vec<u8> {
-    let (sign, elapsed) = match time.duration_since(std::time::UNIX_EPOCH) {
-        Ok(elapsed) => (0, elapsed),
-        Err(error) => (1, error.duration()),
-    };
-    let mut bytes = vec![sign];
-    bytes.extend(elapsed.as_secs().to_be_bytes());
-    bytes.extend(elapsed.subsec_nanos().to_be_bytes());
-    bytes
+    coven_foundation::files::time_bytes(time).to_vec()
 }
 
 /// Record `$original` as `$file`'s original on this device, with the
-/// content hash and chunk hashes in `$hashes`, running each statement on
-/// `$db`: a store's open write, or a test's connection outside any store.
-/// Both callers expand this one body, so a test records an original as a
-/// store does.
-macro_rules! record_original {
-    ($db:expr, $file:expr, $original:expr, $hashes:expr) => {{
-        let (db, file, original, hashes) = ($db, $file, $original, $hashes);
+/// content hash `$content`, running the statement on `$db`: a store's open
+/// write, or a test's connection outside any store. Each caller expands this
+/// one body, so a test records an original as a store does.
+macro_rules! insert_original {
+    ($db:expr, $file:expr, $original:expr, $content:expr) => {{
+        let (db, file, original, content) = ($db, $file, $original, $content);
         let size = crate::sqlite::integer("file size", original.size)?;
         db.execute(
             "INSERT INTO _coven_user_files(file,path,size,modified_at,hash) VALUES(?1,?2,?3,?4,?5)",
@@ -136,9 +119,17 @@ macro_rules! record_original {
                 coven_foundation::files::path_bytes(&original.path),
                 size,
                 encode_time(original.modified_at),
-                hashes.content.as_bytes().as_slice()
+                content.as_bytes().as_slice()
             ],
         )?;
+    }};
+}
+
+/// `insert_original!`, with the chunk hashes in `$hashes` too.
+macro_rules! record_original {
+    ($db:expr, $file:expr, $original:expr, $hashes:expr) => {{
+        let (db, file, hashes) = ($db, $file, $hashes);
+        insert_original!(db, file, $original, &hashes.content);
         for (index, hash) in hashes.chunks().iter().enumerate() {
             db.execute(
                 "INSERT INTO _coven_user_chunks(file,chunk,hash) VALUES(?1,?2,?3)",
@@ -147,6 +138,19 @@ macro_rules! record_original {
         }
         Ok(())
     }};
+}
+
+/// Record `original`, whose bytes hash to `content`, as the original of
+/// `file`, which is stored from the write that stages it on: its chunk hashes
+/// are in the description that its object is made from (§20.3).
+pub fn record_stored(
+    db: &StoreSql,
+    file: coven_foundation::id_source::FileId,
+    original: &UserFile,
+    content: &coven_crypto::ContentHash,
+) -> Result<(), DbError> {
+    insert_original!(db, file, original, content);
+    Ok(())
 }
 
 /// Record `original` as `file`'s original on this device, with the content
@@ -263,21 +267,11 @@ pub fn read(
 
 /// The time `bytes` store.
 pub fn decode_time(bytes: &[u8]) -> Result<SystemTime, DbError> {
-    if bytes.len() != 13 {
-        return Err(DbError::DamagedDatabase);
-    }
-    let seconds = u64::from_be_bytes(bytes[1..9].try_into().expect("checked time width"));
-    let nanos = u32::from_be_bytes(bytes[9..].try_into().expect("checked time width"));
-    if nanos >= 1_000_000_000 {
-        return Err(DbError::DamagedDatabase);
-    }
-    let elapsed = std::time::Duration::new(seconds, nanos);
-    match bytes[0] {
-        0 => std::time::UNIX_EPOCH.checked_add(elapsed),
-        1 => std::time::UNIX_EPOCH.checked_sub(elapsed),
-        _ => None,
-    }
-    .ok_or(DbError::DamagedDatabase)
+    bytes
+        .try_into()
+        .ok()
+        .and_then(coven_foundation::files::time_from_bytes)
+        .ok_or(DbError::DamagedDatabase)
 }
 
 /// A path `path_bytes` recorded; bytes it never gives are a damaged

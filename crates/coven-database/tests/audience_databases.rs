@@ -42,14 +42,16 @@ async fn a_migration_reading_file_records_sees_its_audiences() {
     .await
     .unwrap();
     let circle = Audience::Circle(gifts()).to_string();
-    db.write_as::<_, _, DbError>(move |sql| {
-        let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
-        sql.execute(
-            "INSERT INTO pins VALUES('00000000-0000-4000-8000-000000000000',?1,?2,0)",
-            [circle, file.to_string()],
-        )?;
-        Ok(())
-    })
+    db.staged_write::<_, _, _, _, DbError>(
+        move |batch| Ok(batch.put_user_file("files", prepared, coven_database_base::Place::Cloud)),
+        move |sql, file| {
+            sql.execute(
+                "INSERT INTO pins VALUES('00000000-0000-4000-8000-000000000000',?1,?2,0)",
+                [circle, file.to_string()],
+            )?;
+            Ok(())
+        },
+    )
     .await
     .unwrap();
     db.close().await.unwrap();

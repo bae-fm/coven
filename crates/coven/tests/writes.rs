@@ -41,11 +41,13 @@ async fn making_the_store_file_device_only_leaves_the_circles_readable() {
         prepare_user_file(&original, &coven::FileLease::for_test().await, |_| {}).await.unwrap();
     let track = ana
         .handle
-        .write(move |sql| {
-            let file = sql.put_user_file("tracks", prepared, Place::Cloud)?;
-            sql.execute("INSERT INTO tracks(id,file) VALUES('one',?1)", [file])?;
-            Ok::<_, CovenError>(file)
-        })
+        .test_staged_write(
+            move |batch| Ok(batch.put_user_file("tracks", prepared, Place::Cloud)),
+            move |sql, file| {
+                sql.execute("INSERT INTO tracks(id,file) VALUES('one',?1)", [file])?;
+                Ok::<_, CovenError>(file)
+            },
+        )
         .await
         .unwrap();
     wait_for_empty_queue(&ana.handle).await;
@@ -475,11 +477,13 @@ async fn a_switch_holds_the_bytes_until_its_device_writes_again() {
         prepare_user_file(&original, &coven::FileLease::for_test().await, |_| {}).await.unwrap();
     let track = ana
         .handle
-        .write(move |sql| {
-            let file = sql.put_user_file("tracks", prepared, Place::Cloud)?;
-            sql.execute("INSERT INTO tracks(id,file) VALUES('imported',?1)", [file])?;
-            Ok::<_, CovenError>(file)
-        })
+        .test_staged_write(
+            move |batch| Ok(batch.put_user_file("tracks", prepared, Place::Cloud)),
+            move |sql, file| {
+                sql.execute("INSERT INTO tracks(id,file) VALUES('imported',?1)", [file])?;
+                Ok::<_, CovenError>(file)
+            },
+        )
         .await
         .unwrap();
     wait_for_empty_queue(&ana.handle).await;

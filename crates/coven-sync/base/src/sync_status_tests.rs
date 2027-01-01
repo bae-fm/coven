@@ -7,6 +7,7 @@ use crate::{KeyHolder, NamedDevice, PendingSubject, UploadPhase, UploadWait};
 use coven_database::{
     EntryTarget, OperationRejection, PassMove, Removal, TransferHolds, UnsentWork, WriteCutoff,
 };
+use coven_foundation::files::OriginalProblem;
 use coven_foundation::id_source::{DeviceId, KeyId, MemberId, ObjectId, StoreId};
 use coven_merge::slot;
 use coven_merge::Audience;
@@ -61,6 +62,7 @@ fn failures() -> Vec<StorageFailure> {
         Encoding,
         File,
         MemberKeysMissing,
+        Original(OriginalProblem::Missing),
         Bug,
     ]
 }
@@ -113,6 +115,7 @@ fn failure_name(failure: StorageFailure) -> &'static str {
         Encoding => "encoding",
         File => "file",
         MemberKeysMissing => "memberKeysMissing",
+        Original(_) => "originalUnavailable",
         Bug => "bug",
     }
 }
@@ -156,6 +159,7 @@ fn reason_json(reason: &PendingReason) -> Value {
         PendingReason::AccessRemains { .. } => json!("accessRemains"),
         PendingReason::FileUnavailable(FileMissingReason::Lost) => json!("fileLost"),
         PendingReason::FileUnavailable(FileMissingReason::Source(_)) => json!("fileSource"),
+        PendingReason::FileUnavailable(FileMissingReason::Original(_)) => json!("fileOriginal"),
         PendingReason::Original { failure: FileSourceFailure::Missing, .. } => {
             json!("originalMissing")
         }
@@ -241,6 +245,8 @@ fn reasons() -> Vec<PendingReason> {
         PendingReason::AccessRemains { account: "carol@example.org".into(), shares: Vec::new() },
         PendingReason::FileUnavailable(FileMissingReason::Lost),
         PendingReason::FileUnavailable(FileMissingReason::Source(FileSourceFailure::Integrity)),
+        PendingReason::FileUnavailable(FileMissingReason::Original(OriginalProblem::Missing)),
+        PendingReason::FileUnavailable(FileMissingReason::Original(OriginalProblem::Changed)),
         original(FileSourceFailure::Missing),
         original(FileSourceFailure::Changed),
         PendingReason::RebuildFailed,

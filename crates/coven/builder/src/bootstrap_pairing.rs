@@ -142,10 +142,20 @@ pub(super) async fn handed_over(
         let introduction =
             SessionIntroduction::new(code.store, device, data.location.clone(), None)
                 .with_code(statement);
-        let kept = database.kept_storage().map_err(CovenError::from)?;
-        let storage: Arc<dyn Storage> =
-            connect_storage(builder, kept, &mut connecting, &sign_in, introduction, &state, &waits)
-                .await?;
+        let objects = KeptObjects::new(
+            database.kept_storage().map_err(CovenError::from)?,
+            builder.files.clone(),
+        );
+        let storage: Arc<dyn Storage> = connect_storage(
+            builder,
+            objects,
+            &mut connecting,
+            &sign_in,
+            introduction,
+            &state,
+            &waits,
+        )
+        .await?;
         if !ask.publish(storage.as_ref()).await? {
             return Ok(None);
         }

@@ -77,6 +77,9 @@ mod file_table_schema;
 #[path = "forget_records_schema.rs"]
 mod forget_records_schema;
 #[macro_use]
+#[path = "keeping_schema.rs"]
+mod keeping_schema;
+#[macro_use]
 #[path = "local_bytes_schema.rs"]
 mod local_bytes_schema;
 #[macro_use]
@@ -220,6 +223,7 @@ macro_rules! coven_tables {
         coven_file_retention_tables!($visit);
         coven_cache_tables!($visit);
         coven_local_bytes_tables!($visit);
+        coven_keeping_tables!($visit);
         coven_provider_access_tables!($visit);
         coven_operations_tables!($visit);
         coven_object_removals_tables!($visit);
@@ -302,7 +306,7 @@ pub const FOLLOWED: [FollowedTable; 6] = [
 ///   count, and `_coven_copy_sizes` and `_coven_capture_sizes`, whose rows
 ///   the triggers of `coven_library_bytes` count: SQLite makes a trigger
 ///   only on a table that exists.
-pub const OUTSIDE_STORE_TABLES: [&str; 29] = [
+pub const OUTSIDE_STORE_TABLES: [&str; 30] = [
     "_coven_user_files",
     "_coven_user_chunks",
     "_coven_undoable_files",
@@ -315,6 +319,7 @@ pub const OUTSIDE_STORE_TABLES: [&str; 29] = [
     "_coven_upload_files",
     "_coven_upload_pause",
     "_coven_unmetered_only",
+    "_coven_keeping",
     "_coven_retries",
     "_coven_pending",
     "_coven_stored_files",

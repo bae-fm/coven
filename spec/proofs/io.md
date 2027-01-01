@@ -77,11 +77,15 @@ reads storage only if the copy doesn't check out (`copy_reads_no_storage`,
 and no attempt reads a user's original (`original_never_read`).
 The same file models where a read's bytes come from (§17.1, §17.7):
 `openRead` finds the file where its record says, and judges bytes missing at
-the open by the record as it then stands. `original_only_here` proves a read
-reaches a user's original only while the record keeps the file on this device
-and its bytes are there; `stored_reads_no_original` that a stored file reads
-the cache or storage. So once the upload switches the record to storage, no
-read reads the original again.
+the open by the record as it then stands. On a device that doesn't keep the
+store, `original_only_here` proves that a read reaches a user's original only
+while the record keeps the file on this device and its bytes are there, and
+`stored_reads_no_original` that a stored file reads the cache or storage. So
+once the upload switches the record to storage, no read there reads the original
+again. On the computer that keeps the store,
+`keeping_computer_reads_its_folder` proves that a stored file reads the person's
+original, when the store's folder describes it, or else the folder's object, and
+neither the cache nor storage (§20.3).
 `files::tests::keep::io_differential_keep` runs the real attempt for an app
 file whose copy checks out, one whose copy was damaged, and a user's file whose
 original was moved away, and compares whether storage was read with the
@@ -376,8 +380,9 @@ on an admin operation or on another member's writes, and a provider failure
 that clears by itself, whose subject retries while the pass reports
 reachability. A file that can't be uploaded or read names failed
 (`file_failures_name_failed`): an original missing or changed, coven's copy
-failing its check, stored bytes lost or refused. `bad_file_fails` proves
-such a record keeps the state at failed or what outranks it. A pass held
+failing its check, stored bytes lost or refused, or the original behind them
+unavailable on the computer that keeps the store (`fileOriginal`).
+`bad_file_fails` proves such a record keeps the state at failed or what outranks it. A pass held
 on a wait, such as a slot waiting on another device's key or a snapshot, or a
 provider's cooldown, is no failure either: it waits to sync
 (`waiting_pass_waits`), without moving the time of the last finished sync.

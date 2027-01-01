@@ -126,27 +126,13 @@ impl<'connection, 'write> SqlContext<'connection, 'write> {
     /// batch returned, such as their ids, for this write's rows to name
     /// (§17.2). Files staged by another open store, or by this one before it
     /// closed, fail with `PreparedElsewhere`. A file no row names fails the
-    /// write with `FileUnreferenced`.
+    /// write with `FileUnreferenced`. Files staged before this computer came
+    /// to keep the store fail with `StagedBeforeSetup` (§20.3).
     pub fn put_staged<T>(
         &self,
         staged: coven_database_transactions::StagedFiles<T>,
     ) -> Result<T, coven_database_base::DbError> {
         self.files.step(|| self.files.put_staged(staged))
-    }
-
-    /// Stage a user's original, read whole once already, as a new file in a
-    /// user namespace, and return its id for a row to reference (§17.1,
-    /// §17.3). Coven records the original's path, size, modification time and
-    /// the hashes its read found; it never reads it here. An undeclared
-    /// namespace fails with `UndeclaredNamespace`, an app one with
-    /// `NamespaceKind`.
-    pub fn put_user_file(
-        &self,
-        namespace: &str,
-        original: coven_database_base::PreparedUserFile,
-        place: coven_database_base::Place,
-    ) -> Result<coven_foundation::id_source::FileId, coven_database_base::DbError> {
-        self.files.step(|| self.files.put_user_file(namespace, original, place))
     }
 
     /// Stage a new file over an existing file's bytes, for a row in any

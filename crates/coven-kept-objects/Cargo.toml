@@ -1,0 +1,28 @@
+[package]
+name = "coven-kept-objects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The objects in the storage folder of a computer that keeps a coven store."
+
+[features]
+test-utils = ["coven-foundation/test-utils", "coven-crypto/test-utils", "coven-format/test-utils"]
+
+[dependencies]
+coven-foundation.workspace = true
+coven-crypto.workspace = true
+coven-format.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+coven-foundation = { workspace = true, features = ["test-utils"] }
+coven-crypto = { workspace = true, features = ["test-utils"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

@@ -38,6 +38,7 @@ crate_order = [
     "coven-crypto",
     "coven-merge",
     "coven-format",
+    "coven-kept-objects",
     "coven-schema",
     "coven-database-base",
     "coven-database-domains",
@@ -277,6 +278,9 @@ task_types = [
     "coven_foundation::files::flush_batch::FlushBatch",
     "coven_foundation::files::flush_batch::BatchFolder",
     "coven_database_owners::database::file_database::CacheReservation",
+    # The objects one setup made of the store's files, until the write that
+    # stores those files here (§20.3).
+    "coven_database_owners::database::file_database::keeping::Objects",
     # What a cache or copy reservation holds while its bytes are written:
     # close's lease and the open store (Appendix C.3, F.4).
     "coven_database_owners::database::file_database::BytesWriting",
@@ -346,6 +350,9 @@ task_types = [
     "coven_sync_files::files::file_read::FileRangeStream",
     "coven_database_domains::files::file_ref::local_file::LocalFileStream",
     "coven_sync_files::files::file_read::FileStream",
+    # One read of a stored file from the folder of the computer that keeps
+    # the store (§20.3).
+    "coven_sync_files::files::file_read::kept::KeptStream",
     # An open file's read position and the read ahead it started, which
     # its stream aborts when dropped.
     "coven_sync_files::files::file_read::FileStreamState",
@@ -532,8 +539,17 @@ task_types = [
     "coven_database_domains::history::write_sources::PreWrite",
     # One read's body, counted in its connection's request totals.
     "coven_storage::object_stream::CountedBody",
-    # One read of an object's file on the computer that keeps the store.
-    "coven_storage::providers::own_computer::object::FileBody",
+    # One object that a staging or a setup makes in the storage folder, with
+    # coven's copy of its bytes, and one that a read opened there, as the
+    # encrypted object or as its file's plaintext (Appendix E.13).
+    "coven_kept_objects::making::NewObject",
+    "coven_kept_objects::making::NewObjectSource",
+    "coven_kept_objects::object::KeptObject",
+    "coven_kept_objects::plain::KeptFileReader",
+    "coven_kept_objects::plain::Open",
+    "coven_kept_objects::plain::PlainBytes",
+    # One read of an object on the computer that keeps the store.
+    "coven_storage::providers::own_computer::object::KeptBody",
     # Where one listing of the store's storage folder is.
     "coven_storage::providers::own_computer::walk::ObjectWalk",
     # One connection between a device and the computer that keeps the store,
@@ -659,6 +675,9 @@ closed_session_types = [
 # The size of the storage folder on the computer that keeps the store, after
 # each change of the folder, for the database that records it (Appendix E.13).
 "coven_foundation::files::kept_storage::KeptStorageSize" = "coven_foundation::files::kept_storage::KeptStorage"
+# Each change of the list of the person's originals that the computer keeping
+# the store can't serve, for the host showing it (api.md E8).
+"coven_kept_objects::findings::OriginalProblemWatch" = "coven_kept_objects::findings::Findings"
 # One input object's reading: every retained input of that object shares it,
 # and the input database keeps its bytes while any does.
 "coven_database_owners::database::input_database::InputRead" = "coven_database_owners::database::input_database::InputDatabase"
@@ -712,6 +731,7 @@ table_macros = [
     "coven_file_removals_tables",
     "coven_cache_tables",
     "coven_local_bytes_tables",
+    "coven_keeping_tables",
     "coven_creations_tables",
     "coven_past_changes_tables",
     "coven_changed_rows_tables",
@@ -1282,6 +1302,17 @@ tables = [
 ]
 
 [[database.domains]]
+name = "keeping the store"
+owner = "coven_database_owners::database::StoreDatabase"
+homes = [
+    "crates/coven-database/base/src/keeping.rs",
+    "crates/coven-schema/src/keeping_schema.rs",
+]
+tables = [
+    "_coven_keeping",
+]
+
+[[database.domains]]
 name = "cache"
 owner = "coven_database_owners::database::StoreDatabase"
 # The pins' triggers on the cache keep the pins table, the cache's schema.
@@ -1475,6 +1506,23 @@ tables = [
 # the store's writer lock makes it, and so does each read-only open, which
 # reads beside that lock (Appendix E.13).
 "crates/coven-foundation/src/files/kept_storage.rs" = ["StorageFolder::new", "KeptStorage::reading"]
+# One per open store: the storage folder's objects with what this computer
+# finds wrong with the person's originals, which the connection, the server
+# and the store's files share. Its file work runs on a blocking task to its
+# end, also once its caller stops waiting (Appendix E.13).
+"crates/coven-kept-objects/src/objects.rs" = [
+    "KeptObjects::new",
+    "KeptObjects::run",
+    # Gives the folder to the parts that write it: the connection, and the
+    # setup that makes it.
+    "KeptObjects::storage",
+    # Opens the person's original for one read or check.
+    "KeptObjects::original",
+]
+"crates/coven-kept-objects/src/findings.rs" = ["Findings::new"]
+# The person's original, at the path the app staged it from and its object's
+# description gives (§20.3).
+"crates/coven-kept-objects/src/description.rs" = ["Description::open_original"]
 # A store's writer, reader or bootstrap lock, taken through the registry.
 "crates/coven-foundation/src/files/lock.rs" = [
     "StoreLock::new",
@@ -1563,7 +1611,9 @@ tables = [
     "StoreDatabase::call",
     "StoreDatabase::start_read",
     "StoreDatabase::close",
-    "StoreDatabase::stage_files",
+    # Gives the folder that the store's lock guards to the parts that the open
+    # makes over the database (§20.3).
+    "StoreDatabase::kept_storage",
 ]
 "crates/coven-database/owners/src/database_live_queries.rs" = ["StoreDatabase::subscribe_reconfigurable"]
 "crates/coven-database/owners/src/database_builder.rs" = [
@@ -1594,7 +1644,7 @@ tables = [
 # connection, authorizer and views it opens it with (§18.3).
 "crates/coven-database/transactions/src/migrations/audience_database.rs" = ["AudienceDatabase::stage"]
 "crates/coven-database/owners/src/file_database.rs" = ["FileDatabase::new"]
-"crates/coven-database/owners/src/file_staging.rs" = ["FileStaging::write"]
+"crates/coven-database/owners/src/file_staging.rs" = ["StoreDatabase::stage_files", "FileStaging::write", "FileStaging::store"]
 # A file's stream opens its local source: a copy in the store's directory,
 # or the user's original, which lives outside it at the path the app staged
 # it from and coven recorded, read back here (§17.9).
@@ -1758,7 +1808,12 @@ tables = [
 # One per open store: what it has applied, which its connections publish and
 # the server of the computer that keeps the store reads (§20.2).
 "crates/coven-sync/history/src/applied_history.rs" = ["AppliedHistory::unread"]
-"crates/coven-sync/files/src/file_read.rs" = ["FileStream::read", "UploadedFile::open"]
+"crates/coven-sync/files/src/file_read.rs" = [
+    "FileStream::read",
+    "UploadedFile::open",
+    # The lock one open file takes for its time.
+    "FilesInner::lock_store",
+]
 # A pin's partial cache file, reopened to go on or checked before it does.
 "crates/coven-sync/files/src/file_read_partial.rs" = ["UploadedFile::open_writer", "UploadedFile::check_partial"]
 # Creates a reserved cache file for a pin or an upload's own copy.
@@ -1958,7 +2013,6 @@ tables = [
     # Resuming a recorded deletion opens the store to finish leaving it (§11.6).
     "CovenBuilder::resume_deletion",
     "CovenBuilder::owners",
-    "OpeningOwners::into_handle",
     "OpeningStore::open",
 ]
 "crates/coven/builder/src/builder_creation.rs" = [
@@ -1967,6 +2021,8 @@ tables = [
     "prepare",
     "undo_blocking",
 ]
+# What the opened store's parts share, as they become its handle.
+"crates/coven/builder/src/builder_handle.rs" = ["OpeningOwners::into_handle"]
 "crates/coven/builder/src/builder_read_only.rs" = ["CovenBuilder::open_read_only"]
 # The app's stores on this device, with the OS keychain it builds once at
 # startup and the platform's network, and what it builds over them.
@@ -2098,7 +2154,10 @@ tables = [
 [capability_factories."crates/coven-foundation/src/files/lock.rs"]
 "StoreLock::kept_storage" = "coven_foundation::files::kept_storage::KeptStorage"
 
-[capability_factories."crates/coven-database/owners/src/database_device.rs"]
+[capability_factories."crates/coven-kept-objects/src/objects.rs"]
+"KeptObjects::storage" = "coven_foundation::files::kept_storage::KeptStorage"
+
+[capability_factories."crates/coven-database/owners/src/database.rs"]
 "StoreDatabase::kept_storage" = "coven_foundation::files::kept_storage::KeptStorage"
 
 [capability_factories."crates/coven-foundation/src/files/atomic_file.rs"]

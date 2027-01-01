@@ -374,6 +374,7 @@ impl DatabaseBuilder {
         coven_foundation::task::operation_step("checking the store's lock");
         // Refuse a directory that is not a store before creating its database.
         coven_foundation::files::verify_lock(&self.directory, &lock)?;
+        let storage = lock.kept_storage();
         // A crash left the files that its loads staged in. Nothing reads them, so
         // one that can't be deleted takes space alone.
         if let Err(error) = self.directory.remove_staging_databases() {
@@ -512,6 +513,7 @@ impl DatabaseBuilder {
                     writer,
                     call,
                     &self.directory,
+                    &storage,
                 )?;
                 let db = &*writer;
                 coven_database_base::pending::forget_causes(db)?;
@@ -623,7 +625,7 @@ impl DatabaseBuilder {
             total = ?(clock.elapsed() - started),
             "opened the database"
         );
-        let storage_size = lock.kept_storage().size();
+        let storage_size = storage.size();
         let store = StoreDatabase {
             observer: observer.clone(),
             closing: Arc::new(lock.closing_guard()),
@@ -651,6 +653,7 @@ impl DatabaseBuilder {
                     write_schema,
                     directory: self.directory,
                     device: settings.device_id,
+                    storage,
                     build: self.build,
                     lock,
                     tests: coven_database_base::store_call::TestRecords::new(),
@@ -775,6 +778,7 @@ impl DatabaseBuilder {
                 observer,
                 lock,
                 write_schema: schema,
+                storage: KeptStorage::reading(&self.directory),
                 directory: self.directory,
                 device: settings.device_id,
                 build: self.build,

@@ -158,11 +158,15 @@ async fn original_facts_survive_reopen_and_are_not_replaced_by_new_disk_metadata
     let metadata = std::fs::metadata(&path).unwrap();
     let prepared = prepare_user_file(&path, &FileLease::for_test().await, |_| {}).await.unwrap();
     let file = db
-        .write_as::<_, _, coven_database_base::DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, coven_database_base::DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database_base::Place::Cloud))
+            },
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     let reference = db.file_ref(file).await.unwrap();
@@ -344,11 +348,15 @@ async fn an_original_deleted_after_its_upload_as_a_read_opens_it_reads_from_stor
     std::fs::write(&path, b"original").unwrap();
     let prepared = prepare_user_file(&path, &FileLease::for_test().await, |_| {}).await.unwrap();
     let file = db
-        .write_as::<_, _, coven_database_base::DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, coven_database_base::DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database_base::Place::Cloud))
+            },
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     let uploading = db.file_ref(file).await.unwrap();

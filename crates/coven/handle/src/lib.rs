@@ -96,6 +96,7 @@ use coven_sync::LastPass;
 use coven_sync::MemberInfo;
 use coven_sync::OperationError;
 use coven_sync::OperationId;
+use coven_sync::OriginalProblemWatch;
 use coven_sync::PendingRecord;
 use coven_sync::PinProgress;
 use coven_sync::RetryAnswer;
@@ -105,6 +106,7 @@ use coven_sync::SyncError;
 use coven_sync::SyncOftenGuard;
 use coven_sync::SyncStatus;
 use coven_sync::TransferLimits;
+use coven_sync::UnavailableOriginal;
 use coven_sync::UploadQueue;
 
 mod handle;

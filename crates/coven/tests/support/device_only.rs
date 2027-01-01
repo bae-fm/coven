@@ -57,11 +57,13 @@ pub(crate) async fn stage(
         prepare_user_file(&path, &coven::FileLease::for_test().await, |_| {}).await.unwrap();
     device
         .handle
-        .write(move |sql| {
-            let file = sql.put_user_file("tracks", prepared, place)?;
-            insert(sql, file)?;
-            Ok::<_, CovenError>(file)
-        })
+        .test_staged_write(
+            move |batch| Ok(batch.put_user_file("tracks", prepared, place)),
+            move |sql, file| {
+                insert(sql, file)?;
+                Ok::<_, CovenError>(file)
+            },
+        )
         .await
         .unwrap()
 }

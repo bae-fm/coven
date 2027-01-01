@@ -214,11 +214,15 @@ async fn originals_are_checked_while_prepared_and_never_under_the_writer() {
     assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
     tokio::time::timeout(
         HANG_GUARD,
-        db.write_as::<_, _, coven_database_base::DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
-            Ok(())
-        }),
+        db.staged_write::<_, _, _, _, coven_database_base::DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database_base::Place::Cloud))
+            },
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
+                Ok(())
+            },
+        ),
     )
     .await
     .expect("a write waited on its original")
@@ -237,11 +241,15 @@ async fn a_user_files_last_reference_forgets_its_original_and_leaves_it() {
     std::fs::write(original.path(), b"original").unwrap();
     let prepared = prepare_user_file(original.path(), &lease().await, |_| {}).await.unwrap();
     let file = db
-        .write_as::<_, _, coven_database_base::DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, coven_database_base::DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database_base::Place::Cloud))
+            },
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     assert_eq!(db.user_file(file).await.unwrap().unwrap().path, original.path());
@@ -273,11 +281,15 @@ async fn an_applied_deletion_forgets_a_users_original_once_no_reset_can_undo_it(
     std::fs::write(original.path(), b"original").unwrap();
     let prepared = prepare_user_file(original.path(), &lease().await, |_| {}).await.unwrap();
     let file = a
-        .write_as::<_, _, coven_database_base::DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, coven_database_base::DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database_base::Place::Cloud))
+            },
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     for write in records(&a) {
@@ -327,24 +339,18 @@ async fn the_wrong_kind_or_an_undeclared_namespace_fails() {
         ("files", true, Some(Provenance::AppProvided)),
     ] {
         let prepared = prepare_user_file(original.path(), &lease().await, |_| {}).await.unwrap();
-        // A user's original is checked in the write, app bytes as staged.
-        let error = if user {
-            db.write(move |sql| {
-                let file =
-                    sql.put_user_file(namespace, prepared, coven_database_base::Place::Cloud)?;
-                sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
-                Ok(())
-            })
-            .await
-            .unwrap_err()
-        } else {
-            db.stage_files::<_, _, coven_database_base::DbError>(move |batch| {
-                Ok(batch.put_file(namespace, b"bytes".to_vec(), coven_database_base::Place::Cloud))
+        let error = db
+            .stage_files::<_, _, coven_database_base::DbError>(move |batch| {
+                let place = coven_database_base::Place::Cloud;
+                Ok(if user {
+                    batch.put_user_file(namespace, prepared, place)
+                } else {
+                    batch.put_file(namespace, b"bytes".to_vec(), place)
+                })
             })
             .await
             .map(drop)
-            .unwrap_err()
-        };
+            .unwrap_err();
         match expected {
             None => assert!(
                 matches!(&error, DbError::UndeclaredNamespace { namespace: n } if n == namespace),

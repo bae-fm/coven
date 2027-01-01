@@ -2,7 +2,7 @@
 
 use coven_database::{DbError, LocalFileError};
 use coven_foundation::{
-    files::{FileError, StoreLockError},
+    files::{FileError, OriginalProblem, StoreLockError},
     id_source::{DeviceId, FileId},
 };
 use coven_storage::StorageError;
@@ -25,6 +25,17 @@ pub enum FileReadError {
         id: String,
         /// The device that uploaded it.
         device: DeviceId,
+    },
+    /// The file is its person's original on the computer that keeps the store,
+    /// and that computer can't read it now (§20.3).
+    #[error("the original of file {id} is unavailable on device {device:?}: {problem}")]
+    OriginalUnavailable {
+        /// The file's id.
+        id: String,
+        /// The device that staged it.
+        device: DeviceId,
+        /// What is wrong with the original.
+        problem: OriginalProblem,
     },
     /// The file is only on one device, and nothing waits for it (§17.2). A
     /// read, a device-only call's download among them, returns it only for
@@ -167,6 +178,23 @@ impl From<DbError> for FileReadError {
     }
 }
 impl FileReadError {
+    /// A request for the stored bytes of `file`, at `location`, failed with
+    /// `error`.
+    pub(crate) fn of_stored(
+        file: &coven_database::FileRef,
+        location: &coven_database::FileLocation,
+        error: StorageError,
+    ) -> Self {
+        match error.failure() {
+            coven_storage::StorageFailure::Original(problem) => Self::OriginalUnavailable {
+                id: file.id().to_string(),
+                device: location.uploader(),
+                problem,
+            },
+            _ => error.into(),
+        }
+    }
+
     /// A chunk of file `id` that did not seal or open. An authentication
     /// failure keeps its crypto error. A chunk length outside the header's
     /// layout is the layout's disagreement, which the comparison states.

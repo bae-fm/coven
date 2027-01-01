@@ -2010,6 +2010,14 @@ pub enum DbError {
     NotThisDevice { file: FileId },
     /// The file to move is in the cloud already (§17.3).
     NotDeviceOnlyHere { file: FileId },
+    /// This computer keeps the store, so the file is here already, as the
+    /// person's original or in the storage folder (§20.3): one to move, pin,
+    /// or make device-only.
+    StoredHere { file: FileId },
+    /// The write takes files that were staged before this computer became the
+    /// one that keeps the store, so their objects were never made (§20.3).
+    /// Staging them again makes them.
+    StagedBeforeSetup,
     /// The file to move is in a move already, moving or failed, which `id`
     /// names: a file is in one move at a time, and the app cancels a failed
     /// move to move its files again (§17.3).
@@ -2038,6 +2046,9 @@ pub enum DbError {
     CopyPathTaken { path: PathBuf },
     /// Reading or keeping file bytes failed (E3).
     Disk(FileError),
+    /// The storage folder of the store that this computer keeps failed while an
+    /// object was made or removed there, such as one that is missing (§20.3).
+    StorageFolder(Box<dyn std::error::Error + Send + Sync>),
     /// A write queueing a file's upload, as staging for the cloud or a move
     /// does, could not create the file's random key (§17.3).
     FileKey(CryptoError),
@@ -2161,7 +2172,8 @@ pub enum DbError {
 
 impl DbError {
     /// Whether the disk under the store caused this failure: its files could
-    /// not be read or kept (`Disk`), or SQLite found the disk full, failing,
+    /// not be read or kept (`Disk`), the storage folder that this computer keeps
+    /// failed (`StorageFolder`), or SQLite found the disk full, failing,
     /// read-only or damaged. Any other failure is not the disk's. A failure
     /// that wraps another counts as the wrapped one: a snapshot's body
     /// (`SnapshotError::Body`), a fill's SQL (`FillFailed`), the operation beside a failed rollback or a
@@ -3834,7 +3846,7 @@ fn tables() -> Vec<SyncedTable> {
 /// while the app stages.
 pub struct WriteBatch<'a> { /* private fields */ }
 
-/// App bytes staged before the write that puts them in rows, with what the
+/// Files staged before the write that puts them in rows, with what the
 /// staging's batch returned (§17.3, E3). It holds nothing close waits for:
 /// dropped without a write, or after the store closes, its copies are
 /// removed by the next write or open.
@@ -3884,7 +3896,9 @@ impl PreparedUserFile {
     pub fn modified_at(&self) -> SystemTime;
 }
 
-/// Where a staged file is to be, app bytes or a user's original (§17.3).
+/// Where a staged file is to be, app bytes or a user's original (§17.3). On the
+/// computer that keeps the store each staged file is stored, whichever place
+/// the app names (§20.3).
 pub enum Place {
     /// On this device only, with no upload.
     DeviceOnly,
@@ -3941,14 +3955,18 @@ impl CovenHandle {
         R: Send + 'static,
         E: WriteFailure + Send + 'static;
 
-    /// Stages app bytes for a write that puts them in rows (§17.3): `stage`
-    /// stages each file and returns what that write needs, such as the ids
-    /// staging gave them, and the write takes it with `put_staged`. The bytes
-    /// are streamed to coven's own copies, synced and flushed before this
-    /// returns; close waits for staging and its cleanup, including
-    /// cancellation, but not for the staged files it returns. An undeclared
-    /// namespace fails with `UndeclaredNamespace`, a user one with
-    /// `NamespaceKind`; a failed copy or flush removes what it wrote.
+    /// Stages app bytes and users' originals for a write that puts them in
+    /// rows (§17.3): `stage` stages each file and returns what that write
+    /// needs, such as the ids staging gave them, and the write takes it with
+    /// `put_staged`. App bytes are streamed to coven's own copies, synced and
+    /// flushed before this returns; an original is not read. On the computer
+    /// that keeps the store coven makes an encrypted object of app bytes and a
+    /// description of an original in the storage folder instead, and needs no
+    /// connection for it (§20.3). Close waits for staging and its cleanup,
+    /// including cancellation, but not for the staged files it returns. An
+    /// undeclared namespace fails with `UndeclaredNamespace`, and one of the
+    /// other kind with `NamespaceKind`; a failed copy or flush removes what it
+    /// wrote.
     pub async fn stage_files<F, T, E>(&self, stage: F) -> Result<StagedFiles<T>, E>
     where
         F: FnOnce(&mut WriteBatch<'_>) -> Result<T, E> + Send + 'static,
@@ -3964,6 +3982,16 @@ impl WriteBatch<'_> {
     /// device only; for `Place::Cloud` it also queues the upload, which
     /// switches the record to the cloud when it completes (§17.3).
     pub fn put_file(&mut self, namespace: &str, bytes: impl Into<FileSource>, place: Place)
+        -> FileId;
+
+    /// Stages a user's original, read whole once already, as a new file in a
+    /// user namespace and returns its id for a row to reference. The write
+    /// that takes it makes the file's record, on this device only, and for the
+    /// cloud queues its upload. Coven records the original's path, size,
+    /// modification time and the hashes its read found, which its upload
+    /// checks, now or when the file moves to the cloud; it never changes the
+    /// original, nor reads it here (§17.1, §17.3).
+    pub fn put_user_file(&mut self, namespace: &str, original: PreparedUserFile, place: Place)
         -> FileId;
 }
 
@@ -4017,21 +4045,12 @@ impl CovenWrite<'_> {
     /// Puts files `stage_files` staged into this write and returns what its
     /// batch returned, such as their ids, for this write's rows to reference
     /// (§17.3). The write makes each file's record, in the audience of the
-    /// rows that name it, and queues its upload for the cloud. Files another
-    /// open store staged, or this one before it closed, fail with
-    /// `PreparedElsewhere`.
+    /// rows that name it, and queues its upload for the cloud; on the computer
+    /// that keeps the store the record is a stored file's, and nothing uploads
+    /// (§20.3). Files another open store staged, or this one before it closed,
+    /// fail with `PreparedElsewhere`, and files staged before this computer
+    /// became the one that keeps the store with `StagedBeforeSetup`.
     pub fn put_staged<T>(&self, staged: StagedFiles<T>) -> Result<T, DbError>;
-
-    /// Stages a user's original, read whole once already, as a new file in a
-    /// user namespace and returns its id for a row to reference: on this
-    /// device only, or for the cloud, with its upload queued. Coven records
-    /// the original's path, size, modification time and the hashes its read
-    /// found, which its upload checks, now or when the file moves to the
-    /// cloud; it never changes the original, nor reads it here (§17.1,
-    /// §17.3). An undeclared namespace fails with `UndeclaredNamespace`, an
-    /// app one with `NamespaceKind`.
-    pub fn put_user_file(&self, namespace: &str, original: PreparedUserFile, place: Place)
-        -> Result<FileId, DbError>;
 
     /// Stages a new file over an existing file's bytes, for a row in any
     /// audience, and returns its id for that row to reference. The write
@@ -4055,7 +4074,9 @@ impl CovenWrite<'_> {
     /// the move before a changed byte is sent, and the move's record says
     /// which until the app cancels it. `coven_moves` lists the move's files
     /// with its state from this write on, a failed move's too, until a
-    /// switch or a cancel ends it (E4).
+    /// switch or a cancel ends it (E4). On the computer that keeps the store a
+    /// stored file is there already, and the move fails with `StoredHere`
+    /// (§20.3).
     pub fn move_to_cloud(&self, files: Vec<MoveFile>) -> Result<MoveId, DbError>;
 
     /// Cancels a move, failed or still moving: every file stays on this
@@ -4234,9 +4255,15 @@ let note_id = UuidText(Uuid::now_v7());
 let attachment_id = UuidText(Uuid::now_v7());
 let prepared = prepare_user_file(&path, &lease, |read| show_progress(read)).await?;
 
+let staged = handle
+    .stage_files(move |batch| {
+        Ok::<_, CovenError>(batch.put_user_file("attachments", prepared, Place::Cloud))
+    })
+    .await?;
+
 let file = handle
     .write(move |sql| {
-        let file = sql.put_user_file("attachments", prepared, Place::Cloud)?;
+        let file = sql.put_staged(staged)?;
         sql.execute(
             "INSERT INTO notes (id, title, audience) VALUES (?1, ?2, ?3)",
             (&note_id, "Paint colors", Audience::Store),
@@ -4250,7 +4277,7 @@ let file = handle
     .await?;
 ```
 
-App bytes are staged first, outside the write, which puts them in its rows:
+App bytes are staged the same way:
 
 ```rust
 let staged = handle
@@ -4269,9 +4296,14 @@ Staging on this device only, then moving to the cloud as one move:
 
 ```rust
 let prepared = prepare_user_file(&path, &lease, |read| show_progress(read)).await?;
+let staged = handle
+    .stage_files(move |batch| {
+        Ok::<_, CovenError>(batch.put_user_file("attachments", prepared, Place::DeviceOnly))
+    })
+    .await?;
 let file = handle
     .write(move |sql| {
-        let file = sql.put_user_file("attachments", prepared, Place::DeviceOnly)?;
+        let file = sql.put_staged(staged)?;
         sql.execute(
             "INSERT INTO attachments (id, note_id, title, file) VALUES (?1, ?2, ?3, ?4)",
             (&attachment_id, &note_id, "Swatches", file),
@@ -4608,8 +4640,8 @@ let moved = handle
 | | `coordinates` | where it is (format.md D12): stored at a location with its key, or on one device only; read the device with `coven_file_device` |
 | | `namespace` | its namespace, which fixes its kind |
 | `coven_file_reads`: each file this device has a record of, with where a read on this device takes its bytes from ([§17.7](coven.md#177-reading-a-file)), by its record | `file` | the file's id, as in `coven_files` |
-| | `source` | `stored` for a stored file, which a read takes from the cache or storage; `here` for a file on this device only, which a read takes from its original or coven's copy; NULL for a file on another device only, which a read here fails with `DeviceOnly` |
-| `coven_user_files`: each user original this device records, while its file's record exists here and doesn't put the file on another device only ([§17.3](coven.md#173-staging-a-file)) | `file` | the file's id, as in `coven_files` |
+| | `source` | `stored` for a stored file, which a read takes from the cache or storage; `stored_here` for a stored file on the computer that keeps the store, which a read takes from the person's original or the storage folder ([§20.3](coven.md#203-where-a-store-lives)); `here` for a file on this device only, which a read takes from its original or coven's copy; NULL for a file on another device only, which a read here fails with `DeviceOnly` |
+| `coven_user_files`: each user original this device records, while its file's record exists here and doesn't put the file on another device only ([§17.3](coven.md#173-staging-a-file)). On the computer that keeps the store it has the files that this installation staged or stored at setup. A file from before a reset or a restore in place, and another device's new file over an original here, have no row and still read from the original ([§20.3](coven.md#203-where-a-store-lives)): their path is in the storage folder, which no SQL reads | `file` | the file's id, as in `coven_files` |
 | | `path` | the original's path as the operating system's bytes, which coven never changes: on Unix its own, on Windows its UTF-16 in WTF-8, as `path_bytes` gives them; show it with `coven_path_text`, and turn it back into a path with `path_from_bytes` |
 | | `size` | its size in bytes, recorded when it was staged |
 | | `modified_seconds` | its modification time when it was staged, exactly as coven records it and checks the original against, in two parts: whole seconds since the Unix epoch, rounded down, so negative before 1970 |
@@ -6622,6 +6654,9 @@ pub enum StorageFailure {
     /// The bucket, folder or zone is absent, or the storage folder of a store
     /// that this computer keeps.
     ContainerNotFound,
+    /// The computer that keeps the store makes the object from its person's
+    /// original, and the original is missing, changed or unreadable (§20.3).
+    Original(OriginalProblem),
     /// The S3 endpoint or signing region is wrong.
     RegionMismatch,
     /// Every member reaches the whole location (a Dropbox shared folder, a
@@ -8645,6 +8680,13 @@ while let Some(changes) = watch.next().await {
   query to show each file's state, and takes byte progress from the call.
   A copy leaves the placed view when the switch commits or its reservation
   ends. A failure or a cancel before the switch removes everything the call made.
+- On the computer that keeps the store, each stored file is there already, as the
+  person's original or in the storage folder
+  ([§20.3](coven.md#203-where-a-store-lives)). Reads and status use those, with
+  no connection and no cache, and `coven_file_reads` gives the files as
+  `stored_here`. `prepare_pin`, `pin`, `prepare_device_only` and `move_to_cloud`
+  (E3) fail with `DbError::StoredHere`. `original_problems` lists the person's
+  originals that are missing, changed or unreadable.
 
 Ana pins an album and one song cannot be downloaded. The song's reason is in
 `pending()`; pin progress still counts the files and bytes kept. There is no
@@ -8738,7 +8780,8 @@ impl CovenHandle {
     /// The file's status as its record now stands (§17.6): one this device
     /// uploads is judged locally, and one on a device only with no upload,
     /// this one or another, from its record, both with no storage request; a
-    /// stored one by reading its fixed path's metadata. Network failures and denied access are errors,
+    /// stored one by reading its fixed path's metadata, on the computer that
+    /// keeps the store from the storage folder. Network failures and denied access are errors,
     /// not Missing; an object at the fixed path of any size but the file's
     /// complete one is `Integrity`.
     pub async fn file_status(&self, file: &FileRef) -> Result<FileStatus, FileReadError>;
@@ -8767,8 +8810,24 @@ impl CovenHandle {
     ) -> Result<FileStream, FileReadError>;
 
     /// The path, size and modification time coven recorded for a file's
-    /// user original on this device, or `None` when it has none.
+    /// user original on this device, or `None` when it has none. On the
+    /// computer that keeps the store a reset and a restore in place drop what
+    /// was recorded, and the file still reads from its original (§20.3).
     pub async fn user_file(&self, file: FileId) -> Result<Option<UserFile>, DbError>;
+
+    /// The person's originals that this computer, which keeps the store, can't
+    /// serve, by path (§20.3): what opening, requests and reads found since
+    /// the store opened. Empty on another device. Checks nothing now.
+    pub async fn original_problems(&self) -> Result<Vec<UnavailableOriginal>, DbError>;
+
+    /// Checks each original on that list again, its size and modification time
+    /// and the chunks that failed, and returns the list as it then stands.
+    /// Takes places of the app's `FileBudget` (E1), one at a time.
+    pub async fn check_originals(&self) -> Result<Vec<UnavailableOriginal>, DbError>;
+
+    /// A watch on that list: `changed` returns once the list differs from when
+    /// the watch was made or last returned, and `false` once the store closes.
+    pub fn watch_original_problems(&self) -> OriginalProblemWatch;
 
     /// Downloads cloud files to the paths named under `folder`, for a write
     /// to switch them all to device-only on this device with
@@ -8888,6 +8947,37 @@ impl CovenHandle {
     /// file updates when coven last read it, and the query does not run
     /// again for that.
     pub fn subscribe_local_bytes(&self) -> LiveQuery<LocalBytes, CovenError>;
+}
+
+/// A person's original that the computer keeping the store can't serve (§20.3).
+pub struct UnavailableOriginal {
+    /// Where the original was when it was staged.
+    pub path: PathBuf,
+    /// What is wrong with it.
+    pub problem: OriginalProblem,
+    /// This device's files over it: none when only other devices' records, as
+    /// of a circle this computer isn't in, name its object.
+    pub files: Vec<FileId>,
+}
+
+/// What is wrong with an original that an object is made from (§17.6, §20.3).
+pub enum OriginalProblem {
+    /// No file is at its path, as with a drive that is unplugged.
+    Missing,
+    /// Its size, its modification time or a chunk's bytes differ from what its
+    /// staging recorded.
+    Changed,
+    /// The operating system refuses coven the file.
+    PermissionDenied,
+    /// The disk failed in another way.
+    Unreadable,
+}
+
+/// Tells when the list of unavailable originals changes.
+pub struct OriginalProblemWatch { /* private fields */ }
+
+impl OriginalProblemWatch {
+    pub async fn changed(&mut self) -> bool;
 }
 
 /// What a store keeps on this device, in bytes on disk (§17.8, §19.3).
@@ -9076,6 +9166,10 @@ pub enum FileMissingReason {
     /// failed: its original is missing, or coven's copy fails its check; its
     /// upload retries (§17.3, §17.9). A changed original fails its move.
     Source(FileSourceFailure),
+    /// The computer that keeps the store has the file as its person's
+    /// original, and can't read it now (§20.3). The file is available again
+    /// once the original is back as it was.
+    Original(OriginalProblem),
 }
 
 impl<M: FilesMode> FileStream<M> {
@@ -9134,6 +9228,10 @@ pub enum FileReadError {
     /// Storage confirms nothing at the path the file's record names: the
     /// provider lost it (§17.6). Its pending reason is `FileUnavailable(Lost)`.
     Missing { id: String, device: DeviceId },
+    /// The file is its person's original on the computer that keeps the store,
+    /// and that computer can't read it now (§20.3): `device` staged it. Its
+    /// pending reason is `FileUnavailable(Original)`.
+    OriginalUnavailable { id: String, device: DeviceId, problem: OriginalProblem },
     /// The file is only on one device, and nothing waits for it (§17.2). A
     /// read, a download of `prepare_device_only` among them, returns it only
     /// for a file on another device, since this device keeps the bytes of

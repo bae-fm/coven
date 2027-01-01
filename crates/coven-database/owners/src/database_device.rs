@@ -8,10 +8,12 @@ use coven_foundation::locks::read_unpoisoned;
 
 impl StoreDatabase {
     /// Commit carried provider cleanup with the replacement notice before
-    /// publication. A resumed bootstrap cannot import the same work twice.
+    /// publication, and that this computer keeps the store, when the replaced
+    /// installation did (`keeps`, §20.3). A resumed bootstrap cannot import the same work twice.
     pub async fn record_device_reset<P: PendingValue>(
         &self,
         reset: DeviceReset,
+        keeps: bool,
         operations: Vec<NewOperation>,
         provider_access: Vec<ProviderAccessChange>,
     ) -> Result<(), DbError> {
@@ -20,6 +22,9 @@ impl StoreDatabase {
                 writer.transaction(|db| {
                     if coven_database_base::device_reset::read(db)? == Some(reset) {
                         return Ok(());
+                    }
+                    if keeps {
+                        coven_database_base::keeping::begin(db)?;
                     }
                     for operation in &operations {
                         coven_database_domains::sending::operation::insert(db, operation)?;
@@ -40,14 +45,6 @@ impl StoreDatabase {
     pub(crate) fn local_device(&self) -> Result<coven_foundation::id_source::DeviceId, DbError> {
         let guard = read_unpoisoned(&self.inner);
         Ok(guard.as_ref().ok_or(DbError::StoreClosed)?.access.device)
-    }
-
-    /// The folder of the store's storage, which exists on disk only when this
-    /// computer keeps the store (§20.3). The writer lock this
-    /// database holds is the folder's too.
-    pub fn kept_storage(&self) -> Result<coven_foundation::files::KeptStorage, DbError> {
-        let inner = read_unpoisoned(&self.inner);
-        Ok(inner.as_ref().ok_or(DbError::StoreClosed)?.access.lock.kept_storage())
     }
 
     /// Store members and every device they registered, from the committed

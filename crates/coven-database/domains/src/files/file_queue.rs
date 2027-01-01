@@ -15,6 +15,7 @@ use std::time::SystemTime;
 
 /// Where a staged file's bytes are until its upload: coven's copy of the
 /// app's bytes, or the user's original as coven records it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StagedSource {
     /// A copy coven staged.
     Copy(StagedName),
@@ -254,7 +255,6 @@ pub fn abandoned(db: &StoreSql) -> Result<Vec<FileUpload>, DbError> {
 }
 
 /// Every queued upload, those no file waits for included, oldest first.
-#[cfg(any(test, feature = "test-utils"))]
 pub fn read_all(db: &StoreSql) -> Result<Vec<FileUpload>, DbError> {
     let rows = db.query(
         "SELECT u.id,u.location,u.size,u.hash,u.queued_at,u.session,u.bytes_confirmed,
@@ -741,6 +741,19 @@ pub fn record_session(
     )?)
 }
 
+/// The files whose records here name the object `object` of `device`.
+pub fn stored_at(
+    db: &StoreSql,
+    device: DeviceId,
+    object: ObjectId,
+) -> Result<Vec<FileId>, DbError> {
+    Ok(db.query(
+        "SELECT file FROM _coven_stored_files WHERE device=?1 AND object=?2 ORDER BY file",
+        (device, object),
+        |r| r.get(0),
+    )?)
+}
+
 /// Mark an upload's bytes stored: its move switches it with the rest.
 pub fn stored(db: &StoreSql, upload: i64) -> Result<(), DbError> {
     db.execute("UPDATE _coven_file_uploads SET stored=1 WHERE id=?1", [upload])?;
@@ -862,6 +875,11 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
             "INSERT INTO _coven_copy_chunks(path,chunk,hash) VALUES{values}",
             "2-ROW",
         ) => Some("the queued files' rows are the statement's own values"),
+        (
+            "file_queue.rs",
+            "SELECT u.id,u.location,u.size,u.hash,u.queued_at,u.session,u.bytes_confirmed, u.bytes_total,r.failures,r.not_before,r.wait,u.move,u.stored,u.holds FROM _coven_file_uploads AS u LEFT JOIN _coven_retries AS r ON r.upload=u.id ORDER BY u.id",
+            "u",
+        ) => Some("the setup of a computer that keeps its store ends every upload once"),
         _ => None,
     }
 }

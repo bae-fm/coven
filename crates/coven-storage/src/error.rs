@@ -133,6 +133,11 @@ pub enum StorageFailure {
     File,
     /// This installation has no member keys in custody.
     MemberKeysMissing,
+    /// The object is made from a person's own file on the computer that keeps
+    /// the store, and that computer can't read the file as the store recorded
+    /// it (§20.3). The object isn't lost: its bytes are there again once the
+    /// file is.
+    Original(coven_foundation::files::OriginalProblem),
     /// Coven's work for the request panicked: a bug, which the caller
     /// reports (E15). `StorageError::Bug` carries it.
     Bug,

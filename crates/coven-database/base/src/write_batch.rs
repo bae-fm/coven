@@ -1,11 +1,12 @@
-//! The app bytes one staging writes to coven's copies of them, each file
-//! given its new id (§17.2).
+//! The files of one staging (§17.2): app bytes, which coven writes to a copy
+//! of its own, and users' originals, each given its new id.
 
+use crate::{PreparedUserFile, Provenance};
 use coven_foundation::id_source::{FileId, IdSource};
 use std::pin::Pin;
 use tokio::io::AsyncRead;
 
-/// App bytes to stage, before the write that puts them in rows; a failure
+/// Files to stage, before the write that puts them in rows; a failure
 /// discards all of them. Each staged file gets a new id from the store's id
 /// source, which the batch borrows while the app stages; the write's SQL
 /// puts the id in the rows that reference the file.
@@ -30,14 +31,33 @@ pub struct BatchFile {
     pub id: FileId,
     /// The namespace the file is of.
     pub namespace: String,
-    /// Where the file's bytes come from.
-    pub source: FileSource,
+    /// Where the file's bytes are.
+    pub source: BatchSource,
     /// Where the file is to be.
     pub place: Place,
 }
 
+/// Where the bytes of a file to stage are.
+pub enum BatchSource {
+    /// App bytes, for a copy of coven's own.
+    App(FileSource),
+    /// A user's original, read whole once already, which stays where it is.
+    User(PreparedUserFile),
+}
+
+impl BatchSource {
+    /// The kind of namespace a file of these bytes is in.
+    pub fn provenance(&self) -> Provenance {
+        match self {
+            Self::App(_) => Provenance::AppProvided,
+            Self::User(_) => Provenance::UserProvided,
+        }
+    }
+}
+
 /// Where a staged file is to be: on this device only, or uploaded to the
-/// cloud (§17.3).
+/// cloud (§17.3). On the computer that keeps the store, a staged file is
+/// stored at once, whichever of these the app names (§20.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     /// On this device only, with no upload.
@@ -72,13 +92,25 @@ impl<'a> WriteBatch<'a> {
         bytes: impl Into<FileSource>,
         place: Place,
     ) -> FileId {
+        self.put(namespace, BatchSource::App(bytes.into()), place)
+    }
+
+    /// Stage a user's original, read whole once already by
+    /// `prepare_user_file`, as a new file in a user namespace: on this device
+    /// only, or for the cloud. Coven keeps no copy of it. Returns the file's
+    /// id for a row to reference.
+    pub fn put_user_file(
+        &mut self,
+        namespace: &str,
+        original: PreparedUserFile,
+        place: Place,
+    ) -> FileId {
+        self.put(namespace, BatchSource::User(original), place)
+    }
+
+    fn put(&mut self, namespace: &str, source: BatchSource, place: Place) -> FileId {
         let id = FileId(self.ids.new_id());
-        self.files.push(BatchFile {
-            id,
-            namespace: namespace.to_owned(),
-            source: bytes.into(),
-            place,
-        });
+        self.files.push(BatchFile { id, namespace: namespace.to_owned(), source, place });
         id
     }
 }

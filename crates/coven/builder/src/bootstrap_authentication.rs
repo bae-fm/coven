@@ -158,7 +158,7 @@ pub(super) async fn join_sign_in(
 pub(super) fn provider_auth(
     data: &ConnectionCredentials,
     custody: &SignInCustody,
-    storage: KeptStorage,
+    objects: KeptObjects,
     introduction: SessionIntroduction,
 ) -> Result<ProviderAuth, BootstrapError> {
     Ok(match (&data.credentials, custody) {
@@ -171,7 +171,7 @@ pub(super) fn provider_auth(
         (StorageCredentials::S3(keys), SignInCustody::None) => ProviderAuth::S3(keys.clone()),
         (StorageCredentials::CloudKit, SignInCustody::None) => ProviderAuth::CloudKit,
         (StorageCredentials::OwnComputer(access), SignInCustody::None) => {
-            ProviderAuth::own_computer(access.clone(), storage, Arc::new(introduction))
+            ProviderAuth::own_computer(access.clone(), objects, Arc::new(introduction))
         }
         _ => {
             return Err(SyncError::from(
@@ -185,11 +185,11 @@ pub(super) fn provider_auth(
 
 /// Connect to the location `data` names as the device of `introduction`,
 /// replacing the location with the label its provider gives it (§20.2). A
-/// store that this computer keeps is in the folder `kept`, and another
+/// store that this computer keeps is in the folder of `objects`, and another
 /// computer that keeps it hears the introduction.
 pub(super) async fn connect_storage(
     builder: &mut CovenBuilder,
-    kept: KeptStorage,
+    objects: KeptObjects,
     data: &mut ConnectionCredentials,
     sign_in: &SignInCustody,
     introduction: SessionIntroduction,
@@ -200,7 +200,7 @@ pub(super) async fn connect_storage(
     data.location = crate::label_location(
         builder.connector().as_ref(),
         data.location.clone(),
-        provider_auth(data, sign_in, kept.clone(), introduction.clone())?,
+        provider_auth(data, sign_in, objects.clone(), introduction.clone())?,
         waits.clone(),
     )
     .await
@@ -209,7 +209,7 @@ pub(super) async fn connect_storage(
         .connector()
         .connect(
             data.location.clone(),
-            provider_auth(data, sign_in, kept, introduction)?,
+            provider_auth(data, sign_in, objects, introduction)?,
             device,
             state.clone(),
             waits.clone(),

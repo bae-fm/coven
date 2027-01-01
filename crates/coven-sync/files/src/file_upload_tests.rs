@@ -428,12 +428,15 @@ async fn an_upload_no_file_waits_for_is_retired_unsent(provenance: Provenance) {
                     .unwrap();
             let file = f
                 .database
-                .write_as::<_, _, coven_database::DbError>(move |sql| {
-                    let file =
-                        sql.put_user_file("files", prepared, coven_database::Place::Cloud)?;
-                    sql.execute("UPDATE files SET file=?1 WHERE id='old'", [file])?;
-                    Ok(file)
-                })
+                .staged_write::<_, _, _, _, coven_database::DbError>(
+                    move |batch| {
+                        Ok(batch.put_user_file("files", prepared, coven_database::Place::Cloud))
+                    },
+                    move |sql, file| {
+                        sql.execute("UPDATE files SET file=?1 WHERE id='old'", [file])?;
+                        Ok(file)
+                    },
+                )
                 .await
                 .unwrap();
             f.database.file_ref(file).await.unwrap()
@@ -928,4 +931,68 @@ async fn an_upload_holds_one_place_while_it_sends() {
     drop(guard);
     assert_eq!((watch.holding(), watch.most_holding(), watch.leased()), (0, 1, 0));
     f.close().await;
+}
+
+/// On the computer that keeps a store, the object that coven makes from an
+/// original is byte for byte the one that an upload of the same original
+/// stored under the same key and path, whole and by ranges (§20.3).
+async fn a_described_original_gives_the_uploaded_object(length: usize) {
+    let f = Fixture::new(Provenance::UserProvided).await;
+    let bytes: Vec<u8> = (0..length).map(|at| (at / 1000) as u8 ^ at as u8).collect();
+    let original = f.root.path().join("track");
+    std::fs::write(&original, &bytes).unwrap();
+    let prepared =
+        coven_database::prepare_user_file(&original, &FileLease::for_test().await, |_| {})
+            .await
+            .unwrap();
+    let file = f.original_at("track", &original).await;
+    f.drain().await;
+    let file = f.database.file_ref(file.id()).await.unwrap();
+    let path = f.path(&file);
+    let uploaded = f.storage.read(&path).await.unwrap();
+    let size = uploaded.len() as u64;
+
+    let folder = f.database.kept_storage().unwrap();
+    folder.create().unwrap();
+    let described = coven_kept_objects::NewObject::new(
+        path.clone(),
+        f.location(&file).await.reference().unwrap().key,
+        prepared.hashes.chunks().to_vec(),
+        coven_kept_objects::NewObjectSource::Original(prepared.original),
+    );
+    let damaged =
+        coven_kept_objects::make_objects(&folder, &f.clock, f.ids.as_ref(), &[described]).unwrap();
+    assert!(damaged.is_empty());
+    let objects = coven_kept_objects::KeptObjects::new(
+        folder,
+        coven_foundation::files::FileBudget::for_test(),
+    );
+    let object = std::sync::Arc::new(objects.open(&path).await.unwrap().unwrap());
+    assert!(object.original().is_some());
+    assert_eq!(object.size(), size);
+    // The whole, and ranges that start and end in the header, inside a chunk,
+    // and at the edges of one.
+    let edge = (11 + CHUNK + 16) as u64;
+    for (start, end) in
+        [(0, size), (0, 5), (3, 12), (12, 40), (edge - 1, edge + 1), (edge, size), (edge + 9, size)]
+    {
+        let end = end.min(size);
+        let mut served = Vec::new();
+        while start + (served.len() as u64) < end {
+            served.extend(objects.read(&object, start + served.len() as u64, end).await.unwrap());
+        }
+        let expected = uploaded.get(start as usize..end as usize).unwrap_or_default();
+        assert!(served == expected, "{start}..{end} differs");
+    }
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_described_original_gives_the_uploaded_object;
+    an_empty_original_gives_the_uploaded_object(0);
+    an_original_of_one_byte_gives_the_uploaded_object(1);
+    an_original_of_one_chunk_gives_the_uploaded_object(CHUNK);
+    an_original_of_a_chunk_and_a_byte_gives_the_uploaded_object(CHUNK + 1);
+    an_original_longer_than_a_read_gives_the_uploaded_object(20 * CHUNK + 5);
 }

@@ -9,6 +9,23 @@ impl CovenHandle {
     pub async fn file_status(&self, file: &FileRef) -> Result<FileStatus, FileReadError> {
         self.files.file_status(file).await
     }
+    /// The person's originals that this computer, which keeps the store, can't
+    /// serve, by path (§20.3): what opening, requests and reads found since
+    /// the store opened. Empty on another device. Checks nothing now.
+    pub async fn original_problems(&self) -> Result<Vec<UnavailableOriginal>, DbError> {
+        self.files.original_problems().await
+    }
+    /// Checks each original on that list again, its size and modification time
+    /// and the chunks that failed, and returns the list as it then stands.
+    /// Takes places of the app's `FileBudget` (E1), one at a time.
+    pub async fn check_originals(&self) -> Result<Vec<UnavailableOriginal>, DbError> {
+        self.files.check_originals().await
+    }
+    /// A watch on that list: `changed` returns once the list differs from when
+    /// the watch was made or last returned, and `false` once the store closes.
+    pub fn watch_original_problems(&self) -> OriginalProblemWatch {
+        self.files.watch_original_problems()
+    }
     /// Prepares keeping stored files whole on this device regardless of the
     /// cache budget, which pinned bytes don't count toward (§17.8): downloads what each lacks into a whole copy,
     /// checked against its content hash, and pins nothing; a write commits

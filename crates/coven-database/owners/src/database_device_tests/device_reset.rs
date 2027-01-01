@@ -11,9 +11,14 @@ async fn the_device_reset_follow_delivers_the_recorded_notice() {
     let mut notice = db.subscribe_device_reset::<DbError>();
     assert_eq!(next(&mut notice).await, None);
     let reset = DeviceReset { old_device: DeviceId(1), new_device: DeviceId(2) };
-    db.record_device_reset::<crate::test_support::pending::Record>(reset, Vec::new(), Vec::new())
-        .await
-        .unwrap();
+    db.record_device_reset::<crate::test_support::pending::Record>(
+        reset,
+        false,
+        Vec::new(),
+        Vec::new(),
+    )
+    .await
+    .unwrap();
     assert_eq!(next(&mut notice).await, Some(reset));
     assert_eq!(db.device_reset().await.unwrap(), Some(reset));
     db.close().await.unwrap();

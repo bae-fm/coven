@@ -224,14 +224,20 @@ impl<M: FilesMode> FilesInner<M> {
             (Stored, FileReadError::Missing { .. }) => {
                 PendingReason::FileUnavailable(FileMissingReason::Lost)
             }
+            (Stored, FileReadError::OriginalUnavailable { problem, .. }) => {
+                PendingReason::FileUnavailable(FileMissingReason::Original(*problem))
+            }
             (Stored, FileReadError::UpdateRequired(update)) => {
                 PendingReason::UpdateRequired(update.clone())
             }
             // Only reading the stored copy meets these; on the original
             // they are a local invariant failing.
-            (Original, FileReadError::Missing { .. } | FileReadError::UpdateRequired(_)) => {
-                PendingReason::Failed(LocalFailure::Database)
-            }
+            (
+                Original,
+                FileReadError::Missing { .. }
+                | FileReadError::OriginalUnavailable { .. }
+                | FileReadError::UpdateRequired(_),
+            ) => PendingReason::Failed(LocalFailure::Database),
         }
     }
 }

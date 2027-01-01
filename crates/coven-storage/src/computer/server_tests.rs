@@ -13,7 +13,9 @@ use coven_crypto::{AccessKeys, AccessStatement, CodeStatement, MemberKeys};
 use coven_format::invite_end::InviteEnd;
 use coven_format::value::StorageTime;
 use coven_foundation::clock::{within, FixedClock};
-use coven_foundation::files::{StoreDirAccess, StoreDirectories, StoreLock};
+use coven_foundation::files::{
+    files_under, FileBudget, StoreDirAccess, StoreDirectories, StoreLock,
+};
 use coven_foundation::id_source::{DeviceId, InviteId, MemberId, ObjectId, UuidIds};
 use coven_foundation::task::HeardBugs;
 use std::num::NonZeroU64;
@@ -141,7 +143,7 @@ struct Mac {
     rule: Arc<Rule>,
     bugs: Arc<HeardBugs>,
     lock: StoreLock,
-    _temp: tempfile::TempDir,
+    temp: tempfile::TempDir,
 }
 
 impl Mac {
@@ -165,7 +167,7 @@ impl Mac {
             }),
             bugs,
             lock,
-            _temp: temp,
+            temp,
         }
     }
 
@@ -173,7 +175,7 @@ impl Mac {
         ComputerServer::start(
             STORE_ID,
             self.keys.clone(),
-            self.lock.kept_storage(),
+            KeptObjects::new(self.lock.kept_storage(), FileBudget::for_test()),
             self.rule.clone(),
             options,
             self.clock.clone(),
@@ -372,6 +374,17 @@ async fn it_keeps_each_promise_of_a_provider() {
     };
     assert_eq!((name.as_deref(), addresses), (Some("Ana's Mac"), told));
     assert!(mac.bugs.take().is_empty());
+}
+
+#[tokio::test]
+async fn a_device_reads_a_persons_original_as_an_object() {
+    let mac = Mac::new().await;
+    let server = mac.serve().await;
+    let (storage, _, _) = mac.anas(&server).await;
+    Conformance::new(storage, STORE_ID)
+        .described_object(&mac.lock.kept_storage(), mac.temp.path())
+        .await;
+    assert_eq!(files_under(mac.lock.kept_storage().path()), Vec::<std::path::PathBuf>::new());
 }
 
 /// An object past one part goes up through a session that a new connection

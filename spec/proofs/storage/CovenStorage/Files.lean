@@ -30,9 +30,11 @@ inductive SourceFailure where
 
 /-- §17.6: why a file can't be read. `lost`: storage holds nothing at the
 path a record's coordinates name. `source`: a file this device uploads, on it
-only until then, whose source failed. -/
+only until then, whose source failed. `original`: the computer that keeps the
+store has the object as a description, and can't make its bytes from the
+person's original now. -/
 inductive MissingReason where
-  | lost | source (failure : SourceFailure)
+  | lost | source (failure : SourceFailure) | original (problem : OriginalProblem)
   deriving DecidableEq, Repr
 
 inductive Status where
@@ -59,10 +61,12 @@ def absence (r : Reference) : Status := .missing r.uploader .lost
 /-- §17.6, E8: a stored file's status, from one observation at its path.
 `size` is the file's complete encrypted size, which its record's plaintext
 size determines (D12). An object of that size is available; an object of any
-other size is damage, not presence or absence; a failure is never absence. -/
+other size is damage, not presence or absence; a failure is never absence. An
+object whose original has a problem is missing with that problem, never lost. -/
 def status (r : Reference) (size : Nat) (remote : Except ReadFailure (Option Object)) :
     Except FileError Status :=
   match remote with
+  | .error (.original p) => .ok (.missing r.uploader (.original p))
   | .error e => .error (.failed e)
   | .ok (some o) => if o.bytes.length = size then .ok .available else .error .integrity
   | .ok none => .ok (absence r)
@@ -124,7 +128,7 @@ theorem available_iff (c : Coordinates) (size : Nat)
     | some report => cases report <;> simp [judge, deviceStatus]
   | cloud r =>
     cases remote with
-    | error e => simp [judge, status]
+    | error e => cases e <;> simp [judge, status]
     | ok v => cases v with
       | none => simp [judge, status, absence]
       | some o => by_cases h : o.bytes.length = size <;> simp [judge, status, h]
@@ -135,8 +139,20 @@ theorem wrong_size_is_damage (r : Reference) (size : Nat) (o : Object)
     status r size (.ok (some o)) = .error .integrity := by
   simp [status, h]
 
-theorem read_error_not_missing (r : Reference) (size : Nat) (e : ReadFailure) :
-    status r size (.error e) = .error (.failed e) := rfl
+theorem read_error_not_missing (r : Reference) (size : Nat) (e : ReadFailure)
+    (other : ∀ p, e ≠ .original p) :
+    status r size (.error e) = .error (.failed e) := by
+  cases e with
+  | original p => exact absurd rfl (other p)
+  | _ => rfl
+
+/-- **An original's problem is never a loss.** The file's status names the
+problem, which can end, and neither says that storage lost the file nor that
+what is there is damage. -/
+theorem original_problem_not_lost (r : Reference) (size : Nat) (p : OriginalProblem) :
+    status r size (.error (.original p)) = .ok (.missing r.uploader (.original p)) ∧
+      status r size (.error (.original p)) ≠ .ok (absence r) := by
+  simp [status, absence]
 
 /-- §17.6: no device waits for another's upload. A confirmed absence at a
 stored file's path is missing, lost by storage, whoever uploaded it. -/
@@ -156,7 +172,7 @@ theorem uploading_only_here (c : Coordinates) (size : Nat)
     | some report => cases report <;> simp_all [judge, deviceStatus]
   | cloud r =>
     cases remote with
-    | error e => simp [judge, status] at h
+    | error e => cases e <;> simp [judge, status] at h
     | ok v => cases v with
       | none => simp [judge, status, absence] at h
       | some o => by_cases hs : o.bytes.length = size <;> simp [judge, status, hs] at h
@@ -202,6 +218,7 @@ def fetch (r : Reference) (size start stop : Nat) :
     if total = size ∧ b.length = stop - start then .ok b else .error (.file .integrity)
   | .absent => .error (.unavailable (absence r))
   | .pastEnd => .error (.file .integrity)
+  | .failed (.original p) => .error (.unavailable (.missing r.uploader (.original p)))
   | .failed e => .error (.file (.failed e))
 
 /-- A present object is never read as absent. -/
@@ -252,9 +269,20 @@ theorem read_absence_matches_status (r : Reference) (size start stop : Nat) :
 /-- A provider failure fails the read with its category; it is never absence
 or damage. -/
 theorem read_failure_kept (r : Reference) (size start stop : Nat)
-    (e : ReadFailure) :
+    (e : ReadFailure) (other : ∀ p, e ≠ .original p) :
     fetch r size start stop (rangeReply (.error e) start stop) =
-      .error (.file (.failed e)) := rfl
+      .error (.file (.failed e)) := by
+  cases e with
+  | original p => exact absurd rfl (other p)
+  | _ => rfl
+
+/-- A read that meets an original's problem fails with exactly the verdict a
+status call on the same observation returns. -/
+theorem read_original_matches_status (r : Reference) (size start stop : Nat)
+    (p : OriginalProblem) :
+    ∃ v, status r size (.error (.original p)) = .ok v ∧
+      fetch r size start stop (rangeReply (.error (.original p)) start stop) =
+        .error (.unavailable v) := ⟨_, rfl, rfl⟩
 
 /-- Status and a read of any range within the file agree on every storage
 observation: a read returns bytes exactly when status says Available, and
@@ -266,7 +294,7 @@ theorem read_agrees_with_status (r : Reference) (size start stop : Nat)
     (fetch r size start stop (rangeReply remote start stop) = .error (.file .integrity) ↔
       status r size remote = .error .integrity) := by
   cases remote with
-  | error e => simp [rangeReply, fetch, status]
+  | error e => cases e <;> simp [rangeReply, fetch, status]
   | ok v => cases v with
     | none =>
       simp [rangeReply, fetch, status, absence]
@@ -359,6 +387,35 @@ only, with no upload, and `row` pointed at it, in one transaction. This
 device keeps the file's bytes; nothing is stored. -/
 def stageLocal (s : State) (row : Nat) (size : Nat) (id : Nat) : State :=
   change { s with records := ⟨id, size, none, .device s.self⟩ :: s.records } row (some id)
+
+/-- §17.3: staging a file on the computer that keeps the store: a new record
+stored at `r` in this computer's folder, with no upload, and `row` pointed at
+it, in one transaction. What is at `r`, the encrypted object or the description
+of the person's original, is durable before this transaction, and recorded for
+removal until it (`LocalBytes`). -/
+def stageStored (s : State) (row : Nat) (size hash : Nat) (id : Nat) (r : Reference) : State :=
+  change { s with records := ⟨id, size, some hash, .cloud r⟩ :: s.records
+                  stored := r :: s.stored } row (some id)
+
+/-- §17.3: a record on this device only, stored at the location and with the
+hash that `place` gives its file. -/
+def placedRecord (self : Nat) (place : Nat → Reference × Nat) (rec : Record) : Record :=
+  if rec.coordinates == .device self then
+    { rec with coordinates := .cloud (place rec.id).1, hash := some (place rec.id).2 }
+  else rec
+
+/-- §17.3: the transaction in which this computer starts to keep the store: one
+write that makes each file on this device only stored in this computer's
+folder, at its place, and ends the queued uploads. A store that has storage
+already has files stored elsewhere, and nothing changes. -/
+def startKeeping (s : State) (place : Nat → Reference × Nat) : State :=
+  if s.stored.isEmpty then
+    { s with records := s.records.map (placedRecord s.self place)
+             stored := (s.records.filter (·.coordinates == .device s.self)).map
+               fun rec => (place rec.id).1
+             queue := []
+             writes := s.writes + 1 }
+  else s
 
 /-- §17.9: switch a record on this device only to its upload's stored
 bytes. -/
@@ -472,6 +529,10 @@ makes, so it changes nothing. -/
 inductive Step where
   | stage (row : Nat) (u : Upload) (id : Nat)
   | stageLocal (row : Nat) (size : Nat) (id : Nat)
+  /-- Staging on the computer that keeps the store (§17.3). -/
+  | stageStored (row : Nat) (size hash : Nat) (id : Nat) (r : Reference)
+  /-- This computer starts to keep the store (§17.3). -/
+  | startKeeping (place : Nat → Reference × Nat)
   | change (row : Nat) (file : Option Nat)
   /-- Another device's write pointing a row at a file, or at nothing. A
   reference to a file this device has no record of is taken out, as a foreign
@@ -506,6 +567,9 @@ def storeAt (id : Nat) (r : Reference) (hash : Nat) (rec : Record) : Record :=
 def Step.apply (s : State) : Step → State
   | .stage row u id => if s.known id then s else Files.stage s row u id
   | .stageLocal row size id => if s.known id then s else Files.stageLocal s row size id
+  | .stageStored row size hash id r =>
+    if s.known id then s else Files.stageStored s row size hash id r
+  | .startKeeping place => Files.startKeeping s place
   | .change row file => Files.change s row file
   | .point row file => s.point row (file.filter s.known)
   | .record rec =>
@@ -757,6 +821,86 @@ theorem stage_local_reachable (s : State) (row size id : Nat) (h : Reachable s) 
   · right; left; exact hq
   · right; right; left; exact hp
   · right; right; right; exact hc
+
+/-- §17.3: staging on the computer that keeps the store queues nothing: the
+upload queue has the locations that it had. -/
+theorem stage_stored_queues_nothing (s : State) (row size hash id : Nat) (r : Reference) :
+    (stageStored s row size hash id r).queue.map (·.location) = s.queue.map (·.location) := by
+  unfold stageStored
+  rcases change_cases { s with records := ⟨id, size, some hash, .cloud r⟩ :: s.records
+                               stored := r :: s.stored } row (some id) with e | e | ⟨old, e⟩
+  · rw [e]
+  · rw [e]; rfl
+  · rw [e]; simp [drop, State.point, Function.comp_def]
+
+theorem stage_stored_cloud_stored (s : State) (row size hash id : Nat) (r : Reference)
+    (h : CloudStored s) : CloudStored (stageStored s row size hash id r) := by
+  refine change_cloud_stored _ row (some id) ?_
+  intro x hx r' hc
+  simp only [List.mem_cons] at hx
+  rcases hx with e | e
+  · subst e; simp at hc; subst hc; simp
+  · exact List.mem_cons_of_mem _ (h x e r' hc)
+
+theorem stage_stored_reachable (s : State) (row size hash id : Nat) (r : Reference)
+    (h : Reachable s) : Reachable (stageStored s row size hash id r) := by
+  refine change_reachable _ row (some id) ?_
+  intro r' hr'
+  simp only [List.mem_cons] at hr'
+  rcases hr' with e | e
+  · subst e; exact Or.inl ⟨_, List.mem_cons_self, rfl⟩
+  · rcases h r' e with ⟨x, hx, hc⟩ | hq | hp | hc
+    · exact Or.inl ⟨x, List.mem_cons_of_mem _ hx, hc⟩
+    · exact Or.inr (Or.inl hq)
+    · exact Or.inr (Or.inr (Or.inl hp))
+    · exact Or.inr (Or.inr (Or.inr hc))
+
+/-- §17.3: once this computer keeps the store, no file is on it only, and no
+upload waits. -/
+theorem start_keeping_stores_all (s : State) (place : Nat → Reference × Nat)
+    (first : s.stored = []) :
+    (startKeeping s place).queue = [] ∧
+      ∀ rec ∈ (startKeeping s place).records, rec.coordinates ≠ .device s.self := by
+  simp only [startKeeping, first, List.isEmpty_nil, ↓reduceIte, true_and]
+  intro rec hrec
+  simp only [List.mem_map] at hrec
+  obtain ⟨y, _, rfl⟩ := hrec
+  unfold placedRecord
+  split
+  · simp
+  · rename_i hne
+    intro e
+    exact hne (by simp [e])
+
+theorem start_keeping_cloud_stored (s : State) (place : Nat → Reference × Nat)
+    (h : CloudStored s) : CloudStored (startKeeping s place) := by
+  unfold startKeeping
+  split
+  · rename_i first
+    have first : s.stored = [] := by simpa using first
+    intro x hx r hc
+    simp only [List.mem_map] at hx
+    obtain ⟨y, hy, rfl⟩ := hx
+    unfold placedRecord at hc
+    split at hc
+    · rename_i here
+      simp at hc; subst hc
+      simp only [List.mem_map, List.mem_filter]
+      exact ⟨y, ⟨hy, here⟩, rfl⟩
+    · have := h y hy r hc
+      rw [first] at this; cases this
+  · exact h
+
+theorem start_keeping_reachable (s : State) (place : Nat → Reference × Nat)
+    (h : Reachable s) : Reachable (startKeeping s place) := by
+  unfold startKeeping
+  split
+  · intro r hr
+    simp only [List.mem_map, List.mem_filter] at hr
+    obtain ⟨y, ⟨hy, here⟩, rfl⟩ := hr
+    refine Or.inl ⟨placedRecord s.self place y, List.mem_map.mpr ⟨y, hy, rfl⟩, ?_⟩
+    simp [placedRecord, here]
+  · exact h
 
 theorem complete_unqueued (s : State) (r : Reference)
     (hq : s.queue.find? (·.location == r) = none) : complete s r = s := by
@@ -1153,6 +1297,11 @@ theorem step_cloud_stored (s : State) (st : Step) (h : CloudStored s) :
     simp only [Step.apply]; split
     · exact h
     · exact stage_local_cloud_stored s row size id h
+  | stageStored row size hash id r =>
+    simp only [Step.apply]; split
+    · exact h
+    · exact stage_stored_cloud_stored s row size hash id r h
+  | startKeeping place => exact start_keeping_cloud_stored s place h
   | change row file => exact change_cloud_stored s row file h
   | point row file => exact h
   | record rec =>
@@ -1231,6 +1380,11 @@ theorem step_reachable (s : State) (st : Step) (h : Reachable s) :
     simp only [Step.apply]; split
     · exact h
     · exact stage_local_reachable s row size id h
+  | stageStored row size hash id r =>
+    simp only [Step.apply]; split
+    · exact h
+    · exact stage_stored_reachable s row size hash id r h
+  | startKeeping place => exact start_keeping_reachable s place h
   | change row file => exact change_reachable s row file h
   | point row file => exact h
   | record rec =>
@@ -1399,5 +1553,138 @@ theorem file_retries_fixed (u : Upload) (i : Nat) (a b : Bytes)
   obtain ⟨pb, rb, sb, ib⟩ := encrypted_chunk_is_captured u i b cb hb
   have hp : ca.plaintext = cb.plaintext := Option.some.inj (pa.symm.trans pb)
   cases ca; cases cb; simp_all
+
+/-! §20.3: an object that the computer keeping the store has as a description
+of the person's original. The description has what an upload's entry has: the
+location with the file's key, the size and the captured chunks' hashes. So
+`Upload` stands for it here. A request reads each chunk that it needs once,
+checks those bytes and encrypts those bytes. `reads` are the bytes that the
+request read, chunk by chunk, whatever the person does to the file meanwhile. -/
+
+/-- The encrypted chunks of `plain` from chunk `i` on, as an upload of them
+stores them one after another. `encrypt` stands for the encryption, which an
+`EncryptedChunk`'s fields determine. -/
+def sealedFrom (encrypt : EncryptedChunk → Bytes) (u : Upload) : Nat → List Bytes → Bytes
+  | _, [] => []
+  | i, plain :: rest => encrypt ⟨u.location, u.size, i, plain⟩ ++ sealedFrom encrypt u (i + 1) rest
+
+/-- What a request answers from the original, from chunk `i` on. The first
+chunk that fails its check ends the answer with that failure. -/
+def serveFrom (encrypt : EncryptedChunk → Bytes) (u : Upload) :
+    Nat → List Bytes → Except SourceFailure Bytes
+  | _, [] => .ok []
+  | i, read :: rest =>
+    match checkChunk u i read with
+    | .error e => .error e
+    | .ok chunk =>
+      match serveFrom encrypt u (i + 1) rest with
+      | .error e => .error e
+      | .ok tail => .ok (encrypt chunk ++ tail)
+
+theorem sealed_append (encrypt : EncryptedChunk → Bytes) (u : Upload) (i : Nat)
+    (a b : List Bytes) :
+    sealedFrom encrypt u i (a ++ b) = sealedFrom encrypt u i a ++ sealedFrom encrypt u (i + a.length) b := by
+  induction a generalizing i with
+  | nil => simp [sealedFrom]
+  | cons x xs ih =>
+    simp only [List.cons_append, sealedFrom, ih, List.append_assoc, List.length_cons]
+    rw [Nat.add_assoc, Nat.add_comm 1]
+
+theorem served_run (encrypt : EncryptedChunk → Bytes) (u : Upload) (i : Nat)
+    (reads : List Bytes) (bytes : Bytes) (h : serveFrom encrypt u i reads = .ok bytes) :
+    bytes = sealedFrom encrypt u i reads ∧ (u.chunks.drop i).take reads.length = reads := by
+  induction reads generalizing i bytes with
+  | nil => simp [serveFrom] at h; simp [sealedFrom, h]
+  | cons read rest ih =>
+    simp only [serveFrom] at h
+    split at h
+    · cases h
+    · rename_i chunk checked
+      split at h
+      · cases h
+      · rename_i tail served
+        obtain ⟨captured, hr, hs, hi⟩ := encrypted_chunk_is_captured u i read chunk checked
+        have plain : chunk.plaintext = read := by
+          unfold checkChunk at checked
+          split at checked
+          · cases checked
+          · split at checked
+            · cases checked; rfl
+            · cases checked
+        obtain ⟨tailIs, restIs⟩ := ih (i + 1) tail served
+        cases h
+        constructor
+        · simp only [sealedFrom, tailIs]
+          congr 2
+          cases chunk; simp_all
+        · rw [plain] at captured
+          have inside : i < u.chunks.length := (List.getElem?_eq_some_iff.mp captured).1
+          have at_i : u.chunks[i] = read := (List.getElem?_eq_some_iff.mp captured).2
+          rw [List.drop_eq_getElem_cons inside, List.length_cons, List.take_succ_cons, restIs, at_i]
+
+/-- **A served object is the uploaded one.** What a request answers from the
+original is a run of the very bytes that an upload of the same original under
+the same key and path stores, in their place, so a range cut from the run is
+the range of the stored object. -/
+theorem served_is_uploaded (encrypt : EncryptedChunk → Bytes) (u : Upload) (i : Nat)
+    (reads : List Bytes) (bytes : Bytes) (h : serveFrom encrypt u i reads = .ok bytes) :
+    sealedFrom encrypt u 0 u.chunks =
+      sealedFrom encrypt u 0 (u.chunks.take i) ++ bytes ++
+        sealedFrom encrypt u (i + reads.length) (u.chunks.drop (i + reads.length)) := by
+  obtain ⟨bytesAre, readsAre⟩ := served_run encrypt u i reads bytes h
+  subst bytesAre
+  cases reads with
+  | nil =>
+    simp only [sealedFrom, List.append_nil, List.length_nil, Nat.add_zero]
+    by_cases inside : i ≤ u.chunks.length
+    · conv => lhs; rw [← List.take_append_drop i u.chunks]
+      rw [sealed_append]; simp [Nat.min_eq_left inside]
+    · have past : u.chunks.length ≤ i := by omega
+      simp [List.take_of_length_le past, List.drop_eq_nil_of_le past, sealedFrom]
+  | cons read rest =>
+    have inside : i < u.chunks.length := by
+      cases Nat.lt_or_ge i u.chunks.length with
+      | inl lt => exact lt
+      | inr ge => rw [List.drop_eq_nil_of_le ge] at readsAre; simp at readsAre
+    have split : u.chunks =
+        u.chunks.take i ++ ((read :: rest) ++ u.chunks.drop (i + (read :: rest).length)) := by
+      conv => lhs; rw [← List.take_append_drop i u.chunks]
+      congr 1
+      conv => lhs; rw [← List.take_append_drop (read :: rest).length (u.chunks.drop i)]
+      rw [readsAre, List.drop_drop]
+    conv => lhs; rw [split]
+    rw [sealed_append, sealed_append]
+    simp [Nat.min_eq_left (Nat.le_of_lt inside), List.append_assoc]
+
+/-- **Counterexample: encrypting an original unchecked** puts two plaintexts
+under one key and index once the person edits it. With the check, two requests
+encrypt the same bytes there (`file_retries_fixed`). -/
+theorem unchecked_original_reuses_nonce (u : Upload) :
+    ∃ a b : EncryptedChunk, a.reference = b.reference ∧ a.index = b.index ∧
+      a.plaintext ≠ b.plaintext :=
+  ⟨⟨u.location, u.size, 0, [0]⟩, ⟨u.location, u.size, 0, [1]⟩, rfl, rfl, by simp⟩
+
+/-- §20.3: what the keeping computer has found wrong with one original: by its
+size and time, or its opening, and the chunks whose bytes failed their check. -/
+structure Finding where
+  facts : Option OriginalProblem
+  chunks : List Nat
+  deriving DecidableEq, Repr
+
+/-- A check of the original's presence, size and time. -/
+def Finding.checkedFacts (f : Finding) (now : Option OriginalProblem) : Finding :=
+  { f with facts := now }
+
+/-- A read of chunk `i`, which matches its hash or not. -/
+def Finding.readChunk (f : Finding) (i : Nat) (same : Bool) : Finding :=
+  { f with chunks := if same then f.chunks.filter (· != i) else i :: f.chunks.filter (· != i) }
+
+/-- **A check ends only its own kind of finding.** A chunk that failed stays
+found whatever a check of size and time answers, and goes once a read of that
+chunk matches. -/
+theorem failed_chunk_outlives_facts (f : Finding) (now : Option OriginalProblem) (i : Nat)
+    (failed : i ∈ f.chunks) :
+    i ∈ (f.checkedFacts now).chunks ∧ i ∉ (f.readChunk i true).chunks := by
+  simp [Finding.checkedFacts, Finding.readChunk, failed]
 
 end CovenStorage.Files

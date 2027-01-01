@@ -128,7 +128,7 @@ impl StorageConnections {
             let server = ComputerServer::start(
                 owner.store(),
                 keys,
-                owner.database.kept_storage().map_err(SyncError::from)?,
+                owner.objects.clone(),
                 Arc::new(access),
                 options,
                 owner.clock.clone(),

@@ -13,10 +13,10 @@ use crate::{StorageConfig, StorageError};
 use connection::Connection;
 use coven_crypto::{AccessKey, ComputerKey, ComputerKeys};
 use coven_foundation::clock::ClockRef;
-use coven_foundation::files::KeptStorage;
 use coven_foundation::id_source::{DeviceId, IdSourceRef, InviteId, StoreId};
 use coven_foundation::locks::lock_unpoisoned;
 use coven_foundation::task::{caught, report, report_carried, spawn_owned, BugSinkRef, OwnedTask};
+use coven_kept_objects::KeptObjects;
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
@@ -211,13 +211,13 @@ pub struct ComputerServer {
 }
 
 impl ComputerServer {
-    /// Listen as `options` says, and serve the folder `storage` of `store` to
-    /// the devices that `access` lets in. `keys` is the computer's pair, whose
-    /// public half is the store's location.
+    /// Listen as `options` says, and serve the folder of `objects`, which is
+    /// `store`'s, to the devices that `access` lets in. `keys` is the
+    /// computer's pair, whose public half is the store's location.
     pub async fn start(
         store: StoreId,
         keys: ComputerKeys,
-        storage: KeptStorage,
+        objects: KeptObjects,
         access: Arc<dyn ComputerAccess>,
         options: ServingOptions,
         clock: ClockRef,
@@ -232,7 +232,7 @@ impl ComputerServer {
                 error,
             ))
         })?;
-        let storage = OwnComputerStorage::connect(keys.public(), storage, clock.clone(), ids)
+        let storage = OwnComputerStorage::connect(keys.public(), objects, clock.clone(), ids)
             .await
             .map_err(storage_failed)?;
         let listener = TcpListener::bind(options.listen).await?;

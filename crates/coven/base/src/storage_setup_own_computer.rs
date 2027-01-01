@@ -39,18 +39,16 @@ impl StorageConnections {
                     (StorageConfig::kept_by(keys.public()), keys)
                 }
             };
-            let storage =
-                owner.database.kept_storage().map_err(|error| setup_error(error.into()))?;
             let auth = ProviderAuth::own_computer(
                 OwnComputerAccess::Keeping(keys),
-                storage.clone(),
+                owner.objects.clone(),
                 owner.codes.introduction(),
             );
             let journal = owner.begin_setup(call, &auth.credentials()).await?;
             owner
                 .run_setup(journal, async |journal| {
                     if first {
-                        make_folder(storage).await?;
+                        make_folder(owner.objects.storage()).await?;
                     }
                     let waits = SetupWaits::default();
                     owner

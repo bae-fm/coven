@@ -132,7 +132,7 @@ inductive Failure
   | invalidRange | notStoreOwner | inviteeIsStoreOwner | sharingRefused | accountIdUnavailable
   | invitationMismatch | sessionMismatch | sessionExpired
   | invalidPart | singleRequestTooLarge | copyTooLarge | encoding | file
-  | memberKeysMissing | bug
+  | memberKeysMissing | originalUnavailable | bug
   deriving DecidableEq, Repr
 
 /-- The state a provider failure names: what storage said of this account or
@@ -150,7 +150,8 @@ def Failure.named : Failure → Option State
 /-- The failures that clear by themselves (`Clears::ByItself`). -/
 def Failure.byItself : Failure → Bool
   | .network | .corrupted | .conflict | .rateLimited | .notFound | .sessionExpired
-  | .computerNotReached | .computerUnavailable | .catchUpRequired | .quotaExceeded | .file | .bug => true
+  | .computerNotReached | .computerUnavailable | .catchUpRequired | .quotaExceeded | .file
+  | .originalUnavailable | .bug => true
   | _ => false
 
 /-- A local failure, as `LocalFailure` names it. -/
@@ -207,6 +208,9 @@ inductive Reason
   | accessRemains
   | fileLost
   | fileSource
+  /-- The computer that keeps the store can't read the person's original that
+  the stored file is made from (`CovenStorage.Files.Problem`). -/
+  | fileOriginal
   | originalMissing
   | originalChanged
   /-- The app's migration can't run over an audience's landed rows (§18.3). -/
@@ -225,7 +229,8 @@ the app shows with that operation. A provider failure that clears by itself
 names none either: it retries on its own, and the pass says whether storage
 is reachable. A key no member holds is failed: no copy of it is ever sent. A file that can't be uploaded or read names failed: its
 original missing or changed, coven's copy failing its check, its stored
-bytes lost or refused. It holds back what waits for it and is never skipped,
+bytes lost or refused, or the original behind them unavailable on the computer
+that keeps the store. It holds back what waits for it and is never skipped,
 so it shows until the file uploads or the person acts. A rebuild whose
 migration can't run names failed too. Any other failure
 names the state its cause does, or failed. A cleanup names what its cleanup
@@ -239,7 +244,8 @@ def Reason.state : Reason → Option State
   | .keyUnavailable holders => if holders then none else some .failed
   | .removed _ => some .removed
   | .memberKeysReplaced => some .needsReset
-  | .refused | .fileLost | .fileSource | .originalMissing | .originalChanged | .rebuildFailed =>
+  | .refused | .fileLost | .fileSource | .fileOriginal | .originalMissing | .originalChanged
+  | .rebuildFailed =>
       some .failed
   | .failed l => if l = .shutdown then none else some .failed
   | .cleanup _ c => c.state
@@ -1288,11 +1294,12 @@ theorem waits_name_no_state :
 
 /-- A file that can't be uploaded or read names failed: its original missing
 or changed, coven's copy failing its check, its stored bytes lost or
-refused. -/
+refused, or the original behind them unavailable on the computer that keeps
+the store. -/
 theorem file_failures_name_failed :
     Reason.originalMissing.state = some .failed ∧ Reason.originalChanged.state = some .failed ∧
       Reason.fileSource.state = some .failed ∧ Reason.fileLost.state = some .failed ∧
-      Reason.refused.state = some .failed := by
+      Reason.fileOriginal.state = some .failed ∧ Reason.refused.state = some .failed := by
   simp [Reason.state]
 
 /-- Synced shows only after a pass that ended synced: one a wait held back,

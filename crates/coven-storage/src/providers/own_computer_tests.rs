@@ -5,7 +5,8 @@ use coven_crypto::ComputerKeys;
 use coven_format::value::StorageTime;
 use coven_foundation::clock::{within, FixedClock};
 use coven_foundation::files::{
-    copy_tree, files_under, KeptStorageStep, StoreDir, StoreDirAccess, StoreDirectories, StoreLock,
+    copy_tree, files_under, FileBudget, KeptStorageStep, StoreDir, StoreDirAccess,
+    StoreDirectories, StoreLock,
 };
 use coven_foundation::id_source::{ObjectId, UuidIds};
 use coven_foundation::locks::lock_unpoisoned;
@@ -22,7 +23,7 @@ struct Kept {
     directory: StoreDir,
     lock: Option<StoreLock>,
     layout: StoreDirectories,
-    _temp: tempfile::TempDir,
+    temp: tempfile::TempDir,
 }
 
 impl Kept {
@@ -43,7 +44,7 @@ impl Kept {
             directory,
             lock,
             layout,
-            _temp: temp,
+            temp,
         }
     }
 
@@ -61,7 +62,7 @@ impl Kept {
         ProviderConnector::new(self.clock.clone(), Arc::new(UuidIds))
             .connect(
                 StorageConfig::kept_by(self.keys.public()),
-                ProviderAuth::OwnComputer { keys, storage: self.storage() },
+                ProviderAuth::OwnComputer { keys, objects: self.objects() },
                 DEVICE,
                 Arc::new(crate::test_utils::UnrestrictedPublications),
                 Arc::new(NoCooldown),
@@ -76,12 +77,17 @@ impl Kept {
 
     /// The provider itself, over `storage`.
     async fn provider(&self, storage: KeptStorage) -> OwnComputerStorage {
+        let objects = KeptObjects::new(storage, FileBudget::for_test());
         let (key, clock) = (self.keys.public(), self.clock.clone());
-        OwnComputerStorage::connect(key, storage, clock, Arc::new(UuidIds)).await.unwrap()
+        OwnComputerStorage::connect(key, objects, clock, Arc::new(UuidIds)).await.unwrap()
     }
 
     fn storage(&self) -> KeptStorage {
         self.lock.as_ref().expect("the store is open").kept_storage()
+    }
+
+    fn objects(&self) -> KeptObjects {
+        KeptObjects::new(self.storage(), FileBudget::for_test())
     }
 
     fn fail(&self, at: KeptStorageStep, kind: io::ErrorKind) {
@@ -121,6 +127,14 @@ async fn it_keeps_each_promise_of_a_provider() {
         })
         .await;
     assert_eq!(files_under(kept.storage().path()), Vec::<std::path::PathBuf>::new());
+}
+
+#[tokio::test]
+async fn it_serves_a_persons_original_as_an_object() {
+    let kept = Kept::new().await;
+    let storage = kept.connect().await;
+    Conformance::new(storage, STORE_ID).described_object(&kept.storage(), kept.temp.path()).await;
+    assert!(files_under(kept.storage().path()).is_empty());
 }
 
 /// Parts arrive in order at places that the recording fixes, so a lost reply

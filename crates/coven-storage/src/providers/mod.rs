@@ -92,7 +92,7 @@ pub(crate) use dropbox::DropboxStorage;
 mod onedrive;
 mod onedrive_access;
 pub(crate) use onedrive::OneDriveStorage;
-mod own_computer;
+pub(crate) mod own_computer;
 pub(crate) use own_computer::{
     no_computer_account, provider_error as own_computer_error, OwnComputerStorage,
 };

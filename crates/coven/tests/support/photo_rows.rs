@@ -1,21 +1,30 @@
-//! A table of photos whose rows name their files, for tests of a store that
-//! has files.
+//! A table of photos whose rows name their files, each shared or in a circle,
+//! for tests of a store that has files.
 
 use coven::*;
 use coven_database::Namespace;
 use coven_storage::ObjectPath;
 
-/// `builder` with the table of photos declared and made.
+/// `builder` with a table of photos, and one of gifts whose rows each name
+/// their audience, declared and made. App bytes go in the namespace `photos`,
+/// and a person's originals in `tracks`.
 pub(crate) fn with_photos(builder: CovenBuilder) -> CovenBuilder {
     builder
         .synced_tables(vec![
-            SyncedTable::new("photos", RowIdentity::SharedKey).file_column(FileColumn::new("file"))
+            SyncedTable::new("photos", RowIdentity::SharedKey).file_column(FileColumn::new("file")),
+            SyncedTable::new("gifts", RowIdentity::IndependentUuid)
+                .audience_column("audience")
+                .file_column(FileColumn::new("file")),
         ])
-        .namespaces(vec![Namespace::new("photos", Provenance::AppProvided, 1 << 30)])
+        .namespaces(vec![
+            Namespace::new("photos", Provenance::AppProvided, 1 << 30),
+            Namespace::new("tracks", Provenance::UserProvided, 1 << 30),
+        ])
         .migrations(vec![Migration::addition(
             1,
             "photos",
-            "CREATE TABLE photos(id TEXT NOT NULL PRIMARY KEY,file TEXT)",
+            "CREATE TABLE photos(id TEXT NOT NULL PRIMARY KEY,file TEXT);
+             CREATE TABLE gifts(id TEXT NOT NULL PRIMARY KEY,file TEXT,audience TEXT NOT NULL)",
         )])
 }
 

@@ -115,6 +115,33 @@ impl<M: Mode> FileDatabase<M> {
         self.database.open_local_file(file, place).await
     }
 
+    /// Whether this computer keeps the store (§20.3).
+    pub async fn keeps_store(&self) -> Result<bool, DbError> {
+        self.database
+            .call(|open| {
+                M::access(open).with_committed(|db, _| coven_database_base::keeping::keeping(db))
+            })
+            .await
+    }
+
+    /// This device's files whose records name each of `objects`, by its
+    /// uploader and id.
+    pub async fn files_stored_at(
+        &self,
+        objects: Vec<(DeviceId, ObjectId)>,
+    ) -> Result<Vec<Vec<FileId>>, DbError> {
+        self.database
+            .call(move |open| {
+                M::access(open).with_committed(|db, _| {
+                    objects
+                        .iter()
+                        .map(|(device, object)| file_queue::stored_at(db, *device, *object))
+                        .collect()
+                })
+            })
+            .await
+    }
+
     /// Cached encrypted chunk or header (-1). Its bytes are read with no
     /// writer held (§21.2); an entry evicted meanwhile reads as not cached.
     pub async fn cached(&self, file: &FileRef, index: i64) -> Result<Option<Vec<u8>>, DbError> {
@@ -886,6 +913,9 @@ pub struct LocalEvidence<P> {
 
 #[path = "file_database_pins.rs"]
 mod pins;
+
+#[path = "file_database_keeping.rs"]
+mod keeping;
 
 #[path = "file_database_partial_pins.rs"]
 mod partial_pins;

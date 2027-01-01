@@ -143,8 +143,7 @@ async fn a_deleted_circles_user_original_is_forgotten() {
     std::fs::write(original.path(), b"original").unwrap();
     let prepared = prepare_user_file(original.path(), &lease().await, |_| {}).await.unwrap();
     let file = db
-        .write_as::<_, _, coven_database_base::DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
+        .staged_write::<_, _, _, _, coven_database_base::DbError>(move |batch| Ok(batch.put_user_file("files", prepared, coven_database_base::Place::Cloud)), move |sql, file| {
             sql.execute(
                 "INSERT INTO photos(id,file,audience) VALUES('00000000-0000-4000-8000-000000000011',?1,?2)",
                 sqlive::rusqlite::params![file, circle.to_string()],

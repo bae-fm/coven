@@ -83,7 +83,7 @@ async fn reset_through(
             super::provider_auth(
                 &data,
                 &sign_in.clone().map_or(SignInCustody::None, SignInCustody::Session),
-                KeptStorage::reading(&directory),
+                KeptObjects::new(KeptStorage::reading(&directory), builder.files.clone()),
                 SessionIntroduction::new(store, device, data.location.clone(), Some(identity)),
             )?,
             // The probe only reads, as this installation's device.
@@ -171,13 +171,15 @@ fn connection(
 }
 
 /// Carry provider cleanup from the replaced installation's journal and
-/// commit the reset notice together (§19.3). A journal SQLite reports
+/// commit the reset notice together, with whether this computer `keeps` the
+/// store (§19.3, §20.3). A journal SQLite reports
 /// damaged carries nothing; any other failure fails the replacement, which
 /// retries.
 pub(super) async fn carry_discarded_provider_work(
     sync: &SequenceSync,
     database: &StoreDatabase,
     replacement: &ReplacementStore,
+    keeps: bool,
 ) -> Result<(), BootstrapError> {
     // A resumed swap already holds the notice, and a restore may have
     // removed the old database since.
@@ -198,7 +200,7 @@ pub(super) async fn carry_discarded_provider_work(
             }
         }
     };
-    Ok(sync.invites().record_device_reset(replacement.device_reset(), &records).await?)
+    Ok(sync.invites().record_device_reset(replacement.device_reset(), keeps, &records).await?)
 }
 
 #[cfg(test)]

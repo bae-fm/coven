@@ -9,10 +9,19 @@ the bytes go after it, and then the record. A deletion is recorded only for
 bytes no row names, and no row names bytes recorded for deletion: the database
 refuses either. A crash loses bytes not yet durable, and nothing else.
 
+On the computer that keeps the store, a name can also be an object's path in
+the storage folder (§17.3, §20.3): the encrypted object of an app's file, or the
+description of a person's original. It follows the same steps up to its
+commit, which names it in a file's record. From then on it is storage's: the
+record's last reference doesn't release it, and only storage's own delete
+(§17.10) takes it.
+
 Proved here: in every reachable state no row names bytes that aren't durable on
 disk (`rows_durable`), every file on disk is named by a row or recorded for
 cleanup, so some later deletion finds it (`bytes_findable`), and a deletion
-never takes bytes a row names (`delete_spares_rows`). Two counterexamples show
+never takes bytes a row names (`delete_spares_rows`), nor an object that is
+storage's. An object that a committed record named is durable until storage
+deletes it (`objects_durable`). Two counterexamples show
 why the order matters: a row committed before its bytes are durable names
 missing bytes after a crash (`early_commit_strands`), and a file created before
 its name is recorded is left where nothing finds it (`unrecorded_file_lost`). -/
@@ -23,9 +32,11 @@ inductive Disk where
   | absent | written | durable
   deriving DecidableEq, Repr
 
-/-- Committed rows naming bytes, cleanup records, and the disk. -/
+/-- Committed rows naming bytes, the objects that are storage's, cleanup
+records, and the disk. -/
 structure State where
   row : Nat → Bool
+  object : Nat → Bool
   record : Nat → Bool
   disk : Nat → Disk
 
@@ -56,6 +67,14 @@ inductive Step (fault : Fault) : State → State → Prop where
   | commitRow (s : State) (n : Nat) (ready : s.disk n = .durable ∨ fault = .commitEarly)
       (recorded : s.record n = true) :
       Step fault s { s with row := set s.row n true, record := set s.record n false }
+  /-- Commit a record naming the durable object at a path, clearing its cleanup
+  record: the object is storage's. -/
+  | commitObject (s : State) (n : Nat) (ready : s.disk n = .durable)
+      (recorded : s.record n = true) :
+      Step fault s { s with object := set s.object n true, record := set s.record n false }
+  /-- Storage's own delete of an object (§17.10). -/
+  | deleteObject (s : State) (n : Nat) (stored : s.object n = true) :
+      Step fault s { s with object := set s.object n false, disk := set s.disk n .absent }
   /-- A transaction releasing a row records its bytes for deletion. -/
   | release (s : State) (n : Nat) (named : s.row n = true) :
       Step fault s { s with row := set s.row n false, record := set s.record n true }
@@ -79,89 +98,51 @@ inductive Steps (fault : Fault) : State → State → Prop where
 /-- What every reachable state satisfies. -/
 structure Inv (s : State) : Prop where
   rows_durable : ∀ n, s.row n = true → s.disk n = .durable
-  findable : ∀ n, s.disk n ≠ .absent → s.row n = true ∨ s.record n = true
+  objects_durable : ∀ n, s.object n = true → s.disk n = .durable
+  findable : ∀ n, s.disk n ≠ .absent → s.row n = true ∨ s.record n = true ∨ s.object n = true
   apart : ∀ n, ¬ (s.row n = true ∧ s.record n = true)
+  objects_apart : ∀ n, s.object n = true → s.row n = false ∧ s.record n = false
 
-def State.empty : State := ⟨fun _ => false, fun _ => false, fun _ => .absent⟩
+def State.empty : State := ⟨fun _ => false, fun _ => false, fun _ => false, fun _ => .absent⟩
 
 theorem inv_empty : Inv State.empty :=
-  ⟨by simp [State.empty], by simp [State.empty], by simp [State.empty]⟩
+  ⟨by simp [State.empty], by simp [State.empty], by simp [State.empty], by simp [State.empty],
+    by simp [State.empty]⟩
+
+/-- The invariant, name by name. -/
+def At (s : State) (x : Nat) : Prop :=
+  (s.row x = true → s.disk x = .durable) ∧
+  (s.object x = true → s.disk x = .durable) ∧
+  (s.disk x ≠ .absent → s.row x = true ∨ s.record x = true ∨ s.object x = true) ∧
+  ¬ (s.row x = true ∧ s.record x = true) ∧
+  (s.object x = true → s.row x = false ∧ s.record x = false)
+
+theorem inv_iff (s : State) : Inv s ↔ ∀ x, At s x :=
+  ⟨fun h x => ⟨h.rows_durable x, h.objects_durable x, h.findable x, h.apart x, h.objects_apart x⟩,
+   fun h => ⟨fun x => (h x).1, fun x => (h x).2.1, fun x => (h x).2.2.1, fun x => (h x).2.2.2.1,
+     fun x => (h x).2.2.2.2⟩⟩
 
 theorem step_inv {s t : State} (st : Step .none s t) (hi : Inv s) : Inv t := by
+  rw [inv_iff] at hi ⊢
+  intro x
+  have hx := hi x
   cases st with
-  | recordName n fresh =>
-    refine ⟨hi.rows_durable, fun x hx => ?_, fun x ⟨hr, hc⟩ => ?_⟩
-    · by_cases hn : x = n
-      · subst hn; exact Or.inr (by simp [set])
-      · simpa [set, hn] using hi.findable x hx
-    · by_cases hn : x = n
-      · subst hn; simp [fresh.1] at hr
-      · exact hi.apart x ⟨hr, by simpa [set, hn] using hc⟩
-  | create n recorded empty =>
-    have recorded : s.record n = true := by simpa using recorded
-    refine ⟨fun x hx => ?_, fun x hx => ?_, hi.apart⟩
-    · by_cases hn : x = n
-      · subst hn; have := hi.rows_durable x hx; simp [empty] at this
-      · simpa [set, hn] using hi.rows_durable x hx
-    · by_cases hn : x = n
-      · subst hn; exact Or.inr recorded
-      · exact hi.findable x (by simpa [set, hn] using hx)
-  | sync n written =>
-    refine ⟨fun x hx => ?_, fun x hx => ?_, hi.apart⟩
-    · by_cases hn : x = n
-      · subst hn; simp [set]
-      · simpa [set, hn] using hi.rows_durable x hx
-    · by_cases hn : x = n
-      · subst hn; exact hi.findable x (by simp [written])
-      · exact hi.findable x (by simpa [set, hn] using hx)
-  | commitRow n ready recorded =>
-    have ready : s.disk n = .durable := by simpa using ready
-    refine ⟨fun x hx => ?_, fun x hx => ?_, fun x ⟨hr, hc⟩ => ?_⟩
-    · by_cases hn : x = n
-      · subst hn; exact ready
-      · exact hi.rows_durable x (by simpa [set, hn] using hx)
-    · by_cases hn : x = n
-      · subst hn; exact Or.inl (by simp [set])
-      · simpa [set, hn] using hi.findable x hx
-    · by_cases hn : x = n
-      · subst hn; simp [set] at hc
-      · exact hi.apart x ⟨by simpa [set, hn] using hr, by simpa [set, hn] using hc⟩
-  | release n named =>
-    refine ⟨fun x hx => ?_, fun x hx => ?_, fun x ⟨hr, hc⟩ => ?_⟩
-    · by_cases hn : x = n
-      · subst hn; simp [set] at hx
-      · exact hi.rows_durable x (by simpa [set, hn] using hx)
-    · by_cases hn : x = n
-      · subst hn; exact Or.inr (by simp [set])
-      · simpa [set, hn] using hi.findable x hx
-    · by_cases hn : x = n
-      · subst hn; simp [set] at hr
-      · exact hi.apart x ⟨by simpa [set, hn] using hr, by simpa [set, hn] using hc⟩
-  | delete n recorded =>
-    refine ⟨fun x hx => ?_, fun x hx => ?_, hi.apart⟩
-    · by_cases hn : x = n
-      · subst hn; exact absurd ⟨hx, recorded⟩ (hi.apart x)
-      · simpa [set, hn] using hi.rows_durable x hx
-    · by_cases hn : x = n
-      · subst hn; simp [set] at hx
-      · exact hi.findable x (by simpa [set, hn] using hx)
-  | clearRecord n recorded gone =>
-    refine ⟨hi.rows_durable, fun x hx => ?_, fun x ⟨hr, hc⟩ => ?_⟩
-    · by_cases hn : x = n
-      · subst hn; exact absurd gone hx
-      · simpa [set, hn] using hi.findable x hx
-    · by_cases hn : x = n
-      · subst hn; simp [set] at hc
-      · exact hi.apart x ⟨hr, by simpa [set, hn] using hc⟩
   | crash lost =>
-    refine ⟨fun x hx => ?_, fun x hx => ?_, hi.apart⟩
-    · have := hi.rows_durable x hx
-      simp only at hx ⊢
-      simp [this]
-    · simp only at hx ⊢
-      by_cases w : (s.disk x == .written && lost x) = true
-      · simp only [w, ite_true, ne_eq, not_true_eq_false] at hx
-      · simp only [w, Bool.false_eq_true, ite_false] at hx; exact hi.findable x hx
+    obtain ⟨h1, h2, h3, h4, h5⟩ := hx
+    refine ⟨fun hr => ?_, fun ho => ?_, fun hd => ?_, h4, h5⟩
+    · simp [h1 hr]
+    · simp [h2 ho]
+    · simp only at hd
+      split at hd
+      · exact absurd rfl hd
+      · exact h3 hd
+  | _ n =>
+    by_cases hn : x = n
+    · subst hn
+      simp only [At, set, ↓reduceIte] at hx ⊢
+      cases hr : s.row x <;> cases ho : s.object x <;> cases hc : s.record x <;>
+        cases hd : s.disk x <;> simp_all
+    · simpa [At, set, hn] using hx
 
 theorem steps_inv {s t : State} (run : Steps .none s t) (hi : Inv s) : Inv t := by
   induction run with
@@ -173,19 +154,32 @@ theorem rows_durable {s : State} (run : Steps .none State.empty s) (n : Nat)
     (named : s.row n = true) : s.disk n = .durable :=
   (steps_inv run inv_empty).rows_durable n named
 
-/-- **No bytes nobody will delete:** every file on disk is named by a row or
-recorded for cleanup. -/
+/-- **An object that is storage's stays** through crashes, durable, until
+storage deletes it. -/
+theorem objects_durable {s : State} (run : Steps .none State.empty s) (n : Nat)
+    (stored : s.object n = true) : s.disk n = .durable :=
+  (steps_inv run inv_empty).objects_durable n stored
+
+/-- **No bytes nobody will delete:** every file on disk is named by a row,
+recorded for cleanup, or storage's to delete. -/
 theorem bytes_findable {s : State} (run : Steps .none State.empty s) (n : Nat)
-    (there : s.disk n ≠ .absent) : s.row n = true ∨ s.record n = true :=
+    (there : s.disk n ≠ .absent) : s.row n = true ∨ s.record n = true ∨ s.object n = true :=
   (steps_inv run inv_empty).findable n there
 
-/-- **A deletion never takes bytes a row names:** a deletion goes by its
-record, and no row names recorded bytes, so it needs no check of its own. -/
+/-- **A deletion never takes bytes a row names, or storage's object:** a
+deletion goes by its record, and neither has one, so it needs no check of its
+own. -/
 theorem delete_spares_rows {s : State} (run : Steps .none State.empty s) (n : Nat)
-    (recorded : s.record n = true) : s.row n = false := by
-  cases h : s.row n
-  · rfl
-  · exact absurd ⟨h, recorded⟩ ((steps_inv run inv_empty).apart n)
+    (recorded : s.record n = true) : s.row n = false ∧ s.object n = false := by
+  have inv := steps_inv run inv_empty
+  constructor
+  · cases h : s.row n
+    · rfl
+    · exact absurd ⟨h, recorded⟩ (inv.apart n)
+  · cases h : s.object n
+    · rfl
+    · have := (inv.objects_apart n h).2
+      rw [recorded] at this; cases this
 
 /-- **Counterexample: a row committed before its bytes are durable** names
 missing bytes once a crash loses them. -/
@@ -206,8 +200,8 @@ theorem early_commit_strands :
 with no row and no record naming it, where no deletion finds it. -/
 theorem unrecorded_file_lost :
     ∃ s, Steps .createUnrecorded State.empty s ∧ s.disk 1 ≠ .absent ∧
-      s.row 1 = false ∧ s.record 1 = false :=
+      s.row 1 = false ∧ s.record 1 = false ∧ s.object 1 = false :=
   ⟨_, Steps.step (Step.create State.empty 1 (Or.inr rfl) rfl) (Steps.refl _),
-    by simp [set], rfl, rfl⟩
+    by simp [set], rfl, rfl, rfl⟩
 
 end CovenStorage.LocalBytes

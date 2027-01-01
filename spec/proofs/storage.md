@@ -129,6 +129,21 @@ storage request. `read_absence_matches_status`, `read_agrees_with_status`,
 `complete_object_reads` connect status with range reads. An error cannot become
 an absent or valid object.
 
+On the computer that keeps the store (§20.3) an object can be made from the
+person's original, which has problems of its own. `original_problem_not_lost`
+shows that such a problem gives *missing* with that reason and never *lost*, and
+`read_original_matches_status` that a read gives the same one. `served_is_uploaded`
+shows that what a request reads and encrypts from an original is a run of the
+bytes that an upload of it stores, chunk for chunk, whatever the person does to
+the file meanwhile: the request checks the bytes it read, and encrypts those.
+`unchecked_original_reuses_nonce` is the counterexample without the check, and
+`failed_chunk_outlives_facts` shows that a check of size and time never ends the
+finding of a failed chunk. The step `stageStored` stages a file whose object is
+in the folder already, and `startKeeping` is the transaction that ends such a
+computer's setup. `stage_stored_queues_nothing` and `start_keeping_stores_all`
+show that neither leaves an upload queued, and that the second leaves no file on
+this device only.
+
 The file model follows one device: the rows' references to files, its file
 records with their coordinates, the upload queue with the files each upload
 stores, what storage holds, the stored paths named by records its unpublished
@@ -336,17 +351,20 @@ record, its file or its folder links, and `released_removable` that once the
 reservation drops, the next write can take it. The person's own changes to
 files and folders between steps are left free, so a folder the person puts
 in place of the call's own after its mkdir counts as made, and goes if
-empty.
+empty. `ended_description_leaves_original` shows that ending the description of
+an original (§20.3) leaves the person's file as it was.
 
 [LocalBytes.lean](storage/CovenStorage/LocalBytes.lean) models a device's own
-file bytes and the rows naming them across crashes (Appendix C.3): a name is
+file bytes, and on the computer that keeps the store the objects it makes in the
+storage folder, and the rows naming them across crashes (Appendix C.3): a name is
 recorded for cleanup before its file exists, bytes are durable before a row
 naming them commits, which clears the record, a release records the bytes for
 deletion in its own commit, and a crash loses only bytes not yet durable.
 `rows_durable` shows no row ever names bytes that aren't durable;
-`bytes_findable` that every file on disk is named by a row or recorded for
-cleanup; and `delete_spares_rows` that a deletion, going by its record, never
-takes bytes a row names. `early_commit_strands` and `unrecorded_file_lost` are
+`objects_durable` the same of an object of the storage folder;
+`bytes_findable` that every file on disk is named by a row, is such an object or
+is recorded for cleanup; and `delete_spares_rows` that a deletion, going by its
+record, never takes bytes a row names or a named object. `early_commit_strands` and `unrecorded_file_lost` are
 the counterexamples: a row committed before its bytes are durable names
 missing bytes after a crash, and a file created before its name is recorded is
 left where no deletion finds it. A flush that reaches the drive's storage is

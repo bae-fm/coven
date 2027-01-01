@@ -107,15 +107,21 @@ async fn a_changed_original_fails_its_move_and_switches_nothing() {
     }
     let files = f
         .database
-        .write(move |sql| {
-            let mut files = Vec::new();
-            for (id, prepared) in ["kept", "changed"].into_iter().zip(prepared) {
-                let file = sql.put_user_file("files", prepared, coven_database::Place::Cloud)?;
-                sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (id, file))?;
-                files.push(file);
-            }
-            Ok(files)
-        })
+        .staged_write::<_, _, _, _, coven_database::DbError>(
+            move |batch| {
+                let place = coven_database::Place::Cloud;
+                Ok(prepared
+                    .into_iter()
+                    .map(|prepared| batch.put_user_file("files", prepared, place))
+                    .collect::<Vec<_>>())
+            },
+            move |sql, files| {
+                for (id, file) in ["kept", "changed"].into_iter().zip(&files) {
+                    sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (id, file))?;
+                }
+                Ok(files)
+            },
+        )
         .await
         .unwrap();
     let changed = f.root.path().join("changed");

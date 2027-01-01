@@ -20,6 +20,7 @@ coven-crypto.workspace = true
 coven-merge.workspace = true
 coven-format.workspace = true
 coven-database.workspace = true
+coven-kept-objects.workspace = true
 coven-storage.workspace = true
 coven-sync.workspace = true
 thiserror.workspace = true

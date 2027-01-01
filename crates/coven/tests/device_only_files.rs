@@ -170,11 +170,13 @@ async fn a_name_that_isnt_utf8_travels_as_the_text_that_shows_it() {
     assert_eq!(name, r"Caf\xE9.flac");
     let file = ana
         .handle
-        .write(move |sql| {
-            let file = sql.put_user_file("tracks", prepared, Place::Cloud)?;
-            sql.execute("INSERT INTO tracks(id,file) VALUES(?1,?2)", (&name, file))?;
-            Ok::<_, CovenError>(file)
-        })
+        .test_staged_write(
+            move |batch| Ok(batch.put_user_file("tracks", prepared, Place::Cloud)),
+            move |sql, file| {
+                sql.execute("INSERT INTO tracks(id,file) VALUES(?1,?2)", (&name, file))?;
+                Ok::<_, CovenError>(file)
+            },
+        )
         .await
         .unwrap();
     wait_for_empty_queue(&ana.handle).await;
@@ -283,11 +285,13 @@ async fn refused_paths_and_files_leave_the_folder_alone() {
         prepare_user_file(&local_path, &coven::FileLease::for_test().await, |_| {}).await.unwrap();
     let local = ana
         .handle
-        .write(move |sql| {
-            let file = sql.put_user_file("tracks", prepared, Place::DeviceOnly)?;
-            sql.execute("INSERT INTO tracks(id,file) VALUES('local',?1)", [file])?;
-            Ok::<_, CovenError>(file)
-        })
+        .test_staged_write(
+            move |batch| Ok(batch.put_user_file("tracks", prepared, Place::DeviceOnly)),
+            move |sql, file| {
+                sql.execute("INSERT INTO tracks(id,file) VALUES('local',?1)", [file])?;
+                Ok::<_, CovenError>(file)
+            },
+        )
         .await
         .unwrap();
     let cover = ana

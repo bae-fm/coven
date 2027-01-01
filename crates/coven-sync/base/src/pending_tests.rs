@@ -1,6 +1,7 @@
 use super::*;
 use coven_database::test_utils::BUILD;
 use coven_database::WriteCutoff;
+use coven_foundation::files::OriginalProblem;
 use coven_merge::slot;
 use coven_storage::{ComputerStop, ComputerStopKind, OAuthAccess, RetainedAccessReason};
 use std::num::NonZeroU64;
@@ -174,6 +175,26 @@ fn uploads_retry_by_themselves_and_downloads_on_the_apps_next_call() {
         crate::FileSourceFailure::Missing,
     ));
     assert_eq!(PendingRecord::new(upload, source).retry(), Retry::Automatic);
+}
+
+/// A pin's call returns what is wrong with the person's original, and the app's
+/// next pin or read tries again, whatever it was.
+fn a_pin_waits_for_the_app_when_its_original_is_unavailable(problem: OriginalProblem) {
+    let reason = PendingReason::FileUnavailable(FileMissingReason::Original(problem));
+    let pin = PendingSubject::Download {
+        device: DeviceId(1),
+        object: ObjectId(uuid::Uuid::from_u128(1)),
+    };
+    assert_eq!(PendingRecord::new(pin, reason).retry(), Retry::AppAction);
+}
+
+coven_foundation::test_cases! {
+    test;
+    a_pin_waits_for_the_app_when_its_original_is_unavailable;
+    a_pin_of_a_missing_original_waits_for_the_app(OriginalProblem::Missing);
+    a_pin_of_a_changed_original_waits_for_the_app(OriginalProblem::Changed);
+    a_pin_of_an_original_without_permission_waits_for_the_app(OriginalProblem::PermissionDenied);
+    a_pin_of_an_unreadable_original_waits_for_the_app(OriginalProblem::Unreadable);
 }
 
 #[test]
@@ -383,6 +404,7 @@ fn access_and_lasting_local_failures_require_app_action() {
         PendingReason::FileUnavailable(FileMissingReason::Source(FileSourceFailure::Missing)),
         PendingReason::FileUnavailable(FileMissingReason::Source(FileSourceFailure::Changed)),
         PendingReason::FileUnavailable(FileMissingReason::Source(FileSourceFailure::Integrity)),
+        PendingReason::FileUnavailable(FileMissingReason::Original(OriginalProblem::Missing)),
         PendingReason::Failed(LocalFailure::Crypto),
         PendingReason::Failed(LocalFailure::Operation),
         PendingReason::Paused,

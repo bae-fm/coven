@@ -131,6 +131,7 @@ pub(super) async fn publish_bootstrap(
     waits: Arc<coven_sync::RetryWaits>,
 ) -> Result<CovenHandle, BootstrapError> {
     let directory = pending.directory();
+    let kept = database.kept_storage().map_err(CovenError::from)?;
     let publication_error = commit(
         &directory,
         &code,
@@ -142,7 +143,7 @@ pub(super) async fn publish_bootstrap(
         &owners,
         pending,
     )?;
-    let handle = owners.into_handle(database, waits, true, false, None);
+    let handle = owners.into_handle(database, kept, waits, true, false, None);
     let cleanup = directory
         .owned_file(StoreFile::Bootstrap)
         .remove_with_temporaries()

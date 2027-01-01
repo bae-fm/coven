@@ -6,8 +6,7 @@ use coven_crypto::custody::{
     PassphraseCustody, PersonEntries, StoreCustody, StoreKeychain,
 };
 use coven_database::{DatabaseBuilder, OpenStep};
-use coven_foundation::files::StoreDirAccess;
-use coven_foundation::files::StoreFile;
+use coven_foundation::files::{StoreDirAccess, StoreFile};
 use coven_foundation::progress::Progress;
 #[cfg(test)]
 use coven_foundation::progress::RecordingClock;
@@ -810,12 +809,13 @@ impl OpeningStore {
         let folders = Box::pin(crate::settle_opened_folders(&database, &owners.keychain))
             .await
             .map_err(CovenError::from)?;
+        let kept = database.kept_storage().map_err(CovenError::from)?;
         // Boxed, so `open`'s future stays as small as an app's stack needs
         // (`application_api_tests.rs`).
         Box::pin(crate::record_opened(&database, &owners.clock, location, None))
             .await
             .map_err(CovenError::from)?;
-        Ok(owners.into_handle(database, waits, configured, finishing, Some(folders)))
+        Ok(owners.into_handle(database, kept, waits, configured, finishing, Some(folders)))
     }
 }
 
@@ -876,106 +876,6 @@ pub(crate) fn device_credentials(
     ))
 }
 
-impl OpeningOwners {
-    /// Construction after publication performs no fallible work and cannot suspend.
-    fn into_handle(
-        self,
-        database: coven_database::StoreDatabase,
-        waits: Arc<coven_sync::RetryWaits>,
-        configured: bool,
-        setup_finishing: bool,
-        folders: Option<crate::OpenedFolders>,
-    ) -> CovenHandle {
-        let files = coven_sync::Files::new(
-            coven_database::FileDatabase::new(database.clone()),
-            self.directory.clone(),
-            self.storage.clone().map(|storage| storage as Arc<dyn coven_storage::Storage>),
-            self.state.clone(),
-            waits.clone(),
-            self.ids.clone(),
-            self.transfers.clone(),
-            self.files.clone(),
-            self.clock.clone(),
-            self.network.view(),
-        );
-        let network =
-            coven_sync::NetworkFollow::start(self.network, waits.clone(), database.clone());
-        let steps = Arc::new(coven_sync::OperationSteps::new(
-            self.device,
-            self.identity.clone(),
-            self.ids.clone(),
-            self.clock.clone(),
-            self.directory.clone(),
-            self.credentials.clone(),
-            waits.clone(),
-            self.state.clone(),
-        ));
-        let codes = coven_sync::RestoreCodes::new(
-            self.directory.clone(),
-            database.clone(),
-            self.identity.clone(),
-            self.credentials.clone(),
-            Arc::new(coven_sync::StoreIntroduction::new(
-                self.directory.clone(),
-                database.clone(),
-                self.device,
-                self.identity.clone(),
-                self.person.clone(),
-                self.state.clone(),
-            )),
-        );
-        let expiry = coven_sync::InviteExpiry::start(
-            database.clone(),
-            self.clock.clone(),
-            waits.clone(),
-            self.state.clone(),
-        );
-        let storage = Arc::new(crate::StorageConnections::new(
-            database.clone(),
-            files.clone(),
-            self.identity,
-            self.person,
-            self.credentials,
-            codes.clone(),
-            self.state.clone(),
-            self.directory.clone(),
-            waits.clone(),
-            self.transfers,
-            self.keys,
-            self.connector,
-            self.oauth,
-            self.clients,
-            self.authentication,
-            self.storage,
-            configured,
-            self.keychain.clone(),
-            setup_finishing,
-            self.device,
-            self.ids,
-            self.clock.clone(),
-        ));
-        if let Some(folders) = folders {
-            storage.resume_folder_creations(folders);
-        }
-        CovenHandle::new(
-            database,
-            self.custody,
-            files,
-            steps,
-            waits,
-            self.state,
-            codes,
-            Arc::new(network),
-            expiry,
-            storage,
-            self.directory,
-            self.keychain,
-            self.device,
-            self.clock,
-        )
-    }
-}
-
 #[cfg(test)]
 #[path = "builder_tests.rs"]
 mod tests;
@@ -985,6 +885,8 @@ mod creation;
 
 #[path = "bootstrap.rs"]
 mod bootstrap;
+#[path = "builder_handle.rs"]
+mod handle;
 #[path = "builder_hooks.rs"]
 mod hooks;
 #[path = "builder_read_only.rs"]

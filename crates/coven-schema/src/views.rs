@@ -102,12 +102,15 @@ pub(crate) const NETWORK_NOT_HEARD_OF: &str =
 
 pub(crate) const SCHEMA: &str = concat!(
     // Where a read on this device takes each file's bytes from (§17.7), by
-    // the file's record: a stored file from the cache or storage, a file on
+    // the file's record: a stored file from the cache or storage, or from the
+    // store's own folder on the computer that keeps the store (§20.3), a file on
     // this device only from its bytes here, its original or coven's copy, and
     // a file on another device only from nowhere, since a read of it fails
     // with `DeviceOnly`.
     "CREATE VIEW coven_file_reads(file,source) AS
-        SELECT f.id,CASE WHEN coven_file_device(f.coordinates) IS NULL THEN 'stored'
+        SELECT f.id,CASE WHEN coven_file_device(f.coordinates) IS NULL
+                THEN CASE WHEN EXISTS(SELECT 1 FROM _coven_keeping WHERE keeping=1)
+                     THEN 'stored_here' ELSE 'stored' END
             WHEN coven_file_device(f.coordinates)=_coven_device() THEN 'here' END
         FROM coven_files AS f;",
     // The user's originals this device records, by file: the path, as the

@@ -33,12 +33,15 @@ async fn kept_original(f: &Fixture, id: &str, bytes: &[u8]) -> FileId {
         .unwrap();
     let id = id.to_owned();
     f.database
-        .write_as::<_, _, coven_database::DbError>(move |sql| {
-            let file =
-                sql.put_user_file("files", prepared, coven_database::Place::CloudKeptHere)?;
-            sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (id, file))?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, coven_database::DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database::Place::CloudKeptHere))
+            },
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (id, file))?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap()
 }

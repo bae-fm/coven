@@ -278,9 +278,9 @@ async fn a_restore_in_place_leaves_the_storage_in_place() {
     handle.close().await.unwrap();
 }
 
-/// The disk fills while Ana's photo waits to go into the folder. Once there
-/// is room again and the upload's wait ends, the photo is stored and the
-/// write that names it is sent, with no call from the app.
+/// The disk fills. A photo that Ana adds is refused, and a change of hers
+/// waits to go into the folder. Once there is room again and the wait ends,
+/// the change is sent with no call from the app, and the photo can be added.
 #[tokio::test]
 async fn sync_goes_on_once_the_disk_has_room() {
     let computer = Computer::kept().await;
@@ -299,19 +299,35 @@ async fn sync_goes_on_once_the_disk_has_room() {
         _ => Ok(()),
     })));
     handle.start_sync().await.unwrap();
-    let added = photo(&handle, "beach", vec![7; 3000]).await;
-    let wait = upload_wait(&handle, added.id(), |_| true).await;
-    assert!(handle.pending().await.unwrap().iter().any(waits_for_room));
+    let refused = handle
+        .stage_files(|batch| {
+            Ok::<_, CovenError>(batch.put_file("photos", vec![7; 3000], Place::Cloud))
+        })
+        .await
+        .map(drop);
+    assert!(
+        matches!(refused, Err(CovenError::Database(ref error)) if error.is_disk()),
+        "{refused:?}"
+    );
+    handle
+        .write(|sql| {
+            sql.execute("INSERT INTO photos(id) VALUES('forest')", [])?;
+            Ok::<_, CovenError>(())
+        })
+        .await
+        .unwrap();
+    within(
+        handle
+            .test_sync_status()
+            .wait_for(|status| matches!(status.state, SyncState::StorageFull { .. })),
+    )
+    .await;
+    let wait = connection_wait(&handle, |_| true).await;
     full.store(false, Ordering::SeqCst);
     clock.set(wait.not_before);
-    within(stored(&handle, &added)).await.unwrap();
     within(wait_for_sent(&handle)).await.unwrap();
+    photo(&handle, "beach", vec![7; 3000]).await;
     handle.close().await.unwrap();
-}
-
-/// Whether `record` waits for storage that is full.
-fn waits_for_room(record: &PendingRecord) -> bool {
-    matches!(record.reason, PendingReason::Storage { failure: StorageFailure::QuotaExceeded, .. })
 }
 
 /// Deleting the store from the computer that keeps it deletes the folder

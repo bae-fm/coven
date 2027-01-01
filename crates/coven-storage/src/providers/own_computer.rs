@@ -2,9 +2,9 @@
 //! each object is a file at its path in the store's own storage folder.
 //!
 //! `KeptStorage` gives a file its name in one step and answers with no name
-//! that a power loss could undo. This provider decides what is in a file:
-//! the object's record, with its publication time and revision, then its
-//! bytes (format.md D10).
+//! that a power loss could undo. `KeptObjects` reads what is in a file: an
+//! object's record with its bytes, or with the description of the person's
+//! original that it makes the bytes from (format.md D10).
 
 mod object;
 mod upload;
@@ -16,34 +16,32 @@ use crate::*;
 use coven_crypto::ComputerKey;
 use coven_foundation::{
     clock::ClockRef,
-    files::{
-        FileReader, KeptFile, KeptFiles, KeptStorage, KeptStorageError, ObservationError,
-        Publication,
-    },
+    files::{KeptFile, KeptFiles, KeptStorage, KeptStorageError, ObservationError, Publication},
     id_source::{canonical_uuid, DeviceId, IdSourceRef, StoreId},
     task::{blocking_completing, Bug, CarriesBug},
 };
-use object::{FileBody, ObjectRecord, RECORD_LEN};
+use coven_kept_objects::{KeptObject, KeptObjectError, KeptObjects, ObjectRecord, RECORD_LEN};
+use object::KeptBody;
 use std::io;
 use uuid::Uuid;
 
 /// The storage folder of the store that this computer keeps.
 pub(crate) struct OwnComputerStorage {
     key: ComputerKey,
-    storage: KeptStorage,
+    objects: KeptObjects,
     clock: ClockRef,
     ids: IdSourceRef,
 }
 
 impl OwnComputerStorage {
-    /// Connect to `storage`, refusing a missing folder.
+    /// Connect to the folder of `objects`, refusing a missing folder.
     pub(crate) async fn connect(
         key: ComputerKey,
-        storage: KeptStorage,
+        objects: KeptObjects,
         clock: ClockRef,
         ids: IdSourceRef,
     ) -> Result<Self, StorageError> {
-        let connected = Self { key, storage, clock, ids };
+        let connected = Self { key, objects, clock, ids };
         connected
             .run("open the store's storage folder", |storage| {
                 storage.with_files(|files| Ok(files.check_present()?))
@@ -59,8 +57,8 @@ impl OwnComputerStorage {
         operation: &'static str,
         work: impl FnOnce(&KeptStorage) -> Result<T, StorageError> + Send + 'static,
     ) -> Result<T, StorageError> {
-        let storage = self.storage.clone();
-        blocking_completing(operation, self.storage.bugs().clone(), move || work(&storage))
+        let storage = self.objects.storage();
+        blocking_completing(operation, storage.bugs().clone(), move || work(&storage))
             .await
             .unwrap_or_else(|failed| Err(failed.into()))
     }
@@ -86,7 +84,7 @@ impl OwnComputerStorage {
             let written = storage
                 .write_at(&file, RECORD_LEN, &bytes)
                 .map_err(StorageError::from)
-                .and_then(|()| ObjectRecord::write(storage, &file, &clock, object, revision));
+                .and_then(|()| Ok(ObjectRecord::write(storage, &file, &clock, object, revision)?));
             let record = match written {
                 Ok(record) => record,
                 Err(error) => return with_cleanup(Err(error), discard(file)),
@@ -151,6 +149,23 @@ impl From<KeptStorageError> for StorageError {
     }
 }
 
+impl From<KeptObjectError> for StorageError {
+    fn from(error: KeptObjectError) -> Self {
+        if let Some(bug) = error.bug().cloned() {
+            return Bug::into(bug);
+        }
+        let failure = match error {
+            KeptObjectError::Folder(error) => return error.into(),
+            KeptObjectError::Original { problem, .. } => StorageFailure::Original(problem),
+            KeptObjectError::Clock(_) => StorageFailure::ClockSkew,
+            KeptObjectError::Malformed(_)
+            | KeptObjectError::Header(_)
+            | KeptObjectError::Damaged(_) => StorageFailure::Protocol,
+        };
+        provider_error(failure, error)
+    }
+}
+
 /// What the operating system's refusal means to a person: a full disk, a
 /// folder that coven may not use, or a disk that failed.
 fn io_failure(kind: io::ErrorKind) -> StorageFailure {
@@ -197,7 +212,7 @@ impl ProviderOps for OwnComputerStorage {
     }
 
     async fn status(&self, path: &ObjectPath) -> Result<Option<StoredObject>, StorageError> {
-        Ok(self.open(path).await?.map(|(metadata, _)| metadata))
+        Ok(self.objects.open_available(path).await?.as_ref().map(object::opened))
     }
 
     async fn stream_object(
@@ -206,12 +221,13 @@ impl ProviderOps for OwnComputerStorage {
         range: Option<ByteRange>,
         _received: &ByteProgress,
     ) -> Result<ObjectStream<'_>, StorageError> {
-        let (metadata, file) = self.open(path).await?.ok_or(StorageFailure::NotFound)?;
+        let object = self.objects.open_available(path).await?.ok_or(StorageFailure::NotFound)?;
+        let metadata = object::opened(&object);
         let (start, length) = match range {
             Some(range) => (range.start(), range.byte_count()),
             None => (0, metadata.size),
         };
-        ObjectStream::new(metadata, range, FileBody::new(self, file, start, length))
+        ObjectStream::new(metadata, range, KeptBody::new(self, object, start, length))
     }
 
     async fn list(&self, listing: &mut ObjectListing) -> Result<(), StorageError> {
@@ -225,7 +241,7 @@ impl ProviderOps for OwnComputerStorage {
     }
 
     async fn delete(&self, path: &ObjectPath) -> Result<(), StorageError> {
-        self.remove(path.as_str().to_owned()).await
+        Ok(self.objects.remove(path).await?)
     }
 
     async fn grant_access(&self, _account: &str) -> Result<AccessGrant, StorageError> {
@@ -351,7 +367,9 @@ impl OwnComputerStorage {
             )
             .await?;
         match published {
-            Publication::Published => Ok(record.metadata(path.clone(), bytes.len() as u64)),
+            Publication::Published => {
+                Ok(object::metadata(&record, path.clone(), bytes.len() as u64))
+            }
             Publication::Occupied => Err(StorageFailure::AlreadyExists.into()),
         }
     }
@@ -365,37 +383,20 @@ impl OwnComputerStorage {
     ) -> Result<(), StorageError> {
         let observed = object::recorded_id(&previous.revision)?;
         let name = previous.path.as_str().to_owned();
-        let replaced = name.clone();
+        let replaced = previous.path.clone();
         self.publish(
             "replace a stored object",
             publication,
             bytes,
             object::recorded_id(&previous.object_id)?,
-            move |files| match files.open(&replaced)? {
-                Some(current) if ObjectRecord::read(&current)?.0.revision == observed => Ok(()),
+            move |files| match KeptObject::open(files, &replaced)? {
+                Some(current) if current.record().revision == observed => Ok(()),
                 _ => Err(StorageFailure::Conflict.into()),
             },
             move |files, file| files.publish_over(file, &name),
         )
         .await?;
         Ok(())
-    }
-
-    /// The object at `path`, with its file open: it reads the same bytes
-    /// also after a replacement or a deletion.
-    async fn open(
-        &self,
-        path: &ObjectPath,
-    ) -> Result<Option<(StoredObject, FileReader)>, StorageError> {
-        let path = path.clone();
-        self.run("open a stored object", move |storage| {
-            let Some(file) = storage.with_files(|files| files.open(path.as_str()))? else {
-                return Ok(None);
-            };
-            let (record, size) = ObjectRecord::read(&file)?;
-            Ok(Some((record.metadata(path, size), file)))
-        })
-        .await
     }
 
     /// Remove the file at `name`. An absent one is removed.

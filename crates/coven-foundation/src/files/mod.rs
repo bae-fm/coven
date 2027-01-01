@@ -39,6 +39,7 @@ mod set_aside;
 mod settings;
 #[cfg(any(test, feature = "test-utils"))]
 mod store_copy;
+mod time_bytes;
 #[cfg(any(test, feature = "test-utils"))]
 mod tree_copy;
 
@@ -81,7 +82,7 @@ pub use lock::{
     CacheWriteLock, ClosedStoreLock, StoreClosingGuard, StoreDeletionLock, StoreLock,
     StoreLockError, StoreReadLock,
 };
-pub use observed_file::{ObservationError, ObservedFile, UserOriginal};
+pub use observed_file::{ObservationError, ObservedFile, OriginalProblem, UserFile, UserOriginal};
 #[cfg(any(test, feature = "test-utils"))]
 pub use open_files::{assert_no_open_files_under, open_files_under};
 pub use path_bytes::{path_bytes, path_bytes_text, path_from_bytes, path_text, PathBytesError};
@@ -96,5 +97,6 @@ pub use replacement::ReplacementStore;
 pub use settings::{SettingsError, StoreSettings};
 #[cfg(any(test, feature = "test-utils"))]
 pub use store_copy::StoreFiles;
+pub use time_bytes::{time_bytes, time_from_bytes, TIME_LEN};
 #[cfg(any(test, feature = "test-utils"))]
 pub use tree_copy::{copy_tree, copy_tree_keeping, files_under};

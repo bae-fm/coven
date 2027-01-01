@@ -19,6 +19,7 @@ async fn carry(old: &InvitesDevice, new: &InvitesDevice) {
     new.invites
         .record_device_reset(
             DeviceReset { old_device: old.device, new_device: new.device },
+            false,
             &records,
         )
         .await
@@ -227,6 +228,7 @@ async fn an_undecodable_invite_fails_reset_without_a_completion_notice() {
         .invites
         .record_device_reset(
             DeviceReset { old_device: ana.device, new_device: new.device },
+            false,
             &records
         )
         .await

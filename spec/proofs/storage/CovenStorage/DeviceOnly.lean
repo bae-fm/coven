@@ -24,7 +24,12 @@ already there stays (`found_folder_stays`), and so does one a recorded copy
 needs (`needed_folder_stays`). While a call reserves a copy, no step but its
 own abandon takes the copy's record, its file or its folder links
 (`reserved_stays`); once the reservation drops, the next write can take it
-(`released_removable`). -/
+(`released_removable`).
+
+On the computer that keeps the store no call writes into the person's folders.
+Its storage folder describes the person's original at a path (§20.3), and the
+description's end changes nothing at that path
+(`ended_description_leaves_original`). -/
 
 /-- Where a copy's record stands. -/
 inductive Phase where
@@ -48,6 +53,8 @@ structure State where
   there : Nat → Bool
   holds : Nat → Bool
   needs : Nat → Nat → Bool
+  /-- Whether the storage folder describes the original at this path. -/
+  described : Nat → Bool
 
 /-- Whether a removal takes a copy in this phase: one a call left
 unswitched, or one whose switch lost. Never a kept one. -/
@@ -74,7 +81,9 @@ synced, to its path; `switch` is the one write keeping every copy of a call;
 `crash` the process ending, which drops them all; `lose` is another
 device's switch winning; `forget` is a kept copy's original record going,
 which leaves the file; `sweep` is the store's next write, or opening,
-taking a copy no running call reserves, or one that lost; `sweepFolder`
+taking a copy no running call reserves, or one that lost; `describe` is the
+keeping computer's staging of the person's original there, and `undescribe`
+§17.10's delete of the last object that describes it; `sweepFolder`
 takes a folder the call's mkdir made once no recorded copy needs it, if it
 is empty. Between steps the person writes, changes and removes files and
 folders as they like, which `written`, `changed`, `there` and `holds`
@@ -117,6 +126,10 @@ inductive Step : State → State → Prop where
       (removable : phase.removable = true)
       (unreserved : s.reserved p = false ∨ phase = .lost) :
       Step s (s.take p)
+  | describe (s : State) (p : Nat) (there : s.present p = true) :
+      Step s { s with described := fun x => if x = p then true else s.described x }
+  | undescribe (s : State) (p : Nat) (described : s.described p = true) :
+      Step s { s with described := fun x => if x = p then false else s.described x }
   | sweepFolder (s : State) (f : Nat) (made : s.folder f = some true)
       (unneeded : ∀ p, s.needs p f = false) :
       Step s { s with
@@ -170,6 +183,8 @@ theorem person_files_stay {s t : State} (st : Step s t) (p : Nat) (there : s.pre
     by_cases e : q = p
     · subst e; exact take_keeps_theirs s q q there (Or.inr theirs)
     · exact take_keeps_theirs s q p there (Or.inl e)
+  | describe q found => exact there
+  | undescribe q found => exact there
   | sweepFolder f made unneeded => exact there
 
 /-- **A file the person wrote or changed is left as it is.** No step of coven's
@@ -192,7 +207,16 @@ theorem person_files_unchanged {s t : State} (st : Step s t) (p : Nat)
   | lose q kept => exact ⟨rfl, rfl⟩
   | forget q kept => exact ⟨rfl, rfl⟩
   | sweep q phase recorded removable unreserved => exact ⟨rfl, rfl⟩
+  | describe q found => exact ⟨rfl, rfl⟩
+  | undescribe q found => exact ⟨rfl, rfl⟩
   | sweepFolder f made unneeded => exact ⟨rfl, rfl⟩
+
+/-- **Ending a description leaves the original.** What is at the path, and
+whose it is, stays as it was. -/
+theorem ended_description_leaves_original (s : State) (p : Nat) (described : s.described p = true) :
+    ∃ t, Step s t ∧ t.described p = false ∧ t.present = s.present ∧ t.written = s.written ∧
+      t.changed = s.changed :=
+  ⟨_, Step.undescribe s p described, by simp, rfl, rfl, rfl⟩
 
 /-- Nor does a call abandoning its own copies. -/
 theorem abandon_person_files_stay {s t : State} (st : Abandon s t) (p : Nat)
@@ -236,6 +260,8 @@ theorem kept_stays {s t : State} (st : Step s t) (p : Nat) (kept : s.phase p = s
       cases recorded
       simp [Phase.removable] at removable
     · exact take_keeps_theirs s q p there (Or.inl e)
+  | describe q found => exact there
+  | undescribe q found => exact there
   | sweepFolder f made unneeded => exact there
 
 /-- Nor does a call's abandon: it takes only copies its switch didn't keep. -/
@@ -283,6 +309,8 @@ theorem made_only_by_mkdir {s t : State} (st : Step s t) (f : Nat)
   | lose q kept => exact absurd after before
   | forget q kept => exact absurd after before
   | sweep q phase recorded removable unreserved => exact absurd after before
+  | describe q found => exact absurd after before
+  | undescribe q found => exact absurd after before
   | sweepFolder g made unneeded =>
     simp only at after
     by_cases e : f = g
@@ -308,6 +336,8 @@ theorem folder_removal_made_empty {s t : State} (st : Step s t) (f : Nat)
   | lose q kept => simp [there] at gone
   | forget q kept => simp [there] at gone
   | sweep q phase recorded removable unreserved => simp [State.take, there] at gone
+  | describe q found => simp [there] at gone
+  | undescribe q found => simp [there] at gone
   | sweepFolder g made unneeded =>
     simp only at gone
     by_cases e : f = g
@@ -387,6 +417,8 @@ theorem reserved_stays {s t : State} (st : Step s t) (p : Nat) (own : s.reserved
     · refine ⟨?_, fun there => take_keeps_theirs s q p there (Or.inl e), ?_⟩
       · simp [State.take, Ne.symm e, recorded]
       · intro f h; simp [State.take, Ne.symm e, h]
+  | describe q found => exact ⟨recorded, id, fun _ h => h⟩
+  | undescribe q found => exact ⟨recorded, id, fun _ h => h⟩
   | sweepFolder g made unneeded => exact ⟨recorded, id, fun _ h => h⟩
 
 /-- Once the reservation drops, the store's next write can take a copy its

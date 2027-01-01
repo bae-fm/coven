@@ -8,6 +8,7 @@ pub mod declaration;
 pub mod device_reset;
 pub mod download;
 pub mod error;
+mod error_conversions;
 pub mod file_hashes;
 pub mod file_location;
 pub mod file_moves;
@@ -16,6 +17,7 @@ mod fill;
 pub mod insert_rows;
 pub mod internal_schema;
 pub mod judgement;
+pub mod keeping;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod lean_test_utils;
 pub mod live_reads;

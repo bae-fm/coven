@@ -46,7 +46,8 @@ impl FileWrite<'_> {
     /// entries going, and keep each copy already kept. Every name must be
     /// reserved in this store (`PreparedElsewhere`); a copy whose file no
     /// record here names the stored bytes of any more is `NoLongerStored`,
-    /// and a kept copy evicted or unpinned since is `PinChanged`.
+    /// and a kept copy evicted or unpinned since is `PinChanged`. The computer
+    /// that keeps the store pins nothing (`StoredHere`, §20.3).
     pub fn pin(&self, prepared: coven_database_domains::PreparedPin) -> Result<(), DbError> {
         let db = self.database;
         self.files.reservations.held_here(prepared.names())?;
@@ -56,6 +57,9 @@ impl FileWrite<'_> {
         self.files.brought.borrow_mut().extend(copies.iter().map(|(_, name)| {
             coven_database_domains::files::file_removals::OwnedFile::Cached(name.clone())
         }));
+        for file in copies.iter().map(|(file, _)| file).chain(&kept) {
+            coven_database_base::keeping::refuse(db, file.id())?;
+        }
         for (file, name) in copies {
             if !coven_database_domains::files::cache_records::publish(db, &file, &name)? {
                 return Err(DbError::NoLongerStored { file: file.id() });

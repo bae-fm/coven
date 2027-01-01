@@ -271,11 +271,15 @@ impl Fixture {
         let id = id.to_owned();
         let file = self
             .database
-            .write_as::<_, _, coven_database::DbError>(move |sql| {
-                let file = sql.put_user_file("files", prepared, coven_database::Place::Cloud)?;
-                sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (id, file))?;
-                Ok(file)
-            })
+            .staged_write::<_, _, _, _, coven_database::DbError>(
+                move |batch| {
+                    Ok(batch.put_user_file("files", prepared, coven_database::Place::Cloud))
+                },
+                move |sql, file| {
+                    sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (id, file))?;
+                    Ok(file)
+                },
+            )
             .await
             .unwrap();
         self.database.file_ref(file).await.unwrap()
@@ -293,12 +297,15 @@ impl Fixture {
                 .unwrap();
         let id = id.to_owned();
         self.database
-            .write_as::<_, _, coven_database::DbError>(move |sql| {
-                let file =
-                    sql.put_user_file("files", prepared, coven_database::Place::DeviceOnly)?;
-                sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (id, file))?;
-                Ok(file)
-            })
+            .staged_write::<_, _, _, _, coven_database::DbError>(
+                move |batch| {
+                    Ok(batch.put_user_file("files", prepared, coven_database::Place::DeviceOnly))
+                },
+                move |sql, file| {
+                    sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (id, file))?;
+                    Ok(file)
+                },
+            )
             .await
             .unwrap()
     }
@@ -553,6 +560,10 @@ async fn budgets_pins_eviction_and_second_device_reads() {
     let files = Files::new(
         FileDatabase::new(second.database.clone()),
         second.directory.clone(),
+        coven_kept_objects::KeptObjects::new(
+            second.database.kept_storage().unwrap(),
+            coven_foundation::files::FileBudget::for_test(),
+        ),
         Some(Arc::new(f.storage.with_transfers(second.files.inner.transfers.clone()))),
         second.send.clone(),
         second.files.inner.waits.clone(),
@@ -681,6 +692,10 @@ async fn whole_reads_and_pins_check_the_records_hash_after_authenticating_chunks
     let files = Files::new(
         FileDatabase::new(b.database.clone()),
         b.directory.clone(),
+        coven_kept_objects::KeptObjects::new(
+            b.database.kept_storage().unwrap(),
+            coven_foundation::files::FileBudget::for_test(),
+        ),
         Some(Arc::new(a.storage.with_transfers(b.files.inner.transfers.clone()))),
         b.send.clone(),
         b.files.inner.waits.clone(),
@@ -920,9 +935,7 @@ impl Files {
         // Isolate explicit runs and transfers from the independent workers,
         // retaining the real file owner and its database operations.
         self.worker.stop.send_replace(true);
-        if let Some(task) = self.worker.task.lock().await.take() {
-            task.ended().await;
-        }
+        self.worker.ended().await;
     }
 }
 
@@ -945,6 +958,10 @@ async fn paused_files(
     let files = Files::new(
         FileDatabase::new(database.clone()),
         directory.clone(),
+        coven_kept_objects::KeptObjects::new(
+            database.kept_storage().unwrap(),
+            coven_foundation::files::FileBudget::for_test(),
+        ),
         Some(storage),
         send,
         waits,

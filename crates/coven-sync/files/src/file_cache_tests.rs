@@ -105,6 +105,10 @@ async fn read_only_downloads_keep_typed_errors_without_writing_pending_records()
     let files = Files::read_only(
         FileDatabase::new(reader.clone()),
         f.directory.clone(),
+        coven_kept_objects::KeptObjects::new(
+            reader.kept_storage().unwrap(),
+            coven_foundation::files::FileBudget::for_test(),
+        ),
         Some(Arc::new(f.storage.with_transfers(transfers.clone()))),
         f.send.clone(),
         Arc::new(coven_sync_base::RetryWaits::in_memory(f.clock.clone())),

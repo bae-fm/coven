@@ -31,6 +31,50 @@ pub enum ObservationError {
     File(#[from] FileError),
 }
 
+/// What is wrong with a user's original that coven makes a stored object from
+/// (§20.3). Each can end: the person can plug the drive in again, or put the
+/// file back as it was.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum OriginalProblem {
+    /// No file is at its path.
+    Missing,
+    /// Its size, its modification time or a chunk's bytes differ from what its
+    /// staging recorded.
+    Changed,
+    /// The operating system refuses coven the file.
+    PermissionDenied,
+    /// The disk failed in another way.
+    Unreadable,
+}
+
+impl std::fmt::Display for OriginalProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Missing => "no file is at its path",
+            Self::Changed => "the file changed after coven staged it",
+            Self::PermissionDenied => "coven has no permission to read the file",
+            Self::Unreadable => "the disk can't read the file",
+        })
+    }
+}
+
+impl From<&ObservationError> for OriginalProblem {
+    fn from(error: &ObservationError) -> Self {
+        match error {
+            ObservationError::Missing(_) => Self::Missing,
+            ObservationError::Changed(_) => Self::Changed,
+            ObservationError::File(error)
+                if error.io_kind() == Some(io::ErrorKind::PermissionDenied) =>
+            {
+                Self::PermissionDenied
+            }
+            ObservationError::File(_) => Self::Unreadable,
+        }
+    }
+}
+
 impl ObservationError {
     pub(super) fn at(operation: &'static str, path: &Path, error: io::Error) -> Self {
         if error.kind() == io::ErrorKind::NotFound {
@@ -87,6 +131,17 @@ impl ObservedFile {
             Err(ObservationError::Changed(self.path.clone()))
         }
     }
+}
+
+/// The facts recorded for a user's original, which coven never changes.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct UserFile {
+    /// The user's original path.
+    pub path: PathBuf,
+    /// Its recorded size in bytes.
+    pub size: u64,
+    /// Its recorded modification time.
+    pub modified_at: SystemTime,
 }
 
 /// A user's original: a file outside coven's directories, at the path the

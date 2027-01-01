@@ -136,16 +136,19 @@ async fn stage_kind(
                 coven_database_base::prepare_user_file(&path, &FileLease::for_test().await, |_| {})
                     .await
                     .unwrap();
-            db.write_as::<_, _, DbError>(move |sql| {
-                let file =
-                    sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
-                sql.execute(
-                    "INSERT INTO files(id,file) VALUES('7',?1)
+            db.staged_write::<_, _, _, _, DbError>(
+                move |batch| {
+                    Ok(batch.put_user_file("files", prepared, coven_database_base::Place::Cloud))
+                },
+                move |sql, file| {
+                    sql.execute(
+                        "INSERT INTO files(id,file) VALUES('7',?1)
                          ON CONFLICT(id) DO UPDATE SET file=excluded.file",
-                    [file],
-                )?;
-                Ok(file)
-            })
+                        [file],
+                    )?;
+                    Ok(file)
+                },
+            )
             .await
         }
     }

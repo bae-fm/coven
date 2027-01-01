@@ -609,6 +609,7 @@ async fn a_reset_carries_the_ending(at: At) {
     new.invites
         .record_device_reset(
             DeviceReset { old_device: ana.device, new_device: new.device },
+            false,
             &records,
         )
         .await

@@ -7,6 +7,7 @@ use crate::{
 use coven_crypto::custody::{KeySession, PersonEntries};
 use coven_foundation::locks::lock_unpoisoned;
 use coven_foundation::progress::ProgressReport;
+use coven_kept_objects::KeptObjects;
 use coven_storage::{
     providers::{OAuthExchange, OAuthFlow, StorageConnector},
     ConnectionCredentials, ProviderAuth, PublicationGate, SetupWaits, Storage, StorageConnection,
@@ -93,6 +94,9 @@ pub struct StorageConnections {
     codes: RestoreCodes,
     database: coven_database::StoreDatabase,
     files: coven_sync::Files,
+    /// The objects of the folder that the store's storage is in, when this
+    /// computer keeps the store.
+    objects: KeptObjects,
     identity: Arc<KeySession<MemberIdentity>>,
     /// The person's entries, for each connection's sequence owner.
     person: Arc<PersonEntries>,
@@ -150,6 +154,7 @@ impl StorageConnections {
     pub fn new(
         database: coven_database::StoreDatabase,
         files: coven_sync::Files,
+        objects: KeptObjects,
         identity: Arc<KeySession<MemberIdentity>>,
         person: Arc<PersonEntries>,
         credentials: Arc<DeviceCredentials>,
@@ -189,6 +194,7 @@ impl StorageConnections {
             codes,
             database,
             files,
+            objects,
             identity,
             person,
             state,

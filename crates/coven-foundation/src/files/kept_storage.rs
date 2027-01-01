@@ -367,6 +367,18 @@ impl KeptStorage {
         Ok(file.file.sync_all().map_err(|source| file.at(source))?)
     }
 
+    /// Make the bytes written into each of `files` so far survive a power
+    /// loss, with one flush of the drive's cache for all of them.
+    pub fn flush_files(&self, files: &[KeptFile]) -> Result<(), KeptStorageError> {
+        let Some((last, others)) = files.split_last() else { return Ok(()) };
+        for file in others {
+            atomic_file::sync_file(&file.file).map_err(|source| file.at(source))?;
+        }
+        // The cache is the drive's, so flushing it for the last file covers
+        // what the others handed to it.
+        self.flush_file(last)
+    }
+
     /// A view of the size of what is in the folder.
     pub fn size(&self) -> KeptStorageSize {
         KeptStorageSize { size: self.0.size.subscribe() }
@@ -543,8 +555,41 @@ impl KeptFiles<'_> {
         file: KeptFile,
         name: &str,
     ) -> Result<Publication, KeptStorageError> {
+        let published = self.name_new(file, name)?;
+        self.flush()?;
+        Ok(published)
+    }
+
+    /// `publish_new` for each of `files` in turn, with one flush of the
+    /// folders that name them. Returns what each did, in order. A failure
+    /// leaves the files before it with their names.
+    pub fn publish_all_new<'n>(
+        &mut self,
+        files: impl IntoIterator<Item = (KeptFile, &'n str)>,
+    ) -> Result<Vec<Publication>, KeptStorageError> {
+        let mut published = Vec::new();
+        let mut files = files.into_iter();
+        while let Some((file, name)) = files.next() {
+            match self.name_new(file, name) {
+                Ok(publication) => published.push(publication),
+                Err(error) => {
+                    // The next writer deletes a file that stays here.
+                    for (file, _) in files {
+                        if let Err(error) = file.discard() {
+                            tracing::warn!(%error, "kept a file that got no name");
+                        }
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        self.flush()?;
+        Ok(published)
+    }
+
+    fn name_new(&mut self, file: KeptFile, name: &str) -> Result<Publication, KeptStorageError> {
         let to = self.path(name);
-        self.publish(file, &to, 0, |file, to| atomic_file::rename_new(&file.path, to))
+        self.give_name(file, &to, 0, |file, to| atomic_file::rename_new(&file.path, to))
     }
 
     /// Put `file`, whose bytes are flushed, in the place of the file at
@@ -552,10 +597,10 @@ impl KeptFiles<'_> {
     pub fn publish_over(&mut self, file: KeptFile, name: &str) -> Result<(), KeptStorageError> {
         let to = self.path(name);
         let replaced = file_size(&to)?;
-        self.publish(file, &to, replaced, |file, to| {
+        self.give_name(file, &to, replaced, |file, to| {
             atomic_file::rename_over(&file.file, &file.path, to)
         })?;
-        Ok(())
+        self.flush()
     }
 
     /// Remove the file at `name`. An absent one is removed.
@@ -601,8 +646,8 @@ impl KeptFiles<'_> {
     }
 
     /// Give `file` the name `to` with `rename`, which takes the name from a
-    /// file of `replaced` bytes.
-    fn publish(
+    /// file of `replaced` bytes. The folder that holds the name owes a flush.
+    fn give_name(
         &mut self,
         file: KeptFile,
         to: &Path,
@@ -634,7 +679,6 @@ impl KeptFiles<'_> {
                     self.folder.grew(size);
                 }
                 self.folder.shrank(replaced);
-                self.flush()?;
                 Ok(Publication::Published)
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {

@@ -106,6 +106,7 @@ import CovenStorage
 #print axioms CovenStorage.DeviceOnly.needed_folder_stays
 #print axioms CovenStorage.DeviceOnly.reserved_stays
 #print axioms CovenStorage.DeviceOnly.released_removable
+#print axioms CovenStorage.DeviceOnly.ended_description_leaves_original
 #print axioms CovenStorage.Keep.requested_by_switch
 #print axioms CovenStorage.Keep.unpin_ends_request
 #print axioms CovenStorage.Keep.request_ends_made_unpinned_or_gone
@@ -134,6 +135,13 @@ import CovenStorage
 #print axioms CovenStorage.Files.steps_reachable
 #print axioms CovenStorage.Files.encrypted_chunk_is_captured
 #print axioms CovenStorage.Files.file_retries_fixed
+#print axioms CovenStorage.Files.original_problem_not_lost
+#print axioms CovenStorage.Files.read_original_matches_status
+#print axioms CovenStorage.Files.stage_stored_queues_nothing
+#print axioms CovenStorage.Files.start_keeping_stores_all
+#print axioms CovenStorage.Files.served_is_uploaded
+#print axioms CovenStorage.Files.unchecked_original_reuses_nonce
+#print axioms CovenStorage.Files.failed_chunk_outlives_facts
 #print axioms CovenStorage.create_preserves
 #print axioms CovenStorage.create_publishes
 #print axioms CovenStorage.retry_preserves_time
@@ -298,6 +306,7 @@ import CovenStorage
 #print axioms CovenStorage.LocalBytes.delete_spares_rows
 #print axioms CovenStorage.LocalBytes.early_commit_strands
 #print axioms CovenStorage.LocalBytes.unrecorded_file_lost
+#print axioms CovenStorage.LocalBytes.objects_durable
 
 #print axioms CovenStorage.ResetBytes.reset_finds_bytes
 #print axioms CovenStorage.ResetBytes.kept_until_bound

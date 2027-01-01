@@ -323,22 +323,26 @@ async fn the_app_finds_a_cloud_imports_move_in_coven_uploads_and_cancels_it() {
     for name in ["one", "two"] {
         let path = originals.path().join(name);
         std::fs::write(&path, name.repeat(1000)).unwrap();
-        prepared.push((
-            name,
+        prepared.push(
             prepare_user_file(&path, &coven::FileLease::for_test().await, |_| {}).await.unwrap(),
-        ));
+        );
     }
     let files = ana
         .handle
-        .write(move |sql| {
-            let mut files = Vec::new();
-            for (name, prepared) in prepared {
-                let file = sql.put_user_file("tracks", prepared, Place::Cloud)?;
-                sql.execute("INSERT INTO tracks(id,file) VALUES(?1,?2)", (name, file))?;
-                files.push(file);
-            }
-            Ok::<_, CovenError>(files)
-        })
+        .test_staged_write(
+            move |batch| {
+                Ok(prepared
+                    .into_iter()
+                    .map(|prepared| batch.put_user_file("tracks", prepared, Place::Cloud))
+                    .collect::<Vec<_>>())
+            },
+            move |sql, files| {
+                for (name, file) in ["one", "two"].into_iter().zip(&files) {
+                    sql.execute("INSERT INTO tracks(id,file) VALUES(?1,?2)", (name, file))?;
+                }
+                Ok::<_, CovenError>(files)
+            },
+        )
         .await
         .unwrap();
     let queued = moves(ana, "tracks").await;

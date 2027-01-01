@@ -4,7 +4,7 @@ use super::pending_encoding as encoding;
 use crate::{OperationId, OperationKind, Refusal};
 use coven_database::{BuildId, OpenError, PendingValue, RebuildError};
 use coven_format::{admin::SnapshotFileId, path::ObjectPath};
-use coven_foundation::files::{SettingsError, StoreLockError};
+use coven_foundation::files::{OriginalProblem, SettingsError, StoreLockError};
 use coven_foundation::id_source::{DeviceId, FileId, KeyId, MemberId, ObjectId};
 use coven_merge::{Audience, Slot, WriteId};
 use coven_storage::{CloudProvider, RetainedAccess, StorageFailure};
@@ -291,6 +291,10 @@ pub enum FileMissingReason {
     /// failed: its original is missing, or coven's copy fails its check; its
     /// upload retries (§17.3, §17.9). A changed original fails its move.
     Source(FileSourceFailure),
+    /// The computer that keeps the store has the file as its person's
+    /// original, and can't read it now (§20.3). The file is available again
+    /// once the original is back as it was.
+    Original(OriginalProblem),
 }
 
 /// A typed current condition, never an error's display string.
@@ -527,7 +531,7 @@ pub(crate) fn storage_clears(failure: StorageFailure) -> Clears {
     match failure {
         Network | Corrupted | Conflict | RateLimited | NotFound | SessionExpired
         | CatchUpRequired | QuotaExceeded | File | Bug | ComputerNotReached
-        | ComputerUnavailable => Clears::ByItself,
+        | ComputerUnavailable | Original(_) => Clears::ByItself,
         Authentication
         | PermissionDenied
         | AccessNotRegistered { .. }
@@ -620,7 +624,8 @@ impl PendingReason {
             | Self::NoStorage
             | Self::ProviderPending { .. }
             | Self::AccountInUse { .. }
-            | Self::Paused => true,
+            | Self::Paused
+            | Self::FileUnavailable(FileMissingReason::Original(OriginalProblem::Missing)) => true,
             Self::Original { failure, .. } => *failure == FileSourceFailure::Missing,
             Self::UpdateRequired(_)
             | Self::Storage { .. }

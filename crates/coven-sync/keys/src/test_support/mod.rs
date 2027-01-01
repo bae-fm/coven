@@ -319,6 +319,10 @@ pub fn restore_codes(
                 person.clone(),
                 opened.state.clone(),
             )),
+            coven_kept_objects::KeptObjects::new(
+                opened.database.kept_storage().unwrap(),
+                coven_foundation::files::FileBudget::for_test(),
+            ),
         ),
         person,
     )

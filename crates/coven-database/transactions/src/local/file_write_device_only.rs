@@ -36,6 +36,8 @@ pub struct DeviceOnlyCopy {
 /// which an `owner_only` table's rows another member created refuse, as
 /// does every row of an `admin_only` table for a member who isn't an admin.
 /// An admin gets no exception on an owned row, as with any change (§9.6).
+/// The computer that keeps the store has the file already (`StoredHere`,
+/// §20.3).
 pub fn permitted(
     db: &StoreSql,
     call: &StoreCall<'_>,
@@ -44,6 +46,7 @@ pub fn permitted(
     file: FileId,
 ) -> Result<Record, DbError> {
     let record = Record::read(db, file)?.ok_or(DbError::FileAbsent { file })?;
+    coven_database_base::keeping::refuse(db, file)?;
     schema.namespace_of(&record.namespace, Provenance::UserProvided)?;
     if !matches!(record.place, Place::Cloud(_)) {
         return Err(DbError::NotInCloud { file });

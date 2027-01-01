@@ -25,12 +25,18 @@ use std::sync::Arc;
 
 use super::file_error::TransferError;
 
+#[path = "file_read_kept.rs"]
+mod kept;
 #[path = "file_read_partial.rs"]
 mod partial;
 #[path = "file_read_parts.rs"]
 mod parts;
+#[path = "file_read_range.rs"]
+mod range;
 #[path = "file_read_whole.rs"]
 mod whole;
+pub use range::FileRangeStream;
+use range::{check_range, range_length};
 
 const REQUEST_BYTES: u64 = 1024 * 1024;
 /// An open file. A file never changes its bytes, so nothing later changes
@@ -53,11 +59,34 @@ enum OpenFile<M: FilesMode> {
         uploading: Option<Arc<Uploading>>,
     },
     Uploaded(Arc<UploadedFile<M>>),
+    /// A stored file on the computer that keeps the store (§20.3).
+    Kept(kept::KeptStream<M>),
 }
 struct FileStreamState {
     end: Option<u64>,
     hash: Option<ContentHasher>,
     ahead: Option<coven_foundation::task::OwnedTask>,
+}
+impl FileStreamState {
+    /// `bytes` were read from `offset`: a read from the file's start begins its
+    /// content hash, and one that follows on from the last goes on with it.
+    fn passed(&mut self, offset: u64, bytes: &[u8]) {
+        if offset == 0 {
+            self.hash = Some(ContentHasher::new());
+        } else if self.end != Some(offset) {
+            self.hash = None;
+        }
+        if let Some(hash) = &mut self.hash {
+            hash.update(bytes);
+        }
+        self.end = Some(offset + bytes.len() as u64);
+    }
+
+    /// The content hash, once reads in order from the start reached `size`, the
+    /// file's end.
+    fn read_whole(&mut self, size: u64) -> Option<ContentHash> {
+        (self.end == Some(size)).then(|| self.hash.take())?.map(ContentHasher::finish)
+    }
 }
 impl Drop for FileStreamState {
     fn drop(&mut self) {
@@ -131,7 +160,8 @@ enum ChunkDestination<'a> {
 impl<M: FilesMode> Files<M> {
     /// Open the file as its record now stands: its bytes here while it is on
     /// this device only, uploading or not, or else its cached or stored
-    /// bytes. A file only on another device can't be read here (§17.7), and
+    /// bytes, which the computer that keeps the store reads in its own folder
+    /// or from the person's original, with no connection (§20.3). A file only on another device can't be read here (§17.7), and
     /// only such a file fails with `DeviceOnly`: a file that leaves this
     /// device only as it opens goes on as the record the open found says,
     /// which never keeps it here. The stream holds one place of `lease`
@@ -181,6 +211,11 @@ impl<M: FilesMode> Files<M> {
         if let FilePlace::DeviceOnly { device } = file.place() {
             return Err(FileReadError::DeviceOnly { file: file.id(), device });
         }
+        if self.inner.database.keeps_store().await? {
+            let opened =
+                kept::KeptStream::open(self.inner.clone(), &file, lease.place().await).await?;
+            return Ok(FileStream::new(&file, OpenFile::Kept(opened)));
+        }
         let place = Some(lease.place().await);
         let opened = match UploadedFile::open(self.inner.clone(), file.clone(), true, place).await {
             Ok(opened) => opened,
@@ -217,6 +252,7 @@ impl<M: FilesMode> FileStream<M> {
         match &self.source {
             OpenFile::Local { stream, .. } => stream.plaintext_size(),
             OpenFile::Uploaded(file) => file.header.size(),
+            OpenFile::Kept(file) => file.plaintext_size(),
         }
     }
     /// Read exactly the requested range. Network requests cover only missing
@@ -250,19 +286,23 @@ impl<M: FilesMode> FileStream<M> {
                     None => read,
                 }
             }
+            OpenFile::Kept(file) => {
+                let mut state = self.state.lock().await;
+                let bytes = file.read_at(offset, len).await?;
+                state.passed(offset, &bytes);
+                if state.read_whole(file.plaintext_size()).is_some_and(|hash| hash != file.hash()) {
+                    return Err(file.integrity());
+                }
+                Ok(bytes)
+            }
             OpenFile::Uploaded(file) => {
-                file.check_range(offset, len)?;
+                check_range(&file.file, offset, len)?;
                 let mut state = self.state.lock().await;
                 let sequential = state.end == Some(offset);
                 if !sequential {
                     if let Some(task) = state.ahead.take() {
                         task.abort();
                     }
-                }
-                if offset == 0 {
-                    state.hash = Some(ContentHasher::new());
-                } else if !sequential {
-                    state.hash = None;
                 }
                 let read = file.range(offset, len, progress).await;
                 let bytes = match read {
@@ -271,28 +311,12 @@ impl<M: FilesMode> FileStream<M> {
                         return file.owner.complete_read(&file.file, Err(error.into()), false).await
                     }
                 };
-                let mut whole = false;
-                if let Some(hash) = &mut state.hash {
-                    hash.update(&bytes);
+                state.passed(offset, &bytes);
+                let whole = state.read_whole(file.header.size());
+                if whole.is_some_and(|hash| hash != file.hash) {
+                    let refused = TransferError::Refused(coven_sync_base::Refusal::ContentHash);
+                    return file.owner.complete_read(&file.file, Err(refused), false).await;
                 }
-                if offset + len == file.header.size() {
-                    if let Some(hash) = state.hash.take() {
-                        if hash.finish() != file.hash {
-                            return file
-                                .owner
-                                .complete_read(
-                                    &file.file,
-                                    Err(TransferError::Refused(
-                                        coven_sync_base::Refusal::ContentHash,
-                                    )),
-                                    false,
-                                )
-                                .await;
-                        }
-                        whole = true;
-                    }
-                }
-                state.end = Some(offset + len);
                 if sequential && offset > 0 && offset + len < file.header.size() {
                     if let Some(task) = state.ahead.take() {
                         task.abort();
@@ -313,7 +337,7 @@ impl<M: FilesMode> FileStream<M> {
                         |_| async {},
                     ));
                 }
-                file.owner.complete_read(&file.file, Ok(bytes), whole).await
+                file.owner.complete_read(&file.file, Ok(bytes), whole.is_some()).await
             }
         }
     }
@@ -334,33 +358,7 @@ impl<M: FilesMode> FileStream<M> {
                 size: self.plaintext_size(),
             });
         }
-        Ok(FileRangeStream { file: self, offset, remaining: len, empty: len == 0 })
-    }
-}
-/// A borrowed stream of bounded authenticated plaintext buffers.
-pub struct FileRangeStream<'a, M: FilesMode = Writer> {
-    file: &'a FileStream<M>,
-    offset: u64,
-    remaining: u64,
-    empty: bool,
-}
-impl<M: FilesMode> FileRangeStream<'_, M> {
-    /// Yield the next buffer, or `None` after the exact requested range.
-    pub async fn next(&mut self) -> Result<Option<Vec<u8>>, FileReadError> {
-        if self.empty {
-            self.empty = false;
-            self.file.read_at(self.offset, self.remaining).await?;
-            self.remaining = 0;
-            return Ok(None);
-        }
-        if self.remaining == 0 {
-            return Ok(None);
-        }
-        let length = self.remaining.min(REQUEST_BYTES - CHUNK_SIZE as u64);
-        let bytes = self.file.read_at(self.offset, length).await?;
-        self.offset += length;
-        self.remaining -= length;
-        Ok(Some(bytes))
+        Ok(FileRangeStream::new(self, offset, len))
     }
 }
 impl FilesInner {
@@ -376,6 +374,35 @@ impl FilesInner {
             return Ok(None);
         }
         UploadedFile::open(self.clone(), file, false, None).await?.keep_whole().await
+    }
+}
+impl<M: FilesMode> FilesInner<M> {
+    /// The lock an open file holds, which keeps the store from being deleted.
+    async fn lock_store(&self) -> Result<StoreReadLock, FileReadError> {
+        let directory = self.directory.clone();
+        Ok(coven_foundation::task::blocking_completing(
+            "lock the store for reading",
+            self.database.bugs().clone(),
+            move || directory.lock_read_only(),
+        )
+        .await
+        .map_err(coven_foundation::files::FileError::from)??)
+    }
+}
+/// Bytes that are not `file`'s.
+fn integrity(file: &FileRef) -> FileReadError {
+    FileReadError::Integrity { id: file.id().to_string(), cause: None }
+}
+/// The header stored for `file` doesn't decode: a newer format needs an update,
+/// and anything else is damage.
+fn header_refused(file: &FileRef, error: coven_format::Error) -> FileReadError {
+    match error {
+        coven_format::Error::UnsupportedVersion(version)
+            if version > coven_format::FORMAT_VERSION =>
+        {
+            FileReadError::UpdateRequired(coven_sync_base::RequiredUpdate::CovenFormat { version })
+        }
+        _ => integrity(file),
     }
 }
 impl<M: FilesMode> UploadedFile<M> {
@@ -394,14 +421,7 @@ impl<M: FilesMode> UploadedFile<M> {
     ) -> Result<Self, FileReadError> {
         let (location, hash) = stored(&file)?;
         let location = location.clone();
-        let directory = owner.directory.clone();
-        let lock = coven_foundation::task::blocking_completing(
-            "lock the store for reading",
-            owner.database.bugs().clone(),
-            move || directory.lock_read_only(),
-        )
-        .await
-        .map_err(coven_foundation::files::FileError::from)??;
+        let lock = owner.lock_store().await?;
         let coven_format::file_reference::FileReference { device, object, key } =
             location.reference()?;
         let path = ObjectPath::file(owner.directory.id(), device, object);
@@ -506,16 +526,8 @@ impl<M: FilesMode> UploadedFile<M> {
     /// The stored header must be the one the row's size fixes; a newer format
     /// needs an update, anything else is damage at the fixed path.
     fn accept_header(&self, bytes: &[u8]) -> Result<(), FileReadError> {
-        let header = FileHeader::decode(bytes).map_err(|error| match error {
-            coven_format::Error::UnsupportedVersion(version)
-                if version > coven_format::FORMAT_VERSION =>
-            {
-                FileReadError::UpdateRequired(coven_sync_base::RequiredUpdate::CovenFormat {
-                    version,
-                })
-            }
-            _ => self.integrity(),
-        })?;
+        let header =
+            FileHeader::decode(bytes).map_err(|error| header_refused(&self.file, error))?;
         if header != self.header {
             return Err(self.integrity());
         }
@@ -523,19 +535,7 @@ impl<M: FilesMode> UploadedFile<M> {
         Ok(())
     }
     fn integrity(&self) -> FileReadError {
-        FileReadError::Integrity { id: self.file.id().to_string(), cause: None }
-    }
-    fn check_range(&self, offset: u64, len: u64) -> Result<(), FileReadError> {
-        if offset.checked_add(len).is_none_or(|end| end > self.header.size()) {
-            Err(FileReadError::RangeOutOfBounds {
-                id: self.file.id().to_string(),
-                offset,
-                end: offset.saturating_add(len),
-                size: self.header.size(),
-            })
-        } else {
-            Ok(())
-        }
+        integrity(&self.file)
     }
     #[expect(
         clippy::map_err_ignore,
@@ -548,12 +548,8 @@ impl<M: FilesMode> UploadedFile<M> {
         progress: Option<&ReadProgress>,
     ) -> Result<Vec<u8>, FileReadError> {
         self.owner.check_open()?;
-        self.check_range(offset, len)?;
-        let length = usize::try_from(len).map_err(|_| DbError::TooLarge {
-            field: "file range",
-            actual: len,
-            maximum: usize::MAX as u64,
-        })?;
+        check_range(&self.file, offset, len)?;
+        let length = range_length(len)?;
         let mut result = Vec::new();
         result.try_reserve_exact(length).map_err(|_| DbError::TooLarge {
             field: "file range",
@@ -945,6 +941,8 @@ async fn fetch<M: FilesMode>(
     end: u64,
     received: &ByteProgress,
 ) -> Result<Vec<u8>, FileReadError> {
+    let (location, _) = stored(file)?;
+    let failed = |error| FileReadError::of_stored(file, location, error);
     // A stored file's record names it only once it is stored (§17.2):
     // confirmed absence means storage lost it, never a provider failure or
     // an upload to wait for.
@@ -954,7 +952,6 @@ async fn fetch<M: FilesMode>(
     {
         Ok(stream) => stream,
         Err(error) if error.failure() == coven_storage::StorageFailure::NotFound => {
-            let (location, _) = stored(file)?;
             return Err(owner.absence_error(file, location));
         }
         // Every requested range lies within the file's encrypted size; an
@@ -962,15 +959,15 @@ async fn fetch<M: FilesMode>(
         Err(error) if error.failure() == coven_storage::StorageFailure::InvalidRange => {
             return Err(FileReadError::Integrity { id: file.id().to_string(), cause: None })
         }
-        Err(error) => return Err(error.into()),
+        Err(error) => return Err(failed(error)),
     };
     // The reply describes the complete object (§20.5). Any size but the file's is
     // damage, as file status says, even when the requested range is there.
-    crate::files::file_status::complete(file, stream.metadata())?;
+    crate::files::file_status::complete(file, stream.metadata().size)?;
     let mut bytes = Vec::with_capacity((end - start) as usize);
     let mut buffer = vec![0; 64 * 1024];
     loop {
-        let length = stream.read(&mut buffer).await?;
+        let length = stream.read(&mut buffer).await.map_err(failed)?;
         if length == 0 {
             break;
         }

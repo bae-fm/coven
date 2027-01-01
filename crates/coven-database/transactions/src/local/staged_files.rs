@@ -1,12 +1,14 @@
-//! App bytes staged before the write that puts them in rows (§17.2).
+//! Files staged before the write that puts them in rows (§17.2).
 
 use crate::local::file_write::StagedFile;
 use coven_database_domains::files::file_removals::OwnedFile;
 use std::sync::Arc;
 
-/// App bytes `stage_files` wrote to coven's copies of them, under names
-/// reserved in this store, with what its batch returned, until a write puts
-/// them in rows (§17.2). It holds nothing close waits for. Dropped
+/// Files `stage_files` staged, with what its batch returned, until a write
+/// puts them in rows (§17.2): users' originals, and app bytes written to
+/// coven's copies of them, or the objects of both in the folder of a store
+/// that this computer keeps (§20.3), each of coven's files under a name
+/// reserved in this store. It holds nothing close waits for. Dropped
 /// uncommitted, or after the store closes, its names go free, and the next
 /// write or open removes the bytes.
 pub struct StagedFiles<T> {
@@ -30,9 +32,12 @@ impl<T> StagedFiles<T> {
         Self { reserved, names, files, value: Some(value) }
     }
 
-    /// The names reserved for these files' copies.
-    pub fn names(&self) -> &[OwnedFile] {
-        &self.names
+    /// Whether the open store that reserves `names` staged these files.
+    pub fn staged_in(
+        &self,
+        names: &coven_database_domains::files::reserved_names::ReservedNames,
+    ) -> bool {
+        std::ptr::eq(&raw const *self.reserved, names)
     }
 
     /// The files, their reserved names and the batch's value, for the write

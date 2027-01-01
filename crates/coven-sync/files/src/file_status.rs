@@ -10,8 +10,9 @@ use crate::{
 };
 use coven_database::{DbError, FileLocation, FilePlace, FileRef};
 use coven_format::file::FileHeader;
+use coven_foundation::files::OriginalProblem;
 use coven_foundation::id_source::DeviceId;
-use coven_storage::StoredObject;
+use coven_storage::{StorageError, StorageFailure};
 use coven_sync_base::FileSourceFailure;
 use coven_sync_base::{FileMissingReason, PendingReason, PendingRecord};
 
@@ -52,12 +53,24 @@ pub(crate) struct Uploading {
 /// recorded (ST `Files.Local`).
 pub(crate) type Local = Option<Option<FileSourceFailure>>;
 
+/// What one observation of a stored file's path found.
+pub(crate) enum Observed {
+    /// The complete file.
+    Present,
+    /// Nothing.
+    Absent,
+    /// The person's original that the computer keeping the store makes the
+    /// file from is unavailable there (§20.3).
+    Original(OriginalProblem),
+}
+
 /// §17.6, ST `Files.status`. A file this device uploads is judged locally.
 /// For a stored file, presence wins; a failed observation is never absence,
-/// and a confirmed absence is lost, whoever uploaded it.
+/// a confirmed absence is lost, whoever uploaded it, and an unavailable
+/// original is not lost.
 pub(crate) fn status<E>(
     uploader: DeviceId,
-    remote: impl FnOnce() -> Result<bool, E>,
+    remote: impl FnOnce() -> Result<Observed, E>,
     here: Local,
 ) -> Result<FileStatus, E> {
     match here {
@@ -65,10 +78,15 @@ pub(crate) fn status<E>(
         Some(Some(failure)) => {
             Ok(FileStatus::Missing { device: uploader, reason: FileMissingReason::Source(failure) })
         }
-        None => Ok(if remote()? {
-            FileStatus::Available
-        } else {
-            FileStatus::Missing { device: uploader, reason: FileMissingReason::Lost }
+        None => Ok(match remote()? {
+            Observed::Present => FileStatus::Available,
+            Observed::Absent => {
+                FileStatus::Missing { device: uploader, reason: FileMissingReason::Lost }
+            }
+            Observed::Original(problem) => FileStatus::Missing {
+                device: uploader,
+                reason: FileMissingReason::Original(problem),
+            },
         }),
     }
 }
@@ -77,8 +95,9 @@ impl Files {
     /// The file as its record now stands: a file this device uploads is
     /// judged from local facts with no storage request, one only on another
     /// device from its record, and a stored one by one fresh single-object
-    /// status call for its fixed path. Network failures and denied access are
-    /// errors, not absence.
+    /// status call for its fixed path, which the computer that keeps the store
+    /// makes of its own folder, with no connection (§20.3). Network failures
+    /// and denied access are errors, not absence.
     pub async fn file_status(&self, file: &FileRef) -> Result<FileStatus, FileReadError> {
         self.inner.check_open()?;
         let file = self.inner.current(file).await?;
@@ -87,7 +106,7 @@ impl Files {
                 return match self.inner.local(&file).await? {
                     Some(here) => status::<FileReadError>(
                         here.location.uploader(),
-                        || Ok(false),
+                        || Ok(Observed::Absent),
                         Some(here.failure),
                     ),
                     None => match self.inner.unreadable(&file, device).await {
@@ -98,11 +117,22 @@ impl Files {
             }
             FilePlace::Cloud { location, .. } => location,
         };
-        let storage = super::file_storage::connected(self.inner.settled().await?)?;
         let path = location.path(self.inner.directory.id());
-        let remote = match self.inner.database.until_closing(storage.status(&path)).await?? {
-            Some(object) => complete(&file, &object).map(|()| true),
-            None => Ok(false),
+        let found = if self.inner.database.keeps_store().await? {
+            let object = self.inner.objects.open_available(&path).await;
+            object.map(|object| object.map(|object| object.size())).map_err(StorageError::from)
+        } else {
+            let storage = super::file_storage::connected(self.inner.settled().await?)?;
+            let object = self.inner.database.until_closing(storage.status(&path)).await?;
+            object.map(|object| object.map(|object| object.size))
+        };
+        let remote = match found {
+            Ok(Some(size)) => complete(&file, size).map(|()| Observed::Present),
+            Ok(None) => Ok(Observed::Absent),
+            Err(error) => match error.failure() {
+                StorageFailure::Original(problem) => Ok(Observed::Original(problem)),
+                _ => Err(error.into()),
+            },
         };
         status(location.uploader(), || remote, None)
     }
@@ -178,11 +208,11 @@ impl<M: FilesMode> FilesInner<M> {
     clippy::map_err_ignore,
     reason = "a size whose encrypted layout overflows fails the integrity check"
 )]
-pub(crate) fn complete(file: &FileRef, object: &StoredObject) -> Result<(), FileReadError> {
+pub(crate) fn complete(file: &FileRef, size: u64) -> Result<(), FileReadError> {
     let expected = FileHeader::new(file.size())
         .encrypted_size()
         .map_err(|_| FileReadError::Integrity { id: file.id().to_string(), cause: None })?;
-    if object.size == expected {
+    if size == expected {
         Ok(())
     } else {
         Err(FileReadError::Integrity { id: file.id().to_string(), cause: None })

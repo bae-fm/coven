@@ -33,11 +33,13 @@ async fn original_row(
     original: coven_database_base::PreparedUserFile,
     place: coven_database_base::Place,
 ) -> FileId {
-    db.write(move |sql| {
-        let file = sql.put_user_file("files", original, place)?;
-        sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
-        Ok(file)
-    })
+    db.staged_write::<_, _, _, _, coven_database_base::DbError>(
+        move |batch| Ok(batch.put_user_file("files", original, place)),
+        move |sql, file| {
+            sql.execute("INSERT INTO files(id,file) VALUES('7',?1)", [file])?;
+            Ok(file)
+        },
+    )
     .await
     .unwrap()
 }
@@ -333,11 +335,15 @@ async fn reading_an_original_gives_the_facts_coven_records() {
     assert_eq!((prepared.size(), prepared.modified_at()), (18, scanned));
     let device_only = original_row(&db, local, coven_database_base::Place::DeviceOnly).await;
     let cloud = db
-        .write_as::<_, _, DbError>(move |sql| {
-            let file = sql.put_user_file("files", prepared, coven_database_base::Place::Cloud)?;
-            sql.execute("INSERT INTO files(id,file) VALUES('8',?1)", [file])?;
-            Ok(file)
-        })
+        .staged_write::<_, _, _, _, DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database_base::Place::Cloud))
+            },
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES('8',?1)", [file])?;
+                Ok(file)
+            },
+        )
         .await
         .unwrap();
     for (file, path, size) in [(device_only, local_path, 17), (cloud, prepared_path, 18)] {
@@ -373,12 +379,15 @@ async fn coven_user_files_gives_each_modification_time_exactly() {
             coven_database_base::prepare_user_file(&path, &FileLease::for_test().await, |_| {})
                 .await
                 .unwrap();
-        db.write_as::<_, _, DbError>(move |sql| {
-            let file =
-                sql.put_user_file("files", prepared, coven_database_base::Place::DeviceOnly)?;
-            sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (row, file))?;
-            Ok(())
-        })
+        db.staged_write::<_, _, _, _, DbError>(
+            move |batch| {
+                Ok(batch.put_user_file("files", prepared, coven_database_base::Place::DeviceOnly))
+            },
+            move |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (row, file))?;
+                Ok(())
+            },
+        )
         .await
         .unwrap();
     }

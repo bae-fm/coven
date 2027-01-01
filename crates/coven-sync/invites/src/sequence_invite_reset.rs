@@ -10,10 +10,12 @@ impl Invites {
     /// storage under its replacement id. Invites use their existing expiry
     /// cleanup; retained member access still follows the applied history;
     /// detection runs keep their records for a later detection or
-    /// connection to clean up after (§20.7).
+    /// connection to clean up after (§20.7). `keeps` says that this computer
+    /// keeps the store (§20.3).
     pub async fn record_device_reset(
         &self,
         reset: DeviceReset,
+        keeps: bool,
         records: &[OperationRecord],
     ) -> Result<(), SyncError> {
         let session = self.history.lock().await;
@@ -78,7 +80,7 @@ impl Invites {
             provider_access.push(change);
         }
         self.database
-            .record_device_reset::<PendingRecord>(reset, operations, provider_access)
+            .record_device_reset::<PendingRecord>(reset, keeps, operations, provider_access)
             .await?;
         Ok(())
     }

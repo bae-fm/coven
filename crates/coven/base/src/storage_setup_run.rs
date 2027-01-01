@@ -89,6 +89,9 @@ pub enum SetupStop {
     Claiming,
     /// What it claims has landed.
     Created,
+    /// On the computer that keeps the store: the credentials are committed,
+    /// and no file here is stored yet.
+    Keeping,
     /// The connection is committed.
     Committed,
     /// Its row has ended.

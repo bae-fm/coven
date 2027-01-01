@@ -28,8 +28,9 @@ pub use coven_sync_base::{
 };
 pub use coven_sync_files::{
     read_upload_queue, ConnectionComing, DeviceOnlyError, DeviceOnlyStep, DrainOutcome,
-    FileRangeStream, FileReadError, FileStatus, FileStream, Files, FilesMode, PinProgress,
-    QueuedUpload, ReadProgress, TransferLimits, UploadProgress, UploadQueue, UploadSettings,
+    FileRangeStream, FileReadError, FileStatus, FileStream, Files, FilesMode, OriginalProblemWatch,
+    PinProgress, QueuedUpload, ReadProgress, TransferLimits, UnavailableOriginal, UploadProgress,
+    UploadQueue, UploadSettings,
 };
 pub use coven_sync_history::{
     decide_creation, follow_name, read_saved_code, replacement_code, AppliedHistory, Creation,

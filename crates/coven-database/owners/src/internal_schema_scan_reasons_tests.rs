@@ -204,6 +204,7 @@ mod fixture {
         coven_database_base::device_reset::fill_for_plans(&db);
         coven_database_domains::sending::upload::fill_for_plans(&db);
         coven_database_base::retry::fill_for_plans(&db);
+        coven_database_base::keeping::fill_for_plans(&db);
         coven_database_transactions::slots::write_boundary::fill_for_plans(&db);
         coven_database_base::source_names::fill_for_plans(&db);
         coven_database_domains::sql::sql_versions::fill_for_plans(&db);
@@ -238,6 +239,7 @@ mod fixture {
                 | "_coven_told_stop"
                 | "_coven_upload_pause"
                 | "_coven_unmetered_only"
+                | "_coven_keeping"
                 | "_coven_write_pause"
                 | "_coven_claim_journal"
                 | "_coven_sync_record" => {

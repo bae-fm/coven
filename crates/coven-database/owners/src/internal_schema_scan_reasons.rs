@@ -77,6 +77,11 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
         })
         .or_else(|| coven_database_base::pending::scan_reason(file, template, sql, relation))
         .or_else(|| {
+            coven_database_transactions::local::file_write::kept::scan_reason(
+                file, template, sql, relation,
+            )
+        })
+        .or_else(|| {
             coven_database_transactions::migrations::raise_capture::scan_reason(
                 file, template, sql, relation,
             )

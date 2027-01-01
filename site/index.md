@@ -216,8 +216,13 @@ A photo commits in the row's transaction. The laptop takes the row now and
 streams the photo on first view.
 
 ```rust
+let staged = handle
+    .stage_files(move |batch| {
+        Ok::<_, CovenError>(batch.put_user_file("photos", photo, Place::Cloud))
+    })
+    .await?;
 handle.write(move |sql| {
-    let file = sql.put_user_file("photos", photo, Place::Cloud)?;
+    let file = sql.put_staged(staged)?;
     sql.run(&AddPhotoParams { id, file })?;
     Ok::<_, CovenError>(())
 }).await?;
