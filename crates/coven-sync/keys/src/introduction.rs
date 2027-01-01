@@ -140,7 +140,8 @@ pub struct SessionIntroduction {
     device: DeviceId,
     /// The location that names the computer.
     location: StorageConfig,
-    /// The member's identity, which a pairing has none of before its handover.
+    /// The member's identity. A pairing has none before its handover, and a
+    /// read-only open gives none unless another computer keeps the store.
     identity: Option<Arc<KeySession<MemberIdentity>>>,
     /// The statement of the code that the device joins or pairs by.
     code: Option<CodeStatement>,
@@ -148,8 +149,9 @@ pub struct SessionIntroduction {
 
 impl SessionIntroduction {
     /// The introduction of `device` of `store` to the computer that `location`
-    /// names, as the member of `identity`, which a pairing has none of before
-    /// its handover.
+    /// names, as the member of `identity`. A pairing has none before its
+    /// handover, and a read-only open gives none unless another computer keeps
+    /// the store.
     pub fn new(
         store: StoreId,
         device: DeviceId,
