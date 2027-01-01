@@ -22,8 +22,9 @@
 //! as the attempt ends. Reports an owner has not acted on yet coalesce into one, which ends
 //! every ordinary wait if any of them was a retry report.
 
-use crate::{retry_waits::CountWatch, PendingRecord, PendingSubject, RetryWaits, SyncError};
+use crate::{PendingRecord, PendingSubject, RetryWaits, SyncError};
 use coven_database::{FileUpload, PinRequest, RetrySubject, RetryWait};
+use coven_foundation::counted::{Count, CountWatch};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::atomic::{AtomicU64, Ordering},
@@ -73,37 +74,38 @@ pub enum Ending {
 /// owner has acted on; an owner acts on a report only once the waits it
 /// ends have ended.
 pub(crate) struct Reports {
-    reported: tokio::sync::watch::Sender<u64>,
+    reported: Count,
     /// The number of the latest retry report; zero before any.
     retried: AtomicU64,
     handled: [AtomicU64; 2],
     /// How often the computer that keeps the store was found.
-    found: tokio::sync::watch::Sender<u64>,
+    found: Count,
 }
 
 impl Reports {
     /// No reports yet, and none acted on.
     pub(crate) fn new() -> Self {
         Self {
-            reported: tokio::sync::watch::channel(0).0,
+            reported: Count::new(),
             retried: AtomicU64::new(0),
             handled: [AtomicU64::new(0), AtomicU64::new(0)],
-            found: tokio::sync::watch::channel(0).0,
+            found: Count::new(),
         }
     }
 
     /// Reports so far, and which waits those after `seen` end; `None` when
     /// none arrived since.
     fn since(&self, seen: u64) -> (u64, Option<Ending>) {
-        let reported = self.reported.borrow();
-        let ending = if *reported <= seen {
-            None
-        } else if self.retried.load(Ordering::SeqCst) > seen {
-            Some(Ending::Every)
-        } else {
-            Some(Ending::Network)
-        };
-        (*reported, ending)
+        self.reported.count_with(|reported| {
+            let ending = if reported <= seen {
+                None
+            } else if self.retried.load(Ordering::SeqCst) > seen {
+                Some(Ending::Every)
+            } else {
+                Some(Ending::Network)
+            };
+            (reported, ending)
+        })
     }
 }
 
@@ -148,7 +150,7 @@ impl RetryWaits {
     /// report, and a join's wait ends too (`finds`).
     pub fn report_found(&self) {
         self.report(Ending::Network);
-        self.network.found.send_modify(|count| *count = count.wrapping_add(1));
+        self.network.found.raise();
     }
 
     /// The person needs the computer that keeps the store now (§6.7). Each
@@ -159,22 +161,20 @@ impl RetryWaits {
 
     /// Changes each time the computer that keeps the store is found.
     pub fn finds(&self) -> CountWatch {
-        CountWatch(self.network.found.subscribe())
+        self.network.found.watch()
     }
 
     /// Report and return its number. The person's retry
     /// (`retry_requested`) reports this way too.
     pub(crate) fn report(&self, ending: Ending) -> u64 {
-        let mut number = 0;
-        self.network.reported.send_modify(|count| {
-            *count += 1;
-            number = *count;
+        let number = self.network.reported.raise_with(|number| {
             if ending == Ending::Every {
-                self.network.retried.store(*count, Ordering::SeqCst);
+                self.network.retried.store(number, Ordering::SeqCst);
             }
+            number
         });
         // The owners plan again on a changed schedule.
-        self.rearmed.send_modify(|count| *count = count.wrapping_add(1));
+        self.rearmed.raise();
         number
     }
 
@@ -185,7 +185,7 @@ impl RetryWaits {
 
     /// Changes with every report, for an owner that waits on its own timers.
     pub fn network_reports(&self) -> CountWatch {
-        CountWatch(self.network.reported.subscribe())
+        self.network.reported.watch()
     }
 
     /// End the waits the reports since `owner` last acted end (§6.7): its
@@ -219,7 +219,7 @@ impl RetryWaits {
     /// How many reports have arrived so far. An attempt notes it as it
     /// starts, so it can tell whether one arrived while it ran.
     pub fn network_reported(&self) -> u64 {
-        *self.network.reported.borrow()
+        self.network.reported.count()
     }
 
     /// Which waits the reports since `seen` end; `None` when none arrived.

@@ -7,6 +7,7 @@
 
 pub mod clock;
 pub mod column_names;
+pub mod counted;
 pub mod files;
 pub mod id_source;
 #[cfg(target_os = "android")]

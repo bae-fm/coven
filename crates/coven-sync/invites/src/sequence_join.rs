@@ -253,7 +253,7 @@ impl ApprovalWaits {
 pub struct JoinPoll {
     waits: ApprovalWaits,
     held: HeldIntervals,
-    found: coven_sync_base::retry_waits::CountWatch,
+    found: coven_foundation::counted::CountWatch,
     parks: coven_sync_base::Parks,
 }
 

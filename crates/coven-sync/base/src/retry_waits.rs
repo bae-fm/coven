@@ -13,6 +13,7 @@
 use crate::{PendingReason, SyncError};
 use coven_database::{DbError, RetrySubject, RetryWait, StoreDatabase};
 use coven_foundation::clock::ClockRef;
+use coven_foundation::counted::{Count, CountWatch};
 use coven_foundation::locks::lock_unpoisoned;
 use coven_storage::{retry_delay, ObjectPath, StorageError, StorageFailure};
 use futures_util::FutureExt;
@@ -49,10 +50,10 @@ pub struct RetryWaits {
     evidence: Mutex<operation_evidence::OperationEvidence>,
     /// How many actions `app_actions` counts, read as each attempt begins
     /// (`connection_retry.rs`), and watched by the upload worker.
-    app_actions: tokio::sync::watch::Sender<u64>,
+    app_actions: Count,
     /// Bumped whenever a failed attempt arms a new wait or an action counts, so
     /// an owner waiting on the earlier schedule plans again.
-    rearmed: tokio::sync::watch::Sender<u64>,
+    rearmed: Count,
     /// The network reports, and how far each owner acted on them.
     network: network_report::Reports,
     /// The person's retry requests waiting for a pass (`retry_answer.rs`).
@@ -65,24 +66,6 @@ pub struct RetryWaits {
     /// The bug of a store-wide worker's panic that halted sync for the rest
     /// of this store's session (`sync_halted`), once one has.
     halted: tokio::sync::watch::Sender<Option<coven_foundation::task::Bug>>,
-}
-
-/// Hears a count `RetryWaits` raises move: the waits and actions `rearmed`
-/// counts, the actions `app_actions_watch` counts, the network and retry
-/// reports `network_reports` counts, or the finds `finds` counts.
-pub struct CountWatch(tokio::sync::watch::Receiver<u64>);
-
-impl CountWatch {
-    /// Resolves once the count moves again; an error once the schedule is
-    /// gone.
-    pub async fn changed(&mut self) -> Result<(), tokio::sync::watch::error::RecvError> {
-        self.0.changed().await
-    }
-
-    /// Count what moved so far as heard: `changed` then waits for more.
-    pub fn read(&mut self) {
-        self.0.mark_unchanged();
-    }
 }
 
 /// Hears sync start and stop, so the upload worker runs only while it is
@@ -139,8 +122,8 @@ impl RetryWaits {
             database: Some(database),
             state: Arc::default(),
             evidence: Mutex::new(operation_evidence::OperationEvidence::new()),
-            app_actions: tokio::sync::watch::channel(0).0,
-            rearmed: tokio::sync::watch::channel(0).0,
+            app_actions: Count::new(),
+            rearmed: Count::new(),
             network: network_report::Reports::new(),
             requests: Mutex::new(retry_answer::RetryRequests::new()),
             failures: crate::failure_log::FailureLog::new(),
@@ -162,8 +145,8 @@ impl RetryWaits {
             database: None,
             state: Arc::default(),
             evidence: Mutex::new(operation_evidence::OperationEvidence::new()),
-            app_actions: tokio::sync::watch::channel(0).0,
-            rearmed: tokio::sync::watch::channel(0).0,
+            app_actions: Count::new(),
+            rearmed: Count::new(),
             network: network_report::Reports::new(),
             requests: Mutex::new(retry_answer::RetryRequests::new()),
             failures: crate::failure_log::FailureLog::new(),
@@ -232,7 +215,7 @@ impl RetryWaits {
     pub fn arm(&self, subject: RetrySubject, wait: &RetryWait) {
         let armed = self.restarted(wait);
         self.lock().armed.insert(subject, armed);
-        self.rearmed.send_modify(|count| *count = count.wrapping_add(1));
+        self.rearmed.raise();
     }
 
     /// The saved wait `saved`, armed from now by the restart rule.
@@ -284,7 +267,7 @@ impl RetryWaits {
 
     /// Changes whenever a failed attempt arms a new wait or an action counts.
     pub fn rearmed(&self) -> CountWatch {
-        CountWatch(self.rearmed.subscribe())
+        self.rearmed.watch()
     }
 
     /// How many times what permits a try has changed: new credentials, a
@@ -292,19 +275,19 @@ impl RetryWaits {
     /// start of sync. A connection failure that a person clears waits for the
     /// next (IO `Loop.acts`).
     pub fn app_actions(&self) -> u64 {
-        *self.app_actions.borrow()
+        self.app_actions.count()
     }
 
     /// Hear each action `app_actions` counts.
     pub fn app_actions_watch(&self) -> CountWatch {
-        CountWatch(self.app_actions.subscribe())
+        self.app_actions.watch()
     }
 
     /// Count one such action and wake the connection's owner, which plans
     /// again.
     pub(crate) fn count_app_action(&self) {
-        self.app_actions.send_modify(|count| *count = count.wrapping_add(1));
-        self.rearmed.send_modify(|count| *count = count.wrapping_add(1));
+        self.app_actions.raise();
+        self.rearmed.raise();
     }
 
     /// A wait that could not be persisted holds until the app retries; it is

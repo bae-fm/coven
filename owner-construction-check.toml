@@ -625,7 +625,7 @@ closed_session_types = [
 # may clear a failure a person clears, so the upload worker tries held
 # uploads and pins again, and each network or retry report, for an owner
 # waiting on its own timers (§6.7).
-"coven_sync_base::retry_waits::CountWatch" = "coven_sync_base::retry_waits::RetryWaits"
+"coven_foundation::counted::CountWatch" = "coven_foundation::counted::Count"
 # What the store's watch knows of the device's network, for each owner that
 # acts on it (§6.7, §17.9).
 "coven_foundation::network_watch::NetworkView" = "coven_foundation::network_watch::NetworkWatch"
