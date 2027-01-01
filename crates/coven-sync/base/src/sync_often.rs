@@ -5,7 +5,11 @@ use std::{collections::BTreeMap, time::Duration};
 use tokio::sync::watch;
 
 /// How long an idle loop waits between passes while no app asks for less.
-pub(crate) const IDLE_INTERVAL: Duration = Duration::from_secs(30);
+const IDLE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// The same while a relay carries the requests, which sleeps between passes
+/// (§20.2).
+const RELAYED_INTERVAL: Duration = Duration::from_secs(300);
 
 /// The intervals apps hold, each with how many guards hold it.
 pub struct SyncOften(watch::Sender<BTreeMap<Duration, usize>>);
@@ -35,10 +39,12 @@ impl HeldIntervals {
     pub fn shortest(&self) -> Option<Duration> {
         self.0.borrow().keys().next().copied()
     }
-    /// The wait between idle passes: the shortest interval held, never
-    /// longer than 30 seconds. The idle loop caps it; a join's checks do not.
-    pub fn idle_wait(&self) -> Duration {
-        self.shortest().map_or(IDLE_INTERVAL, |shortest| shortest.min(IDLE_INTERVAL))
+    /// The wait between idle passes: the shortest interval held, and at most 30
+    /// seconds, or 5 minutes where a relay carries the requests, as `relayed`
+    /// says. The idle loop caps it; a join's checks do not.
+    pub fn idle_wait(&self, relayed: bool) -> Duration {
+        let longest = if relayed { RELAYED_INTERVAL } else { IDLE_INTERVAL };
+        self.shortest().map_or(longest, |shortest| shortest.min(longest))
     }
     /// Resolves when a guard is taken or dropped. Without the owner of the
     /// holds no guard can be taken, and every guard keeps it, so the wait

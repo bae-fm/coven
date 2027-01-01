@@ -206,7 +206,9 @@ Two things look like blocks but aren't:
 
 A device sleeps until something can have changed: a write from the app, a
 changed prerequisite, or a retry that is due. While idle, it runs a pass every
-30 seconds; a local write or `handle.sync_now()` asks for one at once. Requests
+30 seconds, or every 5 minutes while a
+[relay](/docs/storage#a-computer-that-keeps-the-store) carries its connection; a
+local write or `handle.sync_now()` asks for one at once. Requests
 that arrive during a pass, or during connection backoff, coalesce into the next
 one. Coven watches the device's network: when a usable network appears, every
 wait that followed an attempt with no answer from storage ends at once, and a

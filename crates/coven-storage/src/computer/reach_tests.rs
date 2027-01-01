@@ -261,3 +261,22 @@ async fn a_view_hears_connections_finds_and_networks() {
     device.network.join(false);
     within(way.changed()).await.expect("the network changed");
 }
+
+/// The relay alone carries the device's connections until an address answers, and
+/// again once that connection is gone. Whoever asks less often meanwhile hears
+/// of each change.
+#[tokio::test]
+async fn the_relay_carries_the_requests_until_an_address_does() {
+    let device = Device::on(wifi());
+    let relayed = device.open(Path::Relay);
+    assert!(device.reach.is_relayed());
+    let mut direct = Box::pin(device.reach.relay_changes(true));
+    assert!(direct.as_mut().now_or_never().is_none());
+    let external = device.open(Path::External);
+    within(direct).await;
+    assert!(!device.reach.is_relayed());
+    drop(external);
+    within(device.reach.relay_changes(false)).await;
+    drop(relayed);
+    within(device.reach.relay_changes(true)).await;
+}

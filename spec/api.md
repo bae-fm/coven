@@ -5836,19 +5836,21 @@ loop {
   Reconnecting an existing device keeps its registered name. Changed provider
   access is published as `Set access` before committing the new credentials.
 - A started connection runs one complete sync at a time, immediately after a
-  local write or `sync_now`, and every 30 seconds while idle, subject to
+  local write or `sync_now`, and every 30 seconds while idle, or every 5 minutes
+  while a relay carries the connection to the computer that keeps the store
+  ([§6.7](coven.md#67-waiting-and-retrying)), subject to
   connection backoff and provider cooldowns. Stopping finishes the active pass
   first; closing ends it where it waits.
   - `sync_often(interval)` makes idle passes come at most `interval` apart
     until the `SyncOftenGuard` it returns drops, such as while a screen shows
     a restore code and waits for the new device to register. With several
     guards held, the shortest interval wins; once the last drops, idle passes
-    return to every 30 seconds. The next idle pass comes `interval` after the
-    last pass ended, so taking a guard when that time has passed runs one at
-    once. Connection backoff and provider cooldowns still hold every pass.
+    return to every 30 seconds, or 5 minutes through a relay. The next idle pass
+    comes `interval` after the last pass ended, so taking a guard when that time
+    has passed runs one at once. Connection backoff and provider cooldowns still hold every pass.
     A waiting join takes the same kind of guard from its `JoinControl`
     (`check_often`), held by the same mechanism; only the idle loop caps the
-    wait at 30 seconds, the join's checks do not.
+    wait, at the 30 seconds or 5 minutes above, the join's checks do not.
     Coven sets no lower bound: each idle pass costs its requests, two for a
     quiet one. The request outlives stopping and starting sync, and runs no
     pass while sync is stopped ([§6.7](coven.md#67-waiting-and-retrying)).
@@ -7723,8 +7725,8 @@ impl CovenHandle {
     pub async fn stop_sync(&self) -> Result<(), SyncError>;
 
     /// Syncs now instead of at the next idle tick. While idle, coven syncs
-    /// every 30 seconds, and at once after a local write. Requests coalesce
-    /// while a pass or connection backoff is active; provider cooldowns hold.
+    /// every 30 seconds, or every 5 minutes through a relay, and at once after
+    /// a local write. Requests coalesce while a pass or connection backoff is active; provider cooldowns hold.
     pub fn sync_now(&self);
 
     /// The person asked to retry everything now. Ends every ordinary
@@ -7745,7 +7747,7 @@ impl CovenHandle {
     pub fn computer_needed(&self);
 
     /// Idle passes come at most `interval` apart, instead of every 30
-    /// seconds, until the guard drops. The shortest interval held wins.
+    /// seconds, or 5 minutes through a relay, until the guard drops. The shortest interval held wins.
     /// Connection backoff and provider cooldowns hold (§6.7).
     pub fn sync_often(&self, interval: Duration) -> SyncOftenGuard;
 

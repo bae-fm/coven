@@ -403,6 +403,12 @@ impl<P: ProviderOps + ?Sized> Storage for StorageConnection<P> {
     fn read_part_size(&self) -> Option<std::num::NonZeroU64> {
         self.provider.read_part_size()
     }
+    fn through_relay(&self) -> bool {
+        self.provider.through_relay()
+    }
+    async fn relay_changes(&self, seen: bool) {
+        self.provider.relay_changes(seen).await
+    }
     async fn s3_access_key_id(&self) -> Option<String> {
         self.provider.s3_access_key_id().await
     }

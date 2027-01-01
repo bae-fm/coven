@@ -378,6 +378,16 @@ impl Connections {
         lock_unpoisoned(&self.known).clone()
     }
 
+    /// Whether the relay alone carries this device's connections now.
+    pub(super) fn through_relay(&self) -> bool {
+        self.reach.is_relayed()
+    }
+
+    /// Resolves once [`Self::through_relay`] answers other than `seen`.
+    pub(super) async fn relay_changes(&self, seen: bool) {
+        self.reach.relay_changes(seen).await;
+    }
+
     /// Open a connection through the relay, and have whoever is at its other end
     /// prove the computer's key.
     async fn through(&self) -> Result<Stream, RelayFailed> {

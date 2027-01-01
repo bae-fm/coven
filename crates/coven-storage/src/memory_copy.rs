@@ -114,6 +114,7 @@ impl MemoryProvider {
         Self {
             choices,
             online: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            relayed: Arc::new(tokio::sync::watch::channel(false).0),
             requests: Arc::new(tokio::sync::watch::channel(0).0),
             request_trace: Arc::new(std::sync::Mutex::new(Vec::new())),
             active_requests: Arc::new(std::sync::atomic::AtomicUsize::new(0)),

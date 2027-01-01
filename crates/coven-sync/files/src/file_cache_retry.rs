@@ -109,7 +109,7 @@ impl<M: FilesMode> FilesInner<M> {
     pub(super) async fn finish_read_ahead(
         &self,
         file: &FileRef,
-        result: Result<Vec<u8>, TransferError>,
+        result: Result<(), TransferError>,
     ) {
         // Nobody waits for a read-ahead: a bug in it reaches only the
         // store's bug sink.

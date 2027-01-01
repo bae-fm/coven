@@ -201,6 +201,7 @@ pub type MemoryStorage = StorageConnection<MemoryProvider>;
 pub struct MemoryProvider {
     choices: MemoryChoices,
     online: Arc<std::sync::atomic::AtomicBool>,
+    relayed: Arc<tokio::sync::watch::Sender<bool>>,
     requests: Arc<tokio::sync::watch::Sender<u64>>,
     request_trace: Arc<std::sync::Mutex<Vec<MemoryRequest>>>,
     active_requests: Arc<std::sync::atomic::AtomicUsize>,
@@ -289,6 +290,7 @@ impl MemoryStorage {
                 ..owner.provider.choices.clone()
             },
             online: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            relayed: Arc::new(tokio::sync::watch::channel(false).0),
             requests: owner.provider.requests.clone(),
             request_trace: owner.provider.request_trace.clone(),
             active_requests: owner.provider.active_requests.clone(),
@@ -344,10 +346,6 @@ impl MemoryStorage {
         Ok(Self::from_memory(Arc::new(connection)))
     }
 
-    /// Set this connection's network availability without changing other devices.
-    pub fn set_online(&self, online: bool) {
-        self.provider.online.store(online, std::sync::atomic::Ordering::SeqCst);
-    }
     /// Request notifications include failed attempts, so tests can wait without polling.
     pub fn subscribe_requests(&self) -> RequestWatch {
         RequestWatch(self.provider.requests.subscribe())
@@ -593,6 +591,13 @@ impl ProviderOps for MemoryProvider {
     fn read_part_size(&self) -> Option<std::num::NonZeroU64> {
         std::num::NonZeroU64::new(self.choices.part_size as u64)
             .filter(|_| self.choices.whole_part_reads)
+    }
+    fn through_relay(&self) -> bool {
+        *self.relayed.borrow()
+    }
+    async fn relay_changes(&self, seen: bool) {
+        // The connection has the sender.
+        drop(self.relayed.subscribe().wait_for(|relayed| *relayed != seen).await);
     }
     #[expect(
         clippy::map_err_ignore,

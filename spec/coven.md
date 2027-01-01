@@ -2049,13 +2049,21 @@ can have changed.
 - **Idle passes** run every 30 seconds, subject to the provider's cooldown and the
   connection backoff. App work that arrives during a pass leaves a wake for the
   next one.
+- **Through a relay they run every 5 minutes.** A relay (§20.2) sleeps while it
+  has nothing to pass, and costs its owner money for the time that it is awake. So
+  while the relay alone carries Ben's connection to Ana's computer, his idle
+  passes are 5 minutes apart. With the first connection to an address of the
+  computer they come every 30 seconds again, counted from the last pass. Ben's own
+  write, his retry, a change of his network and the app coming to the front start
+  a pass at once, as on each other path.
 - **An app can ask for idle passes more often** while a screen waits on another
   device. Ana's laptop shows a pairing code for her new phone (§13.2); until
   the sheet closes, it asks for a pass every 5 seconds, so it sees the phone's
   request, and once she approves the phone's registration, within seconds
   instead of up to half a minute later. The request lasts while the app holds
-  it; with several held, the shortest interval wins, and once the last ends,
-  idle passes return to every 30 seconds. A quiet pass is two requests, so a
+  it, through a relay too, since such a screen shows for a short time. With
+  several held, the shortest interval wins, and once the last ends, idle passes
+  return to every 30 seconds, or 5 minutes. A quiet pass is two requests, so a
   5-second interval costs about 24 requests a minute, only while it is held.
   The cooldown and the backoff still hold every pass
   ([api.md E5](api.md#e5-storage-and-sync)).
@@ -10689,6 +10697,19 @@ keeps the place until it ends.
 - **While a file is read in order,** coven fetches chunks ahead of the reader, so
   playback doesn't wait on the network. Seeking costs only the chunks under the
   new position.
+  - On a direct path, each read that follows on from the last has the next 1 MiB
+    fetched.
+  - *Through a relay* (§20.2) 1 MiB at a time would keep the relay awake to the
+    end of a song: 1 MiB is about 9 seconds of a CD's FLAC. So there coven fetches
+    the next 16 MiB in one *run*, and the relay then sleeps until the reader has
+    less than 2 MiB fetched ahead of it. The reads that follow on neither end a
+    run nor begin it again. A read elsewhere in the file ends the run, and so does
+    closing the file.
+  - A run asks for 1 MiB after another, so the device's other requests take their
+    turns between them. A run that fails ends there, and the next read that
+    follows on begins another.
+  - A device that moves to another path in the middle of a song goes on by the
+    rule of that path from its next read.
 - **Offline,** reading a range whose chunks aren't cached returns the storage
   network failure and its native cause, for the app to show or log. Pinning a file
   ahead of time (§17.8) is how it becomes available offline.

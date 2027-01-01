@@ -170,6 +170,14 @@ impl ProviderOps for ComputerClient {
         OWN_COMPUTER_PART_SIZE as u64
     }
 
+    fn through_relay(&self) -> bool {
+        self.connections.through_relay()
+    }
+
+    async fn relay_changes(&self, seen: bool) {
+        self.connections.relay_changes(seen).await
+    }
+
     async fn create(
         &self,
         publication: &PublicationRequest,

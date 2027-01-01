@@ -295,6 +295,19 @@ impl ComputerReach {
         self.shared.route()
     }
 
+    /// Whether the relay alone carries the device's connections now.
+    pub(super) fn is_relayed(&self) -> bool {
+        self.route() == ComputerRoute::Relay
+    }
+
+    /// Resolves once [`Self::is_relayed`] answers other than `seen`.
+    pub(super) async fn relay_changes(&self, seen: bool) {
+        let mut way = self.follow();
+        while self.is_relayed() == seen {
+            way.changed().await;
+        }
+    }
+
     /// Follow the way to the computer.
     pub fn follow(&self) -> ReachView {
         let mut network = self.shared.network.clone();

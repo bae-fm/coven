@@ -356,6 +356,7 @@ task_types = [
     # An open file's read position and the read ahead it started, which
     # its stream aborts when dropped.
     "coven_sync_files::files::file_read::FileStreamState",
+    "coven_sync_files::files::file_read::ahead::ReadAhead",
     "coven_database_owners::database::file_staging::FileStaging",
     # A read's call on the blocking pool, awaited by its read.
     "coven_database_owners::read::RunningRead",
@@ -1842,6 +1843,7 @@ tables = [
 # One per open store: what it has applied, which its connections publish and
 # the server of the computer that keeps the store reads (§20.2).
 "crates/coven-sync/history/src/applied_history.rs" = ["AppliedHistory::unread"]
+"crates/coven-sync/files/src/file_read_ahead.rs" = ["ReadAhead::start"]
 "crates/coven-sync/files/src/file_read.rs" = [
     "FileStream::read",
     "UploadedFile::open",

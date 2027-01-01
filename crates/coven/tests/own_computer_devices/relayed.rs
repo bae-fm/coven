@@ -112,8 +112,9 @@ async fn an_approval_through_the_relay_may_take_its_time(way: Way) {
         control.parked_from_now().await;
         let tries = house.relay.tries("/device/");
         for _ in 0..20 {
+            let pings = house.relay.pings();
             clock.advance(Duration::from_secs(30));
-            tokio::task::yield_now().await;
+            house.relay.until(|relay| relay.pings() > pings).await;
         }
         assert_eq!(house.relay.streams(&house.key), 1);
         assert_eq!(house.relay.tries("/device/"), tries);
@@ -136,7 +137,7 @@ coven_foundation::test_cases! {
 
 /// The household's day of bytes is used up. Each side shows until when, and the
 /// phone counts as one that doesn't reach the Mac. An address that answers
-/// carries the work at once, and the phone shows no limit any more.
+/// carries the work at once.
 #[tokio::test]
 async fn a_days_limit_shows_on_each_side_and_holds_no_address_back() {
     let house = Household::relayed().await;
@@ -188,6 +189,21 @@ async fn a_device_with_no_relay_ignores_the_mark_of_a_code() {
     assert!(known(&phone.handle).await.has_relay());
     assert_eq!(house.relay.tries("/device/"), 0);
     house.close(phone).await;
+}
+
+/// The app on the Mac names no relay, so the Mac shows the relay as off while it
+/// serves the store.
+#[tokio::test]
+async fn a_computer_whose_app_names_no_relay_shows_it_as_off() {
+    let (computer, road) = (Computer::kept().await, Route::default());
+    let mac = kept_computer::builder(&computer.app);
+    let mac = mac.open(computer.directory.id(), |_| ()).await.unwrap();
+    shows(&mac, |shown| *shown == (None, None, None, None)).await;
+    road.serve_with(&mac, options()).await;
+    shows(&mac, |shown| *shown == (None, Some("off".into()), None, None)).await;
+    mac.stop_serving().await.unwrap();
+    shows(&mac, |shown| *shown == (None, None, None, None)).await;
+    mac.close().await.unwrap();
 }
 
 /// Ana turns the relay off on her Mac. The phone hears so over the connection

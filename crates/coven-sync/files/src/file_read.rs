@@ -25,6 +25,8 @@ use std::sync::Arc;
 
 use super::file_error::TransferError;
 
+#[path = "file_read_ahead.rs"]
+mod ahead;
 #[path = "file_read_kept.rs"]
 mod kept;
 #[path = "file_read_partial.rs"]
@@ -65,7 +67,7 @@ enum OpenFile<M: FilesMode> {
 struct FileStreamState {
     end: Option<u64>,
     hash: Option<ContentHasher>,
-    ahead: Option<coven_foundation::task::OwnedTask>,
+    ahead: Option<ahead::ReadAhead>,
 }
 impl FileStreamState {
     /// `bytes` were read from `offset`: a read from the file's start begins its
@@ -86,13 +88,6 @@ impl FileStreamState {
     /// file's end.
     fn read_whole(&mut self, size: u64) -> Option<ContentHash> {
         (self.end == Some(size)).then(|| self.hash.take())?.map(ContentHasher::finish)
-    }
-}
-impl Drop for FileStreamState {
-    fn drop(&mut self) {
-        if let Some(task) = &self.ahead {
-            task.abort();
-        }
     }
 }
 pub(crate) struct UploadedFile<M: FilesMode = Writer> {
@@ -300,9 +295,7 @@ impl<M: FilesMode> FileStream<M> {
                 let mut state = self.state.lock().await;
                 let sequential = state.end == Some(offset);
                 if !sequential {
-                    if let Some(task) = state.ahead.take() {
-                        task.abort();
-                    }
+                    state.ahead = None;
                 }
                 let read = file.range(offset, len, progress).await;
                 let bytes = match read {
@@ -318,24 +311,8 @@ impl<M: FilesMode> FileStream<M> {
                     return file.owner.complete_read(&file.file, Err(refused), false).await;
                 }
                 if sequential && offset > 0 && offset + len < file.header.size() {
-                    if let Some(task) = state.ahead.take() {
-                        task.abort();
-                    }
-                    let ahead = file.clone();
-                    let start = offset + len;
-                    // Nobody waits for it: a panic in it goes to the store's
-                    // bug sink, and the next read fetches what it would have.
-                    state.ahead = Some(coven_foundation::task::spawn_owned(
-                        "a read-ahead",
-                        file.owner.database.bugs().clone(),
-                        async move {
-                            let length = (ahead.header.size() - start).min(REQUEST_BYTES);
-                            let result =
-                                ahead.range(start, length, None).await.map_err(TransferError::from);
-                            ahead.owner.finish_read_ahead(&ahead.file, result).await;
-                        },
-                        |_| async {},
-                    ));
+                    let earlier = state.ahead.take();
+                    state.ahead = ahead::ReadAhead::after(earlier, file, offset + len);
                 }
                 file.owner.complete_read(&file.file, Ok(bytes), whole.is_some()).await
             }

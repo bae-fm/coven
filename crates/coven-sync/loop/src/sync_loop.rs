@@ -486,7 +486,9 @@ async fn serve(
         // after the loop began; an app holding a shorter one moves it (E5).
         let mut interval = sync.state.idle_interval();
         let mut idle_from = sync.clock.elapsed();
-        let mut idle = idle_wait(&sync, idle_from, interval.idle_wait());
+        // Idle passes are further apart while a relay carries them (§6.7).
+        let mut relayed = sync.storage.through_relay();
+        let mut idle = idle_wait(&sync, idle_from, interval.idle_wait(relayed));
         loop {
             // The network report ends the connection's and operations'
             // waits for the network, and the person's retry all their waits; each
@@ -630,7 +632,11 @@ async fn serve(
                         if let Err(error) = show(&sync, LastPass::failed(reported(&sync, error))).await { break LoopEnd::on(error.into()).0; }
                     }
                 },
-                () = interval.changed() => idle = idle_wait(&sync, idle_from, interval.idle_wait()),
+                () = interval.changed() => idle = idle_wait(&sync, idle_from, interval.idle_wait(relayed)),
+                () = sync.storage.relay_changes(relayed) => {
+                    relayed = sync.storage.through_relay();
+                    idle = idle_wait(&sync, idle_from, interval.idle_wait(relayed));
+                }
                 _ = &mut idle, if started && !paused && !pending => pending = true,
                 _ = sync.state.pass_requested(), if started && !paused && !pending => {
                     // A wake whose ask an earlier read took starts no pass.
@@ -744,7 +750,7 @@ async fn serve(
                         }
                     }
                     requests.answer(&outcome);
-                    idle = idle_wait(&sync, idle_from, interval.idle_wait());
+                    idle = idle_wait(&sync, idle_from, interval.idle_wait(relayed));
                 }
                 never = parks.parked() => match never {},
             }
