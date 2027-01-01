@@ -750,10 +750,11 @@ impl SequenceHistory {
                 parted = Some((input, path));
                 break;
             }
-            let received = self
-                .open_confirmed(input, &path, ring, &history, |audience| {
+            // No read stays unpolled beside the second read of a refused slot.
+            let received = reads
+                .beside(self.open_confirmed(input, &path, ring, &history, |audience| {
                     starts.iter().any(|start| start.audience() == audience)
-                })
+                }))
                 .await?;
             if number.get() > session.through() && number.get() > store_covers {
                 self.check_copy(&received, &path).await?;
