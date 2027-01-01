@@ -2407,9 +2407,10 @@ Two counterexamples show why the rules are as they are:
 
 [`RelayAgreement`](sequence/CovenSequence/RelayAgreement.lean) models the agreement
 of that computer to the phones that vouch for it at a relay, for one phone's key:
-the devices that gave the key, whether the relay's last list has it, and the messages
-on their way to the relay. `In` says that a device is registered and not gone for
-good, or that one registered in its place is in.
+the devices that gave the key, whether the relay's last list has it, whether the
+computer agreed to it since, and the messages on their way to the relay. `In` says
+that a device is registered and not gone for good, or that one registered in its
+place is in.
 
 - `reset_keeps_place`, `stopped_is_out`: a phone that resets itself stays in. A
   device that is gone for good, with none registered in its place, is out.
@@ -2422,6 +2423,12 @@ good, or that one registered in its place is in.
   a key with no device in, once the relay has acted on it.
 - `last_agreement_stands`: a withdrawal that is on its way ends no agreement after
   it, so a phone that left and paired again vouches at once.
+- `standing_vouch_not_denied`: the computer tells no phone that its vouch is over while
+  the vouch stands, or while the agreement to it is on its way. `Timely` leaves out one
+  case: a vouch that reaches its end between a list that has it and the relay's receipt
+  of an agreement to another one. The phone then asks once more.
+- `ended_vouch_denied`: once a list had a vouch and a later one hasn't, the phone hears
+  that it is over.
 
 How long a withdrawal waits for the phone to hear its stop, and that it goes out
 again after the relay failed, is tested against the Rust

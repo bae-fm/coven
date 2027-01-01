@@ -126,8 +126,9 @@ pub(super) enum Reply {
     },
     Uploads(Vec<Uuid>),
     /// The computer keeps the phone's id. `listed` says whether the relay lists
-    /// the phone among those that vouch, and nothing while the computer has no
-    /// connection to the relay.
+    /// the phone among those that vouch, or nothing while the computer can't tell:
+    /// it has no connection to the relay, or it agreed to the phone and no list
+    /// since has the vouch.
     PhoneKept {
         listed: Option<bool>,
     },

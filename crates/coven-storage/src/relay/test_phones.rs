@@ -117,6 +117,23 @@ impl TestRelay {
         });
     }
 
+    /// Hold back each later list of the vouches for `computer`, as a slow connection
+    /// does.
+    pub fn hold_lists(&self, computer: &ComputerKey) {
+        self.change(|state| {
+            state.computers.entry(*computer.as_bytes()).or_default().lists_held = true;
+        });
+    }
+
+    /// Let the lists through again. The computer hears the newest one.
+    pub fn send_lists(&self, computer: &ComputerKey) {
+        self.change(|state| {
+            let computer = state.computers.get_mut(computer.as_bytes()).expect("it is there");
+            computer.lists_held = false;
+            computer.tell_vouches();
+        });
+    }
+
     /// Forget each phone's key, as a relay with a new database does.
     pub fn forget_phones(&self) {
         self.change(|state| state.phones.enrolled.clear());

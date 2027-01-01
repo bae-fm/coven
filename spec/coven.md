@@ -14815,10 +14815,17 @@ vouches at once, and the withdrawal that is still on its way ends nothing of tha
 
 The answer to an id also says whether the relay lists the phone. A phone whose vouch
 ended early, as after a damaged file, so hears it on its next connection, and asks
-for another one. When the computer fails to keep the id, the phone gives the id
-again on the same connection, after 1 minute, doubled up to an hour. The relay's
-answer that the computer isn't there is no such sign, as a computer that is off
-gives the same one.
+for another one. The relay tells the phone of a new vouch and sends the computer its
+new list on two connections, so Ben's phone can give its id again before the list is
+there. The list that the computer has then lacks a vouch that stands, and a phone
+that took this for its end would ask the relay twice. So once the computer agreed to
+a phone, it answers that it can't tell, until a list has the phone or the agreement
+is withdrawn
+([`standing_vouch_not_denied`](proofs/sequence/CovenSequence/RelayAgreement.lean)).
+The phone then keeps its vouch, and gives its id again on its next connection. When
+the computer fails to keep the id, the phone gives the id again on the same
+connection, after 1 minute, doubled up to an hour. The relay's answer that the
+computer isn't there is no such sign, as a computer that is off gives the same one.
 
 *After an answer to a phone that asks for a vouch,* the phone waits as the table
 says, and shows the status beside the end of the vouch that it has
@@ -19207,7 +19214,7 @@ Write-ups explain each model and state its assumptions:
 | *Body.* A stop is final: each longer history stops the device too, so the computer reads nothing before it says so; a registered device's stop keeps its kind and its slot | `stop_is_final`, `registered_stop_never_changes` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §14.2 |
 | *Body.* A person whose admission landed is let in, however their invite ended; the computer never says of an approved device that it isn't admitted, since it reads the request's path before history; and it says that it can't tell where it can't read forward | `admitted_gets_in`, `ended_was_never_admitted`, `unread_is_no_refusal` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §13.2, §14.2 |
 | *Body.* A stream that a relay opened gets the answers that a direct connection gets, at each moment. One that presents nothing ends at its window, and one that presented a statement in time doesn't end by its age | `relayed_as_socket`, `silent_ends`, `presented_outlasts_window` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §14.2, §20.2 |
-| *Body.* The computer agrees to a phone's vouch for a device that the applied history has in, and withdraws no agreement to a key with such a device. A phone that resets itself stays in, and a device that is gone for good with none in its place is out. From each state, also with a damaged file, the relay's next list ends the vouch of a key with no device in. A phone that is in and gives its key again after a damaged file keeps its vouch. An agreement after a withdrawal stands | `agrees_for_a_device_in`, `withdraws_for_none_in`, `given_again_keeps`, `reset_keeps_place`, `stopped_is_out`, `forget_keeps_in`, `next_list_withdraws`, `last_agreement_stands` | `proofs/sequence/CovenSequence/RelayAgreement.lean` | §20.2 |
+| *Body.* The computer agrees to a phone's vouch for a device that the applied history has in, and withdraws no agreement to a key with such a device. A phone that resets itself stays in, and a device that is gone for good with none in its place is out. From each state, also with a damaged file, the relay's next list ends the vouch of a key with no device in. A phone that is in and gives its key again after a damaged file keeps its vouch. An agreement after a withdrawal stands. The computer tells no phone that its vouch is over while the vouch stands or the agreement to it is on its way, except where a vouch reaches its end between a list that has it and the relay's receipt of a newer agreement. Once a list had a vouch and a later one hasn't, the phone hears that it is over | `agrees_for_a_device_in`, `withdraws_for_none_in`, `given_again_keeps`, `reset_keeps_place`, `stopped_is_out`, `forget_keeps_in`, `next_list_withdraws`, `last_agreement_stands`, `standing_vouch_not_denied`, `ended_vouch_denied` | `proofs/sequence/CovenSequence/RelayAgreement.lean` | §20.2 |
 | *Body.* Reading history before the request's path tells an admitted device that its invite ended, and the device deletes the keys that the admission let in | `forward_first_declines_admitted` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §13.2 |
 | *Body.* A device that replaced its member's pair and lost the reply is let in by the pair it kept, and its old pair records no stop | `replacing_device_keeps_its_way_in` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §12.3 |
 | *Body.* In each history, the device that keeps the store is stopped by its member's new keys or not at all, and its member is active | `keeper_never_removed` | `proofs/sequence/CovenSequence/ComputerAccess.lean` | §10.1 |

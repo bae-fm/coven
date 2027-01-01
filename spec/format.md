@@ -3197,7 +3197,7 @@ code gives its holder.
 | `FinishUpload`, as `ResumeUpload` | `Done` |
 | `DeviceUploads` with `device` | `Uploads` with their ids |
 | `EndUpload` with `device`, `id` | `Done` |
-| `GivePhone` with `phone`, the id of this phone's key at the relay (D16) as 64 lowercase hexadecimal digits | `PhoneKept`, with whether the relay has the phone as `listed`, or null while the computer isn't connected there (§20.2) |
+| `GivePhone` with `phone`, the id of this phone's key at the relay (D16) as 64 lowercase hexadecimal digits | `PhoneKept`, with whether the relay has the phone as `listed`, or null while the computer can't tell (§20.2) |
 
 Any request can be answered by one of these instead:
 

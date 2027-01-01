@@ -200,6 +200,38 @@ async fn it_agrees_to_a_phone_of_a_device_that_is_in() {
     assert!(!relay.agrees(KEY).await && relay.agrees(ANOTHER).await);
 }
 
+/// A phone can hear of its vouch before the computer hears the relay's list. The
+/// computer says that a vouch is over only once a list had it, and a later one hasn't
+/// (`RelayAgreement.standing_vouch_not_denied`, `ended_vouch_denied`).
+#[tokio::test]
+async fn a_vouch_that_no_list_has_yet_is_not_over() {
+    let record = Record::new(clock()).await;
+    record.agreements.give(PHONE, KEY).await.unwrap();
+    let mut relay = record.connect();
+    relay.lists(&[]);
+    for (lists, answer) in
+        [(None, None), (Some(&[][..]), None), (Some(&[KEY]), Some(true)), (Some(&[]), Some(false))]
+    {
+        match lists {
+            None => assert!(relay.agrees(KEY).await),
+            Some(phones) => relay.lists(phones),
+        }
+        // The answer to this one says that the computer took the list.
+        assert!(!relay.agrees(ANOTHER).await);
+        assert_eq!(record.agreements.give(PHONE, KEY).await.unwrap(), answer, "{lists:?}");
+    }
+    assert!(relay.agrees(KEY).await);
+    drop(relay);
+    within(record.agreements.known.subscribe().wait_for(|known| known.said.listed.is_none()))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut relay = record.connect();
+    relay.lists(&[]);
+    assert!(!relay.agrees(ANOTHER).await);
+    assert_eq!(record.agreements.give(PHONE, KEY).await.unwrap(), Some(false));
+}
+
 /// A removed phone hears its stop first, and then the computer withdraws. Another
 /// phone's id changes nothing of it.
 #[tokio::test]
@@ -314,12 +346,18 @@ async fn a_phone_that_paired_again_vouches_while_the_withdrawal_is_on_its_way() 
     relay.lists(&[KEY]);
     assert_eq!(relay.hears().await, ToRelay::EndAgreement(KEY));
     record.devices.register(DeviceId(3));
-    record.agreements.give(DeviceId(3), KEY).await.unwrap();
+    let pair_again = || record.agreements.give(DeviceId(3), KEY);
+    pair_again().await.unwrap();
     assert!(relay.agrees(KEY).await);
+    // This list is from before the withdrawal.
+    relay.lists(&[KEY]);
     relay.lists(&[]);
     relay.says.send(OfPhones::Ended(KEY)).unwrap();
+    assert!(!relay.agrees(ANOTHER).await);
+    assert_eq!(pair_again().await.unwrap(), None);
     relay.lists(&[KEY]);
-    assert!(relay.agrees(KEY).await);
+    assert!(!relay.agrees(ANOTHER).await);
+    assert_eq!(pair_again().await.unwrap(), Some(true));
 }
 
 /// With a damaged file the computer begins with no phone. One that is in gives its

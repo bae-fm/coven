@@ -787,6 +787,8 @@ import SequenceApply
 #print axioms CovenSequence.RelayAgreement.forget_keeps_in
 #print axioms CovenSequence.RelayAgreement.next_list_withdraws
 #print axioms CovenSequence.RelayAgreement.last_agreement_stands
+#print axioms CovenSequence.RelayAgreement.standing_vouch_not_denied
+#print axioms CovenSequence.RelayAgreement.ended_vouch_denied
 #print axioms CovenSequence.OperationFailure.step_inv
 #print axioms CovenSequence.OperationFailure.steps_inv
 #print axioms CovenSequence.OperationFailure.running_applied

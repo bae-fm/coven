@@ -20,6 +20,9 @@ key is in the store, the computer withdraws its agreement.
 * `next_list_withdraws`: from each state, whatever brought the history there, a
   slot, a reload or the load of a snapshot, and with a damaged file too, the relay's
   next list leads to a relay with no vouch by a key that has no device in.
+* `standing_vouch_not_denied`: the computer tells no phone that its vouch is over while
+  the vouch stands or the agreement to it is on its way. `ended_vouch_denied`: once a
+  list had a vouch and a later one hasn't, the phone hears that it is over.
 * `last_agreement_stands`: a phone that left and paired again vouches at once. The
   relay acts on the computer's messages in their order, so a withdrawal that is
   still on its way ends nothing that the computer agreed to after it.
@@ -99,6 +102,11 @@ structure World where
   givers : List Nat
   /-- Whether the last list that the relay sent on this connection has the key. -/
   listed : Bool
+  /-- Whether a list came on this connection. -/
+  heard : Bool
+  /-- Whether the computer agreed to the key on this connection, with no withdrawal
+  since and no list since that has the key. -/
+  agreed : Bool
   /-- The messages on their way to the relay, the first one first. -/
   toRelay : List Said
   /-- Whether the relay has a valid vouch by the key. -/
@@ -149,12 +157,17 @@ def act (w : World) : Act → World
   | .give d => { w with givers := d :: w.givers }
   | .forget d => { w with givers := w.givers.filter (· ≠ d) }
   | .damage => { w with givers := [] }
-  | .list => { w with listed := w.vouch }
-  | .agree => { w with toRelay := w.toRelay ++ [.agree] }
-  | .withdraw => { w with listed := false, toRelay := w.toRelay ++ [.withdraw] }
+  | .list =>
+      { w with
+        listed := w.vouch
+        heard := true
+        agreed := w.agreed && !(w.vouch && !w.toRelay.contains .withdraw) }
+  | .agree => { w with agreed := true, toRelay := w.toRelay ++ [.agree] }
+  | .withdraw =>
+      { w with listed := false, agreed := false, toRelay := w.toRelay ++ [.withdraw] }
   | .take => { w with toRelay := w.toRelay.drop 1, vouch := acted w.vouch (w.toRelay.take 1) }
   | .expire => { w with vouch := false }
-  | .lose => { w with listed := false, toRelay := [] }
+  | .lose => { w with listed := false, heard := false, agreed := false, toRelay := [] }
 
 /-- **The computer agrees for a device that the applied history has in.** -/
 theorem agrees_for_a_device_in {w : World} (e : enabled w .agree) :
@@ -227,5 +240,97 @@ theorem last_agreement_stands (w : World) :
     (taken said said.toRelay.length).vouch = true := by
   simp only [taken_all]
   simp [act, acted_last, acted]
+
+/-! ## What a phone that gives its key hears -/
+
+/-- What the computer answers a phone that gives its key: whether the relay lists the
+phone, or none where the computer can't tell. -/
+def World.answer (w : World) : Option Bool :=
+  if !w.heard then none
+  else if w.listed then some true
+  else if w.agreed then none
+  else some false
+
+/-- A vouch doesn't reach its end between a list that has it and the relay's receipt of
+an agreement to another one. Where it does, the phone asks once more. -/
+def Timely (w : World) : Act → Prop
+  | .expire => .agree ∈ w.toRelay → w.agreed = true
+  | _ => True
+
+/-- What the computer can reach from a connection on which nothing was said. -/
+inductive Reached : World → Prop
+  | start (w : World) : Reached (act w .lose)
+  | step {w : World} (a : Act) : Reached w → enabled w a → Timely w a → Reached (act w a)
+
+theorem agreement_on_its_way {q : List Said} (agreed : acted false q = true) : .agree ∈ q := by
+  induction q with
+  | nil => simp [acted] at agreed
+  | cons m rest ih => cases m <;> simp_all [acted]
+
+/-- An agreement on its way stands whatever the relay had before. -/
+theorem agreement_stands {q : List Said} (agreed : acted false q = true) :
+    acted true q = true := by
+  cases q with
+  | nil => rfl
+  | cons m rest => cases m <;> simpa [acted] using agreed
+
+/-- The computer knows of each agreement on its way to the relay, and of each vouch that
+stands once the relay acted on what is on its way. -/
+structure World.Knows (w : World) : Prop where
+  onItsWay : acted false w.toRelay = true →
+    w.agreed = true ∨ w.vouch = true ∧ .withdraw ∉ w.toRelay
+  stands : w.heard = true → acted w.vouch w.toRelay = true → w.listed = true ∨ w.agreed = true
+
+theorem reached_knows {w : World} (r : Reached w) : w.Knows := by
+  induction r with
+  | start w => exact ⟨by simp [act, acted], by simp [act]⟩
+  | @step w a _ _ timely ih =>
+    obtain ⟨way, stands⟩ := ih
+    cases a with
+    | history | give | forget | damage => exact ⟨way, stands⟩
+    | lose => exact ⟨by simp [act, acted], by simp [act]⟩
+    | agree => exact ⟨fun _ => .inl rfl, fun _ _ => .inr rfl⟩
+    | withdraw => constructor <;> simp [act, acted_last, acted]
+    | list =>
+      constructor
+      · intro last
+        cases v : w.vouch <;> by_cases has : Said.withdraw ∈ w.toRelay <;>
+          simp_all [act]
+      · intro _ last
+        cases v : w.vouch <;> simp_all [act]
+    | expire =>
+      have known : acted false w.toRelay = true → w.agreed = true :=
+        fun last => timely (agreement_on_its_way last)
+      exact ⟨fun last => .inl (known last), fun _ last => .inr (known last)⟩
+    | take =>
+      cases q : w.toRelay with
+      | nil => constructor <;> simp_all [act, acted]
+      | cons m rest =>
+        simp only [q] at way stands
+        cases m with
+        | withdraw => constructor <;> simp_all [act, acted]
+        | agree =>
+          refine ⟨fun last => ?_, by simpa [act, acted, q] using stands⟩
+          have last : acted false rest = true := by simpa [act, q] using last
+          rcases way (agreement_stands last) with agreed | ⟨_, none_⟩
+          · exact .inl agreed
+          · exact .inr ⟨by simp [act, acted, q], by simp_all [act]⟩
+
+/-- **The computer tells no phone that its vouch is over while the vouch stands,** or
+while the agreement to it is on its way. The phone would drop the vouch and ask for
+another one. -/
+theorem standing_vouch_not_denied {w : World} (r : Reached w)
+    (stands : (taken w w.toRelay.length).vouch = true) : w.answer ≠ some false := by
+  rw [taken_all] at stands
+  have knows := (reached_knows r).stands
+  unfold World.answer
+  cases h : w.heard <;> cases l : w.listed <;> cases g : w.agreed <;> simp_all
+
+/-- **A phone whose vouch ended hears so** once a list that has the vouch came, and then
+one without it. -/
+theorem ended_vouch_denied {w : World} (has : w.vouch = true)
+    (none_ : .withdraw ∉ w.toRelay) :
+    (act (act (act w .list) .expire) .list).answer = some false := by
+  simp [World.answer, act, has, none_]
 
 end CovenSequence.RelayAgreement

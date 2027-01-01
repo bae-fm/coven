@@ -44,15 +44,28 @@ struct Known {
     phones: Phones,
     /// The devices that heard here that they are stopped.
     told: HashSet<DeviceId>,
-    /// The phones that vouch, as the relay listed them last on the connection
-    /// that is open. None while none is.
+    /// What was said on the connection to the relay that is open.
+    said: Said,
+}
+
+/// What the relay and the computer said of the phones on one connection.
+#[derive(Default)]
+struct Said {
+    /// The phones that vouch, as the relay listed them last. None before its first
+    /// list.
     listed: Option<HashSet<PhoneId>>,
+    /// The phones that the computer agreed to, with no withdrawal since and no list
+    /// since that has the vouch.
+    agreed: HashSet<PhoneId>,
 }
 
 impl Known {
-    /// Whether the relay lists `phone`, where the computer can tell.
+    /// Whether the relay lists `phone`, where the computer can tell. A list without a
+    /// phone that the computer agreed to can be from before the vouch
+    /// (`RelayAgreement.standing_vouch_not_denied`).
     fn lists(&self, phone: &PhoneId) -> Option<bool> {
-        self.listed.as_ref().map(|listed| listed.contains(phone))
+        let listed = self.said.listed.as_ref()?.contains(phone);
+        (listed || !self.said.agreed.contains(phone)).then_some(listed)
     }
 
     /// The devices that gave `phone`, if any did. They are one phone's, whose
@@ -115,13 +128,15 @@ impl Agreements {
                 Phones::default()
             }
         };
-        let known = Known { phones, told: HashSet::new(), listed: None };
+        let known = Known { phones, told: HashSet::new(), said: Said::default() };
         let saving = tokio::sync::Mutex::new(());
         Ok(Self { folder, ids, access, clock, saving, known: watch::channel(known).0 })
     }
 
     /// Keep `phone` as the id that `device`, which is in the store, gave. Answers
-    /// whether the relay lists the phone, or none while the computer can't tell.
+    /// whether the relay lists the phone, or none while the computer can't tell: it
+    /// isn't connected there, or it agreed to the phone and no list since has the
+    /// vouch.
     pub(crate) async fn give(
         &self,
         device: DeviceId,
@@ -180,7 +195,12 @@ impl Agreements {
         loop {
             // Read before the devices are judged, so no change is missed.
             let changes = self.access.changes();
-            let next = self.withdraw(&known.borrow_and_update(), &mut listed, &say);
+            let (next, withdrawn) = self.withdraw(&known.borrow_and_update(), &mut listed, &say);
+            if !withdrawn.is_empty() {
+                self.known.send_modify(|known| {
+                    known.said.agreed.retain(|phone| !withdrawn.contains(phone));
+                });
+            }
             let due = async {
                 match next {
                     Some(wait) => self.clock.deadline(wait).await,
@@ -196,11 +216,22 @@ impl Agreements {
                         for phone in &phones {
                             listed.entry(*phone).or_default();
                         }
-                        self.known.send_modify(|known| known.listed = Some(phones));
+                        self.known.send_modify(|known| {
+                            // While a withdrawal is on its way, the vouch in the list
+                            // can be the one that it ends.
+                            known.said.agreed.retain(|phone| {
+                                listed.get(phone).is_none_or(|withdrawal| withdrawal.sent)
+                            });
+                            known.said.listed = Some(phones);
+                        });
                     }
                     Some(OfPhones::Asked(phone, challenge)) => {
                         let agrees = self.is_in(&known.borrow(), &phone);
                         tell(&say, if agrees {
+                            // Before the relay hears it, and the phone from the relay.
+                            self.known.send_modify(|known| {
+                                known.said.agreed.insert(phone);
+                            });
                             let signature =
                                 keys.relay_agreement(relay.as_str(), &challenge, &phone.0);
                             ToRelay::Agree(phone, challenge, *signature.as_bytes())
@@ -229,16 +260,16 @@ impl Agreements {
         }
     }
 
-    /// Withdraw the agreement to each listed phone for which that is due, and say
-    /// how long the next one waits.
+    /// Withdraw the agreement to each listed phone for which that is due. Says how
+    /// long the next one waits, and which were withdrawn.
     fn withdraw(
         &self,
         known: &Known,
         listed: &mut BTreeMap<PhoneId, Withdrawal>,
         say: &mpsc::UnboundedSender<ToRelay>,
-    ) -> Option<Duration> {
+    ) -> (Option<Duration>, Vec<PhoneId>) {
         let now = self.clock.elapsed();
-        let mut next = None;
+        let (mut next, mut withdrawn) = (None, Vec::new());
         for (phone, withdrawal) in listed {
             if self.is_in(known, phone) {
                 withdrawal.due = None;
@@ -256,11 +287,12 @@ impl Agreements {
             if at <= now {
                 withdrawal.sent = true;
                 tell(say, ToRelay::EndAgreement(*phone));
+                withdrawn.push(*phone);
             } else {
                 next = Some(next.map_or(at - now, |next: Duration| next.min(at - now)));
             }
         }
-        next
+        (next, withdrawn)
     }
 }
 
@@ -270,12 +302,13 @@ fn tell(say: &mpsc::UnboundedSender<ToRelay>, message: ToRelay) {
     drop(say.send(message));
 }
 
-/// A connection to the relay is open. Once it isn't, its list says nothing more.
+/// A connection to the relay is open. Once it isn't, what was said there says nothing
+/// more.
 struct Connected<'a>(&'a Agreements);
 
 impl Drop for Connected<'_> {
     fn drop(&mut self) {
-        self.0.known.send_modify(|known| known.listed = None);
+        self.0.known.send_modify(|known| known.said = Said::default());
     }
 }
 

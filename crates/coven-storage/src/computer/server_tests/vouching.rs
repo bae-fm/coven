@@ -433,6 +433,24 @@ async fn a_vouch_that_ended_early_is_asked_for_on_the_next_connection() {
     assert_eq!(house.vouch_ends(), Some(END));
 }
 
+/// The phone hears that it vouches before the Mac hears the relay's list, and connects
+/// to the Mac meanwhile. The vouch goes on, and the phone asks for no other one.
+#[tokio::test]
+async fn a_connection_before_the_relays_list_keeps_the_vouch() {
+    let house = Household::new(true, |mac, relay| relay.hold_lists(&mac.keys.public())).await;
+    house.kept.shows(RelayVouch::Valid).await;
+    assert_eq!(house.heard(), [48, 49]);
+    house.connects_again().await;
+    house.settle().await;
+    assert!(house.heard().is_empty());
+    assert_eq!(house.kept.now().until, Some(seconds(END)));
+    house.relay.send_lists(&house.mac.keys.public());
+    house.mac.stands(RelayServing::Open).await;
+    house.connects_again().await;
+    house.settle().await;
+    assert!(house.heard().is_empty());
+}
+
 /// The phone is revoked, and it has an end in its store that is still to come. It
 /// asks once, and a later connection asks nothing more until the app says so.
 #[tokio::test]

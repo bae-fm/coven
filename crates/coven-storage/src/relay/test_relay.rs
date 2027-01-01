@@ -45,6 +45,8 @@ pub(super) struct Computer {
     pub(super) connected: Option<(u64, Ear)>,
     /// Each valid vouch: the phone's id, and when it ends in seconds.
     pub(super) vouches: BTreeMap<[u8; 32], u64>,
+    /// Whether the relay's lists of the vouches are still on their way.
+    pub(super) lists_held: bool,
     streams: HashMap<u32, Stream>,
     /// How many streams this connection opened.
     opened: u32,
@@ -490,6 +492,9 @@ impl Computer {
     }
 
     pub(super) fn tell_vouches(&self) {
+        if self.lists_held {
+            return;
+        }
         let mut message = vec![2];
         for (phone, end) in &self.vouches {
             message.extend_from_slice(phone);
