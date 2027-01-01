@@ -1,10 +1,12 @@
 //! Staging and installing a snapshot decode and check its records outside the application writer.
-use coven_database::test_support::snapshots::{frames, id, load_one};
+use coven_database::test_support::snapshots::{frames, id, load_one, load_staged, SnapshotFrames};
 use coven_database::test_support::TestStore;
 use coven_database::test_support::{notes, sql, NOTES};
+use coven_database::test_utils::TestAuthorship;
 use coven_foundation::clock::HANG_GUARD;
 use coven_merge::Audience;
-use std::io::{Cursor, Read};
+use std::io::Cursor;
+use std::sync::Arc;
 
 #[tokio::test]
 async fn snapshot_installation_does_not_decode_prepared_records_under_the_writer() {
@@ -28,53 +30,27 @@ async fn snapshot_installation_does_not_decode_prepared_records_under_the_writer
 /// Staging decodes each batch on the input connection and commits it there,
 /// so the application can write between batches, before loading takes the
 /// writer (§21.2).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn staging_a_snapshot_leaves_the_application_writer_available() {
     let store = TestStore::new();
     let db = store.schema(notes(), NOTES).await.unwrap();
     sql(&db, "INSERT INTO notes VALUES('n','before','')").await.unwrap();
-    let snapshot = frames(&db, Audience::Store).await;
-    let (entered, started) = tokio::sync::oneshot::channel();
-    let (release, resume) = std::sync::mpsc::channel();
-    let input = HeldSnapshot {
-        bytes: Cursor::new(snapshot.concat()),
-        reads: 0,
-        entered: Some(entered),
-        resume,
-    };
-    let loading = db.clone();
-    let load = tokio::spawn(async move {
-        load_one(&loading, id(Audience::Store), snapshot.prefix, input).await
-    });
-    started.await.unwrap();
+    let SnapshotFrames { prefix, frames } = frames(&db, Audience::Store).await;
+    let bytes = frames.concat();
+    let (first, rest) = bytes.split_at(bytes.len() / 2);
+    let through = prefix.through;
+    let mut staging = db.stage_snapshot(id(Audience::Store), prefix).await.unwrap();
+    staging.stage(first.to_vec()).await.unwrap();
     assert!(db.staged_snapshot_records().await.unwrap() > 0);
-    let written =
-        tokio::time::timeout(HANG_GUARD, sql(&db, "UPDATE notes SET title='while staging'")).await;
-    release.send(()).unwrap();
-    load.await.unwrap().unwrap();
+    tokio::time::timeout(HANG_GUARD, sql(&db, "UPDATE notes SET title='while staging'"))
+        .await
+        .expect("snapshot staging held the application writer")
+        .unwrap();
+    staging.stage(rest.to_vec()).await.unwrap();
+    staging.finish().await.unwrap();
+    load_staged(&db, id(Audience::Store), through, staging, Arc::new(TestAuthorship))
+        .await
+        .unwrap();
     assert_eq!(db.staged_snapshot_records().await.unwrap(), 0);
     db.close().await.unwrap();
-    written.expect("snapshot staging held the application writer").unwrap();
-}
-
-/// Plaintext that arrives in two halves and stalls between them, once the
-/// first half is staged.
-struct HeldSnapshot {
-    bytes: Cursor<Vec<u8>>,
-    reads: usize,
-    entered: Option<tokio::sync::oneshot::Sender<()>>,
-    resume: std::sync::mpsc::Receiver<()>,
-}
-impl Read for HeldSnapshot {
-    fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
-        self.reads += 1;
-        if self.reads == 2 {
-            if let Some(entered) = self.entered.take() {
-                entered.send(()).unwrap();
-                self.resume.recv_timeout(HANG_GUARD).unwrap();
-            }
-        }
-        let length = output.len().min(self.bytes.get_ref().len().div_ceil(2));
-        self.bytes.read(&mut output[..length])
-    }
 }
