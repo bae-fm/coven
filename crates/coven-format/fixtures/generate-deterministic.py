@@ -472,7 +472,7 @@ def changes(sodium):
         + u64(2) + text(b"D") + text(b"P") + admitted_circle(),
         b"\x02" + BEN,
         b"\x03" + ANA + b"\x00",
-        b"\x04" + text(b"D") + b"\x00",
+        b"\x04" + text(b"D") + b"\x00" + b"\x00",
         b"\x05" + u64(2),
         b"\x06" + CIRCLE + text(b"C") + u32(2) + bytes([1]) * 16 + initial_hash,
         b"\x07" + CIRCLE + text(b"N"),
