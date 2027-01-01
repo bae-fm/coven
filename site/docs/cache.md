@@ -98,6 +98,12 @@ storage for bytes, until the network is unmetered or the setting goes off;
 dropping the call cancels it. Reads don't wait: a song that isn't pinned
 still streams.
 
+While coven is connecting to storage, preparing waits for the connection
+before it asks storage for bytes. It fails with `FileReadError::NoStorage` if
+the attempt ends without one, and dropping the call cancels it. An attempt that
+keeps backing off, as on a device opened with no network, keeps the call
+waiting. A file already kept whole is prepared at once.
+
 To keep a file here as it goes to the cloud, stage it with
 `Place::CloudKeptHere`, or move it with
 `MoveFile::AppKeptHere` or `MoveFile::UserKeptHere`. The write that switches it
@@ -157,7 +163,7 @@ publishes no completed file or pin.
 
 | Pending reason | When | Next |
 | --- | --- | --- |
-| `NoStorage` | no storage connected | |
+| `NoStorage` | no storage connected, and none coming | |
 | `Storage { .. }` | a network or provider failure | the next read or pin tries again |
 | `FileUnavailable(Lost)` | storage confirms nothing at the path the record names | needs the app to act |
 | `FileUnavailable(Source(..))` | the original of a file this device uploads moved or changed | the upload retries |

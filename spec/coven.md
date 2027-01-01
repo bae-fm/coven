@@ -10907,11 +10907,12 @@ can't be a step itself.
 - **A connection that is coming holds the download too.** Ana's app opens and
   prepares a pin while the store is still connecting to storage; failing there
   would mark the pin failed only because it asked early. So a prepare that has
-  to ask storage for bytes while a connection is coming (§17.7) waits, with no
-  failure recorded. Once storage is connected it downloads. If the attempt ends
-  with no storage, the prepare fails with `NoStorage`, as a failed download
-  does, and if the store closes, with `StoreClosed`. A file that is whole here
-  needs no connection and does not wait for one.
+  to ask storage for bytes while a connection is coming (§17.7) waits, and
+  coven records no failure. The prepare downloads once the store connects. If
+  the attempt ends with no storage, the prepare fails with `NoStorage`, and
+  coven records that failure as it does for any failed download. If the store
+  closes, the prepare fails with `StoreClosed`. A file that is whole here needs
+  no connection, and the prepare does not wait for one.
 
 **Unpinning** is a step of a write (§4). Ben's music app marks an album as no
 longer offline in the same write that unpins its tracks, so the album's row and
@@ -10946,9 +10947,10 @@ it in a write of its own that ends its request too.
 - **A user's file** is downloaded from storage, as any pin is. Its original is
   never read for the cache (§17.1).
 - **It waits for an unmetered network** as an app's prepare does, when the
-  setting is on (§17.9), and for a connection that is coming, with no failure
-  recorded; if the attempt ends with no storage, it records `NoStorage`. One
-  made from coven's own copy asks storage for nothing, so it never waits.
+  setting is on (§17.9). The pin also waits for a connection that is coming,
+  and coven records no failure meanwhile. If the connection attempt ends with
+  no storage, coven records `NoStorage` for the pin. A pin made from coven's
+  own copy asks storage for nothing, so it never waits.
 - **Its failures retry by themselves.** Nothing calls again for a pin coven
   keeps, so a failed attempt waits under the shared backoff (§6.7) and tries
   again; one only a person can clear waits, as an upload's does (§17.9), for

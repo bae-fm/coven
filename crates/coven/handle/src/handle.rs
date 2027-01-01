@@ -891,9 +891,9 @@ impl CovenHandle {
         self.database.test_fail_device_id_in_use(fail).await
     }
 
-    /// Follow how many reads of files wait for the connection that is coming,
-    /// in application tests: a test that checks a read waits goes on once
-    /// one does.
+    /// Follow how many reads and pins of files wait for the connection that
+    /// is coming, in application tests: a test that checks one waits goes on
+    /// once one does.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn test_reads_awaiting_connection(&self) -> tokio::sync::watch::Receiver<usize> {
         self.files.reads_awaiting_connection()

@@ -45,7 +45,8 @@ impl UploadedFile {
     /// name: the copy a pin's write publishes (§17.8). Nothing is kept until
     /// then. `None` when a metered network the app keeps files off, or a
     /// connection that is coming, holds it before its next request to
-    /// storage; what it had goes.
+    /// storage; what it wrote and synced stays as the partial copy the next
+    /// attempt continues.
     pub(crate) async fn keep_whole(&self) -> Result<Option<CacheReservation>, TransferError> {
         // In flight until it ends: finished, failed or held, as what the
         // download came to says, or dropped with this call.

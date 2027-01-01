@@ -37,7 +37,10 @@ impl CovenHandle {
     /// a crash, keeps the bytes it downloaded of each file, apart from the
     /// cache, and the next prepare of the file continues from them; the
     /// app's unpin of the file ends them, and a prepare it ends fails with
-    /// `DbError::PinChanged`. Which files are downloading is in
+    /// `DbError::PinChanged`. While a storage connection is coming, the call
+    /// waits for it before it asks storage for bytes, and fails with
+    /// `FileReadError::NoStorage` when the attempt ends without one; dropping
+    /// the call cancels it. Which files are downloading is in
     /// `coven_downloading`, how far each has got on the download watch.
     pub async fn prepare_pin(&self, files: &[FileRef]) -> Result<PreparedPin, FileReadError> {
         self.files.prepare_pin(files).await

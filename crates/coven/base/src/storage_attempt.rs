@@ -1,7 +1,7 @@
 //! The started loop's connection attempts: one task at a time, which
 //! connects under the connection backoff until it succeeds or a later start,
-//! stop or close supersedes it. While it lives, reads that need storage wait
-//! (§17.7).
+//! stop or close supersedes it. While it lives, reads and pins that need
+//! storage wait (§17.7).
 
 use super::*;
 use coven_foundation::locks::lock_unpoisoned;
@@ -13,8 +13,8 @@ pub(super) trait Connects: Send + Sync + 'static {
     /// loop has started.
     type Held<'a>: HeldConnection;
 
-    /// `attempt`, with reads that need storage waiting from this call until
-    /// it ends.
+    /// `attempt`, with reads and pins that need storage waiting from this
+    /// call until it ends.
     fn awaited(
         &self,
         attempt: impl Future<Output = ()> + Send + 'static,
