@@ -332,3 +332,22 @@ async fn a_restore_goes_through_the_relay() {
     assert_eq!(within(asking).await.unwrap().unwrap().unwrap(), None);
     assert_eq!(house.phone.reach.route(), ComputerRoute::Relay);
 }
+
+/// A start that fails serves nobody, through the relay either, and a stop ends
+/// the connection to the relay.
+#[tokio::test]
+async fn a_start_that_fails_asks_the_relay_for_nothing() {
+    let mac = Mac::new().await;
+    let another = mac.serve().await;
+    let relay = TestRelay::new();
+    relay.vouch(&mac.keys.public(), VOUCHING, 9_000_000);
+    let taken = ServingOptions { listen: another.listening, ..relayed() };
+    let started = mac.serve_through(taken, Some(relay.named())).await;
+    assert!(matches!(started, Err(NotServing::PortInUse)));
+    let server = mac.serve_through(relayed(), Some(relay.named())).await.unwrap();
+    mac.stands(RelayServing::Open).await;
+    // The one that started is the one that asked.
+    assert_eq!(relay.tries("/computer/"), 1);
+    server.stop().await;
+    relay.until(|relay| !relay.has(&mac.keys.public())).await;
+}

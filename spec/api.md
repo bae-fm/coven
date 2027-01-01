@@ -3248,6 +3248,8 @@ impl CovenBuilder {
     /// When another computer keeps the store, opening also unlocks the member's
     /// identity, which signs this device's statement to that computer (§20.2).
     /// With other storage it leaves the identity's custody locked.
+    /// The handle reaches that computer at its addresses, and not through a
+    /// relay (§20.2).
     /// A store whose replacement or deletion is unfinished is refused, as
     /// `open` refuses it.
     pub async fn open_read_only(self, store: StoreId) -> Result<CovenReadHandle, ReadOnlyOpenError>;
@@ -5718,6 +5720,8 @@ loop {
     `relay_limit` beside `ComputerNotReached`, such as for "Today's use of the
     relay is over until 02:00". The computer serves its direct devices whatever
     the relay says.
+    `stop_serving` ends the connection to the relay too, and a start that fails,
+    as on a port that another program has, makes none: serve on another port.
   - The app calls `computer_needed` as the person needs the computer now: the
     app came to the front, or they play a track or ask for a pin. The call ends the
     waits that a network report ends ([§6.7](coven.md#67-waiting-and-retrying)),
