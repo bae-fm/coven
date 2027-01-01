@@ -134,21 +134,20 @@ async fn carol_restores(
     restore_from_code(builder, code, Some(credentials), "Carol’s new phone", |_| {}, cancel).await
 }
 
-/// Ana replaces Carol's keys, and no store key is rotated yet, so Carol's old
-/// pair still opens what her new one does. A restore from Carol's current code
-/// leaves its registration waiting, and she retries with her old code. That
-/// call fails with `MemberKeysReplaced` before it records its code: the
-/// restore keeps the current one, and resuming finishes it (§13.1).
+/// Ana replaces Carol's keys, and the provider refuses the rotation of the
+/// store key that follows, so Carol's old pair still opens what her new one
+/// does. A restore from Carol's current code leaves its registration waiting,
+/// and she retries with her old code. That call fails with
+/// `MemberKeysReplaced` before it records its code: the restore keeps the
+/// current one, and resuming finishes it (§13.1).
 #[tokio::test]
 async fn a_recorded_restore_keeps_its_code_when_retried_before_the_key_rotates() {
     let (owner, invite) = Owner::inviting(CloudProvider::S3).await;
     let (carol, stale) = carol_joins(&owner, &invite).await;
-    let pair = coven_crypto::MemberKeys::generate().unwrap();
-    let replaced = owner.handle.replace_member_keys_for(&carol, pair.public_keys()).await.unwrap();
-    crate::tests::landed(&owner.handle, replaced).await;
-    let old = coven_sync::read_restore_code(&stale).unwrap();
-    let current = coven_format::codes::RestoreCode { member_keys: pair, ..old }.to_text().unwrap();
-    let slot = std::num::NonZeroU64::new(owner.applied().await + 1).unwrap();
+    // The replacement claims a slot for its key copy and one for its entry
+    // (§12.3). Ana's pass sends the rotation for the slot after them, and the
+    // restore sends its registration for that slot too.
+    let slot = std::num::NonZeroU64::new(owner.applied().await + 3).unwrap();
     owner
         .storage
         .set_faults(Faults {
@@ -160,6 +159,17 @@ async fn a_recorded_restore_keeps_its_code_when_retried_before_the_key_rotates()
             ..Faults::none()
         })
         .await;
+    let pair = coven_crypto::MemberKeys::generate().unwrap();
+    let replaced = owner.handle.replace_member_keys_for(&carol, pair.public_keys()).await.unwrap();
+    let replaced = crate::tests::landed(&owner.handle, replaced).await;
+    assert_eq!(replaced.get() + 1, slot.get(), "the rotation follows the replacement");
+    crate::tests::last_pass(&owner.handle, |last| {
+        matches!(last, Some(LastPass::Failed { failure: StatusFailure::Operation(record), .. })
+            if matches!(record.subject, PendingSubject::Operation { kind: OperationKind::RotateKey, .. }))
+    })
+    .await;
+    let old = coven_sync::read_restore_code(&stale).unwrap();
+    let current = coven_format::codes::RestoreCode { member_keys: pair, ..old }.to_text().unwrap();
     let install = Installation::new();
     let (_, cancel) = watch::channel(false);
     let builder = install.authenticated_builder(&owner, owner.storage.clone()).await;
