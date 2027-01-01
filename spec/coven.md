@@ -9981,7 +9981,9 @@ A write then puts them in its rows with `put_staged`. Between the two, nothing
 names the copies but their recorded cleanup, so the staged files hold nothing
 closing the store waits for. Dropped without a write, or still held when the
 store closes, they leave their copies to the next write or open to remove; a
-write of another open store refuses them (`PreparedElsewhere`).
+write of another open store refuses them (`PreparedElsewhere`). The staged
+files keep the order in which the app put them, the user's originals among
+them, and their uploads queue in that order.
 
 **On this device only, or for the cloud.** The app says, for each file it
 stages, where the file is to be.

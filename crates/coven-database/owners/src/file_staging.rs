@@ -81,6 +81,8 @@ struct StagingSource {
 
 /// Where a staged copy is to be and what it is for, apart from its bytes.
 struct StagingCopy {
+    /// The file's position in the batch.
+    position: usize,
     namespace: String,
     id: FileId,
     name: StagedName,
@@ -117,7 +119,9 @@ pub(super) struct FileStaging {
     lease: Option<OwnedRwLockReadGuard<()>>,
     names: Vec<OwnedFile>,
     sources: VecDeque<StagingSource>,
-    staged: Vec<StagedFile>,
+    /// The files staged so far, each by its position in the batch, which is
+    /// the order in which the write takes them (§17.3).
+    staged: BTreeMap<usize, StagedFile>,
     /// Where each file's object goes, when this computer keeps the store.
     objects: BTreeMap<FileId, FileLocation>,
 }
@@ -129,7 +133,9 @@ pub(super) struct FileStaging {
 struct Chosen {
     names: Vec<OwnedFile>,
     sources: VecDeque<StagingSource>,
-    staged: Vec<StagedFile>,
+    /// The files whose bytes stay where they are, each by its position in the
+    /// batch.
+    staged: BTreeMap<usize, StagedFile>,
     objects: BTreeMap<FileId, FileLocation>,
 }
 
@@ -166,7 +172,8 @@ impl FileStaging {
                             // names name (Appendix C.3).
                             let folder = FileName::new(inner.ids.new_id().to_string())
                                 .expect("UUID is a portable filename");
-                            for BatchFile { id, namespace, source, place } in files {
+                            for (position, file) in files.into_iter().enumerate() {
+                                let BatchFile { id, namespace, source, place } = file;
                                 inner
                                     .access
                                     .write_schema
@@ -180,7 +187,7 @@ impl FileStaging {
                                 let source = match source {
                                     BatchSource::App(source) => source,
                                     BatchSource::User(prepared) => {
-                                        chosen.staged.push(StagedFile {
+                                        let original = StagedFile {
                                             id,
                                             namespace,
                                             size: prepared.original.size,
@@ -189,7 +196,8 @@ impl FileStaging {
                                                 source: StagedSource::Original(prepared.original),
                                                 place,
                                             },
-                                        });
+                                        };
+                                        chosen.staged.insert(position, original);
                                         continue;
                                     }
                                 };
@@ -203,7 +211,7 @@ impl FileStaging {
                                 }
                                 chosen.names.push(OwnedFile::Staged(name.clone()));
                                 chosen.sources.push_back(StagingSource {
-                                    copy: StagingCopy { namespace, id, name, place },
+                                    copy: StagingCopy { position, namespace, id, name, place },
                                     source,
                                 });
                             }
@@ -283,7 +291,8 @@ impl FileStaging {
                                 held.write_whole(&copy.name.copy(), &bytes, &mut batch)?;
                                 let mut hash = FileHasher::new();
                                 hash.update(&bytes);
-                                staged.push(copy.staged(bytes.len() as u64, hash));
+                                let position = copy.position;
+                                staged.push((position, copy.staged(bytes.len() as u64, hash)));
                             }
                             Ok((held, batch, staged))
                         })();
@@ -343,7 +352,8 @@ impl FileStaging {
             if let Err(error) = writer.write_from(&mut reader, written, &mut batch).await {
                 return Ok((self, Err(error.into())));
             }
-            self.staged.push(copy.staged(size, hash));
+            let position = copy.position;
+            self.staged.insert(position, copy.staged(size, hash));
         }
         match batch.flush().await {
             Ok(flushed) => self.store(bugs, flushed).await,
@@ -380,7 +390,7 @@ impl FileStaging {
         let inner = slot.as_ref().expect("staging holds close guard");
         let access = &inner.access;
         let mut objects = Vec::with_capacity(self.staged.len());
-        for file in &self.staged {
+        for file in self.staged.values() {
             let StagedBytes::Here { source, .. } = &file.bytes else { continue };
             let location = &self.objects[&file.id];
             objects.push(new_object_of(access, location, source, file.size, &file.hashes)?);
@@ -391,7 +401,7 @@ impl FileStaging {
                 format!("coven's copy of the bytes for {} changed", path.as_str()).into(),
             ));
         }
-        for file in &mut self.staged {
+        for file in self.staged.values_mut() {
             let Some(location) = self.objects.remove(&file.id) else { continue };
             let StagedBytes::Here { source, .. } = &file.bytes else { continue };
             let original = match source {
@@ -454,7 +464,7 @@ impl FileStaging {
         StagedFiles::new(
             self.reserved.clone(),
             std::mem::take(&mut self.names),
-            std::mem::take(&mut self.staged),
+            std::mem::take(&mut self.staged).into_values().collect(),
             value,
         )
     }

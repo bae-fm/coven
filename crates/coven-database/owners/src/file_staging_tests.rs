@@ -1,10 +1,11 @@
 use crate::test_support::count;
-use crate::test_support::files::{open, owned_paths};
+use crate::test_support::files::{open, owned_paths, tables, SCHEMA};
 use crate::test_support::TestStore;
 use crate::*;
 use coven_database_base::*;
+use coven_database_transactions::Migration;
 use coven_foundation::clock::HANG_GUARD;
-use coven_foundation::files::LeasePlace;
+use coven_foundation::files::{FileLease, LeasePlace};
 use coven_foundation::id_source::FileId;
 use std::{
     pin::Pin,
@@ -90,6 +91,55 @@ async fn bytes_and_streams_stage_in_the_order_the_batch_put_them() {
     let mut expected: Vec<_> = contents.map(|(bytes, _)| bytes.to_vec()).to_vec();
     expected.sort();
     assert_eq!(on_disk, expected);
+    db.close().await.unwrap();
+}
+
+/// App bytes, a stream and a user's originals, which each stage their own
+/// way, come back in the order the batch put them, which is the order their
+/// uploads queue in.
+#[tokio::test(flavor = "multi_thread")]
+async fn originals_stage_in_the_order_the_batch_put_them() {
+    let store = TestStore::new();
+    let db = store
+        .builder(tables(), vec![Migration::addition(1, "files", SCHEMA)])
+        .namespaces(vec![
+            Namespace::new("files", Provenance::AppProvided, 1 << 30),
+            Namespace::new("originals", Provenance::UserProvided, 1 << 30),
+        ])
+        .open()
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut originals = Vec::new();
+    for (name, bytes) in [("first", "an original"), ("second", "the second original")] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        originals
+            .push(prepare_user_file(&path, &FileLease::for_test().await, |_| {}).await.unwrap());
+    }
+    let [first, second]: [_; 2] = originals.try_into().unwrap();
+    let (staging, ids) = super::FileStaging::new(
+        db.inner.clone(),
+        db.writer.file_tasks.clone().read_owned().await,
+        |batch| {
+            Ok::<_, DbError>([
+                batch.put_file("files", b"held".to_vec(), Place::Cloud),
+                batch.put_user_file("originals", first, Place::Cloud),
+                batch.put_file(
+                    "files",
+                    FileSource::Stream(Box::pin(std::io::Cursor::new(b"streamed".to_vec()))),
+                    Place::Cloud,
+                ),
+                batch.put_user_file("originals", second, Place::Cloud),
+            ])
+        },
+    )
+    .unwrap();
+    let (staging, flushed) = staging.write().await.unwrap();
+    let _flushed = flushed.unwrap();
+    let (files, _names, ()) = staging.into_staged(()).take();
+    assert_eq!(files.iter().map(|file| file.id).collect::<Vec<_>>(), ids);
+    assert_eq!(files.iter().map(|file| file.size).collect::<Vec<_>>(), [4, 11, 8, 19]);
     db.close().await.unwrap();
 }
 
