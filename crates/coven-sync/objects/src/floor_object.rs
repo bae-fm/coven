@@ -146,13 +146,17 @@ impl FloorObject {
     ) -> Result<Option<Self>, SyncError> {
         let mut seen: Option<StoredObject> = None;
         for _ in 0..FOLLOWS {
-            let response = match storage.stream_object(path, None).await {
+            let mut response = match storage.stream_object(path, None).await {
                 Ok(response) => response,
                 Err(error) if error.failure() == StorageFailure::NotFound => return Ok(None),
                 Err(error) => return Err(error.into()),
             };
             if let Some(previous) = previous {
                 if response.metadata() == &previous.pointer {
+                    // A response that is read to its end leaves its connection
+                    // to the next request.
+                    let mut unchanged = [0; 1024];
+                    while response.read(&mut unchanged).await? > 0 {}
                     return Ok(Some(previous.clone()));
                 }
             }

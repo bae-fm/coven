@@ -6,6 +6,7 @@ use crate::kept_computer::Computer;
 use crate::served_computer::AWAY;
 use coven_database::test_utils::{Followed, LiveSql};
 use coven_foundation::clock::{within, Clock, ClockRef, FixedClock, SystemClock};
+use coven_foundation::files::KeptStorage;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -17,7 +18,7 @@ type Shown = (Option<String>, Option<String>, Option<String>, Option<i64>);
 /// Ana's Mac with the relay on, a phone that vouches for it, and no address that
 /// leads to it.
 struct Household {
-    _computer: Computer,
+    computer: Computer,
     mac: CovenHandle,
     key: coven_crypto::ComputerKey,
     relay: Arc<TestRelay>,
@@ -31,10 +32,16 @@ impl Household {
 
     /// The same, with the Mac's waits on `clock`.
     async fn relayed_at(clock: ClockRef) -> Self {
+        Self::relayed_after(clock, async |_| {}).await
+    }
+
+    /// The same, where the store has `lived` before the Mac serves it.
+    async fn relayed_after(clock: ClockRef, lived: impl AsyncFnOnce(&CovenHandle)) -> Self {
         let (computer, relay, road) = (Computer::kept().await, TestRelay::new(), Route::default());
         let builder = kept_computer::builder(&computer.app).clock(clock).relay(relay.named());
         let mac = builder.open(computer.directory.id(), |_| ()).await.unwrap();
         mac.start_sync().await.unwrap();
+        lived(&mac).await;
         let Some(StorageConfig::OwnComputer { key, .. }) = mac.storage_config().await.unwrap()
         else {
             panic!("a computer keeps the store");
@@ -43,7 +50,7 @@ impl Household {
         road.0.lock().unwrap().addresses = Vec::new();
         road.serve_with(&mac, ServingOptions { relay: true, ..options() }).await;
         shows(&mac, |shown| shown.1.as_deref() == Some("open")).await;
-        Self { _computer: computer, mac, key, relay, road }
+        Self { computer, mac, key, relay, road }
     }
 
     /// What opens the store on a device whose app names the relay.
@@ -166,7 +173,28 @@ async fn a_days_limit_shows_on_each_side_and_holds_no_address_back() {
 /// pass wakes the relay for no new one, and the route stays.
 #[tokio::test]
 async fn passes_with_nothing_new_use_one_connection() {
-    let house = Household::relayed().await;
+    quiet_passes_use_one_connection(Household::relayed().await).await;
+}
+
+/// The store is old enough to have a floor, which each pass reads last.
+#[tokio::test]
+async fn passes_that_find_the_same_floor_use_one_connection() {
+    let clock = Arc::new(FixedClock::new(SystemClock.now()));
+    let house = Household::relayed_after(clock.clone(), async |mac| {
+        for _ in 0..3 {
+            passed(mac).await;
+            clock.advance(Duration::from_secs(31 * 24 * 60 * 60));
+        }
+        passed(mac).await;
+    })
+    .await;
+    let folder = KeptStorage::reading(&house.computer.directory);
+    let floor = ObjectPath::floor(house.computer.directory.id());
+    assert!(folder.path().join(floor.as_str()).is_file(), "the store has a floor");
+    quiet_passes_use_one_connection(house).await;
+}
+
+async fn quiet_passes_use_one_connection(house: Household) {
     let phone = Elsewhere::restored_with(&house.mac, |app| house.builder(app)).await;
     passed(&phone.handle).await;
     let tries = house.relay.tries("/device/");
