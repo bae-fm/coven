@@ -18,7 +18,7 @@ pub(crate) struct Mac {
     pub(crate) bugs: Arc<HeardBugs>,
     status: watch::Receiver<RelayStatus>,
     reports: Count,
-    on: watch::Sender<bool>,
+    switch: watch::Sender<Switch>,
     streams: mpsc::UnboundedReceiver<RelayedStream>,
     pub(crate) record: Record,
     _task: OwnedTask,
@@ -53,10 +53,21 @@ impl Mac {
             clock.clone(),
             bugs.clone(),
         );
-        let (on, heard) = watch::channel(true);
+        let (switch, heard) = watch::channel(Switch::new(true));
         let keeping = async move { socket.keep(heard).await };
         let task = spawn_owned("keep the socket", bugs.clone(), keeping, |_| async {});
-        Self { relay, keys, clock, bugs, status: shown, reports, on, streams, record, _task: task }
+        Self {
+            relay,
+            keys,
+            clock,
+            bugs,
+            status: shown,
+            reports,
+            switch,
+            streams,
+            record,
+            _task: task,
+        }
     }
 
     pub(crate) async fn shows(&mut self, status: RelayServing) {
@@ -66,6 +77,13 @@ impl Mac {
 
     fn tries(&self) -> usize {
         self.relay.tries("/computer/")
+    }
+
+    /// The app turns the relay on or off.
+    fn turn(&self, on: bool) {
+        let switch = self.switch.borrow().turned(on).expect("the switch stands the other way");
+        self.record.agreements.turned(switch);
+        self.switch.send_replace(switch);
     }
 
     /// How long the last wait that began lasts from now on. The computer shows
@@ -224,10 +242,10 @@ async fn an_answer_waits_beside_the_streams() {
         }
         assert!(all.contains(&ToRelay::Disagree(phone, [2; 32])));
     };
-    let on = mac.on.subscribe();
+    let switch = mac.switch.subscribe();
     within(async {
         tokio::select! {
-            _ = socket.answer(proof, heard, out, on) => panic!("the connection goes on"),
+            _ = socket.answer(proof, heard, out, 0, switch) => panic!("the connection goes on"),
             () = hears_all => {}
         }
     })
@@ -242,24 +260,36 @@ async fn a_relay_turned_off_lets_the_streams_end() {
     let mut mac = Mac::new(RelayAnswers::Well).await;
     mac.shows(RelayServing::Open).await;
     let (mut device, mut served) = mac.stream().await;
-    mac.on.send_replace(false);
+    mac.turn(false);
     served.write_all(b"off").await.unwrap();
     drop(served);
     let mut heard = Vec::new();
     within(device.read_to_end(&mut heard)).await.unwrap().unwrap();
     assert_eq!(heard, b"off");
     mac.shows(RelayServing::Off).await;
-    mac.on.send_replace(true);
+    mac.turn(true);
     mac.shows(RelayServing::Open).await;
     let (mut device, mut served) = mac.stream().await;
     device.write_all(b"on").await.unwrap();
     within(served.read_exact(&mut [0; 2])).await.unwrap().unwrap();
     let begun = mac.clock.sleeps_begun();
-    mac.on.send_replace(false);
+    mac.turn(false);
     assert_eq!(mac.armed(begun).await, 5);
     mac.clock.advance(Duration::from_secs(5));
     mac.shows(RelayServing::Off).await;
     mac.relay.until(|relay| !relay.has(&mac.keys.public())).await;
+}
+
+/// The app turns the relay off and on before the computer's task hears of either. The
+/// computer leaves the connection that it had, and connects again.
+#[tokio::test]
+async fn a_relay_turned_off_and_on_at_once_gets_a_new_connection() {
+    let mut mac = Mac::new(RelayAnswers::Well).await;
+    mac.shows(RelayServing::Open).await;
+    mac.turn(false);
+    mac.turn(true);
+    mac.relay.until(|relay| relay.tries("/computer/") == 2).await;
+    mac.shows(RelayServing::Open).await;
 }
 
 /// A copy of the Mac's disk runs on another Mac. Each replaces the other at

@@ -21,8 +21,8 @@ mod vouch;
 mod vouching_key;
 
 pub(crate) use agreements::Agreements;
-pub(crate) use computer::RelaySocket;
 pub use computer::{RelayServing, RelayStatus, ServedRelay};
+pub(crate) use computer::{RelaySocket, Switch};
 pub(crate) use dialer::{NotThrough, RelayDialer};
 pub use dialer::{RelayHeld, RelayLimit};
 pub(crate) use lane::RelayedStream;

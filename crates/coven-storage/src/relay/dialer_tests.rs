@@ -106,7 +106,7 @@ async fn a_stream_that_finished_holds_nothing() {
         device.clock.clone(),
         device.bugs.clone(),
     );
-    let (_on, heard) = watch::channel(true);
+    let (_switch, heard) = watch::channel(crate::relay::Switch::new(true));
     let computer = keys.public();
     let dialing = async {
         device.relay.until(|relay| relay.has(&computer)).await;

@@ -26,6 +26,13 @@ key is in the store, the computer withdraws its agreement.
 * `last_agreement_stands`: a phone that left and paired again vouches at once. The
   relay acts on the computer's messages in their order, so a withdrawal that is
   still on its way ends nothing that the computer agreed to after it.
+* `marked_phone_finds_computer`: the phones hear that the relay is on once the computer
+  tries to connect there, and the computer answers a phone's key once that try led to a
+  list. So the phone, which asks the relay after the answer, finds the computer there.
+  `mark_first_finds_nobody`: with the mark before the try, it finds nobody.
+  `closing_list_finds_nobody`: it also finds nobody where the computer answers by the
+  list of a connection that it is leaving, after the person turned the relay off and on
+  again. `late_answer_goes_out`: a relay that says nothing holds up no answer for good.
 -/
 namespace CovenSequence.RelayAgreement
 
@@ -332,5 +339,125 @@ theorem ended_vouch_denied {w : World} (has : w.vouch = true)
     (none_ : .withdraw ∉ w.toRelay) :
     (act (act (act w .list) .expire) .list).answer = some false := by
   simp [World.answer, act, has, none_]
+
+/-! ## When the computer answers a phone that gives its key
+
+The phone asks the relay after the computer's answer, and the relay then asks the
+computer. Where the computer isn't connected at the relay yet, the relay says so, and the
+phone waits a minute for nothing. -/
+
+/-- How far the computer's connection to the relay came. -/
+inductive Link
+  /-- The computer isn't connected, and doesn't try to be. -/
+  | away
+  /-- The computer tries to connect, and the relay's first list is yet to come. -/
+  | reaching
+  | listed
+  deriving DecidableEq, Repr
+
+/-- The relay's switch, as the computer has it. -/
+structure Switch where
+  on : Bool
+  link : Link
+  /-- Whether the phones can hear of the relay: the address list has the mark. -/
+  marked : Bool
+  /-- Whether a try or a connection ended since the relay is on, or the answers waited
+  for one as long as they do. -/
+  missed : Bool
+  /-- Whether the connection from before the relay went off is still closing. The
+  computer begins the next one after it. -/
+  closing : Bool
+  deriving Repr
+
+def Switch.off : Switch := ⟨false, .away, false, false, false⟩
+
+inductive Turn
+  /-- The person turns the relay on, and the computer begins to try. -/
+  | on
+  /-- The address list with the mark goes out. -/
+  | mark
+  /-- The relay's first list of the connection arrives. -/
+  | list
+  /-- The try or the connection ends. -/
+  | ends
+  /-- The next try begins. -/
+  | again
+  /-- The answers waited for the try as long as they do. -/
+  | late
+  /-- The person turns the relay off. The computer begins to close its connection. -/
+  | off
+  /-- The connection from before the relay went off is closed. -/
+  | closed
+
+def Switch.enabled (s : Switch) : Turn → Prop
+  | .on => s.on = false
+  | .mark | .off => s.on = true
+  | .list => s.link = .reaching ∧ s.closing = false
+  | .late => s.link = .reaching
+  | .ends => s.link ≠ .away
+  | .again => s.on = true ∧ s.link = .away
+  | .closed => s.closing = true
+
+def Switch.turn (s : Switch) : Turn → Switch
+  | .on => { s with on := true, link := .reaching }
+  | .mark => { s with marked := true }
+  | .list => { s with link := .listed }
+  | .ends => { s with link := .away, missed := true }
+  | .again => { s with link := .reaching }
+  | .late => { s with missed := true }
+  | .off => { Switch.off with closing := s.closing || s.link != .away }
+  | .closed => { s with closing := false }
+
+/-- Whether the relay has the computer for the phone that asks. -/
+def Switch.there (s : Switch) : Prop := s.link = .listed ∧ s.closing = false
+
+/-- Whether the answer to a phone that gives its key goes out. -/
+def Switch.answers (s : Switch) : Prop := s.link ≠ .reaching ∨ s.missed = true
+
+/-- What comes of a relay that was off. -/
+inductive Switched : Switch → Prop
+  | off : Switched .off
+  | step {s : Switch} (t : Turn) : Switched s → s.enabled t → Switched (s.turn t)
+
+theorem switched_on_tries {s : Switch} (r : Switched s) :
+    (s.marked = true → s.on = true) ∧
+      (s.on = true → s.link ≠ .away ∨ s.missed = true) ∧
+      (s.link = .listed → s.closing = false) := by
+  induction r with
+  | off => simp [Switch.off]
+  | @step s t _ e ih =>
+    obtain ⟨marked, tries, left⟩ := ih
+    cases t <;> simp_all [Switch.turn, Switch.enabled, Switch.off]
+
+/-- **A phone that hears of the relay finds the computer there.** The answer to its key
+goes out once the relay's list came, unless the try failed or took too long. So it does
+where the person turned the relay off and on again, and the connection from before is
+still closing. -/
+theorem marked_phone_finds_computer {s : Switch} (r : Switched s) (marked : s.marked = true)
+    (answers : s.answers) (kept : s.missed = false) : s.there := by
+  obtain ⟨on, tries, left⟩ := switched_on_tries r
+  have tries := tries (on marked)
+  cases h : s.link <;> simp_all [Switch.answers, Switch.there]
+
+/-- **With the mark before the try, a phone finds nobody at the relay,** though no try
+failed: the answer to its key waits for nothing yet. -/
+theorem mark_first_finds_nobody :
+    let s : Switch := Switch.off.turn .mark
+    s.marked = true ∧ s.answers ∧ s.missed = false ∧ ¬s.there := by
+  simp [Switch.off, Switch.turn, Switch.answers, Switch.there]
+
+/-- **With the list of a connection that is closing, a phone finds nobody at the relay.**
+The person turned the relay off and on again, and `kept` is the computer that still
+answers by the list from before: no try failed, and the answer waits for nothing. -/
+theorem closing_list_finds_nobody :
+    let s := ([.on, .mark, .list, .off, .on, .mark] : List Turn).foldl Switch.turn .off
+    let kept : Switch := { s with link := .listed }
+    ¬s.answers ∧ kept.marked = true ∧ kept.answers ∧ kept.missed = false ∧ ¬kept.there := by
+  simp [Switch.off, Switch.turn, Switch.answers, Switch.there]
+
+/-- **A relay that says nothing holds up no answer for good.** -/
+theorem late_answer_goes_out {s : Switch} (waits : ¬s.answers) :
+    s.enabled .late ∧ (s.turn .late).answers := by
+  simp_all [Switch.answers, Switch.enabled, Switch.turn]
 
 end CovenSequence.RelayAgreement

@@ -2429,6 +2429,13 @@ place is in.
   of an agreement to another one. The phone then asks once more.
 - `ended_vouch_denied`: once a list had a vouch and a later one hasn't, the phone hears
   that it is over.
+- `marked_phone_finds_computer`: a phone that hears of the relay in the address list gets
+  the answer to its key once the relay's list reached the computer, unless a try to
+  connect ended or took too long. `late_answer_goes_out`: no answer waits for good.
+  `mark_first_finds_nobody`: if the list had the mark before the try began, the phone
+  would find nobody at the relay. `closing_list_finds_nobody`: so it would if the person
+  turned the relay off and on again, and the computer answered by the list of the
+  connection that is still closing.
 
 How long a withdrawal waits for the phone to hear its stop, and that it goes out
 again after the relay failed, is tested against the Rust

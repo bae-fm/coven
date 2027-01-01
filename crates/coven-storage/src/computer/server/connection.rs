@@ -429,7 +429,14 @@ impl<S: ByteStream> Connection<S> {
             }
             Request::GivePhone { phone } => {
                 let device = self.device()?;
-                Reply::PhoneKept { listed: self.served.agreements.give(device, *phone).await? }
+                let agreements = &self.served.agreements;
+                agreements.keep(device, *phone).await?;
+                // The save above runs to its end. The wait for the relay ends as soon as
+                // history stops the caller.
+                let listed = async { Ok(agreements.listed(phone).await) };
+                let listed =
+                    while_inside(&mut self.judged_at, &self.caller, &self.served, listed).await?;
+                Reply::PhoneKept { listed }
             }
         }))
     }

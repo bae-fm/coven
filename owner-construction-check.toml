@@ -1829,8 +1829,8 @@ tables = [
 ]
 "crates/coven-storage/src/relay/agreements.rs" = [
     "Agreements::open",
-    "Agreements::give",
-    "Agreements::answer",
+    "Agreements::keep",
+    "Agreements::reaching",
 ]
 "crates/coven-storage/src/providers/https_relays.rs" = ["HttpsRelays::new"]
 # Saving the address list runs on a blocking task to its end, also once the

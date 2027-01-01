@@ -3,6 +3,7 @@
 //! vouch. Once no device that gave an id is in the store, the computer withdraws
 //! its agreement to it (`RelayAgreement`).
 
+use super::computer::Switch;
 use super::messages::{Challenge, PhoneId, ToRelay};
 use super::{grown, RelayName};
 use crate::computer::kept_json::{self, KeptJson};
@@ -14,6 +15,7 @@ use coven_foundation::files::KeptStorage;
 use coven_foundation::id_source::{DeviceId, IdSourceRef};
 use coven_foundation::task::blocking_completing;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
@@ -31,6 +33,12 @@ const LONGEST: u64 = 16 * 1024 * 1024;
 /// (§6.7). Its vouch may be what lets it.
 const HEARS_ITS_STOP: Duration = Duration::from_secs(600);
 
+/// How long after the computer began to try an answer to a phone waits for the
+/// relay's first list. A relay that takes the computer's connection and says nothing
+/// ends the try later, and the phone's exchange ends after 60 seconds with no byte
+/// (§6.7).
+const HEARS_THE_RELAY: Duration = Duration::from_secs(30);
+
 /// The devices that gave each phone's id.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,16 +52,26 @@ struct Known {
     phones: Phones,
     /// The devices that heard here that they are stopped.
     told: HashSet<DeviceId>,
-    /// What was said on the connection to the relay that is open.
+    /// What was said since the app turned the relay's switch last.
     said: Said,
 }
 
+/// How far the computer's connection to the relay came.
+enum Heard {
+    /// The computer isn't connected there, and doesn't try to be.
+    Away,
+    /// The computer tries to connect, or is about to, and the relay's first list is
+    /// yet to come. Answers to phones wait for it until the clock's `until`.
+    Reaching { until: Duration },
+    /// The phones that vouch, as the relay listed them last.
+    Listed(HashSet<PhoneId>),
+}
+
 /// What the relay and the computer said of the phones on one connection.
-#[derive(Default)]
 struct Said {
-    /// The phones that vouch, as the relay listed them last. None before its first
-    /// list.
-    listed: Option<HashSet<PhoneId>>,
+    /// The turn of the switch that the connection belongs to.
+    turn: u64,
+    heard: Heard,
     /// The phones that the computer agreed to, with no withdrawal since and no list
     /// since that has the vouch.
     agreed: HashSet<PhoneId>,
@@ -64,7 +82,8 @@ impl Known {
     /// phone that the computer agreed to can be from before the vouch
     /// (`RelayAgreement.standing_vouch_not_denied`).
     fn lists(&self, phone: &PhoneId) -> Option<bool> {
-        let listed = self.said.listed.as_ref()?.contains(phone);
+        let Heard::Listed(phones) = &self.said.heard else { return None };
+        let listed = phones.contains(phone);
         (listed || !self.said.agreed.contains(phone)).then_some(listed)
     }
 
@@ -128,20 +147,76 @@ impl Agreements {
                 Phones::default()
             }
         };
-        let known = Known { phones, told: HashSet::new(), said: Said::default() };
+        let said = Said { turn: 0, heard: Heard::Away, agreed: HashSet::new() };
+        let known = Known { phones, told: HashSet::new(), said };
         let saving = tokio::sync::Mutex::new(());
         Ok(Self { folder, ids, access, clock, saving, known: watch::channel(known).0 })
     }
 
-    /// Keep `phone` as the id that `device`, which is in the store, gave. Answers
-    /// whether the relay lists the phone, or none while the computer can't tell: it
+    /// The app turned the relay's switch. With the relay on, the computer is about to
+    /// connect there, which a phone that hears of the relay waits for. So the devices
+    /// hear of a relay that is on after this. A connection of an earlier turn can still
+    /// be closing, and what was said there counts no more.
+    pub(crate) fn turned(&self, switch: Switch) {
+        let heard = if switch.on { self.begun() } else { Heard::Away };
+        let said = Said { turn: switch.turn, heard, agreed: HashSet::new() };
+        self.known.send_modify(|known| known.said = said);
+    }
+
+    /// A try to connect that begins now.
+    fn begun(&self) -> Heard {
+        Heard::Reaching { until: self.clock.elapsed() + HEARS_THE_RELAY }
+    }
+
+    /// Change what was said, where the switch wasn't turned since its turn `turn`.
+    fn change(&self, turn: u64, change: impl FnOnce(&mut Said)) {
+        self.known.send_if_modified(|known| {
+            let current = known.said.turn == turn;
+            if current {
+                change(&mut known.said);
+            }
+            current
+        });
+    }
+
+    /// Run `connection`, which belongs to the turn `turn` of the switch: one try to
+    /// connect to the relay, and the connection that it leads to.
+    pub(super) async fn reaching<T>(&self, turn: u64, connection: impl Future<Output = T>) -> T {
+        self.change(turn, |said| {
+            if matches!(said.heard, Heard::Away) {
+                said.heard = self.begun();
+            }
+        });
+        let _reached = Reached { agreements: self, turn };
+        connection.await
+    }
+
+    /// Whether the relay lists `phone`, or none where the computer can't tell: it
     /// isn't connected there, or it agreed to the phone and no list since has the
-    /// vouch.
-    pub(crate) async fn give(
-        &self,
-        device: DeviceId,
-        phone: PhoneId,
-    ) -> Result<Option<bool>, StorageError> {
+    /// vouch. A phone that gave its id asks the relay after this answer, and the relay
+    /// then asks the computer. So while the computer tries to connect there, the
+    /// answer waits for the relay's first list, until [`HEARS_THE_RELAY`] after the
+    /// try began.
+    pub(crate) async fn listed(&self, phone: &PhoneId) -> Option<bool> {
+        self.tried().await;
+        self.known.borrow().lists(phone)
+    }
+
+    /// Wait while the computer tries to connect to the relay, until
+    /// [`HEARS_THE_RELAY`] after the try began.
+    async fn tried(&self) {
+        let mut known = self.known.subscribe();
+        let Heard::Reaching { until } = known.borrow().said.heard else { return };
+        let over = known.wait_for(|known| !matches!(known.said.heard, Heard::Reaching { .. }));
+        tokio::select! {
+            biased;
+            known = over => drop(known.expect("the agreements have the sender")),
+            () = self.clock.deadline(until.saturating_sub(self.clock.elapsed())) => {}
+        }
+    }
+
+    /// Keep `phone` as the id that `device`, which is in the store, gave.
+    pub(crate) async fn keep(&self, device: DeviceId, phone: PhoneId) -> Result<(), StorageError> {
         let _saving = self.saving.lock().await;
         let changed = {
             let known = self.known.borrow();
@@ -166,7 +241,7 @@ impl Agreements {
             .unwrap_or_else(|failed| Err(failed.into()))?;
             self.known.send_modify(|known| known.phones = phones);
         }
-        Ok(self.known.borrow().lists(&phone))
+        Ok(())
     }
 
     /// Each of `devices` heard here that it is stopped.
@@ -179,17 +254,17 @@ impl Agreements {
         known.gave(phone).is_some_and(|gave| gave.iter().any(|device| self.access.is_in(*device)))
     }
 
-    /// Answer what the relay called `relay` asks over one connection, and
-    /// withdraw the agreement to each listed phone that is out, until nothing
-    /// more can arrive on `heard`.
+    /// Answer what the relay called `relay` asks over one connection, which belongs
+    /// to the turn `turn` of the switch, and withdraw the agreement to each listed
+    /// phone that is out, until nothing more can arrive on `heard`.
     pub(super) async fn answer(
         &self,
+        turn: u64,
         relay: &RelayName,
         keys: &ComputerKeys,
         mut heard: mpsc::UnboundedReceiver<OfPhones>,
         say: mpsc::UnboundedSender<ToRelay>,
     ) {
-        let _connected = Connected(self);
         let mut listed: BTreeMap<PhoneId, Withdrawal> = BTreeMap::new();
         let mut known = self.known.subscribe();
         loop {
@@ -197,9 +272,7 @@ impl Agreements {
             let changes = self.access.changes();
             let (next, withdrawn) = self.withdraw(&known.borrow_and_update(), &mut listed, &say);
             if !withdrawn.is_empty() {
-                self.known.send_modify(|known| {
-                    known.said.agreed.retain(|phone| !withdrawn.contains(phone));
-                });
+                self.change(turn, |said| said.agreed.retain(|phone| !withdrawn.contains(phone)));
             }
             let due = async {
                 match next {
@@ -216,21 +289,21 @@ impl Agreements {
                         for phone in &phones {
                             listed.entry(*phone).or_default();
                         }
-                        self.known.send_modify(|known| {
+                        self.change(turn, |said| {
                             // While a withdrawal is on its way, the vouch in the list
                             // can be the one that it ends.
-                            known.said.agreed.retain(|phone| {
+                            said.agreed.retain(|phone| {
                                 listed.get(phone).is_none_or(|withdrawal| withdrawal.sent)
                             });
-                            known.said.listed = Some(phones);
+                            said.heard = Heard::Listed(phones);
                         });
                     }
                     Some(OfPhones::Asked(phone, challenge)) => {
                         let agrees = self.is_in(&known.borrow(), &phone);
                         tell(&say, if agrees {
                             // Before the relay hears it, and the phone from the relay.
-                            self.known.send_modify(|known| {
-                                known.said.agreed.insert(phone);
+                            self.change(turn, |said| {
+                                said.agreed.insert(phone);
                             });
                             let signature =
                                 keys.relay_agreement(relay.as_str(), &challenge, &phone.0);
@@ -302,13 +375,19 @@ fn tell(say: &mpsc::UnboundedSender<ToRelay>, message: ToRelay) {
     drop(say.send(message));
 }
 
-/// A connection to the relay is open. Once it isn't, what was said there says nothing
-/// more.
-struct Connected<'a>(&'a Agreements);
+/// One try to connect to the relay, and the connection that it leads to. Once that is
+/// over, what was said there says nothing more.
+struct Reached<'a> {
+    agreements: &'a Agreements,
+    turn: u64,
+}
 
-impl Drop for Connected<'_> {
+impl Drop for Reached<'_> {
     fn drop(&mut self) {
-        self.0.known.send_modify(|known| known.said = Said::default());
+        self.agreements.change(self.turn, |said| {
+            said.heard = Heard::Away;
+            said.agreed.clear();
+        });
     }
 }
 

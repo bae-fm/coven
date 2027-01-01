@@ -10,7 +10,7 @@ use super::tls::ComputerTls;
 use super::wire::{Refusal, TOGETHER};
 use super::{AddressList, ByteStream, ServingAddress};
 use crate::providers::OwnComputerStorage;
-use crate::relay::{Agreements, Relay, RelaySocket, RelayedStream, ServedRelay};
+use crate::relay::{Agreements, Relay, RelaySocket, RelayedStream, ServedRelay, Switch};
 use crate::{StorageConfig, StorageError};
 pub(crate) use address_file::saved_addresses;
 use connection::{Connection, Via};
@@ -212,19 +212,22 @@ impl Served {
     }
 
     /// Save `given` under its number, which has a device that has `known` take
-    /// the list, and tell each device. The caller holds `numbering`.
-    async fn tell(
+    /// the list. The caller holds `numbering`, and tells the devices the answer.
+    async fn number(
         &self,
         given: AddressList,
         known: Option<AddressList>,
     ) -> Result<AddressList, StorageError> {
-        let list = address_file::numbered(&self.folder, &self.ids, given, known).await?;
+        address_file::numbered(&self.folder, &self.ids, given, known).await
+    }
+
+    /// Tell each device the list, which is saved.
+    fn tell(&self, list: &AddressList) {
         self.told.send_if_modified(|told| {
-            let changed = *told != list;
-            told.clone_from(&list);
+            let changed = told != list;
+            told.clone_from(list);
             changed
         });
-        Ok(list)
     }
 
     /// Have the list replace `known`, which a device that was let in has, and
@@ -237,8 +240,9 @@ impl Served {
         }
         let _numbering = self.numbering.lock().await;
         let list = self.told.borrow().clone();
-        match self.tell(list, Some(known)).await {
+        match self.number(list, Some(known)).await {
             Ok(list) => {
+                self.tell(&list);
                 if let Err(error) = self.access.renumbered(&list).await {
                     self.failed("record its address list", &error);
                 }
@@ -297,17 +301,17 @@ pub struct ComputerServer {
 
 /// The relay's part of a server.
 struct Relayed {
-    on: watch::Sender<bool>,
+    switch: watch::Sender<Switch>,
     task: OwnedTask,
 }
 
 impl Relayed {
     /// Keep the socket of `socket` while the relay is on.
-    fn start(mut socket: RelaySocket, on: bool, bugs: BugSinkRef) -> Self {
-        let (turned, heard) = watch::channel(on);
+    fn start(mut socket: RelaySocket, switch: Switch, bugs: BugSinkRef) -> Self {
+        let (switch, heard) = watch::channel(switch);
         let work = async move { socket.keep(heard).await };
         let task = spawn_owned("serve the store through the relay", bugs, work, |_| async {});
-        Self { on: turned, task }
+        Self { switch, task }
     }
 }
 
@@ -350,6 +354,8 @@ impl ComputerServer {
         let list = address_file::numbered(&folder, &ids, options.list(listening.port())?, known)
             .await
             .map_err(storage_failed)?;
+        let switch = Switch::new(options.relay);
+        agreements.turned(switch);
         let served = Arc::new(Served {
             store,
             key: keys.public(),
@@ -375,7 +381,7 @@ impl ComputerServer {
         let task = spawn_owned("serve the store", bugs.clone(), work, |_| async {});
         let relayed = relay.map(|relay| {
             let socket = RelaySocket::new(relay, keys, agreements, streams, clock, bugs.clone());
-            Relayed::start(socket, options.relay, bugs)
+            Relayed::start(socket, switch, bugs)
         });
         Ok(Self { asked: options.listen, listening, serving, served, task, relayed })
     }
@@ -397,17 +403,26 @@ impl ComputerServer {
         known: Option<AddressList>,
     ) -> impl Future<Output = Result<AddressList, NotServing>> + Send + 'static {
         let given = options.list(self.listening.port());
-        let turned = self.relayed.as_ref().map(|relayed| (relayed.on.clone(), options.relay));
+        let relay = self.relayed.as_ref().map(|relayed| relayed.switch.clone());
+        let on = options.relay;
         let served = self.served.clone();
         async move {
             let given = given?;
             let _numbering = served.numbering.lock().await;
-            let told = served.tell(given, known).await;
-            let told = told.map_err(|error| NotServing::Storage(Arc::new(error)))?;
-            if let Some((relay, on)) = turned {
-                relay.send_if_modified(|was| std::mem::replace(was, on) != on);
+            let list = served.number(given, known).await;
+            let list = list.map_err(|error| NotServing::Storage(Arc::new(error)))?;
+            let turned = relay.and_then(|relay| {
+                let switch = relay.borrow().turned(on)?;
+                Some((relay, switch))
+            });
+            if let Some((_, switch)) = &turned {
+                served.agreements.turned(*switch);
             }
-            Ok(told)
+            served.tell(&list);
+            if let Some((relay, switch)) = turned {
+                relay.send_replace(switch);
+            }
+            Ok(list)
         }
     }
 

@@ -7,8 +7,8 @@ use super::*;
 use crate::computer::ComputerRoute;
 use crate::relay::DAY;
 use crate::{
-    PhoneId, RelayServing, RelayVouch, SavedVouch, TestKey, TestRelay, VouchLimit, VouchRecord,
-    VouchStatus, Vouching, VouchingKeyState, VouchingRefusal,
+    PhoneId, RelayAnswers, RelayServing, RelayVouch, SavedVouch, TestKey, TestRelay, VouchLimit,
+    VouchRecord, VouchStatus, Vouching, VouchingKeyState, VouchingRefusal,
 };
 use coven_foundation::clock::Clock;
 use std::time::SystemTime;
@@ -130,17 +130,50 @@ struct Household {
 impl Household {
     /// One whose phone reaches the Mac at home, where `home` is true.
     async fn new(home: bool, prepare: impl FnOnce(&Mac, &TestRelay)) -> Self {
+        Self::serving(relayed(), home, prepare).await
+    }
+
+    /// One whose Mac serves as `options` says.
+    async fn serving(
+        options: ServingOptions,
+        home: bool,
+        prepare: impl FnOnce(&Mac, &TestRelay),
+    ) -> Self {
         let mac = Mac::new().await;
         let relay = TestRelay::new();
         relay.vouches_end(END);
-        let server = mac.serve_through(relayed(), Some(relay.named())).await.unwrap();
-        mac.stands(RelayServing::NoVouch).await;
+        let on = options.relay;
+        let server = mac.serve_through(options, Some(relay.named())).await.unwrap();
+        mac.stands(if on { RelayServing::NoVouch } else { RelayServing::Off }).await;
         let lead = if home { Lead::To(server.served.clone()) } else { Lead::Refuses };
         let paths = Paths::new(&[(HOME, lead), (AWAY, Lead::Refuses)]);
         let (key, kept) = (TestKey::new(), Kept::new());
         prepare(&mac, &relay);
         let phone = open(&mac, &server, &relay, &paths, &key, &kept).await;
         Self { mac, server, relay, paths, key, kept, phone }
+    }
+
+    /// One whose phone is at home as the person turns the relay on. The Mac has the
+    /// phone's id, and waits for the relay, and the phone asked for no vouch yet.
+    async fn turned_on() -> Self {
+        let off = ServingOptions { relay: false, ..relayed() };
+        let house = Self::serving(off, true, |_, relay| {
+            relay.answer_computers(RelayAnswers::Waits);
+        })
+        .await;
+        house.phone.asks().await.unwrap();
+        house.kept.shows(RelayVouch::Off).await;
+        house.server.tell(&relayed(), None).await.unwrap();
+        house.gives_its_id().await;
+        house
+    }
+
+    /// The Mac has the phone's id, and the phone asked the relay for no vouch yet.
+    async fn gives_its_id(&self) {
+        self.server.served.agreements.until_given().await;
+        // The Mac answers this one after the phone's id.
+        self.phone.asks().await.unwrap();
+        assert_eq!(self.heard(), [48]);
     }
 
     /// One whose phone vouches.
@@ -492,6 +525,71 @@ async fn a_list_whose_mark_is_down_asks_the_relay_nothing() {
     while house.kept.now().until != Some(seconds(2 * END)) {
         house.kept.asks_and_shows(house.kept.count(), RelayVouch::Valid).await;
     }
+}
+
+/// Ana turns the relay on while her phone is at home. The phone hears so before the
+/// Mac is connected to the relay, and vouches once the Mac is.
+#[tokio::test]
+async fn a_phone_vouches_once_the_computer_reached_the_relay() {
+    let house = Household::turned_on().await;
+    house.relay.answer_computers(RelayAnswers::Well);
+    house.kept.shows(RelayVouch::Valid).await;
+    assert_eq!(house.heard(), [49]);
+}
+
+/// Ana turns the relay off and on again while the relay enrolls her phone's key. The
+/// Mac's connection from before is still closing as the phone gives its id, and the phone
+/// vouches once the Mac is connected again.
+#[tokio::test]
+async fn a_phone_vouches_once_the_computer_reached_the_relay_again() {
+    let house = Household::new(true, |_, relay| {
+        relay.hold_ends(true);
+        relay.answer_phone_connections(RelayAnswers::Waits);
+    })
+    .await;
+    house.phone.asks().await.unwrap();
+    let off = ServingOptions { relay: false, ..relayed() };
+    house.server.tell(&off, None).await.unwrap();
+    house.relay.until(|relay| !relay.has(&house.mac.keys.public())).await;
+    house.server.tell(&relayed(), None).await.unwrap();
+    house.relay.answer_phone_connections(RelayAnswers::Well);
+    house.gives_its_id().await;
+    house.relay.hold_ends(false);
+    house.kept.shows(RelayVouch::Valid).await;
+    assert_eq!(house.heard(), [49]);
+}
+
+/// The Mac can't reach the relay that Ana turned on, or the relay says nothing to it
+/// for 30 seconds. The phone asks the relay then, which says that the Mac isn't there.
+async fn a_computer_that_does_not_reach_the_relay_holds_up_no_phone(
+    answers: RelayAnswers,
+    seconds: u64,
+) {
+    let house = Household::turned_on().await;
+    house.relay.answer_computers(answers);
+    house.mac.clock.advance(Duration::from_secs(seconds));
+    house.kept.shows(RelayVouch::Unanswered).await;
+    assert_eq!(house.heard(), [49]);
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_computer_that_does_not_reach_the_relay_holds_up_no_phone;
+    a_relay_that_refuses_the_computer_holds_up_no_phone(RelayAnswers::Closes(4005, 0), 0);
+    a_relay_that_says_nothing_holds_up_no_phone(RelayAnswers::Waits, 30);
+}
+
+/// Ana removes the phone while the Mac's answer to its id waits for the relay. The
+/// phone hears so at once, and asks the relay nothing.
+#[tokio::test]
+async fn a_phone_that_waits_for_its_answer_hears_its_stop() {
+    let house = Household::turned_on().await;
+    let keys = lock_unpoisoned(&house.phone.said.keys).iter().map(copy).collect::<Vec<_>>();
+    let stop = ComputerStop { kind: ComputerStopKind::DeviceRemoved, slot: NonZeroU64::MIN };
+    house.mac.rule.now(&keys[0], Standing::Stopped(stop));
+    house.kept.shows(RelayVouch::Unanswered).await;
+    assert_eq!(lock_unpoisoned(&house.phone.said.stopped).first(), Some(&stop));
+    assert!(house.heard().is_empty());
 }
 
 /// A vouch that ends while the relay is off isn't shown after its end.

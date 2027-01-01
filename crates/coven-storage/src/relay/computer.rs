@@ -101,6 +101,32 @@ impl ServedRelay {
     }
 }
 
+/// The app's switch for the relay. Each turn has a number, so that an off and an on
+/// that come close together still end the connection from before them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Switch {
+    pub(super) on: bool,
+    pub(super) turn: u64,
+}
+
+impl Switch {
+    /// The switch of a server that starts.
+    pub(crate) fn new(on: bool) -> Self {
+        Self { on, turn: 0 }
+    }
+
+    /// The switch after its next turn, or none where it is `on` already.
+    pub(crate) fn turned(self, on: bool) -> Option<Self> {
+        (self.on != on).then_some(Self { on, turn: self.turn + 1 })
+    }
+}
+
+/// Resolves once the app turned `switch` again after its turn `turn`.
+async fn turned_again(turn: u64, switch: &mut watch::Receiver<Switch>) {
+    // A server that is gone serves nobody through the relay either.
+    drop(switch.wait_for(|switch| switch.turn != turn).await);
+}
+
 /// The socket of one computer to its relay.
 pub(crate) struct RelaySocket {
     relay: Relay,
@@ -133,12 +159,6 @@ struct Wait {
     wait: Duration,
 }
 
-/// Resolves once the app has the relay off.
-async fn off(on: &mut watch::Receiver<bool>) {
-    // A server that is gone serves nobody through the relay either.
-    drop(on.wait_for(|on| !on).await);
-}
-
 impl RelaySocket {
     pub(crate) fn new(
         served: ServedRelay,
@@ -163,26 +183,29 @@ impl RelaySocket {
         }
     }
 
-    /// Keep the socket while `on` says that the relay is on, until the server
-    /// that says so is gone.
-    pub(crate) async fn keep(&mut self, mut on: watch::Receiver<bool>) {
+    /// Keep the socket while `switch` has the relay on, until the server that
+    /// turns it is gone.
+    pub(crate) async fn keep(&mut self, mut switch: watch::Receiver<Switch>) {
         loop {
             self.show(RelayServing::Off);
-            if on.wait_for(|on| *on).await.is_err() {
-                return;
-            }
+            let turn = match switch.wait_for(|switch| switch.on).await {
+                Ok(on) => on.turn,
+                Err(_) => return,
+            };
             self.show(RelayServing::Connecting);
-            self.keep_while_on(&mut on).await;
+            self.keep_while_on(turn, &mut switch).await;
         }
     }
 
-    /// Connect again after each end, once its wait is over, until the relay is
-    /// off.
-    async fn keep_while_on(&mut self, on: &mut watch::Receiver<bool>) {
+    /// Connect again after each end, once its wait is over, until the turn `turn` of
+    /// `switch` is over.
+    async fn keep_while_on(&mut self, turn: u64, switch: &mut watch::Receiver<Switch>) {
         let mut failures = 0;
+        let agreements = self.agreements.clone();
         loop {
             self.reports.read();
-            let Wait { shown, wait } = match caught(SERVING, self.connect(on)).await {
+            let connection = agreements.reaching(turn, self.connect(turn, switch));
+            let Wait { shown, wait } = match caught(SERVING, connection).await {
                 Ok(None) => return,
                 Ok(Some(Ended { closed, opened })) => {
                     if opened {
@@ -207,7 +230,7 @@ impl RelaySocket {
             };
             tokio::select! {
                 biased;
-                () = off(on) => return,
+                () = turned_again(turn, switch) => return,
                 () = over => {}
                 () = report => {}
             }
@@ -257,13 +280,13 @@ impl RelaySocket {
         }
     }
 
-    /// Connect, and serve until the connection ends, or until the relay is off:
-    /// none then. The streams that are open at that moment have [`LAST_WORDS`]
-    /// to end.
-    async fn connect(&mut self, on: &mut watch::Receiver<bool>) -> Option<Ended> {
+    /// Connect, and serve until the connection ends, or until the turn `turn` of
+    /// `switch` is over: none then. The streams that are open at that moment have
+    /// [`LAST_WORDS`] to end.
+    async fn connect(&mut self, turn: u64, switch: &mut watch::Receiver<Switch>) -> Option<Ended> {
         let met = tokio::select! {
             met = self.meet() => met,
-            () = off(on) => return None,
+            () = turned_again(turn, switch) => return None,
         };
         let (socket, proof) = match met {
             Ok(met) => met,
@@ -276,16 +299,16 @@ impl RelaySocket {
             drop(hears.send(message));
             Ok(())
         };
-        let (clock, leaves) = (self.clock.clone(), on.clone());
+        let (clock, leaves) = (self.clock.clone(), switch.clone());
         let serving = async {
-            tokio::join!(socket.carry(outgoing, hear), self.answer(proof, heard, out, leaves))
+            tokio::join!(socket.carry(outgoing, hear), self.answer(proof, heard, out, turn, leaves))
         };
         tokio::select! {
             (closed, answered) = serving => match answered {
                 Answered::Left => None,
                 Answered::Ended { opened } => Some(Ended { closed, opened }),
             },
-            () = async { off(on).await; clock.deadline(LAST_WORDS).await } => None,
+            () = async { turned_again(turn, switch).await; clock.deadline(LAST_WORDS).await } => None,
         }
     }
 
@@ -310,13 +333,14 @@ impl RelaySocket {
     }
 
     /// Prove the key, then act on each message until the connection ends. Once
-    /// the relay is off, this ends with the last stream.
+    /// the turn `turn` of `switch` is over, this ends with the last stream.
     async fn answer(
         &mut self,
         proof: Signature,
         mut heard: mpsc::UnboundedReceiver<FromRelay>,
         out: mpsc::Sender<ToRelay>,
-        mut on: watch::Receiver<bool>,
+        turn: u64,
+        mut switch: watch::Receiver<Switch>,
     ) -> Answered {
         let mut opened = false;
         if out.send(ToRelay::Proof(*proof.as_bytes())).await.is_err() {
@@ -338,7 +362,7 @@ impl RelaySocket {
         let (asks, asked) = mpsc::unbounded_channel();
         let agreements = self.agreements.clone();
         let (relay, keys) = (self.relay.name().clone(), self.keys.clone());
-        let agreeing = agreements.answer(&relay, &keys, asked, post.clone());
+        let agreeing = agreements.answer(turn, &relay, &keys, asked, post.clone());
         let mut agreeing = Box::pin(agreeing);
         let of_phones = |said| asks.send(said).expect("the answers last as long as the loop");
         let mut streams: HashMap<u32, mpsc::UnboundedSender<Arrived>> = HashMap::new();
@@ -430,7 +454,7 @@ impl RelaySocket {
                     self.show(vouched);
                     None
                 }
-                () = off(&mut on), if !leaves => {
+                () = turned_again(turn, &mut switch), if !leaves => {
                     leaves = true;
                     None
                 }
@@ -462,7 +486,7 @@ enum Answered {
     /// The connection ended. `opened` says whether the relay accepted the
     /// computer's proof on it.
     Ended { opened: bool },
-    /// The relay is off, and each stream has ended.
+    /// The app turned the switch, and each stream has ended.
     Left,
 }
 

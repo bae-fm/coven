@@ -122,7 +122,9 @@ impl Record {
         let keys = ComputerKeys::generate().unwrap();
         let (agreements, signs) = (self.agreements.clone(), keys.clone());
         let relay = "relay.example.com".parse().unwrap();
-        tokio::spawn(async move { agreements.answer(&relay, &signs, heard, say).await });
+        tokio::spawn(async move {
+            agreements.reaching(0, agreements.answer(0, &relay, &signs, heard, say)).await;
+        });
         Connection { says, said, keys }
     }
 
@@ -178,6 +180,25 @@ impl Connection {
     }
 }
 
+impl Agreements {
+    /// Keep the id that `device` gives, and answer it, as the computer does.
+    pub(crate) async fn give(
+        &self,
+        device: DeviceId,
+        phone: PhoneId,
+    ) -> Result<Option<bool>, StorageError> {
+        self.keep(device, phone).await?;
+        Ok(self.listed(&phone).await)
+    }
+
+    /// Wait until the computer has a phone's id.
+    pub(crate) async fn until_given(&self) {
+        let mut known = self.known.subscribe();
+        let given = known.wait_for(|known| !known.phones.phones.is_empty());
+        drop(within(given).await.expect("a phone gives its id").unwrap());
+    }
+}
+
 fn clock() -> Arc<FixedClock> {
     Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)))
 }
@@ -222,10 +243,16 @@ async fn a_vouch_that_no_list_has_yet_is_not_over() {
     }
     assert!(relay.agrees(KEY).await);
     drop(relay);
-    within(record.agreements.known.subscribe().wait_for(|known| known.said.listed.is_none()))
-        .await
-        .unwrap()
-        .unwrap();
+    within(
+        record
+            .agreements
+            .known
+            .subscribe()
+            .wait_for(|known| matches!(known.said.heard, Heard::Away)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let mut relay = record.connect();
     relay.lists(&[]);
     assert!(!relay.agrees(ANOTHER).await);

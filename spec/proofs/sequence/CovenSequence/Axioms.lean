@@ -789,6 +789,10 @@ import SequenceApply
 #print axioms CovenSequence.RelayAgreement.last_agreement_stands
 #print axioms CovenSequence.RelayAgreement.standing_vouch_not_denied
 #print axioms CovenSequence.RelayAgreement.ended_vouch_denied
+#print axioms CovenSequence.RelayAgreement.marked_phone_finds_computer
+#print axioms CovenSequence.RelayAgreement.mark_first_finds_nobody
+#print axioms CovenSequence.RelayAgreement.closing_list_finds_nobody
+#print axioms CovenSequence.RelayAgreement.late_answer_goes_out
 #print axioms CovenSequence.OperationFailure.step_inv
 #print axioms CovenSequence.OperationFailure.steps_inv
 #print axioms CovenSequence.OperationFailure.running_applied

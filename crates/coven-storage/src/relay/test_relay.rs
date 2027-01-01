@@ -66,6 +66,8 @@ pub enum RelayAnswers {
     Closes(u16, u64),
     /// It begins with a message that is no challenge.
     NoChallenge,
+    /// It takes the connection, and answers once the test says how.
+    Waits,
 }
 
 pub(super) struct State {
@@ -74,6 +76,8 @@ pub(super) struct State {
     to_computers: RelayAnswers,
     to_devices: RelayAnswers,
     to_phones: RelayAnswers,
+    /// Whether the relay holds back its end of each connection that a computer closes.
+    holds_ends: bool,
     /// Whether the relay changes the bytes that it passes.
     alters: bool,
     connections: u64,
@@ -105,6 +109,7 @@ impl TestRelay {
                 to_computers: RelayAnswers::Well,
                 to_devices: RelayAnswers::Well,
                 to_phones: RelayAnswers::Well,
+                holds_ends: false,
                 alters: false,
                 connections: 0,
                 tried: Vec::new(),
@@ -143,6 +148,12 @@ impl TestRelay {
     /// Answer each later connection of a phone that vouches so.
     pub fn answer_phone_connections(&self, answers: RelayAnswers) {
         self.change(|state| state.to_phones = answers);
+    }
+
+    /// Hold back the relay's end of each connection that a computer closes, or let
+    /// them go. The relay knows at once that the computer is gone.
+    pub fn hold_ends(&self, holds: bool) {
+        self.change(|state| state.holds_ends = holds);
     }
 
     /// Change the bytes of each later message of a stream.
@@ -229,9 +240,26 @@ impl TestRelay {
         within(waited).await.expect("the relay comes to what the test waits for");
     }
 
+    /// How the relay answers a connection to `path`, once the test says.
+    async fn decided(&self, path: &str) -> RelayAnswers {
+        let mut changed = self.changed.subscribe();
+        loop {
+            let answers = lock_unpoisoned(&self.state).answers(path);
+            if answers != RelayAnswers::Waits {
+                return answers;
+            }
+            changed.changed().await.expect("the relay has the sender");
+        }
+    }
+
     async fn serve(self: Arc<Self>, path: String, bytes: DuplexStream, answers: RelayAnswers) {
         let mut socket = WebSocketStream::from_raw_socket(bytes, Role::Server, None).await;
+        let answers = match answers {
+            RelayAnswers::Waits => self.decided(&path).await,
+            known => known,
+        };
         match answers {
+            RelayAnswers::Waits => unreachable!("the test said how the relay answers"),
             RelayAnswers::Well | RelayAnswers::Unreachable => {}
             RelayAnswers::Silent => {
                 while let Some(Ok(_)) = socket.next().await {}
@@ -301,6 +329,10 @@ impl TestRelay {
                 computer.leave(Said::Cut, &|| closing(4010, 0));
             }
         });
+        let mut changed = self.changed.subscribe();
+        while lock_unpoisoned(&self.state).holds_ends {
+            changed.changed().await.expect("the relay has the sender");
+        }
     }
 
     async fn device(&self, key: [u8; 32], mut socket: WebSocketStream<DuplexStream>) {
@@ -388,6 +420,15 @@ impl TestRelay {
 }
 
 impl State {
+    /// How the relay answers a connection to `path`.
+    fn answers(&self, path: &str) -> RelayAnswers {
+        match &path[1..path.len().min(7)] {
+            "comput" => self.to_computers,
+            "device" => self.to_devices,
+            _ => self.to_phones,
+        }
+    }
+
     fn of_computer(
         &mut self,
         key: &[u8; 32],
@@ -583,11 +624,7 @@ impl RelayConnector for TestRelay {
         assert_eq!(*relay, self.name);
         let answers = self.change(|state| {
             state.tried.push(path.to_owned());
-            match &path[1..path.len().min(7)] {
-                "comput" => state.to_computers,
-                "device" => state.to_devices,
-                _ => state.to_phones,
-            }
+            state.answers(path)
         });
         if answers == RelayAnswers::Unreachable {
             return Err(RelayUnreachable::new("the test's relay can't be reached"));
