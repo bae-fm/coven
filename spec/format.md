@@ -3197,6 +3197,7 @@ code gives its holder.
 | `FinishUpload`, as `ResumeUpload` | `Done` |
 | `DeviceUploads` with `device` | `Uploads` with their ids |
 | `EndUpload` with `device`, `id` | `Done` |
+| `GivePhone` with `phone`, the id of this phone's key at the relay (D16) as 64 lowercase hexadecimal digits | `PhoneKept`, with whether the relay has the phone as `listed`, or null while the computer isn't connected there (§20.2) |
 
 Any request can be answered by one of these instead:
 
@@ -3246,25 +3247,34 @@ section has each message that coven sends the relay or hears from it.
 | --- | --- |
 | `/computer/<key>` | the computer, whose public key is the store's location |
 | `/device/<key>` | a device, for the computer with this key |
+| `/enroll` | a phone that enrolls its key |
+| `/phone/<id>` | a phone, by the id of its enrolled key |
 
-`<key>` is the key's 32 bytes as 64 lowercase hexadecimal digits. A message is one
+`<key>` and `<id>` are 32 bytes as 64 lowercase hexadecimal digits. A message is one
 binary WebSocket message: `kind:u8`, then the fields. Numbers have the high byte
 first, as in D1, and a time is a `u64` of seconds since 1970 in UTC, with 0 for no
 time. The last field runs to the end of the message.
 
 | Kind | Who sends it | Message | Fields |
 | --- | --- | --- | --- |
-| 1 | relay, to the computer | challenge | `challenge:32 bytes` |
+| 1 | relay, to the computer and a phone | challenge | `challenge:32 bytes` |
 | 32 | computer | proof | `signature:64 bytes` (below) |
 | 2 | relay, to the computer | vouches | for each phone that vouches for the computer: `phone:32 bytes \| end:time` |
 | 3 | relay, to the computer | agreement asked | `phone:32 bytes \| challenge:32 bytes` |
+| 33 | computer | agree | `phone:32 bytes \| challenge:32 bytes \| signature:64 bytes` (below) |
 | 34 | computer | disagree | `phone:32 bytes \| challenge:32 bytes` |
+| 35 | computer | end agreement | `phone:32 bytes` |
 | 4, 10 | relay, to the computer | agreement ended, or not ended | `phone:32 bytes` |
 | 5 | relay, to both | opened | `stream:u32` |
 | 6 | relay, to the computer | ended | `stream:u32 \| reason:u16 \| time` |
 | 36 | computer | end stream | `stream:u32` |
 | 16 | device, computer, relay | data | `stream:u32 \| bytes`, from 1 to 65,536 of them |
 | 17 | device, computer, relay | grant | `stream:u32 \| count:u32` |
+| 48 | phone | enroll | `platform:u8`, 1 for an iPhone and 2 for Android, `\| attestation` |
+| 49, 50, 51 | phone | vouch, renew, or read the vouch | `computer:32 bytes \| signature` |
+| 7 | relay, to a phone | refused | `code:u16 \| time` |
+| 8 | relay, to a phone | enrolled | none |
+| 9 | relay, to a phone | vouched | `end:time` |
 
 - **The computer's proof** is an Ed25519 signature with the computer's private key
   over `"bae relay computer" \| 0 \| length:u8 \| relay \| challenge`, where
@@ -3274,8 +3284,19 @@ time. The last field runs to the end of the message.
   opens. The relay accepts the proof by sending the vouches. Until they arrive, the
   computer doesn't count itself as connected, and its next wait keeps growing.
 - **Vouches.** A vouch says that a phone lets the computer use the relay until a
-  time (§20.2). For a new one the relay asks for the computer's agreement. Coven
-  answers each such question with *disagree* for now.
+  time (§20.2). For a new one the relay asks for the computer's agreement. The
+  computer agrees with an Ed25519 signature over `"bae relay agreement" \| 0 \|
+  length:u8 \| relay \| challenge \| phone`, with the challenge of the question. The
+  computer withdraws its agreement with *end agreement*. The relay acts on the two
+  in the order in which the computer sent them.
+- **A phone** has an id at the relay: the SHA-256 of its key's 65-byte uncompressed
+  P-256 point. The phone opens a connection for each message, hears a challenge, sends
+  one message of the kinds 48 to 51, and hears one answer, or the close. To enroll,
+  the phone attests its key over `"bae relay enrollment" \| 0 \| length:u8 \| relay \|
+  challenge`. Each other message it signs with that key, over `"bae relay request"
+  \| 0 \| length:u8 \| relay \| challenge \| kind:u8 \| computer`. Apple's and
+  Android's formats say what the attestation and the signature contain, and the app
+  gives both to coven as bytes.
 - **A stream's number** is 0 on the device's connection, which has the one stream.
   The relay numbers a computer's streams from 1 up for each connection.
 - **Credit.** Each direction of a stream starts with room for no bytes. The
@@ -3291,7 +3312,8 @@ time. The last field runs to the end of the message.
   the relay answers with the text `pong`. A side that hears nothing for 90 seconds
   takes the connection as lost.
 
-The relay closes a connection with a code, or says it as the `reason` of *ended*.
+The relay closes a connection with a code, or says it as the `reason` of *ended* or
+in *refused*.
 The text of the close is a name, and after a space the time from which the relay
 accepts again, if there is one: `day-limit 1798848000`. §20.2 says what coven does
 after each.
@@ -3311,6 +3333,25 @@ after each.
 | 4012 | the day's bytes of the computer are used up, until the time given |
 | 4013 | the last vouch for the computer ended |
 | 4014 | the relay lost the device |
+| 4020 | too many phones were enrolled from this network |
+| 4021 | the relay takes no phone of this platform |
+| 4022 | the relay's list of certificates that the phone's maker revoked is out of date |
+| 4023 | the attestation is wrong |
+| 4024 | the attestation is another app's |
+| 4025 | the attestation is a development build's |
+| 4026 | the phone is unlocked |
+| 4027 | the phone's certificates are revoked |
+| 4030 | the relay doesn't know the phone's key |
+| 4031 | the phone's signature is wrong |
+| 4032 | too many requests of this phone, until the time given |
+| 4033 | the phone vouches for as many computers as it may, until the time given |
+| 4034 | the phone vouched for too many computers in 30 days, until the time given |
+| 4035 | the computer isn't there to agree |
+| 4036 | the computer disagrees, or ended its agreement meanwhile |
+| 4037 | the computer didn't answer in time |
+| 4038 | the vouch reached its end |
+| 4039 | the computer ended its agreement |
+| 4040 | the phone has no vouch for the computer |
 
 Coven takes a connection that ends with no code, or with one that this table
 lacks, as one that got no answer.

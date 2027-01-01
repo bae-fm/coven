@@ -6,6 +6,7 @@
 //! owner. A local write commits its app rows, unsigned record and merge metadata
 //! together on the writer connection.
 
+pub use coven_database_base::stored_millis::{since_epoch, Round};
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database_base::LiveQueryRuns;
 #[doc(hidden)]
@@ -31,10 +32,11 @@ pub use coven_database_base::{
     StoreState, StoreVersion, StoredLocation, SyncStatusRow, SyncedTable, TempStore,
     TemporaryDirectoryError, ToldStop, TransferChange, TransferEnd, TransferMeter,
     TransferProgress, TransferWatch, Transferring, UndecodableFootprint, UndoCause, UnseenChanges,
-    UnusableFingerprint, UserFile, Values, WaitedCount, Waiting, WalAutocheckpoint, WalCheckpoint,
-    WriteBatch, WriteCutoff, WriteFailure, WriteId, WritePermission, WriteWait, BOUND_FILE_LIMIT,
+    UnusableFingerprint, UserFile, Values, VouchFacts, WaitedCount, Waiting, WalAutocheckpoint,
+    WalCheckpoint, WriteBatch, WriteCutoff, WriteFailure, WriteId, WritePermission, WriteWait,
+    BOUND_FILE_LIMIT,
 };
-pub use coven_database_base::{Fill, FillProblem};
+pub use coven_database_base::{relay_vouch::StoredVouch, Fill, FillProblem};
 pub use coven_database_domains::{
     AttestingRaise, Authorship, Circle, CircleMemberInfo, Claim, ClaimAttempt, ClaimBytes,
     ClaimRead, ClaimSettlement, ClaimUpload, ClaimWork, CommitSql, CopyDownload, Determinism,

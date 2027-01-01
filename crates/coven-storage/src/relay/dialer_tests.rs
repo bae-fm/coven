@@ -96,10 +96,12 @@ async fn a_stream_that_finished_holds_nothing() {
     let keys = ComputerKeys::generate().unwrap();
     device.relay.vouch(&keys.public(), [1; 32], 9000);
     let (streams, _opened) = tokio::sync::mpsc::unbounded_channel();
+    let record = crate::relay::agreements::tests::Record::new(device.clock.clone()).await;
     let served = crate::ServedRelay::new(device.relay.named(), Count::new().watch(), |_| {});
     let mut socket = crate::relay::RelaySocket::new(
         served,
         keys.clone(),
+        record.agreements.clone(),
         streams,
         device.clock.clone(),
         device.bugs.clone(),

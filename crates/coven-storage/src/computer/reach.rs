@@ -4,7 +4,8 @@
 
 use super::address_list::AddressKind;
 use super::ComputerAddress;
-use crate::relay::{NotThrough, Relay, RelayDialer, RelayHeld, RelayedStream};
+use crate::computer::client::{Connections, Voucher};
+use crate::relay::{NotThrough, Phone, Relay, RelayDialer, RelayHeld, RelayedStream, Vouching};
 use coven_crypto::ComputerKey;
 use coven_foundation::clock::ClockRef;
 use coven_foundation::counted::{Count, CountWatch};
@@ -92,6 +93,8 @@ struct Way {
     finds: u64,
     /// How many reasons came to try the better paths, on any network.
     reasons: u64,
+    /// How many connections have opened, on any network.
+    opens: u64,
 }
 
 impl Way {
@@ -132,7 +135,7 @@ impl SharedWay {
             let moved = way.joined != joined;
             if moved {
                 let (finds, reasons) = (way.finds, way.reasons + 1);
-                *way = Way { joined, finds, reasons, ..Way::default() };
+                *way = Way { joined, finds, reasons, opens: way.opens, ..Way::default() };
             }
             moved
         });
@@ -159,22 +162,31 @@ pub struct ComputerReach {
     bugs: BugSinkRef,
     /// The relay that the app named, with what it answered last.
     relay: Option<RelayDialer>,
+    /// The phone that vouches for the computer there, where the app keeps a key
+    /// for it.
+    voucher: Option<Voucher>,
     shared: Arc<SharedWay>,
 }
 
 impl ComputerReach {
     /// How an open store reaches its computer: through `relay` where no address
-    /// answers, if the app named one. Each of `reports` says that the computer
-    /// may answer now, and ends the relay's wait unless the relay gave a time.
+    /// answers, if the app named one. On a phone it vouches for the computer there
+    /// with `vouching`. Each of `reports` says that the computer may answer now,
+    /// and ends the relay's wait unless the relay gave a time.
     pub fn of_store(
         finder: Option<Arc<dyn ComputerFinder>>,
         relay: Option<Relay>,
+        vouching: Option<Vouching>,
         reports: CountWatch,
         network: NetworkView,
         clock: ClockRef,
         bugs: BugSinkRef,
     ) -> Arc<Self> {
-        Self::new(finder, relay.map(|relay| (relay, clock)), Some(reports), network, 0, bugs)
+        let voucher = relay.clone().zip(vouching).map(|(relay, Vouching { key, record })| {
+            Voucher::new(Phone::new(relay, key, clock.clone(), bugs.clone()), record, bugs.clone())
+        });
+        let relay = relay.map(|relay| (relay, clock));
+        Self::new(finder, relay, voucher, Some(reports), network, 0, bugs)
     }
 
     /// How a call that has no open store yet reaches the computer: where no
@@ -186,18 +198,19 @@ impl ComputerReach {
         clock: ClockRef,
         bugs: BugSinkRef,
     ) -> Arc<Self> {
-        Self::new(finder, relay.map(|relay| (relay, clock)), None, network, 1, bugs)
+        Self::new(finder, relay.map(|relay| (relay, clock)), None, None, network, 1, bugs)
     }
 
     /// How a handle that only reads reaches the computer: at the addresses it
     /// knows. It hears nothing of the network, and nothing looks for it.
     pub fn of_reader(bugs: BugSinkRef) -> Arc<Self> {
-        Self::new(None, None, None, NetworkWatch::unwatched().view(), 0, bugs)
+        Self::new(None, None, None, None, NetworkWatch::unwatched().view(), 0, bugs)
     }
 
     fn new(
         finder: Option<Arc<dyn ComputerFinder>>,
         relay: Option<(Relay, ClockRef)>,
+        voucher: Option<Voucher>,
         reports: Option<CountWatch>,
         network: NetworkView,
         calls: usize,
@@ -210,7 +223,7 @@ impl ComputerReach {
         });
         let way = Way { joined: network.current().networks, ..Way::default() };
         let shared = Arc::new(SharedWay { network, way: watch::channel(way).0, events, reports });
-        Arc::new(Self { finder, calls: AtomicUsize::new(calls), bugs, relay, shared })
+        Arc::new(Self { finder, calls: AtomicUsize::new(calls), bugs, relay, voucher, shared })
     }
 
     /// Count one more call, until what this returns is dropped.
@@ -290,6 +303,24 @@ impl ComputerReach {
         }
     }
 
+    /// Vouch for the computer of `connections` at the relay, for as long as they are
+    /// there. Without a key of the app's, this ends.
+    pub(super) async fn vouch(&self, connections: &Connections) {
+        if let Some(voucher) = &self.voucher {
+            voucher.keep(connections).await;
+        }
+    }
+
+    /// How many connections to the computer have opened.
+    pub(super) fn opens(&self) -> u64 {
+        self.shared.way.borrow().opens
+    }
+
+    /// Whether a connection to the computer is open.
+    pub(super) fn is_connected(&self) -> bool {
+        self.route() != ComputerRoute::None
+    }
+
     /// What carries the device's connections now.
     pub fn route(&self) -> ComputerRoute {
         self.shared.route()
@@ -350,6 +381,7 @@ impl ComputerReach {
     pub(super) fn opened(&self, path: Path, joined: u64) -> OpenRoute {
         let open = OpenRoute { shared: self.shared.clone(), path, joined };
         open.count(|open| *open += 1);
+        self.shared.way.send_modify(|way| way.opens += 1);
         if path != Path::Local {
             self.try_better();
         }

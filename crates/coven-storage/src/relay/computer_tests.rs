@@ -1,4 +1,6 @@
 use super::*;
+use crate::relay::agreements::tests::{Record, PHONE};
+use crate::relay::messages::PhoneId;
 use crate::{RelayAnswers, TestRelay};
 use coven_foundation::clock::{within, Clock, FixedClock};
 use coven_foundation::counted::Count;
@@ -9,44 +11,55 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 
 /// The computer's socket, and what a test hears of it.
-struct Mac {
-    relay: Arc<TestRelay>,
-    keys: ComputerKeys,
-    clock: Arc<FixedClock>,
-    bugs: Arc<HeardBugs>,
+pub(crate) struct Mac {
+    pub(crate) relay: Arc<TestRelay>,
+    pub(crate) keys: ComputerKeys,
+    pub(crate) clock: Arc<FixedClock>,
+    pub(crate) bugs: Arc<HeardBugs>,
     status: watch::Receiver<RelayStatus>,
     reports: Count,
     on: watch::Sender<bool>,
     streams: mpsc::UnboundedReceiver<RelayedStream>,
+    pub(crate) record: Record,
     _task: OwnedTask,
 }
 
 impl Mac {
-    fn new(answers: RelayAnswers) -> Self {
+    pub(crate) async fn new(answers: RelayAnswers) -> Self {
         let relay = TestRelay::new();
         relay.answer_computers(answers);
         let keys = ComputerKeys::generate().unwrap();
         relay.vouch(&keys.public(), [1; 32], 9000);
-        Self::of(relay, keys)
+        Self::of(relay, keys).await
     }
 
-    fn of(relay: Arc<TestRelay>, keys: ComputerKeys) -> Self {
+    async fn of(relay: Arc<TestRelay>, keys: ComputerKeys) -> Self {
         let clock = Arc::new(FixedClock::new(UNIX_EPOCH + Duration::from_secs(1000)));
         let bugs = HeardBugs::shared();
         let (status, shown) = watch::channel(RelayServing::Connecting.into());
         let reports = Count::new();
         let (opens, streams) = mpsc::unbounded_channel();
+        let record = Record::new(clock.clone()).await;
+        // The phone that vouches is one that the computer knows.
+        record.agreements.give(PHONE, PhoneId([1; 32])).await.unwrap();
         let served = ServedRelay::new(relay.named(), reports.watch(), move |shown| {
             status.send_replace(shown);
         });
-        let mut socket = RelaySocket::new(served, keys.clone(), opens, clock.clone(), bugs.clone());
+        let mut socket = RelaySocket::new(
+            served,
+            keys.clone(),
+            record.agreements.clone(),
+            opens,
+            clock.clone(),
+            bugs.clone(),
+        );
         let (on, heard) = watch::channel(true);
         let keeping = async move { socket.keep(heard).await };
         let task = spawn_owned("keep the socket", bugs.clone(), keeping, |_| async {});
-        Self { relay, keys, clock, bugs, status: shown, reports, on, streams, _task: task }
+        Self { relay, keys, clock, bugs, status: shown, reports, on, streams, record, _task: task }
     }
 
-    async fn shows(&mut self, status: RelayServing) {
+    pub(crate) async fn shows(&mut self, status: RelayServing) {
         let shown = within(self.status.wait_for(|shown| shown.serving == status)).await;
         shown.expect("the status changes").unwrap();
     }
@@ -85,12 +98,12 @@ impl Mac {
 /// `seconds`, or at a report.
 async fn an_end_has_a_status_and_a_wait(answers: RelayAnswers, status: RelayServing, seconds: u64) {
     let bugs = usize::from(status == RelayServing::Fault);
-    let mut mac = Mac::new(answers);
+    let mut mac = Mac::new(answers).await;
     mac.shows(status).await;
     assert_eq!(mac.bugs.take().len(), bugs);
     mac.relay.answer_computers(RelayAnswers::Well);
     mac.waits(seconds).await;
-    let mut mac = Mac::new(answers);
+    let mut mac = Mac::new(answers).await;
     mac.shows(status).await;
     assert_eq!(mac.bugs.take().len(), bugs);
     mac.relay.answer_computers(RelayAnswers::Well);
@@ -131,7 +144,7 @@ coven_foundation::test_cases! {
 /// it took the computer.
 #[tokio::test]
 async fn the_wait_doubles_until_the_relay_takes_the_computer() {
-    let mut mac = Mac::new(RelayAnswers::Unreachable);
+    let mut mac = Mac::new(RelayAnswers::Unreachable).await;
     let mut begun = 0;
     for seconds in [1, 2, 4] {
         // Each try has a time to open in, and then the wait.
@@ -152,7 +165,7 @@ async fn the_wait_doubles_until_the_relay_takes_the_computer() {
 /// later.
 #[tokio::test]
 async fn a_report_before_the_end_ends_no_wait() {
-    let mut mac = Mac::new(RelayAnswers::Well);
+    let mut mac = Mac::new(RelayAnswers::Well).await;
     mac.shows(RelayServing::Open).await;
     mac.reports.raise();
     mac.relay.close_computer(&mac.keys.public(), 4003);
@@ -164,7 +177,7 @@ async fn a_report_before_the_end_ends_no_wait() {
 /// again meanwhile.
 #[tokio::test]
 async fn a_days_limit_outlasts_the_connection() {
-    let mut mac = Mac::new(RelayAnswers::Well);
+    let mut mac = Mac::new(RelayAnswers::Well).await;
     mac.shows(RelayServing::Open).await;
     let _stream = mac.stream().await;
     mac.relay.close_devices(&mac.keys.public(), 4012, 1060);
@@ -182,18 +195,25 @@ async fn a_days_limit_outlasts_the_connection() {
 /// there are places for messages wait to send.
 #[tokio::test]
 async fn an_answer_waits_beside_the_streams() {
-    let mac = Mac::new(RelayAnswers::Unreachable);
+    let mac = Mac::new(RelayAnswers::Unreachable).await;
     let (opens, _streams) = mpsc::unbounded_channel();
     let served = ServedRelay::new(mac.relay.named(), mac.reports.watch(), |_| {});
     let (clock, bugs) = (mac.clock.clone(), mac.bugs.clone());
-    let mut socket = RelaySocket::new(served, mac.keys.clone(), opens, clock, bugs);
+    let mut socket = RelaySocket::new(
+        served,
+        mac.keys.clone(),
+        mac.record.agreements.clone(),
+        opens,
+        clock,
+        bugs,
+    );
     let (out, mut said) = mpsc::channel(OUTGOING);
     let (hears, heard) = mpsc::unbounded_channel();
     let opened = 3 * OUTGOING as u32;
     for number in 1..=opened {
         hears.send(FromRelay::Opened(number)).unwrap();
     }
-    let phone = crate::relay::messages::PhoneId([1; 32]);
+    let phone = PhoneId([9; 32]);
     hears.send(FromRelay::AgreementAsked(phone, [2; 32])).unwrap();
     let proof = mac.keys.relay_proof("relay.example.com", &[0; 32]);
     let hears_all = async {
@@ -219,7 +239,7 @@ async fn an_answer_waits_beside_the_streams() {
 /// seconds to end, and the bytes that it sends before then arrive.
 #[tokio::test]
 async fn a_relay_turned_off_lets_the_streams_end() {
-    let mut mac = Mac::new(RelayAnswers::Well);
+    let mut mac = Mac::new(RelayAnswers::Well).await;
     mac.shows(RelayServing::Open).await;
     let (mut device, mut served) = mac.stream().await;
     mac.on.send_replace(false);
@@ -246,9 +266,9 @@ async fn a_relay_turned_off_lets_the_streams_end() {
 /// most once in ten minutes.
 #[tokio::test]
 async fn two_computers_with_one_key_replace_each_other_slowly() {
-    let mut first = Mac::new(RelayAnswers::Well);
+    let mut first = Mac::new(RelayAnswers::Well).await;
     first.shows(RelayServing::Open).await;
-    let mut second = Mac::of(first.relay.clone(), first.keys.clone());
+    let mut second = Mac::of(first.relay.clone(), first.keys.clone()).await;
     second.shows(RelayServing::Open).await;
     first.shows(RelayServing::Replaced).await;
     first.waits(600).await;
@@ -258,7 +278,7 @@ async fn two_computers_with_one_key_replace_each_other_slowly() {
 
 #[tokio::test]
 async fn a_computer_without_a_vouch_waits_for_one() {
-    let mut mac = Mac::of(TestRelay::new(), ComputerKeys::generate().unwrap());
+    let mut mac = Mac::of(TestRelay::new(), ComputerKeys::generate().unwrap()).await;
     mac.shows(RelayServing::NoVouch).await;
     mac.relay.vouch(&mac.keys.public(), [1; 32], 9000);
     mac.shows(RelayServing::Open).await;
@@ -267,7 +287,7 @@ async fn a_computer_without_a_vouch_waits_for_one() {
 /// Each reason for which the relay ends a stream ends that one alone: the socket
 /// and its next stream go on.
 async fn an_ended_stream_ends_alone(code: u16) {
-    let mut mac = Mac::new(RelayAnswers::Well);
+    let mut mac = Mac::new(RelayAnswers::Well).await;
     mac.shows(RelayServing::Open).await;
     let (mut device, mut served) = mac.stream().await;
     device.write_all(b"before").await.unwrap();

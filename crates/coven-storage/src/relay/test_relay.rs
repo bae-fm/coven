@@ -2,6 +2,7 @@
 //! with code of its own. It checks what a side sends as the relay does: the
 //! computer's proof, each stream's credit, and that a stream was opened.
 
+use super::test_phones::{agreed, Phones};
 use crate::computer::ByteStream;
 use crate::{RelayConnector, RelayName, RelayUnreachable};
 use coven_crypto::{ComputerKey, Signature, SigningKey};
@@ -20,7 +21,7 @@ use tokio_tungstenite::WebSocketStream;
 const MOST_CREDIT: u32 = 524_288;
 
 /// What a side of a stream hears from the relay.
-enum Said {
+pub(super) enum Said {
     Message(Vec<u8>),
     /// The relay closes the connection with this code and text.
     Close(u16, String),
@@ -39,11 +40,11 @@ struct Stream {
 }
 
 #[derive(Default)]
-struct Computer {
+pub(super) struct Computer {
     /// The connection that proved the key last, by its number.
-    connected: Option<(u64, Ear)>,
+    pub(super) connected: Option<(u64, Ear)>,
     /// Each valid vouch: the phone's id, and when it ends in seconds.
-    vouches: BTreeMap<[u8; 32], u64>,
+    pub(super) vouches: BTreeMap<[u8; 32], u64>,
     streams: HashMap<u32, Stream>,
     /// How many streams this connection opened.
     opened: u32,
@@ -61,12 +62,16 @@ pub enum RelayAnswers {
     /// It closes the connection with this code, and the time from which it
     /// accepts again in seconds, or 0.
     Closes(u16, u64),
+    /// It begins with a message that is no challenge.
+    NoChallenge,
 }
 
-struct State {
-    computers: HashMap<[u8; 32], Computer>,
+pub(super) struct State {
+    pub(super) computers: HashMap<[u8; 32], Computer>,
+    pub(super) phones: Phones,
     to_computers: RelayAnswers,
     to_devices: RelayAnswers,
+    to_phones: RelayAnswers,
     /// Whether the relay changes the bytes that it passes.
     alters: bool,
     connections: u64,
@@ -94,8 +99,10 @@ impl TestRelay {
             name: "relay.example.com".parse().expect("a domain name"),
             state: Mutex::new(State {
                 computers: HashMap::new(),
+                phones: Phones::new(),
                 to_computers: RelayAnswers::Well,
                 to_devices: RelayAnswers::Well,
+                to_phones: RelayAnswers::Well,
                 alters: false,
                 connections: 0,
                 tried: Vec::new(),
@@ -111,7 +118,11 @@ impl TestRelay {
         crate::Relay::through(self.name.clone(), self.clone())
     }
 
-    fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
+    pub(super) fn name(&self) -> &str {
+        self.name.as_str()
+    }
+
+    pub(super) fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
         let changed = change(&mut lock_unpoisoned(&self.state));
         self.changed.send_replace(());
         changed
@@ -125,6 +136,11 @@ impl TestRelay {
     /// Answer each later connection of a device so.
     pub fn answer_devices(&self, answers: RelayAnswers) {
         self.change(|state| state.to_devices = answers);
+    }
+
+    /// Answer each later connection of a phone that vouches so.
+    pub fn answer_phone_connections(&self, answers: RelayAnswers) {
+        self.change(|state| state.to_phones = answers);
     }
 
     /// Change the bytes of each later message of a stream.
@@ -223,6 +239,15 @@ impl TestRelay {
                 let Said::Close(code, text) = closing(code, until) else { return };
                 return close(&mut socket, code, text).await;
             }
+            RelayAnswers::NoChallenge => {
+                // That it enrolled a key.
+                drop(socket.send(Message::binary(vec![8])).await);
+                while let Some(Ok(_)) = socket.next().await {}
+                return;
+            }
+        }
+        if path == "/enroll" {
+            return self.enroll(socket).await;
         }
         let (side, key) = path[1..].split_once('/').expect("a path has a side and a key");
         let mut of = [0; 32];
@@ -230,6 +255,7 @@ impl TestRelay {
         match side {
             "computer" => self.computer(of, socket).await,
             "device" => self.device(of, socket).await,
+            "phone" => self.phone(of, socket).await,
             _ => panic!("no side of the relay has the path {path}"),
         }
     }
@@ -372,6 +398,9 @@ impl State {
             return Ok(());
         }
         let (kind, rest) = message.split_first().ok_or("empty")?;
+        if matches!(kind, 33..=35) {
+            return self.of_phone(*key, *kind, rest);
+        }
         let (number, rest) = number(rest).ok_or("short")?;
         if number == 0 || number > computer.opened {
             return Err("never opened");
@@ -392,6 +421,36 @@ impl State {
                 computer.streams.remove(&number);
             }
             _ => return Err("unknown"),
+        }
+        Ok(())
+    }
+
+    /// What the computer says of a phone.
+    fn of_phone(&mut self, key: [u8; 32], kind: u8, rest: &[u8]) -> Result<(), &'static str> {
+        let (phone, rest) = rest.split_first_chunk().ok_or("short")?;
+        match (kind, rest.first_chunk()) {
+            (33, Some(challenge)) => {
+                // The relay would close the connection with 4001.
+                assert!(agreed("relay.example.com", key, *phone, rest), "a false agreement");
+                self.phones.answer(key, *phone, Some(*challenge), true);
+            }
+            (34, Some(challenge)) => self.phones.answer(key, *phone, Some(*challenge), false),
+            (35, None) => {
+                self.phones.answer(key, *phone, None, false);
+                let computer = self.computers.get_mut(&key).ok_or("no computer")?;
+                if computer.vouches.remove(phone).is_some() {
+                    self.phones.ended.insert((key, *phone));
+                    computer.tell_vouches();
+                }
+                computer.say([&[4], &phone[..]].concat());
+                if computer.vouches.is_empty() {
+                    for (number, stream) in std::mem::take(&mut computer.streams) {
+                        drop(stream.device.send(closing(4010, 0)));
+                        computer.say(ended(number, 4013, 0));
+                    }
+                }
+            }
+            _ => return Err("a message about a phone"),
         }
         Ok(())
     }
@@ -424,13 +483,13 @@ impl State {
 }
 
 impl Computer {
-    fn say(&self, message: Vec<u8>) {
+    pub(super) fn say(&self, message: Vec<u8>) {
         if let Some((_, ear)) = &self.connected {
             drop(ear.send(Said::Message(message)));
         }
     }
 
-    fn tell_vouches(&self) {
+    pub(super) fn tell_vouches(&self) {
         let mut message = vec![2];
         for (phone, end) in &self.vouches {
             message.extend_from_slice(phone);
@@ -502,7 +561,7 @@ fn closing(code: u16, until: u64) -> Said {
 }
 
 /// Close `socket`, and let what was said before arrive.
-async fn close(socket: &mut WebSocketStream<DuplexStream>, code: u16, text: String) {
+pub(super) async fn close(socket: &mut WebSocketStream<DuplexStream>, code: u16, text: String) {
     let frame = CloseFrame { code: code.into(), reason: text.into() };
     if socket.close(Some(frame)).await.is_ok() {
         while let Some(Ok(_)) = socket.next().await {}
@@ -519,10 +578,10 @@ impl RelayConnector for TestRelay {
         assert_eq!(*relay, self.name);
         let answers = self.change(|state| {
             state.tried.push(path.to_owned());
-            if path.starts_with("/computer/") {
-                state.to_computers
-            } else {
-                state.to_devices
+            match &path[1..path.len().min(7)] {
+                "comput" => state.to_computers,
+                "device" => state.to_devices,
+                _ => state.to_phones,
             }
         });
         if answers == RelayAnswers::Unreachable {

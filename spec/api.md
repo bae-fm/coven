@@ -3083,6 +3083,14 @@ impl CovenBuilder {
     /// Other providers never use it, nor does a read-only handle.
     pub fn relay(self, relay: Relay) -> Self;
 
+    /// The key with which this phone vouches at the relay for the computer that
+    /// keeps the store that the builder opens (§20.2). One key serves each store
+    /// on the phone, so an app gives the same one to each. Coven asks for the
+    /// vouch and renews it by itself. Without it, or without `relay`, the phone
+    /// vouches for no computer, and the relay carries its connections while
+    /// another phone does.
+    pub fn vouching_key(self, key: Arc<dyn VouchingKey>) -> Self;
+
     /// Sign in and commit tokens to coven's session custody for setup, restore
     /// or join. Dropping the future cancels sign-in; failure retains the prior
     /// sign-in. Success returns no tokens to the app.
@@ -4721,6 +4729,9 @@ let moved = handle
 | | `relay_serving` | on the computer that serves a store, how it stands with the relay ([§20.2](coven.md#a-computer-that-keeps-the-store)), read as `RelayServing`: `off`, `connecting`, `open`, `no_vouch`, `over_limit`, `unreachable`, `blocked`, `replaced` or `fault`; NULL while this handle serves no store |
 | | `relay_limit` | on another device, the limit for which it leaves the relay alone now, read as `RelayLimit`: `day_bytes` or `too_many_devices`; NULL once that wait is over (§20.2), and from the next answer of the relay that names none |
 | | `relay_until` | when the day's limit ends, in milliseconds since the Unix epoch, as the relay says; set with `over_limit` and with `day_bytes`, and NULL with each other value |
+| | `relay_vouch` | on a phone with a `vouching_key`, how it stands as the one that vouches at the relay for the computer that keeps the store ([§20.2](coven.md#a-computer-that-keeps-the-store)), read as `RelayVouch`: `off`, `asking`, `valid`, `unanswered`, `too_many_requests`, `too_many_computers`, `needs_connection`, `cannot_attest`, `revoked` or `fault`; NULL with no such key and until the store connects |
+| | `relay_vouch_until` | when the phone's vouch ends, in milliseconds since the Unix epoch, beside each `relay_vouch`, so a renewal that failed leaves it; NULL while the phone has no vouch |
+| | `relay_vouch_next` | when the phone asks the relay again, in milliseconds since the Unix epoch, where a time decides that; NULL otherwise |
 | | `last_synced` | when a pass last reached the end of the sequence, or setup, joining or restoring finished, in milliseconds since the Unix epoch by the store's clock; never earlier than before; NULL until then |
 | `coven_retry_effect`: what the person's retry would do if made now, in one row, from the sync this handle runs, which it stores in memory from its open on (E5) | `effect` | `pass`, `cooling_down`, `failed` or `not_syncing`, computed from the columns below, read as `RetryEffect` with `RetryEffect::read` once or `RetryEffect::live()` in a live query, or, in an app's own query that joins the view, with `RetryEffect::from_columns(effect, cooling_until)` |
 | | `syncing` | 1 while a started connection will plan; 0 from the handle's open until sync starts, and always on a read-only handle |
@@ -5725,6 +5736,19 @@ loop {
     the relay says.
     `stop_serving` ends the connection to the relay too, and a start that fails,
     as on a port that another program has, makes none: serve on another port.
+  - A relay can ask that a phone vouches for the computer
+    ([§20.2](coven.md#a-computer-that-keeps-the-store)). The app on the phone gives
+    the builder a `vouching_key`, which makes the key in the phone's hardware,
+    attests it and signs with it. Coven calls it when a vouch is due, and the app
+    calls nothing. The app keeps the key's state where each store of the phone
+    finds it, such as in the keychain.
+
+    ```rust
+    let coven = builder.relay(relay).vouching_key(phone_key.clone());
+    ```
+
+    The app reads `coven_sync_status.relay_vouch`, such as for "Connect to Living
+    room Mac at home once" with `needs_connection`.
   - The app calls `computer_needed` as the person needs the computer now: the
     app came to the front, or they play a track or ask for a pin. The call ends the
     waits that a network report ends ([§6.7](coven.md#67-waiting-and-retrying)),
@@ -6448,6 +6472,122 @@ impl RelayLimit { pub fn name(self) -> &'static str; }
 impl FromStr for RelayLimit { type Err = UnknownName; }
 impl types::ToSql for RelayLimit;
 impl types::FromSql for RelayLimit;
+
+/// How this phone stands at the relay as the one that vouches for the computer
+/// that keeps the store (§20.2), as `coven_sync_status.relay_vouch` holds it.
+pub enum RelayVouch {
+    /// The computer has the relay off. An earlier vouch stands until its end.
+    Off,
+    /// The phone asks for a vouch or a renewal.
+    Asking,
+    /// The phone vouches for the computer.
+    Valid,
+    /// The relay, the computer or the phone's key gave no answer, or the store
+    /// couldn't read what it keeps of the vouch.
+    Unanswered,
+    /// The phone asked the relay too often in one hour.
+    TooManyRequests,
+    /// The phone vouches for as many computers as the relay takes of one phone,
+    /// or has vouched for too many in 30 days.
+    TooManyComputers,
+    /// The computer doesn't know the phone's key yet: the phone has to connect to
+    /// it once, such as on its own network.
+    NeedsConnection,
+    /// This app on this phone can't vouch.
+    CannotAttest,
+    /// The maker of the phone's system revoked the phone's keys.
+    Revoked,
+    /// A fault of coven's keeps the phone from vouching. The bug sink has it
+    /// (E15).
+    Fault,
+}
+impl RelayVouch { pub fn name(self) -> &'static str; }
+impl FromStr for RelayVouch { type Err = UnknownName; }
+impl types::ToSql for RelayVouch;
+impl types::FromSql for RelayVouch;
+
+/// The phone's key for a relay, which the app keeps (§20.2). One key serves each
+/// store on the phone, and coven's own records are for one store each. So the app
+/// also keeps how far the key came at the relay.
+pub trait VouchingKey: Send + Sync {
+    /// Lend the key, once no other store has it: the relay refuses a request of an
+    /// iPhone whose count isn't higher than the last one's. Dropping what this
+    /// returns gives the key back.
+    async fn lend(&self) -> Box<dyn LentKey>;
+    /// Resolves once the app has put `NotEnrolled` in the place of a lasting
+    /// refusal, as after an update of the app. Coven tries a refused key again at
+    /// no other time.
+    async fn may_try_again(&self);
+}
+
+/// The phone's key while one store has it.
+pub trait LentKey: Send {
+    /// How far the key came at the relay, as `keep` kept it last.
+    fn state(&self) -> VouchingKeyState;
+    /// Keep `state` for each store on the phone, also over a restart, before this
+    /// returns.
+    async fn keep(&mut self, state: VouchingKeyState) -> Result<(), VouchingKeyError>;
+    /// Attest a key that the relay hasn't enrolled, over `bytes`: App Attest's
+    /// `clientDataHash` and Android's attestation challenge are their SHA-256. The
+    /// app makes the key before or in this call.
+    async fn attest(&mut self, bytes: &[u8]) -> Result<Attestation, VouchingKeyError>;
+    /// Sign `bytes` with the enrolled key. An iPhone gives the assertion object,
+    /// over their SHA-256, and an Android phone ECDSA with SHA-256 in DER.
+    async fn sign(&mut self, bytes: &[u8]) -> Result<Vec<u8>, VouchingKeyError>;
+}
+
+/// A key and the proof of the phone's hardware that it made it.
+pub struct Attestation {
+    /// The key's id: the SHA-256 of its 65-byte uncompressed point.
+    pub phone: PhoneId,
+    /// Who made the phone's system.
+    pub platform: PhonePlatform,
+    /// App Attest's attestation object, or the Android key's chain of
+    /// certificates, from its own to Google's root, each in DER after its length
+    /// as two bytes, the high one first.
+    pub bytes: Vec<u8>,
+}
+
+/// What names a phone to a relay, written as 64 lowercase hexadecimal digits.
+pub struct PhoneId(pub [u8; 32]);
+impl Display for PhoneId;
+impl TryFrom<String> for PhoneId { type Error = InvalidPhoneId; }
+
+/// Who made the phone's system.
+pub enum PhonePlatform { Apple, Android }
+
+/// How far the phone's key came at the relay. The app keeps it as coven gives it.
+pub enum VouchingKeyState {
+    /// The relay has none of the phone's keys. The next try attests one.
+    NotEnrolled,
+    /// Coven sent the key's attestation and has no answer yet. The next try asks
+    /// the relay whether it has the key.
+    Sent(PhoneId),
+    /// The relay has the key.
+    Enrolled(PhoneId),
+    /// The relay refuses the phone for good.
+    Refused(VouchingRefusal),
+}
+
+/// Why a phone can't vouch until something about the phone or the app changes.
+pub enum VouchingRefusal {
+    /// The phone can't attest a key, or the relay takes no attestation of this app
+    /// on this phone: a development build, a phone that is unlocked, or a platform
+    /// that the relay has off.
+    CannotAttest,
+    /// The maker of the phone's system revoked the certificate of its keys.
+    Revoked,
+}
+
+/// Why the app's key gave no answer.
+pub enum VouchingKeyError {
+    /// The phone or its maker's service doesn't answer now.
+    NoAnswer(Box<dyn Error + Send + Sync>),
+    /// The phone has lost the key. Coven enrolls another one.
+    KeyGone,
+    /// This phone can't attest a key.
+    CannotAttest,
+}
 
 /// A Dropbox shared folder's or a OneDrive folder's name and web address,
 /// as the member's account read them at this device's latest connection

@@ -34,9 +34,14 @@ impl OpeningOwners {
             self.clock.clone(),
             self.network.view(),
         );
+        let vouching = self.vouching_key.map(|key| coven_storage::Vouching {
+            key,
+            record: Arc::new(coven_sync::StoreVouch::new(database.clone(), waits.clone())),
+        });
         let reach = coven_storage::ComputerReach::of_store(
             self.finder,
             self.relay.clone(),
+            vouching,
             waits.network_reports(),
             self.network.view(),
             self.clock.clone(),

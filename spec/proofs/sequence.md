@@ -2405,8 +2405,30 @@ Two counterexamples show why the rules are as they are:
 - `stopped_for_open_claim_is_false`: ending an operation with an open claim as
   one of which nothing landed is false when the claim landed in an unread slot.
 
-The model takes as given that the signature of a statement was checked, that the
-connection proved its access key, and that no two members register one device id.
+[`RelayAgreement`](sequence/CovenSequence/RelayAgreement.lean) models the agreement
+of that computer to the phones that vouch for it at a relay, for one phone's key:
+the devices that gave the key, whether the relay's last list has it, and the messages
+on their way to the relay. `In` says that a device is registered and not gone for
+good, or that one registered in its place is in.
+
+- `reset_keeps_place`, `stopped_is_out`: a phone that resets itself stays in. A
+  device that is gone for good, with none registered in its place, is out.
+- `agrees_for_a_device_in`, `withdraws_for_none_in`: the computer agrees to a key
+  that a device gave which is in, and withdraws no agreement to such a key.
+- `given_again_keeps`: a phone that is in and gives its key again after a damaged file
+  keeps its vouch. `forget_keeps_in`: the file may drop a device that is out.
+- `next_list_withdraws`: from each state, however the history came there, and with a
+  damaged file too, the computer's answer to the relay's next list ends the vouch of
+  a key with no device in, once the relay has acted on it.
+- `last_agreement_stands`: a withdrawal that is on its way ends no agreement after
+  it, so a phone that left and paired again vouches at once.
+
+How long a withdrawal waits for the phone to hear its stop, and that it goes out
+again after the relay failed, is tested against the Rust
+(`relay::agreements::tests`).
+
+The model of the computer's answers takes as given that the signature of a statement
+was checked, that the connection proved its access key, and that no two members register one device id.
 Of a connection it has its age and when its statement came: that the computer judges each open connection again when
 its slots change is tested against the Rust.
 

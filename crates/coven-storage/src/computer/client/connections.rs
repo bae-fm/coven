@@ -29,6 +29,9 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::sync::{watch, AcquireError, Notify, Semaphore, SemaphorePermit};
 
+mod vouching;
+pub(crate) use vouching::Voucher;
+
 /// How long the addresses have to answer as the computer. A computer on the
 /// same network answers within milliseconds, one across the world within a
 /// second or two, and one that sleeps doesn't answer.
@@ -320,7 +323,7 @@ enum RelayFailed {
 }
 
 /// This device's connections to one computer.
-pub(super) struct Connections {
+pub(crate) struct Connections {
     key: ComputerKey,
     access: AccessKey,
     tls: DeviceTls,
@@ -725,13 +728,14 @@ async fn open(
 }
 
 /// Keep `connections` as the computer and the network change: notice each that
-/// closes while it waits, hear the address lists the computer tells, and move
-/// to a better path.
+/// closes while it waits, hear the address lists the computer tells, move to a
+/// better path, and vouch for the computer at the relay.
 pub(super) async fn tend(connections: Arc<Connections>) {
     tokio::join!(
         connections.watch_waiting(),
         connections.hear_told(),
         move_to_better(&connections),
+        connections.reach.vouch(&connections),
     );
 }
 

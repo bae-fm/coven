@@ -78,6 +78,7 @@ pub(super) fn statements(db: &Connection) -> Vec<Statement> {
                 | "file_cache_schema.rs"
                 | "local_bytes_schema.rs"
                 | "keeping_schema.rs"
+                | "relay_vouch_schema.rs"
                 | "file_removals_schema.rs"
                 | "user_file_schema.rs"
                 | "migration_run_schema.rs"

@@ -176,6 +176,7 @@ fn only_the_spec_tables_are_created() {
                 "_coven_queued_rows",
                 "_coven_raise_captures",
                 "_coven_references",
+                "_coven_relay_vouch",
                 "_coven_requests_ended",
                 "_coven_reset_bounds",
                 "_coven_retries",

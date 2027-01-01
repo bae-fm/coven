@@ -3,6 +3,7 @@
 
 use super::access::ComputerStop;
 use super::AddressList;
+use crate::relay::PhoneId;
 use crate::{StorageError, StorageFailure, StoredObject};
 use coven_crypto::{AccessStatement, CodeStatement};
 use coven_format::path::{ObjectPath, ObjectPrefix};
@@ -85,6 +86,10 @@ pub(super) enum Request {
         device: DeviceId,
         id: Uuid,
     },
+    /// The id of the key with which the device vouches at the relay (§20.2).
+    GivePhone {
+        phone: PhoneId,
+    },
 }
 
 /// An upload session as its device recorded it.
@@ -120,6 +125,12 @@ pub(super) enum Reply {
         published: bool,
     },
     Uploads(Vec<Uuid>),
+    /// The computer keeps the phone's id. `listed` says whether the relay lists
+    /// the phone among those that vouch, and nothing while the computer has no
+    /// connection to the relay.
+    PhoneKept {
+        listed: Option<bool>,
+    },
     Done,
     /// The computer's address list has changed. This answers no request: the
     /// computer says it while it waits for one, which can be on its way.

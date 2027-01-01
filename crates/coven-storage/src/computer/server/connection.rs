@@ -10,6 +10,7 @@ use crate::left_upload::Left;
 use crate::session::OWN_COMPUTER_PART_SIZE;
 use crate::*;
 use caller::{Caller, CallerStanding, WhileInside};
+use coven_foundation::id_source::DeviceId;
 use serde::Serialize;
 use std::future::Future;
 use std::io;
@@ -182,6 +183,10 @@ impl<S: ByteStream> Connection<S> {
             }
             Err(refusal) => {
                 connection.end(&Greeting::Refused(refusal)).await?;
+                if matches!(refusal, Refusal::Stopped(_)) {
+                    let agreements = &connection.served.agreements;
+                    agreements.told_stop(connection.caller.devices());
+                }
                 Ok(None)
             }
         }
@@ -211,13 +216,20 @@ impl<S: ByteStream> Connection<S> {
         }
     }
 
-    /// Say `last`, and end the connection so that it arrives.
+    /// Say `last`, and end the connection so that it arrives. The peer may cut the
+    /// connection as soon as it has read that.
     async fn end(&mut self, last: &impl Serialize) -> io::Result<()> {
         let late = self.served.clock.deadline(CLOSING_WINDOW);
         let ending = async {
             self.outgoing.message(last).await?;
-            self.outgoing.close().await?;
-            self.incoming.drained().await
+            let closed = async {
+                self.outgoing.close().await?;
+                self.incoming.drained().await
+            };
+            if let Err(error) = closed.await {
+                tracing::debug!(%error, "the peer cut the connection that ends");
+            }
+            Ok(())
         };
         tokio::select! {
             ended = ending => ended,
@@ -318,12 +330,20 @@ impl<S: ByteStream> Connection<S> {
         PublicationRequest::new(Arc::new(gate), path.clone())
     }
 
+    /// The device that asks, which can have left the store since it was judged.
+    fn device(&self) -> Result<DeviceId, End> {
+        match self.caller.standing(self.served.access.as_ref()) {
+            CallerStanding::Inside(device) => Ok(device),
+            CallerStanding::Stopped(stop) => Err(End::Refused(Refusal::Stopped(stop))),
+            CallerStanding::Unknown => {
+                Err(BrokenProtocol("a request of a device that is not in the store").into())
+            }
+        }
+    }
+
     /// The session that a device's request names, in that device's folder.
     fn session(&self, upload: &Upload) -> Result<UploadSession, End> {
-        let CallerStanding::Inside(device) = self.caller.standing(self.served.access.as_ref())
-        else {
-            return Err(BrokenProtocol("an upload of a device that is not in the store").into());
-        };
+        let device = self.device()?;
         let location = self.served.location.clone();
         let mut session = UploadSession::planned_on_computer(
             device,
@@ -406,6 +426,10 @@ impl<S: ByteStream> Connection<S> {
                 let left = Left::OwnComputerSession { store, device: *device, id: *id };
                 storage.end_left_upload(&LeftUpload(left)).await?;
                 Reply::Done
+            }
+            Request::GivePhone { phone } => {
+                let device = self.device()?;
+                Reply::PhoneKept { listed: self.served.agreements.give(device, *phone).await? }
             }
         }))
     }

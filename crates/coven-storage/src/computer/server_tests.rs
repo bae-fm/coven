@@ -21,7 +21,7 @@ use coven_foundation::id_source::{DeviceId, InviteId, MemberId, ObjectId, UuidId
 use coven_foundation::task::HeardBugs;
 use std::num::NonZeroU64;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::UNIX_EPOCH;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
@@ -52,6 +52,8 @@ struct Rule {
     reads: watch::Sender<u64>,
     code: Mutex<CodeStanding>,
     changes: watch::Sender<u64>,
+    /// The device is let in, and history has yet to register it.
+    unregistered: AtomicBool,
 }
 
 impl Rule {
@@ -77,6 +79,11 @@ impl ComputerAccess for Rule {
     fn allows(&self, _device: DeviceId, _change: ObjectChange, path: &ObjectPath) -> bool {
         let asked = path.join_request_device().map(|(device, _)| device);
         path.device().or(asked) != Some(DeviceId(99))
+    }
+    fn is_in(&self, _device: DeviceId) -> bool {
+        // The test's device is the one there is, whichever pair signs.
+        !self.unregistered.load(Ordering::SeqCst)
+            && lock_unpoisoned(&self.standing).values().any(|known| *known == Standing::Inside)
     }
     fn ends_uploads(&self, device: DeviceId, uploader: DeviceId) -> bool {
         device == uploader
@@ -150,7 +157,7 @@ struct Mac {
     rule: Arc<Rule>,
     bugs: Arc<HeardBugs>,
     /// Each report that ends the store's waits.
-    reports: Count,
+    reports: Arc<Count>,
     /// How the Mac stands with the relay, as it is shown.
     relayed: Arc<watch::Sender<Option<RelayStatus>>>,
     lock: StoreLock,
@@ -175,9 +182,10 @@ impl Mac {
                 reads: watch::channel(0).0,
                 code: Mutex::new(CodeStanding::Made),
                 changes: watch::channel(0).0,
+                unregistered: AtomicBool::new(false),
             }),
             bugs,
-            reports: Count::new(),
+            reports: Arc::new(Count::new()),
             relayed: Arc::new(watch::channel(None).0),
             lock,
             temp,
@@ -945,3 +953,5 @@ async fn an_ended_code_creates_no_request_and_still_reads_its_outcome() {
 mod reaching;
 #[path = "server_tests/relayed.rs"]
 mod relayed;
+#[path = "server_tests/vouching.rs"]
+mod vouching;

@@ -54,6 +54,7 @@ impl Kept {
         let reach = ComputerReach::of_store(
             Some(finder.clone()),
             None,
+            None,
             store.waits.network_reports(),
             network.view(),
             store.recorder.clone(),

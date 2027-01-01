@@ -48,6 +48,7 @@ pub use coven_sync_keys::{
     commit_credentials, location_code, read_connection, read_location, with_heard_addresses,
     CredentialKeychains, CredentialRollback, DeviceCredentials, Keys, RestoreCodes,
     SessionIntroduction, SessionSignIn, StorageCommit, StorageRollback, StoreIntroduction,
+    StoreVouch,
 };
 pub use coven_sync_loop::{SequenceSync, SyncLoop};
 #[cfg(any(test, feature = "test-utils"))]

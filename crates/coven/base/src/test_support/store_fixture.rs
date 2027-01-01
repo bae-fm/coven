@@ -270,6 +270,7 @@ impl ClosedStore {
         let reach = coven_storage::ComputerReach::of_store(
             None,
             None,
+            None,
             waits.network_reports(),
             network.view(),
             clock.clone(),

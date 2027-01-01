@@ -6,21 +6,37 @@
 //! that a direct connection carries, from end to end: the relay moves bytes
 //! that it can't read.
 
+mod agreements;
 mod computer;
 mod dialer;
 mod lane;
 mod messages;
+mod phone;
 mod socket;
 #[cfg(any(test, feature = "test-utils"))]
+mod test_phones;
+#[cfg(any(test, feature = "test-utils"))]
 mod test_relay;
+mod vouch;
+mod vouching_key;
 
+pub(crate) use agreements::Agreements;
 pub(crate) use computer::RelaySocket;
 pub use computer::{RelayServing, RelayStatus, ServedRelay};
 pub(crate) use dialer::{NotThrough, RelayDialer};
 pub use dialer::{RelayHeld, RelayLimit};
 pub(crate) use lane::RelayedStream;
+pub(crate) use messages::PhoneAsks;
+pub use messages::{InvalidPhoneId, PhoneId, PhonePlatform};
+pub(crate) use phone::{Gave, GivesPhone, Phone, Tried};
+#[cfg(any(test, feature = "test-utils"))]
+pub use test_phones::{TestKey, TestKeyAnswers};
 #[cfg(any(test, feature = "test-utils"))]
 pub use test_relay::{RelayAnswers, TestRelay};
+pub use vouch::{RelayVouch, SavedVouch, VouchLimit, VouchRecord, VouchStatus, Vouching};
+pub use vouching_key::{
+    Attestation, LentKey, VouchingKey, VouchingKeyError, VouchingKeyState, VouchingRefusal,
+};
 
 use crate::computer::ByteStream;
 use coven_crypto::ComputerKey;
@@ -148,7 +164,9 @@ const LONGEST_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The wait after the relay said that this side broke the protocol, which is a
 /// bug of coven's, and after it refused this side for a reason that lasts.
-const LONG_WAIT: std::time::Duration = std::time::Duration::from_secs(3600);
+pub(crate) const LONG_WAIT: std::time::Duration = std::time::Duration::from_secs(3600);
+
+pub(crate) const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 #[cfg(test)]
 #[path = "relay_tests.rs"]

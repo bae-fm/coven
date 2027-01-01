@@ -48,6 +48,7 @@ fn each_message_keeps_its_text() {
         &format!(r#"{{"FinishUpload":{upload}}}"#),
         r#"{"DeviceUploads":{"device":4242}}"#,
         r#"{"EndUpload":{"device":4242,"id":"6b7d1c52-94ab-4f0e-8d3c-2a1e5f708192"}}"#,
+        &format!(r#"{{"GivePhone":{{"phone":"{}"}}}}"#, "17".repeat(32)),
     ]);
     keeps::<Reply>(&[
         r#"{"Told":{"number":4,"full":true,"name":"Living room Mac","external":null,"local":["192.168.1.21:4710"],"relay":false}}"#,
@@ -71,6 +72,8 @@ fn each_message_keeps_its_text() {
         &format!(r#"{{"Listed":{{"objects":[{SLOT}],"more":true}}}}"#),
         r#"{"Resumed":{"published":false}}"#,
         r#"{"Uploads":["6b7d1c52-94ab-4f0e-8d3c-2a1e5f708192"]}"#,
+        r#"{"PhoneKept":{"listed":true}}"#,
+        r#"{"PhoneKept":{"listed":null}}"#,
         r#""Done""#,
     ]);
 }

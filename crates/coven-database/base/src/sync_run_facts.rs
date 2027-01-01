@@ -3,8 +3,9 @@
 //! the location; whether a started connection will plan, and what holds its
 //! passes; what the running pass moved last; whether a store-wide worker's
 //! panic halted sync; which kind of address reaches the computer that keeps
-//! the store; and what a relay last told this installation. Nothing about it
-//! is stored in the database:
+//! the store; what a relay last told this installation; and how this device
+//! stands as the one that vouches there. Nothing about it is stored in the
+//! database:
 //! it is the one row of `_coven_sync_run` (`memory_facts.rs`), which this
 //! process puts before any connection reads it, saying no location is
 //! recorded and sync isn't running. Opening puts the location the settings
@@ -54,6 +55,22 @@ pub struct SyncRun {
     /// it (§20.2).
     route: Option<&'static str>,
     relay: RelayFacts,
+    /// How this device stands as the one that vouches at the relay for the
+    /// computer that keeps the store; none until it follows that.
+    vouch: Option<VouchFacts>,
+}
+
+/// What the row says of this device's vouch at the relay (§20.2): its standing by
+/// name, when the vouch ends, and when the device tries again, in milliseconds
+/// since the Unix epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VouchFacts {
+    /// The standing.
+    pub standing: &'static str,
+    /// When the vouch ends, while there is one.
+    pub until: Option<i64>,
+    /// When the device tries again, where a time decides that.
+    pub next: Option<i64>,
 }
 
 /// What the row says of the relay that the app named (§20.2), each by name
@@ -114,6 +131,7 @@ impl SyncRun {
             RelayFacts::Serving(serving, until) => (Some(serving), None, until),
             RelayFacts::Limit(limit, until) => (None, Some(limit), until),
         };
+        let time = |time: Option<i64>| time.map_or(SqlValue::Null, SqlValue::Integer);
         vec![
             SqlValue::Integer(1),
             SqlValue::Text(storage.into()),
@@ -127,7 +145,10 @@ impl SyncRun {
             text(self.route),
             text(serving),
             text(limit),
-            until.map_or(SqlValue::Null, SqlValue::Integer),
+            time(until),
+            text(self.vouch.map(|vouch| vouch.standing)),
+            time(self.vouch.and_then(|vouch| vouch.until)),
+            time(self.vouch.and_then(|vouch| vouch.next)),
         ]
     }
 
@@ -157,6 +178,11 @@ impl SyncRun {
     /// The relay told this installation `relay` last.
     pub fn record_relay(&mut self, relay: RelayFacts) {
         self.relay = relay;
+    }
+
+    /// This device stands so as the one that vouches at the relay.
+    pub fn record_vouch(&mut self, vouch: VouchFacts) {
+        self.vouch = Some(vouch);
     }
 
     /// The running pass moved `moved` last. Once a halt holds, it changes
@@ -204,8 +230,8 @@ impl SyncRun {
 
 impl SyncRunFacts {
     /// No location recorded, sync not started, nothing held, moved or halted,
-    /// no other computer that keeps the store and no relay, put before any
-    /// connection reads the table.
+    /// no other computer that keeps the store, no relay and no vouch, put before
+    /// any connection reads the table.
     pub fn new(tables: HostTables) -> Self {
         let run = SyncRun {
             location: RecordedLocation::None,
@@ -214,6 +240,7 @@ impl SyncRunFacts {
             pass: Pass::Idle,
             route: None,
             relay: RelayFacts::Silent,
+            vouch: None,
         };
         tables.change(|rows| rows.put(TABLE, run.row()));
         Self { shared: Arc::new(Shared { tables, run: Mutex::new(run) }) }

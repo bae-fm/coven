@@ -42,7 +42,7 @@ impl Device {
         let clock = Arc::new(FixedClock::new(std::time::UNIX_EPOCH));
         let reports = coven_foundation::counted::Count::new().watch();
         let finds = Some(finder.clone() as Arc<dyn ComputerFinder>);
-        let reach = ComputerReach::of_store(finds, None, reports, watch.view(), clock, bugs);
+        let reach = ComputerReach::of_store(finds, None, None, reports, watch.view(), clock, bugs);
         let heard = Arc::new(Mutex::new(0));
         let (searched, hears) = (reach.clone(), heard.clone());
         let computer = coven_crypto::ComputerKeys::generate().unwrap().public();

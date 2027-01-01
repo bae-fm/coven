@@ -15,4 +15,5 @@ pub use keys_facet::restore_codes::{
     location_code, read_connection, read_location, RestoreCodes, StorageCommit, StorageRollback,
 };
 pub use keys_facet::sign_in::{DeviceCredentials, SessionSignIn};
+pub use keys_facet::vouch_record::StoreVouch;
 pub use keys_facet::Keys;

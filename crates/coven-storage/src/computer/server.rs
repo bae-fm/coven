@@ -10,7 +10,7 @@ use super::tls::ComputerTls;
 use super::wire::{Refusal, TOGETHER};
 use super::{AddressList, ByteStream, ServingAddress};
 use crate::providers::OwnComputerStorage;
-use crate::relay::{Relay, RelaySocket, RelayedStream, ServedRelay};
+use crate::relay::{Agreements, Relay, RelaySocket, RelayedStream, ServedRelay};
 use crate::{StorageConfig, StorageError};
 pub(crate) use address_file::saved_addresses;
 use connection::{Connection, Via};
@@ -168,6 +168,8 @@ struct Served {
     ids: IdSourceRef,
     storage: OwnComputerStorage,
     access: Arc<dyn ComputerAccess>,
+    /// The phones that vouch for this computer at the relay.
+    agreements: Arc<Agreements>,
     clock: ClockRef,
     tls: ComputerTls,
     bugs: BugSinkRef,
@@ -340,6 +342,9 @@ impl ComputerServer {
             OwnComputerStorage::connect(keys.public(), objects, clock.clone(), ids.clone())
                 .await
                 .map_err(storage_failed)?;
+        let agreements =
+            Agreements::open(folder.clone(), ids.clone(), access.clone(), clock.clone());
+        let agreements = Arc::new(agreements.map_err(storage_failed)?);
         let listener = TcpListener::bind(options.listen).await?;
         let listening = listener.local_addr()?;
         let list = address_file::numbered(&folder, &ids, options.list(listening.port())?, known)
@@ -355,6 +360,7 @@ impl ComputerServer {
             ids,
             storage,
             access,
+            agreements: agreements.clone(),
             clock: clock.clone(),
             tls,
             bugs: bugs.clone(),
@@ -368,7 +374,7 @@ impl ComputerServer {
         let work = accept(listener, opened, served.clone(), stop, bugs.clone());
         let task = spawn_owned("serve the store", bugs.clone(), work, |_| async {});
         let relayed = relay.map(|relay| {
-            let socket = RelaySocket::new(relay, keys, streams, clock, bugs.clone());
+            let socket = RelaySocket::new(relay, keys, agreements, streams, clock, bugs.clone());
             Relayed::start(socket, options.relay, bugs)
         });
         Ok(Self { asked: options.listen, listening, serving, served, task, relayed })

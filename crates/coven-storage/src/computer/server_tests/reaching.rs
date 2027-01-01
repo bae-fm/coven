@@ -97,7 +97,7 @@ pub(super) enum Opened {
 /// Ana's phone.
 pub(super) struct Phone {
     pub(super) storage: Arc<StorageConnection>,
-    said: Arc<Said>,
+    pub(super) said: Arc<Said>,
     pub(super) reach: Arc<ComputerReach>,
     pub(super) network: TestNetwork,
     finds: mpsc::UnboundedSender<ComputerAddress>,
@@ -117,6 +117,18 @@ impl Phone {
         opened: Opened,
         relay: Option<Relay>,
     ) -> Self {
+        Self::vouching(mac, paths, list, opened, relay, None).await
+    }
+
+    /// A phone that vouches for the computer at `relay` with `vouching`.
+    pub(super) async fn vouching(
+        mac: &Mac,
+        paths: &Arc<Paths>,
+        list: AddressList,
+        opened: Opened,
+        relay: Option<Relay>,
+        vouching: Option<Vouching>,
+    ) -> Self {
         let network = TestNetwork::new(true, false);
         let bugs: BugSinkRef = mac.bugs.clone();
         let watch = NetworkWatch::start(&NetworkSource::Test(network.clone()), &bugs).unwrap();
@@ -126,6 +138,7 @@ impl Phone {
             Opened::Store => ComputerReach::of_store(
                 finder,
                 relay,
+                vouching,
                 mac.reports.watch(),
                 watch.view(),
                 mac.clock.clone(),

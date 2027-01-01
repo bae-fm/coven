@@ -24,6 +24,9 @@ mod reaching;
 #[path = "own_computer_devices/relayed.rs"]
 mod relayed;
 
+#[path = "own_computer_devices/vouching.rs"]
+mod vouching;
+
 /// An invite for Ben from Ana's Mac.
 async fn invites_ben(mac: &CovenHandle) -> Invite {
     invite(mac, MemberRole::Member, InviteAccess::KeepingComputer, InviteLifetime::SevenDays).await

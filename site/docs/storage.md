@@ -212,6 +212,12 @@ system's firewall or forward a port of the router.
 - On the computer, `coven_sync_status.relay_serving` says how it stands with the
   relay. On the other devices `relay_limit` names a limit for which the relay
   refused them, beside the sync state `ComputerNotReached`.
+- A relay can ask that a real phone with your app vouches for the computer. Give the
+  phone's builder a `vouching_key` that makes and uses a key in the phone's hardware,
+  with App Attest or Android's key attestation. Coven asks for the vouch while the
+  phone is connected to the computer, and renews it. One phone's vouch serves each
+  device of the store. `coven_sync_status.relay_vouch` says how the phone stands, and
+  `relay_vouch_until` when its vouch ends.
 - Give the builder a `computer_finder` that browses the local network for the
   computer, as with Bonjour. Coven asks it to look while no local address answers,
   so a printed code with old addresses still works on the computer's own network.

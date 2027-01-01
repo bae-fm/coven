@@ -1,6 +1,7 @@
 //! One WebSocket to the relay, which carries messages both ways until it ends.
 
 use super::messages::{Closed, FromRelay, NoMessage, Reason, ToRelay, PING, PONG};
+use super::Relay;
 use crate::computer::ByteStream;
 use bytes::Bytes;
 use coven_foundation::clock::ClockRef;
@@ -28,6 +29,22 @@ const MOST_MESSAGE: usize = 1024 * 1024;
 /// How many messages wait to go out before their sender waits.
 pub(super) const OUTGOING: usize = 16;
 
+/// How long the relay has to take the connection of a side that waits for
+/// nothing else.
+const OPENING_WINDOW: Duration = Duration::from_secs(30);
+
+/// Open a WebSocket to `path` of `relay` for such a side.
+pub(super) async fn open(relay: &Relay, path: &str, clock: &ClockRef) -> Result<Socket, Closed> {
+    let stream = tokio::select! {
+        opened = relay.open(path) => opened.map_err(|error| {
+            tracing::debug!(%error, "the relay can't be reached");
+            Closed::UNSAID
+        })?,
+        () = clock.deadline(OPENING_WINDOW) => return Err(Closed::UNSAID),
+    };
+    Ok(Socket::new(stream, clock.clone()).await)
+}
+
 /// A WebSocket to the relay, past its handshake.
 pub(super) struct Socket {
     stream: WebSocketStream<Box<dyn ByteStream>>,
@@ -43,10 +60,33 @@ impl Socket {
         Self { stream, clock }
     }
 
-    /// The first message, or how the connection ended before one.
+    /// The next message, or how the connection ended before one: the first one
+    /// says what the relay made of the path.
     pub(super) async fn first(&mut self) -> Result<FromRelay, Closed> {
         let clock = self.clock.clone();
         heard(&mut self.stream, &clock).await
+    }
+
+    /// Send `message`, and hear the relay's answer to it.
+    pub(super) async fn ask(&mut self, message: ToRelay) -> Result<FromRelay, Closed> {
+        if let Err(error) = self.stream.send(Message::Binary(message.write())).await {
+            // What the relay said before it closed says why.
+            tracing::debug!(%error, "a message didn't reach the relay");
+        }
+        self.first().await
+    }
+
+    /// Close the connection, which is an ordinary end.
+    pub(super) async fn finish(mut self) {
+        let closing = async {
+            if self.stream.close(Some(finished())).await.is_ok() {
+                while let Some(Ok(_)) = self.stream.next().await {}
+            }
+        };
+        tokio::select! {
+            () = closing => {}
+            () = self.clock.deadline(CLOSING_WINDOW) => {}
+        }
     }
 
     /// Send what arrives on `out` and give `hear` each message of the relay,
@@ -90,8 +130,7 @@ impl Socket {
                     std::future::pending::<()>().await;
                 }
             }
-            let finished = CloseFrame { code: 1000.into(), reason: "".into() };
-            let closing = sink.send(Message::Close(Some(finished)));
+            let closing = sink.send(Message::Close(Some(finished())));
             if let Err(error) = closing.await {
                 tracing::debug!(%error, "closing a connection to the relay");
             }
@@ -107,6 +146,11 @@ impl Socket {
         }
         Closed { reason: Some(Reason::Finished), until: None }
     }
+}
+
+/// What a side says that closes a connection with its work done.
+fn finished() -> CloseFrame {
+    CloseFrame { code: 1000.into(), reason: "".into() }
 }
 
 type Received = Option<Result<Message, tungstenite::Error>>;

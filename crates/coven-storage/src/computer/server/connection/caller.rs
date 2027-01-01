@@ -77,6 +77,8 @@ enum Need<'a> {
     Change(ObjectChange, &'a ObjectPath),
     /// List or end the uploads that a device left.
     Uploads(DeviceId),
+    /// Give the phone that vouches.
+    Phone,
 }
 
 fn need(request: &Request) -> Need<'_> {
@@ -92,6 +94,7 @@ fn need(request: &Request) -> Need<'_> {
         Request::DeviceUploads { device } | Request::EndUpload { device, .. } => {
             Need::Uploads(*device)
         }
+        Request::GivePhone { .. } => Need::Phone,
     }
 }
 
@@ -102,7 +105,7 @@ pub(super) fn within(request: &Request, store: StoreId) -> bool {
     }
     match need(request) {
         Need::Read(path) | Need::Create(path, _) | Need::Change(_, path) => path.store() == store,
-        Need::List | Need::Uploads(_) => true,
+        Need::List | Need::Uploads(_) | Need::Phone => true,
     }
 }
 
@@ -129,6 +132,11 @@ impl Caller {
             signed.is_ok()
         });
         Self { statements, code: hello.code }
+    }
+
+    /// The devices that the peer's statements name.
+    pub(super) fn devices(&self) -> impl Iterator<Item = DeviceId> + '_ {
+        self.statements.iter().map(|statement| statement.device)
     }
 
     /// What the applied history says of the caller: in the store if one of
@@ -252,6 +260,8 @@ impl Caller {
         let allowed = match need {
             Need::Read(_) | Need::List => true,
             Need::Uploads(uploader) => access.ends_uploads(device, *uploader),
+            // A device is let in before it is registered (§14.2).
+            Need::Phone => access.is_in(device),
             Need::Create(path, _) => access.allows(device, ObjectChange::Create, path),
             Need::Change(change, path) => access.allows(device, *change, path),
         };
@@ -316,7 +326,7 @@ async fn code_allows(
         Need::Change(ObjectChange::Delete, path) => {
             **path == own && maker_gone(served, code).await?
         }
-        Need::Change(..) | Need::List | Need::Uploads(_) => false,
+        Need::Change(..) | Need::List | Need::Uploads(_) | Need::Phone => false,
     })
 }
 

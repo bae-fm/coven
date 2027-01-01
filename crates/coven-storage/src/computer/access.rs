@@ -95,6 +95,10 @@ pub trait ComputerAccess: Send + Sync {
     /// Whether `device`, which is in the store, may make `change` to the
     /// object at `path` (§16.6, §17.10).
     fn allows(&self, device: DeviceId, change: ObjectChange, path: &ObjectPath) -> bool;
+    /// Whether `device` is registered and not gone for good, or a device that
+    /// was registered in its place is (`RelayAgreement.In`): so long the relay
+    /// has this computer's agreement to the phone that it gave (§20.2).
+    fn is_in(&self, device: DeviceId) -> bool;
     /// Whether `device` may end the uploads that `uploader` left (§17.10).
     fn ends_uploads(&self, device: DeviceId, uploader: DeviceId) -> bool;
     /// Read the store's history as far as this computer can. Fails when the

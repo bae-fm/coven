@@ -50,6 +50,10 @@ impl ComputerAccess for KeptAccess {
         history.device_changes(device, change, path, first)
     }
 
+    fn is_in(&self, device: DeviceId) -> bool {
+        self.applied.read().0.keeps_place(device)
+    }
+
     fn ends_uploads(&self, device: DeviceId, uploader: DeviceId) -> bool {
         self.applied.read().0.ends_uploads(device, uploader)
     }

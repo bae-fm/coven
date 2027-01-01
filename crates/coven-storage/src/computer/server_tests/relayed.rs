@@ -21,7 +21,7 @@ struct Household {
     phone: Phone,
 }
 
-fn relayed() -> ServingOptions {
+pub(super) fn relayed() -> ServingOptions {
     ServingOptions { relay: true, ..at(&[HOME], Some(AWAY)) }
 }
 
@@ -32,6 +32,8 @@ impl Household {
         relay.vouch(&mac.keys.public(), VOUCHING, 9_000_000);
         let server = mac.serve_through(relayed(), Some(relay.named())).await.unwrap();
         mac.stands(RelayServing::Open).await;
+        // The Mac knows the phone that vouches.
+        server.served.agreements.give(DEVICE, crate::PhoneId(VOUCHING)).await.unwrap();
         let paths = Paths::new(&[(HOME, addresses.clone()), (AWAY, addresses)]);
         let list = server.serving().unwrap().addresses;
         let phone = Phone::through(&mac, &paths, list, opened, Some(relay.named())).await;
@@ -63,7 +65,7 @@ impl Household {
 
 impl Mac {
     /// Wait until the server shows `status` for the relay.
-    async fn stands(&self, status: impl Into<RelayStatus>) {
+    pub(super) async fn stands(&self, status: impl Into<RelayStatus>) {
         let status = status.into();
         let mut shown = self.relayed.subscribe();
         let heard = within(shown.wait_for(|shown| *shown == Some(status))).await;

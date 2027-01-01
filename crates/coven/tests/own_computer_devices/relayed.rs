@@ -17,12 +17,12 @@ type Shown = (Option<String>, Option<String>, Option<String>, Option<i64>);
 
 /// Ana's Mac with the relay on, a phone that vouches for it, and no address that
 /// leads to it.
-struct Household {
-    computer: Computer,
-    mac: CovenHandle,
-    key: coven_crypto::ComputerKey,
-    relay: Arc<TestRelay>,
-    road: Route,
+pub(super) struct Household {
+    pub(super) computer: Computer,
+    pub(super) mac: CovenHandle,
+    pub(super) key: coven_crypto::ComputerKey,
+    pub(super) relay: Arc<TestRelay>,
+    pub(super) road: Route,
 }
 
 impl Household {
@@ -37,6 +37,15 @@ impl Household {
 
     /// The same, where the store has `lived` before the Mac serves it.
     async fn relayed_after(clock: ClockRef, lived: impl AsyncFnOnce(&CovenHandle)) -> Self {
+        let house = Self::unvouched(clock, lived).await;
+        house.relay.vouch(&house.key, [1; 32], 4_000_000_000);
+        house.road.0.lock().unwrap().addresses = Vec::new();
+        shows(&house.mac, |shown| shown.1.as_deref() == Some("open")).await;
+        house
+    }
+
+    /// Ana's Mac with the relay on, and no phone that vouches for it.
+    pub(super) async fn unvouched(clock: ClockRef, lived: impl AsyncFnOnce(&CovenHandle)) -> Self {
         let (computer, relay, road) = (Computer::kept().await, TestRelay::new(), Route::default());
         let builder = kept_computer::builder(&computer.app).clock(clock).relay(relay.named());
         let mac = builder.open(computer.directory.id(), |_| ()).await.unwrap();
@@ -46,19 +55,17 @@ impl Household {
         else {
             panic!("a computer keeps the store");
         };
-        relay.vouch(&key, [1; 32], 4_000_000_000);
-        road.0.lock().unwrap().addresses = Vec::new();
         road.serve_with(&mac, ServingOptions { relay: true, ..options() }).await;
-        shows(&mac, |shown| shown.1.as_deref() == Some("open")).await;
+        shows(&mac, |shown| shown.1.as_deref() == Some("no_vouch")).await;
         Self { computer, mac, key, relay, road }
     }
 
     /// What opens the store on a device whose app names the relay.
-    fn builder(&self, app: &Coven) -> CovenBuilder {
+    pub(super) fn builder(&self, app: &Coven) -> CovenBuilder {
         self.road.builder(app).relay(self.relay.named())
     }
 
-    async fn close(self, device: Elsewhere) {
+    pub(super) async fn close(self, device: Elsewhere) {
         device.close().await;
         self.mac.close().await.unwrap();
     }
@@ -73,7 +80,7 @@ async fn shows(handle: &CovenHandle, expected: impl Fn(&Shown) -> bool) {
 
 /// The device's connections take `route`, and the relay holds it back in
 /// nothing.
-async fn routed(handle: &CovenHandle, route: &str) {
+pub(super) async fn routed(handle: &CovenHandle, route: &str) {
     shows(handle, |shown| *shown == (Some(route.into()), None, None, None)).await;
 }
 
@@ -108,7 +115,7 @@ coven_foundation::test_cases! {
     a_pairing_works_through_the_relay_alone(Way::Pairs);
 }
 
-/// Ana looks at her Mac ten minutes after the device asked. The Mac has kept the
+/// Ana looks at her Mac five minutes after the device asked. The Mac has kept the
 /// stream of the device, which presented a code: the 30 seconds are for a stream
 /// that presents nothing.
 async fn an_approval_through_the_relay_may_take_its_time(way: Way) {
@@ -118,7 +125,7 @@ async fn an_approval_through_the_relay_may_take_its_time(way: Way) {
     let later = async |_: &Coven, control: &JoinControl| {
         control.parked_from_now().await;
         let tries = house.relay.tries("/device/");
-        for _ in 0..20 {
+        for _ in 0..10 {
             let pings = house.relay.pings();
             clock.advance(Duration::from_secs(30));
             house.relay.until(|relay| relay.pings() > pings).await;

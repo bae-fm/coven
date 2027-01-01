@@ -34,6 +34,8 @@ pub(crate) mod sign_in;
 #[doc(hidden)]
 #[path = "test_support/mod.rs"]
 pub mod test_support;
+#[path = "vouch_record.rs"]
+pub(crate) mod vouch_record;
 
 /// Circle key rotation, member key replacement, provider access and access keys, a cut-off device's accounts, new storage credentials and the credentials' installation for one installation. A facet of `SequenceSync`: it keeps the parts of its owner that it
 /// calls and no state of its own.

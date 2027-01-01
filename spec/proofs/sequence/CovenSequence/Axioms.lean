@@ -779,6 +779,14 @@ import SequenceApply
 #print axioms CovenSequence.ComputerAccess.keeper_never_removed
 #print axioms CovenSequence.ComputerAccess.told_outcome_true
 #print axioms CovenSequence.ComputerAccess.stopped_for_open_claim_is_false
+#print axioms CovenSequence.RelayAgreement.reset_keeps_place
+#print axioms CovenSequence.RelayAgreement.stopped_is_out
+#print axioms CovenSequence.RelayAgreement.agrees_for_a_device_in
+#print axioms CovenSequence.RelayAgreement.withdraws_for_none_in
+#print axioms CovenSequence.RelayAgreement.given_again_keeps
+#print axioms CovenSequence.RelayAgreement.forget_keeps_in
+#print axioms CovenSequence.RelayAgreement.next_list_withdraws
+#print axioms CovenSequence.RelayAgreement.last_agreement_stands
 #print axioms CovenSequence.OperationFailure.step_inv
 #print axioms CovenSequence.OperationFailure.steps_inv
 #print axioms CovenSequence.OperationFailure.running_applied

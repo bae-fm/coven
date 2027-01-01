@@ -60,7 +60,9 @@ device that made its code is gone, and nothing else in the store.
 computer leads to. The relay passes the same encrypted connection. The
 relay learns the computer's public key, the network addresses of both sides, and when
 and how much they send. The relay doesn't learn a name, a member or what the store
-contains, and a byte that it changes ends the connection. The relay can refuse and cut
+contains, and a byte that it changes ends the connection. Of a phone that vouches for
+the computer, the relay also learns the key that the phone enrolled, with its maker's
+attestation, and for which computers it vouches. The relay can refuse and cut
 connections. Coven connects to no relay unless the app names one.
 
 **What a dishonest computer could do.** A dishonest computer can withhold or delete the

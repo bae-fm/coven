@@ -2,11 +2,11 @@
 //! computer tells (Appendix E.13): a restart, a reset and a restore in place
 //! go on from its number.
 
+use crate::computer::kept_json::{self, KeptJson};
 use crate::computer::AddressList;
 use crate::providers::own_computer_error;
-use crate::transfer::with_cleanup;
 use crate::{StorageError, StorageFailure};
-use coven_foundation::files::{KeptStorage, KeptStorageError};
+use coven_foundation::files::KeptStorage;
 use coven_foundation::id_source::IdSourceRef;
 use coven_foundation::task::blocking_completing;
 
@@ -46,7 +46,7 @@ pub(super) async fn numbered(
             }
         }
         if saved.as_ref() != Some(&list) {
-            write(&storage, &staged, &list)?;
+            kept_json::write(&storage, &staged, NAME, &list)?;
             tracing::info!(number = list.number(), "this computer saved its address list");
         }
         Ok(list)
@@ -58,26 +58,9 @@ pub(super) async fn numbered(
 /// The saved list. One that can't be read is a failure: it shows a damaged
 /// folder, which the person hears of.
 pub(crate) fn saved_addresses(storage: &KeptStorage) -> Result<Option<AddressList>, StorageError> {
-    let Some(file) = storage.with_files(|files| files.open(NAME))? else {
-        return Ok(None);
-    };
-    let damaged = |source: Box<dyn std::error::Error + Send + Sync>| {
-        own_computer_error(StorageFailure::Protocol, source)
-    };
-    if file.size() > LONGEST {
-        return Err(damaged("the computer's address list is longer than any is".into()));
+    match kept_json::read(storage, NAME, LONGEST)? {
+        KeptJson::Missing => Ok(None),
+        KeptJson::Read(list) => Ok(Some(list)),
+        KeptJson::Damaged(error) => Err(own_computer_error(StorageFailure::Protocol, error)),
     }
-    let bytes = file.read_at(0, file.size() as usize).map_err(KeptStorageError::Read)?;
-    serde_json::from_slice(&bytes).map(Some).map_err(|error| damaged(error.into()))
-}
-
-fn write(storage: &KeptStorage, staged: &str, list: &AddressList) -> Result<(), StorageError> {
-    let bytes = serde_json::to_vec(list)
-        .map_err(|error| own_computer_error(StorageFailure::Encoding, error))?;
-    let file = storage.with_files(|files| files.stage(staged))?;
-    let written = storage.write_at(&file, 0, &bytes).and_then(|()| storage.flush_file(&file));
-    if let Err(error) = written {
-        return with_cleanup(Err(error.into()), file.discard().map_err(StorageError::from));
-    }
-    Ok(storage.with_files(|files| files.publish_over(file, NAME))?)
 }

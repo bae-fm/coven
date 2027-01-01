@@ -1,11 +1,11 @@
 //! How what a builder makes reaches another computer that keeps the store
 //! (§20.2): the app's finder and relay, which each open store and each call that
-//! has none yet uses, and the way of one such call.
+//! has none yet uses, the phone's key at the relay, and the way of one such call.
 
 use super::*;
 use coven_foundation::network_watch::NetworkWatch;
 use coven_foundation::task::{spawn_owned, OwnedTask};
-use coven_storage::{ComputerFinder, ComputerReach, ConnectionCredentials, Relay};
+use coven_storage::{ComputerFinder, ComputerReach, ConnectionCredentials, Relay, VouchingKey};
 
 impl CovenBuilder {
     /// How this device finds a computer that keeps the store on the local
@@ -26,6 +26,17 @@ impl CovenBuilder {
     /// never use it, nor does a read-only handle.
     pub fn relay(mut self, relay: Relay) -> Self {
         self.relay = Some(relay);
+        self
+    }
+
+    /// The key with which this phone vouches at the relay for the computer that
+    /// keeps the store this builder opens (§20.2). One key serves each store on the
+    /// phone, so an app gives the same one to each. Coven asks for the vouch and
+    /// renews it by itself. Without it, or without [`Self::relay`], the phone
+    /// vouches for no computer, and the relay carries its connections while
+    /// another phone does.
+    pub fn vouching_key(mut self, key: Arc<dyn VouchingKey>) -> Self {
+        self.vouching_key = Some(key);
         self
     }
 

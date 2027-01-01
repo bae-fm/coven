@@ -51,6 +51,8 @@ pub struct CovenBuilder {
     /// The relay between a store's devices and the computer that keeps it,
     /// where the app names one.
     relay: Option<coven_storage::Relay>,
+    /// The phone's key at that relay, where the app keeps one.
+    vouching_key: Option<Arc<dyn coven_storage::VouchingKey>>,
     oauth: Option<OAuthClients>,
     presenter: Option<Arc<dyn OAuthPresenter>>,
     /// The latest sign-in, held for this session until bootstrap or setup
@@ -154,6 +156,7 @@ impl CovenBuilder {
             network,
             finder: None,
             relay: None,
+            vouching_key: None,
             keys: SessionSource::Configured(CustodyChoice::Keyring),
             identity: SessionSource::Configured(CustodyChoice::Keyring),
             sqlite: SqliteSettings::default(),
@@ -637,6 +640,7 @@ impl CovenBuilder {
             network,
             finder: self.finder,
             relay: self.relay,
+            vouching_key: self.vouching_key,
             device: settings.device_id,
             keys,
             identity,
@@ -680,6 +684,8 @@ pub(crate) struct OpeningOwners {
     finder: Option<Arc<dyn coven_storage::ComputerFinder>>,
     /// The relay that the app named.
     relay: Option<coven_storage::Relay>,
+    /// The phone's key at that relay, where the app keeps one.
+    vouching_key: Option<Arc<dyn coven_storage::VouchingKey>>,
     keychain: Arc<StoreKeychain>,
     /// The person's entries, deleted when they leave the store (§14.1).
     person: Arc<PersonEntries>,
