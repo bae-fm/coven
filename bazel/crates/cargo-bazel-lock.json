@@ -1,5 +1,5 @@
 {
-  "checksum": "34af7a4178e48f35c8b6499f1b16bcf2bd33a7759e111f71cdd37b910950db79",
+  "checksum": "ec7b1d92221efc99e3ca16fac4a6e9ce04cb7ace4a332268f8f2dbfff33c7075",
   "conditions": {
     "aarch64-apple-darwin": [
       "aarch64-apple-darwin"
@@ -3515,8 +3515,8 @@
                 "target": "yoke"
               },
               {
-                "alias": "zbus_utils_6_2_1",
-                "id": "zbus_utils 6.2.1",
+                "alias": "zbus_utils_6_3_0",
+                "id": "zbus_utils 6.3.0",
                 "target": "zbus_utils"
               },
               {
@@ -5659,8 +5659,8 @@
                 "target": "yoke"
               },
               {
-                "alias": "zbus_utils_6_2_1",
-                "id": "zbus_utils 6.2.1",
+                "alias": "zbus_utils_6_3_0",
+                "id": "zbus_utils 6.3.0",
                 "target": "zbus_utils"
               },
               {
@@ -6836,8 +6836,8 @@
                 "target": "yoke"
               },
               {
-                "alias": "zbus_6_11_0",
-                "id": "zbus 6.11.0",
+                "alias": "zbus_6_12_0",
+                "id": "zbus 6.12.0",
                 "target": "zbus"
               },
               {
@@ -6846,8 +6846,8 @@
                 "target": "zbus_secret_service_keyring_store"
               },
               {
-                "alias": "zbus_utils_6_2_1",
-                "id": "zbus_utils 6.2.1",
+                "alias": "zbus_utils_6_3_0",
+                "id": "zbus_utils 6.3.0",
                 "target": "zbus_utils"
               },
               {
@@ -6999,8 +6999,8 @@
                 "target": "yoke_derive"
               },
               {
-                "alias": "zbus_macros_6_11_0",
-                "id": "zbus_macros 6.11.0",
+                "alias": "zbus_macros_6_12_0",
+                "id": "zbus_macros 6.12.0",
                 "target": "zbus_macros"
               },
               {
@@ -7091,8 +7091,8 @@
                 "target": "yoke_derive"
               },
               {
-                "alias": "zbus_macros_6_11_0",
-                "id": "zbus_macros 6.11.0",
+                "alias": "zbus_macros_6_12_0",
+                "id": "zbus_macros 6.12.0",
                 "target": "zbus_macros"
               },
               {
@@ -7183,8 +7183,8 @@
                 "target": "yoke_derive"
               },
               {
-                "alias": "zbus_macros_6_11_0",
-                "id": "zbus_macros 6.11.0",
+                "alias": "zbus_macros_6_12_0",
+                "id": "zbus_macros 6.12.0",
                 "target": "zbus_macros"
               },
               {
@@ -14933,7 +14933,7 @@
             "target": "sha2"
           },
           {
-            "id": "zbus 6.11.0",
+            "id": "zbus 6.12.0",
             "target": "zbus"
           },
           {
@@ -20335,7 +20335,7 @@
       ],
       "version": "0.8.4"
     },
-    "zbus 6.11.0": {
+    "zbus 6.12.0": {
       "common_attrs": {
         "crate_features": [
           "comms",
@@ -20386,7 +20386,7 @@
             "target": "winnow"
           },
           {
-            "id": "zbus_utils 6.2.1",
+            "id": "zbus_utils 6.3.0",
             "target": "zbus_utils"
           },
           {
@@ -20413,7 +20413,7 @@
             "target": "serde_repr"
           },
           {
-            "id": "zbus_macros 6.11.0",
+            "id": "zbus_macros 6.12.0",
             "target": "zbus_macros"
           }
         ]
@@ -20428,8 +20428,8 @@
       "package_url": "https://github.com/z-galaxy/zbus/",
       "repository": {
         "Http": {
-          "sha256": "8be2b504253f0d71dd7b6ac3c8e192b8074715b8a1ab368be6701223a8f35788",
-          "url": "https://static.crates.io/crates/zbus/6.11.0/download"
+          "sha256": "fd203c4e2f4b1ab4d0f23aa334d6efccbddb6d2b749602c57cf8a851a8fdc28f",
+          "url": "https://static.crates.io/crates/zbus/6.12.0/download"
         }
       },
       "targets": [
@@ -20440,7 +20440,7 @@
           }
         }
       ],
-      "version": "6.11.0"
+      "version": "6.12.0"
     },
     "zbus-secret-service-keyring-store 2.0.0": {
       "common_attrs": {
@@ -20459,7 +20459,7 @@
             "target": "secret_service"
           },
           {
-            "id": "zbus 6.11.0",
+            "id": "zbus 6.12.0",
             "target": "zbus"
           }
         ],
@@ -20490,7 +20490,7 @@
       ],
       "version": "2.0.0"
     },
-    "zbus_macros 6.11.0": {
+    "zbus_macros 6.12.0": {
       "common_attrs": {
         "crate_features": [
           "comms",
@@ -20510,7 +20510,7 @@
             "target": "syn"
           },
           {
-            "id": "zbus_utils 6.2.1",
+            "id": "zbus_utils 6.3.0",
             "target": "zbus_utils"
           }
         ],
@@ -20526,8 +20526,8 @@
       "package_url": "https://github.com/z-galaxy/zbus/",
       "repository": {
         "Http": {
-          "sha256": "18e51f77d7cf7051b9b5857d3e9b96f441b6465aa7b32c50010ee87b67b9b404",
-          "url": "https://static.crates.io/crates/zbus_macros/6.11.0/download"
+          "sha256": "bb4adef236520c0d218d9fa3bb383b48298a1b7e4985adca4c1645abf30065c5",
+          "url": "https://static.crates.io/crates/zbus_macros/6.12.0/download"
         }
       },
       "targets": [
@@ -20538,9 +20538,9 @@
           }
         }
       ],
-      "version": "6.11.0"
+      "version": "6.12.0"
     },
-    "zbus_utils 6.2.1": {
+    "zbus_utils 6.3.0": {
       "common_attrs": {
         "crate_features": [
           "codegen",
@@ -20580,8 +20580,8 @@
       "package_url": "https://github.com/z-galaxy/zbus/",
       "repository": {
         "Http": {
-          "sha256": "a7e8e49bed430910cae6500b5908ba2ed2cecdcf7a1a545a28cf0b7b31bc7434",
-          "url": "https://static.crates.io/crates/zbus_utils/6.2.1/download"
+          "sha256": "3cdf7a966acbc1cdf6692f6c11bab4d3a014a0048f5c7bdd35cfe31a2be7c7b4",
+          "url": "https://static.crates.io/crates/zbus_utils/6.3.0/download"
         }
       },
       "targets": [
@@ -20592,7 +20592,7 @@
           }
         }
       ],
-      "version": "6.2.1"
+      "version": "6.3.0"
     },
     "zcheapstr 1.4.0": {
       "common_attrs": {
@@ -21687,10 +21687,10 @@
     "x25519-dalek 3.0.0",
     "yoke 0.8.4",
     "yoke-derive 0.8.4",
-    "zbus 6.11.0",
+    "zbus 6.12.0",
     "zbus-secret-service-keyring-store 2.0.0",
-    "zbus_macros 6.11.0",
-    "zbus_utils 6.2.1",
+    "zbus_macros 6.12.0",
+    "zbus_utils 6.3.0",
     "zcheapstr 1.4.0",
     "zerocopy 0.8.59",
     "zerofrom 0.1.8",

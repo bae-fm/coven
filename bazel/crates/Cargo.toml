@@ -251,8 +251,8 @@ writeable-0_6_4 = { package = "writeable", version = "=0.6.4", default-features 
 x25519-dalek-3_0_0 = { package = "x25519-dalek", version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
 yoke-0_8_4 = { package = "yoke", version = "=0.8.4", default-features = false, features = ["alloc", "derive", "zerofrom"] }
 yoke-derive-0_8_4 = { package = "yoke-derive", version = "=0.8.4", default-features = false }
-zbus_macros-6_11_0 = { package = "zbus_macros", version = "=6.11.0", default-features = false, features = ["comms", "proxy"] }
-zbus_utils-6_2_1 = { package = "zbus_utils", version = "=6.2.1", default-features = true, features = ["codegen"] }
+zbus_macros-6_12_0 = { package = "zbus_macros", version = "=6.12.0", default-features = false, features = ["comms", "proxy"] }
+zbus_utils-6_3_0 = { package = "zbus_utils", version = "=6.3.0", default-features = true, features = ["codegen"] }
 zerocopy-0_8_59 = { package = "zerocopy", version = "=0.8.59", default-features = false, features = ["simd"] }
 zerofrom-0_1_8 = { package = "zerofrom", version = "=0.1.8", default-features = false, features = ["alloc", "derive"] }
 zerofrom-derive-0_1_8 = { package = "zerofrom-derive", version = "=0.1.8", default-features = false }
@@ -701,8 +701,8 @@ writeable-0_6_4 = { package = "writeable", version = "=0.6.4", default-features 
 x25519-dalek-3_0_0 = { package = "x25519-dalek", version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
 yoke-0_8_4 = { package = "yoke", version = "=0.8.4", default-features = false, features = ["alloc", "derive", "zerofrom"] }
 yoke-derive-0_8_4 = { package = "yoke-derive", version = "=0.8.4", default-features = false }
-zbus_macros-6_11_0 = { package = "zbus_macros", version = "=6.11.0", default-features = false, features = ["comms", "proxy"] }
-zbus_utils-6_2_1 = { package = "zbus_utils", version = "=6.2.1", default-features = true, features = ["codegen"] }
+zbus_macros-6_12_0 = { package = "zbus_macros", version = "=6.12.0", default-features = false, features = ["comms", "proxy"] }
+zbus_utils-6_3_0 = { package = "zbus_utils", version = "=6.3.0", default-features = true, features = ["codegen"] }
 zerocopy-0_8_59 = { package = "zerocopy", version = "=0.8.59", default-features = false, features = ["simd"] }
 zerofrom-0_1_8 = { package = "zerofrom", version = "=0.1.8", default-features = false, features = ["alloc", "derive"] }
 zerofrom-derive-0_1_8 = { package = "zerofrom-derive", version = "=0.1.8", default-features = false }
@@ -956,10 +956,10 @@ writeable-0_6_4 = { package = "writeable", version = "=0.6.4", default-features 
 x25519-dalek-3_0_0 = { package = "x25519-dalek", version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
 yoke-0_8_4 = { package = "yoke", version = "=0.8.4", default-features = false, features = ["alloc", "derive", "zerofrom"] }
 yoke-derive-0_8_4 = { package = "yoke-derive", version = "=0.8.4", default-features = false }
-zbus-6_11_0 = { package = "zbus", version = "=6.11.0", default-features = false, features = ["comms", "core", "default-rt", "proxy", "tracing"] }
+zbus-6_12_0 = { package = "zbus", version = "=6.12.0", default-features = false, features = ["comms", "core", "default-rt", "proxy", "tracing"] }
 zbus-secret-service-keyring-store-2_0_0 = { package = "zbus-secret-service-keyring-store", version = "=2.0.0", default-features = true, features = ["crypto-rust", "rt-default"] }
-zbus_macros-6_11_0 = { package = "zbus_macros", version = "=6.11.0", default-features = false, features = ["comms", "proxy"] }
-zbus_utils-6_2_1 = { package = "zbus_utils", version = "=6.2.1", default-features = true, features = ["codegen"] }
+zbus_macros-6_12_0 = { package = "zbus_macros", version = "=6.12.0", default-features = false, features = ["comms", "proxy"] }
+zbus_utils-6_3_0 = { package = "zbus_utils", version = "=6.3.0", default-features = true, features = ["codegen"] }
 zcheapstr-1_4_0 = { package = "zcheapstr", version = "=1.4.0", default-features = true, features = ["serde"] }
 zerocopy-0_8_59 = { package = "zerocopy", version = "=0.8.59", default-features = false, features = ["simd"] }
 zerofrom-0_1_8 = { package = "zerofrom", version = "=0.1.8", default-features = false, features = ["alloc", "derive"] }
