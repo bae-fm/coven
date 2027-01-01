@@ -2,6 +2,7 @@
 
 use super::*;
 use coven_foundation::files::KeptStorage;
+use coven_storage::{OwnComputerAccess, StorageCredentials};
 
 impl CovenBuilder {
     /// Opens the store for reading only, alongside a handle that has it open.
@@ -10,6 +11,9 @@ impl CovenBuilder {
     /// that holds no coven tables, or whose indexes were built with
     /// other versions of the app's collations and functions.
     /// File reads connect using saved settings and custody credentials when present.
+    /// When another computer keeps the store, opening also unlocks the member's
+    /// identity, which signs this device's statement to that computer (§20.2).
+    /// With other storage it leaves the identity's custody locked.
     pub async fn open_read_only(
         mut self,
         store: StoreId,
@@ -37,15 +41,23 @@ impl CovenBuilder {
         let bugs = directory.bugs().clone();
         let (credentials, data, location, identity) =
             crate::task::blocking_completing("read the saved credentials", bugs, move || {
-                let identity = Self::make_session(
-                    self.identity,
-                    &in_directory,
-                    store,
-                    Arc::new(StoreKeychain::new(self.keychain.clone(), store)),
-                )?;
                 let credentials =
-                    device_credentials(self.keychain.clone(), store, in_directory, oauth);
+                    device_credentials(self.keychain.clone(), store, in_directory.clone(), oauth);
                 let data = credentials.connection()?;
+                // A computer elsewhere that keeps the store hears this
+                // member's statement. No other storage needs the identity, so
+                // its custody stays locked.
+                let identity = match data.as_ref().map(|data| &data.credentials) {
+                    Some(StorageCredentials::OwnComputer(OwnComputerAccess::Elsewhere(_))) => {
+                        Some(Self::make_session(
+                            self.identity,
+                            &in_directory,
+                            store,
+                            Arc::new(StoreKeychain::new(self.keychain.clone(), store)),
+                        )?)
+                    }
+                    _ => None,
+                };
                 let location = credentials.location()?;
                 Ok::<_, SyncError>((credentials, data, location, identity))
             })
@@ -63,7 +75,7 @@ impl CovenBuilder {
                     store,
                     device,
                     data.location.clone(),
-                    Some(identity),
+                    identity,
                 );
                 let storage = connector
                     .connect(

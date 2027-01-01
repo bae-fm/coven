@@ -3214,6 +3214,9 @@ impl CovenBuilder {
     /// It runs no migration and refuses a database whose schema is newer than
     /// its migrations, that holds no coven tables, or whose indexes were built with other versions of the app's collations and functions.
     /// File reads use saved storage settings and custody credentials when present.
+    /// When another computer keeps the store, opening also unlocks the member's
+    /// identity, which signs this device's statement to that computer (§20.2).
+    /// With other storage it leaves the identity's custody locked.
     /// A store whose replacement or deletion is unfinished is refused, as
     /// `open` refuses it.
     pub async fn open_read_only(self, store: StoreId) -> Result<CovenReadHandle, ReadOnlyOpenError>;

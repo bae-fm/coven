@@ -231,6 +231,26 @@ async fn a_restored_device_syncs_with_the_keeping_computer() {
     mac.close().await.unwrap();
 }
 
+/// A widget on Ana's phone opens Household for reading only and reads a photo
+/// from her Mac, which hears who asks.
+#[tokio::test]
+async fn a_read_only_handle_reads_from_the_keeping_computer() {
+    let (computer, mac, route) = serving().await;
+    let phone = Elsewhere::restored(&mac, &route).await;
+    let beach = photo(&mac, "beach", vec![7; 3000]).await;
+    stored(&mac, &beach).await;
+    wait_for_sent(&mac).await;
+    passed(&phone.handle).await;
+    let store = computer.directory.id();
+    let reader = route.builder(&phone.app).open_read_only(store).await.unwrap();
+    let file = phone.handle.file_ref(beach.id()).await.unwrap();
+    let lease = FileLease::for_test().await;
+    assert_eq!(reader.read_file(&file, &lease).await.unwrap(), vec![7; 3000]);
+    reader.close().await.unwrap();
+    phone.close().await;
+    mac.close().await.unwrap();
+}
+
 /// Ben joins with an invite from Ana's Mac, and both devices read what the
 /// other adds.
 #[tokio::test]
