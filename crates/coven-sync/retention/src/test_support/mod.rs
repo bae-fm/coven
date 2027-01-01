@@ -7,7 +7,7 @@ use crate::Retention;
 use coven_crypto::{MemberIdentity, StoreKeyring};
 use coven_database::OperationId;
 use coven_format::admin::{MemberRole, StoreChange};
-use coven_storage::test_utils::MemoryStorage;
+use coven_storage::{test_utils::MemoryStorage, ObjectPath, Storage};
 use coven_sync_base::{SequenceStatus, SyncError};
 use coven_sync_history::Session;
 use coven_sync_operations::test_support::{admission, OperationsDevice, OperationsGroup};
@@ -225,9 +225,12 @@ impl RetentionDevice {
     }
 }
 
-/// Check that a pass of `device`'s part, with nothing new to do, makes two
-/// requests, moves no bytes, decodes nothing and commits nothing.
+/// Check that a pass of `device`'s part, with nothing new to do under a floor
+/// it has read, makes two requests, receives the floor pointer's bytes and no
+/// others, sends none, decodes nothing and commits nothing.
 pub async fn assert_idle_work(device: &RetentionDevice) {
+    let floor = ObjectPath::floor(device.history.store());
+    let pointer = device.storage.status(&floor).await.unwrap().expect("storage holds a floor");
     let requests = device.storage.request_count();
     let received: usize = device.storage.received_buffers().await.iter().sum();
     let transferred = device.storage.transferred().await;
@@ -238,7 +241,8 @@ pub async fn assert_idle_work(device: &RetentionDevice) {
         SequenceStatus::Synced { .. }
     ));
     assert_eq!(device.storage.request_count() - requests, 2);
-    assert_eq!(device.storage.received_buffers().await.iter().sum::<usize>(), received);
+    let received_since = device.storage.received_buffers().await.iter().sum::<usize>() - received;
+    assert_eq!(received_since as u64, pointer.size);
     assert_eq!(device.storage.transferred().await, transferred);
     assert_eq!(counter.take(), coven_foundation::test_work::Counts::default());
     assert_eq!(device.work.take().commits, 0);
