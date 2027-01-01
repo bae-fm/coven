@@ -270,9 +270,13 @@ names.
 A statement names the column when the fragment's own SQL names it outside the
 result column that returns it, as in its own `ORDER BY`, or when a
 statement that spreads the fragment names it, as `alias.column` of the
-spread's alias or as a bare name. A fragment that returns a spread's columns
-with `alias.*` or `*` returns the column too, so a statement that names it of
-that fragment names it. Some spreads hand on their columns with no name:
+spread's alias or as a bare name. A read with a choice (section 5) has a
+statement for each variant of the choice, and each statement names its
+variant's column where the read writes the choice's marker. So `ranked.{sort}`
+names the column that each variant of `sort` gives. A fragment that returns a
+spread's columns with `alias.*` or `*` returns the column too, so a statement
+that names it of that fragment names it. Some spreads hand on their columns with
+no name:
 
 - A spread that stands as a value, such as `SET number = @issues::NextNumber`
   or `json(@labels::IssueLabels(parent: i))`, gives its column by its place, and so
@@ -1913,8 +1917,10 @@ When everything passes, it returns:
 - each `fragment!`, `read!` and `write!` call it compiled, in the order the walk
   finds them: which macro it is,
   its name, its location, its SQL as its author wrote it, with the spreads in
-  place, and the tables and views its own SQL reads. The reads are the names
-  after FROM and JOIN at any depth, lowercase, with a schema's prefix dropped.
+  place, the SQL of each variant of a read's choice, with the spreads in place,
+  which is empty for a call with no choice, and the tables and views its own SQL
+  reads. The reads are the names after FROM and JOIN at any depth, lowercase,
+  with a schema's prefix dropped.
   They leave out the call's own CTEs and relations, table-valued functions,
   what the fragments it spreads read and the table that a write's INSERT, UPDATE
   or DELETE changes, so a tool that checks which tables a crate's calls read

@@ -149,7 +149,14 @@ pub fn compile_crate(input: Input<'_>) -> Result<Output, Vec<CompileError>> {
                         writes.insert(position, write);
                     }
                 }
-                let report = CompiledCall::of(call, header, path, compiled.reads, compiled.spreads);
+                let report = CompiledCall::of(
+                    call,
+                    header,
+                    path,
+                    compiled.variant_sql,
+                    compiled.reads,
+                    compiled.spreads,
+                );
                 reported.insert(position, report);
             }
             Err(error) => {

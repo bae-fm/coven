@@ -168,6 +168,56 @@ fn a_statement_names_a_column_through_a_fragment_that_passes_it_on() {
     assert!(unread(&[people, tracker.manifest]).is_empty());
 }
 
+/// A crate whose fragment `Listed` has three columns for SQL alone, and whose
+/// read `InOrder` runs `sql`. The read's choice `order` picks two of them.
+fn listed_in_order(sql: &str) -> String {
+    format!(
+        r##"
+sqlive_compose::choice!(IssueOrder {{ Title = by_title, Number = by_number }});
+sqlive_compose::fragment!(Listed {{ by_title: sql, by_number: sql, by_author: sql }}, r#"
+    SELECT i.id, i.title AS by_title, i.number AS by_number, i.author_id AS by_author
+    FROM issues AS i
+"#);
+sqlive_compose::read!(InOrder(order: crate::IssueOrder), r#"{sql}"#);
+"##
+    )
+}
+
+/// The message of `Listed`'s column that no variant of `InOrder`'s choice
+/// picks.
+const BY_AUTHOR_UNREAD: &str = "src/lib.rs:3:1: tracker::Listed declares by_author for SQL alone, and no statement names it: remove the column, or give it a field";
+
+#[test]
+fn a_read_with_a_choice_reports_the_sql_of_each_variant() {
+    let lib =
+        listed_in_order("SELECT listed.id FROM @crate::Listed AS listed ORDER BY listed.{order}");
+    let calls = compile_lib(&lib).unwrap().calls;
+    assert!(calls[0].variant_sql.is_empty());
+    assert_eq!(
+        calls[1].variant_sql,
+        [
+            "SELECT listed.id FROM @crate::Listed AS listed ORDER BY listed.by_title",
+            "SELECT listed.id FROM @crate::Listed AS listed ORDER BY listed.by_number",
+        ]
+    );
+}
+
+#[test]
+fn a_choices_marker_names_the_column_of_each_variant() {
+    let lib =
+        listed_in_order("SELECT listed.id FROM @crate::Listed AS listed ORDER BY listed.{order}");
+    assert_eq!(unread_in(&lib), [BY_AUTHOR_UNREAD]);
+}
+
+#[test]
+fn a_choices_marker_names_the_column_of_each_variant_through_a_cte() {
+    let lib = listed_in_order(
+        "WITH picks AS (SELECT picked.* FROM @crate::Listed AS picked)
+         SELECT pick.id FROM picks AS pick ORDER BY pick.{order}",
+    );
+    assert_eq!(unread_in(&lib), [BY_AUTHOR_UNREAD]);
+}
+
 #[test]
 fn a_column_of_the_same_name_of_another_spread_names_nothing() {
     let people = people();

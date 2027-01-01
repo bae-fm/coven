@@ -72,6 +72,9 @@ pub(crate) struct Compiled {
     pub(crate) reads: BTreeSet<String>,
     /// Each spread the call's own SQL writes.
     pub(crate) spreads: Vec<ReportedSpread>,
+    /// The call's own SQL under each variant of its choice, with its spreads
+    /// in place: empty for a call with no choice.
+    pub(crate) variant_sql: Vec<String>,
     /// The record the call declares, typed.
     pub(crate) record: Option<Resolved>,
     /// The statements of a read, or a write's one, which its crate's list of
@@ -144,6 +147,7 @@ pub(crate) fn compile(
             warnings,
             reads: own_reads(header),
             spreads,
+            variant_sql: Vec::new(),
             record: None,
             statements: Vec::new(),
         }
@@ -172,7 +176,7 @@ fn compile_read(
     header: &Header,
     statements: Statements,
 ) -> Result<Compiled, CompileError> {
-    let (statements, fields, warnings, reads, spreads) = match statements {
+    let (statements, fields, warnings, reads, spreads, variant_sql) = match statements {
         Statements::One => {
             let (query, warnings, spreads) =
                 compile_query(context, call, header, &Edited::whole(header))?;
@@ -180,12 +184,13 @@ fn compile_read(
                 unreachable!("a read compiles to a read");
             };
             let statements = ReadStatements::One { sql, footprint };
-            (statements, fields, warnings, own_reads(header), spreads)
+            (statements, fields, warnings, own_reads(header), spreads, Vec::new())
         }
         Statements::Chosen { parameter, variants } => {
             let compiled = compile_variants(context, call, header, &parameter, variants)?;
-            let Variants { statements, fields, warnings, reads, spreads } = compiled;
-            (ReadStatements::Chosen { parameter, statements }, fields, warnings, reads, spreads)
+            let Variants { statements, fields, warnings, reads, spreads, sql } = compiled;
+            let statements = ReadStatements::Chosen { parameter, statements };
+            (statements, fields, warnings, reads, spreads, sql)
         }
     };
     let code = generate::read(header, &statements, &fields, call.exported, context.macros);
@@ -197,7 +202,7 @@ fn compile_read(
             .map(|one| DeclaredStatement { variant: Some(one.variant), sql: one.sql })
             .collect(),
     };
-    Ok(Compiled { product, warnings, reads, spreads, record: None, statements })
+    Ok(Compiled { product, warnings, reads, spreads, variant_sql, record: None, statements })
 }
 
 /// What the variants of a read's choice compile to.
@@ -212,6 +217,9 @@ struct Variants {
     /// The spreads of the first variant's statement, which every variant's
     /// statement writes, since a choice edits no spread.
     spreads: Vec<ReportedSpread>,
+    /// Each variant's own SQL, with its spreads in place, in the choice's
+    /// order.
+    sql: Vec<String>,
 }
 
 /// Compile the read `call`, whose header is `header`, once for each of
@@ -235,6 +243,7 @@ fn compile_variants(
     let mut warnings: Vec<Warning> = Vec::new();
     let mut reads = BTreeSet::new();
     let mut spreads = Vec::new();
+    let mut variant_sql = Vec::new();
     for (variant, edited) in variants {
         let label = parameter.label(&variant);
         let under = |error: CompileError| match error {
@@ -267,10 +276,11 @@ fn compile_variants(
             merge_warning(&mut warnings, warning, label.clone());
         }
         reads.extend(own_reads(&edited.header));
+        variant_sql.push(edited.header.sql);
         statements.push(VariantStatement { variant, sql, footprint });
     }
     let (fields, _) = first.expect("a choice lists at least one variant");
-    Ok(Variants { statements, fields, warnings, reads, spreads })
+    Ok(Variants { statements, fields, warnings, reads, spreads, sql: variant_sql })
 }
 
 /// Add `warning`, which a read's statement gives under the choice's value
@@ -549,6 +559,7 @@ fn compile_write(
         warnings: Vec::new(),
         reads: own_reads(header),
         spreads: reported(&expansion),
+        variant_sql: Vec::new(),
         record: None,
         statements,
     })

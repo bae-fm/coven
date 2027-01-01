@@ -26,6 +26,10 @@ pub struct CompiledCall {
     pub location: Location,
     /// The call's SQL as its author wrote it, with its spreads in place.
     pub sql: String,
+    /// The SQL of each variant of a read's choice, in the choice's order, with
+    /// its spreads in place and the variant's column for each marker: empty
+    /// for a call with no choice.
+    pub variant_sql: Vec<String>,
     /// The tables and views the call's own SQL reads by name in FROM and
     /// JOIN, lowercase, at any depth, with a schema's prefix dropped. It
     /// leaves out the call's own CTEs, its relations, its table-valued
@@ -54,11 +58,13 @@ pub struct ReportedSpread {
 
 impl CompiledCall {
     /// The report of `call`, whose header is `header` and whose path is
-    /// `path`, whose own SQL reads `reads` and writes `spreads`.
+    /// `path`, whose SQL under each variant of its choice is `variant_sql`, and
+    /// whose own SQL reads `reads` and writes `spreads`.
     pub(crate) fn of(
         call: &Call,
         header: &Header,
         path: String,
+        variant_sql: Vec<String>,
         reads: BTreeSet<String>,
         spreads: Vec<ReportedSpread>,
     ) -> Self {
@@ -75,9 +81,20 @@ impl CompiledCall {
             path,
             location: call.location.clone(),
             sql: header.sql.clone(),
+            variant_sql,
             reads,
             spreads,
             sql_alone,
+        }
+    }
+
+    /// The call's own SQL as its statements run it, with its spreads in place:
+    /// one text for each variant of its choice, or `sql` for a call with none.
+    fn statement_sql(&self) -> &[String] {
+        if self.variant_sql.is_empty() {
+            std::slice::from_ref(&self.sql)
+        } else {
+            &self.variant_sql
         }
     }
 }
@@ -116,8 +133,10 @@ impl fmt::Display for UnreadSqlColumn {
 /// A statement names a fragment's column when the fragment's own SQL names
 /// it outside the result column that returns it, or when a statement that
 /// spreads the fragment names it, qualified by the spread's alias or bare. A
-/// fragment that returns a spread's columns with `alias.*` or `*` returns the
-/// column too, and a statement that names it of that fragment names it.
+/// read with a choice has a statement for each variant, which names the
+/// variant's column where the read writes the choice's marker. A fragment that
+/// returns a spread's columns with `alias.*` or `*` returns the column too, and
+/// a statement that names it of that fragment names it.
 pub fn unread_sql_columns(manifests: &[String]) -> Result<Vec<UnreadSqlColumn>, CompileError> {
     let mut calls = Vec::new();
     for text in manifests {
@@ -166,16 +185,17 @@ fn named(
             if !spread.in_from {
                 return true;
             }
-            let tokens = lex::tokens(&call.sql);
             let alias = spread.alias.as_deref();
-            if names_of_spread(&call.sql, &tokens, alias, column) {
-                return true;
-            }
-            if passed_on_names(&call.sql, &tokens, alias, column) {
+            let statement_names = call.statement_sql().iter().any(|sql| {
+                let tokens = lex::tokens(sql);
+                names_of_spread(sql, &tokens, alias, column)
+                    || passed_on_names(sql, &tokens, alias, column)
+            });
+            if statement_names {
                 return true;
             }
             let passes_on = call.kind == CallKind::Fragment
-                && selects_all_of(&core::outline(&call.sql, &tokens), alias);
+                && selects_all_of(&core::outline(&call.sql, &lex::tokens(&call.sql)), alias);
             if passes_on && named(calls, call, column, seen) {
                 return true;
             }
