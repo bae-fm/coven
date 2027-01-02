@@ -21,8 +21,6 @@ mod records;
 mod roster;
 mod uploads;
 
-#[cfg(test)]
-mod fixture;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_utils;
 
@@ -33,3 +31,7 @@ pub use coven_foundation::id_source::StoreId;
 pub use host::{BucketRequest, BucketResponse, Host, RecordChange, Region};
 pub use library::{Library, ServiceSettings};
 pub use uploads::{part_count, part_size, NotTidied};
+
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;

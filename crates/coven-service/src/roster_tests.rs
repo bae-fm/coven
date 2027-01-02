@@ -1,5 +1,5 @@
 use super::*;
-use crate::fixture::{Device as Person, STORE};
+use crate::tests::{Device as Person, STORE};
 use coven_crypto::MemberKeys;
 use coven_foundation::id_source::{InviteId, ObjectId};
 use uuid::Uuid;

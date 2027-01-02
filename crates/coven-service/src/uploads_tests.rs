@@ -1,8 +1,8 @@
 use super::*;
 use crate::access::{KeeperStop, KeeperStopKind};
-use crate::fixture::{part_headers, slot, upload, Device, Household, GB};
 use crate::protocol::{read_answer, Request};
 use crate::test_utils::SupplierFault;
+use crate::tests::{part_headers, slot, upload, Device, Household, GB};
 use crate::{MembershipChange, Region};
 use futures_util::FutureExt;
 use std::num::NonZeroU64;
@@ -197,7 +197,7 @@ fn a_floor_pointer_in_parts_is_replaced() {
     let household = Household::with_amount(GB);
     let ana = &household.ana;
     let bytes = one_part();
-    let floor = upload(ObjectPath::floor(crate::fixture::STORE), bytes.len());
+    let floor = upload(ObjectPath::floor(crate::tests::STORE), bytes.len());
     household.send(ana, &floor, &bytes);
     assert_eq!(household.ask(ana, Request::FinishUpload(floor.clone())), Reply::Done);
     let status = household.ask(ana, Request::Status { path: floor.path.clone() });

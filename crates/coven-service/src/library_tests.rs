@@ -1,11 +1,11 @@
 use crate::access::{KeeperStop, KeeperStopKind};
-use crate::fixture::{slot, Device, Household, DAY, GB, NOW, STORE};
 use crate::protocol::{
     Failed, ObjectNote, PermitRefusal, RateLimit, Refusal, Reply, Request, StorageAmount,
     StorageFull, StorageLimit, Upload,
 };
 use crate::records;
 use crate::test_utils::SupplierFault;
+use crate::tests::{slot, Device, Household, DAY, GB, NOW, STORE};
 use crate::MembershipChange;
 use coven_crypto::{CodeStatement, Keeper, MemberKeys};
 use coven_format::invite_end::InviteEnd;
@@ -335,7 +335,7 @@ fn a_library_over_its_download_limit_goes_on_syncing() {
     let household = Household::with_amount(GB);
     let ana = &household.ana;
     let bytes = vec![7; 100_000];
-    let upload = crate::fixture::upload(ana.file(1), bytes.len());
+    let upload = crate::tests::upload(ana.file(1), bytes.len());
     household.send(ana, &upload, &bytes);
     assert_eq!(household.ask(ana, Request::FinishUpload(upload.clone())), Reply::Done);
     household.library.use_up_downloads();
@@ -368,7 +368,7 @@ fn a_code_gives_its_own_path() {
     let code = CodeStatement::sign(
         &ana.keys,
         STORE,
-        Keeper::Service(crate::fixture::ADDRESS),
+        Keeper::Service(crate::tests::ADDRESS),
         ana.member,
         ana.device,
         invite,
@@ -396,7 +396,7 @@ fn an_expired_code_makes_no_first_request() {
     let household = Household::with_amount(GB);
     let ana = &household.ana;
     let invite = InviteId(Uuid::from_u128(0x17));
-    let keeper = Keeper::Service(crate::fixture::ADDRESS);
+    let keeper = Keeper::Service(crate::tests::ADDRESS);
     let code = CodeStatement::sign(&ana.keys, STORE, keeper, ana.member, ana.device, invite, NOW);
     let eve = Device { code: Some(code), ..Device::new(0xe, 5, 5) };
     let own = ObjectPath::join_request(STORE, ana.device, invite);

@@ -8,7 +8,7 @@ use coven_service::test_utils::SupplierFault;
 use std::num::NonZeroU64;
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-#[path = "storage_service_live_tests.rs"]
+#[path = "storage_service_live.rs"]
 mod live;
 
 const STORE: StoreId = StoreId(Uuid::from_u128(0x5e));
