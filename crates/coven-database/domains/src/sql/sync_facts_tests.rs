@@ -33,7 +33,7 @@ fn the_upload_read_does_not_scan_the_queue() {
             "SCAN u VIRTUAL TABLE INDEX 0:",
             "SCAN w USING COVERING INDEX sqlite_autoindex__coven_uploads_1",
             "SCAN q USING COVERING INDEX _coven_file_uploads_move",
-            "SCAN p USING INDEX _coven_pending_object",
+            "SCAN p USING COVERING INDEX _coven_pending_object",
             "SCAN f USING INDEX _coven_file_uploads_bound_unstored",
             "SCAN s VIRTUAL TABLE INDEX 0:",
             "SCAN s VIRTUAL TABLE INDEX 0:",
