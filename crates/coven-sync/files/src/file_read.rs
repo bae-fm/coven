@@ -212,10 +212,7 @@ impl<M: FilesMode> Files<M> {
             return Ok(FileStream::new(&file, OpenFile::Kept(opened)));
         }
         let place = Some(lease.place().await);
-        let opened = match UploadedFile::open(self.inner.clone(), file.clone(), true, place).await {
-            Ok(opened) => opened,
-            Err(error) => return self.inner.complete_read(&file, Err(error.into()), false).await,
-        };
+        let opened = UploadedFile::open(self.inner.clone(), file.clone(), true, place).await?;
         Ok(FileStream::new(&file, OpenFile::Uploaded(Arc::new(opened))))
     }
     /// Read the whole file, in one place of `lease`. A stored file is checked
@@ -227,6 +224,19 @@ impl<M: FilesMode> Files<M> {
         lease: &FileLease,
     ) -> Result<Vec<u8>, FileReadError> {
         self.open_file_stream(file, lease).await?.read_at(0, file.size()).await
+    }
+}
+impl FileStream {
+    /// A stream of the stored file's own bytes, which a move to this device
+    /// copies, in `place` of the budget. With no connection it fails at once:
+    /// the move waits for one holding nothing.
+    pub(super) async fn stored(
+        owner: Arc<FilesInner>,
+        file: &FileRef,
+        place: LeasePlace,
+    ) -> Result<Self, FileReadError> {
+        let opened = UploadedFile::open(owner, file.clone(), false, Some(place)).await?;
+        Ok(Self::new(file, OpenFile::Uploaded(Arc::new(opened))))
     }
 }
 impl<M: FilesMode> FileStream<M> {
@@ -298,24 +308,18 @@ impl<M: FilesMode> FileStream<M> {
                     state.ahead = None;
                 }
                 let read = file.range(offset, len, progress).await;
-                let bytes = match read {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        return file.owner.complete_read(&file.file, Err(error.into()), false).await
-                    }
-                };
+                let bytes = read?;
                 state.passed(offset, &bytes);
                 let whole = state.read_whole(file.header.size());
                 if whole.is_some_and(|hash| hash != file.hash) {
-                    let refused = TransferError::Refused(coven_sync_base::Refusal::ContentHash);
-                    return file.owner.complete_read(&file.file, Err(refused), false).await;
+                    return Err(file.integrity());
                 }
                 if sequential && offset > 0 && offset + len < file.header.size() {
                     // The earlier one ends before the next begins.
                     state.ahead = None;
                     state.ahead = Some(ahead::ReadAhead::start(file, offset + len));
                 }
-                file.owner.complete_read(&file.file, Ok(bytes), whole.is_some()).await
+                Ok(bytes)
             }
         }
     }
@@ -341,19 +345,11 @@ impl<M: FilesMode> FileStream<M> {
 }
 impl FilesInner {
     /// A pin's whole copy of the stored file, downloaded as `keep_whole`
-    /// assembles it (§17.8), or `None` when it is held before a request to
-    /// storage, by a metered network the app keeps files off or by a
-    /// connection that is coming: nothing failed.
+    /// assembles it (§17.8). Its run stops it while something holds it.
     pub(crate) async fn download_whole(
         self: &Arc<Self>,
         file: FileRef,
-    ) -> Result<Option<CacheReservation>, TransferError> {
-        // An empty file's header is its whole object, which opening reads.
-        if file.size() == 0
-            && (self.downloads_held() || matches!(self.storage_state(), StorageState::Connecting))
-        {
-            return Ok(None);
-        }
+    ) -> Result<CacheReservation, TransferError> {
         UploadedFile::open(self.clone(), file, false, None).await?.keep_whole().await
     }
 }
@@ -392,9 +388,9 @@ impl<M: FilesMode> UploadedFile<M> {
     /// zero carries it in the same request, and any other first fetch reads
     /// it alone (§17.7). An empty file's header is the whole object, so it
     /// is checked here, waiting for a connection that is coming when
-    /// `wait_for_connection`, which a pin's download, holding the pins' lock,
-    /// leaves off: `download_whole` holds it instead. The open file holds
-    /// `place` until it drops.
+    /// `wait_for_connection`, which a download leaves off: it holds the pins'
+    /// lock, which the connection's change takes. The open file holds `place`
+    /// until it drops.
     pub(crate) async fn open(
         owner: Arc<FilesInner<M>>,
         file: FileRef,
@@ -552,9 +548,7 @@ impl<M: FilesMode> UploadedFile<M> {
                 len,
                 here,
             }));
-            let ChunkStep::Read(end, chunks) = self.chunks(index, last, destination).await? else {
-                unreachable!("only a pin's download is held")
-            };
+            let (end, chunks) = self.chunks(index, last, destination).await?;
             for (number, chunk) in chunks.into_iter().enumerate() {
                 let plain = chunk.plaintext;
                 let position = (index + number as u64) * size;
@@ -574,7 +568,7 @@ impl<M: FilesMode> UploadedFile<M> {
         first: u64,
         last: u64,
         destination: ChunkDestination<'_>,
-    ) -> Result<ChunkStep, FileReadError> {
+    ) -> Result<(u64, Vec<OpenedChunk>), FileReadError> {
         loop {
             match self.chunks_once(first, last, &destination).await? {
                 ChunkStep::Connecting => {
@@ -583,7 +577,7 @@ impl<M: FilesMode> UploadedFile<M> {
                     // read again, as the cache may serve it by then.
                     self.owner.settled().await?;
                 }
-                step => return Ok(step),
+                ChunkStep::Read(end, chunks) => return Ok((end, chunks)),
             }
         }
     }
@@ -610,23 +604,15 @@ impl<M: FilesMode> UploadedFile<M> {
             .map(|bytes| self.open_chunk(first, bytes));
         let header = self.cached_header().await?;
         let fetches = !matches!(cached, Some(Ok(_))) || header != CachedHeader::Checked;
-        // A pin's download asks storage for nothing while a metered network
-        // holds it; what is here already it still takes (§17.8).
-        if fetches
-            && matches!(destination, ChunkDestination::WholeFile { .. })
-            && self.owner.downloads_held()
-        {
-            return Ok(ChunkStep::Held);
-        }
         // Only a fetch needs storage: what the cache serves goes on, and a
-        // fetch waits while a connection is coming. A pin's download holds the
-        // pins' lock, which the connection's change takes, so it is held and
-        // its caller waits (§17.7).
-        if fetches && matches!(self.owner.storage_state(), StorageState::Connecting) {
-            return Ok(match destination {
-                ChunkDestination::Cache(_) => ChunkStep::Connecting,
-                ChunkDestination::WholeFile { .. } => ChunkStep::Held,
-            });
+        // read's fetch waits while a connection is coming (§17.7). A pin's
+        // download holds the pins' lock, which the connection's change takes,
+        // so its fetch fails at once, and its run waits holding nothing.
+        if fetches
+            && matches!(destination, ChunkDestination::Cache(_))
+            && matches!(self.owner.storage_state(), StorageState::Connecting)
+        {
+            return Ok(ChunkStep::Connecting);
         }
         // An unchecked header comes with an uncached chunk zero; any other
         // first read checks it alone (§17.7).
@@ -850,9 +836,6 @@ enum CachedHeader {
 enum ChunkStep {
     /// The chunks from the first asked for through this one.
     Read(u64, Vec<OpenedChunk>),
-    /// A pin's download needs storage, and a metered network or a connection
-    /// that is coming holds it.
-    Held,
     /// A read needs storage and a connection is coming: it waits for the
     /// connection outside the cache's lock, which the connection's change
     /// takes, and goes again.

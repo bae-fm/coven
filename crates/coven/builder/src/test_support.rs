@@ -23,6 +23,7 @@ use coven_sync::*;
 use std::sync::Arc;
 
 mod connector;
+mod downloads;
 mod file_network;
 mod helpers;
 mod made_store;
@@ -33,6 +34,7 @@ mod tracked;
 pub use connector::Connector;
 pub use coven_base::test_support::{labelled, recorded, Clients, TrackingConnector};
 pub use coven_storage::test_utils::{Presenter, SignIn};
+pub use downloads::*;
 pub use file_network::*;
 pub use helpers::*;
 pub use made_store::MadeStore;

@@ -654,42 +654,63 @@ async fn a_store_opens_over_the_keychain_its_installation_saved() {
     handle.close().await.unwrap();
 }
 
-/// The budget an app gives its installation reaches the file owner of every
-/// store the installation opens: a device-only call, which takes a place of
-/// that budget before it does anything else, waits while the app holds them
-/// all, and goes on once one comes back (api.md E1).
+/// Open the store `id`, which this computer then keeps, with a person's track
+/// in it. The track's status is checked against its original, for which coven
+/// takes a place of `budget`: the check waits while the test holds the only
+/// one, and answers once it comes back.
+async fn assert_checks_wait_for_a_place(app: &Coven, id: StoreId, budget: &FileBudget) {
+    let handle = app
+        .builder()
+        .synced_tables(tables())
+        .namespaces(vec![Namespace::new("files", Provenance::UserProvided, 1 << 30)])
+        .migrations(vec![Migration::addition(1, "records", SCHEMA)])
+        .open(id, |_| ())
+        .await
+        .unwrap();
+    handle.setup_own_computer_storage(|_| {}).await.unwrap();
+    let music = tempfile::tempdir().unwrap();
+    let song = music.path().join("song");
+    std::fs::write(&song, b"a song").unwrap();
+    let lease = coven_foundation::files::FileLease::for_test().await;
+    let prepared = coven_database::prepare_user_file(&song, &lease, |_| {}).await.unwrap();
+    let file = handle
+        .test_staged_write(
+            move |batch| Ok(batch.put_user_file("files", prepared, Place::Cloud)),
+            |sql, file| {
+                sql.execute("INSERT INTO files(id,file) VALUES('song',?1)", [file])?;
+                Ok::<_, CovenError>(file)
+            },
+        )
+        .await
+        .unwrap();
+    let file = handle.file_ref(file).await.unwrap();
+    let held = budget.lease(1).await.unwrap();
+    let waited = budget.watch().lease_waits_from_now(1);
+    let status = handle.file_status(&file);
+    tokio::pin!(status);
+    tokio::select! {
+        status = &mut status => panic!("the check took no place of the budget: {status:?}"),
+        waited = coven_foundation::clock::within(waited) => waited.unwrap(),
+    }
+    drop(held);
+    let status = coven_foundation::clock::within(status).await.unwrap().unwrap();
+    assert_eq!(status, coven_sync::FileStatus::Available);
+    handle.close().await.unwrap();
+}
+
+/// The budget an app gives its installation reaches every store that the
+/// installation opens (api.md E1).
 #[tokio::test]
 async fn a_store_opened_through_an_installation_uses_the_budget_the_app_gave_it() {
     let root = tempfile::tempdir().unwrap();
     let budget = FileBudget::new(std::num::NonZeroUsize::MIN);
-    let watch = budget.watch();
     let app = Coven::in_memory_sharing(
         root.path().to_owned(),
         crate::task::HeardBugs::shared(),
         budget.clone(),
     );
     let directory = crate::tests::closed_store(&app).await;
-    let handle = app
-        .builder()
-        .synced_tables(Vec::new())
-        .migrations(Vec::new())
-        .open(directory.id(), |_| ())
-        .await
-        .unwrap();
-    let held = budget.lease(1).await.unwrap();
-    let waited = watch.lease_waits_from_now(1);
-    let folder = tempfile::tempdir().unwrap();
-    let (cancel, cancelled) = tokio::sync::watch::channel(false);
-    let call = tokio::spawn({
-        let (handle, folder) = (handle.clone(), folder.path().to_owned());
-        async move { handle.prepare_device_only(&folder, Vec::new(), &cancelled, |_| {}).await }
-    });
-    coven_foundation::clock::within(waited).await.unwrap();
-    assert!(!call.is_finished());
-    drop(held);
-    coven_foundation::clock::within(call).await.unwrap().unwrap().unwrap();
-    drop(cancel);
-    handle.close().await.unwrap();
+    assert_checks_wait_for_a_place(&app, directory.id(), &budget).await;
 }
 
 /// A store a test reopens over a saved keychain uses the file budget and the
@@ -706,7 +727,6 @@ async fn a_store_reopened_over_a_saved_keychain_uses_the_budget_the_test_gave_it
     drop(first);
 
     let budget = FileBudget::new(std::num::NonZeroUsize::MIN);
-    let watch = budget.watch();
     let app = Coven::in_memory_with_saved_keychain_sharing(
         root.path().to_owned(),
         &saved,
@@ -714,27 +734,7 @@ async fn a_store_reopened_over_a_saved_keychain_uses_the_budget_the_test_gave_it
         budget.clone(),
     )
     .unwrap();
-    let handle = app
-        .builder()
-        .synced_tables(Vec::new())
-        .migrations(Vec::new())
-        .open(directory.id(), |_| ())
-        .await
-        .unwrap();
-    let held = budget.lease(1).await.unwrap();
-    let waited = watch.lease_waits_from_now(1);
-    let folder = tempfile::tempdir().unwrap();
-    let (cancel, cancelled) = tokio::sync::watch::channel(false);
-    let call = tokio::spawn({
-        let (handle, folder) = (handle.clone(), folder.path().to_owned());
-        async move { handle.prepare_device_only(&folder, Vec::new(), &cancelled, |_| {}).await }
-    });
-    coven_foundation::clock::within(waited).await.unwrap();
-    assert!(!call.is_finished());
-    drop(held);
-    coven_foundation::clock::within(call).await.unwrap().unwrap().unwrap();
-    drop(cancel);
-    handle.close().await.unwrap();
+    assert_checks_wait_for_a_place(&app, directory.id(), &budget).await;
 }
 
 /// A closed store's files copy out, and a restore puts the copy back over what

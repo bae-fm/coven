@@ -594,30 +594,8 @@ impl StoreDatabase {
     }
 
     /// Settle only the condition the consumer actually checked, using the
-    /// subject's indexed lookup and the same pending transaction as deletion.
-    pub(crate) async fn clear_checked<P: coven_database_base::PendingValue>(
-        &self,
-        subject: P::Subject,
-        checked: impl Fn(&P) -> bool + Send + 'static,
-    ) -> Result<(), DbError>
-    where
-        P::Subject: Send + 'static,
-    {
-        self.clear_pending_checked(
-            subject,
-            move |db, _, subject| {
-                Ok(coven_database_base::pending::find::<P>(db, subject)?
-                    .is_some_and(|record| checked(&record)))
-            },
-            |_, _| Ok(()),
-        )
-        .await
-        .map(drop)
-    }
-
-    /// Settle only the condition the consumer actually checked, as
-    /// `clear_checked` does, ending the wait of `object`'s queued upload
-    /// with it.
+    /// subject's indexed lookup and the same pending transaction as deletion,
+    /// and end the wait of `object`'s queued upload with it.
     pub(crate) async fn clear_pending_if<P: coven_database_base::PendingValue>(
         &self,
         object: (coven_foundation::id_source::DeviceId, coven_foundation::id_source::ObjectId),

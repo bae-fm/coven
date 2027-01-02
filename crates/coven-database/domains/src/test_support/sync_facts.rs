@@ -1,15 +1,16 @@
 //! The records and computations a test gives sync's facts: what sync keeps
 //! of uploads and moves, and the states and phases it shows.
 
-use coven_database_base::{BuildId, FileWork, PendingValue};
+use coven_database_base::{BuildId, DownloadId, PendingValue};
 use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
 use serde::{Deserialize, Serialize};
 
-/// A pending record about an upload's stored bytes or about a move.
+/// A pending record about an upload's stored bytes, a move or a download.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Record {
     Upload(DeviceId, ObjectId),
     Move(coven_database_base::MoveId),
+    Download(DownloadId),
 }
 
 impl PendingValue for Record {
@@ -33,16 +34,22 @@ impl PendingValue for Record {
     fn operation(&self) -> Option<coven_database_base::OperationId> {
         None
     }
-    fn object(&self) -> Option<(FileWork, DeviceId, ObjectId)> {
+    fn object(&self) -> Option<(DeviceId, ObjectId)> {
         match self {
-            Self::Upload(device, object) => Some((FileWork::Upload, *device, *object)),
-            Self::Move(_) => None,
+            Self::Upload(device, object) => Some((*device, *object)),
+            Self::Move(_) | Self::Download(_) => None,
+        }
+    }
+    fn download_of(&self) -> Option<DownloadId> {
+        match self {
+            Self::Download(id) => Some(*id),
+            Self::Upload(..) | Self::Move(_) => None,
         }
     }
     fn move_of(&self) -> Option<coven_database_base::MoveId> {
         match self {
             Self::Move(id) => Some(*id),
-            Self::Upload(..) => None,
+            Self::Upload(..) | Self::Download(_) => None,
         }
     }
     fn pin_of(&self) -> Option<FileId> {
@@ -66,7 +73,7 @@ impl PendingValue for Record {
 }
 
 /// Computations that decode the facts the views pass and show every state
-/// as synced and every upload as queued: sync's own computations are in
+/// as synced and every transfer as queued: sync's own computations are in
 /// coven-sync, which this crate can't reach.
 pub fn sync_functions() -> crate::SyncFunctions {
     crate::SyncFunctions::new::<Record>(
@@ -78,5 +85,6 @@ pub fn sync_functions() -> crate::SyncFunctions {
             })
         },
         |_facts| Ok(crate::UploadPhaseRow::Waiting("queued")),
+        |_facts| Ok(crate::DownloadPhaseRow::Waiting("queued")),
     )
 }

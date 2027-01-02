@@ -23,7 +23,6 @@ where
         store.device,
         &ids,
         &store.reservations,
-        &store.facts,
         &store.before_commit,
     );
     store.on_writer(|writer, call| {

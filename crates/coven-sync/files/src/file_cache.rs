@@ -1,12 +1,17 @@
-//! Pins, budgets and downloads of stored files.
+//! Pinning stored files whole, and the cache's budgets (§17.8).
 
+use super::file_downloads::Ran;
+use super::file_error::{FileFault, TransferError};
 use crate::{
     files::{Files, FilesInner},
     FileReadError,
 };
-use coven_database::{CacheReservation, DbError, FilePlace, FileRef, PreparedPin};
+use coven_database::{CacheReservation, DbError, Download, FileRef, PreparedPin};
 use coven_foundation::files::{FileArea, FileName, FileWriter, StoreDirAccess};
+use coven_foundation::id_source::FileId;
 use futures_util::{StreamExt, TryStreamExt};
+use std::sync::Arc;
+use tokio::sync::watch;
 
 /// What preparing one file's pin found: a whole copy written for it, or one
 /// already kept.
@@ -16,98 +21,6 @@ enum PreparedFile {
 }
 
 impl Files {
-    /// Prepare a pin of stored files (§17.8): download what each lacks, up
-    /// to the download limit at once, into a whole cache copy written,
-    /// synced and checked against its content hash, or note a checked whole
-    /// copy already kept. Nothing is pinned until a write commits the
-    /// result with its `pin` step. Each file's download failure is its
-    /// stored bytes' pending record, as for any pin; a download that
-    /// succeeds clears it. A file only on one device, this one included
-    /// while it uploads, is refused: only stored bytes are kept. So is one
-    /// whose record goes, or leaves its stored bytes, while they download
-    /// (`NoLongerStored`). While the network is metered and the app moves
-    /// files only on unmetered networks, the downloads wait before asking
-    /// storage for bytes (§17.8). While a connection is coming they wait for
-    /// it too, and fail with `NoStorage` if the attempt ends without one; a
-    /// file that is whole here needs none (§17.7). The computer that keeps
-    /// the store has each file already, and refuses (`StoredHere`, §20.3).
-    pub async fn prepare_pin(&self, files: &[FileRef]) -> Result<PreparedPin, FileReadError> {
-        self.inner.check_open()?;
-        if let Some(file) = files.first() {
-            if self.inner.database.keeps_store().await? {
-                return Err(DbError::StoredHere { file: file.id() }.into());
-            }
-        }
-        let (mut copies, mut kept) = (Vec::new(), Vec::new());
-        let mut waiting = files.to_vec();
-        let mut again = false;
-        loop {
-            // A metered network the app keeps files off, or a connection that
-            // is coming, holds the downloads (§17.8): the waits hold no lock,
-            // so a connection change or the store's close goes on meanwhile.
-            // A file whose download was held starts again here; the ones done
-            // stay done. The first round waits for no connection, since a
-            // file that is whole here needs none.
-            if std::mem::replace(&mut again, true) {
-                self.inner.settled().await?;
-            }
-            self.inner.read_unmetered_only().await?;
-            self.inner.until_downloads_unheld().await?;
-            let _pins = self.inner.pins.lock().await;
-            self.inner.check_open()?;
-            let mut current = Vec::new();
-            for file in &waiting {
-                let file = self.inner.current(file).await?;
-                if let FilePlace::DeviceOnly { device } = file.place() {
-                    return Err(FileReadError::DeviceOnly { file: file.id(), device });
-                }
-                current.push(file);
-            }
-            let limit = self.transfer_limits().downloads.get();
-            let prepared: Vec<Result<PreparedFile, FileRef>> = futures_util::stream::iter(current)
-                .map(|file| async move {
-                    let work = async {
-                        if self.inner.database.kept(&file).await? {
-                            return Ok(Some(PreparedFile::Kept(file.clone())));
-                        }
-                        Ok(self.inner.download_whole(file.clone()).await?.map(PreparedFile::Copy))
-                    }
-                    .await;
-                    // A held download failed at nothing: no record, and no
-                    // condition settled.
-                    match work {
-                        Ok(None) => Ok(Err(file)),
-                        Ok(Some(prepared)) => {
-                            self.inner.complete_pin(&file, Ok(prepared)).await.map(Ok)
-                        }
-                        Err(error) => {
-                            self.inner.complete_pin::<PreparedFile>(&file, Err(error)).await.map(Ok)
-                        }
-                    }
-                })
-                .buffer_unordered(limit)
-                .try_collect()
-                .await?;
-            waiting.clear();
-            for file in prepared {
-                match file {
-                    Ok(PreparedFile::Copy(copy)) => copies.push(copy),
-                    Ok(PreparedFile::Kept(file)) => kept.push(file),
-                    Err(held) => waiting.push(held),
-                }
-            }
-            if waiting.is_empty() {
-                return Ok(self.inner.database.prepared_pin(copies, kept)?);
-            }
-        }
-    }
-    /// Prepare a pin and commit it in a write of its own, as an app does,
-    /// for tests.
-    #[cfg(any(test, feature = "test-utils"))]
-    pub async fn pin(&self, files: &[FileRef]) -> Result<(), FileReadError> {
-        let prepared = self.prepare_pin(files).await?;
-        Ok(self.inner.database.commit_pin(prepared).await?)
-    }
     /// The namespace's budget, declared or since set (E8).
     pub async fn get_cache_budget(&self, namespace: &str) -> Result<u64, DbError> {
         self.inner.check_open()?;
@@ -115,6 +28,64 @@ impl Files {
     }
 }
 impl FilesInner {
+    /// One run of a pin (§17.8): download what each of its files lacks, then
+    /// pin them all and end the download in one write, so none is pinned
+    /// before the rest. A stop drops the downloads where they are, and the
+    /// bytes they kept stay for the next run.
+    pub(super) async fn run_pin(
+        self: &Arc<Self>,
+        download: &Download,
+        files: &[FileId],
+        stopped: &mut watch::Receiver<bool>,
+    ) -> Result<Ran, FileFault> {
+        let whole = |error: DbError| FileFault::of(None, error);
+        let prepare = async {
+            let mut refs = Vec::new();
+            for &file in files {
+                let named = self.database.file_ref(file).await;
+                refs.push(named.map_err(|error| FileFault::of(Some(file), error))?);
+            }
+            self.prepare_pin(refs).await
+        };
+        let prepared = tokio::select! {
+            biased;
+            prepared = prepare => prepared?,
+            () = super::file_downloads::told(stopped) => return Ok(Ran::Stopped),
+        };
+        let pinned = self.database.finish_pin(download.clone(), prepared).await.map_err(whole)?;
+        Ok(if pinned { Ran::Finished } else { Ran::Stopped })
+    }
+
+    /// Prepare the pin of stored files: download what each lacks, up to the
+    /// download limit at once, into a whole cache copy written, synced and
+    /// checked against its content hash, or note a checked whole copy already
+    /// kept. Nothing is pinned until a write commits the result.
+    async fn prepare_pin(self: &Arc<Self>, files: Vec<FileRef>) -> Result<PreparedPin, FileFault> {
+        let limit = self.transfers.limits().downloads.get();
+        let prepared: Vec<PreparedFile> = futures_util::stream::iter(files)
+            .map(|file| async move {
+                let id = file.id();
+                let prepared = async {
+                    if self.database.kept(&file).await? {
+                        return Ok::<_, TransferError>(PreparedFile::Kept(file));
+                    }
+                    Ok(PreparedFile::Copy(self.download_whole(file).await?))
+                };
+                prepared.await.map_err(|error| FileFault::of(Some(id), error))
+            })
+            .buffer_unordered(limit)
+            .try_collect()
+            .await?;
+        let (mut copies, mut kept) = (Vec::new(), Vec::new());
+        for file in prepared {
+            match file {
+                PreparedFile::Copy(copy) => copies.push(copy),
+                PreparedFile::Kept(file) => kept.push(file),
+            }
+        }
+        self.database.prepared_pin(copies, kept).map_err(|error| FileFault::of(None, error))
+    }
+
     /// Reserve a whole cache file of `file` and create it for writing. The
     /// writer syncs its bytes on finishing; the reservation then publishes
     /// them, and a dropped one leaves them to their recorded removal.

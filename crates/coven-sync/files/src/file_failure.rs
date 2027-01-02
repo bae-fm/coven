@@ -1,16 +1,17 @@
 //! The one route from a file's failure to its pending record (§17.7,
-//! §17.9). Uploads, pins and local reads all classify here; the error
+//! §17.9). Uploads, downloads and local reads all classify here; the error
 //! behind the reason is logged (`failure_log.rs`), and its text is the
 //! record's cause when no caller receives it.
 #![deny(clippy::wildcard_enum_match_arm)]
 
-use super::file_error::{FileReadError, TransferError};
+use super::file_error::{DownloadError, FileReadError, TransferError};
 use super::{FilesMode, StorageState};
 use crate::files::FilesInner;
-use coven_database::{FileLocation, FilePlace, FileRef};
+use coven_database::{DbError, FileLocation, FilePlace, FileRef, OperationRejection};
+use coven_foundation::files::CopyPathError;
 use coven_storage::StorageFailure;
 use coven_sync_base::{
-    FileMissingReason, FileSourceFailure, LocalFailure, PendingReason, PendingRecord,
+    CopyProblem, FileMissingReason, FileSourceFailure, LocalFailure, PendingReason, PendingRecord,
     PendingSubject, Prerequisite,
 };
 use std::error::Error;
@@ -21,7 +22,7 @@ pub(super) enum FileCopy {
     /// The original or copy this device staged: an upload, or a read while
     /// the upload is queued.
     Original,
-    /// The stored copy, which a pin downloads.
+    /// The stored copy, which a download reads.
     Stored,
 }
 
@@ -30,8 +31,6 @@ pub(super) enum FileFailure<'a> {
     /// No caller awaits this attempt: the record keeps the error's text as
     /// its cause.
     Held(TransferError),
-    /// An app call returns this error.
-    Returned(&'a TransferError),
     /// An app call returns this read error.
     ReturnedRead(&'a FileReadError),
 }
@@ -40,12 +39,6 @@ pub(super) enum FileFailure<'a> {
 /// file over them shares.
 pub(super) fn upload_subject(location: &FileLocation) -> PendingSubject {
     PendingSubject::Upload { device: location.uploader(), object: location.object() }
-}
-
-/// The pending subject of this device's downloads of stored bytes, which
-/// every file over them shares.
-pub(super) fn download_subject(location: &FileLocation) -> PendingSubject {
-    PendingSubject::Download { device: location.uploader(), object: location.object() }
 }
 
 /// A stored file's location and content hash. A file only on one device has
@@ -71,7 +64,6 @@ impl FileFailure<'_> {
                 let error = held(error);
                 (error, Some(error.to_string()))
             }
-            FileFailure::Returned(error) => (*error, None),
             FileFailure::ReturnedRead(error) => (*error, None),
         }
     }
@@ -112,7 +104,6 @@ impl<M: FilesMode> FilesInner<M> {
     fn failure_reason(&self, copy: FileCopy, failure: &FileFailure<'_>) -> PendingReason {
         match failure {
             FileFailure::Held(error) => self.transfer_reason(copy, error),
-            FileFailure::Returned(error) => self.transfer_reason(copy, error),
             FileFailure::ReturnedRead(error) => self.read_reason(copy, error),
         }
     }
@@ -141,11 +132,9 @@ impl<M: FilesMode> FilesInner<M> {
         failure: FileFailure<'_>,
     ) -> PendingRecord {
         let read = match &failure {
-            FileFailure::Held(TransferError::File(error))
-            | FileFailure::Returned(TransferError::File(error)) => Some(error),
+            FileFailure::Held(TransferError::File(error)) => Some(error),
             FileFailure::ReturnedRead(error) => Some(*error),
-            FileFailure::Held(TransferError::Refused(_))
-            | FileFailure::Returned(TransferError::Refused(_)) => None,
+            FileFailure::Held(TransferError::Refused(_)) => None,
         };
         let original = match read {
             Some(FileReadError::UserFileMissing { path, .. }) => {
@@ -161,6 +150,25 @@ impl<M: FilesMode> FilesInner<M> {
         };
         let reason = PendingReason::Original { path, failure: source };
         self.recorded(PendingSubject::Move { id: of }, reason, &failure)
+    }
+
+    /// Why a download's run failed, for its record.
+    pub(super) fn download_reason(&self, error: &DownloadError) -> PendingReason {
+        let (path, problem) = match error {
+            DownloadError::Transfer(error) => return self.transfer_reason(FileCopy::Stored, error),
+            DownloadError::Copy(error) => match error {
+                CopyPathError::NotAFolder(path) => (path.clone(), CopyProblem::NotAFolder),
+                CopyPathError::Link(path) => (path.clone(), CopyProblem::Link),
+                CopyPathError::Exists(path) => (path.clone(), CopyProblem::Taken),
+                CopyPathError::Clash { path, .. } => (path.local_path(), CopyProblem::Clash),
+                CopyPathError::NotUnicode(path) => (path.clone(), CopyProblem::NotUnicode),
+                CopyPathError::File(error) => {
+                    return PendingReason::Failed(LocalFailure::of_disk(error))
+                }
+                CopyPathError::Bug(_) => return PendingReason::Failed(LocalFailure::Bug),
+            },
+        };
+        PendingReason::Copy { path, problem }
     }
 
     fn transfer_reason(&self, copy: FileCopy, error: &TransferError) -> PendingReason {
@@ -200,6 +208,29 @@ impl<M: FilesMode> FilesInner<M> {
             (_, FileReadError::Disk(error)) => PendingReason::Failed(LocalFailure::of_disk(error)),
             (_, FileReadError::Lock(error)) => PendingReason::Failed(LocalFailure::of_disk(error)),
             (_, FileReadError::Bug(_)) => PendingReason::Failed(LocalFailure::Bug),
+            // A download's file left the cloud since the app asked for it.
+            (
+                Stored,
+                FileReadError::DeviceOnly { .. }
+                | FileReadError::Database(
+                    DbError::FileAbsent { .. }
+                    | DbError::NotInCloud { .. }
+                    | DbError::NoLongerStored { .. },
+                ),
+            ) => PendingReason::FileUnavailable(FileMissingReason::NotStored),
+            // This member may not switch the file to this device (§17.3).
+            (
+                Stored,
+                FileReadError::Database(
+                    DbError::NamespaceKind { .. }
+                    | DbError::NotInCircle(_)
+                    | DbError::NotOwner { .. }
+                    | DbError::NotAdmin { .. },
+                ),
+            ) => PendingReason::Rejected(OperationRejection::NotAllowed),
+            (Stored, FileReadError::Database(DbError::CopyPathTaken { path })) => {
+                PendingReason::Copy { path: path.clone(), problem: CopyProblem::Taken }
+            }
             (_, FileReadError::Database(error)) => {
                 PendingReason::Failed(LocalFailure::of_database(error))
             }

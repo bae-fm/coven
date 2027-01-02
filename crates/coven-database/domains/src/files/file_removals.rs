@@ -15,8 +15,9 @@
 //!
 //! Copies coven writes into a folder the person picked follow the same
 //! steps from `_coven_copies`: one whose switch lost goes after the write
-//! that found it lost, and one a call left unswitched goes as that call
-//! fails, or at the next open after a crash (§17.3). A copy goes only while
+//! that found it lost, and one that no download names any more, since its
+//! move failed, was cancelled or became a pin, goes after the write that
+//! ended it, or at the next open after a crash (§17.3). A copy goes only while
 //! it is as coven left it, and a folder coven made only while it is empty.
 
 use coven_database_base::sqlite::StoreSql;
@@ -37,76 +38,45 @@ use std::borrow::Cow;
 /// The removals to perform, or the failure choosing them.
 pub type Chosen = Result<Vec<Released>, DbError>;
 
-/// Choose, under the writer that just committed, every recorded removal
-/// outside `active`, each copy whose switch lost, and each unswitched
-/// copy that no reservation protects. Its read sees only committed records:
-/// after a failed rollback the writer still holds a transaction and the read
-/// is refused, so uncommitted records never name bytes to remove.
+/// Choose, under the writer that just committed, every recorded removal outside
+/// `active`, each copy whose switch lost, and each copy that no move goes on
+/// from, but none at a path of `held`, which a run still writes. Its read sees
+/// only committed records: after a failed rollback the writer still holds a
+/// transaction and the read is refused, so uncommitted records never name bytes
+/// to remove.
 pub fn choose(
     writer: &StoreSql,
     call: &StoreCall<'_>,
     active: &BTreeSet<OwnedFile>,
-    copy_is_protected: &dyn Fn(&str) -> bool,
+    held: &BTreeSet<String>,
 ) -> Chosen {
     coven_database_base::transaction_constants::read_with_constants(writer, call, || {
         let mut released = pending(writer, active)?;
-        released.extend(copies(writer, &Copies::Settled(copy_is_protected))?);
+        released.extend(copies(writer, held)?);
         Ok(released)
     })
 }
 
-/// The copies at `paths` a call that is failing left unswitched, with the
-/// folders it made for them, for that call to remove (§17.3).
-pub fn choose_copies(writer: &StoreSql, call: &StoreCall<'_>, paths: &[String]) -> Chosen {
-    coven_database_base::transaction_constants::read_with_constants(writer, call, || {
-        copies(writer, &Copies::Of(paths))
-    })
-}
-
-/// Which copies a removal takes.
-pub enum Copies<'a> {
-    /// Each copy whose switch lost, and each one a call left unswitched,
-    /// failing or dropped, except those of the calls still running.
-    Settled(&'a dyn Fn(&str) -> bool),
-    /// These copies, which their failing call left unswitched.
-    Of(&'a [String]),
-}
-
-/// The copies `which` names, then the folders coven made for them that no
+/// Each copy whose switch lost and each that no download names any more, but
+/// none at a path of `held`, then the folders coven made for them that no
 /// other copy needs, innermost first, so each is emptied before its parent.
 #[expect(
     clippy::map_err_ignore,
     reason = "a stored value that won't convert or decode is DamagedDatabase"
 )]
-pub fn copies(db: &StoreSql, which: &Copies<'_>) -> Chosen {
+fn copies(db: &StoreSql, held: &BTreeSet<String>) -> Chosen {
     type Row = (String, String, String, Option<i64>, Option<Vec<u8>>);
-    let read = |r: &sqlive::rusqlite::Row<'_>| -> sqlive::rusqlite::Result<Row> {
-        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-    };
-    let rows: Vec<Row> = match which {
-        Copies::Settled(copy_is_protected) => db
-            .query(
-                "SELECT path,temporary,state,size,modified_at FROM _coven_copies
-                 WHERE state IN ('writing','placed','lost') ORDER BY path",
-                [],
-                read,
-            )?
-            .into_iter()
-            .filter(|row| row.2 == "lost" || !copy_is_protected(&row.0))
-            .collect(),
-        Copies::Of(paths) => {
-            let mut rows = Vec::new();
-            for path in *paths {
-                rows.extend(db.query(
-                    "SELECT path,temporary,state,size,modified_at FROM _coven_copies
-                     WHERE path=?1 AND state IN ('writing','placed')",
-                    [path],
-                    read,
-                )?);
-            }
-            rows
-        }
-    };
+    let rows: Vec<Row> = db
+        .query(
+            "SELECT path,temporary,state,size,modified_at FROM _coven_copies
+             WHERE state='lost' OR (state IN ('writing','placed') AND download IS NULL)
+             ORDER BY path",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?
+        .into_iter()
+        .filter(|row: &Row| row.2 == "lost" || !held.contains(&row.0))
+        .collect();
     let chosen: BTreeSet<&str> = rows.iter().map(|row| row.0.as_str()).collect();
     let mut folders = BTreeSet::new();
     let mut released = Vec::new();
@@ -411,7 +381,7 @@ pub fn finish_at_open(
 ) -> Result<(), DbError> {
     abandon_cache_writes(writer, directory)?;
     // Nothing is staging or copying before the first write runs.
-    let released = choose(writer, call, &BTreeSet::new(), &|_| false)?;
+    let released = choose(writer, call, &BTreeSet::new(), &BTreeSet::new())?;
     let (removed, mut failures) = remove_bytes(directory, storage, released);
     if !removed.is_empty() {
         if let Err(error) = writer.transaction(|db| forget(db, call, &removed)) {
@@ -465,8 +435,8 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
     match (file, template, relation) {
 ("file_removals.rs", "SELECT path,area FROM _coven_file_removals ORDER BY area,path", "_coven_file_removals") =>
     Some("file removal visits every queued filesystem deletion"),
-("file_removals.rs", "SELECT path,temporary,state,size,modified_at FROM _coven_copies WHERE state IN ('writing','placed','lost') ORDER BY path", "_coven_copies") =>
-    Some("the copies no call is writing that a lost switch or a failed, dropped or crashed call left; normally none"),
+("file_removals.rs", "SELECT path,temporary,state,size,modified_at FROM _coven_copies WHERE state='lost' OR (state IN ('writing','placed') AND download IS NULL) ORDER BY path", "_coven_copies") =>
+    Some("the copies that a lost switch, or a failed or cancelled move, left; normally none"),
 ("file_removals.rs", "SELECT EXISTS(SELECT 1 FROM _coven_cache_writes)", "_coven_cache_writes") =>
     Some("opening stops at the first cache range recorded as being written"),
 ("file_removals.rs", "INSERT INTO _coven_file_removals(area,path) SELECT 'cache',path FROM _coven_cache_writes", "_coven_cache_writes") =>

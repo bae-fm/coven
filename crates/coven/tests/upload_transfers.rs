@@ -1,6 +1,8 @@
 //! What the upload watch shows as files go to storage (§17.4).
 #![cfg(feature = "test-utils")]
 use coven::*;
+use coven_builder::test_support::{download_ended, download_reaches};
+use coven_foundation::clock::within;
 use coven_foundation::clock::HANG_GUARD;
 use coven_storage::test_utils::{BodyFailure, Faults};
 use std::collections::BTreeMap;
@@ -167,12 +169,9 @@ async fn a_pins_download_shows_its_bytes_arriving() {
     let (observed, held) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();
     memory.hold_body_at(object, at, observed, resumed).await;
-    let pin = handle.pin(std::slice::from_ref(&file));
-    tokio::pin!(pin);
-    tokio::select! {
-        result = &mut pin => panic!("the download was not held: {result:?}"),
-        held = held => held.unwrap(),
-    }
+    let ends = handle.subscribe_download_ends().unwrap();
+    handle.pin("sunset", &[file.id()]).await.unwrap();
+    within(held).await.unwrap().unwrap();
     let mut heard = Vec::new();
     hear_until(&mut watch, file.id(), &mut heard, reached(at)).await;
     assert!(heard.iter().filter_map(|now| now.moved()).all(|now| now.bytes_total == total));
@@ -188,7 +187,7 @@ async fn a_pins_download_shows_its_bytes_arriving() {
         .unwrap();
     assert_eq!(downloading, 1);
     resume.send(()).unwrap();
-    pin.await.unwrap();
+    download_ended(ends, "sunset").await.unwrap();
     hear_until(&mut watch, file.id(), &mut heard, ended).await;
     assert_eq!(heard.last(), Some(&Heard::Ended(TransferEnd::Finished)));
     let moved = moved(&heard);
@@ -237,8 +236,8 @@ async fn an_upload_the_pause_stops_is_heard_as_held() {
     handle.close().await.unwrap();
 }
 
-/// A pin's download whose bytes stop coming is heard ending as failed,
-/// never as finished, and its failure goes to the pin's call (E8).
+/// A pin's download whose bytes stop coming is heard ending as failed, never
+/// as finished, and the pin waits for its next try (E8).
 #[tokio::test]
 async fn a_pins_failed_download_is_heard_as_failed() {
     let (_root, _, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
@@ -256,25 +255,21 @@ async fn a_pins_failed_download_is_heard_as_failed() {
     let (observed, held) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();
     memory.hold_body_at(object, at, observed, resumed).await;
-    let pin = handle.pin(std::slice::from_ref(&file));
-    tokio::pin!(pin);
-    tokio::select! {
-        result = &mut pin => panic!("the download was not held: {result:?}"),
-        held = held => held.unwrap(),
-    }
+    handle.pin("sunset", &[file.id()]).await.unwrap();
+    within(held).await.unwrap().unwrap();
     let mut heard = Vec::new();
     hear_until(&mut watch, file.id(), &mut heard, reached(at)).await;
     resume.send(()).unwrap();
-    pin.await.unwrap_err();
     hear_until(&mut watch, file.id(), &mut heard, ended).await;
     assert_eq!(heard.last(), Some(&Heard::Ended(TransferEnd::Failed)));
+    download_reaches(&handle, "sunset", "waiting", Some("retrying")).await;
     handle.close().await.unwrap();
 }
 
-/// A pin's download whose caller stops waiting is heard ending as dropped
-/// (E8).
+/// A pin's download that the pause stops is heard ending as held: it stays in
+/// the queue, and nothing failed (E8).
 #[tokio::test]
-async fn a_pins_dropped_download_is_heard_as_dropped() {
+async fn a_pin_the_pause_stops_is_heard_as_held() {
     let (_root, _, memory, handle) = paused_store(1024 * 1024, 64 * 1024).await;
     let file = photo(&handle, "sunset", vec![3; 300 * 1024]).await;
     let (file, object) = stored(&handle, &file).await;
@@ -282,19 +277,15 @@ async fn a_pins_dropped_download_is_heard_as_dropped() {
     watch.next().await.unwrap();
     let at = 150_000;
     let (observed, held) = tokio::sync::oneshot::channel();
-    let (resume, resumed) = tokio::sync::oneshot::channel::<()>();
+    let (_resume, resumed) = tokio::sync::oneshot::channel::<()>();
     memory.hold_body_at(object, at, observed, resumed).await;
-    let mut pin = Box::pin(handle.pin(std::slice::from_ref(&file)));
-    tokio::select! {
-        result = &mut pin => panic!("the download was not held: {result:?}"),
-        held = held => held.unwrap(),
-    }
+    handle.pin("sunset", &[file.id()]).await.unwrap();
+    within(held).await.unwrap().unwrap();
     let mut heard = Vec::new();
     hear_until(&mut watch, file.id(), &mut heard, reached(at)).await;
-    drop(pin);
+    handle.write(|sql| sql.set_downloads_paused(true)).await.unwrap();
     hear_until(&mut watch, file.id(), &mut heard, ended).await;
-    assert_eq!(heard.last(), Some(&Heard::Ended(TransferEnd::Dropped)));
-    drop(resume);
+    assert_eq!(heard.last(), Some(&Heard::Ended(TransferEnd::Held)));
     handle.close().await.unwrap();
 }
 

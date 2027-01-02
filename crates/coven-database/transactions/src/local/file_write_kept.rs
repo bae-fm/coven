@@ -8,7 +8,7 @@ use coven_database_base::file_hashes::{stored_hash, FileHashes};
 use coven_database_base::file_location::{FileLocation, Place};
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{file_moves, file_table, keeping, user_file, DbError, UserFile};
-use coven_database_domains::files::{file_pins, file_queue, file_removals};
+use coven_database_domains::files::{file_downloads, file_pins, file_queue, file_removals};
 use coven_foundation::{
     files::StagedName,
     id_source::{DeviceId, FileId},
@@ -123,8 +123,8 @@ pub(super) fn keep_stored(
 impl FileWrite<'_> {
     /// The app phase of the write that makes this computer keep the store
     /// (§20.3): each file on this device only is stored from it on, at its
-    /// bytes' location in `objects`, and each queued upload, move and request
-    /// to keep a file here ends, which frees the writes that bound uploads
+    /// bytes' location in `objects`, and each queued upload, download, move and
+    /// request to keep a file here ends, which frees the writes that bound uploads
     /// hold (§17.4). `subject` names an upload's pending record, which ends
     /// with it. Returns false, and changes nothing, while `objects` lacks the
     /// bytes of a file, such as one staged since they were made.
@@ -163,6 +163,7 @@ impl FileWrite<'_> {
         for request in file_pins::read(db)? {
             file_pins::end_request(db, request.id)?;
         }
+        file_downloads::end_all(db)?;
         keeping::begin(db)?;
         Ok(true)
     }

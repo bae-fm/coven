@@ -100,17 +100,14 @@ async fn naming(
 /// holds the copy.
 pub(super) async fn made_device_only(device: &RetentionDevice, file: FileId) -> tempfile::TempDir {
     let folder = tempfile::tempdir().unwrap();
-    let prepared = device
-        .files()
-        .prepare_device_only(
-            folder.path(),
-            vec![(file, coven_foundation::files::RelativePath::new(["recording"]).unwrap())],
-            &tokio::sync::watch::channel(false).1,
-            tokio::sync::watch::channel(None).0,
-        )
-        .await
-        .unwrap();
-    device.database().write(move |sql| sql.make_device_only(prepared)).await.unwrap();
+    let mut ends = device.files().subscribe_download_ends().unwrap();
+    let work = coven_database::DownloadWork::Move {
+        folder: folder.path().to_owned(),
+        files: vec![(file, coven_foundation::files::RelativePath::new(["recording"]).unwrap())],
+    };
+    device.database().write(move |sql| sql.ask_download("recording", &work)).await.unwrap();
+    let end = coven_foundation::clock::within(ends.next()).await.unwrap().unwrap();
+    assert_eq!(end.end, coven_sync_files::DownloadEnded::Finished);
     device.retention.pass().await.unwrap();
     folder
 }

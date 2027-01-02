@@ -230,10 +230,10 @@ impl StorageConnections {
             .pause_asked_from_now()
     }
 
-    /// Wait until the connection attempt, the connection's sync loop and the
-    /// upload worker, those running, have in turn each taken everything that was ready after the one before it
-    /// parked, and wait: whatever the caller and the earlier ones did has
-    /// been seen.
+    /// Wait until the connection attempt, the connection's sync loop, the
+    /// upload worker and the download worker, those running, have in turn each
+    /// taken everything that was ready after the one before it parked, and
+    /// wait: whatever the caller and the earlier ones did has been seen.
     pub async fn parked(&self) {
         self.attempts.parked().await;
         let sync = lock_unpoisoned(&self.control).as_ref().map(|control| control.parked_from_now());
@@ -241,6 +241,7 @@ impl StorageConnections {
             sync.await;
         }
         self.files.uploads_parked_from_now().await;
+        self.files.downloads_parked_from_now().await;
     }
 
     /// Hold the connection's passes, or let them run again, leaving sync

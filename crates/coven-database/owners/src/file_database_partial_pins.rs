@@ -1,8 +1,8 @@
 //! A pin's download that stopped (§17.8): the first bytes of a file's whole
-//! encrypted copy, synced and kept apart from the cache, so the next prepare
-//! of the file continues from them. The cache neither counts nor evicts them.
-//! They go when the app unpins the file, when the pin they became publishes,
-//! or when the stored bytes they are of leave this device.
+//! encrypted copy, synced and kept apart from the cache, so the pin's next
+//! run continues from them. The cache neither counts nor evicts them. They go
+//! when the app cancels the pin or unpins the file, when the pin they became
+//! publishes, or when the stored bytes they are of leave this device.
 
 use super::{BytesWriting, CacheReservation, FileDatabase};
 use coven_database_base::sqlite::StoreSql;
@@ -11,9 +11,9 @@ use coven_database_domains::FileRef;
 use coven_foundation::files::FileName;
 
 impl FileDatabase {
-    /// The cache file a prepare of `file` writes its whole copy to, and how
+    /// The cache file a pin's run writes the whole copy of `file` to, and how
     /// many of its bytes are already kept: the partial copy an earlier
-    /// prepare left, reserved again, or else `fresh`, reserved as a new
+    /// run left, reserved again, or else `fresh`, reserved as a new
     /// file, with none. The bytes kept are whole chunks after the header,
     /// synced.
     #[expect(clippy::map_err_ignore, reason = "a stored name that won't decode is DamagedDatabase")]
@@ -64,10 +64,10 @@ impl FileDatabase {
     }
 
     /// Keep the first `size` bytes of the reservation's cache file, which
-    /// are synced, as the partial copy the next prepare continues from.
+    /// are synced, as the partial copy the pin's next run continues from.
     /// `NoLongerStored` when no record here names the file's stored bytes
-    /// any more, and `PinChanged` when the app unpinned the file since the
-    /// copy was reserved, which ended the partial (§17.8).
+    /// any more, and `PinChanged` when the app cancelled the pin or unpinned
+    /// the file since the copy was reserved, which ended the partial (§17.8).
     #[expect(
         clippy::map_err_ignore,
         reason = "a size past SQLite's integer is TooLarge, which names the field and size"
@@ -154,6 +154,11 @@ fn record(
 ) -> Result<(), DbError> {
     if !coven_database_domains::files::cache_records::named(db, file)? {
         return Err(DbError::NoLongerStored { file: file.id() });
+    }
+    // A cancel takes the partial copy, and a download still running after it
+    // makes no other.
+    if !coven_database_domains::files::file_downloads::pin_asked(db, file.id())? {
+        return Err(DbError::PinChanged { file: file.id() });
     }
     let object = coven_database_domains::files::cache_records::object_path_of(file)?;
     if kept {

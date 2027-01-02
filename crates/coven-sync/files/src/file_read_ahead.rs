@@ -1,7 +1,7 @@
 //! What an open file fetches ahead of a reader that reads it in order (§17.7).
 
-use super::{check_range, ChunkDestination, ChunkStep, UploadedFile, CHUNK_SIZE, REQUEST_BYTES};
-use crate::files::{file_error::TransferError, FilesMode};
+use super::{check_range, ChunkDestination, UploadedFile, CHUNK_SIZE, REQUEST_BYTES};
+use crate::files::FilesMode;
 use crate::FileReadError;
 use coven_foundation::task::{spawn_owned, OwnedTask};
 use std::sync::Arc;
@@ -21,8 +21,9 @@ impl ReadAhead {
             "a read-ahead",
             file.owner.database.bugs().clone(),
             async move {
-                let result = ahead.fetch_ahead(position, length).await.map_err(TransferError::from);
-                ahead.owner.finish_read_ahead(&ahead.file, result).await;
+                if let Err(error) = ahead.fetch_ahead(position, length).await {
+                    ahead.owner.read_ahead_failed(&ahead.file, &error);
+                }
             },
             |_| async {},
         ))
@@ -44,11 +45,7 @@ impl<M: FilesMode> UploadedFile<M> {
         let chunk = CHUNK_SIZE as u64;
         let (mut index, last) = (from / chunk, (from + length - 1) / chunk);
         while index <= last {
-            let ChunkStep::Read(end, _) =
-                self.chunks(index, last, ChunkDestination::Cache(None)).await?
-            else {
-                unreachable!("only a pin's download is held")
-            };
+            let (end, _) = self.chunks(index, last, ChunkDestination::Cache(None)).await?;
             index = end + 1;
         }
         Ok(())

@@ -28,13 +28,16 @@ pub struct UnavailableOriginal {
 impl Files {
     /// Make this computer keep the store, whose storage folder is there: each
     /// file on this device only is stored from here on, and each queued
-    /// upload, move and request to keep a file here ends (§20.3). Call it
+    /// upload, download, move and request to keep a file here ends (§20.3). Call it
     /// where no transfer runs (`set_storage`'s `ready`). Then the originals
     /// are checked in the background, so those missing by now are listed.
     pub async fn keep_store(&self) -> Result<(), DbError> {
         self.inner.database.keep_store(upload_subject).await?;
         let ended = |subject: &RetrySubject| {
-            matches!(subject, RetrySubject::Upload(_) | RetrySubject::Pin(_))
+            matches!(
+                subject,
+                RetrySubject::Upload(_) | RetrySubject::Pin(_) | RetrySubject::Download(_)
+            )
         };
         self.inner.waits.retain(|subject| !ended(subject));
         self.inner.retain_change_waits(|subject| !ended(subject));

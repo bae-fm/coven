@@ -1,9 +1,9 @@
-//! Copies coven writes into a folder the person picked, to make cloud files
-//! device-only (§17.3): the folders and files a call needs, refusing paths
+//! Copies coven writes into a folder the person picked, to move cloud files
+//! to this device (§17.3): the folders and files a move needs, refusing paths
 //! through a symbolic link; each file written under a temporary name in its
-//! final folder and renamed once synced, its folder synced with the call's
-//! batch (Appendix C.3); and the removal of what a call made,
-//! which removes a copy only while it is as coven left it.
+//! final folder, by one run or by several, and renamed once synced, its folder
+//! synced with the run's batch (Appendix C.3); and the removal of what a move
+//! made, which removes a copy only while it is as coven left it.
 //!
 //! The folder is opened once. On Unix every folder, copy and rename below it
 //! is made relative to that open handle, one name at a time, never following
@@ -12,7 +12,7 @@
 //! its writes go by path, each checked for links just before it.
 
 #[cfg(windows)]
-use super::atomic_file::{create_new, rename_new};
+use super::atomic_file::{create_new, owned_options, rename_new};
 use super::atomic_file::{remove, sync_file};
 #[cfg(unix)]
 use super::flush_batch::BatchFolder;
@@ -22,7 +22,7 @@ use super::{FileError, FlushBatch, ObservationError, ObservedFile, RelativePath}
 use crate::task::BugSinkRef;
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -165,12 +165,57 @@ impl CopyFolder {
         blocking("create copy", &self.bugs, move || folder.make_copy(temporary)).await
     }
 
+    /// Open the copy an earlier run wrote at `path`, a path below the folder,
+    /// at its first byte: read to its end, it is ready for the bytes after.
+    /// None when nothing is there.
+    pub async fn open_copy(&self, path: PathBuf) -> Result<Option<CopyWriter>, FileError> {
+        let folder = self.clone_handle();
+        blocking("open copy", &self.bugs, move || folder.find_copy(path)).await
+    }
+
+    /// Count the copy at `path`, which an earlier run synced and renamed
+    /// there, in `batch`, whose flush syncs its folder and makes it durable.
+    pub async fn join(
+        &self,
+        path: PathBuf,
+        mut batch: FlushBatch,
+    ) -> Result<FlushBatch, FileError> {
+        let folder = self.clone_handle();
+        blocking("inspect copy folder", &self.bugs, move || {
+            let at = |source: io::Error| FileError::at("inspect copy folder", &path, source);
+            #[cfg(unix)]
+            {
+                let (parent, _) = folder.opened_parent(&path).map_err(at)?;
+                let holding = path.parent().unwrap_or(&folder.path).to_owned();
+                batch.add(BatchFolder::held(holding, Arc::new(parent), None).map_err(at)?);
+            }
+            #[cfg(windows)]
+            {
+                folder.check_below(&path).map_err(at)?;
+                batch.add();
+            }
+            Ok(batch)
+        })
+        .await
+    }
+
     /// Observe the copy at `path`, a path below the folder, without reading
     /// its bytes: its size and modification time, for the original it
     /// becomes.
     pub async fn observe(&self, path: &Path) -> Result<ObservedFile, ObservationError> {
         self.names(path).map_err(|source| FileError::at("observe copy", path, source))?;
         observe_metadata(path).await
+    }
+
+    /// What is at `path` now, where an earlier run placed a copy of `size`
+    /// bytes that had the modification time `modified_at`.
+    pub async fn placed(
+        &self,
+        path: PathBuf,
+        size: u64,
+        modified_at: SystemTime,
+    ) -> Result<PlacedFile, FileError> {
+        blocking("inspect copy", &self.bugs, move || placed_copy(&path, size, modified_at)).await
     }
 
     fn clone_handle(&self) -> CopyFolder {
@@ -244,30 +289,56 @@ impl CopyFolder {
         }
     }
 
+    /// The open folder holding `path`, this one's handle copied for a path
+    /// right below it, and `path`'s own name.
     #[cfg(unix)]
-    fn make_copy(&self, temporary: PathBuf) -> Result<CopyWriter, FileError> {
+    fn opened_parent<'a>(
+        &self,
+        path: &'a Path,
+    ) -> io::Result<(rustix::fd::OwnedFd, &'a std::ffi::OsStr)> {
         use rustix::fd::AsFd;
-        use rustix::fs::{Mode, OFlags};
-        let at = |source: io::Error| FileError::at("create copy", &temporary, source);
-        let (opened, name) = self.parent(&temporary).map_err(at)?;
+        let (opened, name) = self.parent(path)?;
         let parent = match opened {
             Some(opened) => opened,
-            None => rustix::io::fcntl_dupfd_cloexec(self.handle.as_fd(), 0)
-                .map_err(|errno| at(errno.into()))?,
+            None => rustix::io::fcntl_dupfd_cloexec(self.handle.as_fd(), 0)?,
         };
+        Ok((parent, name))
+    }
+
+    #[cfg(unix)]
+    fn make_copy(&self, temporary: PathBuf) -> Result<CopyWriter, FileError> {
+        use rustix::fs::OFlags;
+        self.writer(&temporary, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL)
+            .map_err(|source| FileError::at("create copy", &temporary, source))
+    }
+
+    #[cfg(unix)]
+    fn find_copy(&self, path: PathBuf) -> Result<Option<CopyWriter>, FileError> {
+        match self.writer(&path, rustix::fs::OFlags::RDWR) {
+            Ok(writer) => Ok(Some(writer)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(FileError::at("open copy", &path, source)),
+        }
+    }
+
+    /// The writer of the copy at `path`, opened as `flags` say and never
+    /// through a link.
+    #[cfg(unix)]
+    fn writer(&self, path: &Path, flags: rustix::fs::OFlags) -> io::Result<CopyWriter> {
+        use rustix::fd::AsFd;
+        use rustix::fs::{Mode, OFlags};
+        let (parent, name) = self.opened_parent(path)?;
         let file = rustix::fs::openat(
             parent.as_fd(),
             name,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            flags | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::from(0o666),
-        )
-        .map_err(|errno| at(errno.into()))?;
-        let name = name.to_owned();
+        )?;
         Ok(CopyWriter {
             file: Arc::new(tokio::sync::Mutex::new(fs::File::from(file))),
-            path: temporary,
+            path: path.to_owned(),
             parent: Arc::new(parent),
-            name,
+            name: name.to_owned(),
             bugs: self.bugs.clone(),
         })
     }
@@ -311,12 +382,36 @@ impl CopyFolder {
         let at = |source: io::Error| FileError::at("create copy", &temporary, source);
         self.check_below(&temporary).map_err(at)?;
         let file = create_new(&temporary).map_err(at)?;
-        Ok(CopyWriter {
+        Ok(self.writer(temporary, file))
+    }
+
+    #[cfg(windows)]
+    fn find_copy(&self, path: PathBuf) -> Result<Option<CopyWriter>, FileError> {
+        let at = |source: io::Error| FileError::at("open copy", &path, source);
+        let missing = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
+        match self.check_below(&path) {
+            Ok(()) => {}
+            Err(error) if missing(&error) => return Ok(None),
+            Err(error) => return Err(at(error)),
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => return Err(at(io::Error::new(io::ErrorKind::InvalidInput, "not a file"))),
+            Err(error) if missing(&error) => return Ok(None),
+            Err(error) => return Err(at(error)),
+        }
+        let file = owned_options().read(true).open(&path).map_err(at)?;
+        Ok(Some(self.writer(path, file)))
+    }
+
+    #[cfg(windows)]
+    fn writer(&self, path: PathBuf, file: fs::File) -> CopyWriter {
+        CopyWriter {
             file: Arc::new(tokio::sync::Mutex::new(file)),
             folder: self.clone_handle(),
-            path: temporary,
+            path,
             bugs: self.bugs.clone(),
-        })
+        }
     }
 }
 
@@ -429,6 +524,26 @@ impl CopyWriter {
         self.run("write copy", move |file| file.write_all(&bytes)).await
     }
 
+    /// The next bytes of a copy an earlier run wrote, up to `limit` of them;
+    /// none once all are read, and the next append follows them.
+    pub async fn read(&mut self, limit: usize) -> Result<Vec<u8>, FileError> {
+        self.run("read copy", move |file| {
+            let mut bytes = Vec::new();
+            file.take(limit as u64).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })
+        .await
+    }
+
+    /// Drop the copy's bytes: the next append is its first.
+    pub async fn restart(&mut self) -> Result<(), FileError> {
+        self.run("write copy", |file| {
+            file.set_len(0)?;
+            file.rewind()
+        })
+        .await
+    }
+
     /// Sync the bytes, then rename them to `path`, where nothing may be, in
     /// the same folder, so the copy is whole under its final name or not
     /// there. The copy counts in `batch`, whose flush syncs the folder and
@@ -475,11 +590,11 @@ impl CopyWriter {
         }
     }
 
-    async fn run(
+    async fn run<T: Send + 'static>(
         &self,
         operation: &'static str,
-        run: impl FnOnce(&mut fs::File) -> io::Result<()> + Send + 'static,
-    ) -> Result<(), FileError> {
+        run: impl FnOnce(&mut fs::File) -> io::Result<T> + Send + 'static,
+    ) -> Result<T, FileError> {
         // Acquire before spawning so later calls wait for cancelled work too.
         let mut file = self.file.clone().lock_owned().await;
         let path = self.path.clone();
@@ -511,31 +626,55 @@ impl RecordedCopy {
         Self { path, placed: Some((size, modified_at)) }
     }
 
-    /// Remove the copy's bytes. A placed copy goes only if it still has the
-    /// size and modification time coven recorded: one that changed since is
-    /// the person's, and stays. Absent bytes are gone already.
+    /// Remove the copy's bytes. A placed copy goes only if it is as coven
+    /// left it: one that changed since is the person's, and stays. Absent
+    /// bytes are gone already.
     pub fn remove(&self) -> Result<(), FileError> {
         let Some((size, modified_at)) = self.placed else {
             return remove(&self.path);
         };
         let path = self.path.as_path();
-        let metadata = match fs::symlink_metadata(path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        match placed_copy(path, size, modified_at)? {
+            PlacedFile::Absent => {
                 tracing::debug!(path = %path.display(), "copy is already absent");
-                return Ok(());
+                Ok(())
             }
-            Err(source) => return Err(FileError::at("inspect copy", path, source)),
-        };
-        let modified = metadata
-            .modified()
-            .map_err(|source| FileError::at("read modification time", path, source))?;
-        if !metadata.is_file() || metadata.len() != size || modified != modified_at {
-            tracing::debug!(path = %path.display(), "leaving a copy the person changed");
-            return Ok(());
+            PlacedFile::Changed => {
+                tracing::debug!(path = %path.display(), "leaving a copy the person changed");
+                Ok(())
+            }
+            PlacedFile::AsPlaced => remove(path),
         }
-        remove(path)
     }
+}
+
+/// What is at a path that coven placed a copy at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlacedFile {
+    /// The copy, with the size and modification time it was placed with.
+    AsPlaced,
+    /// Something else, or the copy changed: it is the person's.
+    Changed,
+    /// Nothing.
+    Absent,
+}
+
+/// What is at `path`, where coven placed a copy of `size` bytes that had the
+/// modification time `modified_at`.
+fn placed_copy(path: &Path, size: u64, modified_at: SystemTime) -> Result<PlacedFile, FileError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(PlacedFile::Absent),
+        Err(source) => return Err(FileError::at("inspect copy", path, source)),
+    };
+    let modified = metadata
+        .modified()
+        .map_err(|source| FileError::at("read modification time", path, source))?;
+    Ok(if metadata.is_file() && metadata.len() == size && modified == modified_at {
+        PlacedFile::AsPlaced
+    } else {
+        PlacedFile::Changed
+    })
 }
 
 /// A folder coven made for copies in a folder the person picked, as its

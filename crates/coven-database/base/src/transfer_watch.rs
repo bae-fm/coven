@@ -42,17 +42,13 @@ pub enum TransferEnd {
     /// and checked the file's whole copy, which the write committing its
     /// pin keeps.
     Finished,
-    /// It failed, and its failure went where the transfer's failures go:
-    /// an upload's pending record, a pin's call.
+    /// It failed, and a pending record says why.
     Failed,
-    /// A hold stopped it before it finished, and nothing failed: a metered
-    /// network, for a download also a connection that is coming, and for an
-    /// upload also the pause, or a self-replacement pausing writes. It starts
-    /// again once the hold ends (§12.3, §17.8, §17.9).
+    /// It stopped before it finished, and nothing failed: the pause, a
+    /// network that it waits for, a self-replacement pausing writes, sync
+    /// stopping or the store closing held it, and it starts again once that
+    /// ends (§12.3, §17.8, §17.9); or the app cancelled it.
     Held,
-    /// Whatever moved its bytes dropped it before it ended, as a pin's
-    /// caller does that drops the call.
-    Dropped,
 }
 
 /// What a reader last heard of one file: how far it had got, or, once it

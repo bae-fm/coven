@@ -273,11 +273,9 @@ async fn stalled_pin_downloads_leave_sequence_passes_free() {
     group.storage.hold_body_at(object.clone(), 12, started, held).await;
     // Ana's pin starts keeping the stored file whole, and its response is
     // held.
-    let pinning = tokio::spawn({
-        let files = ana.files().clone();
-        let file = file.clone();
-        async move { files.pin(std::slice::from_ref(&file)).await }
-    });
+    let mut ends = ana.files().subscribe_download_ends().unwrap();
+    let pin = coven_database::DownloadWork::Pin(vec![file.id()]);
+    ana.database().write(move |sql| sql.ask_download("recording", &pin)).await.unwrap();
     tokio::time::timeout(HANG_GUARD, observed).await.unwrap().unwrap();
     // The pass completes while the file's one download waits.
     let pass = tokio::time::timeout(HANG_GUARD, ana.retention.pass())
@@ -302,7 +300,8 @@ async fn stalled_pin_downloads_leave_sequence_passes_free() {
     assert!(!resume.is_closed(), "the passes left the download in flight");
     assert!(!kept().await);
     resume.send(()).unwrap();
-    tokio::time::timeout(HANG_GUARD, pinning).await.unwrap().unwrap().unwrap();
+    let end = tokio::time::timeout(HANG_GUARD, ends.next()).await.unwrap().unwrap();
+    assert_eq!(end.end, coven_sync_files::DownloadEnded::Finished);
     assert!(kept().await);
     assert_eq!(ana.files().read_file(&file, &FileLease::for_test().await).await.unwrap(), b"sound");
     for device in devices {

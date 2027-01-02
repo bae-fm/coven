@@ -304,16 +304,18 @@ task_types = [
     # (§17.8), and what preparing found for each file.
     "coven_database_domains::files::prepared_pin::PreparedPin",
     "coven_sync_files::files::file_cache::PreparedFile",
-    # The copies one call making files device-only wrote, until the
-    # write that switches them (§17.3).
-    "coven_database_owners::database::file_database::copies::PreparedDeviceOnly",
-    # The copies one call making files device-only is writing (§17.3).
-    "coven_database_owners::database::file_database::copies::CopyReservation",
-    # One device-only download while its copy is being written (§17.3).
-    "coven_database_domains::files::folder_copies::CopyDownload",
-    # Which of them removals skip, until the last of the call's
-    # reservation and the steps it runs drops (§17.3).
-    "coven_database_domains::files::folder_copies::CopyNames",
+    # The copies that one run of a move to this device writes, which its
+    # steps share, until the last of them ends (§17.3).
+    "coven_database_owners::database::file_database::copies::CopiesWriting",
+    "coven_database_owners::database::file_database::copies::Held",
+    # Their paths, which removals skip until then (§17.3).
+    "coven_database_domains::files::folder_copies::CopiesHeld",
+    # What one run of a move has open while it writes its copies (§17.3).
+    "coven_sync_files::files::file_move::MoveRun",
+    "coven_sync_files::files::file_move::CopyBytes",
+    # One run of a download, which app SQL reads as running until it ends
+    # (§17.8).
+    "coven_database_domains::sql::memory_facts::RunningDownload",
     # One change of the files owner's connection, which holds its upload
     # runs until it ends.
     "coven_sync_files::files::ConnectionChange",
@@ -641,6 +643,8 @@ closed_session_types = [
 "coven_sync_base::retry_waits::SyncingWatch" = "coven_sync_base::retry_waits::RetryWaits"
 # The answer to an app's early retry of its uploads (§17.9).
 "coven_sync_files::files::file_upload_pool::UploadRetryAnswer" = "coven_sync_files::files::FilesInner"
+# The downloads that end from the app's subscription on (§17.8).
+"coven_sync_files::files::file_downloads::DownloadEnds" = "coven_sync_files::files::Files"
 # What the file layer's storage is now, which readers match on, and the
 # mark of a running connection attempt that keeps them waiting (§17.7).
 "coven_sync_files::files::file_storage::StorageState" = "coven_sync_files::files::file_storage::StorageSlot"
@@ -722,6 +726,7 @@ table_macros = [
     "coven_own_states_tables",
     "coven_schema_definitions_tables",
     "coven_device_only_copies_tables",
+    "coven_file_downloads_tables",
     "coven_file_protection_tables",
     "coven_merge_store_tables",
     "coven_operations_tables",
@@ -1080,6 +1085,23 @@ homes = [
 tables = [
     "_coven_copies",
     "_coven_copy_folders",
+]
+
+[[database.domains]]
+name = "downloads"
+owner = "coven_database_owners::database::StoreDatabase"
+# The triggers on the queue of uploads write the count of transfers, which
+# uploads and downloads share; the upload files' schema has them.
+homes = [
+    "crates/coven-database/domains/src/files/file_downloads.rs",
+    "crates/coven-schema/src/downloads.rs",
+    "crates/coven-schema/src/file_downloads_schema.rs",
+    "crates/coven-schema/src/upload_queue.rs",
+]
+tables = [
+    "_coven_download_files",
+    "_coven_download_pause",
+    "_coven_transfers",
 ]
 
 [[database.domains]]
@@ -1662,16 +1684,14 @@ tables = [
 # back for removal (§17.3).
 "crates/coven-database/domains/src/files/file_removals.rs" = ["remove_bytes"]
 # The folder the person picked, which the app's call hands in (§17.3).
-"crates/coven-sync/files/src/file_device_only.rs" = ["Files::prepare_device_only"]
-# A device-only call's step that makes a name in the person's folder runs
-# to its end with its record as its own task, though the call is dropped
-# (§17.3).
-# `ReservedCopies::new` makes the one list of reserved copy paths of an open
-# store, which its calls and the table in memory of them share.
+"crates/coven-sync/files/src/file_move.rs" = ["FilesInner::run_move"]
+# A move's step that makes a name in the person's folder runs to its end with
+# its record as its own task, though the store closes meanwhile (§17.3).
 "crates/coven-database/owners/src/file_database_copies.rs" = [
-    "CopyReservation::run_step",
+    "CopiesWriting::run_step",
 ]
-"crates/coven-database/domains/src/files/folder_copies.rs" = ["ReservedCopies::new"]
+# The one list of an open store's held copies, which its facts share (§17.3).
+"crates/coven-database/domains/src/files/folder_copies.rs" = ["HeldCopies::new"]
 "crates/sqlive/src/read_pool.rs" = ["ReadPool::new"]
 # An upkeep thread's connection opens at the thread's first wake.
 "crates/sqlive/src/lazy_connection.rs" = ["LazyConnection::new", "LazyConnection::with"]
@@ -1839,6 +1859,8 @@ tables = [
 # Creates a reserved cache file for a pin or an upload's own copy.
 "crates/coven-sync/files/src/file_cache.rs" = ["FilesInner::create_cache_file"]
 "crates/coven-sync/files/src/files.rs" = ["Files::new", "Files::read_only", "FilesInner::new"]
+# What the download worker shares with the calls on its file owner (§17.8).
+"crates/coven-sync/files/src/file_downloads.rs" = ["DownloadWorker::new"]
 # The file layer's storage facts, composed with its file owner.
 "crates/coven-sync/files/src/file_storage.rs" = ["StorageSlot::opened"]
 # The writer's copies of the upload settings, composed with its file owner.

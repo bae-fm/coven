@@ -1,5 +1,4 @@
-//! Reads and pins (§17.7, §17.8, E8): one file's failure as its own pending
-//! record.
+//! Reads and pins (§17.7, §17.8, E8).
 use super::*;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::FileLease;
@@ -49,8 +48,8 @@ async fn local_reads_settle_only_the_source_condition_they_checked() {
     ));
     assert_eq!(f.files.read_file(&file, &lease().await).await.unwrap(), b"kept original");
     assert!(matches!(
-        f.files.pin(std::slice::from_ref(&file)).await,
-        Err(FileReadError::DeviceOnly { .. })
+        f.ask_pin(&file).await,
+        Err(DbError::NotInCloud { file: refused }) if refused == file.id()
     ));
     assert_eq!(file_records(&f).await, failed_upload);
     assert_eq!(f.queue().await.files.len(), 1);
@@ -115,7 +114,6 @@ async fn read_only_downloads_keep_typed_errors_without_writing_pending_records()
         f.ids.clone(),
         transfers,
         coven_foundation::files::FileBudget::for_test(),
-        f.clock.clone(),
         coven_foundation::network_watch::NetworkWatch::unwatched().view(),
     );
     f.storage.set_online(false);
@@ -133,91 +131,40 @@ async fn read_only_downloads_keep_typed_errors_without_writing_pending_records()
 
 /// A read's failure goes to its caller and leaves nothing pending: only
 /// that caller's next read tries again. A pin is a lasting wish for the
-/// bytes, so its failure stays a pending record until a later pin keeps
-/// them (§17.7, §17.8).
+/// bytes, so what failed it stays as its pending record until it keeps them,
+/// whatever reads do meanwhile (§17.7, §17.8).
 #[tokio::test]
-async fn a_failed_read_records_nothing_and_a_failed_pin_records_until_a_pin_succeeds() {
+async fn a_failed_read_records_nothing_and_a_failed_pins_record_outlasts_reads() {
     let f = Fixture::new(Provenance::AppProvided).await;
     let file = f.uploaded("explicit", vec![19; CHUNK * 2]).await;
     f.files.stop_background_for_counts().await;
     f.storage.set_online(false);
-    let network = |error: FileReadError| matches!(error, FileReadError::Storage(ref error) if error.failure() == StorageFailure::Network);
-    assert!(network(f.files.read_file(&file, &lease().await).await.unwrap_err()));
-    assert!(file_records(&f).await.is_empty());
-    assert_eq!(f.file_cause(&file).await, None);
-    assert!(network(f.files.pin(std::slice::from_ref(&file)).await.unwrap_err()));
-    let failed = file_records(&f).await;
-    assert!(matches!(
-        failed.as_slice(),
-        [coven_sync_base::PendingReason::Storage { failure: StorageFailure::Network, .. }]
-    ));
-    // Only the app's next call retries it.
-    assert_eq!(download_retries(&f).await, [coven_sync_base::Retry::AppAction]);
-    assert!(f.database.retry_waits().await.unwrap().is_empty());
-    // The app call received the error; the record holds none.
-    assert_eq!(f.file_cause(&file).await, None);
-    // A read failing meanwhile leaves the pin's record as it was.
-    assert!(network(f.files.read_file(&file, &lease().await).await.unwrap_err()));
-    assert_eq!(file_records(&f).await, failed);
-    f.storage.set_online(true);
-    f.files.pin(std::slice::from_ref(&file)).await.unwrap();
-    assert!(file_records(&f).await.is_empty());
-    f.close().await;
-}
-
-/// A download's record is about stored bytes some file over them names. The
-/// write deleting the last such file's record ends it: no pin or read can
-/// try those bytes again (§19.1).
-#[tokio::test]
-async fn deleting_the_last_file_over_failed_bytes_ends_their_download_record() {
-    let f = Fixture::new(Provenance::AppProvided).await;
-    let kept = f.uploaded("kept", vec![21; CHUNK]).await;
-    let file = f.uploaded("failed", vec![22; CHUNK]).await;
-    f.files.stop_background_for_counts().await;
-    f.storage.set_online(false);
-    for failed in [&kept, &file] {
-        assert!(f.files.pin(std::slice::from_ref(failed)).await.is_err());
-    }
-    assert_eq!(download_retries(&f).await.len(), 2);
-    let failed = f.location(&file).await;
-    f.database
-        .write(|sql| {
-            sql.execute("DELETE FROM files WHERE id='failed'", [])?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-    let kept_location = f.location(&kept).await;
-    let only_kept = [coven_sync_base::PendingSubject::Download {
-        device: kept_location.uploader(),
-        object: kept_location.object(),
-    }];
-    let subjects = |records: Vec<coven_sync_base::PendingRecord>| {
-        records.into_iter().map(|record| record.subject).collect::<Vec<_>>()
+    let unreached = |error: FileReadError| {
+        matches!(error, FileReadError::Storage(ref error)
+            if error.failure() == StorageFailure::Network)
     };
-    assert_eq!(subjects(file_pending(&f).await), only_kept);
-    // A failure a pin in flight meanwhile reports records nothing either.
-    f.files
-        .inner
-        .database
-        .fail_download(coven_sync_base::PendingRecord::new(
-            coven_sync_base::PendingSubject::Download {
-                device: failed.uploader(),
-                object: failed.object(),
-            },
-            coven_sync_base::PendingReason::NoStorage,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(subjects(file_pending(&f).await), only_kept);
+    assert!(unreached(f.files.read_file(&file, &lease().await).await.unwrap_err()));
+    assert!(file_records(&f).await.is_empty());
+    let failed = f.pin(&file).await.unwrap_err();
+    assert!(matches!(
+        failed.reason,
+        coven_sync_base::PendingReason::Storage { failure: StorageFailure::Network, .. }
+    ));
+    assert_eq!(failed.retry(), coven_sync_base::Retry::Automatic);
+    assert!(failed.cause.is_some(), "nobody waits for the pin, so its record keeps the error");
+    assert!(unreached(f.files.read_file(&file, &lease().await).await.unwrap_err()));
+    f.storage.set_online(true);
+    assert_eq!(f.files.read_file(&file, &lease().await).await.unwrap(), vec![19; CHUNK * 2]);
+    assert_eq!(file_pending(&f).await, [failed]);
+    f.pin(&file).await.unwrap();
+    assert!(file_records(&f).await.is_empty());
     f.close().await;
 }
 
 /// An empty file's header is its whole object, so opening it reads storage:
-/// with none connected, the open fails and records nothing, while a pin's
-/// failure records the missing connection until a read or pin succeeds.
+/// with none connected, the open fails and records nothing.
 #[tokio::test]
-async fn an_empty_files_failed_open_records_nothing_and_its_pin_records_no_storage() {
+async fn an_empty_files_failed_open_records_nothing() {
     let f = Fixture::new(Provenance::AppProvided).await;
     let file = f.uploaded("empty", Vec::new()).await;
     f.files.set_storage(None, std::future::ready(Ok(()))).await.unwrap();
@@ -226,14 +173,8 @@ async fn an_empty_files_failed_open_records_nothing_and_its_pin_records_no_stora
         Err(FileReadError::NoStorage)
     ));
     assert!(file_records(&f).await.is_empty());
-    assert!(matches!(
-        f.files.pin(std::slice::from_ref(&file)).await,
-        Err(FileReadError::NoStorage)
-    ));
-    assert_eq!(file_records(&f).await, [coven_sync_base::PendingReason::NoStorage]);
     f.files.set_storage(Some(f.storage.clone()), std::future::ready(Ok(()))).await.unwrap();
     assert!(f.files.read_file(&file, &lease().await).await.unwrap().is_empty());
-    assert!(file_records(&f).await.is_empty());
     f.close().await;
 }
 
@@ -250,15 +191,12 @@ async fn an_authentication_failure_refuses_the_bytes_a_pin_downloads() {
         Err(FileReadError::Integrity { cause: Some(_), .. })
     ));
     assert!(file_records(&f).await.is_empty());
+    let refused = f.pin(&file).await.unwrap_err();
     assert!(matches!(
-        f.files.pin(std::slice::from_ref(&file)).await,
-        Err(FileReadError::Integrity { cause: Some(_), .. })
+        refused.reason,
+        coven_sync_base::PendingReason::Refused(coven_sync_base::Refusal::Decryption { .. })
     ));
-    assert!(matches!(
-        file_records(&f).await.as_slice(),
-        [coven_sync_base::PendingReason::Refused(coven_sync_base::Refusal::Decryption { .. })]
-    ));
-    assert_eq!(download_retries(&f).await, [coven_sync_base::Retry::AfterUpdate]);
+    assert_eq!(refused.retry(), coven_sync_base::Retry::AfterUpdate);
     f.close().await;
 }
 
@@ -287,17 +225,16 @@ async fn a_byte_changed_on_the_way_is_fetched_again(at: u64) {
     assert!(file_records(&f).await.is_empty());
     assert_eq!(f.files.read_file(&read, &lease().await).await.unwrap(), vec![20; CHUNK]);
     garble(&pinned).await;
-    let result = f.files.pin(std::slice::from_ref(&pinned)).await;
-    assert!(corrupted(result.as_ref().err()), "{result:?}");
+    let changed = f.pin(&pinned).await.unwrap_err();
     assert!(
         matches!(
-            file_records(&f).await.as_slice(),
-            [coven_sync_base::PendingReason::Storage { failure: StorageFailure::Corrupted, .. }]
+            changed.reason,
+            coven_sync_base::PendingReason::Storage { failure: StorageFailure::Corrupted, .. }
         ),
-        "{:?}",
-        file_records(&f).await
+        "{changed:?}"
     );
-    f.files.pin(std::slice::from_ref(&pinned)).await.unwrap();
+    assert_eq!(changed.retry(), coven_sync_base::Retry::Automatic);
+    f.pin(&pinned).await.unwrap();
     assert!(file_records(&f).await.is_empty());
     f.close().await;
 }
@@ -307,18 +244,6 @@ coven_foundation::test_cases! {
     a_byte_changed_on_the_way_is_fetched_again;
     a_header_changed_on_the_way_is_fetched_again_not_refused(0);
     a_chunk_changed_on_the_way_is_fetched_again_not_refused(200);
-}
-
-/// `b` connected to `a`'s storage, with only explicit calls downloading.
-async fn connect(b: &Fixture, a: &Fixture) {
-    // Only the explicit runs below download.
-    b.files.stop_background_for_counts().await;
-    let storage = Arc::new(
-        a.storage
-            .with_cooldown(b.files.inner.waits.clone())
-            .with_transfers(b.files.inner.transfers.clone()),
-    );
-    b.files.set_storage(Some(storage), std::future::ready(Ok(()))).await.unwrap();
 }
 
 /// This device's pending records about its uploads and downloads, in
@@ -344,19 +269,9 @@ async fn file_records(f: &Fixture) -> Vec<coven_sync_base::PendingReason> {
     file_pending(f).await.into_iter().map(|record| record.reason).collect()
 }
 
-/// How each of this device's download records retries.
-async fn download_retries(f: &Fixture) -> Vec<coven_sync_base::Retry> {
-    file_pending(f)
-        .await
-        .into_iter()
-        .filter(|record| matches!(record.subject, coven_sync_base::PendingSubject::Download { .. }))
-        .map(|record| record.retry())
-        .collect()
-}
-
 #[path = "file_cache_tests/metered.rs"]
 mod metered;
-#[path = "file_cache_retry_tests.rs"]
+#[path = "file_read_settling_tests.rs"]
 mod retries;
 
 /// A file still uploading is on this device only, so pinning it is refused,
@@ -374,14 +289,14 @@ async fn a_file_is_pinned_only_once_stored(original: bool) {
         true => f.original("kept", &bytes).await,
     };
     assert!(matches!(
-        f.files.pin(std::slice::from_ref(&queued)).await,
-        Err(FileReadError::DeviceOnly { file, .. }) if file == queued.id()
+        f.ask_pin(&queued).await,
+        Err(DbError::NotInCloud { file }) if file == queued.id()
     ));
     let pinned = || f.database.files_pinned(vec![queued.id()]);
     assert_eq!(pinned().await.unwrap(), [Some(false)]);
     f.drain().await;
     let kept = f.database.file_ref(queued.id()).await.unwrap();
-    f.files.pin(std::slice::from_ref(&kept)).await.unwrap();
+    f.pin(&kept).await.unwrap();
     assert_eq!(pinned().await.unwrap(), [Some(true)]);
     assert_eq!(f.database.pin_progress(vec![kept.clone()]).await.unwrap().files_completed, 1);
     let before = f.storage.request_count();
@@ -458,7 +373,7 @@ async fn a_pins_download_is_listed_while_it_runs() {
     let (observed, held) = tokio::sync::oneshot::channel();
     let (resume, resumed) = tokio::sync::oneshot::channel();
     f.storage.hold_body_at(f.path(&file), 1, observed, resumed).await;
-    let pin = f.files.pin(std::slice::from_ref(&file));
+    let pin = f.pin(&file);
     tokio::pin!(pin);
     tokio::select! {
         result = &mut pin => panic!("the download was not held: {result:?}"),
@@ -468,62 +383,6 @@ async fn a_pins_download_is_listed_while_it_runs() {
     resume.send(()).unwrap();
     pin.await.unwrap();
     assert!(downloading(&f).await.is_empty());
-    f.close().await;
-}
-
-/// Preparing a pin downloads the file whole and pins nothing (§17.8): the
-/// write committing it pins it, beside the app's own row. A prepared pin
-/// dropped uncommitted pins nothing, and its copy stays as the partial
-/// download the next prepare completes without a request.
-#[tokio::test]
-async fn a_prepared_pin_pins_nothing_until_its_write_commits_it() {
-    let f = Fixture::new(Provenance::AppProvided).await;
-    let file = f.uploaded("kept", vec![9; CHUNK * 2]).await;
-    f.files.stop_background_for_counts().await;
-    let pinned = || f.database.files_pinned(vec![file.id()]);
-    let prepared = f.files.prepare_pin(std::slice::from_ref(&file)).await.unwrap();
-    assert_eq!(pinned().await.unwrap(), vec![Some(false)]);
-    // The whole copy waits under its reserved name, beside the header the
-    // download cached as a read does.
-    let with_copy = cache_files(&f);
-    drop(prepared);
-    f.database.write(|_| Ok(())).await.unwrap();
-    assert_eq!(pinned().await.unwrap(), vec![Some(false)]);
-    assert_eq!(cache_files(&f), with_copy, "the dropped pin's copy is kept to continue from");
-    let requests = f.storage.request_count();
-    let prepared = f.files.prepare_pin(std::slice::from_ref(&file)).await.unwrap();
-    assert_eq!(f.storage.request_count(), requests, "the kept copy is not downloaded again");
-    f.database
-        .write(move |sql| {
-            sql.execute("INSERT INTO other(id) VALUES('offline')", [])?;
-            sql.pin(prepared)
-        })
-        .await
-        .unwrap();
-    assert_eq!(pinned().await.unwrap(), vec![Some(true)]);
-    assert_eq!(cache_files(&f), 1);
-    f.close().await;
-}
-
-/// A pin prepared over a whole copy already kept pins that copy when its
-/// write commits; if the copy was evicted in between, the write fails with
-/// `PinChanged` and pins nothing (§17.8).
-#[tokio::test]
-async fn a_kept_copy_evicted_before_the_write_fails_the_pin() {
-    let f = Fixture::new(Provenance::AppProvided).await;
-    let file = f.uploaded("evicted", vec![4; CHUNK]).await;
-    f.files.stop_background_for_counts().await;
-    f.files.pin(std::slice::from_ref(&file)).await.unwrap();
-    let id = file.id();
-    let requests = f.storage.request_count();
-    let prepared = f.files.prepare_pin(std::slice::from_ref(&file)).await.unwrap();
-    assert_eq!(f.storage.request_count(), requests, "the kept copy is not downloaded again");
-    f.database.write(move |sql| sql.evict_file(id)).await.unwrap();
-    let refused = f.database.write(move |sql| sql.pin(prepared)).await;
-    assert!(matches!(refused, Err(DbError::PinChanged { file }) if file == id), "{refused:?}");
-    assert_eq!(f.database.files_pinned(vec![id]).await.unwrap(), vec![Some(false)]);
-    f.files.pin(std::slice::from_ref(&file)).await.unwrap();
-    assert_eq!(f.database.files_pinned(vec![id]).await.unwrap(), vec![Some(true)]);
     f.close().await;
 }
 
@@ -537,7 +396,7 @@ async fn an_unpinned_file_leaves_the_device_and_a_read_fetches_it_again() {
     let file = f.uploaded("album", bytes.clone()).await;
     f.files.stop_background_for_counts().await;
     f.database.write(|sql| sql.set_cache_budget("files", 1 << 30)).await.unwrap();
-    f.files.pin(std::slice::from_ref(&file)).await.unwrap();
+    f.pin(&file).await.unwrap();
     let id = file.id();
     assert_eq!(f.database.files_pinned(vec![id]).await.unwrap(), vec![Some(true)]);
     f.database.write(move |sql| sql.unpin(&[id])).await.unwrap();
@@ -560,10 +419,8 @@ fn cache_files(f: &Fixture) -> usize {
 }
 
 /// A reference taken before its record went still reads the bytes it
-/// names, but the cache keeps none of them: the read caches nothing, and a
-/// pin fails with `NoLongerStored` and records nothing (§17.8). Kept, they
-/// would stay for good, a pinned copy exempt from eviction, since no record
-/// could read or unpin them.
+/// names, but the cache keeps none of them: kept, they would stay for good,
+/// since no record could read or evict them (§17.8).
 #[tokio::test]
 async fn bytes_no_record_names_are_read_but_never_kept() {
     let f = Fixture::new(Provenance::AppProvided).await;
@@ -580,12 +437,9 @@ async fn bytes_no_record_names_are_read_but_never_kept() {
     assert_eq!(f.files.read_file(&file, &lease().await).await.unwrap(), bytes);
     assert_eq!(cache_files(&f), 0, "the read keeps nothing");
     assert!(matches!(
-        f.files.pin(std::slice::from_ref(&file)).await,
-        Err(FileReadError::Database(DbError::NoLongerStored { file: id })) if id == file.id()
+        f.ask_pin(&file).await,
+        Err(DbError::FileAbsent { file: id }) if id == file.id()
     ));
-    f.database.write(|_| Ok(())).await.unwrap();
-    assert_eq!(cache_files(&f), 0, "the pin keeps nothing");
-    assert!(file_pending(&f).await.is_empty());
     f.close().await;
 }
 
@@ -797,7 +651,7 @@ async fn a_pin_publishes_its_whole_file_without_reading_it_back() {
     let bytes: Vec<u8> = (0..CHUNK * 2 + 7).map(|i| (i % 233) as u8).collect();
     let file = f.uploaded("pinned", bytes.clone()).await;
     let counter = coven_foundation::test_work::Counter::new();
-    counter.run(f.files.pin(std::slice::from_ref(&file))).await.unwrap();
+    counter.run(f.pin(&file)).await.unwrap();
     assert_eq!(counter.take().file_range_reads, 0);
     let progress = f.database.pin_progress(vec![file.clone()]).await.unwrap();
     assert_eq!(progress.files_completed, 1);
@@ -864,7 +718,7 @@ async fn pinning_a_file_with_a_cached_tail_chunk_caches_the_whole_file() {
     assert_eq!(before.bytes_total, 4 * CHUNK as u64);
     assert_eq!(before.bytes_cached, CHUNK as u64);
     assert_eq!(before.files_completed, 0);
-    f.files.pin(std::slice::from_ref(&file)).await.unwrap();
+    f.pin(&file).await.unwrap();
     let after = f.database.pin_progress(vec![file]).await.unwrap();
     assert_eq!(after.bytes_cached, 4 * CHUNK as u64);
     assert_eq!(after.files_completed, 1);

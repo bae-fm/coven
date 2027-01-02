@@ -442,6 +442,11 @@ pub fn retirable(db: &StoreSql) -> Result<Vec<(i64, FileLocation)>, DbError> {
 /// were on this device only, stay until no reset can switch them back
 /// (§17.11), and a pin request keeps a copy for a file kept here.
 pub fn switched(db: &StoreSql, id: i64) -> Result<(), DbError> {
+    for file in db.query("SELECT file FROM _coven_upload_files WHERE upload=?1", [id], |r| {
+        r.get::<_, String>(0)
+    })? {
+        crate::files::file_downloads::transfer_finished(db, "upload", &file)?;
+    }
     // A file kept here is pinned by the write that switched it: its request
     // keeps coven's copy until the cache copy is made from it (§17.8).
     for file in

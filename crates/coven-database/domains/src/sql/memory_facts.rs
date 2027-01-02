@@ -1,8 +1,7 @@
 //! What app SQL reads of this process's memory, which no table of the
 //! database holds (§4): the stored objects it is sending, those it is
-//! downloading for pins (`transfers_in_flight.rs`), the device-only copies it
-//! is downloading and those it still reserves (`file_database_copies.rs`),
-//! the device's network as it last heard of it (`network_facts.rs`), the
+//! downloading whole (`transfers_in_flight.rs`), the download it runs, the
+//! device's network as it last heard of it (`network_facts.rs`), the
 //! sync it runs (`sync_run_facts.rs`), and the app's own facts, in the host
 //! tables the app declares (`app_host_tables.rs`). Each
 //! fact is a row of a host table (`coven_schema::MEMORY_TABLES`, or the
@@ -14,9 +13,7 @@
 //! running pass has got (`pass_progress.rs`) is kept here too, in no table:
 //! no SQL reads it.
 
-use crate::files::folder_copies::{
-    CopyDownload, CopyNames, CopyPaths, ReservedCopies, ReservedCopy,
-};
+use crate::files::folder_copies::{CopiesHeld, HeldCopies};
 use coven_database_base::app_host_tables::{AppHostTables, HostTableRows};
 use coven_database_base::network_facts::NetworkFacts;
 use coven_database_base::pass_progress::PassReports;
@@ -24,22 +21,21 @@ use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_failure::StoreHandle;
 use coven_database_base::sync_run_facts::{self, SyncRun, SyncRunFacts};
 use coven_database_base::transfers_in_flight::TransfersInFlight;
-use coven_database_base::DbError;
-use sqlive::{HostTables, Setup};
-use std::collections::BTreeMap;
+use coven_database_base::{DbError, DownloadId};
+use sqlive::{HostTables, Setup, SqlValue};
+use std::collections::BTreeSet;
 
-/// The facts of one open store and what changes them: the transfers in
-/// flight, the device-only copies, the network, the sync it runs, how far
-/// its pass has got and the app's own. Clones share them.
+/// The facts of one open store and what changes them: the transfers in flight,
+/// the download it runs, the copies a move holds, the network, the sync it
+/// runs, how far its pass has got and the app's own. Clones share them.
 #[derive(Clone)]
 pub struct ProcessFacts {
     /// The facts as app SQL reads them, coven's tables and the app's.
     tables: HostTables,
     /// The app's host tables among `tables`.
     app: AppHostTables,
-    /// The paths of copies reserved to make files device-only, with the
-    /// calls reserving them.
-    reserved: ReservedCopies,
+    /// The paths of the copies that the running move holds.
+    copies: HeldCopies,
     /// The files this process is sending and downloading now.
     transfers: TransfersInFlight,
     /// The device's network as this process last heard of it.
@@ -51,16 +47,16 @@ pub struct ProcessFacts {
 }
 
 impl ProcessFacts {
-    /// No transfer in flight, no copy reserved, no network heard of yet, no
-    /// sync run and no row in the `app`'s host tables, whose transfers'
-    /// watches follow `observer`.
+    /// No transfer in flight, no download running, no copy held, no network heard of
+    /// yet, no sync run and no row in the `app`'s host tables, whose transfers' watches
+    /// follow `observer`.
     pub fn new(observer: StoreHandle, app: &AppHostTables) -> sqlive::rusqlite::Result<Self> {
         let declarations: Vec<&str> =
             coven_schema::MEMORY_TABLES.iter().chain(app.declarations()).copied().collect();
         let tables = HostTables::new(&declarations)?;
         Ok(Self {
             app: app.clone(),
-            reserved: ReservedCopies::new(tables.clone()),
+            copies: HeldCopies::new(),
             transfers: TransfersInFlight::new(observer.clone(), tables.clone()),
             pass: PassReports::new(observer),
             network: NetworkFacts::new(tables.clone()),
@@ -79,36 +75,29 @@ impl ProcessFacts {
         self.transfers.uploads()
     }
 
-    /// The files this process is downloading to keep whole, as each pin's
-    /// download marks them.
+    /// The files this process is downloading whole, as each file's download
+    /// marks them.
     pub fn downloads(&self) -> coven_database_base::InFlight {
         self.transfers.downloads()
     }
 
-    /// Mark one device-only copy as downloading for the returned guard's scope.
-    pub fn downloading_copy(
-        &self,
-        path: String,
-    ) -> Result<CopyDownload, coven_database_base::DbError> {
-        CopyDownload::start(self.tables.clone(), path)
+    /// Hold the copies at `paths` for the running move, as `HeldCopies::hold`
+    /// does.
+    pub fn hold_copies(&self, paths: Vec<String>) -> CopiesHeld {
+        self.copies.hold(paths)
     }
 
-    /// Reserve the copy paths under the writer that recorded them.
-    pub fn reserve_copies(&self, paths: Vec<String>) -> CopyNames {
-        CopyNames::new(self.reserved.clone(), paths)
+    /// The paths of the copies that the running move holds, which none changes
+    /// while `read` runs.
+    pub fn with_held_copies<R>(&self, read: impl FnOnce(&BTreeSet<String>) -> R) -> R {
+        self.copies.with(read)
     }
 
-    /// Release the reservations a device-only switch brought into its write.
-    pub fn release_copies(&self, reservations: &[CopyPaths]) {
-        crate::files::folder_copies::release_reservations(&self.reserved, reservations);
-    }
-
-    /// The reserved copy paths as they stand now, for a caller under the writer.
-    pub fn with_reserved_copies<R>(
-        &self,
-        read: impl FnOnce(&BTreeMap<String, ReservedCopy>) -> R,
-    ) -> R {
-        self.reserved.with(read)
+    /// Say that this process runs the download `id`, until the returned guard
+    /// drops.
+    pub fn running_download(&self, id: DownloadId) -> RunningDownload {
+        self.tables.change(|rows| rows.put(RUNNING, vec![SqlValue::Integer(id.0)]));
+        RunningDownload { tables: self.tables.clone(), id }
     }
 
     /// The store's watch says the network is now `network`.
@@ -134,6 +123,22 @@ impl ProcessFacts {
         setup: &Setup<'_, coven_database_base::app_policy::CovenPolicy>,
     ) -> sqlive::rusqlite::Result<()> {
         setup.host_tables(&self.tables)
+    }
+}
+
+/// The host table of the download that this process runs.
+const RUNNING: &str = "_coven_running_download";
+
+/// One run of a download, which `coven_download_phases` shows as running
+/// until this drops.
+pub struct RunningDownload {
+    tables: HostTables,
+    id: DownloadId,
+}
+
+impl Drop for RunningDownload {
+    fn drop(&mut self) {
+        self.tables.change(|rows| rows.delete(RUNNING, &[SqlValue::Integer(self.id.0)]));
     }
 }
 

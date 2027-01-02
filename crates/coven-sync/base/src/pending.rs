@@ -128,17 +128,13 @@ pub enum PendingSubject {
         /// The stored object's id.
         object: ObjectId,
     },
-    /// This device's downloads of a stored object, for an app's pins: a
-    /// read's failure goes to its caller and leaves no record (§17.7).
+    /// A download the app asked for (§17.8): a read's failure goes to its
+    /// caller and leaves no record (§17.7).
     Download {
-        /// The device that uploaded it.
-        device: DeviceId,
-        /// The stored object's id.
-        object: ObjectId,
+        /// The download's identity on this device, which no other has.
+        id: coven_database::DownloadId,
     },
-    /// A file a switch to the cloud asked this device to keep whole, which
-    /// coven downloads itself: its pin is work coven drives, not an app
-    /// call's (§17.8).
+    /// A file a switch to the cloud asked this device to keep whole (§17.8).
     Keep {
         /// The file.
         file: FileId,
@@ -295,6 +291,26 @@ pub enum FileMissingReason {
     /// original, and can't read it now (§20.3). The file is available again
     /// once the original is back as it was.
     Original(OriginalProblem),
+    /// A download's file is no longer in storage: its record went, or a device
+    /// switched it to itself (§17.3, §17.8).
+    NotStored,
+}
+
+/// Why a move to this device can't write a copy where the app named it
+/// (§17.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CopyProblem {
+    /// The folder, or something on the way to the copy, is not a folder.
+    NotAFolder,
+    /// A folder on the way to the copy is a symbolic link.
+    Link,
+    /// Something is at the copy's path, or changed the copy there.
+    Taken,
+    /// Two of the move's paths are one path on a volume that ignores case and
+    /// Unicode form.
+    Clash,
+    /// The folder's path isn't valid Unicode.
+    NotUnicode,
 }
 
 /// A typed current condition, never an error's display string.
@@ -377,6 +393,14 @@ pub enum PendingReason {
         /// Missing or changed.
         failure: FileSourceFailure,
     },
+    /// A move to this device can't write one of its copies (§17.3).
+    Copy {
+        /// The path of the copy, or of the folder on the way to it.
+        #[serde(with = "crate::pending_encoding::path")]
+        path: std::path::PathBuf,
+        /// What is wrong there.
+        problem: CopyProblem,
+    },
     /// The app's migration can't run over the landed rows of the audience that
     /// the record is about, whose rebuild waits for an updated app or another
     /// device's raise (§18.3). The record's cause is the database's error.
@@ -447,21 +471,27 @@ impl PendingRecord {
                 PendingSubject::Upload { .. },
                 PendingReason::FileUnavailable(FileMissingReason::Source(_)),
             ) => Retry::Automatic,
-            // Only a pin's failed download is recorded, and its call
-            // returns the failure: the app's next pin or read tries again,
-            // and nothing else does.
-            (PendingSubject::Download { .. }, reason) => match reason.clears() {
-                Some(Clears::Never) => Retry::Never,
-                Some(Clears::ByItself | Clears::ByPerson) => Retry::AppAction,
-                None => match reason.retry() {
-                    Retry::Automatic => Retry::AppAction,
-                    retry => retry,
-                },
-            },
+            // The computer that keeps the store reads the original again once
+            // it is back (§20.3).
+            (
+                PendingSubject::Download { .. },
+                PendingReason::FileUnavailable(FileMissingReason::Original(_)),
+            ) => Retry::Automatic,
+            // Trying again can't make room on the disk or open a folder: the
+            // person does, and asks again (§17.8).
+            (
+                PendingSubject::Download { .. },
+                PendingReason::Failed(
+                    LocalFailure::DiskFull | LocalFailure::DiskDenied | LocalFailure::DiskOther,
+                )
+                | PendingReason::Storage { failure: StorageFailure::File, .. },
+            ) => Retry::AppAction,
             (subject, reason)
                 if matches!(
                     subject,
-                    PendingSubject::Upload { .. } | PendingSubject::Keep { .. }
+                    PendingSubject::Upload { .. }
+                        | PendingSubject::Keep { .. }
+                        | PendingSubject::Download { .. }
                 ) || matches!(subject, PendingSubject::Operation { kind, .. } if kind.coven_owned()) =>
             {
                 match reason.clears() {
@@ -604,6 +634,7 @@ impl PendingReason {
             | Self::AccessRemains { .. }
             | Self::FileUnavailable(_)
             | Self::Original { .. }
+            | Self::Copy { .. }
             | Self::RebuildFailed
             | Self::Rejected(_)
             | Self::Cleanup { .. }
@@ -633,6 +664,7 @@ impl PendingReason {
             | Self::WritesRefused { .. }
             | Self::AccessRemains { .. }
             | Self::FileUnavailable(_)
+            | Self::Copy { .. }
             | Self::RebuildFailed
             | Self::Failed(_)
             | Self::Rejected(_)
@@ -646,6 +678,12 @@ impl PendingReason {
     /// provider response, which the connection reports as `Offline` (E5).
     pub fn offline(&self) -> bool {
         matches!(self, Self::Storage { failure, answered, .. } if offline(*failure, *answered))
+    }
+
+    /// Whether this reason is an original that the computer keeping the store
+    /// can't read (§20.3).
+    pub fn original_unavailable(&self) -> bool {
+        matches!(self, Self::FileUnavailable(FileMissingReason::Original(_)))
     }
 
     #[deny(clippy::wildcard_enum_match_arm)]
@@ -674,6 +712,7 @@ impl PendingReason {
             | Self::Storage { .. }
             | Self::AccessRemains { .. }
             | Self::FileUnavailable(_)
+            | Self::Copy { .. }
             | Self::Failed(_)
             | Self::Cleanup { .. }
             | Self::Paused => Retry::AppAction,
@@ -737,14 +776,15 @@ impl PendingValue for PendingRecord {
             _ => None,
         }
     }
-    fn object(&self) -> Option<(coven_database::FileWork, DeviceId, ObjectId)> {
+    fn object(&self) -> Option<(DeviceId, ObjectId)> {
         match self.subject {
-            PendingSubject::Upload { device, object } => {
-                Some((coven_database::FileWork::Upload, device, object))
-            }
-            PendingSubject::Download { device, object } => {
-                Some((coven_database::FileWork::Download, device, object))
-            }
+            PendingSubject::Upload { device, object } => Some((device, object)),
+            _ => None,
+        }
+    }
+    fn download_of(&self) -> Option<coven_database::DownloadId> {
+        match self.subject {
+            PendingSubject::Download { id } => Some(id),
             _ => None,
         }
     }

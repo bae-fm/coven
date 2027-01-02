@@ -63,7 +63,7 @@ coven_foundation::test_cases! {
 async fn a_failed_abort_keeps_the_upload_until_its_retry_aborts_it() {
     let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(1000)));
     let (f, song) = left_in_parts(CloudProvider::Dropbox, &clock).await;
-    let [subject, _] = f.subjects(&song).await;
+    let subject = f.upload_subject(&song).await;
     let reason = |f: &Fixture| {
         let subject = subject.clone();
         let database = f.database.clone();
@@ -110,7 +110,7 @@ async fn a_failed_abort_keeps_the_upload_until_its_retry_aborts_it() {
 async fn an_abandoned_session_that_does_not_read_is_that_uploads_failure() {
     let clock = Arc::new(FixedClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(1000)));
     let (f, song) = left_in_parts(CloudProvider::Dropbox, &clock).await;
-    let [subject, _] = f.subjects(&song).await;
+    let subject = f.upload_subject(&song).await;
     let upload = f.upload_of(&song).await.unwrap();
     f.files
         .inner

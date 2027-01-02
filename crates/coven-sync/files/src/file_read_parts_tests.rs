@@ -52,7 +52,7 @@ async fn a_pin_moves_each_part_once() {
     downloads(&f, 4);
     for file in [&video, &song] {
         let before = f.storage.moved_bytes(&f.path(file)).await;
-        f.files.pin(std::slice::from_ref(file)).await.unwrap();
+        f.pin(file).await.unwrap();
         let moved = f.storage.moved_bytes(&f.path(file)).await - before;
         assert_eq!(moved, stored_size(file), "{} moved each part once", file.id());
     }

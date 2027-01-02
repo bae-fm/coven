@@ -15,8 +15,8 @@ pub use coven_database_base::{
     stored_time, unix_seconds_and_nanos, AnalysisLimit, ApplyOutcome, AttemptCommits, AutoVacuum,
     Binding, Both, Boundary, BuildId, CacheSize, CacheSpill, ChangeOp, ChangeOutcome, ChangeSource,
     CheckpointMode, ColumnChange, CommitScope, CompiledSchema, CompiledStatement, CovenRead,
-    CovenSchemaError, DatabaseChanges, DbError, DeviceState, DeviceStop, EntryTarget, FileColumn,
-    FileHasher, FileHashes, FileLocation, FileLocationKey, FileSource, FileWork,
+    CovenSchemaError, DatabaseChanges, DbError, DeviceState, DeviceStop, DownloadId, EntryTarget,
+    FileColumn, FileHasher, FileHashes, FileLocation, FileLocationKey, FileSource,
     FreshChangeOutcome, HostTableRows, InFlight, IncrementalVacuum, InviteOutcome, Joined,
     JournalSizeLimit, KeptAudience, ListedOutcome, LiveQuery, LiveQueryCause, LiveQueryClosed,
     LiveQueryRequests, LiveQueryRevision, LiveReads, LoadStep, Lost, LostCell, LostValue, Maybe,
@@ -37,31 +37,32 @@ pub use coven_database_base::{
 pub use coven_database_base::{Fill, FillProblem};
 pub use coven_database_domains::{
     AttestingRaise, Authorship, Circle, CircleMemberInfo, Claim, ClaimAttempt, ClaimBytes,
-    ClaimRead, ClaimSettlement, ClaimUpload, ClaimWork, CommitSql, CopyDownload, Determinism,
-    DeviceInfo, FilePlace, FileRef, FileUpload, FolderCopy, FunctionArguments, HeaderEvidence,
-    LocalFileError, LocalFileStream, Located, MemberInfo, NewOperation, OperationRecord,
-    OperationUpdate, PinRequest, PreparedPin, PreparedUploads, PrerequisiteRows, ProviderAccess,
-    ProviderAccessChange, ProviderAccessRequest, PublishedRead, QueueFacts, SnapshotFileNames,
-    SqlFunctions, SqlRead, SyncFacts, SyncFunctions, SyncStateRow, TransferHolds, UnsentWork,
-    UploadBytes, UploadCompletion, UploadFacts, UploadParts, UploadPhaseFacts, UploadPhaseRow,
-    UploadPlaintext, UploadProgress, UploadQueueState, UploadRecords, WaitingUpload, Writers,
-    REQUEST_FIXED_STEP,
+    ClaimRead, ClaimSettlement, ClaimUpload, ClaimWork, CommitSql, Determinism, DeviceInfo,
+    Download, DownloadFailure, DownloadKind, DownloadPhaseFacts, DownloadPhaseRow, DownloadState,
+    DownloadWork, FilePlace, FileRef, FileUpload, FolderCopy, FunctionArguments, HeaderEvidence,
+    LocalFileError, LocalFileStream, Located, MadeCopy, MemberInfo, NewOperation, OperationRecord,
+    OperationUpdate, PinRequest, PlacedCopy, PreparedPin, PreparedUploads, PrerequisiteRows,
+    ProviderAccess, ProviderAccessChange, ProviderAccessRequest, PublishedRead, QueueFacts,
+    SnapshotFileNames, SqlFunctions, SqlRead, SyncFacts, SyncFunctions, SyncStateRow,
+    TransferHolds, UnsentWork, UploadBytes, UploadCompletion, UploadFacts, UploadParts,
+    UploadPhaseFacts, UploadPhaseRow, UploadPlaintext, UploadProgress, UploadQueueState,
+    UploadRecords, WaitingUpload, Writers, REQUEST_FIXED_STEP,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database_domains::{FillCheckError, UploadReadError};
 pub use coven_database_owners::{
     closed_sync_facts, discarded_operations, discarded_store_name, next_result,
     read_device_id_in_use, read_store_name, BulkSqlContext, CacheBytes, CacheReservation,
-    CopyReservation, DatabaseBuilder, ExportStopped, FileCandidate, FileDatabase, FileEvidence,
-    InputBudget, LiveResult, LoadStagings, LocalBytes, LocalEvidence, Mode, NamespaceBytes,
-    PendingRead, PinProgress, PreparedDeviceOnly, ReadOnly, RebuildDatabase, RebuildError,
+    CopiesWriting, DatabaseBuilder, DownloadHolds, ExportStopped, FileCandidate, FileDatabase,
+    FileEvidence, InputBudget, LiveResult, LoadStagings, LocalBytes, LocalEvidence, Mode,
+    NamespaceBytes, PendingRead, PinProgress, ReadOnly, RebuildDatabase, RebuildError,
     RetainedBytes, RetainedInput, RetainedRange, SnapshotStaging, SqlContext, SqlReadContext,
     SqlWrite, StoreDatabase, Writer,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use coven_database_owners::{AttachRefusal, StagedDamage};
 pub use coven_database_transactions::{
-    newest_breaking_version, AdminEffect, BoundaryCoverage, DeviceOnlyCopy, DownloadedPartStream,
+    newest_breaking_version, AdminEffect, BoundaryCoverage, DownloadedPartStream,
     DownloadedWriteStream, IncomingSlot, Joining, JoiningWrite, Journal, Migration,
     MigrationContext, MigrationOutcome, MoveFile, RaiseCapture, RebuildPlan, RebuildStep,
     RoleChange, SlotContent, SnapshotInput, SnapshotReload, SnapshotSource, SnapshotWriteError,

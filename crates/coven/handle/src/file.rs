@@ -26,29 +26,28 @@ impl CovenHandle {
     pub fn watch_original_problems(&self) -> OriginalProblemWatch {
         self.files.watch_original_problems()
     }
-    /// Prepares keeping stored files whole on this device regardless of the
-    /// cache budget, which pinned bytes don't count toward (§17.8): downloads what each lacks into a whole copy,
-    /// checked against its content hash, and pins nothing; a write commits
-    /// the result with `CovenWrite::pin`. A file only on one device, this
-    /// one included while it uploads, is refused with
-    /// `FileReadError::DeviceOnly`, and one whose record goes, or leaves its
-    /// stored bytes, while they download keeps nothing and fails with
-    /// `DbError::NoLongerStored`. A prepare that stops, dropped or ended by
-    /// a crash, keeps the bytes it downloaded of each file, apart from the
-    /// cache, and the next prepare of the file continues from them; the
-    /// app's unpin of the file ends them, and a prepare it ends fails with
-    /// `DbError::PinChanged`. While a storage connection is coming, the call
-    /// waits for it before it asks storage for bytes, and fails with
-    /// `FileReadError::NoStorage` when the attempt ends without one; dropping
-    /// the call cancels it. Which files are downloading is in
-    /// `coven_downloading`, how far each has got on the download watch.
-    pub async fn prepare_pin(&self, files: &[FileRef]) -> Result<PreparedPin, FileReadError> {
-        self.files.prepare_pin(files).await
+    /// Asks for stored files to be kept whole on this device, in a write of
+    /// its own (`CovenWrite::pin`).
+    pub async fn pin(&self, download: &str, files: &[FileId]) -> CovenResult<()> {
+        let (download, files) = (download.to_owned(), files.to_vec());
+        self.write(move |write| Ok(write.pin(&download, &files)?)).await
     }
-    /// Prepares a pin and commits it in a write of its own.
-    pub async fn pin(&self, files: &[FileRef]) -> Result<(), FileReadError> {
-        let prepared = self.prepare_pin(files).await?;
-        self.write(move |write| write.pin(prepared)).await.map_err(FileReadError::from)
+    /// Asks for stored files to come back to this device only, in a write of
+    /// its own (`CovenWrite::make_device_only`).
+    pub async fn make_device_only(
+        &self,
+        download: &str,
+        folder: &std::path::Path,
+        files: Vec<(FileId, RelativePath)>,
+    ) -> CovenResult<()> {
+        let (download, folder) = (download.to_owned(), folder.to_owned());
+        self.write(move |write| Ok(write.make_device_only(&download, &folder, files)?)).await
+    }
+    /// Hears each download that finishes or fails from now on, once, as it
+    /// does (§17.8). Nothing of it is stored: what waits or failed is in
+    /// `coven_download_phases`.
+    pub fn subscribe_download_ends(&self) -> Result<DownloadEnds, DbError> {
+        self.files.subscribe_download_ends()
     }
     /// Verified cache coverage for these fixed references, in one snapshot.
     pub async fn pin_progress(&self, files: Vec<FileRef>) -> CovenResult<PinProgress> {

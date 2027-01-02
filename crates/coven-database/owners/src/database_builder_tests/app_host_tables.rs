@@ -90,7 +90,10 @@ async fn a_change_reaches_no_table_of_covens() {
     let changed = db
         .change_host_tables(|rows| {
             rows.put("now_playing", vec![text("main"), text(NOTE)]);
-            rows.put("_coven_network", vec![Value::Integer(1), Value::Null, Value::Integer(0)]);
+            rows.put(
+                "_coven_network",
+                vec![Value::Integer(1), Value::Null, Value::Integer(0), Value::Integer(1)],
+            );
         })
         .await;
     assert!(matches!(changed, Err(DbError::Bug(_))), "{changed:?}");

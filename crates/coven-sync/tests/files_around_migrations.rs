@@ -239,17 +239,14 @@ async fn delete_device_only(ana: &Device, id: &'static str) {
         .unwrap();
     let file = coven_foundation::id_source::FileId(file[0].parse().unwrap());
     let folder = tempfile::tempdir().unwrap();
-    let prepared = ana
-        .files
-        .prepare_device_only(
-            folder.path(),
-            vec![(file, coven_foundation::files::RelativePath::new(["photo"]).unwrap())],
-            &tokio::sync::watch::channel(false).1,
-            tokio::sync::watch::channel(None).0,
-        )
-        .await
-        .unwrap();
-    ana.database().write(move |sql| sql.make_device_only(prepared)).await.unwrap();
+    let mut ends = ana.files.subscribe_download_ends().unwrap();
+    let work = coven_database::DownloadWork::Move {
+        folder: folder.path().to_owned(),
+        files: vec![(file, coven_foundation::files::RelativePath::new(["photo"]).unwrap())],
+    };
+    ana.database().write(move |sql| sql.ask_download("photo", &work)).await.unwrap();
+    let end = coven_foundation::clock::within(ends.next()).await.unwrap().unwrap();
+    assert_eq!(end.end, coven_sync::DownloadEnded::Finished);
     ana.database()
         .write(move |db| {
             db.execute("DELETE FROM files WHERE id=?1", [id])?;

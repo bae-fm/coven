@@ -1,239 +1,230 @@
 use super::*;
 use crate::test_support::count;
-use crate::test_support::files::open;
+use crate::test_support::files::{complete_uploads, open};
+use crate::test_support::moves::{ask_move, copy, place};
+use crate::test_support::sync_facts::Record;
 use crate::test_support::TestStore;
 use coven_database_base::Provenance;
+use coven_database_domains::{DownloadFailure, DownloadState};
 
-/// A failed call can still be dropping its reservation after cleanup
-/// removes its copy record and another call reserves the path.
-#[tokio::test]
-async fn releasing_an_old_copy_keeps_the_new_reservation_at_its_path() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::UserProvided).await;
-    let owner = FileDatabase::new(db.clone());
-    let music = tempfile::tempdir().unwrap();
-    let path = music.path().join("track.flac");
-    let copy = |file, name| FolderCopy {
-        file: FileId(uuid::Uuid::from_u128(file)),
-        path: path.clone(),
-        temporary: music.path().join(name),
-        folders: Vec::new(),
-    };
-    let first = owner.record_copies(vec![copy(1, ".coven-1.download")]).await.unwrap();
-    owner.abandon_copies(vec![path.clone()]).await.unwrap();
-    let second = copy(2, ".coven-2.download");
-    let writing = owner.record_copies(vec![second.clone()]).await.unwrap();
-    std::fs::write(&second.temporary, b"part of the second copy").unwrap();
-    drop(first);
-    db.write(|_| Ok(())).await.unwrap();
-    assert!(second.temporary.exists());
-    drop(writing);
-    db.close().await.unwrap();
-}
-
-/// A crash before a call's switch leaves its copies recorded: opening
-/// removes the one still being written and the one placed, and the folder
-/// the call made for them, and keeps a folder that was there (§17.3,
-/// Appendix C.3).
-#[tokio::test]
-async fn opening_removes_what_a_crashed_call_made() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::UserProvided).await;
-    let owner = FileDatabase::new(db.clone());
-    let music = tempfile::tempdir().unwrap();
-    let album = music.path().join("Album");
-    let copy = |file, name: &str, temporary: &str| FolderCopy {
-        file: FileId(uuid::Uuid::from_u128(file)),
-        path: album.join(name),
-        temporary: album.join(temporary),
-        folders: vec![album.clone()],
-    };
-    let reservation = owner
-        .record_copies(vec![
-            copy(1, "one.flac", ".coven-1.download"),
-            copy(2, "two.flac", ".coven-2.download"),
-        ])
+/// Two of the person's files, stored in the cloud.
+async fn tracks(db: &StoreDatabase) -> [FileId; 2] {
+    let originals = tempfile::tempdir().unwrap();
+    let mut prepared = Vec::new();
+    for name in ["one.flac", "two.flac"] {
+        let path = originals.path().join(name);
+        std::fs::write(&path, name).unwrap();
+        let lease = coven_foundation::files::FileLease::for_test().await;
+        prepared.push(coven_database_base::prepare_user_file(&path, &lease, |_| {}).await.unwrap());
+    }
+    let files = db
+        .staged_write::<_, _, _, _, DbError>(
+            move |batch| {
+                Ok(prepared
+                    .into_iter()
+                    .map(|file| {
+                        batch.put_user_file("files", file, coven_database_base::Place::Cloud)
+                    })
+                    .collect::<Vec<_>>())
+            },
+            |sql, files| {
+                for (row, file) in files.iter().enumerate() {
+                    sql.execute("INSERT INTO files(id,file) VALUES(?1,?2)", (row as i64, file))?;
+                }
+                Ok(files)
+            },
+        )
         .await
         .unwrap();
-    assert!(matches!(
-        owner
-            .record_copies(vec![copy(3, "one.flac", ".coven-3.download")])
-            .await,
-        Err(DbError::CopyPathTaken { path }) if path == album.join("one.flac")
-    ));
-    std::fs::create_dir(&album).unwrap();
-    owner.made_folder(&album).await.unwrap();
-    std::fs::write(album.join(".coven-1.download"), b"half of one").unwrap();
-    std::fs::write(album.join("two.flac"), b"all of two").unwrap();
-    let folder = coven_foundation::files::CopyFolder::open(
-        music.path().to_owned(),
-        coven_foundation::task::HeardBugs::shared(),
-    )
-    .await
-    .unwrap();
-    let observed = folder.observe(&album.join("two.flac")).await.unwrap();
-    owner.place_copy(&observed).await.unwrap();
-    // The call ends and the store closes with no write between, as when
-    // the process ends with the call: the records are all that is left.
-    drop(reservation);
-    db.close().await.unwrap();
-    let db = open(&store, Provenance::UserProvided).await;
-    assert_eq!(count(&db, "_coven_copies"), 0);
-    assert_eq!(count(&db, "_coven_copy_folders"), 0);
-    assert!(!album.exists());
-    assert!(music.path().exists());
-    db.close().await.unwrap();
+    complete_uploads(db).await;
+    files.try_into().unwrap()
 }
 
-/// A failing call's removal takes only what it made, as it left it: a copy
-/// the person changed meanwhile stays, and so does its folder.
+/// A store that has the files of an album in the cloud, and the folder of the
+/// person's that a test moves them to.
+struct Moving {
+    store: TestStore,
+    db: StoreDatabase,
+    files: [FileId; 2],
+    music: tempfile::TempDir,
+}
+
+impl Moving {
+    async fn new() -> Self {
+        let store = TestStore::new();
+        let db = open(&store, Provenance::UserProvided).await;
+        let files = tracks(&db).await;
+        Self { store, db, files, music: tempfile::tempdir().unwrap() }
+    }
+
+    fn owner(&self) -> FileDatabase {
+        FileDatabase::new(self.db.clone())
+    }
+
+    /// Ask to move the album below the folder, as the download `name`.
+    async fn ask(&self, name: &'static str) -> DownloadId {
+        let [one, two] = self.files;
+        let files = [(one, "Album/one.flac"), (two, "Album/two.flac")];
+        ask_move(&self.db, name, self.music.path(), &files).await.id
+    }
+
+    fn album(&self) -> PathBuf {
+        self.music.path().join("Album")
+    }
+
+    /// The album's two copies, which make its folder.
+    fn copies(&self) -> Vec<FolderCopy> {
+        let album = self.album();
+        let [one, two] = self.files;
+        [(one, "one.flac"), (two, "two.flac")]
+            .map(|(file, name)| copy(file, &album.join(name), &[&album]))
+            .into()
+    }
+
+    async fn cancel(&self, name: &'static str) {
+        assert!(self.db.write(move |sql| sql.cancel_download(name)).await.unwrap());
+    }
+}
+
+/// A run of a move that ended before its switch leaves its copies for the
+/// next one: no write removes them, and neither does opening. Cancelling the
+/// move removes the copy still being written, the one placed, and the folder
+/// that it made for them (§17.3, Appendix C.3).
 #[tokio::test]
-async fn abandoning_leaves_a_copy_the_person_changed() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::UserProvided).await;
-    let owner = FileDatabase::new(db.clone());
-    let music = tempfile::tempdir().unwrap();
-    let album = music.path().join("Album");
-    let copies = [(1, "one.flac"), (2, "two.flac")].map(|(file, name)| FolderCopy {
-        file: FileId(uuid::Uuid::from_u128(file)),
-        path: album.join(name),
-        temporary: album.join(format!(".coven-{name}.download")),
-        folders: vec![album.clone()],
-    });
-    let reservation = owner.record_copies(copies.to_vec()).await.unwrap();
-    std::fs::create_dir(&album).unwrap();
-    owner.made_folder(&album).await.unwrap();
-    let folder = coven_foundation::files::CopyFolder::open(
-        music.path().to_owned(),
-        coven_foundation::task::HeardBugs::shared(),
-    )
-    .await
-    .unwrap();
+async fn a_moves_copies_outlive_a_reopen_until_the_app_cancels_it() {
+    let mut m = Moving::new().await;
+    let download = m.ask("album").await;
+    let [one, two] = m.copies().try_into().unwrap();
+    let writing = m.owner().record_copies(download, vec![one.clone(), two.clone()]).await.unwrap();
+    std::fs::create_dir(m.album()).unwrap();
+    m.owner().made_folder(m.album()).await.unwrap();
+    std::fs::write(&one.temporary, b"half of one").unwrap();
+    place(&m.db, m.music.path(), &two.path, b"two.flac").await;
+    drop(writing);
+    m.db.close().await.unwrap();
+
+    m.db = open(&m.store, Provenance::UserProvided).await;
+    let (writing, made) = m.owner().made_copies(download).await.unwrap().unwrap();
+    assert_eq!(made.iter().map(|made| &made.copy).collect::<Vec<_>>(), [&one, &two]);
+    assert!(made[0].placed.is_none());
+    let placed = made[1].placed.as_ref().unwrap();
+    assert_eq!(placed.hashes, crate::test_support::moves::hashes(b"two.flac"));
+    drop(writing);
+    m.cancel("album").await;
+    assert_eq!(count(&m.db, "_coven_copies"), 0);
+    assert_eq!(count(&m.db, "_coven_copy_folders"), 0);
+    assert!(!m.album().exists());
+    assert!(m.music.path().exists());
+    m.db.close().await.unwrap();
+}
+
+/// A move that fails removes what it made, as it left it: a copy that the
+/// person changed meanwhile stays, and so does its folder.
+#[tokio::test]
+async fn a_failed_move_leaves_a_copy_the_person_changed() {
+    let m = Moving::new().await;
+    let download = m.ask("album").await;
+    let copies = m.copies();
+    let writing = m.owner().record_copies(download, copies.clone()).await.unwrap();
+    std::fs::create_dir(m.album()).unwrap();
+    m.owner().made_folder(m.album()).await.unwrap();
     for copy in &copies {
-        std::fs::write(&copy.path, b"downloaded").unwrap();
-        let observed = folder.observe(&copy.path).await.unwrap();
-        owner.place_copy(&observed).await.unwrap();
+        place(&m.db, m.music.path(), &copy.path, b"downloaded").await;
     }
     std::fs::write(&copies[1].path, b"the person's edit").unwrap();
-    owner.abandon_copies(copies.iter().map(|copy| copy.path.clone()).collect()).await.unwrap();
+    drop(writing);
+    let failure = DownloadFailure {
+        state: DownloadState::Failed,
+        file: None,
+        record: Record::Download(download),
+        retry: None,
+    };
+    assert!(m.owner().fail_download(download, failure).await.unwrap());
     assert!(!copies[0].path.exists());
     assert_eq!(std::fs::read(&copies[1].path).unwrap(), b"the person's edit");
-    assert_eq!(count(&db, "_coven_copies"), 0);
-    drop(reservation);
-    db.close().await.unwrap();
+    assert_eq!(count(&m.db, "_coven_copies"), 0);
+    m.db.close().await.unwrap();
 }
 
-/// A call whose future is dropped leaves its copies recorded but no longer
-/// reserved: the next write of the store removes them, and the folder it
-/// made once empty. While a call holds its reservation, no write does; and
-/// a folder the call found already there stays.
+/// A folder that the move found already there stays as the move's copies go,
+/// and the folder that it made goes.
 #[tokio::test]
-async fn the_next_write_removes_what_a_dropped_call_made() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::UserProvided).await;
-    let owner = FileDatabase::new(db.clone());
-    let music = tempfile::tempdir().unwrap();
-    let theirs = music.path().join("Theirs");
+async fn a_cancelled_move_keeps_a_folder_it_did_not_make() {
+    let m = Moving::new().await;
+    let theirs = m.music.path().join("Theirs");
     let album = theirs.join("Album");
+    let path = album.join("one.flac");
+    let download =
+        ask_move(&m.db, "album", m.music.path(), &[(m.files[0], "Theirs/Album/one.flac")]).await.id;
+    let writing = m
+        .owner()
+        .record_copies(download, vec![copy(m.files[0], &path, &[&theirs, &album])])
+        .await
+        .unwrap();
+    // The person made `Theirs` before the run reached it.
     std::fs::create_dir(&theirs).unwrap();
-    let reservation = owner
-        .record_copies(vec![FolderCopy {
-            file: FileId(uuid::Uuid::from_u128(1)),
-            path: album.join("one.flac"),
-            temporary: album.join(".coven-1.download"),
-            folders: vec![theirs.clone(), album.clone()],
-        }])
-        .await
-        .unwrap();
-    // The person made `Theirs` before the call reached it; the call made
-    // `Album`.
     std::fs::create_dir(&album).unwrap();
-    owner.made_folder(&album).await.unwrap();
-    std::fs::write(album.join(".coven-1.download"), b"half").unwrap();
-    let write = || {
-        db.write(|sql| {
-            sql.execute("INSERT OR REPLACE INTO files(id) VALUES('8')", [])?;
-            Ok(())
-        })
-    };
-    write().await.unwrap();
-    assert!(album.join(".coven-1.download").exists(), "the call is running");
-    drop(reservation);
-    write().await.unwrap();
+    m.owner().made_folder(album.clone()).await.unwrap();
+    drop(writing);
+    m.cancel("album").await;
     assert!(!album.exists());
-    assert!(theirs.exists(), "a folder the call didn't make stays");
-    assert_eq!(count(&db, "_coven_copies"), 0);
-    db.close().await.unwrap();
+    assert!(theirs.exists());
+    m.db.close().await.unwrap();
 }
 
-/// A call's copies are written while its reservation is held: dropping the
-/// store's last handle meanwhile leaves the store closing, and a reopen
-/// waits, until the reservation drops. Otherwise the reopen would remove the
-/// copies the call is still writing (Appendix C.3).
+/// A cancelled move's copies stay while a run still writes them, and no other
+/// move takes their paths. They go as that run ends.
 #[tokio::test]
-async fn reopen_waits_for_a_copy_reservation_after_its_database_owner_drops() {
-    let store = TestStore::new();
-    let db = open(&store, Provenance::UserProvided).await;
-    let owner = FileDatabase::new(db.clone());
-    let music = tempfile::tempdir().unwrap();
-    let temporary = music.path().join(".coven-1.download");
-    let reservation = owner
-        .record_copies(vec![FolderCopy {
-            file: FileId(uuid::Uuid::from_u128(1)),
-            path: music.path().join("one.flac"),
-            temporary: temporary.clone(),
-            folders: Vec::new(),
-        }])
-        .await
-        .unwrap();
-    std::fs::write(&temporary, b"half").unwrap();
-    drop(db);
-    drop(owner);
-    let waits = store.when_open_waits();
-    let mut reopen = Box::pin(open(&store, Provenance::UserProvided));
+async fn a_cancelled_moves_copies_go_once_its_run_ends() {
+    let m = Moving::new().await;
+    let download = m.ask("album").await;
+    let [one, _] = m.copies().try_into().unwrap();
+    let writing = m.owner().record_copies(download, vec![one.clone()]).await.unwrap().unwrap();
+    std::fs::create_dir(m.album()).unwrap();
+    m.owner().made_folder(m.album()).await.unwrap();
+    std::fs::write(&one.temporary, b"half").unwrap();
+    m.cancel("album").await;
+    assert!(one.temporary.exists(), "the run is writing");
+    let again = m.ask("again").await;
+    assert!(matches!(
+        m.owner().record_copies(again, vec![one.clone()]).await,
+        Err(DbError::CopyPathTaken { path }) if path == one.path
+    ));
+    drop(writing);
+    m.owner().leave_move().await.unwrap();
+    assert!(!m.album().exists());
+    assert_eq!(count(&m.db, "_coven_copies"), 0);
+    m.db.close().await.unwrap();
+}
+
+/// A move that the app cancelled before its run recorded its copies records
+/// none.
+#[tokio::test]
+async fn a_cancelled_move_records_no_copies() {
+    let m = Moving::new().await;
+    let download = m.ask("album").await;
+    m.cancel("album").await;
+    assert!(m.owner().record_copies(download, m.copies()).await.unwrap().is_none());
+    assert_eq!(count(&m.db, "_coven_copies"), 0);
+    m.db.close().await.unwrap();
+}
+
+/// A run's copies are written while it holds them: dropping the store's last
+/// handle meanwhile leaves the store closing, and a reopen waits until the
+/// hold drops. Otherwise a run of the reopened store would write the same
+/// copies (Appendix C.3).
+#[tokio::test]
+async fn reopening_waits_for_a_run_that_writes_copies() {
+    let m = Moving::new().await;
+    let download = m.ask("album").await;
+    let writing = m.owner().record_copies(download, m.copies()).await.unwrap();
+    drop(m.db);
+    let waits = m.store.when_open_waits();
+    let mut reopen = Box::pin(open(&m.store, Provenance::UserProvided));
     crate::test_support::until_waiting(&mut reopen, waits).await;
-    assert!(temporary.exists(), "the call is still writing");
-    drop(reservation);
+    drop(writing);
     let reopened = reopen.await;
-    assert!(!temporary.exists());
-    assert_eq!(count(&reopened, "_coven_copies"), 0);
-    reopened.close().await.unwrap();
-}
-
-/// Closing waits for a call's reservation, so a call failing as the store
-/// closes still removes what it made before its reservation drops.
-#[tokio::test]
-async fn a_closing_store_lets_a_failing_call_remove_its_copies() {
-    use std::{future::Future, task::Poll};
-    let store = TestStore::new();
-    let db = open(&store, Provenance::UserProvided).await;
-    let owner = FileDatabase::new(db.clone());
-    let music = tempfile::tempdir().unwrap();
-    let (path, temporary) = (music.path().join("one.flac"), music.path().join(".coven-1.download"));
-    let reservation = owner
-        .record_copies(vec![FolderCopy {
-            file: FileId(uuid::Uuid::from_u128(1)),
-            path: path.clone(),
-            temporary: temporary.clone(),
-            folders: Vec::new(),
-        }])
-        .await
-        .unwrap();
-    std::fs::write(&temporary, b"half").unwrap();
-    let mut closing = Box::pin(db.close());
-    // Polled once, the close has begun: the store is closing.
-    std::future::poll_fn(|cx| {
-        assert!(closing.as_mut().poll(cx).is_pending());
-        Poll::Ready(())
-    })
-    .await;
-    owner.abandon_copies(vec![path]).await.unwrap();
-    assert!(!temporary.exists());
-    drop(reservation);
-    drop(owner);
-    closing.await.unwrap();
-    let reopened = open(&store, Provenance::UserProvided).await;
-    assert_eq!(count(&reopened, "_coven_copies"), 0);
+    assert_eq!(count(&reopened, "_coven_copies"), 2);
     reopened.close().await.unwrap();
 }
 
@@ -241,9 +232,9 @@ async fn a_closing_store_lets_a_failing_call_remove_its_copies() {
 /// table, inside its transaction (`internal_schema_scan_reasons_tests.rs`).
 pub(crate) fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
-        "INSERT INTO _coven_copies(path,file,temporary,state,size,modified_at)
+        "INSERT INTO _coven_copies(path,file,temporary,state,size,modified_at,hashes)
            SELECT 'path_' || i,member,'temporary_' || i,CASE i%4 WHEN 0 THEN 'writing' WHEN 1 THEN 'placed' WHEN 2 THEN 'kept' ELSE 'lost' END,
-             CASE WHEN i%4!=0 THEN i END,CASE WHEN i%4!=0 THEN zeroblob(13) END FROM fixture;
+             CASE WHEN i%4!=0 THEN i END,CASE WHEN i%4!=0 THEN zeroblob(13) END,CASE WHEN i%4=1 THEN zeroblob(32) END FROM fixture;
          INSERT INTO _coven_copy_folders SELECT 'folder_' || (i%7),'path_' || i,i%2 FROM fixture;",
     )
     .unwrap();

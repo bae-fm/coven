@@ -148,13 +148,61 @@ impl<'connection, 'write> SqlContext<'connection, 'write> {
         self.files.existing_file(from)
     }
 
-    /// Pin a prepared pin's files in this write (§17.8): each whole copy
-    /// becomes the file's pinned cache entry, and each copy already kept
-    /// stays. Files prepared in another open store, or in this one before
-    /// it closed, fail with `PreparedElsewhere`; a file whose record left
-    /// its stored bytes since with `NoLongerStored`; and a kept copy evicted
-    /// or unpinned since with `PinChanged`.
-    pub fn pin(
+    /// Ask in this write for the download `name`, which pins files or brings
+    /// them back to this device (§17.3, §17.8). The app names it, and one
+    /// name has one download: asking again changes that one at its place. A
+    /// queued download asked to do what it does already, or a queued move
+    /// asked to pin, stays as it is.
+    pub fn ask_download(
+        &self,
+        name: &str,
+        work: &coven_database_domains::DownloadWork,
+    ) -> Result<(), coven_database_base::DbError> {
+        self.files.step(|| self.files.ask_download(name, work))
+    }
+
+    /// Cancel the download `name` in this write, and return whether there was
+    /// one. The bytes it downloaded go once the write has committed.
+    pub fn cancel_download(&self, name: &str) -> Result<bool, coven_database_base::DbError> {
+        self.files.step(|| self.files.cancel_download(name))
+    }
+
+    /// Try the download `name` again in this write, now and not when its
+    /// wait ends, and return its id when it waited or had failed.
+    pub fn retry_download(
+        &self,
+        name: &str,
+    ) -> Result<Option<coven_database_base::DownloadId>, coven_database_base::DbError> {
+        self.files.step(|| self.files.retry_download(name))
+    }
+
+    /// Try every download that failed again in this write, and return their
+    /// ids.
+    pub fn retry_failed_downloads(
+        &self,
+    ) -> Result<Vec<coven_database_base::DownloadId>, coven_database_base::DbError> {
+        self.files.step(|| self.files.retry_failed_downloads())
+    }
+
+    /// Pause downloads, or resume them, in this write (§17.8). A paused
+    /// download keeps its place and its bytes.
+    pub fn set_downloads_paused(&self, paused: bool) -> Result<(), coven_database_base::DbError> {
+        self.files.step(|| self.files.set_downloads_paused(paused))
+    }
+
+    /// Finish `download` in this write (`FileWrite::finish_download`).
+    pub(crate) fn finish_download(
+        &self,
+        download: &coven_database_domains::Download,
+        prepared: Option<coven_database_domains::PreparedPin>,
+    ) -> Result<bool, coven_database_base::DbError> {
+        self.files.step(|| self.files.finish_download(download, prepared))
+    }
+
+    /// Pin the files coven keeps itself from `prepared` in this write
+    /// (§17.8): each whole copy becomes the file's pinned cache entry, and
+    /// each copy already kept stays.
+    pub(crate) fn pin(
         &self,
         prepared: coven_database_domains::PreparedPin,
     ) -> Result<(), coven_database_base::DbError> {
@@ -165,21 +213,6 @@ impl<'connection, 'write> SqlContext<'connection, 'write> {
     /// waited (§17.8).
     pub(crate) fn end_pin_request(&self, id: i64) -> Result<bool, coven_database_base::DbError> {
         self.files.step(|| self.files.end_pin_request(id))
-    }
-
-    /// Switch a prepared call's files to device-only on this device, each to
-    /// its copy, which becomes the original this device records, in this
-    /// write (§17.3). Each must still be one this device may make
-    /// device-only, and still stored where its copy came from
-    /// (`NotInCloud`); copies prepared in another open store, or in this
-    /// one before it closed, fail with `PreparedElsewhere`. A write that
-    /// also removes such a file's last reference fails with
-    /// `DeviceOnlyUnreferenced`.
-    pub fn make_device_only(
-        &self,
-        prepared: crate::PreparedDeviceOnly,
-    ) -> Result<(), coven_database_base::DbError> {
-        self.files.step(|| prepared.switch(self.files))
     }
 
     /// Acknowledge a finished operation the app's writes journaled, in this

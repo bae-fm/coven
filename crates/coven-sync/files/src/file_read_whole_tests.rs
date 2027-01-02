@@ -32,12 +32,12 @@ fn reads(f: &Fixture, file: &FileRef) -> usize {
 }
 
 /// Wait until `count` requests for `file`'s bytes have gone out, while
-/// `prepare` runs.
+/// `pin` runs.
 async fn until_reads<P: std::future::Future>(
     f: &Fixture,
     file: &FileRef,
     count: usize,
-    prepare: &mut std::pin::Pin<&mut P>,
+    pin: &mut std::pin::Pin<&mut P>,
 ) {
     let mut requests = f.storage.subscribe_requests();
     let reached = async {
@@ -46,7 +46,7 @@ async fn until_reads<P: std::future::Future>(
         }
     };
     tokio::select! {
-        _ = prepare.as_mut() => panic!("the prepare ended before {count} requests went out"),
+        _ = pin.as_mut() => panic!("the pin ended before {count} requests went out"),
         reached = tokio::time::timeout(HANG_GUARD, reached) => reached.unwrap_or_else(|_| {
             panic!("{count} requests never went out together: {}", reads(f, file))
         }),
@@ -65,21 +65,21 @@ async fn a_lone_files_pin_sends_as_many_requests_as_the_limit_lets_go() {
     downloads(&f, 3);
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     f.storage.gate_reads(gate.clone()).await;
-    let prepare = f.files.pin(std::slice::from_ref(&file));
-    tokio::pin!(prepare);
-    until_reads(&f, &file, 1, &mut prepare).await;
+    let pin = f.pin(&file);
+    tokio::pin!(pin);
+    until_reads(&f, &file, 1, &mut pin).await;
     gate.add_permits(1);
-    until_reads(&f, &file, 4, &mut prepare).await;
+    until_reads(&f, &file, 4, &mut pin).await;
     gate.add_permits(3);
-    prepare.await.unwrap();
+    pin.await.unwrap();
     assert_eq!(reads(&f, &file), 4, "each request went out once");
     assert_eq!(f.database.files_pinned(vec![file.id()]).await.unwrap(), vec![Some(true)]);
     assert_eq!(f.files.read_file(&file, &FileLease::for_test().await).await.unwrap(), bytes);
     f.close().await;
 }
 
-/// Prepare `file`'s pin with its second request held partway, until the
-/// other three have come in, then stop it. The fourth went out only once the
+/// Pin `file` with its second request held partway, until the other three have
+/// come in, then pause downloads, which stops it. The fourth went out only once the
 /// first was written and kept, freeing its place.
 async fn stopped_with_second_held(f: &Fixture, file: &FileRef) {
     let (observed, held) = tokio::sync::oneshot::channel();
@@ -90,10 +90,11 @@ async fn stopped_with_second_held(f: &Fixture, file: &FileRef) {
     // hold on can arrive.
     let second_end = coven_format::file::FileHeader::new(file.size()).chunk(29).unwrap().end();
     let mut watch = f.database.downloads_in_flight().subscribe();
-    let prepare = f.files.prepare_pin(std::slice::from_ref(file));
-    tokio::pin!(prepare);
+    f.ask_pin(file).await.unwrap();
+    let run = f.files.inner.run_downloads();
+    tokio::pin!(run);
     tokio::select! {
-        result = &mut prepare => panic!("the download was not held: {result:?}"),
+        result = &mut run => panic!("the download was not held: {result:?}"),
         held = held => held.unwrap(),
     }
     let arrived = async {
@@ -111,19 +112,20 @@ async fn stopped_with_second_held(f: &Fixture, file: &FileRef) {
         }
     };
     tokio::select! {
-        result = &mut prepare => panic!("the download was not held: {result:?}"),
+        result = &mut run => panic!("the download was not held: {result:?}"),
         arrived = tokio::time::timeout(HANG_GUARD, arrived) => arrived.unwrap(),
     }
-    // Returning drops the prepare, with its second request held.
+    let (ran, ()) = tokio::join!(run, f.set_downloads_paused(true));
+    ran.unwrap();
     drop(resume);
 }
 
-/// Ben's prepare stops while its second request is held partway and the
+/// Ben's pin stops while its second request is held partway and the
 /// third and fourth have come in: only the first request's bytes follow on from what
-/// the copy holds, so only they are kept, and the next prepare fetches the
+/// the copy holds, so only they are kept, and its next run fetches the
 /// other three again.
 #[tokio::test]
-async fn a_stopped_prepare_keeps_only_the_bytes_that_follow_on() {
+async fn a_stopped_pin_keeps_only_the_bytes_that_follow_on() {
     let f = Fixture::new(Provenance::AppProvided).await;
     let bytes = video();
     let file = f.uploaded("video", bytes.clone()).await;
@@ -138,7 +140,8 @@ async fn a_stopped_prepare_keeps_only_the_bytes_that_follow_on() {
     );
 
     let before = reads(&f, &file);
-    f.files.pin(std::slice::from_ref(&file)).await.unwrap();
+    f.set_downloads_paused(false).await;
+    f.pin(&file).await.unwrap();
     assert_eq!(reads(&f, &file) - before, 3, "the three requests after the first go again");
     assert_eq!(f.files.read_file(&file, &FileLease::for_test().await).await.unwrap(), bytes);
     f.close().await;

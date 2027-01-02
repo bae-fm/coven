@@ -219,7 +219,7 @@ async fn transfer_limits_bound_requests_and_a_changed_limit_applies_to_the_next_
         // Each read stays in flight until the test lets it finish.
         let reads = Arc::new(tokio::sync::Semaphore::new(0));
         memory.gate_reads(reads.clone()).await;
-        let pin = handle.pin(&uploaded);
+        let pin = pin(&handle, &ids);
         tokio::pin!(pin);
         tokio::select! {
             result = &mut pin => panic!("pin ended before two downloads overlapped: {result:?}"),
@@ -234,8 +234,8 @@ async fn transfer_limits_bound_requests_and_a_changed_limit_applies_to_the_next_
             handle.evict_file(file.id()).await.unwrap();
         }
         memory.reset_request_peak();
-        handle.pin(&uploaded).await.unwrap();
-        assert_eq!(memory.peak_requests(), 1, "the subsequent pin captures the changed limit");
+        self::pin(&handle, &ids).await.unwrap();
+        assert_eq!(memory.peak_requests(), 1, "a later pin takes the changed limit");
         connector.stop(&handle).await;
         memory.set_faults(Faults::none()).await;
         // Connecting reads the bucket's marker, so it happens online; the
@@ -535,8 +535,8 @@ async fn uploaded_files_pins_and_read_only_ranges_use_the_composed_owner() {
     assert_eq!(handle.files_pinned(&files).await.unwrap(), vec![None, Some(false), Some(false)]);
     assert!(handle.files_pinned(&[]).await.unwrap().is_empty());
     assert!(matches!(
-        handle.pin(&[handle.file_ref(staged).await.unwrap()]).await,
-        Err(FileReadError::DeviceOnly { .. })
+        handle.pin("pin", &[staged]).await,
+        Err(CovenError::Database(DbError::NotInCloud { file })) if file == staged
     ));
     handle.set_uploads_paused(false).await.unwrap();
     handle.retry_uploads_now().await.unwrap();
@@ -549,7 +549,7 @@ async fn uploaded_files_pins_and_read_only_ranges_use_the_composed_owner() {
         pins.next_inline().await.expect("the live query answers").unwrap(),
         vec![Some(false), None]
     );
-    handle.pin(std::slice::from_ref(&file)).await.unwrap();
+    pin(&handle, &[staged]).await.unwrap();
     assert_eq!(
         pins.next_inline().await.expect("the live query answers").unwrap(),
         vec![Some(true), None]
@@ -789,7 +789,7 @@ async fn the_apps_sql_reads_uploads_pins_and_pending_records() {
 
     // The stored thumbnail is pinned once the app pins it, and unpinned again.
     let stored = handle.file_ref(preview).await.unwrap();
-    handle.pin(std::slice::from_ref(&stored)).await.unwrap();
+    pin(&handle, &[preview]).await.unwrap();
     let mut listed = pins.next_inline().await.expect("the live query answers").unwrap();
     while listed.is_empty() {
         listed = pins.next_inline().await.expect("the live query answers").unwrap();
@@ -805,7 +805,7 @@ async fn the_apps_sql_reads_uploads_pins_and_pending_records() {
     assert!(pins.next_inline().await.expect("the live query answers").unwrap().is_empty());
     // Deleting the row deletes its file's record, so nothing of it stays
     // pinned.
-    handle.pin(std::slice::from_ref(&stored)).await.unwrap();
+    pin(&handle, &[preview]).await.unwrap();
     assert_eq!(pins.next_inline().await.expect("the live query answers").unwrap(), ["preview"]);
     let row = thumbnail.clone();
     handle

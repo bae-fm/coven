@@ -223,7 +223,6 @@ pub async fn open_history(
         ids.clone(),
         transfers,
         coven_foundation::files::FileBudget::for_test(),
-        clock.clone(),
         coven_foundation::network_watch::NetworkWatch::unwatched().view(),
     );
     let keys = custody.store_keys;

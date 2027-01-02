@@ -30,6 +30,7 @@ lean_differential_test(
         "retry_waits::retry_answer::tests::io_differential_retry_answer",
         "sync_status::tests::io_differential_sync_state",
         "sync_status::tests::io_differential_upload_phase",
+        "upload_phase::tests::io_differential_download_phase",
     ],
     package = "crates/coven-sync/base",
     runner = ":ioRunner",
@@ -42,7 +43,7 @@ lean_differential_test(
     name = "coven-sync-files_ioRunner",
     cases = [
         "files::tests::cache::retries::io_differential_download",
-        "files::tests::cache::retries::io_differential_read_settles",
+        "files::tests::downloads::io_differential_download_next",
         "files::tests::keep::io_differential_keep",
     ],
     package = "crates/coven-sync/files",

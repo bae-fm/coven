@@ -46,6 +46,9 @@ pub(super) fn reason(statement: &Statement, relation: &str) -> Option<&'static s
         .or_else(|| {
             coven_database_domains::files::file_queue::scan_reason(file, template, sql, relation)
         })
+        .or_else(|| {
+            coven_database_domains::files::file_downloads::scan_reason(file, template, relation)
+        })
         .or_else(|| coven_database_base::file_moves::scan_reason(file, template, sql, relation))
         .or_else(|| coven_database_base::row_queries::scan_reason(file, template, sql, relation))
         .or_else(|| {
@@ -130,7 +133,7 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
             "file_pins.rs",
             "SELECT id,file,copy FROM _coven_pin_requests ORDER BY file",
             "_coven_pin_requests",
-        ) => Some("the pins coven keeps, each until it is made: the work the upload worker does"),
+        ) => Some("the pins coven keeps, each until it is made: the work the download worker does"),
         ("coven_user_files", "SELECT * FROM coven_user_files", "u") => {
             Some("the view lists every user original this device records")
         }
@@ -141,16 +144,28 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
             "the files being downloaded to keep whole, one per download in flight, from this process's memory",
         ),
         (
-            "coven_device_only_downloading",
-            "SELECT * FROM coven_device_only_downloading",
-            "d" | "coven_device_only_downloading",
-        ) => Some("the paths of copies in flight, from this process's memory, and their files"),
-        ("coven_device_only_placed", "SELECT * FROM coven_device_only_placed", "r" | "coven_device_only_placed") =>
-            Some("the reserved paths from this process's memory, and the files of their placed copies"),
+            "coven_download_phases",
+            "SELECT * FROM coven_download_phases",
+            "c" | "u" | "n" | "h" | "w" | "z" | "x" | "y",
+        ) => Some(
+            "the sync record, the table in memory of the sync this process runs, and the network, pause, setting and write pause tables, which hold at most one row each, the table in memory of the one download that runs, the subquery that gives one row, and the one value that says what each download is doing",
+        ),
+        ("coven_download_phases", "SELECT * FROM coven_download_phases", "d") => {
+            Some("the view lists every download")
+        }
+        ("coven_download_pause", "SELECT * FROM coven_download_pause", "one" | "z") => {
+            Some("one constant row, and the pause table, which holds at most one")
+        }
+        ("coven_transfers", "SELECT * FROM coven_transfers", "t") => {
+            Some("the view lists each transfer since its kind was last idle")
+        }
+        ("coven_downloads", "SELECT * FROM coven_downloads", "coven_downloads") => {
+            Some("the table lists every download")
+        }
         (
             "coven_upload_phases",
             "SELECT * FROM coven_upload_phases",
-            "c" | "u" | "n" | "w" | "z" | "s" | "x" | "y",
+            "c" | "u" | "n" | "h" | "w" | "z" | "s" | "x" | "y",
         ) => Some(
             "the sync record, the table in memory of the sync this process runs, and the network, pause, setting and write pause tables, which hold at most one row each, the table in memory of files being sent, one per upload in flight, and the subqueries that give one row and one row per queued file",
         ),
@@ -275,10 +290,17 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ),
         (
             "sync_facts.rs",
-            "SELECT u.id,u.original,o.id,m.id FROM _coven_file_uploads AS u LEFT JOIN _coven_pending AS o ON o.work='upload' AND o.device=u.device AND o.object=u.object LEFT JOIN _coven_pending AS m ON m.move=u.move ORDER BY u.id",
+            "SELECT u.id,u.original,o.id,m.id FROM _coven_file_uploads AS u LEFT JOIN _coven_pending AS o ON o.device=u.device AND o.object=u.object LEFT JOIN _coven_pending AS m ON m.move=u.move ORDER BY u.id",
             "u",
         ) => Some(
             "the app's read of the whole upload queue, with what is recorded about each upload",
+        ),
+        (
+            "sync_facts.rs",
+            "SELECT p.paused,n.unmetered_only,n.metered, EXISTS(SELECT 1 FROM _coven_write_pause WHERE paused=1), n.usable,h.on_network,s.provider IS 'OwnComputer' FROM coven_upload_pause AS p JOIN coven_network AS n JOIN _coven_network AS h JOIN coven_sync_status AS s",
+            "one" | "z" | "n" | "w" | "c" | "h" | "u",
+        ) => Some(
+            "one constant row, and the pause, network, setting and sync tables, which hold at most one row each",
         ),
         (
             "file_queue.rs",
@@ -292,7 +314,7 @@ fn database_reason(statement: &Statement, relation: &str) -> Option<&'static str
         ) => Some("the setting's table holds at most one row"),
         (
             "retry.rs",
-            "SELECT scope,operation,upload,pin,audience,failures,not_before,wait FROM _coven_retries",
+            "SELECT scope,operation,upload,pin,download,audience,failures,not_before,wait FROM _coven_retries",
             "_coven_retries",
         ) => Some("reopening arms every persisted retry wait"),
         (

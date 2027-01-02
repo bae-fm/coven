@@ -20,8 +20,9 @@ const fn function(name: &'static str, arguments: i32, deterministic: bool) -> Sq
 /// Every SQL function coven registers on a store's connection, by name. A test in coven-database
 /// compares this list with the functions a connection holds after `make_readable_objects`, so a
 /// function added, renamed or changed there fails that test until this list agrees.
-pub const SQL_FUNCTIONS: [SqlFunction; 21] = [
+pub const SQL_FUNCTIONS: [SqlFunction; 22] = [
     function("_coven_device", 0, false),
+    function("_coven_download_phase", 15, false),
     function("_coven_file_id", 1, true),
     function("_coven_file_of_key", 1, true),
     function("_coven_json_bytes", 1, true),
@@ -36,7 +37,7 @@ pub const SQL_FUNCTIONS: [SqlFunction; 21] = [
     function("_coven_unix_ms", 1, true),
     function("_coven_unix_nanos", 1, true),
     function("_coven_unix_seconds", 1, true),
-    function("_coven_upload_phase", 16, false),
+    function("_coven_upload_phase", 19, false),
     function("_coven_variant_kind", 1, true),
     function("coven_applying", 0, false),
     function("coven_file_device", 1, true),

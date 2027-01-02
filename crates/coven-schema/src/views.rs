@@ -17,17 +17,19 @@
 /// tables coven keeps for the app's triggers to follow
 /// (`pins.rs`, `pin_requests.rs`, `moves.rs`, `upload_queue.rs`, `pending.rs`),
 /// and the sizes of the store's own files (`local_bytes_schema.rs`).
-pub const READABLE: [&str; 28] = [
+pub const READABLE: [&str; 31] = [
     crate::FILES,
     "coven_file_reads",
     "coven_user_files",
     "coven_uploads",
     "coven_upload_phases",
     "coven_upload_pause",
+    "coven_download_phases",
+    "coven_download_pause",
+    "coven_transfers",
     "coven_network",
     "coven_sending",
     "coven_downloading",
-    "coven_device_only_downloading",
     "coven_device_only_placed",
     "coven_cache_bytes",
     "coven_library_bytes",
@@ -35,6 +37,7 @@ pub const READABLE: [&str; 28] = [
     crate::UPLOAD_QUEUE,
     crate::PINS,
     crate::PIN_REQUESTS,
+    crate::DOWNLOADS,
     crate::MOVES,
     crate::SYNC_STATUS,
     crate::RETRY_EFFECT,
@@ -50,9 +53,8 @@ pub const READABLE: [&str; 28] = [
 
 /// What coven keeps in memory for its views to read, each fact by its key
 /// (§4): the stored objects this process is sending and those it is
-/// downloading to keep whole, each with its uploader; the paths of the
-/// device-only copies it is downloading, and of those it still reserves to
-/// switch files to; the device's network as it last heard of it, one row
+/// downloading whole, each with its uploader; the download it runs; the
+/// device's network as it last heard of it, one row
 /// from the first it hears; and the sync this process runs, one row from
 /// the store's open (`_coven_sync_run`). A store's connections read them as
 /// host tables, whose rows this process keeps (`memory_facts.rs`). The text
@@ -72,7 +74,7 @@ pub const READABLE: [&str; 28] = [
 /// store-wide worker's panic halted sync until the store reopens (`halted`).
 /// A host table checks none of its constraints: the ones here say what its
 /// row always holds, and an ordinary table outside a store checks them.
-pub const MEMORY_TABLES: [&str; 6] = [
+pub const MEMORY_TABLES: [&str; 5] = [
     "CREATE TABLE _coven_sending (
         object BLOB NOT NULL PRIMARY KEY,
         device BLOB NOT NULL
@@ -81,24 +83,23 @@ pub const MEMORY_TABLES: [&str; 6] = [
         object BLOB NOT NULL PRIMARY KEY,
         device BLOB NOT NULL
     ) STRICT, WITHOUT ROWID;",
-    "CREATE TABLE _coven_copy_downloads (
-        path TEXT NOT NULL PRIMARY KEY
-    ) STRICT, WITHOUT ROWID;",
-    "CREATE TABLE _coven_reserved_copies (
-        path TEXT NOT NULL PRIMARY KEY
-    ) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE _coven_running_download (
+        download INTEGER NOT NULL PRIMARY KEY
+    ) STRICT;",
     "CREATE TABLE _coven_network (
         id INTEGER PRIMARY KEY NOT NULL,
         usable INTEGER,
-        metered INTEGER NOT NULL
+        metered INTEGER NOT NULL,
+        on_network INTEGER NOT NULL
     ) STRICT;",
     crate::sync_status::RUN_TABLE,
 ];
 
 /// The network's row outside any store, where no process keeps the tables:
-/// no usable network known, and none metered, as a store's row starts.
+/// no usable network known, none metered, and nothing that says the device is
+/// on no network, as a store's row starts.
 pub(crate) const NETWORK_NOT_HEARD_OF: &str =
-    "INSERT INTO _coven_network(id,usable,metered) VALUES(1,NULL,0);";
+    "INSERT INTO _coven_network(id,usable,metered,on_network) VALUES(1,NULL,0,1);";
 
 pub(crate) const SCHEMA: &str = concat!(
     // Where a read on this device takes each file's bytes from (§17.7), by
@@ -173,16 +174,20 @@ pub(crate) const SCHEMA: &str = concat!(
                 x.cooling_until AS cooling_until,
                 _coven_upload_phase(x.syncing,x.cooling_until,x.last_pass,x.paused,
                     x.unmetered_only,x.metered,x.keys_changing,
+                    x.usable,x.on_network,x.own_computer,
                     u.id IN (SELECT c.position FROM coven_sending AS c),u.stored,
                     u.holds IS NOT NULL,t.not_before,o.id,o.value,m.id,m.value,
                     u.original) AS phase
             FROM (SELECT r.syncing AS syncing,r.cooling_until AS cooling_until,
                     s.last_pass AS last_pass,z.paused IS NOT NULL AS paused,
                     n.unmetered_only AS unmetered_only,n.metered AS metered,
-                    w.paused IS NOT NULL AS keys_changing
+                    w.paused IS NOT NULL AS keys_changing,n.usable AS usable,
+                    h.on_network AS on_network,
+                    s.provider IS 'OwnComputer' AS own_computer
                 FROM coven_sync_status AS s
                 JOIN coven_retry_effect AS r
                 JOIN coven_network AS n
+                JOIN _coven_network AS h
                 LEFT JOIN _coven_upload_pause AS z
                 LEFT JOIN _coven_write_pause AS w ON w.paused=1
                 LIMIT 1 OFFSET 0) AS x
@@ -190,9 +195,61 @@ pub(crate) const SCHEMA: &str = concat!(
             JOIN _coven_file_uploads AS u ON u.id=l.upload
             LEFT JOIN _coven_retries AS t ON t.upload=u.id
             LEFT JOIN _coven_pending AS o
-                ON o.work='upload' AND o.device=u.device AND o.object=u.object
+                ON o.device=u.device AND o.object=u.object
             LEFT JOIN _coven_pending AS m ON m.move=u.move
             LIMIT -1 OFFSET 0) AS y;",
+    // What each download the app asked for is doing (§17.8):
+    // `_coven_download_phase` computes it from the facts it reads, as
+    // `_coven_upload_phase` computes an upload's, and takes what holds every
+    // transfer from the same subquery's facts. Each download adds whether
+    // this process runs it, its kind and state, its retry wait and its
+    // record. `at` is when the wait ends, as in
+    // `coven_upload_phases`; `file` is the file its last try failed on, and
+    // `files` and `size` count its files and their bytes, whatever became of
+    // their records since. `json_each` calls the function once for a
+    // download and not once for each column, and a read of one download by
+    // its name computes that one alone, whatever the queue's length.
+    "CREATE VIEW coven_download_phases(name,kind,position,phase,wait,at,file,pending,
+            files,size) AS
+        SELECT d.name,d.kind,d.position,y.value->>'$.phase',y.value->>'$.wait',
+            CASE y.value->>'$.wait' WHEN 'retrying' THEN _coven_unix_ms(t.not_before)
+                WHEN 'cooling_down' THEN x.cooling_until END,
+            d.file,y.value->>'$.pending',
+            (SELECT count(f.file) FROM _coven_download_files AS f WHERE f.download=d.id),
+            (SELECT coalesce(sum(f.size),0) FROM _coven_download_files AS f
+                WHERE f.download=d.id)
+        FROM (SELECT r.syncing AS syncing,r.cooling_until AS cooling_until,
+                s.last_pass AS last_pass,z.paused IS NOT NULL AS paused,
+                n.unmetered_only AS unmetered_only,n.metered AS metered,
+                w.paused IS NOT NULL AS keys_changing,n.usable AS usable,
+                h.on_network AS on_network,
+                s.provider IS 'OwnComputer' AS own_computer
+            FROM coven_sync_status AS s
+            JOIN coven_retry_effect AS r
+            JOIN coven_network AS n
+            JOIN _coven_network AS h
+            LEFT JOIN _coven_download_pause AS z
+            LEFT JOIN _coven_write_pause AS w ON w.paused=1
+            LIMIT 1 OFFSET 0) AS x
+        CROSS JOIN coven_downloads AS d
+        LEFT JOIN _coven_retries AS t ON t.download=d.id
+        LEFT JOIN _coven_pending AS e ON e.download=d.id
+        CROSS JOIN json_each(json_array(json(
+            _coven_download_phase(x.syncing,x.cooling_until,x.last_pass,x.paused,
+                x.unmetered_only,x.metered,x.keys_changing,
+                x.usable,x.on_network,x.own_computer,
+                d.id IN (SELECT c.download FROM _coven_running_download AS c),
+                d.kind,d.state,t.not_before,e.id)))) AS y;",
+    // Whether the app paused downloads, as `coven_upload_pause` says it of
+    // uploads.
+    "CREATE VIEW coven_download_pause(paused) AS
+        SELECT z.paused IS NOT NULL FROM (SELECT 1) AS one
+        LEFT JOIN _coven_download_pause AS z;",
+    // Each transfer asked for since transfers of its kind were last idle
+    // (§17.8), and whether it finished: `kind` is `upload`, `pin` or `move`,
+    // and `name` the upload's file or the download's name.
+    "CREATE VIEW coven_transfers(kind,name,finished) AS
+        SELECT t.kind,t.name,t.finished FROM _coven_transfers AS t;",
     // Whether the app paused uploads, as one row whether or not anything is
     // queued. The pause table's one row, if any, joins a constant one.
     "CREATE VIEW coven_upload_pause(paused) AS
@@ -215,8 +272,9 @@ pub(crate) const SCHEMA: &str = concat!(
         FROM _coven_sending AS s
         CROSS JOIN _coven_file_uploads AS u ON u.device=s.device AND u.object=s.object
         CROSS JOIN _coven_upload_files AS l ON l.upload=u.id;",
-    // The stored files this process is downloading now to keep whole, by
-    // each download in flight, each found by its stored bytes.
+    // The stored files this process is downloading whole now, for a pin or a
+    // move to this device, by each download in flight, each found by its
+    // stored bytes.
     "CREATE VIEW coven_downloading(file) AS
         SELECT f.file
         FROM _coven_downloading AS d

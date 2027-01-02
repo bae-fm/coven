@@ -39,8 +39,8 @@ impl FileDatabase {
     /// (§20.3): make an object of each file on this device only in the
     /// folder, each recorded for removal first, and then store the files at
     /// them in the one write that records that this computer keeps the store.
-    /// That write ends each queued upload, move and request to keep a file
-    /// here; `subject` names an upload's pending record. A file staged while
+    /// That write ends each queued upload, download, move and request to keep
+    /// a file here; `subject` names an upload's pending record. A file staged while
     /// the objects were made gets its own before that write. An original is
     /// described as its staging recorded it, whatever became of it since; a
     /// file whose bytes in coven's own copy are gone or damaged gets a

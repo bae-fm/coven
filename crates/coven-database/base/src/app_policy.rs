@@ -459,9 +459,9 @@ impl PolicyState {
                 }
                 Some(table_name)
             }
-            // The app's triggers may follow coven_files, coven_pins,
-            // coven_pin_requests, coven_moves, coven_upload_queue and
-            // coven_pending, the tables coven changes row by row (§9.4).
+            // The app's triggers may follow coven_files, coven_pins, coven_pin_requests,
+            // coven_moves, coven_upload_queue, coven_downloads and coven_pending, the
+            // tables coven changes row by row (§9.4).
             CreateTrigger { trigger_name, table_name }
             | DropTrigger { trigger_name, table_name }
                 if crate::internal_schema::followed(table_name) =>

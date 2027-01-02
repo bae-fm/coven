@@ -13,17 +13,6 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuildId(pub u128);
 
-/// Which of this device's work on a file's stored bytes a record is about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FileWork {
-    /// Its upload of them, and its reads of their staged original.
-    Upload,
-    /// Its downloads of them, for the app's pins, whose failures alone are
-    /// recorded. A download's record lasts only while a file over the bytes
-    /// does (§19.1).
-    Download,
-}
-
 /// Sync supplies its complete typed record; the database owns its atomic lifetime.
 /// The associated subject is the stable key, independent of the reason.
 ///
@@ -48,15 +37,17 @@ pub trait PendingValue: Serialize + DeserializeOwned + Send + 'static {
     fn subject(&self) -> &Self::Subject;
     /// The journal row, if this record describes an operation.
     fn operation(&self) -> Option<OperationId>;
-    /// The stored object this record describes, by its uploader and id,
-    /// and which work on it, if any: how coven's views join a record to
-    /// the rows whose file it is.
-    fn object(&self) -> Option<(FileWork, DeviceId, ObjectId)>;
+    /// The stored object whose upload this record describes, by its uploader
+    /// and id, if any: how coven's views join a record to the rows whose
+    /// file it is.
+    fn object(&self) -> Option<(DeviceId, ObjectId)>;
     /// The move this record describes, if any: cancelling the move ends it.
     fn move_of(&self) -> Option<crate::MoveId>;
     /// The file whose pin coven keeps this record describes, if any: the
     /// record ends with the pin request.
     fn pin_of(&self) -> Option<FileId>;
+    /// The download this record describes, if any: the record ends with it.
+    fn download_of(&self) -> Option<crate::DownloadId>;
     /// Sequence slot whose progress clears this observation.
     fn slot(&self) -> Option<coven_merge::Slot>;
     /// Whether a slot coverage including this object without applying it, as a
@@ -103,7 +94,7 @@ impl sqlive::rusqlite::types::FromSql for SubjectKey {
 
 /// The SELECT of pending records that [`StoredRecord::read`] reads.
 pub const SELECT: &str =
-    "SELECT subject,value,operation,slot_key,work,device,object,build,move,pin,cause,id FROM _coven_pending";
+    "SELECT subject,value,operation,slot_key,device,object,build,move,pin,download,cause,id FROM _coven_pending";
 
 /// One pending record as its table holds it.
 pub struct StoredRecord {
@@ -113,11 +104,12 @@ pub struct StoredRecord {
     value: Vec<u8>,
     operation: Option<i64>,
     slot_key: Option<Vec<u8>>,
-    object: Option<(String, DeviceId, ObjectId)>,
+    object: Option<(DeviceId, ObjectId)>,
     /// The build of coven that recorded it.
     build: BuildId,
     moved: Option<i64>,
     pin: Option<String>,
+    download: Option<i64>,
     cause: Option<String>,
 }
 impl StoredRecord {
@@ -128,23 +120,20 @@ impl StoredRecord {
             value: row.get(1)?,
             operation: row.get(2)?,
             slot_key: row.get(3)?,
-            object: match (
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<DeviceId>>(5)?,
-                row.get::<_, Option<ObjectId>>(6)?,
-            ) {
-                (Some(work), Some(device), Some(object)) => Some((work, device, object)),
-                (None, None, None) => None,
+            object: match (row.get::<_, Option<DeviceId>>(4)?, row.get::<_, Option<ObjectId>>(5)?) {
+                (Some(device), Some(object)) => Some((device, object)),
+                (None, None) => None,
                 _ => {
                     return Err(crate::write_encoding::damaged(
                         4,
-                        sqlive::rusqlite::types::Type::Text,
+                        sqlive::rusqlite::types::Type::Blob,
                     ))
                 }
             },
-            build: BuildId(u128::from_be_bytes(row.get(7)?)),
-            moved: row.get(8)?,
-            pin: row.get(9)?,
+            build: BuildId(u128::from_be_bytes(row.get(6)?)),
+            moved: row.get(7)?,
+            pin: row.get(8)?,
+            download: row.get(9)?,
             cause: row.get(10)?,
             position: row.get(11)?,
         })
@@ -156,12 +145,9 @@ impl StoredRecord {
             || record.operation().map(|id| id.0) != self.operation
             || record.move_of().map(|id| id.0) != self.moved
             || record.pin_of().map(|file| file.to_string()) != self.pin
+            || record.download_of().map(|id| id.0) != self.download
             || stored_slot_key(&record) != self.slot_key
-            || stored_object(&record)
-                != self
-                    .object
-                    .as_ref()
-                    .map(|(work, device, object)| (work.as_str(), *device, *object))
+            || record.object() != self.object
         {
             return Err(DbError::DamagedDatabase);
         }
@@ -192,20 +178,14 @@ macro_rules! save_record {
         let (db, build, record): (_, BuildId, _) = ($db, $build, $record);
         let subject = SubjectKey::of(record.subject())?;
         let value = serde_json::to_vec(record).map_err(DbError::StateEncoding)?;
-        let (work, device, object) = match stored_object(record) {
-            Some((work, device, object)) => (Some(work), Some(device), Some(object)),
-            None => (None, None, None),
-        };
-        // A download of bytes no file over them names any more records
-        // nothing: no pin or read can try them again. The cause is the
-        // record's, written with it.
+        let (device, object) = record.object().unzip();
+        // The cause is the record's, written with it.
         db.execute(
-            "INSERT INTO _coven_pending(subject,value,operation,slot_key,work,device,object,build,move,pin,cause)
-             SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11
-             WHERE ?5 IS NOT 'download' OR EXISTS(SELECT 1 FROM _coven_stored_files AS s WHERE s.device=?6 AND s.object=?7)
-             ON CONFLICT(subject) DO UPDATE SET value=excluded.value,operation=excluded.operation,slot_key=excluded.slot_key,work=excluded.work,device=excluded.device,object=excluded.object,build=excluded.build,move=excluded.move,pin=excluded.pin,cause=excluded.cause
+            "INSERT INTO _coven_pending(subject,value,operation,slot_key,device,object,build,move,pin,download,cause)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+             ON CONFLICT(subject) DO UPDATE SET value=excluded.value,operation=excluded.operation,slot_key=excluded.slot_key,device=excluded.device,object=excluded.object,build=excluded.build,move=excluded.move,pin=excluded.pin,download=excluded.download,cause=excluded.cause
              WHERE value!=excluded.value OR build!=excluded.build OR cause IS NOT excluded.cause",
-            sqlive::rusqlite::params![subject, value, record.operation().map(|id| id.0), stored_slot_key(record), work, device, object, build.0.to_be_bytes(), record.move_of(), record.pin_of(), record.cause()],
+            sqlive::rusqlite::params![subject, value, record.operation().map(|id| id.0), stored_slot_key(record), device, object, build.0.to_be_bytes(), record.move_of(), record.pin_of(), record.download_of(), record.cause()],
         )?;
         Ok::<(), DbError>(())
     }};
@@ -268,6 +248,14 @@ pub fn clear_key(db: &StoreSql, subject: &SubjectKey) -> Result<(), DbError> {
 pub fn clear_move(db: &StoreSql, id: crate::MoveId) -> Result<(), DbError> {
     pending_change(db, || {
         db.execute("DELETE FROM _coven_pending WHERE move=?1", [id])?;
+        Ok(())
+    })
+}
+
+/// Clear the record of the download `id`, whatever it says.
+pub fn clear_download(db: &StoreSql, id: crate::DownloadId) -> Result<(), DbError> {
+    pending_change(db, || {
+        db.execute("DELETE FROM _coven_pending WHERE download=?1", [id])?;
         Ok(())
     })
 }
@@ -374,17 +362,6 @@ fn slot_key(slot: coven_merge::Slot, covered: bool) -> Vec<u8> {
 /// The kind of subject a pending record names a covered slot by.
 pub const COVERED_SLOT: u8 = 1;
 
-/// The record's stored object and work on it, as `_coven_pending` holds them.
-fn stored_object<P: PendingValue>(record: &P) -> Option<(&'static str, DeviceId, ObjectId)> {
-    record.object().map(|(work, device, object)| {
-        let work = match work {
-            FileWork::Upload => "upload",
-            FileWork::Download => "download",
-        };
-        (work, device, object)
-    })
-}
-
 fn stored_slot_key<P: PendingValue>(record: &P) -> Option<Vec<u8>> {
     Some(slot_key(record.slot()?, record.ends_when_covered()))
 }
@@ -475,9 +452,9 @@ pub fn pending_failure(sql: &StoreSql, error: DbError) -> DbError {
 #[cfg(any(test, feature = "test-utils"))]
 pub fn fill_for_plans(db: &sqlive::rusqlite::Connection) {
     db.execute_batch(
-        "INSERT INTO _coven_pending(subject,value,operation,slot_key,work,device,object,build)
+        "INSERT INTO _coven_pending(subject,value,operation,slot_key,device,object,build)
            SELECT key,CAST('{}' AS BLOB),CASE WHEN i%2=0 THEN i END,
-                  CAST(x'00' || n AS BLOB),CASE WHEN i%4=1 THEN 'upload' WHEN i%4=3 THEN 'download' END,
+                  CAST(x'00' || n AS BLOB),
                   CASE WHEN i%2=1 THEN device END,
                   CASE WHEN i%2=1 THEN substr(key,17,16) END,zeroblob(16) FROM fixture;",
     )
@@ -508,7 +485,7 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
         }
         (
             "pending.rs",
-            "SELECT subject,value,operation,slot_key,work,device,object,build,move,pin,cause,id FROM _coven_pending",
+            "SELECT subject,value,operation,slot_key,device,object,build,move,pin,download,cause,id FROM _coven_pending",
             "_coven_pending",
         ) => Some("pending returns every retained condition"),
         (
@@ -528,12 +505,12 @@ pub fn scan_reason(file: &str, template: &str, _sql: &str, relation: &str) -> Op
     }
 }
 
-/// Damage the one pending record to name a part of a file, which the
-/// table's check refuses.
+/// Damage the one pending record to name an uploader with no object, which
+/// the table's check refuses.
 #[cfg(any(test, feature = "test-utils"))]
-pub fn damage_record_work(db: &crate::sqlite::StoreSql) {
+pub fn damage_record_object(db: &crate::sqlite::StoreSql) {
     db.batch(
-        "PRAGMA ignore_check_constraints=ON; UPDATE _coven_pending SET work='upload';
+        "PRAGMA ignore_check_constraints=ON; UPDATE _coven_pending SET device=zeroblob(8);
          PRAGMA ignore_check_constraints=OFF;",
     )
     .unwrap()

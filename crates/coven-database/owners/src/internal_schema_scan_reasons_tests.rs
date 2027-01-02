@@ -104,6 +104,10 @@ mod fixture {
             ("coven_file_device", 1),
             ("_coven_sync_state", coven_database_domains::sql::sync_facts::FACTS),
             ("_coven_upload_phase", coven_database_domains::sql::sync_facts::UPLOAD_PHASE_FACTS),
+            (
+                "_coven_download_phase",
+                coven_database_domains::sql::sync_facts::DOWNLOAD_PHASE_FACTS,
+            ),
         ] {
             db.create_scalar_function(name, arguments, flags, |_| Ok(Vec::<u8>::new())).unwrap();
         }
@@ -200,6 +204,7 @@ mod fixture {
         coven_database_base::reload_gate::fill_for_plans(&db);
         coven_database_base::file_moves::fill_for_plans(&db);
         coven_database_domains::files::file_pins::fill_for_plans(&db);
+        coven_database_domains::files::file_downloads::fill_for_plans(&db);
         coven_database_base::file_table::fill_for_plans(&db);
         coven_database_base::device_reset::fill_for_plans(&db);
         coven_database_domains::sending::upload::fill_for_plans(&db);
@@ -238,6 +243,7 @@ mod fixture {
                 | "_coven_device_id_in_use"
                 | "_coven_told_stop"
                 | "_coven_upload_pause"
+                | "_coven_download_pause"
                 | "_coven_unmetered_only"
                 | "_coven_keeping"
                 | "_coven_write_pause"
@@ -503,4 +509,20 @@ fn an_allowed_enumeration_does_not_hide_a_scanning_join() {
     assert!(plans(&db, statement).iter().all(|plan| !unapproved_scan(statement, plan, answered)));
     db.execute_batch("DROP INDEX _coven_write_identity; DROP INDEX _coven_write_slot").unwrap();
     assert!(plans(&db, statement).iter().any(|plan| unapproved_scan(statement, plan, answered)));
+}
+
+/// An app's row that shows its download reads that download's phase alone,
+/// whatever the queue's length.
+#[test]
+fn the_phase_of_one_download_reads_no_other() {
+    let db = fixture::populated();
+    let sql = "SELECT phase,wait FROM coven_download_phases WHERE name='asked'";
+    let statement = Statement {
+        file: "coven_download_phases".into(),
+        line: 0,
+        template: sql.into(),
+        sql: sql.into(),
+    };
+    let plans = plans(&db, &statement);
+    assert!(!plans.iter().any(|plan| plan.starts_with("SCAN d")), "{plans:?}");
 }

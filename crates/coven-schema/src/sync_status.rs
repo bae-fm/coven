@@ -100,11 +100,10 @@ macro_rules! facts {
                  FROM _coven_file_uploads AS u
                  LEFT JOIN _coven_retries AS t ON t.upload=u.id
                  LEFT JOIN _coven_pending AS e
-                     ON e.work='upload' AND e.device=u.device AND e.object=u.object
+                     ON e.device=u.device AND e.object=u.object
                  WHERE u.id IN (
                      SELECT f.id FROM _coven_pending AS p
                      JOIN _coven_file_uploads AS f ON f.device=p.device AND f.object=p.object
-                     WHERE p.work='upload'
                      UNION
                      SELECT MIN(g.position) FROM coven_sending AS g
                      JOIN _coven_file_uploads AS b ON b.id=g.position
@@ -116,7 +115,7 @@ macro_rules! facts {
                            AND f.id NOT IN (SELECT position FROM coven_sending)
                            AND EXISTS(SELECT 1 FROM _coven_upload_files AS l WHERE l.upload=f.id)
                            AND NOT EXISTS(SELECT 1 FROM _coven_pending AS p
-                                          WHERE p.work='upload' AND p.device=f.device
+                                          WHERE p.device=f.device
                                             AND p.object=f.object)
                            AND NOT EXISTS(SELECT 1 FROM _coven_retries AS t WHERE t.upload=f.id)
                          ORDER BY f.id LIMIT 1)
@@ -128,7 +127,7 @@ macro_rules! facts {
                        AND f.id NOT IN (SELECT position FROM coven_sending)
                        AND EXISTS(SELECT 1 FROM _coven_upload_files AS l WHERE l.upload=f.id)
                        AND NOT EXISTS(SELECT 1 FROM _coven_pending AS p
-                                      WHERE p.work='upload' AND p.device=f.device
+                                      WHERE p.device=f.device
                                         AND p.object=f.object))
                    AND u.holds IS NOT NULL
                    AND EXISTS(SELECT 1 FROM _coven_upload_files AS l WHERE l.upload=u.id)),
@@ -136,8 +135,8 @@ macro_rules! facts {
                      ORDER BY p.id)
                  FROM _coven_pending AS p
                  WHERE (p.pin IS NOT NULL
-                     OR p.work='download'
-                     OR (p.work='upload' AND NOT EXISTS(
+                     OR p.download IS NOT NULL
+                     OR (p.device IS NOT NULL AND NOT EXISTS(
                          SELECT 1 FROM _coven_file_uploads AS f
                          WHERE f.device=p.device AND f.object=p.object AND f.holds IS NOT NULL))
                      OR (p.move IS NOT NULL AND NOT EXISTS(

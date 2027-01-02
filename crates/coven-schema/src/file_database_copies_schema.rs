@@ -1,17 +1,12 @@
 //! The copies coven writes into folders the person picked to make cloud files
 //! device-only, and the folders it makes for them (§17.3).
 
-// Each view looks up the copy records for paths this process holds. The
-// placement transaction takes a copy out of the download view and adds it
-// to the placed view, even before the download guard drops. Two calls can
-// prepare one file at different paths, so each view lists distinct files.
+// The files whose copies a move to this device has placed, until the write
+// that switches them all.
 pub(super) const VIEWS: &str = "
-    CREATE VIEW coven_device_only_downloading(file) AS
-        SELECT DISTINCT c.file FROM _coven_copy_downloads AS d
-        CROSS JOIN _coven_copies AS c ON c.path=d.path WHERE c.state='writing';
     CREATE VIEW coven_device_only_placed(file) AS
-        SELECT DISTINCT c.file FROM _coven_reserved_copies AS r
-        CROSS JOIN _coven_copies AS c ON c.path=r.path WHERE c.state='placed';
+        SELECT c.file FROM _coven_copies AS c
+        WHERE c.state='placed' AND c.download IS NOT NULL;
 ";
 
 macro_rules! coven_device_only_copies_tables {
@@ -19,8 +14,11 @@ macro_rules! coven_device_only_copies_tables {
         // Each copy coven writes into a folder the person picked, to make a
         // cloud file device-only (§17.3), recorded before any of its bytes
         // exist: its file, its path, the temporary name its bytes are written under,
-        // and where it stands. `writing` and `placed` copies belong to a call
-        // that hasn't switched its files; `kept` ones are originals this
+        // and where it stands. `writing` and `placed` copies belong to the
+        // download that `download` names, which hasn't switched its files,
+        // and go once it names none: the download failed, was cancelled or
+        // became a pin. A placed copy keeps the hashes of the bytes written
+        // to it for that switch; `kept` ones are originals this
         // device records; a `lost` one's switch lost to another device's, and
         // it goes if it is as coven left it (Appendix C.3). A copy's path is
         // valid Unicode, and the original recorded at it holds that text's
@@ -35,10 +33,15 @@ macro_rules! coven_device_only_copies_tables {
                 state TEXT NOT NULL CHECK(state IN ('writing','placed','kept','lost')),
                 size INTEGER CHECK(size>=0),
                 modified_at BLOB CHECK(modified_at IS NULL OR length(modified_at)=13),
+                hashes BLOB CHECK(length(hashes)>=32 AND length(hashes)%32=0),
+                download INTEGER REFERENCES coven_downloads(id) ON DELETE SET NULL,
                 CHECK((state='writing')=(size IS NULL)),
+                CHECK((state='placed')=(hashes IS NOT NULL)),
+                CHECK(download IS NULL OR state IN ('writing','placed')),
                 CHECK((size IS NULL)=(modified_at IS NULL))
             ) STRICT, WITHOUT ROWID;
             CREATE INDEX _coven_copies_state ON _coven_copies(state);
+            CREATE INDEX _coven_copies_download ON _coven_copies(download) WHERE download IS NOT NULL;
             -- A kept copy is forgotten with the last original recorded at
             -- its path: the file stays, the person's (§17.3).
             CREATE TRIGGER _coven_copy_forgotten AFTER DELETE ON _coven_user_files
@@ -48,7 +51,7 @@ macro_rules! coven_device_only_copies_tables {
             END;
         "
         );
-        // The folders a call makes on each copy's path, recorded before it
+        // The folders a move makes on each copy's path, recorded before it
         // makes them. `made` is set once its own mkdir made the folder: one
         // that was there already is someone else's. A made folder goes when
         // empty with the last copy it holds.

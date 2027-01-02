@@ -8,8 +8,8 @@ use coven_foundation::clock::{Clock, FixedClock};
 use coven_foundation::files::FileLease;
 use coven_storage::{test_utils::Faults, StorageFailure};
 use coven_sync_base::PendingReason;
+use coven_sync_base::TransferWait;
 use coven_sync_base::UploadPhase;
-use coven_sync_base::UploadWait;
 
 async fn fixture(clock: &Arc<FixedClock>) -> Fixture {
     let f = Fixture::with_clock(Provenance::AppProvided, clock.clone()).await;
@@ -452,7 +452,7 @@ async fn pausing_between_parts_and_reconnecting_resume_the_recorded_session() {
     assert_eq!(
         (paused.phase.clone(), paused.progress),
         (
-            UploadPhase::Waiting(UploadWait::Paused),
+            UploadPhase::Waiting(TransferWait::Paused),
             Some(UploadProgress {
                 bytes_confirmed: CHUNK as u64,
                 bytes_total: three_parts_total(),
@@ -534,7 +534,7 @@ async fn provider_bytes_are_progress_only_once_the_session_records_them() {
     assert_eq!(drained(f.files.inner.drain_uploads().await.unwrap()), 0);
     let waiting = &f.queue().await.files[0];
     assert!(
-        matches!(waiting.phase, UploadPhase::Waiting(UploadWait::Retrying { .. })),
+        matches!(waiting.phase, UploadPhase::Waiting(TransferWait::Retrying { .. })),
         "{:?}",
         waiting.phase
     );

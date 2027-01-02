@@ -179,24 +179,29 @@ pub enum DbError {
     /// A synced table declaration or schema is invalid.
     #[error(transparent)]
     Schema(#[from] crate::SchemaError),
-    /// A write was given files staged, or a pin prepared, in another open
-    /// store, or in this one before it closed: the copies they name aren't
-    /// reserved here (§17.3, §17.8).
+    /// A write was given files staged in another open store, or in this one
+    /// before it closed: the copies they name aren't reserved here (§17.3).
     #[error("these files were not prepared in this open store")]
     PreparedElsewhere,
-    /// A write made a file device-only and also removed its last reference,
-    /// so the copy kept as its original would name no file (§17.3). Nothing
-    /// committed.
-    #[error("file {file} made device-only has no reference left in the same write")]
+    /// A download names the same file twice (§17.8).
+    #[error("a download names file {file} twice")]
+    RepeatedFile {
+        /// The file.
+        file: coven_foundation::id_source::FileId,
+    },
+    /// A move to this device would switch a file that no row references any
+    /// more, so the copy kept as its original would name no file (§17.3).
+    /// Nothing committed.
+    #[error("file {file} to make device-only has no reference left")]
     DeviceOnlyUnreferenced {
         /// The file.
         file: coven_foundation::id_source::FileId,
     },
-    /// A pin prepared over a whole copy already kept found that copy gone
-    /// when its write committed it, evicted or unpinned since: nothing was pinned, and
-    /// preparing again downloads it. A prepare whose partial download the
-    /// app's unpin ended meanwhile fails with it too (§17.8).
-    #[error("the kept copy of file {file} changed since its pin was prepared")]
+    /// A download's write found the whole copy of a file already kept gone,
+    /// evicted or unpinned since it was checked, or the app's unpin ended the
+    /// file's partial download meanwhile: nothing was pinned, and the next
+    /// run downloads the file (§17.8).
+    #[error("the kept copy of file {file} changed while its download ran")]
     PinChanged {
         /// The file.
         file: coven_foundation::id_source::FileId,
@@ -743,8 +748,8 @@ pub enum DbError {
         /// The move.
         id: crate::MoveId,
     },
-    /// The file to make device-only is on one device only already, so
-    /// storage holds no bytes of it to download (§17.3).
+    /// The file to pin or to bring back to this device is on one device only
+    /// already, so storage holds no bytes of it to download (§17.3, §17.8).
     #[error("file {file} is not in the cloud")]
     NotInCloud {
         /// The file.
@@ -759,8 +764,7 @@ pub enum DbError {
         /// The file.
         file: coven_foundation::id_source::FileId,
     },
-    /// Another call making files device-only is writing a copy at this path
-    /// (§17.3).
+    /// Another move to this device is writing a copy at this path (§17.3).
     #[error("a copy is being written at {}", path.display())]
     CopyPathTaken {
         /// The copy's path.

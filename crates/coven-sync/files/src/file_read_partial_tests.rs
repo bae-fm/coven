@@ -1,5 +1,5 @@
-//! A prepare that stops keeps the bytes it has downloaded, and the next
-//! prepare of the file continues from them (§17.8).
+//! A pin that stops keeps the bytes it has downloaded, and its next run goes
+//! on from them (§17.8).
 
 use super::*;
 use coven_foundation::files::FileLease;
@@ -51,34 +51,27 @@ fn reads_since(f: &Fixture, file: &FileRef, from: usize) -> Vec<MemoryRequest> {
         .collect()
 }
 
-/// Prepare `file`'s pin and stop it while its second request is held, so the
-/// first request's bytes are all that was downloaded.
+/// Ask to pin `file` and pause downloads while its second request is held, so
+/// the first request's bytes are all that was downloaded; then resume them,
+/// with nothing running yet.
 async fn stopped_partway(f: &Fixture, file: &FileRef) {
-    let (observed, held) = tokio::sync::oneshot::channel();
-    let (resume, resumed) = tokio::sync::oneshot::channel();
-    f.storage.hold_body_at(f.path(file), REQUEST as u64 + 1, observed, resumed).await;
-    let prepare = f.files.prepare_pin(std::slice::from_ref(file));
-    tokio::pin!(prepare);
-    tokio::select! {
-        result = &mut prepare => panic!("the download was not held: {result:?}"),
-        held = held => held.unwrap(),
-    }
-    // Returning drops the prepare, with its download held.
-    drop(resume);
+    f.files.stop_background_for_counts().await;
+    f.ask_pin(file).await.unwrap();
+    f.stopped_at(file, REQUEST as u64 + 1, f.set_downloads_paused(true)).await;
+    f.set_downloads_paused(false).await;
 }
 
-/// Ben's app stops preparing an album's pin partway; preparing it again
-/// fetches only the rest, and the pin commits the whole file.
+/// Ben pauses downloads while an album's pin is partway: once he resumes them
+/// the pin fetches only the rest, and then keeps the whole file.
 #[tokio::test]
-async fn a_stopped_prepare_continues_from_the_bytes_it_kept() {
+async fn a_stopped_pin_goes_on_from_the_bytes_it_kept() {
     let (f, file) = with_album().await;
-    f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
-    let (_, kept) = partial(&f, &file).await.expect("the stopped prepare kept its bytes");
+    let (_, kept) = partial(&f, &file).await.expect("the stopped pin kept its bytes");
     assert!(kept > REQUEST as u64 / 2, "the first request's bytes are kept: {kept}");
 
     let before = f.storage.request_trace().len();
-    f.files.pin(std::slice::from_ref(&file)).await.unwrap();
+    f.pin(&file).await.unwrap();
     assert_eq!(
         reads_since(&f, &file, before).len(),
         1,
@@ -91,12 +84,11 @@ async fn a_stopped_prepare_continues_from_the_bytes_it_kept() {
     f.close().await;
 }
 
-/// A partial whose bytes changed on this device is deleted when the next
-/// prepare checks it, and the file downloads again from the start.
+/// A partial whose bytes changed on this device is deleted when the pin's
+/// next run checks it, and the file downloads again from the start.
 #[tokio::test]
 async fn a_partial_that_no_longer_matches_is_deleted_and_the_file_restarts() {
     let (f, file) = with_album().await;
-    f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
     let (path, _) = partial(&f, &file).await.unwrap();
     let mut kept = std::fs::read(&path).unwrap();
@@ -104,7 +96,7 @@ async fn a_partial_that_no_longer_matches_is_deleted_and_the_file_restarts() {
     std::fs::write(&path, kept).unwrap();
 
     let before = f.storage.request_trace().len();
-    f.files.pin(std::slice::from_ref(&file)).await.unwrap();
+    f.pin(&file).await.unwrap();
     assert_eq!(reads_since(&f, &file, before).len(), 2, "the whole file is fetched again");
     assert!(!path.exists(), "the damaged partial is deleted");
     assert!(partial(&f, &file).await.is_none());
@@ -112,57 +104,42 @@ async fn a_partial_that_no_longer_matches_is_deleted_and_the_file_restarts() {
     f.close().await;
 }
 
-/// The app unpinning a file ends the partial download its pin waited on, and
-/// its bytes go.
+/// Cancelling a pin that waits deletes its partial download.
 #[tokio::test]
-async fn unpinning_a_file_deletes_its_partial_download() {
+async fn cancelling_a_pin_deletes_its_partial_download() {
     let (f, file) = with_album().await;
-    f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
     let (path, _) = partial(&f, &file).await.unwrap();
-    let id = file.id();
-    f.database.write(move |sql| sql.unpin(&[id])).await.unwrap();
+    let name = asked(&file);
+    assert!(f.database.write(move |sql| sql.cancel_download(&name)).await.unwrap());
     assert!(partial(&f, &file).await.is_none());
     assert!(!path.exists());
     f.close().await;
 }
 
-/// An unpin while a prepare of the file is downloading removes its partial
-/// download and ends the prepare with `PinChanged`, recording nothing, so
-/// nothing of the file stays on the device (§17.8).
+/// Cancelling a pin while it downloads stops it, records nothing and leaves
+/// nothing of the file on the device (§17.8).
 #[tokio::test]
-async fn an_unpin_during_a_prepare_fails_it_and_leaves_nothing() {
+async fn cancelling_a_pin_as_it_downloads_leaves_nothing() {
     let (f, file) = with_album().await;
     f.files.stop_background_for_counts().await;
-    let id = file.id();
-    let (observed, held) = tokio::sync::oneshot::channel();
-    let (resume, resumed) = tokio::sync::oneshot::channel();
-    f.storage.hold_body_at(f.path(&file), REQUEST as u64 + 1, observed, resumed).await;
-    let mut preparing = Box::pin(f.files.prepare_pin(std::slice::from_ref(&file)));
-    tokio::select! {
-        result = &mut preparing => panic!("the download was not held: {:?}", result.err()),
-        held = held => held.unwrap(),
-    }
-    assert!(partial(&f, &file).await.is_some());
-    f.database.write(move |sql| sql.unpin(&[id])).await.unwrap();
+    f.ask_pin(&file).await.unwrap();
+    let cancel = async {
+        let name = asked(&file);
+        assert!(f.database.write(move |sql| sql.cancel_download(&name)).await.unwrap());
+    };
+    f.stopped_at(&file, REQUEST as u64 + 1, cancel).await;
     assert!(partial(&f, &file).await.is_none());
-    resume.send(()).unwrap();
-    let refused = preparing.await.expect_err("the prepare fails");
-    assert!(
-        matches!(refused, FileReadError::Database(DbError::PinChanged { file }) if file == id),
-        "{refused:?}"
-    );
-    assert!(partial(&f, &file).await.is_none());
-    assert_eq!(f.database.files_pinned(vec![id]).await.unwrap(), vec![Some(false)]);
+    assert!(f.database.pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
+    assert_eq!(f.database.files_pinned(vec![file.id()]).await.unwrap(), vec![Some(false)]);
     f.close().await;
 }
 
 /// Clearing a namespace's cache leaves the partial download a stopped pin
-/// kept, and the next prepare continues from it (§17.8).
+/// kept, and the next run goes on from it (§17.8).
 #[tokio::test]
 async fn clearing_the_cache_leaves_a_partial_download() {
     let (f, file) = with_album().await;
-    f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
     let (path, kept) = partial(&f, &file).await.unwrap();
     f.database.write(|sql| sql.clear_cache("files")).await.unwrap();
@@ -170,7 +147,7 @@ async fn clearing_the_cache_leaves_a_partial_download() {
     assert_eq!((still, size), (path.clone(), kept));
     assert!(path.exists());
     let before = f.storage.request_trace().len();
-    f.files.pin(std::slice::from_ref(&file)).await.unwrap();
+    f.pin(&file).await.unwrap();
     // The cleared header is read again, and the rest follows the kept bytes.
     let reads = reads_since(&f, &file, before);
     let starts: Vec<u64> = reads
@@ -187,15 +164,14 @@ async fn clearing_the_cache_leaves_a_partial_download() {
 /// The bytes a stopped pin kept are counted as pinning, apart from the
 /// cache's, until the pin's copy replaces them (§17.8).
 #[tokio::test]
-async fn a_stopped_prepares_bytes_are_counted_as_pinning() {
+async fn a_stopped_pins_bytes_are_counted_as_pinning() {
     let (f, file) = with_album().await;
-    f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
     let (_, kept) = partial(&f, &file).await.unwrap();
     let bytes = f.database.cache_bytes().await.unwrap();
     assert_eq!(bytes.pinning, kept);
     assert!(bytes.namespaces.iter().all(|namespace| namespace.pinned == 0));
-    f.files.pin(std::slice::from_ref(&file)).await.unwrap();
+    f.pin(&file).await.unwrap();
     let bytes = f.database.cache_bytes().await.unwrap();
     assert_eq!(bytes.pinning, 0);
     assert!(bytes.namespaces.iter().any(|namespace| namespace.pinned > 0));
@@ -207,7 +183,6 @@ async fn a_stopped_prepares_bytes_are_counted_as_pinning() {
 #[tokio::test]
 async fn a_partial_download_goes_with_the_last_record_naming_its_bytes() {
     let (f, file) = with_album().await;
-    f.files.stop_background_for_counts().await;
     stopped_partway(&f, &file).await;
     let (path, _) = partial(&f, &file).await.unwrap();
     f.database

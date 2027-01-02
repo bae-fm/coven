@@ -48,6 +48,7 @@ fn only_the_spec_tables_are_created() {
             views,
             [
                 ("table".into(), "coven_archive_bytes".into()),
+                ("table".into(), "coven_downloads".into()),
                 ("table".into(), "coven_files".into()),
                 ("table".into(), "coven_library_bytes".into()),
                 ("table".into(), "coven_moves".into()),
@@ -58,9 +59,10 @@ fn only_the_spec_tables_are_created() {
                 ("view".into(), "coven_cache_bytes".into()),
                 ("view".into(), "coven_circle_members".into()),
                 ("view".into(), "coven_circles".into()),
-                ("view".into(), "coven_device_only_downloading".into()),
                 ("view".into(), "coven_device_only_placed".into()),
                 ("view".into(), "coven_devices".into()),
+                ("view".into(), "coven_download_pause".into()),
+                ("view".into(), "coven_download_phases".into()),
                 ("view".into(), "coven_downloading".into()),
                 ("view".into(), "coven_file_reads".into()),
                 ("view".into(), "coven_invites".into()),
@@ -71,6 +73,7 @@ fn only_the_spec_tables_are_created() {
                 ("view".into(), "coven_sending".into()),
                 ("view".into(), "coven_sync_state".into()),
                 ("view".into(), "coven_sync_status".into()),
+                ("view".into(), "coven_transfers".into()),
                 ("view".into(), "coven_upload_pause".into()),
                 ("view".into(), "coven_upload_phases".into()),
                 ("view".into(), "coven_uploads".into()),
@@ -82,7 +85,7 @@ fn only_the_spec_tables_are_created() {
                 "SELECT name FROM sqlite_schema WHERE type='table'
                  AND name NOT IN('coven_files','coven_pins','coven_pin_requests','coven_moves',
                      'coven_upload_queue','coven_pending','coven_library_bytes',
-                     'coven_archive_bytes')
+                     'coven_archive_bytes','coven_downloads')
                  ORDER BY name",
                 [],
                 |r| r.get::<_, String>(0),
@@ -130,6 +133,8 @@ fn only_the_spec_tables_are_created() {
                 "_coven_device_id_in_use",
                 "_coven_device_reset",
                 "_coven_devices",
+                "_coven_download_files",
+                "_coven_download_pause",
                 "_coven_file_candidates",
                 "_coven_file_chunks",
                 "_coven_file_columns",
@@ -192,6 +197,7 @@ fn only_the_spec_tables_are_created() {
                 "_coven_sync_record",
                 "_coven_table_origins",
                 "_coven_told_stop",
+                "_coven_transfers",
                 "_coven_undoable_files",
                 "_coven_unmetered_only",
                 "_coven_unnamed_writes",

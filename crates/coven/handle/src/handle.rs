@@ -31,9 +31,6 @@ mod discarded_devices;
 #[path = "handle_local_bytes.rs"]
 mod local_bytes;
 
-#[path = "handle_device_only.rs"]
-mod device_only;
-
 #[path = "handle_transfers.rs"]
 mod transfers;
 

@@ -345,10 +345,10 @@ mod pending_records {
         fn operation(&self) -> Option<OperationId> {
             None
         }
-        fn object(
-            &self,
-        ) -> Option<(coven_database_base::FileWork, DeviceId, coven_foundation::id_source::ObjectId)>
-        {
+        fn object(&self) -> Option<(DeviceId, coven_foundation::id_source::ObjectId)> {
+            None
+        }
+        fn download_of(&self) -> Option<coven_database_base::DownloadId> {
             None
         }
         fn move_of(&self) -> Option<coven_database_base::MoveId> {
@@ -389,7 +389,7 @@ mod pending_records {
     /// error.
     #[test]
     fn a_stored_record_with_part_of_a_file_is_damaged_database() {
-        let read = read_damaged(pending::damage_record_work).map(|records| records.len());
+        let read = read_damaged(pending::damage_record_object).map(|records| records.len());
         assert!(matches!(read, Err(DbError::DamagedDatabase)), "{read:?}");
     }
 

@@ -87,6 +87,9 @@ pub use moves::MoveFile;
 #[path = "file_write_bound.rs"]
 pub mod bound;
 
+#[path = "file_write_downloads.rs"]
+pub mod downloads;
+
 #[path = "file_write_device_only.rs"]
 pub mod device_only;
 pub use device_only::permitted;
@@ -177,8 +180,6 @@ pub struct WriteFiles<'a> {
     /// The names of copies reserved in this store, such as staged app bytes
     /// and prepared cache files, not yet committed or released.
     reservations: &'a coven_database_domains::files::reserved_names::ReservedNames,
-    /// The facts that hold the paths reserved for a device-only switch (§17.3).
-    facts: &'a coven_database_domains::sql::memory_facts::ProcessFacts,
     /// The files `put_staged` brings into the write.
     staged: RefCell<Vec<StagedFile>>,
     /// The new files the write's steps make over existing files' bytes.
@@ -186,9 +187,6 @@ pub struct WriteFiles<'a> {
     /// The reserved names `put_staged` and `pin` brought into this write, released
     /// once its transaction has decided.
     brought: RefCell<Vec<coven_database_domains::files::file_removals::OwnedFile>>,
-    /// The copies a prepared device-only switch brought into this write,
-    /// released once its transaction has decided (§17.3).
-    held_copies: RefCell<Vec<coven_database_domains::files::folder_copies::CopyPaths>>,
     /// The new files this write made over a file it stages, by that file:
     /// they keep its bytes and share its upload once it is queued (§17.2).
     copies: RefCell<BTreeMap<FileId, Vec<FileId>>>,
@@ -254,7 +252,6 @@ impl<'a> WriteFiles<'a> {
         device: DeviceId,
         ids: &'a dyn IdSource,
         reservations: &'a coven_database_domains::files::reserved_names::ReservedNames,
-        facts: &'a coven_database_domains::sql::memory_facts::ProcessFacts,
         app_before_commit: &'a coven_database_domains::sql::before_commit::BeforeCommits,
     ) -> Self {
         Self {
@@ -262,11 +259,9 @@ impl<'a> WriteFiles<'a> {
             device,
             ids,
             reservations,
-            facts,
             staged: RefCell::new(Vec::new()),
             existing: RefCell::new(Vec::new()),
             brought: RefCell::new(Vec::new()),
-            held_copies: RefCell::new(Vec::new()),
             copies: RefCell::new(BTreeMap::new()),
             made: RefCell::new(BTreeSet::new()),
             held: RefCell::new(BTreeSet::new()),
@@ -294,12 +289,6 @@ impl<'a> WriteFiles<'a> {
     /// transaction has decided.
     pub fn take_brought(&self) -> Vec<coven_database_domains::files::file_removals::OwnedFile> {
         std::mem::take(&mut self.brought.borrow_mut())
-    }
-
-    /// The copies a prepared switch brought into this write, which no
-    /// removal skips once its transaction has decided.
-    pub fn take_held_copies(&self) -> Vec<coven_database_domains::files::folder_copies::CopyPaths> {
-        std::mem::take(&mut self.held_copies.borrow_mut())
     }
 }
 

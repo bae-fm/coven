@@ -56,6 +56,9 @@ mod file_cache_schema;
 #[path = "file_database_copies_schema.rs"]
 mod file_database_copies_schema;
 #[macro_use]
+#[path = "file_downloads_schema.rs"]
+mod file_downloads_schema;
+#[macro_use]
 #[path = "file_moves_schema.rs"]
 mod file_moves_schema;
 #[macro_use]
@@ -163,6 +166,7 @@ mod written_values_schema;
 
 #[cfg(feature = "compiler")]
 mod compiler_setup;
+mod downloads;
 mod files;
 #[path = "input_database_schema.rs"]
 mod input;
@@ -178,6 +182,7 @@ mod views;
 
 #[cfg(feature = "compiler")]
 pub use compiler_setup::compiler_setup;
+pub use downloads::DOWNLOADS;
 pub use files::FILES;
 pub use input::initial_input_schema;
 pub use moves::MOVES;
@@ -218,6 +223,7 @@ macro_rules! coven_tables {
         coven_device_only_copies_tables!($visit);
         coven_file_removals_tables!($visit);
         coven_pin_requests_tables!($visit);
+        coven_file_downloads_tables!($visit);
         coven_file_moves_tables!($visit);
         coven_file_uploads_tables!($visit);
         coven_file_retention_tables!($visit);
@@ -282,10 +288,11 @@ pub struct FollowedTable {
 /// their rows in the statements that change what they say, its files table
 /// as each record is made, stored or deleted here or merged from another
 /// device, and the app's AFTER triggers on them write only local tables.
-pub const FOLLOWED: [FollowedTable; 6] = [
+pub const FOLLOWED: [FollowedTable; 7] = [
     FollowedTable { name: FILES, table: files::TABLE },
     FollowedTable { name: PINS, table: pins::TABLE },
     FollowedTable { name: PIN_REQUESTS, table: pin_requests::TABLE },
+    FollowedTable { name: DOWNLOADS, table: downloads::TABLE },
     FollowedTable { name: MOVES, table: moves::TABLE },
     FollowedTable { name: UPLOAD_QUEUE, table: upload_queue::TABLE },
     FollowedTable { name: PENDING, table: pending::TABLE },
@@ -306,7 +313,7 @@ pub const FOLLOWED: [FollowedTable; 6] = [
 ///   count, and `_coven_copy_sizes` and `_coven_capture_sizes`, whose rows
 ///   the triggers of `coven_library_bytes` count: SQLite makes a trigger
 ///   only on a table that exists.
-pub const OUTSIDE_STORE_TABLES: [&str; 30] = [
+pub const OUTSIDE_STORE_TABLES: [&str; 33] = [
     "_coven_user_files",
     "_coven_user_chunks",
     "_coven_undoable_files",
@@ -318,6 +325,9 @@ pub const OUTSIDE_STORE_TABLES: [&str; 30] = [
     "_coven_file_uploads",
     "_coven_upload_files",
     "_coven_upload_pause",
+    "_coven_download_files",
+    "_coven_download_pause",
+    "_coven_transfers",
     "_coven_unmetered_only",
     "_coven_keeping",
     "_coven_retries",

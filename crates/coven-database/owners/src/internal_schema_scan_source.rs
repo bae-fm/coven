@@ -54,7 +54,10 @@ impl<'ast> Visit<'ast> for Source {
 pub(super) fn statements(db: &Connection) -> Vec<Statement> {
     let sources = sources();
     let tables: BTreeSet<String> = db
-        .prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB '_coven_*'")
+        .prepare(
+            "SELECT name FROM sqlite_schema WHERE type='table'
+             AND (name GLOB '_coven_*' OR name='coven_downloads')",
+        )
         .unwrap()
         .query_map([], |r| r.get(0))
         .unwrap()
@@ -93,6 +96,7 @@ pub(super) fn statements(db: &Connection) -> Vec<Statement> {
                 | "write_commit_schema.rs"
                 | "file_protection_schema.rs"
                 | "file_database_copies_schema.rs"
+                | "file_downloads_schema.rs"
                 | "row_queries_schema.rs"
                 | "own_states_schema.rs"
                 | "migration_receive_schema.rs"
@@ -115,6 +119,7 @@ pub(super) fn statements(db: &Connection) -> Vec<Statement> {
                 | "internal_schema_pin_requests.rs"
                 | "internal_schema_moves.rs"
                 | "internal_schema_upload_queue.rs"
+                | "downloads.rs"
                 | "internal_schema_pending.rs"
         ) {
             // The fixture explains each initial DDL statement before executing

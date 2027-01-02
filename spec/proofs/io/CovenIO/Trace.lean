@@ -76,7 +76,7 @@ theorem no_duplicate_download {a b : Cache} {events : List CacheEvent} (run : Ca
       · subst e; rw [retained_never_fetched a v retained] at step; cases step
       · exact tail.1 hm
 
-/-- §17.8: bytes are retained only by a commit. A pin's prepare fetches them
+/-- §17.8: bytes are retained only by a commit. A pin's run fetches them
 apart from the cache and commits nothing, so bytes a run never commits are
 never retained, however it ends. -/
 theorem uncommitted_never_retained {a b : Cache} {events : List CacheEvent}

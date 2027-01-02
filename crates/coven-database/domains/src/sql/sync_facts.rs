@@ -9,7 +9,9 @@
 //! store's state, and each upload's phase (`QueueFacts`). Both decode them
 //! with `SyncFacts::decode`. Sync computes the state; this module reads
 //! what sync needs. The `coven_upload_phases` view passes each upload's own
-//! facts to `_coven_upload_phase` in the same way (`UploadPhaseFacts`).
+//! facts to `_coven_upload_phase` in the same way (`UploadPhaseFacts`), and
+//! `coven_download_phases` each download's to `_coven_download_phase`
+//! (`DownloadPhaseFacts`).
 //!
 //! A trailing upload, a download and a pin coven keeps are not sync's: this
 //! module reads no upload of theirs and no record about them, and the state
@@ -94,11 +96,15 @@ pub struct UploadFacts<P> {
     pub record: Option<P>,
 }
 
-/// What holds trailing uploads, and no bound upload or the sync state: an
-/// upload's phase reads them beside the facts (§17.4, §17.9, §12.3).
+/// What holds transfers and not the sync state: an upload's phase and a
+/// download's read them beside the facts (§17.4, §17.8, §17.9, §12.3). The
+/// device being offline holds every transfer, and the rest hold trailing
+/// uploads, and no bound one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransferHolds {
-    /// Whether the app paused trailing uploads.
+    /// Whether the platform says that the device can't reach storage (§6.7).
+    pub offline: bool,
+    /// Whether the app paused trailing uploads, or downloads.
     pub paused: bool,
     /// Whether the app moves files only on unmetered networks.
     pub unmetered_only: bool,
@@ -182,6 +188,28 @@ impl<P: coven_database_base::PendingValue + Clone> SyncFacts<P> {
     }
 }
 
+impl TransferHolds {
+    /// The holds from the values at `first` and the six after it, as
+    /// `coven_upload_phases` and `coven_download_phases` pass them: the pause,
+    /// the setting to move files only on unmetered networks, whether the
+    /// network is metered, whether a self-replacement pauses writes, whether
+    /// the network is usable, whether the device is on one, and whether a
+    /// computer of the person's keeps the store.
+    fn decode(values: &impl FactValues, first: usize) -> Result<Self, DbError> {
+        Ok(Self {
+            paused: values.get(first)?,
+            unmetered_only: values.get(first + 1)?,
+            metered: values.get(first + 2)?,
+            keys_changing: values.get(first + 3)?,
+            offline: coven_foundation::network_watch::offline(
+                values.get(first + 4)?,
+                values.get(first + 5)?,
+                values.get(first + 6)?,
+            ),
+        })
+    }
+}
+
 /// The value a JSON array of `facts!` holds.
 fn json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, DbError> {
     serde_json::from_str(text).map_err(|_damaged| DbError::DamagedDatabase)
@@ -241,13 +269,15 @@ pub struct UploadRecords<P> {
 /// `UploadPhaseFacts::decode` reads them: whether sync runs and its
 /// cooldown, as `coven_retry_effect` holds them; how the last pass ended, as
 /// `coven_sync_status` holds it; the pause, the setting to move files only
-/// on unmetered networks, whether the network is metered and whether a
-/// self-replacement pauses writes; whether this process sends the upload,
+/// on unmetered networks, whether the network is metered, whether a
+/// self-replacement pauses writes, whether the network is usable, whether the
+/// device is on one and whether the person's own computer keeps the store;
+/// whether this process sends the upload,
 /// whether storage holds its bytes and whether it is bound; when its retry
 /// wait ends, as `_coven_retries` stores it; the position and value of its
 /// own pending record and of its move's; and the path of the original it
 /// uploads, as `_coven_file_uploads` stores it.
-pub const UPLOAD_PHASE_FACTS: i32 = 16;
+pub const UPLOAD_PHASE_FACTS: i32 = 19;
 
 /// What one upload's phase is computed from (§17.9, api.md E4), as
 /// `coven_upload_phases` passes it to `_coven_upload_phase` for each upload
@@ -303,26 +333,78 @@ impl<P: coven_database_base::PendingValue> UploadPhaseFacts<P> {
                 values.get(1)?,
             )?,
             last_pass: values.get(2)?,
-            holds: TransferHolds {
-                paused: values.get(3)?,
-                unmetered_only: values.get(4)?,
-                metered: values.get(5)?,
-                keys_changing: values.get(6)?,
-            },
-            sending: values.get(7)?,
-            stored: values.get(8)?,
-            bound: values.get(9)?,
+            holds: TransferHolds::decode(values, 3)?,
+            sending: values.get(10)?,
+            stored: values.get(11)?,
+            bound: values.get(12)?,
             retry_at: values
-                .get::<Option<Vec<u8>>>(10)?
+                .get::<Option<Vec<u8>>>(13)?
                 .as_deref()
                 .map(coven_database_base::user_file::decode_time)
                 .transpose()?,
-            own: record(11)?,
-            moving: record(13)?,
+            own: record(14)?,
+            moving: record(16)?,
             original: values
-                .get::<Option<Vec<u8>>>(15)?
+                .get::<Option<Vec<u8>>>(18)?
                 .map(coven_database_base::user_file::decode_path)
                 .transpose()?,
+        })
+    }
+}
+
+/// How many values `_coven_download_phase` takes, in the order
+/// `DownloadPhaseFacts::decode` reads them: the ten that every upload's phase
+/// starts with, with the pause of downloads; whether this process runs the
+/// download; its kind and state, as `coven_downloads` stores them; when its
+/// retry wait ends; and the position of its pending record.
+pub const DOWNLOAD_PHASE_FACTS: i32 = 15;
+
+/// What one download's phase is computed from (§17.8, api.md E8), as
+/// `coven_download_phases` passes it to `_coven_download_phase`, in one
+/// committed snapshot.
+#[derive(Clone, Debug)]
+pub struct DownloadPhaseFacts {
+    /// Whether a started connection will plan, and the cooldown holding
+    /// every request.
+    pub sync: coven_database_base::RetrySync,
+    /// How the last pass ended, as sync encodes it; none until a pass ends
+    /// on this device.
+    pub last_pass: Option<Vec<u8>>,
+    /// What holds downloads.
+    pub holds: TransferHolds,
+    /// This process runs it now.
+    pub running: bool,
+    /// What it does with its files.
+    pub kind: crate::DownloadKind,
+    /// What its last try left.
+    pub state: crate::DownloadState,
+    /// When its next try is due, if its last try armed a wait (§6.7).
+    pub retry_at: Option<SystemTime>,
+    /// The position in `coven_pending` of the record its last try left.
+    pub pending: Option<i64>,
+}
+
+impl DownloadPhaseFacts {
+    /// The facts from the values `coven_download_phases` passes, in the order
+    /// `DOWNLOAD_PHASE_FACTS` lists them. A value that doesn't decode is
+    /// `DamagedDatabase`.
+    pub(crate) fn decode(values: &impl FactValues) -> Result<Self, DbError> {
+        Ok(Self {
+            sync: coven_database_base::internal_schema::retry_effect::sync(
+                values.get(0)?,
+                values.get(1)?,
+            )?,
+            last_pass: values.get(2)?,
+            holds: TransferHolds::decode(values, 3)?,
+            running: values.get(10)?,
+            kind: values.get(11)?,
+            state: values.get(12)?,
+            retry_at: values
+                .get::<Option<Vec<u8>>>(13)?
+                .as_deref()
+                .map(coven_database_base::user_file::decode_time)
+                .transpose()?,
+            pending: values.get(14)?,
         })
     }
 }
@@ -338,7 +420,7 @@ pub fn read_queue<P: coven_database_base::PendingValue + Clone>(
         .query(
             "SELECT u.id,u.original,o.id,m.id FROM _coven_file_uploads AS u
              LEFT JOIN _coven_pending AS o
-                 ON o.work='upload' AND o.device=u.device AND o.object=u.object
+                 ON o.device=u.device AND o.object=u.object
              LEFT JOIN _coven_pending AS m ON m.move=u.move
              ORDER BY u.id",
             [],
@@ -370,16 +452,15 @@ pub fn read_queue<P: coven_database_base::PendingValue + Clone>(
             })
         })
         .collect::<Result<_, DbError>>()?;
-    let (metered, unmetered_only) =
-        db.query_row("SELECT metered,unmetered_only FROM coven_network", [], |row| {
-            Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?))
-        })?;
-    let holds = TransferHolds {
-        paused: crate::files::file_queue::paused(db)?,
-        unmetered_only,
-        metered,
-        keys_changing: crate::sending::operation::writes_paused(db)?,
-    };
+    let holds = db.query_row(
+        "SELECT p.paused,n.unmetered_only,n.metered,
+             EXISTS(SELECT 1 FROM _coven_write_pause WHERE paused=1),
+             n.usable,h.on_network,s.provider IS 'OwnComputer'
+         FROM coven_upload_pause AS p JOIN coven_network AS n
+         JOIN _coven_network AS h JOIN coven_sync_status AS s",
+        [],
+        |row| Ok(TransferHolds::decode(row, 0)),
+    )??;
     Ok(QueueFacts { sync: read(db)?, holds, queue: crate::files::file_queue::state(db)?, recorded })
 }
 

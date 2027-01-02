@@ -38,7 +38,7 @@ async fn a_damaged_copy_is_fetched_and_written_back(
     let f = Fixture::new(Provenance::AppProvided).await;
     let file = f.uploaded("damaged", vec![20; CHUNK]).await;
     if pinned {
-        f.files.pin(std::slice::from_ref(&file)).await.unwrap();
+        f.pin(&file).await.unwrap();
     } else {
         assert_eq!(
             f.files.read_file(&file, &FileLease::for_test().await).await.unwrap(),
@@ -48,7 +48,7 @@ async fn a_damaged_copy_is_fetched_and_written_back(
     damage(&f, size, |bytes| bytes[at] ^= 1);
     let requests = f.storage.request_count();
     if pin {
-        f.files.pin(std::slice::from_ref(&file)).await.unwrap();
+        f.pin(&file).await.unwrap();
     } else {
         assert_eq!(
             f.files.read_file(&file, &FileLease::for_test().await).await.unwrap(),
@@ -103,7 +103,7 @@ async fn a_copy_of_another_size_is_fetched_and_written_back(
     let f = Fixture::new(Provenance::AppProvided).await;
     let file = f.uploaded("shortened", vec![20; CHUNK]).await;
     if pinned {
-        f.files.pin(std::slice::from_ref(&file)).await.unwrap();
+        f.pin(&file).await.unwrap();
     } else {
         assert_eq!(
             f.files.read_file(&file, &FileLease::for_test().await).await.unwrap(),

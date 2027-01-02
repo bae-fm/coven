@@ -18,11 +18,11 @@ private def cacheTransition (cache : Cache) (event : CacheEvent) : Except String
   | none => .error "invalid cache transition"
 
 /-- Ranges batch `Trace.cacheStep` byte addresses. Reopen preserves the cache;
-explicit eviction removes bytes but preserves Downloads' permanent refusal. -/
+explicit eviction removes bytes and keeps what is pending. -/
 private def retained (j : Json) : Except String Json := do
   let actions ← j.getObjValAs? (Array Json) "actions"
   let mut cache : Cache := ⟨[], []⟩
-  let mut download : Downloads.State := .unfinished [] .authentication
+  let mut download : Downloads.State := { Downloads.State.new with pending := some .authentication }
   let mut output := #[]
   for action in actions do
     let mut fetched := 0
@@ -45,14 +45,16 @@ private def retained (j : Json) : Except String Json := do
     | action => throw s!"unknown cache action {action}"
     output := output.push (Json.mkObj [
       ("fetched", toJson fetched), ("retained", toJson cache.retained.length),
-      ("refused", toJson (Downloads.pending download == some .authentication))])
+      ("refused", toJson (download.pending == some .authentication))])
   return toJson output
 
 /-- Whole-object dispositions project the actual provider, authentication and
 local byte-commit results into Downloads' ordered checks, for a read or a pin
 of a file nothing is pending for. A transport failure wins even when an
-earlier chunk already proved the contents invalid. A pin's attempt is its
-prepare, and the write that follows a successful one commits it. -/
+earlier chunk already proved the contents invalid. A pin's attempt is one run of
+its download, and the write that follows a successful one ends it. Answers
+whether the file is whole here, and whether the download failed or `waits` for
+its next try. -/
 private def download (j : Json) : Except String Json := do
   let fetched ← j.getObjValAs? Bool "fetched"
   let authenticated ← j.getObjValAs? Bool "authenticated"
@@ -69,43 +71,20 @@ private def download (j : Json) : Except String Json := do
     last := true
     pin
   }
-  let prepared := Downloads.apply (.idle []) attempt
-  let retry := (Downloads.pending prepared).map Downloads.retry
-  let result := if pin && retry.isNone then Downloads.commitPin prepared [attempt.range] true
-    else prepared
-  return Json.mkObj [("complete", toJson (Downloads.completed result)),
-    ("refused", toJson (retry == some .afterUpdate)),
-    ("next_call", toJson (retry == some .nextCall))]
+  let ran := Downloads.apply .new attempt
+  let result := if pin && ran.pending.isNone then Downloads.commitPin ran [attempt.range] else ran
+  let waits := Downloads.runsAgain result false
+  return Json.mkObj [("complete", toJson result.whole), ("waits", toJson waits),
+    ("failed", toJson (result.pending.isSome && !waits))]
 
-/-- A pin of a two-chunk file fails, offline (`network`) or over a second
-chunk that fails authentication (`refused`), and then a read succeeds: the
-first chunk alone, or both chunks in order, which completes the file. What
-stays pending is `Downloads.read_settles`. -/
-private def readSettles (j : Json) : Except String Json := do
-  let reason ← match ← j.getObjValAs? String "before" with
-    | "network" => pure Downloads.Reason.network
-    | "refused" => pure Downloads.Reason.authentication
-    | other => throw s!"unknown pin failure {other}"
-  let whole ← j.getObjValAs? Bool "whole"
-  let attempt (index : Nat) (pin : Bool) (failure : Option Downloads.Reason) :
-      Downloads.Attempt := {
-    path := .slot 1
-    fetched := if failure == some .network then .error .network else .ok ()
-    authenticated := failure != some .authentication
-    hashMatches := true
-    diskCommitted := true
-    databaseCommitted := true
-    range := ⟨index, [1]⟩
-    chunks := 2
-    last := index == 1
-    pin
-  }
-  let pinned := Downloads.apply (.idle []) (attempt 1 true (some reason))
-  let first := Downloads.apply pinned (attempt 0 false none)
-  let read := if whole then Downloads.apply first (attempt 1 false none) else first
-  let retry := (Downloads.pending read).map Downloads.retry
-  return Json.mkObj [("refused", toJson (retry == some .afterUpdate)),
-    ("next_call", toJson (retry == some .nextCall))]
+/-- `Downloads.next` of one `queue`: the place of the download that runs next,
+or null. -/
+private def downloadNext (j : Json) : Except String Json := do
+  let queue ← (← j.getObjValAs? (Array Json) "queue").toList.mapM fun d => do
+    return ({ failed := ← d.getObjValAs? Bool "failed", held := ← d.getObjValAs? Bool "held"
+              due := ← d.getObjValAs? Bool "due"
+              unanswered := ← d.getObjValAs? Bool "unanswered" } : Downloads.Queued)
+  return toJson (Downloads.next queue)
 
 /-- A kept pin's attempt (`Keep.reads`): whether it reads storage, for an
 app file whose request keeps coven's copy, which does or doesn't check out,
@@ -388,6 +367,7 @@ private def reasons : List (String × Reason) := [
     ("fileOriginal", .fileOriginal),
     ("originalMissing", .originalMissing),
     ("originalChanged", .originalChanged),
+    ("copy", .copy),
     ("rebuildFailed", .rebuildFailed),
     ("rejected", .rejected),
     ("paused", .paused),
@@ -475,11 +455,12 @@ def activityName : Activity → String
   | .sending => "sending"
   | .uploadingBound => "uploadingBound"
 
-def uploadWaitName : UploadWait → String
+def transferWaitName : TransferWait → String
   | .notSyncing => "notSyncing"
   | .coolingDown => "coolingDown"
   | .sync => "sync"
   | .paused => "paused"
+  | .offline => "offline"
   | .metered => "metered"
   | .keysChanging => "keysChanging"
   | .retrying => "retrying"
@@ -499,8 +480,8 @@ private def upload (j : Json) : Except String Upload := do
 /-- The facts of one case: `storage` (`none`, `signedOut`, `connected`), `last`
 (`synced` or `{"failed": pass failure}`), `moved` (`null`, `"read"` or
 `"claimed"`), `uploads`, `unsent`, `unsentFiles`,
-`running`, `cooling`, `paused`, `unmeteredOnly`, `metered`, `keysChanging`,
-`writeKey`, `passRetrying` and the pending `records`' reasons. -/
+`running`, `cooling`, `paused`, `unmeteredOnly`, `metered`, `offline`,
+`keysChanging`, `writeKey`, `passRetrying` and the pending `records`' reasons. -/
 private def facts (j : Json) : Except String Facts := do
   let storage ← named [("none", Storage.none), ("signedOut", .signedOut), ("connected", .connected)]
     "storage" (← j.getObjValAs? String "storage")
@@ -522,6 +503,7 @@ private def facts (j : Json) : Except String Facts := do
     paused := ← j.getObjValAs? Bool "paused"
     unmeteredOnly := ← j.getObjValAs? Bool "unmeteredOnly"
     metered := ← j.getObjValAs? Bool "metered"
+    offline := ← j.getObjValAs? Bool "offline"
     keysChanging := ← j.getObjValAs? Bool "keysChanging"
     writeKey := ← j.getObjValAs? Bool "writeKey"
     passRetrying := ← j.getObjValAs? Bool "passRetrying" }
@@ -563,7 +545,33 @@ def phases (j : Json) : Except String Json := do
     | .uploading => Json.mkObj [("phase", "uploading"), ("wait", Json.null)]
     | .stored => Json.mkObj [("phase", "stored"), ("wait", Json.null)]
     | .failed => Json.mkObj [("phase", "failed"), ("wait", Json.null)]
-    | .waiting w => Json.mkObj [("phase", "waiting"), ("wait", toJson (uploadWaitName w))])
+    | .waiting w => Json.mkObj [("phase", "waiting"), ("wait", toJson (transferWaitName w))])
+
+/-- A download: `{"kind": "pin" | "move", "running": bool, "retrying": bool,
+"left": null | "original" | "failed"}`. -/
+private def download (j : Json) : Except String Download := do
+  let kind ← named [("pin", DownloadKind.pin), ("move", .move)] "kind"
+    (← j.getObjValAs? String "kind")
+  let leftJson ← j.getObjVal? "left"
+  let left ← if leftJson.isNull then pure none
+    else some <$> named [("original", Left.original), ("failed", .failed)] "left" (← leftJson.getStr?)
+  return { kind, left
+           running := ← j.getObjValAs? Bool "running"
+           retrying := ← j.getObjValAs? Bool "retrying" }
+
+/-- `Download.phase` of each of one case's `downloads` under its facts, in
+order: `phase` (`downloading`, `originalUnavailable`, `failed`, `waiting`) and,
+for waiting, what it waits for as `wait`. -/
+def downloadPhases (j : Json) : Except String Json := do
+  let facts ← facts j
+  let downloads ← (← j.getObjValAs? (Array Json) "downloads").toList.mapM download
+  return toJson (downloads.map fun d =>
+    match d.phase facts with
+    | .downloading => Json.mkObj [("phase", "downloading"), ("wait", Json.null)]
+    | .originalUnavailable =>
+        Json.mkObj [("phase", "originalUnavailable"), ("wait", Json.null)]
+    | .failed => Json.mkObj [("phase", "failed"), ("wait", Json.null)]
+    | .waiting w => Json.mkObj [("phase", "waiting"), ("wait", toJson (transferWaitName w))])
 
 end SyncStateCase
 
@@ -571,7 +579,7 @@ private def run (j : Json) : Except String Json := do
   match ← j.getObjValAs? String "check" with
   | "retained" => retained j
   | "download" => download j
-  | "read_settles" => readSettles j
+  | "download_next" => downloadNext j
   | "keep" => keep j
   | "waiting" => waiting j
   | "evidence" => evidence j
@@ -579,6 +587,7 @@ private def run (j : Json) : Except String Json := do
   | "file_scan" => fileScan j
   | "sync_state" => SyncStateCase.run j
   | "upload_phase" => SyncStateCase.phases j
+  | "download_phase" => SyncStateCase.downloadPhases j
   | "retry_answer" => RetryAnswerCase.run j
   | check => throw s!"unknown IO check {check}"
 

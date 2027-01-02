@@ -90,10 +90,10 @@ async fn a_file_staged_on_this_device_only_reads_here_and_nowhere_else() {
         b.files.read_file(&remote, &FileLease::for_test().await).await,
         Err(FileReadError::DeviceOnly { device: d, .. }) if d == device
     ));
-    for (files, file) in [(&a.files, &file), (&b.files, &remote)] {
+    for (fixture, file) in [(&a, &file), (&b, &remote)] {
         assert!(matches!(
-            files.pin(std::slice::from_ref(file)).await,
-            Err(FileReadError::DeviceOnly { .. })
+            fixture.ask_pin(file).await,
+            Err(coven_database::DbError::NotInCloud { .. })
         ));
     }
     assert!(b.database.pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
@@ -121,17 +121,9 @@ async fn a_named_file_absent_from_storage_is_lost() {
         Err(FileReadError::Missing { device: d, .. }) if d == device));
     // The read's caller has the error; a pin's failure is the record.
     assert!(b.database.pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
-    assert!(matches!(b.files.pin(std::slice::from_ref(&remote)).await,
-        Err(FileReadError::Missing { device: d, .. }) if d == device));
     assert_eq!(
-        b.database
-            .pending::<coven_sync_base::PendingRecord>()
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|record| record.reason)
-            .collect::<Vec<_>>(),
-        [coven_sync_base::PendingReason::FileUnavailable(FileMissingReason::Lost)]
+        b.pin(&remote).await.unwrap_err().reason,
+        coven_sync_base::PendingReason::FileUnavailable(FileMissingReason::Lost)
     );
     // A provider failure is an error, never proof of absence.
     a.storage.set_online(false);
@@ -307,6 +299,7 @@ fn status_json(result: Result<FileStatus, ()>) -> Value {
             FileMissingReason::Original(problem) => {
                 json!({"missing": device.0, "original": problem_name(problem)})
             }
+            FileMissingReason::NotStored => panic!("only a download's record says so"),
         },
     }
 }

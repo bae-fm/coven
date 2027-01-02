@@ -35,40 +35,39 @@ namespace over its budget. Eviction is a function of the entries, so it never
 fails a read.
 
 [Downloads.lean](io/CovenIO/Downloads.lean) models validated file chunks,
-observable progress and retry disposition. Disk failure preserves validated
-progress. A pin's attempt is its prepare (§17.8): it retains and pins nothing
-(`prepare_retains_nothing`), a successful one clears what was pending
-(`prepared_settles`), and only the app write committing it keeps the whole
-file pinned (`commit_pins`), while a record still names its stored bytes
-(`unnamed_commit_keeps_nothing`). Only a pin's failure is recorded
-(`failure_atomic`): a read's goes
-to its caller and leaves the state as it was (`failed_read_records_nothing`),
-so nothing is pending after it. A read that succeeds records nothing either: one
-that completes the file settles every condition, and one that stops short
-settles all but a lasting one, a refusal, the file unavailable or a required
-update, which stays as it was (`read_settles`). Only the app's reads and pins download, so
-nothing retries a download on its own (`never_on_its_own`): a failure the
-app's next read or pin can clear retries then (`next_call_retries`), refused
-bytes wait for another build of coven to recheck them (below), and a
-provider's outright refusal never clears (`refusal_never_retries`). A timeout
-or connection failure cannot be reported as a missing file, and a confirmed
-absence at the path a record's coordinates name waits for the app, never for an
-upload (`absence_waits_for_the_app`): coordinates say cloud only once storage
-confirmed the bytes (§17.2). The model assumes
-the byte reader, validator and local writes supply truthful outcomes; it does
-not prove cipher security or filesystem atomicity.
+observable progress, what a failure leaves, and which download runs next. Disk
+failure preserves validated progress. A run of a download (§17.8) retains and
+pins nothing (`run_pins_nothing`); only the write that ends the download keeps
+its files whole and pinned (`commit_pins`), all of them or none, and only while
+a record still names their stored bytes (`group_ends_whole`). Only a download's
+failure is recorded (`failure_atomic`): a read's goes to its caller and leaves
+the state as it was (`failed_read_records_nothing`), and no read, failed or
+not, changes what a download left pending (`read_keeps_pending`). A failure
+that clears by itself, as a lost connection does
+(`lost_connection_runs_again`), runs the download again with no one asking
+(`runs_again_by_itself`), and any other waits for the app
+(`waits_for_the_app`). A timeout or connection failure cannot be reported as a
+missing file, and a confirmed absence at the path a record's coordinates name
+waits for the app, never for an upload (`absence_waits_for_the_app`):
+coordinates say cloud only once storage confirmed the bytes (§17.2).
+`next` picks the download to run from the queue in the order asked:
+`next_is_ready` shows that it picks only one whose wait is over,
+`unanswered_holds_the_rest` that one waiting because nothing answered holds
+those behind it, and `answered_lets_the_rest_go_on` that one waiting after an
+answer, or for an original, doesn't. The model assumes the byte reader,
+validator and local writes supply truthful outcomes; it does not prove cipher
+security or filesystem atomicity.
 
 `ioRunner` exposes retained-range and download cases;
 `object_input::tests::io_differential_retained_ranges_and_refusal_eviction`
 compares the retained-range behavior.
 `files::tests::cache::retries::io_differential_download` sends controlled
-network, authentication, content-hash and disk outcomes to the download case,
-through a read and through a pin's prepare and the write committing it, and
-compares completion and the persisted retry disposition.
-`files::tests::cache::retries::io_differential_read_settles` pins a two-chunk
-file offline or over a second chunk that fails authentication, then reads its
-first chunk, or the whole file once the cause is gone, and compares what stays
-pending with the runner's `read_settles` case.
+network, authentication, content-hash and disk outcomes to the `download` case,
+through a read and through a download the app asked for, and compares whether it
+completes, runs again by itself or has failed.
+`files::tests::downloads::io_differential_download_next` gives the worker's
+choice and the `download_next` case the same queues, with a download ready,
+failed, or waiting with and without an answer at each place.
 
 [Keep.lean](io/CovenIO/Keep.lean) models what an attempt at a pin coven keeps
 for a file kept here reads (§17.8). An app file's attempt reads coven's copy and
@@ -311,9 +310,9 @@ next pass as a held-back pass does. Both take what holds every transfer first,
 `Facts.heldAll` (sync not running, a provider's cooldown, a blocked pass); the
 pass then waits out the backoff of a failure that clears by itself, and an
 upload its own backoff. With none of these the turn has come, which is no
-wait: the state is syncing. A trailing upload's own waits (the pause, then a
-metered network the setting to transfer only on unmetered networks holds it
-on, then its backoff, else its turn) are its phase's.
+wait: the state is syncing. What else holds an upload (the pause, a device that
+the platform calls offline, a metered network under the setting to transfer
+only on unmetered networks, a self-replacement) is its phase's.
 
 [Activity.lean](io/CovenIO/Activity.lean) names what syncing does, from the same
 facts: the first of what the pass moved last (`move_first`), a bound upload
@@ -416,14 +415,22 @@ reason's state, or else waits for the key's copy or for the next try
 (`audience_holds_nothing`).
 
 [Transfers.lean](io/CovenIO/Transfers.lean) models what the sync state leaves
-out: the phase of each upload in the queue, the one a host shows where files
-are. `phase_failed_iff` and `phase_retrying_iff` say when a file shows failed
+out: the phase of each upload in the queue and of each download the app asked
+for, the ones a host shows where files are. `phase_failed_iff` and `phase_retrying_iff` say when a file shows failed
 and when it shows its backoff; `paused_only_trailing` that a bound upload is
 never held by the pause, the metered network or a self-replacement's write
 pause, which hold trailing uploads only; `metered_holds` and
-`metered_only_held` what a metered network holds and what it doesn't; and
+`metered_only_held` what a metered network holds and what it doesn't;
+`offline_tries_nothing` that no upload's turn or backoff comes while the
+platform calls the device offline; and
 `every_phase` that each phase and each wait is reached by a run of the
-model's events.
+model's events. For a download, `download_failed_iff` and
+`download_retrying_iff` say when it shows failed and when its backoff;
+`paused_downloads` and `offline_downloads_nothing` that neither comes to its
+turn or its backoff while the app paused downloads or the device is offline;
+`metered_only_pins` and `keys_only_moves` that a metered network holds only a
+pin and a self-replacement only a move to this device; and
+`every_download_phase` that each of its phases and waits is reached.
 
 The model takes the facts as given: that the loop records what each pass
 moved, and in one commit how it ended and that it moves no more, that a loop
@@ -433,7 +440,8 @@ reads them together in one transaction.
 The `sync_state` case of `ioRunner` takes a set of facts as JSON and
 answers the state's name, for waiting to sync its wait, and for syncing its
 activity; the
-`upload_phase` case answers each upload's phase.
+`upload_phase` case answers each upload's phase and the `download_phase` case
+each download's.
 `sync_status::tests::io_differential_sync_state` compares the state coven
 computes with the runner's for each pending reason, each provider failure
 answered or not, each local failure, each way a pass ends, blocked on or
@@ -445,8 +453,9 @@ progress and record that coven never sees, so the comparison checks
 `trailing_keeps_state` against the Rust. `sync_status::tests::io_differential_upload_phase`
 compares each upload's phase with the runner's, bound and trailing, under
 each wait, with the setting to transfer only on unmetered networks on or
-off, the network metered or not, the pause and a self-replacement's write
-pause on or off, and a record of each kind.
+off, the network metered or not, the device offline or not, the pause and a
+self-replacement's write pause on or off, and a record of each kind, and
+`upload_phase::tests::io_differential_download_phase` does the same for each download's.
 
 ## Work notifications
 
@@ -526,8 +535,8 @@ provider access to settle.
 
 The model is the writes to the table. That each Rust owner records the
 condition its work meets, and settles or ends its records at the right
-moment, is tested against the Rust, as is the download rule that a record
-lasts only while a file over the bytes does.
+moment, is tested against the Rust, as is the rule that a download's record
+lasts only while the app asks for the download.
 
 ## What a refusal judges
 

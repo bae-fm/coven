@@ -454,6 +454,7 @@ impl PendingReason {
             Self::Refused(_)
             | Self::FileUnavailable(_)
             | Self::Original { .. }
+            | Self::Copy { .. }
             | Self::RebuildFailed => Some(Named::Failed),
             Self::Failed(LocalFailure::Shutdown) => None,
             Self::Failed(
@@ -510,6 +511,7 @@ impl PendingReason {
             | Self::AccessRemains { .. }
             | Self::FileUnavailable(_)
             | Self::Original { .. }
+            | Self::Copy { .. }
             | Self::RebuildFailed
             | Self::Failed(_)
             | Self::Rejected(_)
@@ -543,6 +545,7 @@ impl PendingReason {
             | Self::AccessRemains { .. }
             | Self::FileUnavailable(_)
             | Self::Original { .. }
+            | Self::Copy { .. }
             | Self::RebuildFailed
             | Self::Failed(_)
             | Self::Rejected(_)
@@ -840,4 +843,4 @@ pub use facts::{held_all, last_pass, Facts, Progress, Upload};
 
 #[cfg(test)]
 #[path = "sync_status_tests.rs"]
-mod tests;
+pub(crate) mod tests;

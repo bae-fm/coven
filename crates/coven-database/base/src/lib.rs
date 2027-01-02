@@ -9,6 +9,7 @@ pub mod device_reset;
 pub mod download;
 pub mod error;
 mod error_conversions;
+pub mod file_downloads;
 pub mod file_hashes;
 pub mod file_location;
 pub mod file_moves;
@@ -89,6 +90,7 @@ pub use download::{ApplyOutcome, WriteWait};
 #[cfg(any(test, feature = "test-utils"))]
 pub use error::sqlite_error_is_interrupted;
 pub use error::{sqlite_error_is_disk, DbError};
+pub use file_downloads::DownloadId;
 pub use file_hashes::{FileHasher, FileHashes};
 pub use file_location::{FileLocation, FileLocationKey};
 pub use file_moves::MoveId;
@@ -112,7 +114,7 @@ pub use operation_outcome::{
     ListedOutcome, OperationRejection, Removal, StorageSetupOutcome, ToldStop, UndoCause,
 };
 pub use pass_progress::{PassProgress, PassProgressWatch, PassReports, RunningPass, SlotMeter};
-pub use pending::{BuildId, FileWork, PendingValue};
+pub use pending::{BuildId, PendingValue};
 pub use reload_gate::KeptAudience;
 pub use retry::{RetrySubject, RetryWait};
 pub use row_key::RowKey;

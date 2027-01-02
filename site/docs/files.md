@@ -316,26 +316,26 @@ child of a deleted row, and its lost value can't be restored.
 
 ## Making files device-only
 
-`handle.prepare_device_only(folder, files, &cancel, on_progress)` brings cloud
-files back to this device, into the folder the person picked. Each file comes
-with its path under that folder, a `RelativePath`: the names the app gives,
-outermost first, each one name whatever it holds. Coven downloads each file,
-checking its content hash, writes it under a temporary name in its final folder
-and renames it there once it is whole and synced, and reports each file's
-bytes, and the call's, as they come down, so the app draws a bar. Then the
-app's write switches every file to this device only with `make_device_only`,
-beside its own rows, and `coven_user_files` lists each copy as the file's
-original here. Other devices see the files on this device when the write
-reaches them. `handle.make_device_only` does both, the switch in a write of
-its own.
+`sql.make_device_only(name, &folder, files)`, a step of the app's write, asks
+coven to bring cloud files back to this device, into the folder the person
+picked. Each file comes with its path under that folder, a `RelativePath`: the
+names the app gives, outermost first, each one name whatever it holds. The
+request is a download like a pin's ([Cache](/docs/cache#pinning)): it waits in the
+same queue, and the app shows, pauses, retries and cancels it the same way, by
+the name it gave. Coven downloads each file, writes it under a temporary name in
+its final folder, checks its content hash, and renames it there once it is whole
+and synced. Then one write switches every file to this device only, and
+`coven_user_files` lists each copy as the file's original here. Other devices
+see the files on this device when that write reaches them.
+`handle.make_device_only` asks in a write of its own.
 
 ```rust
-let (_stop, cancel) = watch::channel(false);
 let files = vec![(track, RelativePath::new(["Album Title", "01 First Track.flac"])?)];
-let prepared = handle
-    .prepare_device_only(&music_folder, files, &cancel, |progress| draw(progress))
+handle
+    .write(move |sql| {
+        sql.make_device_only("album-1", &music_folder, files).map_err(CovenError::from)
+    })
     .await?;
-handle.write(move |sql| sql.make_device_only(prepared).map_err(CovenError::from)).await?;
 ```
 
 - Coven writes each name through one rule, the same on every platform, so it
@@ -346,15 +346,15 @@ handle.write(move |sql| sql.make_device_only(prepared).map_err(CovenError::from)
   `Artist/Name` is the folder `Artist／Name`, and the `Caf\xE9.flac` that
   `path_text` made from a Latin-1 name is `Caf＼xE9.flac`. Other names stay as
   given. A path with no names, or an empty one, is `RelativePathError::Empty`,
-  and the folder's path must be valid Unicode (`CopyPathError::NotUnicode`).
-- A path through a symbolic link below the folder fails with
-  `CopyPathError::Link`, and one where something is already with
-  `CopyPathError::Exists`: coven never replaces a file. Two paths written as
-  one, such as `Why?.flac` and `Why？.flac`, or differing only in case or
-  Unicode form, such as `Album/Track.flac` and `album/track.flac`, fail with
-  `CopyPathError::Clash` on every volume, since the default macOS and Windows
-  volumes hold them as one name; it names both paths as the app gave them.
-  All are refused before any byte downloads.
+  and the folder's path must be valid Unicode. A folder whose path isn't fails
+  the download with `CopyProblem::NotUnicode` in its pending record.
+- A path through a symbolic link below the folder fails the download with
+  `CopyProblem::Link`, and one where something is already with
+  `CopyProblem::Taken`: coven never replaces a file. Two paths written as one, such as `Why?.flac` and `Why？.flac`, or differing only in case or
+  Unicode form, such as `Album/Track.flac` and `album/track.flac`, fail it with
+  `CopyProblem::Clash` on every volume, since the default macOS and Windows
+  volumes hold them as one name. The record names the path. Coven finds each of
+  these before it downloads a byte.
 - The member must be in each file's audience, and may change every row
   referencing it: another member's row of an `owner_only` table refuses the
   call with `DbError::NotOwner`, an admin's call included. A member removed
@@ -362,10 +362,10 @@ handle.write(move |sql| sql.make_device_only(prepared).map_err(CovenError::from)
   `DbError::NotInCircle`; one never in the circle has no record of the file,
   so it is `DbError::FileAbsent`. A file on one device only fails with
   `DbError::NotInCloud`, and an app file with `DbError::NamespaceKind`.
-- Until the write commits, a failure or a cancel removes every copy and
-  folder the call made, and no file switches; a folder that was there, or
-  that someone made meanwhile, stays. If the app drops the call, the store's
-  next write removes them; after a crash, the next open.
+- A move that a lost connection, a pause or a restart stopped goes on from the
+  bytes its copies have. One that fails or is cancelled removes every copy and
+  folder it made, and no file switches; a folder that was there, or that someone
+  made meanwhile, stays.
 - Other devices drop their pins and cached bytes of the files when the
   switch arrives, and the stored bytes become deletion candidates. A file
   kept here on another device stops being kept there, and a download for it
@@ -431,7 +431,8 @@ ones run on, since writes wait for them. The `coven_upload_pause`
 view says whether uploads are paused, with nothing queued too.
 `set_unmetered_only(true)` moves files only on unmetered networks: on a
 metered one, such as cellular, trailing uploads and pins' downloads wait, and
-reads still stream. Coven watches the device's network itself, and the
+reads still stream. While the platform says that the device is offline, no
+upload is tried. Coven watches the device's network itself, and the
 `coven_network` view says whether it is metered, beside the setting. A
 platform that stops answering after the store opened may be on a metered
 network, so coven counts it as metered until it answers again. Coven

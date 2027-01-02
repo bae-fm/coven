@@ -1,19 +1,22 @@
-//! The copies one call writes into the person's folder (§17.3): the paths a
-//! call reserves, its downloads, and the records of the copies.
+//! The copies coven writes into the folder that the person picked, for a move
+//! of files to this device (§17.3): the paths that a run of the move is
+//! writing, and the records of the copies.
 
+use coven_database_base::file_hashes::FileHashes;
 use coven_database_base::sqlite::StoreSql;
-use coven_database_base::DbError;
+use coven_database_base::{DbError, DownloadId};
+use coven_foundation::files::ObservedFile;
 use coven_foundation::id_source::FileId;
 use coven_foundation::locks::lock_unpoisoned;
 use sqlive::rusqlite::params;
-use sqlive::{HostTables, SqlValue};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
-/// One copy a call to make files device-only writes (§17.3): its path, the
+/// One copy that a move to this device writes (§17.3): its path, the
 /// temporary name in the same folder its bytes are written under, and the
-/// folders the call makes on its path.
+/// folders the move makes on its path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FolderCopy {
     /// The file whose bytes the copy holds.
@@ -22,246 +25,202 @@ pub struct FolderCopy {
     pub path: PathBuf,
     /// The name its bytes are written under until they are whole and synced.
     pub temporary: PathBuf,
-    /// The folders the call makes that hold it, outermost first.
+    /// The folders the move makes that hold it, outermost first.
     pub folders: Vec<PathBuf>,
 }
 
-/// A path as the host tables of copies key it.
-fn path_key(path: &str) -> SqlValue {
-    SqlValue::Text(path.as_bytes().to_vec())
+/// A copy of a move that an earlier run recorded.
+#[derive(Debug)]
+pub struct MadeCopy {
+    /// The copy.
+    pub copy: FolderCopy,
+    /// What the copy was when it was placed at its path; `None` while its
+    /// bytes are under its temporary name, or before any exist.
+    pub placed: Option<PlacedCopy>,
 }
 
-/// One active download to a device-only copy, which `_coven_copy_downloads`
-/// lists. Dropping it clears the row, including when preparing the copy
-/// fails or is cancelled.
-pub struct CopyDownload {
-    tables: HostTables,
-    path: String,
+/// A copy placed whole at its path.
+#[derive(Debug)]
+pub struct PlacedCopy {
+    /// Its size when it was placed.
+    pub size: u64,
+    /// Its modification time when it was placed.
+    pub modified_at: SystemTime,
+    /// The hashes of the bytes written to it.
+    pub hashes: FileHashes,
 }
 
-impl CopyDownload {
-    /// List `path` as downloading.
-    pub fn start(tables: HostTables, path: String) -> Result<Self, DbError> {
-        let listed = tables.change(|rows| rows.put("_coven_copy_downloads", vec![path_key(&path)]));
-        if listed {
-            return Err(DbError::Invariant { what: "only one download writes a reserved copy" });
-        }
-        Ok(Self { tables, path })
-    }
-}
-
-impl Drop for CopyDownload {
-    fn drop(&mut self) {
-        self.tables.change(|rows| rows.delete("_coven_copy_downloads", &[path_key(&self.path)]));
-    }
-}
-
-/// A reservation still held for a switch, or held only while a disk step
-/// finishes after the call has been dropped.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum CopyReservationState {
-    /// The call can still switch its copy.
-    Held,
-    /// The call was dropped.
-    Abandoned,
-}
-
-/// The call reserving one path, and whether it can still switch its copy.
+/// The paths of the copies that a run of a move holds, shared by the run and
+/// the steps it started. No removal takes a copy at one of them: a step may
+/// still have its file open, which Windows would refuse to delete.
 #[derive(Clone)]
-pub struct ReservedCopy {
-    /// Which reservation this is.
-    pub reservation: Arc<()>,
-    /// Whether the call can still switch its copy.
-    pub state: CopyReservationState,
-}
+pub struct HeldCopies(Arc<Mutex<BTreeSet<String>>>);
 
-impl ReservedCopy {
-    /// Whether this is the reservation that `paths` names.
-    pub fn belongs_to(&self, paths: &CopyPaths) -> bool {
-        Arc::ptr_eq(&self.reservation, &paths.reservation)
+impl HeldCopies {
+    /// No copy held.
+    pub fn new() -> Self {
+        Self(Arc::default())
     }
 
-    /// Whether the call can still switch its copy.
-    pub fn held(&self) -> bool {
-        self.state == CopyReservationState::Held
-    }
-}
-
-/// The paths one call reserved, with the identity of that reservation.
-pub struct CopyPaths {
-    /// Which reservation this is.
-    pub reservation: Arc<()>,
-    /// The paths reserved.
-    pub paths: Vec<String>,
-}
-
-impl CopyPaths {
-    /// These paths, leaving this reservation empty.
-    pub fn take(&mut self) -> Self {
-        Self { reservation: self.reservation.clone(), paths: std::mem::take(&mut self.paths) }
+    /// Hold `paths` until the returned guard drops. The caller is under the
+    /// writer that recorded them, so no removal ran since.
+    pub fn hold(&self, paths: Vec<String>) -> CopiesHeld {
+        lock_unpoisoned(&self.0).extend(paths.iter().cloned());
+        CopiesHeld { held: self.clone(), paths }
     }
 
-    /// The reservation of `path` in `copies`, if it is this one.
-    pub fn owned_copy<'a>(
-        &self,
-        copies: &'a mut BTreeMap<String, ReservedCopy>,
-        path: &str,
-    ) -> Option<&'a mut ReservedCopy> {
-        match copies.get_mut(path) {
-            Some(copy) => {
-                if copy.belongs_to(self) {
-                    return Some(copy);
-                }
-                tracing::warn!(
-                    %path,
-                    reservation = ?Arc::as_ptr(&self.reservation),
-                    current = ?Arc::as_ptr(&copy.reservation),
-                    "A different reservation owns the copy path",
-                );
-                None
-            }
-            None => {
-                tracing::warn!(
-                    %path,
-                    reservation = ?Arc::as_ptr(&self.reservation),
-                    "The copy path has no reservation",
-                );
-                None
-            }
-        }
+    /// The held paths as they stand, which none changes while `read` runs.
+    pub fn with<R>(&self, read: impl FnOnce(&BTreeSet<String>) -> R) -> R {
+        read(&lock_unpoisoned(&self.0))
     }
 }
 
-/// The paths of copies calls reserve, and which calls can still switch them.
-/// `_coven_reserved_copies` lists each path whose call can, changed in the
-/// same step as the reservations. Clones share them.
-#[derive(Clone)]
-pub struct ReservedCopies {
-    /// Each reserved path's reservation.
-    paths: Arc<Mutex<BTreeMap<String, ReservedCopy>>>,
-    /// The host tables that list the paths.
-    tables: HostTables,
+/// A run's hold on its move's copies, until it drops.
+pub struct CopiesHeld {
+    held: HeldCopies,
+    paths: Vec<String>,
 }
 
-impl ReservedCopies {
-    /// No path reserved yet.
-    pub fn new(tables: HostTables) -> Self {
-        Self { paths: Arc::default(), tables }
-    }
-
-    /// The reservations as they stand now, which none changes while `read`
-    /// runs.
-    pub fn with<R>(&self, read: impl FnOnce(&BTreeMap<String, ReservedCopy>) -> R) -> R {
-        read(&lock_unpoisoned(&self.paths))
-    }
-
-    /// Change the reservations of `touched` paths with `change`, and list
-    /// each of those paths in the table exactly while its call can switch
-    /// its copy. A live query sees every change in the batch at the same
-    /// snapshot.
-    pub fn change<'a>(
-        &self,
-        touched: impl IntoIterator<Item = &'a String>,
-        change: impl FnOnce(&mut BTreeMap<String, ReservedCopy>),
-    ) {
-        self.tables.change(|rows| {
-            let mut paths = lock_unpoisoned(&self.paths);
-            change(&mut paths);
-            for path in touched {
-                if paths.get(path).is_some_and(ReservedCopy::held) {
-                    rows.put("_coven_reserved_copies", vec![path_key(path)]);
-                } else {
-                    rows.delete("_coven_reserved_copies", &[path_key(path)]);
-                }
-            }
-        });
-    }
-}
-
-/// Release the copies that one dropped call or one write held.
-pub fn release_reservations(reserved: &ReservedCopies, reservations: &[CopyPaths]) {
-    if reservations.iter().all(|reservation| reservation.paths.is_empty()) {
-        return;
-    }
-    let touched = reservations.iter().flat_map(|reservation| &reservation.paths);
-    reserved.change(touched, |copies| {
-        for reservation in reservations {
-            for path in &reservation.paths {
-                if reservation.owned_copy(copies, path).is_some() {
-                    copies.remove(path);
-                }
-            }
-        }
-    });
-}
-
-/// The copies one call is writing, kept out of removals until the last of
-/// its reservation and the steps it runs drops.
-pub struct CopyNames {
-    reserved: ReservedCopies,
-    /// Until a write takes them to release once it has decided.
-    paths: Mutex<CopyPaths>,
-}
-
-impl CopyNames {
-    /// Whether `copies` still reserves every one of these paths for this call.
-    pub fn held_in(&self, copies: &BTreeMap<String, ReservedCopy>) -> bool {
-        let paths = lock_unpoisoned(&self.paths);
-        paths
-            .paths
-            .iter()
-            .all(|path| copies.get(path).is_some_and(|copy| copy.belongs_to(&paths) && copy.held()))
-    }
-
-    /// These paths, for the write that switches their copies, which releases
-    /// them from here.
-    pub fn take_paths(&self) -> CopyPaths {
-        lock_unpoisoned(&self.paths).take()
-    }
-
-    /// The paths, as the store reserving them records them.
-    pub fn paths(&self) -> Vec<String> {
-        lock_unpoisoned(&self.paths).paths.clone()
-    }
-
-    /// Reserve `paths` for one call.
-    pub fn new(reserved: ReservedCopies, paths: Vec<String>) -> Self {
-        let reservation = Arc::new(());
-        let copy =
-            ReservedCopy { reservation: reservation.clone(), state: CopyReservationState::Held };
-        reserved.change(&paths, |copies| {
-            copies.extend(paths.iter().cloned().map(|path| (path, copy.clone())));
-        });
-        Self { reserved, paths: Mutex::new(CopyPaths { reservation, paths }) }
-    }
-
-    /// Mark the call's paths as no longer able to switch.
-    pub fn abandon(&self) {
-        let paths = lock_unpoisoned(&self.paths);
-        if paths.paths.is_empty() {
-            return;
-        }
-        self.reserved.change(&paths.paths, |copies| {
-            for path in &paths.paths {
-                if let Some(copy) = paths.owned_copy(copies, path) {
-                    copy.state = CopyReservationState::Abandoned;
-                }
-            }
-        });
-    }
-}
-
-impl Drop for CopyNames {
+impl Drop for CopiesHeld {
     fn drop(&mut self) {
-        let reservation = lock_unpoisoned(&self.paths);
-        release_reservations(&self.reserved, std::slice::from_ref(&*reservation));
+        let mut held = lock_unpoisoned(&self.held.0);
+        for path in &self.paths {
+            held.remove(path);
+        }
     }
 }
 
-/// The call's copy at `path` is placed and its file switched to it: the
+/// Record `copies`, which the move `download` writes, before any of their
+/// folders or bytes exist. A path that another copy is recorded at is
+/// `CopyPathTaken`.
+pub fn record(db: &StoreSql, download: DownloadId, copies: &[FolderCopy]) -> Result<(), DbError> {
+    for copy in copies {
+        let path = text(&copy.path)?;
+        if db.execute(
+            "INSERT INTO _coven_copies(path,file,temporary,state,download)
+             VALUES(?1,?2,?3,'writing',?4)
+             ON CONFLICT(path) DO NOTHING",
+            params![path, copy.file, text(&copy.temporary)?, download],
+        )? != 1
+        {
+            return Err(DbError::CopyPathTaken { path: copy.path.clone() });
+        }
+        for folder in &copy.folders {
+            db.execute(
+                "INSERT INTO _coven_copy_folders(folder,copy) VALUES(?1,?2)",
+                params![text(folder)?, path],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The copies that earlier runs of the move `download` recorded, by path.
+#[expect(clippy::map_err_ignore, reason = "a stored size that won't convert is DamagedDatabase")]
+pub fn made(db: &StoreSql, download: DownloadId) -> Result<Vec<MadeCopy>, DbError> {
+    type Row = (String, FileId, String, Option<i64>, Option<Vec<u8>>, Option<Vec<u8>>);
+    db.query(
+        "SELECT path,file,temporary,size,modified_at,hashes FROM _coven_copies
+         WHERE download=?1 ORDER BY path",
+        [download],
+        |r| -> sqlive::rusqlite::Result<Row> {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        },
+    )?
+    .into_iter()
+    .map(|(path, file, temporary, size, modified_at, hashes)| {
+        let placed = match (size, modified_at, hashes) {
+            (Some(size), Some(modified_at), Some(hashes)) => Some(PlacedCopy {
+                size: u64::try_from(size).map_err(|_| DbError::DamagedDatabase)?,
+                modified_at: coven_database_base::user_file::decode_time(&modified_at)?,
+                hashes: decode_hashes(&hashes)?,
+            }),
+            (None, None, None) => None,
+            _ => return Err(DbError::DamagedDatabase),
+        };
+        let folders = db.query(
+            "SELECT folder FROM _coven_copy_folders WHERE copy=?1 ORDER BY length(folder)",
+            [&path],
+            |r| r.get::<_, String>(0),
+        )?;
+        Ok(MadeCopy {
+            copy: FolderCopy {
+                file,
+                path: path.into(),
+                temporary: temporary.into(),
+                folders: folders.into_iter().map(PathBuf::from).collect(),
+            },
+            placed,
+        })
+    })
+    .collect()
+}
+
+/// The content hash, then each chunk's, as `_coven_copies.hashes` holds them.
+fn encode_hashes(hashes: &FileHashes) -> Vec<u8> {
+    std::iter::once(&hashes.content)
+        .chain(hashes.chunks())
+        .flat_map(|hash| hash.as_bytes().iter().copied())
+        .collect()
+}
+
+fn decode_hashes(bytes: &[u8]) -> Result<FileHashes, DbError> {
+    let mut hashes = bytes.chunks(32).map(<[u8]>::to_vec);
+    let content = hashes.next().ok_or(DbError::DamagedDatabase)?;
+    FileHashes::stored(content, hashes.collect())
+}
+
+/// The move's own mkdir made `folder`: it is the move's to remove, once
+/// empty. A folder that was there already is never marked.
+pub fn made_folder(db: &StoreSql, folder: &Path) -> Result<(), DbError> {
+    db.execute("UPDATE _coven_copy_folders SET made=1 WHERE folder=?1", [text(folder)?])?;
+    Ok(())
+}
+
+/// A copy is whole and synced at its path, renamed there from its temporary
+/// name, with the size and modification time `observed` read, over the bytes
+/// `hashes` names.
+pub fn place(db: &StoreSql, observed: &ObservedFile, hashes: &FileHashes) -> Result<(), DbError> {
+    let placed = db.execute(
+        "UPDATE _coven_copies SET state='placed',size=?2,modified_at=?3,hashes=?4
+         WHERE path=?1 AND state='writing'",
+        params![
+            text(observed.path())?,
+            coven_database_base::sqlite::integer("file size", observed.size())?,
+            coven_database_base::user_file::encode_time(observed.modified_at()),
+            encode_hashes(hashes),
+        ],
+    )?;
+    if placed != 1 {
+        return Err(DbError::Invariant { what: "a copy placed is one its move is writing" });
+    }
+    Ok(())
+}
+
+/// The placed copy at `path` is no longer there: the move writes it again.
+pub fn write_again(db: &StoreSql, path: &Path) -> Result<(), DbError> {
+    db.execute(
+        "UPDATE _coven_copies SET state='writing',size=NULL,modified_at=NULL,hashes=NULL
+         WHERE path=?1 AND state='placed'",
+        [text(path)?],
+    )?;
+    Ok(())
+}
+
+/// The move `download` ended without its switch: its copies name it no more,
+/// and the removals take them.
+pub fn unlink(db: &StoreSql, download: DownloadId) -> Result<(), DbError> {
+    db.execute("UPDATE _coven_copies SET download=NULL WHERE download=?1", [download])?;
+    Ok(())
+}
+
+/// The move's copy at `path` is placed and its file switched to it: the
 /// copy is an original this device records (§17.3).
 pub fn keep(db: &StoreSql, path: &str) -> Result<(), DbError> {
-    db.execute("UPDATE _coven_copies SET state='kept' WHERE path=?1", [path])?;
+    db.execute(
+        "UPDATE _coven_copies SET state='kept',hashes=NULL,download=NULL WHERE path=?1",
+        [path],
+    )?;
     Ok(())
 }
 

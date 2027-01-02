@@ -43,13 +43,11 @@ impl UploadedFile {
     /// Assemble this file's whole encrypted cache copy, from cached and
     /// fetched chunks, check its content hash and sync it, under a reserved
     /// name: the copy a pin's write publishes (§17.8). Nothing is kept until
-    /// then. `None` when a metered network the app keeps files off, or a
-    /// connection that is coming, holds it before its next request to
-    /// storage; what it wrote and synced stays as the partial copy the next
-    /// attempt continues.
-    pub(crate) async fn keep_whole(&self) -> Result<Option<CacheReservation>, TransferError> {
-        // In flight until it ends: finished, failed or held, as what the
-        // download came to says, or dropped with this call.
+    /// then. What it wrote and synced before it stops stays as the partial
+    /// copy the pin's next run continues.
+    pub(crate) async fn keep_whole(&self) -> Result<CacheReservation, TransferError> {
+        // In flight until it ends: finished or failed, as what the download
+        // came to says, or dropped with this call.
         let downloading = self.owner.database.downloads_in_flight().start(
             self.location.uploader(),
             self.location.object(),
@@ -61,8 +59,7 @@ impl UploadedFile {
         );
         let kept = self.assemble_whole(downloading.meter()).await;
         downloading.end(match &kept {
-            Ok(Some(_)) => TransferEnd::Finished,
-            Ok(None) => TransferEnd::Held,
+            Ok(_) => TransferEnd::Finished,
             Err(_) => TransferEnd::Failed,
         });
         kept
@@ -71,11 +68,11 @@ impl UploadedFile {
     /// Write the whole copy `keep_whole` keeps, telling `meter` how many of
     /// the encrypted object's bytes it has: cached chunks count as they are
     /// copied in, fetched ones as their bytes arrive. It continues the
-    /// partial copy an earlier prepare left, once the bytes kept check. Up
+    /// partial copy an earlier run left, once the bytes kept check. Up
     /// to the download limit's number of requests go at once, each taking
     /// its place under that limit as any download does, and their chunks
     /// are written in order: what is written is synced and kept after each
-    /// request that follows on from it, so a prepare that stops loses only
+    /// request that follows on from it, so a run that stops loses only
     /// the requests under way and those that arrived ahead of one (§17.8).
     #[expect(
         clippy::map_err_ignore,
@@ -84,7 +81,7 @@ impl UploadedFile {
     async fn assemble_whole(
         &self,
         meter: TransferMeter,
-    ) -> Result<Option<CacheReservation>, TransferError> {
+    ) -> Result<CacheReservation, TransferError> {
         let (mut reservation, mut writer, mut hash, next, written) = self.begin_whole().await?;
         let database = &self.owner.database;
         let progress = Arc::new(WholeProgress::new(meter, written));
@@ -120,13 +117,7 @@ impl UploadedFile {
         let write = async {
             let mut written = written;
             while let Some(range) = fetched.recv().await {
-                // A hold, a metered network or a connection that is coming,
-                // stops the download before its next request to storage
-                // (§17.8).
-                let (range, _place) = range?;
-                let Some((chunks, fetched)) = range else {
-                    return Ok(None);
-                };
+                let ((chunks, fetched), _place) = range?;
                 let mut bytes = 0;
                 for chunk in chunks {
                     hash.update(&chunk.plaintext);
@@ -137,15 +128,13 @@ impl UploadedFile {
                 written = progress.wrote(bytes, fetched);
                 database.keep_pin_download(&mut reservation, written).await?;
             }
-            Ok::<_, TransferError>(Some(written))
+            Ok::<_, TransferError>(written)
         };
         let written = tokio::select! {
             written = write => written,
             never = fetch => match never {},
         };
-        let Some(written) = written? else {
-            return Ok(None);
-        };
+        let written = written?;
         if hash.finish() != self.hash {
             // Chunks that each authenticate but whole to another file: no
             // part of the copy is to be trusted again.
@@ -156,7 +145,7 @@ impl UploadedFile {
         }
         writer.finish().await?;
         database.keep_pin_download(&mut reservation, written).await?;
-        Ok(Some(reservation))
+        Ok(reservation)
     }
 
     /// The chunks from `first` to the file's last, split into what one
@@ -190,24 +179,22 @@ impl UploadedFile {
     }
 
     /// Chunks `first..=last` for the whole copy, cached or fetched, and how
-    /// many of their bytes were fetched; `None` when the download is held.
+    /// many of their bytes were fetched.
     async fn whole_range(
         &self,
         first: u64,
         last: u64,
         progress: &Arc<WholeProgress>,
-    ) -> Result<Option<(Vec<OpenedChunk>, u64)>, FileReadError> {
+    ) -> Result<(Vec<OpenedChunk>, u64), FileReadError> {
         let fetched = Arc::new(AtomicU64::new(0));
         let mut chunks = Vec::new();
         let mut index = first;
         while index <= last {
             let destination = ChunkDestination::WholeFile { progress, fetched: &fetched };
-            let ChunkStep::Read(end, read) = self.chunks(index, last, destination).await? else {
-                return Ok(None);
-            };
+            let (end, read) = self.chunks(index, last, destination).await?;
             chunks.extend(read);
             index = end + 1;
         }
-        Ok(Some((chunks, fetched.load(Ordering::Relaxed))))
+        Ok((chunks, fetched.load(Ordering::Relaxed)))
     }
 }

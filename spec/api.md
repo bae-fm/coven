@@ -1811,18 +1811,19 @@ pub enum DbError {
     /// A fill's SQL failed as a load ran it, or as `check_fills` did, or a
     /// load's fill left a foreign key broken (§9.4). Nothing committed.
     FillFailed { fill: String, source: Box<DbError> },
-    /// A write was given files staged, or a pin prepared, in another open
-    /// store, or in this one before it closed: the copies they name aren't
-    /// reserved here (§17.3, §17.8).
+    /// A write was given files staged in another open store, or in this one
+    /// before it closed: the copies they name aren't reserved here (§17.3).
     PreparedElsewhere,
-    /// A write made a file device-only and also removed its last reference,
-    /// so the copy kept as its original would name no file (§17.3). Nothing
-    /// committed.
+    /// A download names the same file twice (§17.8).
+    RepeatedFile { file: FileId },
+    /// A move to this device would switch a file that no row references any
+    /// more, so the copy kept as its original would name no file (§17.3).
+    /// Nothing committed.
     DeviceOnlyUnreferenced { file: FileId },
-    /// A pin prepared over a whole copy already kept found that copy gone
-    /// when its write committed it, evicted or unpinned since: nothing was pinned, and
-    /// preparing again downloads it. A prepare whose partial download the
-    /// app's unpin ended meanwhile fails with it too (§17.8).
+    /// A download's write found the whole copy of a file already kept gone,
+    /// evicted or unpinned since it was checked, or the app's unpin ended the
+    /// file's partial download meanwhile: nothing was pinned, and the next
+    /// run downloads the file (§17.8).
     PinChanged { file: FileId },
     /// One of coven's steps in this write failed, and the write's closure
     /// went on to return success: the write rolls back, since a failed step
@@ -1898,8 +1899,8 @@ pub enum DbError {
     InvalidForeignKeyEffect { table: String, key: RowKey },
     /// A local trigger wrote a synced table or a shared trigger a local one,
     /// including a trigger on `coven_files`, `coven_pins`,
-    /// `coven_pin_requests`, `coven_moves`, `coven_upload_queue` or
-    /// `coven_pending` and those it fires (§9.4).
+    /// `coven_pin_requests`, `coven_moves`, `coven_upload_queue`,
+    /// `coven_downloads` or `coven_pending` and those it fires (§9.4).
     TriggerTarget { trigger: String, table: String },
     /// A bulk write's statement, or a trigger or foreign-key action it would
     /// run, writes a synced table (§4, E3). Nothing committed.
@@ -2038,15 +2039,14 @@ pub enum DbError {
     /// The move is a bound file's: its upload holds a write until the file
     /// is stored, so it can't be cancelled (§17.4).
     MoveBound { id: MoveId },
-    /// The file to make device-only is on one device only already, so
-    /// storage holds no bytes of it to download (§17.3).
+    /// The file to pin or to bring back to this device is on one device only
+    /// already, so storage holds no bytes of it to download (§17.3, §17.8).
     NotInCloud { file: FileId },
     /// No record here names the stored bytes a file reference was taken
     /// over any more: the record went, or a switch took it off them, while
     /// a pin downloaded them. The cache keeps none of them (§17.8).
     NoLongerStored { file: FileId },
-    /// Another call making files device-only is writing a copy at this path
-    /// (§17.3).
+    /// Another move to this device is writing a copy at this path (§17.3).
     CopyPathTaken { path: PathBuf },
     /// Reading or keeping file bytes failed (E3).
     Disk(FileError),
@@ -2338,8 +2338,8 @@ pub enum SchemaError {
     /// A shared trigger lacks WHEN NOT coven_applying() (§9.4).
     SharedTriggerGuard { table: String, trigger: String },
     /// A trigger on `coven_files`, `coven_pins`, `coven_pin_requests`,
-    /// `coven_moves`, `coven_upload_queue` or `coven_pending` runs before its
-    /// change (§9.4).
+    /// `coven_moves`, `coven_upload_queue`, `coven_downloads` or
+    /// `coven_pending` runs before its change (§9.4).
     TriggerTiming { trigger: String, table: String },
     /// A host table declaration makes no one table of the main schema with
     /// a primary key, or names the table with coven's prefix `coven_` or
@@ -4405,19 +4405,18 @@ let moved = handle
   histories need not match between devices (§10).
 - Offer a removed row elsewhere with the same key (§8.4); copying to a new key
   can produce two rows. Published owner and unique claims follow slot order.
-- *Coven's state in SQL.* App SQL reads twenty views of coven's own tables
-  and eight tables, `coven_files`, `coven_pins`, `coven_pin_requests`,
-  `coven_moves`, `coven_upload_queue`, `coven_pending`, `coven_library_bytes`
-  and `coven_archive_bytes`, on every handle, in reads, writes and migrations
-  alike
-  ([§4](coven.md#4-writing-locally)). They are coven's to define and the app's
-  to rely on: the columns below are stable. Each is true in every transaction
-  that changes the tables behind it, and a live query that reads one reruns
-  when coven changes them. The app can't write them, or name an object of its
-  own after one.
+- *Coven's state in SQL.* App SQL reads twenty-two views of coven's own tables
+  and nine tables, `coven_files`, `coven_pins`, `coven_pin_requests`,
+  `coven_moves`, `coven_upload_queue`, `coven_downloads`, `coven_pending`,
+  `coven_library_bytes` and `coven_archive_bytes`, on every handle, in reads,
+  writes and migrations alike ([§4](coven.md#4-writing-locally)). They are
+  coven's to define and the app's to rely on: the columns below are stable.
+  Each is true in every transaction that changes the tables behind it, and a
+  live query that reads one reruns when coven changes them. The app can't
+  write them, or name an object of its own after one.
 - The app's migrations may declare local triggers on `coven_files`,
-  `coven_pins`, `coven_pin_requests`, `coven_moves`, `coven_upload_queue` and
-  `coven_pending`, AFTER their changes, writing only
+  `coven_pins`, `coven_pin_requests`, `coven_moves`, `coven_upload_queue`,
+  `coven_downloads` and `coven_pending`, AFTER their changes, writing only
   local tables and reading only what app SQL reads
   ([§9.4](coven.md#94-triggers)). A trigger on `coven_files` sees each record
   made, switched to its stored bytes (`UPDATE OF coordinates`) and deleted, on
@@ -4455,19 +4454,20 @@ let moved = handle
   never stored. `coven_uploads.sending` and `coven_sending` read it from a table
   the upload worker keeps in memory, as it stood at the read's snapshot, and a
   live query that reads either runs again as an upload it shows starts or ends.
-  So does whether a stored file is being downloaded to keep whole, which
-  `coven_downloading` reads, again as each download it shows starts or ends. A
-  read-only handle transfers nothing, and shows every file waiting and none
-  downloading.
-- `coven_device_only_downloading` lists the files this process is downloading
-  to make device-only. A live query runs again when a download it shows starts
-  or ends. `coven_device_only_placed` lists files with a copy coven has placed
-  in the chosen folder and still reserves for a switch. The placement
-  transaction moves the copy from one view to the other. The placed view reads
-  placement from the database and reservations from memory, as they stood at the
-  read's snapshot. Each view lists a file once, even when concurrent calls
-  prepare it at different paths. A read-only handle reserves and downloads no
-  copies, so both views are empty.
+  So does whether a stored file is being downloaded whole, for a pin or for a
+  move to this device, which `coven_downloading` reads, again as each download
+  it shows starts or ends. A read-only handle transfers nothing, and shows
+  every file waiting and none downloading.
+- `coven_downloads` lists each download the app asked for, and
+  `coven_download_phases` what each is doing ([§17.8](coven.md#178-cache-and-pinning)).
+  Ben's Storage screen sorts and filters his albums by a download's kind and
+  place, which are in the table, and reads each one's phase from the view
+  beside them. Whether a download runs now lasts only as long as the process, so
+  the view reads it from a table that the download worker keeps in memory.
+- `coven_device_only_placed` lists the files of a move to this device whose
+  copies coven has placed in the chosen folder, until the write that switches
+  them or the one that ends the move. Coven stores the placement, so the view
+  lists the same files after a reopen.
 - The device's network is the same kind of fact. `coven_network`'s `usable`
   and `metered`, and `coven_uploads.metered`, read it from the store's watch
   of the network (E5), as it stood at the read's snapshot, and a live query
@@ -4475,9 +4475,9 @@ let moved = handle
   watches nothing: it shows `usable` NULL and nothing metered, with the setting as
   stored. The tables in memory behind these views are coven's own: app SQL that
   reads one fails with `InternalTable`.
-- `coven_sync_state` and `coven_upload_phases` are the two views whose rows
-  coven's own code computes. `coven_sync_state` reads the facts coven computes
-  the sync state from and passes them to `_coven_sync_state`, which runs the
+- `coven_sync_state`, `coven_upload_phases` and `coven_download_phases` are the
+  three views whose rows coven's own code computes. `coven_sync_state` reads the
+  facts coven computes the sync state from and passes them to `_coven_sync_state`, which runs the
   computation that the Lean model of [§19.1](coven.md#191-what-the-app-sees)
   checks. A status screen reads the view beside its own rows in its live query,
   which runs again whenever one of those facts changes, a transfer starting or
@@ -4488,9 +4488,11 @@ let moved = handle
   computation of its phase that `uploads()` runs and the Lean model of
   [§17.9](coven.md#179-uploads) checks, so a screen that lists files reads what
   each upload is doing beside its own rows, and its live query runs again as the
-  pause, the network, a send, a retry or a record changes it. Both read the
+  pause, the network, a send, a retry or a record changes it.
+  `coven_download_phases` does the same for each download through
+  `_coven_download_phase`. All three read the
   sync that the handle runs, through `coven_sync_status` and
-  `coven_retry_effect` (E5), and a live query of either runs again as that
+  `coven_retry_effect` (E5), and a live query of any of them runs again as that
   changes too.
 - The sync that a handle runs is the same kind of fact as the network: it
   lasts only as long as the process. `coven_sync_status` shows its location,
@@ -4547,9 +4549,9 @@ let moved = handle
   objects and the app's host tables in `compiler_setup`. The
   `coven-schema` crate depends on no coven crate and no async runtime, so a
   build script takes it without compiling coven's runtime. coven writes no other
-  rows on that connection. Of coven's triggers that keep the six tables an app's
-  triggers may follow in a store, those that keep `coven_pending` run there too:
-  the test writes the rows coven would in the other five. The test gives coven's
+  rows on that connection. Of the seven tables that an app's
+  triggers may follow in a store, coven's triggers keep `coven_pending` there
+  too: the test writes the rows coven would in the other six. The test gives coven's
   views and `coven_pending` their rows with test writes, each running the
   statements coven's own code runs:
   - `record_user_file` takes a file's id, the original's path and
@@ -4672,14 +4674,32 @@ let moved = handle
 | | `move` | the move its upload belongs to, read as `MoveId`, for `cancel_move`: the id `move_to_cloud` returned, or the move of the write that staged it ([§17.3](coven.md#173-staging-a-file)); files sharing one upload share it. NULL for a bound file's upload, whose move can't be cancelled ([§17.4](coven.md#174-bound-and-trailing-references)) |
 | `coven_upload_phases`: each file waiting in this device's upload queue with what its upload is doing, the phase `uploads()` gives it (E7); coven's own code computes it in the read and never stores it | `file` | the file's id, as in `coven_uploads` |
 | | `phase` | the phase's kind, in snake case: `uploading`, `stored`, `waiting` or `failed` |
-| | `wait` | while it waits, what for, the first that holds, in snake case: `not_syncing`, `cooling_down`, `sync`, `paused`, `metered`, `keys_changing`, `retrying` or `queued` (E7); NULL otherwise |
+| | `wait` | while it waits, what for, the first that holds, in snake case: `not_syncing`, `cooling_down`, `sync`, `paused`, `offline`, `metered`, `keys_changing`, `retrying` or `queued` (E7); NULL otherwise |
 | | `at` | when the wait ends, in milliseconds since the Unix epoch: for `retrying` its retry, as `coven_uploads.retry_at` holds it, and for `cooling_down` the provider's cooldown, as `coven_retry_effect.cooling_until` holds it; NULL otherwise |
 | | `pending` | while it has failed, the pending record that says why, by its `coven_pending.position`: its own, or its move's when that names the original it uploads; NULL otherwise |
 | `coven_sending`: each queued file this process is sending now, one per upload in flight | `file` | the file's id, as in `coven_uploads` |
 | | `position` | its place in the queue, as in `coven_uploads` |
-| `coven_downloading`: each stored file this process is downloading now to keep whole, for a pin (E8); never stored | `file` | the file's id |
-| `coven_device_only_downloading`: each file this process is downloading to make device-only (E8) | `file` | the file's id |
-| `coven_device_only_placed`: each file whose placed copy still waits for its switch to device-only (E8) | `file` | the file's id |
+| `coven_downloads`: each download the app asked for that hasn't finished and wasn't cancelled (E8); a table, which local triggers can follow: a row appears in the write that asks for the download, its `state` and `file` change as a try fails or the app retries it, and it goes in the transaction that finishes it or the write that cancels it | `id` | the row's key, which coven never reuses and which names the download in its pending record, read as `DownloadId` |
+| | `name` | the app's name for it |
+| | `kind` | `pin` for files to keep whole on this device, `move` for files to bring back to this device, read as `DownloadKind` |
+| | `position` | its place in the queue, smallest first: the order asked, which a download keeps when the app asks again under its name |
+| | `state` | what its last try left: `queued` with nothing recorded, also while it runs, `retrying` while it waits to be tried again, `original_unavailable` while the computer that keeps the store can't read an original, or `failed` |
+| | `file` | the file that the last try failed on; NULL when queued, or when no one file's work failed |
+| | `folder` | for a move, the folder the person picked, as the operating system's bytes, the form `coven_user_files.path` holds; NULL for a pin |
+| `coven_download_phases`: what each download in `coven_downloads` is doing (E8); coven's own code computes it in the read and never stores it | `name`, `kind`, `position` | as in `coven_downloads` |
+| | `phase` | the phase's kind, in snake case: `downloading`, `waiting`, `original_unavailable` or `failed` |
+| | `wait` | while it waits, what for, as `coven_upload_phases.wait` names it: `not_syncing`, `cooling_down`, `sync`, `paused`, `offline`, `metered` (a pin), `keys_changing` (a move), `retrying` or `queued`; NULL otherwise |
+| | `at` | when the wait ends, in milliseconds since the Unix epoch: for `retrying` its next try, and for `cooling_down` the provider's cooldown; NULL otherwise |
+| | `file` | as in `coven_downloads` |
+| | `pending` | while it has failed or an original is unavailable, the pending record that says why, by its `coven_pending.position`; NULL otherwise |
+| | `files` | how many files the app named |
+| | `size` | their sizes in bytes together, as they were when the app asked, so they outlast the files' records |
+| `coven_downloading`: each stored file this process is downloading whole now, for a pin or a move to this device (E8); never stored | `file` | the file's id |
+| `coven_device_only_placed`: each file whose copy a move to this device has placed and not yet switched (E8) | `file` | the file's id |
+| `coven_transfers`: each transfer asked for since transfers of its kind were last idle ([§4](coven.md#4-writing-locally)). A row outlasts its transfer's queue, and the write that begins a transfer of an idle kind deletes the kind's earlier rows. A kind of download is idle while none of it is queued, running or retrying, and uploads while `coven_upload_queue` is empty | `kind` | `upload`, `pin` or `move` |
+| | `name` | for an upload its file's id, as in `coven_uploads`; for a pin or a move its download's name |
+| | `finished` | 1 once the transfer finished; 0 until then, and for one that failed or was cancelled |
+| `coven_download_pause`: whether the app's downloads are paused, in one row | `paused` | 1 while the app has paused downloads (`set_downloads_paused`); persisted across reopening |
 | `coven_upload_pause`: whether uploads are paused, in one row, with an empty queue too | `paused` | 1 while the app has paused uploads (`set_uploads_paused`); persisted across reopening |
 | `coven_cache_bytes`: each namespace the app has declared in this store, including one that a later version no longer declares, and its cache on this device ([§17.8](coven.md#178-cache-and-pinning)) | `namespace` | the namespace's name |
 | | `budget` | its budget in bytes, declared or since set (`set_cache_budget`) |
@@ -4718,7 +4738,7 @@ let moved = handle
 | | `pending` | the pending record that names the state, by its `coven_pending.position`; NULL when the last pass names it, or nothing does |
 | | `detail` | the whole state, read as `SyncState`: what syncing does, what waiting waits for, the provider, the cause with its error's text, the removal or reset and what is unsent |
 | `coven_pending`: every pending record (§19.1), once for each file it names, or once with no file; a table, which local triggers can follow: a record's rows appear in the transaction that records it, change as what the record says changes, a file's row appears as the record comes to name the file and goes as it stops naming it, and the rest go in the transaction that ends the record | `record` | the record, read as `PendingRecord`, without its cause |
-| | `file` | for a record about stored bytes or an upload, each file over them on this device: the files the upload switches, or, while it switches none, the stored files, so a file the upload switches keeps its row as it is stored; for a record about a pin, its file; NULL otherwise |
+| | `file` | for a record about an upload, each file over its bytes on this device: the files the upload switches, or, while it switches none, the stored files, so a file the upload switches keeps its row as it is stored; for a record about a pin that coven keeps, its file; NULL otherwise, as for a download, whose `coven_downloads.file` names the file it stopped on |
 | | `position` | its place in the order the records arose, smallest first; a record whose condition changes keeps its place |
 | | `cause` | the text of the error behind the record, written with it, when this run met that error and no app call received it; NULL otherwise (E5) |
 | | `move` | for a record about a move, such as its original found missing, the move, read as `MoveId` and joined to `coven_uploads.move`; NULL otherwise |
@@ -5897,7 +5917,7 @@ loop {
     the system bus closing, for as long as the store stays open.
     Meanwhile coven calls the network metered, since it may be:
     `coven_network.metered` says 1, and the setting holds what it holds on
-    a metered network, with `UploadWait::Metered` (E7).
+    a metered network, with `TransferWait::Metered` (E7).
     A panic in coven's reading of what the platform says can't unwind into
     the platform's callback, which would end the process. It goes to the
     app's bug sink (E15), and coven can't tell, as after a failed read,
@@ -5927,9 +5947,8 @@ loop {
     `NotSyncing`. A request already waiting when a cooldown or such a failure
     begins hears so when the connection's owner next plans, and stopping answers
     every waiting request `NotSyncing`. Dropping the future leaves the retry in
-    place. The answer is about the pass; uploads retry on their own, downloads
-    when the app reads or pins again, and uploads and pins report in
-    `pending()`.
+    place. The answer is about the pass; uploads and downloads retry on their
+    own, and report in `pending()`.
   - What `retry_now` would do if called now is the one row of
     `coven_retry_effect` (E4), which the app follows with a live query, as
     `RetryEffect::live()` reads it, or with a local trigger. `pass`: a pass runs
@@ -6072,8 +6091,8 @@ loop {
   cause. A bad cover, which a write waits for, makes the state failed with
   its record as the cause. Paused uploads with photos queued, and photos
   queued on cellular while the app moves files only on unmetered networks,
-  leave the state as it is: each photo's phase is `Waiting(UploadWait::Paused)`
-  or `Waiting(UploadWait::Metered)` (E7).
+  leave the state as it is: each photo's phase is `Waiting(TransferWait::Paused)`
+  or `Waiting(TransferWait::Metered)` (E7).
 - A device that isn't connected still reads and writes
   ([§2.1](coven.md#21-local-writes)); its writes wait in `_coven_uploads`.
 - `start_sync` starts the loop; its first pass builds the provider client from
@@ -7219,9 +7238,9 @@ pub enum PendingSubject {
     /// This device's upload of a stored object, and its reads of its staged
     /// original while the upload waits.
     Upload { device: DeviceId, object: ObjectId },
-    /// This device's downloads of a stored object, for the app's pins; a
-    /// read's failure goes to its caller and leaves no record (§17.7).
-    Download { device: DeviceId, object: ObjectId },
+    /// A download the app asked for (§17.8); a read's failure goes to its
+    /// caller and leaves no record (§17.7).
+    Download { id: DownloadId },
     /// A pin coven keeps for a file kept here, which it downloads itself
     /// (§17.8).
     Keep { file: FileId },
@@ -7339,6 +7358,9 @@ pub enum PendingReason {
     /// A move's original is missing, and the move waits for it, or changed,
     /// and the move failed (§17.3).
     Original { path: PathBuf, failure: FileSourceFailure },
+    /// A move to this device can't write one of its copies (§17.3). `path` is
+    /// the copy's, or that of the folder on the way to it.
+    Copy { path: PathBuf, problem: CopyProblem },
     Failed(LocalFailure),
     /// Never a slot's: a slot isn't this device's own request, so a
     /// rejection there blocks it as `Failed(Operation)`.
@@ -7356,6 +7378,23 @@ pub enum PendingReason {
         /// opening a store whose history it has not read.
         by: Option<ReplacingDevice>,
     },
+}
+
+/// Why a move to this device can't write a copy where the app named it
+/// (§17.3).
+pub enum CopyProblem {
+    /// The folder, or something on the way to the copy, is not a folder.
+    NotAFolder,
+    /// A folder on the way to the copy is a symbolic link.
+    Link,
+    /// Something is at the copy's path, or changed the copy there.
+    Taken,
+    /// Two of the move's paths are one path once each name is made valid, or
+    /// differ only in case or Unicode form, which the default macOS and
+    /// Windows volumes hold as one name; refused on every volume.
+    Clash,
+    /// The folder's path isn't valid Unicode.
+    NotUnicode,
 }
 
 pub enum Retry {
@@ -7391,12 +7430,14 @@ impl PendingRecord {
     /// A move's missing original, and coven's copy failing its check, retry
     /// automatically. A changed original fails its move, which is AppAction:
     /// the app cancels the move (§17.3).
-    /// Only a pin's failed download is recorded, and its call returns the
-    /// failure: one that would otherwise retry on its own, or clear when a
-    /// person acts, is AppAction, retried by the app's next pin or read
-    /// (§17.7). A pin coven keeps (`Keep`) is coven's own work: its failures
-    /// retry under the shared backoff, a person's clear on new credentials, a
-    /// new connection or a start of sync, and a permanent one never (§17.8).
+    /// A download's failure is Automatic when it clears by itself, and when
+    /// the computer that keeps the store can't read an original. A failure of
+    /// the disk is AppAction, since trying again makes no room, and the app
+    /// retries each that isn't Automatic (`retry_download`, §17.8). A pin coven
+    /// keeps (`Keep`) has no name the app could retry: its failures, the
+    /// disk's too, retry under the shared backoff, a person's clear on new
+    /// credentials, a new connection or a start of sync, and a permanent one
+    /// never (§17.8).
     /// A later slot cannot reverse a cut-off or bypass a blocked slot.
     pub fn retry(&self) -> Retry;
 }
@@ -8509,11 +8550,15 @@ impl CovenHandle {
 - `set_unmetered_only(true)`, a step of the app's write or a write of its
   own, moves files only on unmetered networks: while the network is metered
   no trailing upload starts, one in flight stops at its next part, keeping
-  its session, and pins' downloads wait before their next request to storage
-  (E8). Bound uploads, reads and `prepare_device_only` run on. The setting
+  its session, and a pin's download stops at once, keeping its bytes (E8).
+  Bound uploads, reads and moves to this device run on. The setting
   persists and is this device's alone, never synced; `coven_network` shows
-  it beside the network, and each trailing upload's phase, `UploadWait::Metered`,
+  it beside the network, and each trailing upload's phase, `TransferWait::Metered`,
   names it ([§17.9](coven.md#179-uploads)).
+- While the platform says that the device can't reach storage, no upload starts
+  and one in flight stops at its next part
+  ([§6.7](coven.md#67-waiting-and-retrying)). Each waits, `TransferWait::Offline`,
+  and goes on as the platform names a network. No pending record is made.
 - Upload attempts open the source again, checking its size, and an
   original's modification time, before transfer, and the first-read hash of
   each plaintext chunk before encryption. A changed user original reports
@@ -8577,9 +8622,9 @@ impl CovenWrite<'_> {
 
     /// Moves files only on unmetered networks, or on any, as a step of this
     /// write (§4, §17.9). While the network is metered, trailing uploads
-    /// start no more and stop between confirmed parts, and pins' downloads
-    /// wait before their next request to storage; bound uploads and reads
-    /// run on. The setting persists, on this device only. A retry asked
+    /// start no more and stop between confirmed parts, and a pin's download
+    /// stops and waits; bound uploads, moves to this device and reads run on.
+    /// The setting persists, on this device only. A retry asked
     /// after the write returns is never answered from the setting it
     /// replaced.
     pub fn set_unmetered_only(&self, unmetered_only: bool) -> Result<(), DbError>;
@@ -8630,20 +8675,17 @@ pub enum TransferChange {
 /// When two attempts move one file at once, the last to end says it.
 pub enum TransferEnd {
     /// Its bytes all moved: an upload stored them, or a download assembled
-    /// and checked the file's whole copy, which the write committing its
-    /// pin keeps.
+    /// and checked the file's whole copy, which the write that ends the
+    /// download keeps.
     Finished,
-    /// It failed, and its failure went where the transfer's failures go:
-    /// an upload's pending record, a pin's call.
+    /// It failed, and its pending record says why.
     Failed,
-    /// A hold stopped it before it finished, and nothing failed: a metered
-    /// network, for a download also a connection that is coming, and for an
-    /// upload also the pause, or a self-replacement pausing writes. It starts
-    /// again once the hold ends (§12.3, §17.8, §17.9).
+    /// Something stopped it before it finished, and nothing failed: the
+    /// pause, a network that is metered or gone, sync stopping, a
+    /// self-replacement pausing writes, the app's cancel, or the store closing.
+    /// One that is still asked for starts again once that ends (§12.3, §17.8,
+    /// §17.9).
     Held,
-    /// Whatever moved its bytes dropped it before it ended, as a pin's
-    /// caller does that drops the call.
-    Dropped,
 }
 
 pub struct UploadQueue {
@@ -8673,7 +8715,7 @@ pub enum UploadPhase {
     /// Storage holds its bytes; it waits for the rest of its move (§17.3).
     Stored,
     /// Not being sent, for this reason (§17.9).
-    Waiting(UploadWait),
+    Waiting(TransferWait),
     /// Its pending record names a failure only a person clears, or one that
     /// never clears: a file whose original is missing or changed, coven's
     /// copy failing its check, stored bytes lost or refused, a full account.
@@ -8681,8 +8723,9 @@ pub enum UploadPhase {
     Failed(PendingRecord),
 }
 
-/// What a queued upload waits for, the first that holds (§17.9).
-pub enum UploadWait {
+/// What a queued upload or download waits for, the first that holds (§17.8,
+/// §17.9).
+pub enum TransferWait {
     /// Sync isn't running (`start_sync`, `stop_sync`).
     NotSyncing,
     /// The provider asked every request to wait until then (§6.7).
@@ -8691,15 +8734,19 @@ pub enum UploadWait {
     /// comes (§5.4).
     Sync,
     /// The app paused uploads, and the file's reference trails
-    /// (`set_uploads_paused`, §17.4).
+    /// (`set_uploads_paused`, §17.4), or it paused downloads
+    /// (`set_downloads_paused`, §17.8).
     Paused,
+    /// The platform says that the device can't reach storage (§6.7).
+    Offline,
     /// The network is metered, or may be, since the platform stopped
     /// answering after opening (E5); the app moves files only on unmetered
     /// networks (`set_unmetered_only`, §17.9), and the file's reference
-    /// trails.
+    /// trails, or the download pins.
     Metered,
     /// A self-replacement of this member's keys pauses writes, and the
-    /// file's reference trails (§12.3).
+    /// file's reference trails, or the download brings files back to this
+    /// device (§12.3).
     KeysChanging,
     /// Its last attempt failed, and it retries then, or at the person's
     /// retry (§6.7).
@@ -8708,9 +8755,9 @@ pub enum UploadWait {
     Queued,
 }
 
-impl UploadWait {
-    /// The wait's kind, in snake case, as `coven_upload_phases.wait` holds
-    /// it (E4).
+impl TransferWait {
+    /// The wait's kind, in snake case, as `coven_upload_phases.wait` and
+    /// `coven_download_phases.wait` hold it (E4).
     pub fn kind(self) -> &'static str;
 }
 
@@ -8737,6 +8784,9 @@ pub enum DrainOutcome {
     Metered,
     /// Sync is stopped: no upload was tried (§17.4).
     NotSyncing,
+    /// The platform says that the device can't reach storage: no upload was
+    /// tried (§6.7).
+    Offline,
 }
 ```
 
@@ -8799,74 +8849,126 @@ while let Some(changes) = watch.next().await {
   taken by the file's id, the id a row's file reference column holds
   ([§17.2](coven.md#172-files-and-references)). A file never changes its
   bytes, so a reference taken while the file uploaded reads it from storage
-  once it is stored; reads, status and pins use the record as it now stands.
+  once it is stored; reads and status use the record as it now stands.
 - Coven reads a file from wherever it is: the user's original, coven's own
   copy, the cache, or storage ([§17](coven.md#17-files)). A file on another
-  device only can't be read here: reads, downloads and pins fail with
+  device only can't be read here: a read fails with
   `FileReadError::DeviceOnly`, and its status is `DeviceOnly`. A read of a
   file on this device only never fails with `DeviceOnly`, since this device
   keeps the file's bytes while its record keeps the file here
-  ([§17.11](coven.md#1711-what-a-device-keeps-about-files)). A pin of such a
-  file does fail with `DeviceOnly`, since a pin keeps only stored bytes
-  ([§17.8](coven.md#178-cache-and-pinning)). A file a bound
+  ([§17.11](coven.md#1711-what-a-device-keeps-about-files)). Asking to pin a
+  file on one device only, this one included, fails with `NotInCloud`, since a
+  pin keeps only stored bytes ([§17.8](coven.md#178-cache-and-pinning)). A file a bound
   reference names reaches other devices already stored, with the row naming
   it, so only its uploader sees it on one device only
   ([§17.4](coven.md#174-bound-and-trailing-references)).
 - A device caches a file when it reads it; nothing downloads a file because
-  its record arrived. Pinning keeps a stored file whole on the device
-  ([§17.8](coven.md#178-cache-and-pinning)): `prepare_pin` downloads, and a
-  write's `pin` step keeps what it prepared. While a prepare downloads a file,
-  `coven_downloading` lists it (E4).
-- `prepare_device_only` brings cloud files back to this device, into a folder
-  the person picks, reporting each file's bytes and the call's as they
-  download, and a write's `make_device_only` step switches them all to
-  device-only here ([§17.3](coven.md#173-staging-a-file)). The app reads
-  `coven_device_only_downloading` and `coven_device_only_placed` in a live
-  query to show each file's state, and takes byte progress from the call.
-  A copy leaves the placed view when the switch commits or its reservation
-  ends. A failure or a cancel before the switch removes everything the call made.
+  its record arrived. The app asks for a *download*
+  ([§17.8](coven.md#178-cache-and-pinning)), a group of files under a name it
+  gives: a write's `pin` step keeps stored files whole on the device, and its
+  `make_device_only` step brings cloud files back to this device, into a folder
+  the person picks ([§17.3](coven.md#173-staging-a-file)).
+- Coven does the rest, whenever sync is started, one download at a time in the
+  order asked, across restarts. It tries again what can clear by itself, waits
+  while the device is offline, and ends the download whole: one write pins each
+  of its files, or switches each to this device. The app starts nothing, keeps
+  nothing and retries nothing by itself. It shows what
+  `coven_download_phases` says (E4), takes bytes from the download watch, and
+  offers Retry on a download that has failed.
+- `set_downloads_paused`, `cancel_download`, `retry_download` and
+  `retry_failed_downloads` are steps of the app's write too, so its own rows
+  change with them. Cancelling removes what the download wrote.
 - On the computer that keeps the store, each stored file is there already, as the
   person's original or in the storage folder
   ([§20.3](coven.md#203-where-a-store-lives)). Reads and status use those, with
   no connection and no cache, and `coven_file_reads` gives the files as
-  `stored_here`. `prepare_pin`, `pin`, `prepare_device_only` and `move_to_cloud`
-  (E3) fail with `DbError::StoredHere`. `original_problems` lists the person's
-  originals that are missing, changed or unreadable.
+  `stored_here`. `pin`, `make_device_only` and `move_to_cloud` (E3) fail with
+  `DbError::StoredHere`. `original_problems` lists the person's originals that
+  are missing, changed or unreadable.
 
-Ana pins an album and one song cannot be downloaded. The song's reason is in
-`pending()`; pin progress still counts the files and bytes kept. There is no
-competing failure state in that progress. While the album's other songs
-download, `coven_downloading` names the ones in flight, and the download watch
-how far each has got: a song's bytes count only once it is kept whole, so pin
-progress alone would sit still until then. As each download ends, the watch
-says how. The song that can't be downloaded ends `Failed`, so an app that
-counts a song whole once its download ends `Finished` never counts it.
+Ana pins an album and storage has lost one song of it. The download fails: its
+row in `coven_download_phases` names the song, and its record in `pending()` says
+why. Nothing of the album is pinned. While the album downloads,
+`coven_downloading` names the songs in flight, and the download watch how far
+each has got: a song's bytes count in pin progress only once it is kept whole,
+so pin progress alone would sit still until then. As each song's transfer ends,
+the watch says how. The song that is lost ends `Failed`, so an app that
+counts a song whole once its transfer ends `Finished` never counts it.
 Without this, the app would see only that the song left `coven_downloading`,
-as a song whose whole copy waits for the pin's write does too.
+as a song whose whole copy waits for the download's last write does too.
 
 ```rust
 /// Plaintext bytes in a full file, write-part or snapshot chunk: 64 KiB.
 /// Re-exported from coven-format so app buffers use the same chunk size.
 pub const CHUNK_SIZE: usize = 64 * 1024;
 
-/// Stored files ready to be kept whole in one write (§17.8, E8): each
-/// file's whole copy, written and checked under a recorded name, or a
-/// checked whole copy already kept. It holds nothing close waits for:
-/// committed by no write, its copies are removed by the next write or open.
-pub struct PreparedPin { /* private fields */ }
+/// A download the app asked for: its row in `coven_downloads` (E4), by an id
+/// that no later download of this store gets.
+pub struct DownloadId(pub i64);
+
+/// What a download does with its files (§17.8).
+pub enum DownloadKind {
+    /// Keeps them whole on this device.
+    Pin,
+    /// Brings them back to this device, into a folder (§17.3).
+    Move,
+}
 
 impl CovenWrite<'_> {
-    /// Keeps a prepared pin's files whole on this device regardless of the
-    /// cache budget, which their bytes don't count toward, as a step of this
-    /// write (§4, §17.8): each whole copy
-    /// becomes the file's pinned cache entry, and each copy already kept
-    /// stays. A pin prepared in another open store, or in this one before
-    /// it closed, fails with `PreparedElsewhere`; a file whose record left
-    /// its stored bytes since with `NoLongerStored`, keeping nothing; and a
-    /// copy already kept that the app evicted or unpinned since, or a download
-    /// the app's unpin ended, with `PinChanged`, which preparing again
-    /// downloads.
-    pub fn pin(&self, prepared: PreparedPin) -> Result<(), DbError>;
+    /// Asks for stored files to be kept whole on this device, regardless of
+    /// the cache budget, which their bytes don't count toward, as the
+    /// download `download`, a name the app gives (§17.8). coven downloads
+    /// what each file lacks while sync is started and then pins them all in
+    /// one write, so none is pinned before the rest. The download waits in
+    /// `coven_download_phases` until then, across restarts, in the order
+    /// asked. Each file must be stored: one on one device only, this one
+    /// included while it uploads, fails with `NotInCloud`, one named twice
+    /// with `RepeatedFile`, and on the computer that keeps the store each
+    /// fails with `StoredHere`. Asking again under a name changes that
+    /// download at its place: a pin or a move that waits or failed becomes
+    /// this pin, and a queued one stays as it is.
+    pub fn pin(&self, download: &str, files: &[FileId]) -> Result<(), DbError>;
+
+    /// Asks for stored files to come back to this device only, as the
+    /// download `download`, a name the app gives (§17.3, §17.8). coven
+    /// downloads each to the path the app names for it below `folder`, which
+    /// the person picked, and then switches them all in one write, each copy
+    /// becoming the original this device records. Each name is written as one
+    /// rule, the same on every platform, makes it valid on any volume. The
+    /// download waits as `pin`'s does and goes on from the bytes its copies
+    /// have; one that fails or is cancelled removes its copies, and the folders
+    /// it made for them. Each file must be stored, in a user namespace
+    /// (`NotInCloud`, `NamespaceKind`), and the member must be in its audience
+    /// and may change every row that references it (`NotInCircle`, `NotOwner`,
+    /// `NotAdmin`). Asking again under a name changes that download at its
+    /// place: a pin, or a move that waits or failed, becomes this move, and a
+    /// queued move stays as it is. Each run takes one place of the app's
+    /// `FileBudget` (E1) before it reads or makes anything, and reads each file
+    /// in it in turn; its copies' writers are outside the budget.
+    pub fn make_device_only(
+        &self,
+        download: &str,
+        folder: &Path,
+        files: Vec<(FileId, RelativePath)>,
+    ) -> Result<(), DbError>;
+
+    /// Cancels the download `download`, and returns whether there was one
+    /// (§17.8). The bytes it downloaded go, and for a move its copies and the
+    /// folders it made.
+    pub fn cancel_download(&self, download: &str) -> Result<bool, DbError>;
+
+    /// Tries the download `download` again, when it failed or waits, from the
+    /// bytes it has (§17.8). Returns whether it did either.
+    pub fn retry_download(&self, download: &str) -> Result<bool, DbError>;
+
+    /// Tries each download that failed again (§17.8).
+    pub fn retry_failed_downloads(&self) -> Result<(), DbError>;
+
+    /// Pauses the downloads the app asked for, or resumes them (§17.8). The
+    /// running one stops at once, keeping its bytes and its place; the setting
+    /// persists. The files that a switch to the cloud asked this device to
+    /// keep go on.
+    pub fn set_downloads_paused(&self, paused: bool) -> Result<(), DbError>;
 
     /// Stops keeping files and removes their copies from this device, as a
     /// step of this write (§4, §17.8): every cache entry of each file's
@@ -8974,75 +9076,21 @@ impl CovenHandle {
     /// the watch was made or last returned, and `false` once the store closes.
     pub fn watch_original_problems(&self) -> OriginalProblemWatch;
 
-    /// Downloads cloud files to the paths named under `folder`, for a write
-    /// to switch them all to device-only on this device with
-    /// `CovenWrite::make_device_only`, each copy becoming the original this
-    /// device records (§17.3). Each download checks the content hash, and
-    /// each copy is written under a temporary name in its final folder and
-    /// renamed once synced. The member must be in each file's audience and
-    /// may change every row referencing it (`NotInCircle` for a member who
-    /// left the file's circle, `NotOwner`, `NotAdmin`); a file of a circle the member was
-    /// never in has no record here (`FileAbsent`). Only cloud files of user
-    /// namespaces qualify (`NotInCloud`, `NamespaceKind`). Each name is
-    /// written as one rule, the same on every platform, makes it valid on
-    /// any volume. A path through a symbolic link below the folder, where
-    /// something is already, or naming what another path of the call names
-    /// once written, case and Unicode form aside, is refused before anything
-    /// downloads. `on_progress` is called on this task with each file's
-    /// download, at most a few times a second (`DeviceOnlyStep`). Until it
-    /// returns, `cancel` stops the call; a failure, a panic in a download
-    /// among them, or a cancel removes every copy and folder it made before
-    /// it returns. A dropped call stops waiting at once; a step already
-    /// under way, making a folder, creating a copy, writing its bytes or
-    /// renaming it to its path, finishes with its record, and closing the
-    /// store waits for it. The store's next write after it removes what the
-    /// call made. The call waits once for one place of the app's `FileBudget`
-    /// (E1), before it reads or makes anything, and reads each file in it in
-    /// turn; its copies' writers are outside the budget.
-    pub async fn prepare_device_only(
-        &self,
-        folder: &Path,
-        files: Vec<(FileId, RelativePath)>,
-        cancel: &watch::Receiver<bool>,
-        on_progress: impl Fn(Progress<DeviceOnlyStep>),
-    ) -> Result<PreparedDeviceOnly, DeviceOnlyError>;
-
-    /// `prepare_device_only`, then `CovenWrite::make_device_only` in a write
-    /// of its own. A write that fails removes the copies.
+    /// `CovenWrite::make_device_only`, in a write of its own.
     pub async fn make_device_only(
         &self,
+        download: &str,
         folder: &Path,
         files: Vec<(FileId, RelativePath)>,
-        cancel: &watch::Receiver<bool>,
-        on_progress: impl Fn(Progress<DeviceOnlyStep>),
-    ) -> Result<(), DeviceOnlyError>;
+    ) -> CovenResult<()>;
 
-    /// Prepares keeping stored files whole on this device regardless of the
-    /// cache budget, which pinned bytes don't count toward (§17.8): downloads what each lacks, up to the download
-    /// limit at once, into a whole copy checked against its content hash,
-    /// or notes a checked whole copy already kept, and pins nothing. A write
-    /// keeps them with `CovenWrite::pin`. A file only on one device, this
-    /// one included while it uploads, is refused with
-    /// `FileReadError::DeviceOnly`, and one whose record goes, or leaves its
-    /// stored bytes, while it downloads keeps nothing. A failed download is
-    /// the stored bytes' pending record; one that succeeds clears it. The
-    /// bytes of each download in flight are on
-    /// subscribe_download_transfers(). A file staged or moved to be kept
-    /// here needs no call: the write switching it to the cloud pins it, and
-    /// coven makes that pin itself. While the network is metered and the
-    /// app moves files only on unmetered networks (E7), it waits before each
-    /// request to storage until that ends; dropping it cancels. While a
-    /// storage connection is coming it waits for it too, before it asks for
-    /// bytes, and fails with `NoStorage` when the attempt ends without one
-    /// (§17.7). A prepare
-    /// that stops, dropped or ended by a crash, keeps the bytes it
-    /// downloaded of each file, apart from the cache, and the next prepare
-    /// of the file continues from them; the app's unpin of the file ends
-    /// them, and a prepare it ends fails with `PinChanged`.
-    pub async fn prepare_pin(&self, files: &[FileRef]) -> Result<PreparedPin, FileReadError>;
+    /// `CovenWrite::pin`, in a write of its own.
+    pub async fn pin(&self, download: &str, files: &[FileId]) -> CovenResult<()>;
 
-    /// `prepare_pin`, then `CovenWrite::pin` in a write of its own.
-    pub async fn pin(&self, files: &[FileRef]) -> Result<(), FileReadError>;
+    /// Hears each download that finishes or fails from now on, once, as it
+    /// does (§17.8). Nothing of it is stored: what waits or failed is in
+    /// `coven_download_phases`. A closed handle fails with `StoreClosed`.
+    pub fn subscribe_download_ends(&self) -> Result<DownloadEnds, DbError>;
 
     /// Verified cache coverage for these fixed references, in one snapshot.
     pub async fn pin_progress(&self, files: Vec<FileRef>) -> CovenResult<PinProgress>;
@@ -9050,8 +9098,8 @@ impl CovenHandle {
     /// The same pre-built cache query with the same fixed references.
     pub fn subscribe_pin_progress(&self, files: Vec<FileRef>) -> LiveQuery<PinProgress>;
 
-    /// How far each file this process is downloading to keep whole has got,
-    /// by file, for a pin: every one being downloaded first,
+    /// How far each file this process is downloading whole has got, by file,
+    /// for a pin or a move to this device: every one being downloaded first,
     /// then each change as its bytes arrive, until the store closes. The
     /// files are the ones `coven_downloading` lists (E4); the watch is the
     /// one E7 describes.
@@ -9095,6 +9143,36 @@ impl CovenHandle {
     /// file updates when coven last read it, and the query does not run
     /// again for that.
     pub fn subscribe_local_bytes(&self) -> LiveQuery<LocalBytes, CovenError>;
+}
+
+/// The downloads that end from the subscription on.
+pub struct DownloadEnds { /* private fields */ }
+
+impl DownloadEnds {
+    /// The next download to end; `None` once the store has closed.
+    pub async fn next(&mut self) -> Option<DownloadEnd>;
+}
+
+/// A download that ended (§17.8), told once as it ends. A cancelled one tells
+/// nothing: the app ended it.
+pub struct DownloadEnd {
+    /// The app's name for the download.
+    pub name: String,
+    /// Whether it pinned its files or moved them to this device.
+    pub kind: DownloadKind,
+    /// Its files, in the order the app named them.
+    pub files: Vec<FileId>,
+    /// How it ended.
+    pub end: DownloadEnded,
+}
+
+/// How a download ended.
+pub enum DownloadEnded {
+    /// Each of its files is pinned, or is on this device only.
+    Finished,
+    /// It failed for what trying again can't clear, as the record says. It
+    /// stays in the queue until the app retries or cancels it.
+    Failed(PendingRecord),
 }
 
 /// A person's original that the computer keeping the store can't serve (§20.3).
@@ -9201,85 +9279,6 @@ pub enum RelativePathError {
     Empty,
 }
 
-/// Why a copy can't go where the app named it (§17.3).
-pub enum CopyPathError {
-    /// The folder isn't an absolute path to a folder, or a path below it
-    /// passes through something that isn't a folder.
-    NotAFolder(PathBuf),
-    /// A path below the folder passes through a symbolic link.
-    Link(PathBuf),
-    /// Something is at a file's path already.
-    Exists(PathBuf),
-    /// Two paths of the call are one path once each name is made valid
-    /// (§17.3), or differ only in case or Unicode form, which the default
-    /// macOS and Windows volumes hold as one name; refused on every volume.
-    /// Each is the path as the app named it, up to the name that clashes.
-    Clash { path: RelativePath, other: RelativePath },
-    /// The folder's path isn't valid Unicode.
-    NotUnicode(PathBuf),
-    /// Inspecting a path failed.
-    File(FileError),
-    /// Inspecting the paths panicked on the blocking pool: a bug (E15).
-    Bug(Bug),
-}
-
-/// Cloud files downloaded to copies in the person's folder, ready for one
-/// write to make them device-only here (§17.3, E8). It holds nothing close
-/// waits for. Committed by no write, its copies go with the store's next
-/// write or open once it drops.
-pub struct PreparedDeviceOnly { /* private fields */ }
-
-impl PreparedDeviceOnly {
-    /// Removes the copies, and the folders made for them, now. A failed
-    /// removal keeps its record, and the next open removes it.
-    pub async fn abandon(self) -> Result<(), DbError>;
-}
-
-/// A step of preparing files to be made device-only (§17.3), which a host
-/// draws a bar for: one step for each file downloaded, in order. Done and
-/// total count the file's bytes; done plus `before`, out of `all`, is how
-/// far the whole call has come.
-pub enum DeviceOnlyStep {
-    /// Downloading one file to its copy.
-    Downloading { file: FileId, before: u64, all: u64 },
-}
-
-impl CovenWrite<'_> {
-    /// Makes a prepared call's files device-only on this device, each
-    /// switched to its copy, which becomes the original this device records,
-    /// as a step of this write (§4, §17.3). Each must still be one this
-    /// device may make device-only, and still stored where its copy came
-    /// from (`NotInCloud`); copies prepared in another open store, or in
-    /// this one before it closed, fail with `PreparedElsewhere`. A write
-    /// that also removes such a file's last reference fails with
-    /// `DeviceOnlyUnreferenced`. A write that fails removes the copies.
-    pub fn make_device_only(&self, prepared: PreparedDeviceOnly) -> Result<(), DbError>;
-}
-
-/// Why no file of a call was made device-only (§17.3). Whatever the call
-/// made is removed before it returns, or, if that failed too, at the next
-/// open.
-pub enum DeviceOnlyError {
-    /// The call names one file twice.
-    RepeatedFile { file: FileId },
-    /// A copy can't go where the app named it.
-    Path(CopyPathError),
-    /// This device may not make a file device-only, or the write failed:
-    /// `FileAbsent`, `NotInCloud`, `NamespaceKind`, `NotInCircle`,
-    /// `NotOwner`, `NotAdmin`, `CopyPathTaken`, or the database failing.
-    Database(DbError),
-    /// Downloading a file failed.
-    Download { file: FileId, error: FileReadError },
-    /// Writing a folder or a copy failed.
-    Disk(FileError),
-    /// The app cancelled the call before its files switched.
-    Cancelled,
-    /// Removing what the call made failed too; the next open removes it.
-    Cleanup { error: Box<DeviceOnlyError>, cleanup: DbError },
-    /// The call's work panicked: a bug (E15).
-    Bug(Bug),
-}
-
 /// A stored file's fixed location: the uploader and the stored object's id,
 /// with the file's key, which diagnostics never show.
 pub struct FileLocation { /* private fields */ }
@@ -9318,6 +9317,9 @@ pub enum FileMissingReason {
     /// original, and can't read it now (§20.3). The file is available again
     /// once the original is back as it was.
     Original(OriginalProblem),
+    /// A download's file is no longer in storage: its record went, or a device
+    /// switched it to itself (§17.3, §17.8).
+    NotStored,
 }
 
 impl<M: FilesMode> FileStream<M> {
@@ -9380,12 +9382,9 @@ pub enum FileReadError {
     /// and that computer can't read it now (§20.3): `device` staged it. Its
     /// pending reason is `FileUnavailable(Original)`.
     OriginalUnavailable { id: String, device: DeviceId, problem: OriginalProblem },
-    /// The file is only on one device, and nothing waits for it (§17.2). A
-    /// read, a download of `prepare_device_only` among them, returns it only
-    /// for a file on another device, since this device keeps the bytes of
-    /// each file whose record keeps it here (§17.7, §17.11). A pin returns it
-    /// for a file on any one device, this one included while the file
-    /// uploads, since a pin keeps only stored bytes (§17.8).
+    /// The file is only on another device, and nothing waits for it (§17.2).
+    /// This device keeps the bytes of each file whose record keeps it here
+    /// (§17.7, §17.11).
     DeviceOnly { file: FileId, device: DeviceId },
     /// A user-provided file is gone from its recorded path.
     UserFileMissing { id: String, path: PathBuf },
@@ -9417,27 +9416,19 @@ pub enum FileReadError {
 }
 ```
 
-Making an album local again, into the folder the person picked:
+Making an album local again, into the folder the person picked. The album's id
+names the download, and the app's Cancel and Retry find it by that:
 
 ```rust
-let (_stop, cancel) = watch::channel(false);
 let files = tracks
     .iter()
     .map(|track| Ok((track.file, RelativePath::new([album.as_str(), track.name.as_str()])?)))
     .collect::<Result<Vec<_>, RelativePathError>>()?;
-let prepared = match handle
-    .prepare_device_only(&music_folder, files, &cancel, |progress| show_bar(&album, progress))
-    .await
-{
-    Ok(prepared) => prepared,
-    Err(DeviceOnlyError::Path(CopyPathError::Exists(path))) => return ask_to_move(&path),
-    Err(error) => return Err(error.into()),
-};
-let local = album.id.clone();
+let download = album.id.clone();
 handle
     .write(move |sql| {
-        sql.make_device_only(prepared)?;
-        sql.execute("UPDATE albums SET local_here = 1 WHERE id = ?1", [&local])?;
+        sql.make_device_only(&download, &music_folder, files)?;
+        sql.execute("UPDATE albums SET wanted_here = 1 WHERE id = ?1", [&download])?;
         Ok::<_, CovenError>(())
     })
     .await?;
@@ -12478,10 +12469,10 @@ for file work, and a `Bug` variant of each error that has a `Shutdown` one.
   connection's passes while they work. A panic in that work fails the call
   with the bug and lets the passes run again, as a failure does. Unwound,
   it would leave sync held until the store closes.
-- A panic in one of `prepare_device_only`'s downloads fails the call with
-  `DeviceOnlyError::Bug`, and the call removes every copy and folder it
-  made before it returns, as after any failure. Unwound, it would leave
-  them on disk until the store's next write.
+- A panic in one run of a download makes that download wait for its next try,
+  with `Failed(LocalFailure::Bug)` in its record, and the sink hears the bug.
+  Unwound, it would end the download worker, and with it every other download
+  until the store reopens.
 
 An error that keeps another failure takes the bug that failure carries as
 its own `Bug`, never under a disk, lock, storage or custody label, so the
@@ -12494,8 +12485,8 @@ call's own error says it was a bug.
   for a provider request's local work.
 - Each error that keeps one of those, or another call's error, does the
   same: `DbError`, `IdentityError`, `SettingsError`, `CovenError`,
-  `SyncError`, `StorageSetupError`, `FileReadError`, `CopyPathError`,
-  `DeviceOnlyError`, `BootstrapDirectoryError`, `BootstrapError`,
+  `SyncError`, `StorageSetupError`, `FileReadError`,
+  `BootstrapDirectoryError`, `BootstrapError`,
   `StoreCreationError`, `StoreDeletionError`, `StoreKeyUnlockError`,
   `UseAccessKeyError` and `ReadOnlyOpenError`.
 - `CovenError` keeps a database call's bug as
@@ -12596,7 +12587,7 @@ forever.
 - Coven's file work runs the same way: listing the stores and their
   recorded deletions, taking a store's lock, each write and sync of a
   staged or cache file, flushing a commit's batch of files, the folder work
-  of `prepare_device_only`'s copies, and removing a replaced installation.
+  of the copies of a move to this device, and removing a replaced installation.
   A caller still waiting gets `FileError::Bug`, or the error that keeps it;
   once none is, the bug goes to the sink.
 - So does the keychain and custody work of coven's other calls: listing

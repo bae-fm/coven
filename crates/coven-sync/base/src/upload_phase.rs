@@ -1,15 +1,21 @@
-//! What each upload in the queue is doing (§17.9, api.md E7), computed from the
-//! facts the sync state reads, as `Upload.phase` of the Lean model in
-//! `spec/proofs/io/CovenIO/Transfers.lean` computes it. The state names bound
+//! What each upload and each download is doing (§17.8, §17.9, api.md E7, E8),
+//! computed from the facts the sync state reads, as `Upload.phase` and
+//! `Download.phase` of the Lean model in
+//! `spec/proofs/io/CovenIO/Transfers.lean` compute it. The state names bound
 //! uploads only; every upload, a trailing one included, has this phase, which
 //! an app shows where files are. `uploads()` gives it, and the
 //! `coven_upload_phases` view shows it through `_coven_upload_phase`
-//! (`upload_phase_row`), so an app's live query reads the same phase.
+//! (`upload_phase_row`), so an app's live query reads the same phase. Downloads
+//! have `coven_download_phases`, through `_coven_download_phase`
+//! (`download_phase_row`).
 
 use crate::sync_status::{Facts, Progress, Upload};
 use crate::PendingReason;
 use crate::{PendingRecord, SyncWait};
-use coven_database::{DbError, TransferHolds, UploadPhaseFacts, UploadPhaseRow};
+use coven_database::{
+    DbError, DownloadKind, DownloadPhaseFacts, DownloadPhaseRow, DownloadState, TransferHolds,
+    UploadPhaseFacts, UploadPhaseRow,
+};
 use std::time::SystemTime;
 
 /// What a queued upload is doing, bound and trailing alike: the sync state
@@ -23,16 +29,17 @@ pub enum UploadPhase {
     /// Storage holds its bytes; it waits for the rest of its move (§17.3).
     Stored,
     /// Not being sent, for this reason.
-    Waiting(UploadWait),
+    Waiting(TransferWait),
     /// Its pending record names a failure only a person clears, or one that
     /// never clears: a file whose original is missing or changed, coven's
     /// copy failing its check, stored bytes lost or refused, a full account.
     Failed(PendingRecord),
 }
 
-/// What a queued upload waits for, the first that holds (§17.9).
+/// What a queued upload or download waits for, the first that holds (§17.8,
+/// §17.9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UploadWait {
+pub enum TransferWait {
     /// Sync isn't running (`start_sync`, `stop_sync`).
     NotSyncing,
     /// The provider asked every request to wait until then (§6.7).
@@ -43,15 +50,19 @@ pub enum UploadWait {
     /// A slot can't apply yet, so no transfer goes out until it does (§5.4).
     Sync,
     /// The app paused uploads, and the file's reference trails
-    /// (`set_uploads_paused`, §17.4).
+    /// (`set_uploads_paused`, §17.4), or it paused downloads
+    /// (`set_downloads_paused`, §17.8).
     Paused,
+    /// The platform says that the device can't reach storage (§6.7).
+    Offline,
     /// The network is metered, or may be, since the platform stopped
     /// answering after opening (E5); the app moves files only on unmetered
     /// networks (`set_unmetered_only`, §17.9), and the file's reference
-    /// trails.
+    /// trails, or the download pins.
     Metered,
     /// A self-replacement of this member's keys pauses writes, and the
-    /// file's reference trails (§12.3).
+    /// file's reference trails, or the download brings files back to this
+    /// device (§12.3).
     KeysChanging,
     /// Its last attempt failed, and it retries then, or at the person's
     /// retry (§6.7).
@@ -63,15 +74,16 @@ pub enum UploadWait {
     Queued,
 }
 
-impl UploadWait {
-    /// The wait's kind, in snake case, as `coven_upload_phases.wait` holds
-    /// it.
+impl TransferWait {
+    /// The wait's kind, in snake case, as `coven_upload_phases.wait` and
+    /// `coven_download_phases.wait` hold it.
     pub fn kind(self) -> &'static str {
         match self {
             Self::NotSyncing => "not_syncing",
             Self::CoolingDown { .. } => "cooling_down",
             Self::Sync => "sync",
             Self::Paused => "paused",
+            Self::Offline => "offline",
             Self::Metered => "metered",
             Self::KeysChanging => "keys_changing",
             Self::Retrying { .. } => "retrying",
@@ -105,14 +117,14 @@ pub fn held_on_metered(bound: bool) -> bool {
 }
 
 impl SyncWait {
-    /// What the same hold shows as an upload's wait: only what holds every
+    /// What the same hold shows as a transfer's wait: only what holds every
     /// transfer, the pass's, each upload's and a queued write's alike,
-    /// holds an upload as well (the model's `Facts.heldAll`).
-    fn held_transfers(self) -> Option<UploadWait> {
+    /// holds one as well (the model's `Facts.heldAll`).
+    fn held_transfers(self) -> Option<TransferWait> {
         match self {
-            Self::NotSyncing => Some(UploadWait::NotSyncing),
-            Self::CoolingDown { until } => Some(UploadWait::CoolingDown { until }),
-            Self::KeyCopy { .. } | Self::Snapshot { .. } => Some(UploadWait::Sync),
+            Self::NotSyncing => Some(TransferWait::NotSyncing),
+            Self::CoolingDown { until } => Some(TransferWait::CoolingDown { until }),
+            Self::KeyCopy { .. } | Self::Snapshot { .. } => Some(TransferWait::Sync),
             Self::Retrying { .. } => None,
         }
     }
@@ -137,18 +149,19 @@ impl Facts {
 enum Phase<R> {
     Uploading,
     Stored,
-    Waiting(UploadWait),
+    Waiting(TransferWait),
     Failed(R),
 }
 
 /// What one upload in the queue is doing, a trailing one's included (the
 /// model's `Upload.phase`): sending, stored, failed once its record names a
 /// state, else waiting for the first that holds. What holds every transfer
-/// (`held_all`) comes first, then what holds a trailing upload only
-/// (`holds`: the pause, the network, a self-replacement's write pause),
-/// then its backoff, then its turn. The network comes before the backoff,
-/// since an upload whose backoff ends still can't go out on a metered
-/// network. `record_of` gives the pending record of what the upload keeps as `R`.
+/// (`held_all`) comes first, then the pause, which holds a trailing upload
+/// only, then the device being offline, then what else holds a trailing upload
+/// only (a metered network and a self-replacement's write pause), then its
+/// backoff, then its turn. The network comes before the backoff, since an
+/// upload whose backoff ends still can't go out on a network it may not use.
+/// `record_of` gives the pending record of what the upload keeps as `R`.
 fn upload_phase<'a, R>(
     held_all: Option<SyncWait>,
     holds: &TransferHolds,
@@ -167,15 +180,17 @@ fn upload_phase<'a, R>(
             Phase::Waiting(if let Some(held) = held_all.and_then(SyncWait::held_transfers) {
                 held
             } else if holds.paused && !upload.bound {
-                UploadWait::Paused
+                TransferWait::Paused
+            } else if holds.offline {
+                TransferWait::Offline
             } else if holds.unmetered_only && holds.metered && held_on_metered(upload.bound) {
-                UploadWait::Metered
+                TransferWait::Metered
             } else if holds.keys_changing && !upload.bound {
-                UploadWait::KeysChanging
+                TransferWait::KeysChanging
             } else if let Some(at) = upload.retry_at {
-                UploadWait::Retrying { at }
+                TransferWait::Retrying { at }
             } else {
-                UploadWait::Queued
+                TransferWait::Queued
             })
         }
     }
@@ -211,13 +226,68 @@ fn upload_phase_row(facts: UploadPhaseFacts<PendingRecord>) -> Result<UploadPhas
     })
 }
 
-/// `_coven_sync_state` and `_coven_upload_phase`, the functions
-/// `coven_sync_state` and `coven_upload_phases` call, for the database to
-/// register on every connection: the state and each upload's phase computed
-/// in this crate's Rust code, so that it stays the one definition the Lean
-/// model checks while an app's screen reads them in SQL (§17.9, §19.1).
+/// Whether the setting to move files only on unmetered networks holds a
+/// download of `kind` on a metered network: a pin, as it holds a trailing
+/// upload. The person asked for a move to this device now, and it runs.
+pub fn download_held_on_metered(kind: DownloadKind) -> bool {
+    kind == DownloadKind::Pin
+}
+
+/// Whether a self-replacement of this member's keys holds a download of
+/// `kind`: a move to this device, whose last write would fail (§12.3). A pin
+/// writes nothing the store shares.
+pub fn download_held_by_keys(kind: DownloadKind) -> bool {
+    kind == DownloadKind::Move
+}
+
+/// One download's phase as `coven_download_phases` shows it (the model's
+/// `Download.phase`): running, then what its last try left when that isn't a
+/// wait, then the first wait that holds, in the order of an upload's.
+fn download_phase_row(facts: DownloadPhaseFacts) -> Result<DownloadPhaseRow, DbError> {
+    if facts.running {
+        return Ok(DownloadPhaseRow::Downloading);
+    }
+    let left = || facts.pending.ok_or(DbError::DamagedDatabase);
+    match facts.state {
+        DownloadState::Failed => return Ok(DownloadPhaseRow::Failed(left()?)),
+        DownloadState::OriginalUnavailable => {
+            return Ok(DownloadPhaseRow::OriginalUnavailable(left()?))
+        }
+        DownloadState::Queued | DownloadState::Retrying => {}
+    }
+    let last = crate::sync_status::last_pass(facts.last_pass)?;
+    let held_all = crate::sync_status::held_all(facts.sync, last.as_ref());
+    let holds = &facts.holds;
+    let wait = if let Some(held) = held_all.and_then(SyncWait::held_transfers) {
+        held
+    } else if holds.paused {
+        TransferWait::Paused
+    } else if holds.offline {
+        TransferWait::Offline
+    } else if holds.unmetered_only && holds.metered && download_held_on_metered(facts.kind) {
+        TransferWait::Metered
+    } else if holds.keys_changing && download_held_by_keys(facts.kind) {
+        TransferWait::KeysChanging
+    } else if let Some(at) = facts.retry_at {
+        TransferWait::Retrying { at }
+    } else {
+        TransferWait::Queued
+    };
+    Ok(DownloadPhaseRow::Waiting(wait.kind()))
+}
+
+/// `_coven_sync_state`, `_coven_upload_phase` and `_coven_download_phase`, the
+/// functions `coven_sync_state`, `coven_upload_phases` and
+/// `coven_download_phases` call, for the database to register on every
+/// connection: the state and each transfer's phase computed in this crate's
+/// Rust code, so that it stays the one definition the Lean model checks while
+/// an app's screen reads them in SQL (§17.8, §17.9, §19.1).
 pub fn sync_functions() -> coven_database::SyncFunctions {
-    coven_database::SyncFunctions::new(crate::sync_status::SyncStatus::row, upload_phase_row)
+    coven_database::SyncFunctions::new(
+        crate::sync_status::SyncStatus::row,
+        upload_phase_row,
+        download_phase_row,
+    )
 }
 
 #[cfg(test)]

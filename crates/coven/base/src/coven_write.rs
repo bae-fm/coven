@@ -122,8 +122,8 @@ impl<'write> CovenWrite<'write> {
 
     /// Moves files only on unmetered networks, or on any (§17.9). While the
     /// network is metered, trailing uploads start no more and stop between
-    /// confirmed parts, and pins' downloads wait before their next request
-    /// to storage; bound uploads and reads run on. The setting persists, on
+    /// confirmed parts, and a pin's download stops and waits; bound uploads,
+    /// moves to this device and reads run on. The setting persists, on
     /// this device only. A retry asked after the write returns is never
     /// answered from the setting it replaced.
     pub fn set_unmetered_only(&self, unmetered_only: bool) -> Result<(), DbError> {
@@ -142,29 +142,67 @@ impl<'write> CovenWrite<'write> {
         self.sql.dismiss_lost_values(values)
     }
 
-    /// Keeps a prepared pin's files whole on this device, regardless of the
-    /// cache budget, which their bytes don't count toward (§17.8): each whole copy becomes the file's pinned cache
-    /// entry, and each copy already kept stays, all in this write.
-    /// Files prepared in another open store, or in this one before it
-    /// closed, fail with `PreparedElsewhere`; a file whose record left its
-    /// stored bytes since with `NoLongerStored`; and a copy already kept
-    /// that was evicted or unpinned since with `PinChanged`, which preparing again
-    /// downloads.
-    pub fn pin(&self, prepared: PreparedPin) -> Result<(), DbError> {
-        self.sql.pin(prepared)
+    /// Asks for stored files to be kept whole on this device, regardless of
+    /// the cache budget, which their bytes don't count toward, as the
+    /// download `download`, a name the app gives (§17.8). coven downloads
+    /// what each file lacks while sync is started and then pins them all in
+    /// one write, so none is pinned before the rest. The download waits in
+    /// `coven_download_phases` until then, across restarts, in the order
+    /// asked. Each file must be stored: one on one device only, this one
+    /// included while it uploads, fails with `NotInCloud`, one named twice
+    /// with `RepeatedFile`, and on the computer that keeps the store each
+    /// fails with `StoredHere`. Asking again under a name changes that
+    /// download at its place: a pin or a move that waits or failed becomes
+    /// this pin, and a queued one stays as it is.
+    pub fn pin(&self, download: &str, files: &[FileId]) -> Result<(), DbError> {
+        self.sql.ask_download(download, &DownloadWork::Pin(files.to_vec()))
     }
 
-    /// Makes a prepared call's files device-only on this device, each
-    /// switched to its copy, which becomes the original this device
-    /// records, in this write (§17.3). Each must still be one this device
-    /// may make device-only, and still stored where its copy came from
-    /// (`NotInCloud`); copies prepared in another open store, or in this one
-    /// before it closed, fail with `PreparedElsewhere`. A write that also
-    /// removes such a file's last reference fails with
-    /// `DeviceOnlyUnreferenced`. A write that fails leaves the copies
-    /// unswitched, and they are removed once it has.
-    pub fn make_device_only(&self, prepared: PreparedDeviceOnly) -> Result<(), DbError> {
-        self.sql.make_device_only(prepared)
+    /// Asks for stored files to come back to this device only, as the
+    /// download `download`, a name the app gives (§17.3, §17.8). coven
+    /// downloads each to the path the app names for it below `folder`, which
+    /// the person picked, and then switches them all in one write, each copy
+    /// becoming the original this device records. The download waits as
+    /// `pin`'s does and goes on from the bytes its copies have; one that fails
+    /// or is cancelled removes its copies, and the folders it made for them.
+    /// Each file must be stored (`NotInCloud`), and the member must be in its
+    /// audience and may change every row that references it. Asking again under
+    /// a name changes that download at its place: a pin, or a move that waits or
+    /// failed, becomes this move, and a queued move stays as it is.
+    pub fn make_device_only(
+        &self,
+        download: &str,
+        folder: &std::path::Path,
+        files: Vec<(FileId, RelativePath)>,
+    ) -> Result<(), DbError> {
+        let work = DownloadWork::Move { folder: folder.to_owned(), files };
+        self.sql.ask_download(download, &work)
+    }
+
+    /// Cancels the download `download`, and returns whether there was one
+    /// (§17.8). The bytes it downloaded go, and for a move its copies and the
+    /// folders it made.
+    pub fn cancel_download(&self, download: &str) -> Result<bool, DbError> {
+        self.sql.cancel_download(download)
+    }
+
+    /// Tries the download `download` again, when it failed or waits, from the
+    /// bytes it has (§17.8). Returns whether it did either.
+    pub fn retry_download(&self, download: &str) -> Result<bool, DbError> {
+        self.files.retry_download(&self.sql, download)
+    }
+
+    /// Tries each download that failed again (§17.8).
+    pub fn retry_failed_downloads(&self) -> Result<(), DbError> {
+        self.files.retry_failed_downloads(&self.sql)
+    }
+
+    /// Pauses the downloads the app asked for, or resumes them (§17.8). The
+    /// running one stops at once, keeping its bytes and its place; the setting
+    /// persists. The files that a switch to the cloud asked this device to
+    /// keep go on.
+    pub fn set_downloads_paused(&self, paused: bool) -> Result<(), DbError> {
+        self.sql.set_downloads_paused(paused)
     }
 
     /// Makes an operation's retry or undo due now, from its recorded

@@ -5,7 +5,7 @@ use crate::sync_status::tests::{
 };
 use crate::{
     FileMissingReason, KeyHolder, LocalFailure, PendingReason, PendingRecord, PendingSubject,
-    Prerequisite, SyncStatus, UploadPhase, UploadWait,
+    Prerequisite, SyncStatus, TransferWait, UploadPhase,
 };
 use coven_foundation::id_source::KeyId;
 use coven_merge::{slot, Audience};
@@ -479,7 +479,7 @@ fn a_blocked_slot_names_its_wait() {
     };
     assert_eq!(
         held.upload_phase(&UNHELD, &held.uploads[0]),
-        UploadPhase::Waiting(UploadWait::Sync)
+        UploadPhase::Waiting(TransferWait::Sync)
     );
 }
 

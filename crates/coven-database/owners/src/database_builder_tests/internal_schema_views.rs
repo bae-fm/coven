@@ -11,8 +11,11 @@ fn notes() -> Vec<SyncedTable> {
 
 const NOTES: &str = "CREATE TABLE notes(id TEXT NOT NULL PRIMARY KEY, title TEXT NOT NULL)";
 
-const VIEWS: [&str; 22] = [
+const VIEWS: [&str; 24] = [
     "coven_upload_pause",
+    "coven_download_pause",
+    "coven_downloads",
+    "coven_transfers",
     "coven_cache_bytes",
     "coven_library_bytes",
     "coven_archive_bytes",
@@ -20,7 +23,6 @@ const VIEWS: [&str; 22] = [
     "coven_upload_queue",
     "coven_sending",
     "coven_downloading",
-    "coven_device_only_downloading",
     "coven_device_only_placed",
     "coven_pins",
     "coven_pin_requests",
@@ -58,12 +60,12 @@ async fn the_app_reads_coven_views_but_not_covens_tables() {
         .await
         .unwrap();
     for view in VIEWS {
-        // The pause view always holds its one row, and the library's table
+        // Each pause view always holds its one row, and the library's table
         // holds a row for each part of the store's own files: the database,
         // the input database, coven's copies, the captured bodies and the
         // storage folder.
         let expected = match view {
-            "coven_upload_pause" => 1,
+            "coven_upload_pause" | "coven_download_pause" => 1,
             "coven_library_bytes" => 5,
             _ => 0,
         };
@@ -108,8 +110,8 @@ async fn the_app_reads_coven_views_but_not_covens_tables() {
         "SELECT count(*) FROM _coven_members",
         "SELECT * FROM coven_uploads JOIN _coven_pending",
         // The tables of what coven keeps in memory.
-        "SELECT * FROM _coven_copy_downloads",
-        "SELECT * FROM _coven_reserved_copies",
+        "SELECT * FROM _coven_sending",
+        "SELECT * FROM _coven_running_download",
     ] {
         let error =
             db.read(move |sql| Ok(sql.query(statement, [], |_| Ok(()))?)).await.unwrap_err();

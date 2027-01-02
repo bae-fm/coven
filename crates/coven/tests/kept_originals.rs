@@ -178,9 +178,9 @@ impl Away {
 }
 
 /// Ana's original goes away while her phone asks for it. The phone's status
-/// and its pin say why at once, and the pin's record keeps the reason. The
-/// Mac lists the original. Once the original is back as it was, the phone's
-/// next pin succeeds and the Mac's next check empties the list.
+/// says why at once, and its pin waits with a record that does. The Mac lists
+/// the original. Once the original is back as it was, the pin finishes when
+/// its next try comes, and the Mac's next check empties the list.
 async fn an_original_goes_away_and_comes_back(away: Away) {
     let (_computer, mac, route) = serving().await;
     let phone = Elsewhere::restored(&mac, &route).await;
@@ -206,8 +206,9 @@ async fn an_original_goes_away_and_comes_back(away: Away) {
 
     let problem = away.problem();
     let unavailable = |failed: &FileReadError| matches!(failed, FileReadError::OriginalUnavailable { problem: found, .. } if *found == problem);
-    let pinned = phone.handle.pin(std::slice::from_ref(&remote)).await.unwrap_err();
-    assert!(unavailable(&pinned), "{pinned:?}");
+    let ends = phone.handle.subscribe_download_ends().unwrap();
+    phone.handle.pin("song", &[song.id()]).await.unwrap();
+    download_reaches(&phone.handle, "song", "original_unavailable", None).await;
     let reason = PendingReason::FileUnavailable(FileMissingReason::Original(problem));
     let pending = phone.handle.pending().await.unwrap();
     assert!(pending.iter().any(|record| record.reason == reason), "{pending:?}");
@@ -229,7 +230,8 @@ async fn an_original_goes_away_and_comes_back(away: Away) {
     std::fs::rename(&aside, &path).unwrap();
     assert_eq!(mac.check_originals().await.unwrap(), []);
     assert!(within(watch.changed()).await.unwrap());
-    phone.handle.pin(std::slice::from_ref(&remote)).await.unwrap();
+    assert!(phone.handle.write(|sql| sql.retry_download("song")).await.unwrap());
+    download_ended(ends, "song").await.unwrap();
     assert!(phone.handle.pending().await.unwrap().is_empty());
     assert!(read(&phone.handle, &remote).await.unwrap() == music);
     phone.close().await;
@@ -541,17 +543,12 @@ async fn no_call_copies_a_file_that_is_here() {
             })
             .await;
         assert!(matches!(&moved, Err(CovenError::Database(error)) if here(error)), "{moved:?}");
-        let named = mac.file_ref(file).await.unwrap();
-        let pinned = mac.pin(&[named]).await;
-        assert!(
-            matches!(&pinned, Err(FileReadError::Database(error)) if here(error)),
-            "{pinned:?}"
-        );
+        let pinned = mac.pin("pin", &[file]).await;
+        assert!(matches!(&pinned, Err(CovenError::Database(error)) if here(error)), "{pinned:?}");
         let copies = tempfile::tempdir().unwrap();
         let name = RelativePath::new(["copy.flac"]).unwrap();
-        let made =
-            mac.make_device_only(copies.path(), vec![(file, name)], &uncancelled(), |_| {}).await;
-        assert!(matches!(&made, Err(DeviceOnlyError::Database(error)) if here(error)), "{made:?}");
+        let made = mac.make_device_only("move", copies.path(), vec![(file, name)]).await;
+        assert!(matches!(&made, Err(CovenError::Database(error)) if here(error)), "{made:?}");
         assert_eq!(std::fs::read_dir(copies.path()).unwrap().count(), 0);
     }
     phone.close().await;

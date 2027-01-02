@@ -8,8 +8,8 @@ use coven_database::test_utils::Followed;
 use coven_foundation::id_source::FileId;
 use coven_storage::test_utils::Faults;
 use coven_storage::StorageFailure;
+use coven_sync_base::TransferWait;
 use coven_sync_base::UploadPhase;
-use coven_sync_base::UploadWait;
 
 /// One file's row of `coven_upload_phases`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,20 +98,20 @@ async fn the_view_shows_each_phase_that_uploads_gives_and_follows_it() {
     let photo = f.attach("files", "photo", vec![7; 64]).await.id();
     let cover = f.attach("covers", "cover", vec![8; 64]).await.id();
     let mut shown = followed(&f.database);
-    let waits = |rows: &BTreeMap<FileId, Viewed>, file: FileId, wait: UploadWait| {
+    let waits = |rows: &BTreeMap<FileId, Viewed>, file: FileId, wait: TransferWait| {
         rows.get(&file).and_then(|row| row.wait.as_deref()) == Some(wait.kind())
     };
-    shown.wait_for(|rows| waits(rows, photo, UploadWait::Paused)).await;
+    shown.wait_for(|rows| waits(rows, photo, TransferWait::Paused)).await;
     assert_eq!(
         f.phases().await,
         BTreeMap::from([
-            (photo, UploadPhase::Waiting(UploadWait::Paused)),
-            (cover, UploadPhase::Waiting(UploadWait::Queued))
+            (photo, UploadPhase::Waiting(TransferWait::Paused)),
+            (cover, UploadPhase::Waiting(TransferWait::Queued))
         ])
     );
     f.set_uploads_paused(false).await;
     f.set_unmetered_only(true).await;
-    shown.wait_for(|rows| waits(rows, photo, UploadWait::Queued)).await;
+    shown.wait_for(|rows| waits(rows, photo, TransferWait::Queued)).await;
     // The network alone changes the photo's phase, as the store's watch
     // tells the database.
     let network = |metered| coven_foundation::network_watch::NetworkState {
@@ -120,16 +120,16 @@ async fn the_view_shows_each_phase_that_uploads_gives_and_follows_it() {
         ..coven_foundation::network_watch::NetworkState::UNKNOWN
     };
     f.database.record_network(network(true));
-    shown.wait_for(|rows| waits(rows, photo, UploadWait::Metered)).await;
+    shown.wait_for(|rows| waits(rows, photo, TransferWait::Metered)).await;
     assert_eq!(
         f.phases().await,
         BTreeMap::from([
-            (photo, UploadPhase::Waiting(UploadWait::Metered)),
-            (cover, UploadPhase::Waiting(UploadWait::Queued))
+            (photo, UploadPhase::Waiting(TransferWait::Metered)),
+            (cover, UploadPhase::Waiting(TransferWait::Queued))
         ])
     );
     f.database.record_network(network(false));
-    shown.wait_for(|rows| waits(rows, photo, UploadWait::Queued)).await;
+    shown.wait_for(|rows| waits(rows, photo, TransferWait::Queued)).await;
     f.storage
         .set_faults(Faults { fail_next: 2, failure: StorageFailure::Network, ..Faults::none() })
         .await;
@@ -137,16 +137,16 @@ async fn the_view_shows_each_phase_that_uploads_gives_and_follows_it() {
     // A retry's kind is the same whatever its time.
     let retrying = shown
         .wait_for(|rows| {
-            [photo, cover]
-                .into_iter()
-                .all(|file| waits(rows, file, UploadWait::Retrying { at: SystemTime::UNIX_EPOCH }))
+            [photo, cover].into_iter().all(|file| {
+                waits(rows, file, TransferWait::Retrying { at: SystemTime::UNIX_EPOCH })
+            })
         })
         .await;
     let phases = f.phases().await;
     assert_eq!(phases.len(), 2);
     assert!(phases
         .values()
-        .all(|phase| matches!(phase, UploadPhase::Waiting(UploadWait::Retrying { .. }))));
+        .all(|phase| matches!(phase, UploadPhase::Waiting(TransferWait::Retrying { .. }))));
     let retry_at: BTreeMap<FileId, Option<i64>> = f
         .database
         .read(|sql| {
@@ -179,7 +179,7 @@ async fn the_view_shows_each_phase_that_uploads_gives_and_follows_it() {
     assert_eq!(
         f.phases().await,
         BTreeMap::from([
-            (photo, UploadPhase::Waiting(UploadWait::Paused)),
+            (photo, UploadPhase::Waiting(TransferWait::Paused)),
             (cover, UploadPhase::Uploading)
         ])
     );

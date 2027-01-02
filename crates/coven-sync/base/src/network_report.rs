@@ -5,8 +5,9 @@
 //! (`network_follow.rs`). A wait whose last
 //! attempt received no provider response waits for the network, so the
 //! report ends it: the connection's backoff, an operation's and a queued
-//! upload's. A wait after a provider's answer holds. A download has no wait:
-//! only the app's next read or pin tries it again.
+//! upload's or download's. A wait after a provider's answer holds, but the
+//! wait for an original that the computer keeping the store could not read
+//! ends too (§20.3): that computer may have the original again.
 //! Two more reports do the same, for a store that a computer keeps (IO
 //! `WaitingNetwork.heard`): the computer was found on the local network, and
 //! the person needs it now. A computer that was found also ends a join's wait.
@@ -16,10 +17,10 @@
 //!
 //! Each owner acts on reports for the waits it retries, when it next plans:
 //! the connection and its sync loop after the pass in flight, and the upload
-//! worker each time it starts uploads. A report during an attempt also ends
+//! and download workers each time they plan. A report during an attempt also ends
 //! the wait that attempt fails into (IO `signal_during_attempt_wakes`): the
-//! passes act on it after the attempt, and the upload worker ends that wait
-//! as the attempt ends. Reports an owner has not acted on yet coalesce into one, which ends
+//! passes act on it after the attempt, and the two workers end that wait as
+//! the attempt ends. Reports an owner has not acted on yet coalesce into one, which ends
 //! every ordinary wait if any of them was a retry report.
 
 use crate::{PendingRecord, PendingSubject, RetryWaits, SyncError};
@@ -37,9 +38,11 @@ pub enum NetworkOwner {
     /// The connection and its sync loop: the connection's backoff, coven's
     /// own operations and the audiences waiting for an object.
     Connection,
-    /// The upload worker: queued uploads, and the pins coven keeps, which it
-    /// makes after each run.
+    /// The upload worker: queued uploads.
     Uploads,
+    /// The download worker: the downloads the app asked for, and the pins
+    /// coven keeps.
+    Downloads,
 }
 
 impl NetworkOwner {
@@ -49,7 +52,10 @@ impl NetworkOwner {
                 subject,
                 RetrySubject::Sync | RetrySubject::Operation(_) | RetrySubject::Audience(_)
             ),
-            Self::Uploads => matches!(subject, RetrySubject::Upload(_) | RetrySubject::Pin(_)),
+            Self::Uploads => matches!(subject, RetrySubject::Upload(_)),
+            Self::Downloads => {
+                matches!(subject, RetrySubject::Download(_) | RetrySubject::Pin(_))
+            }
         }
     }
 
@@ -57,6 +63,7 @@ impl NetworkOwner {
         match self {
             Self::Connection => 0,
             Self::Uploads => 1,
+            Self::Downloads => 2,
         }
     }
 }
@@ -64,8 +71,12 @@ impl NetworkOwner {
 /// Which waits a report ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ending {
-    /// Waits whose last attempt received no provider response.
+    /// Waits whose last attempt received no provider response, and waits for
+    /// an original that the computer keeping the store could not read.
     Network,
+    /// Waits for an original that the computer keeping the store could not
+    /// read: the store opened (§20.3).
+    Originals,
     /// Every ordinary wait: the person asked to retry everything now.
     Every,
 }
@@ -77,7 +88,7 @@ pub(crate) struct Reports {
     reported: Count,
     /// The number of the latest retry report; zero before any.
     retried: AtomicU64,
-    handled: [AtomicU64; 2],
+    handled: [AtomicU64; 3],
     /// How often the computer that keeps the store was found.
     found: Count,
 }
@@ -88,7 +99,7 @@ impl Reports {
         Self {
             reported: Count::new(),
             retried: AtomicU64::new(0),
-            handled: [AtomicU64::new(0), AtomicU64::new(0)],
+            handled: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
             found: Count::new(),
         }
     }
@@ -130,6 +141,7 @@ fn record_for<'a>(
         RetrySubject::Pin(id) => {
             PendingSubject::Keep { file: pins.iter().find(|request| request.id == id)?.file }
         }
+        RetrySubject::Download(id) => PendingSubject::Download { id },
         // An audience waits for an object that an answered request found
         // missing, so no report of a network ends its wait.
         RetrySubject::Audience(_) | RetrySubject::Join | RetrySubject::Provider => return None,
@@ -216,6 +228,12 @@ impl RetryWaits {
         Ok(true)
     }
 
+    /// End the downloads' waits for an original (§20.3): the store opened, and
+    /// the computer that keeps it may have the originals by now.
+    pub async fn end_waits_for_originals(&self) -> Result<(), SyncError> {
+        self.end_waits(NetworkOwner::Downloads, |_| Some(Ending::Originals)).await
+    }
+
     /// How many reports have arrived so far. An attempt notes it as it
     /// starts, so it can tell whether one arrived while it ran.
     pub fn network_reported(&self) -> u64 {
@@ -300,10 +318,16 @@ impl RetryWaits {
                         && !wait.wait.is_zero()
                         && match ending {
                             Ending::Every => true,
+                            Ending::Originals => record_for(*subject, pending, uploads, pins)
+                                .is_some_and(|record| record.reason.original_unavailable()),
                             Ending::Network => {
                                 !held.contains(subject)
-                                    && record_for(*subject, pending, uploads, pins)
-                                        .is_some_and(|record| record.reason.offline())
+                                    && record_for(*subject, pending, uploads, pins).is_some_and(
+                                        |record| {
+                                            record.reason.offline()
+                                                || record.reason.original_unavailable()
+                                        },
+                                    )
                             }
                         }
                 })

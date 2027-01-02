@@ -1,9 +1,9 @@
 use super::*;
+use crate::{CopyProblem, KeyHolder, NamedDevice, PendingSubject, TransferWait, UploadPhase};
 use crate::{
     DeviceIdEvidence, FileMissingReason, FileSourceFailure, Prerequisite, ProviderAccessAction,
     Refusal, RequiredUpdate,
 };
-use crate::{KeyHolder, NamedDevice, PendingSubject, UploadPhase, UploadWait};
 use coven_database::{
     EntryTarget, OperationRejection, PassMove, Removal, TransferHolds, UnsentWork, WriteCutoff,
 };
@@ -157,7 +157,9 @@ fn reason_json(reason: &PendingReason) -> Value {
         PendingReason::ProviderPending { .. } => json!("providerPending"),
         PendingReason::AccountInUse { .. } => json!("accountInUse"),
         PendingReason::AccessRemains { .. } => json!("accessRemains"),
-        PendingReason::FileUnavailable(FileMissingReason::Lost) => json!("fileLost"),
+        PendingReason::FileUnavailable(FileMissingReason::Lost | FileMissingReason::NotStored) => {
+            json!("fileLost")
+        }
         PendingReason::FileUnavailable(FileMissingReason::Source(_)) => json!("fileSource"),
         PendingReason::FileUnavailable(FileMissingReason::Original(_)) => json!("fileOriginal"),
         PendingReason::Original { failure: FileSourceFailure::Missing, .. } => {
@@ -167,6 +169,7 @@ fn reason_json(reason: &PendingReason) -> Value {
             failure: FileSourceFailure::Changed | FileSourceFailure::Integrity,
             ..
         } => json!("originalChanged"),
+        PendingReason::Copy { .. } => json!("copy"),
         PendingReason::RebuildFailed => json!("rebuildFailed"),
         PendingReason::Failed(failure) => json!({"failed": local_name(*failure)}),
         PendingReason::Rejected(_) => json!("rejected"),
@@ -244,11 +247,16 @@ fn reasons() -> Vec<PendingReason> {
         PendingReason::AccountInUse { account: "carol@example.org".into() },
         PendingReason::AccessRemains { account: "carol@example.org".into(), shares: Vec::new() },
         PendingReason::FileUnavailable(FileMissingReason::Lost),
+        PendingReason::FileUnavailable(FileMissingReason::NotStored),
         PendingReason::FileUnavailable(FileMissingReason::Source(FileSourceFailure::Integrity)),
         PendingReason::FileUnavailable(FileMissingReason::Original(OriginalProblem::Missing)),
         PendingReason::FileUnavailable(FileMissingReason::Original(OriginalProblem::Changed)),
         original(FileSourceFailure::Missing),
         original(FileSourceFailure::Changed),
+        PendingReason::Copy {
+            path: "/Volumes/Drive/track.flac".into(),
+            problem: CopyProblem::Taken,
+        },
         PendingReason::RebuildFailed,
         PendingReason::Rejected(OperationRejection::TargetGone(EntryTarget::Member(member()))),
         PendingReason::Paused,
@@ -449,16 +457,17 @@ fn activity_name(activity: SyncActivity) -> &'static str {
 }
 
 #[deny(clippy::wildcard_enum_match_arm)]
-fn upload_wait_name(wait: UploadWait) -> &'static str {
+fn transfer_wait_name(wait: TransferWait) -> &'static str {
     match wait {
-        UploadWait::NotSyncing => "notSyncing",
-        UploadWait::CoolingDown { .. } => "coolingDown",
-        UploadWait::Sync => "sync",
-        UploadWait::Paused => "paused",
-        UploadWait::Metered => "metered",
-        UploadWait::KeysChanging => "keysChanging",
-        UploadWait::Retrying { .. } => "retrying",
-        UploadWait::Queued => "queued",
+        TransferWait::NotSyncing => "notSyncing",
+        TransferWait::CoolingDown { .. } => "coolingDown",
+        TransferWait::Sync => "sync",
+        TransferWait::Paused => "paused",
+        TransferWait::Offline => "offline",
+        TransferWait::Metered => "metered",
+        TransferWait::KeysChanging => "keysChanging",
+        TransferWait::Retrying { .. } => "retrying",
+        TransferWait::Queued => "queued",
     }
 }
 
@@ -469,7 +478,9 @@ fn phase_json(phase: &UploadPhase) -> Value {
         UploadPhase::Uploading => json!({"phase": "uploading", "wait": null}),
         UploadPhase::Stored => json!({"phase": "stored", "wait": null}),
         UploadPhase::Failed(_) => json!({"phase": "failed", "wait": null}),
-        UploadPhase::Waiting(wait) => json!({"phase": "waiting", "wait": upload_wait_name(*wait)}),
+        UploadPhase::Waiting(wait) => {
+            json!({"phase": "waiting", "wait": transfer_wait_name(*wait)})
+        }
     }
 }
 
@@ -494,8 +505,13 @@ pub(super) fn connected() -> Facts {
 
 /// No hold is set. The differential test gives the model these holds with
 /// each state case, because the state never reads them.
-pub(super) const UNHELD: TransferHolds =
-    TransferHolds { paused: false, unmetered_only: false, metered: false, keys_changing: false };
+pub(super) const UNHELD: TransferHolds = TransferHolds {
+    paused: false,
+    unmetered_only: false,
+    metered: false,
+    keys_changing: false,
+    offline: false,
+};
 
 /// A bound upload: the state reads these.
 pub(super) fn upload(progress: Progress) -> Upload {
@@ -525,7 +541,7 @@ fn upload_json(upload: &Upload) -> Value {
 /// beside the bound ones the facts hold: the database reads none for the
 /// state, and the model says they change nothing it shows
 /// (`trailing_keeps_state`).
-fn facts_json(facts: &Facts, holds: &TransferHolds, trailing: &[Upload]) -> Value {
+pub(crate) fn facts_json(facts: &Facts, holds: &TransferHolds, trailing: &[Upload]) -> Value {
     let storage = match facts.location {
         RecordedLocation::None => "none",
         RecordedLocation::SignedOut(_) => "signedOut",
@@ -556,6 +572,7 @@ fn facts_json(facts: &Facts, holds: &TransferHolds, trailing: &[Upload]) -> Valu
         "unmeteredOnly": holds.unmetered_only,
         "metered": holds.metered,
         "keysChanging": holds.keys_changing,
+        "offline": holds.offline,
         "writeKey": facts.write_key().is_some(),
         "passRetrying": facts.pass_retry.is_some(),
         "records": records,
@@ -853,16 +870,16 @@ fn phase_uploads() -> Vec<Upload> {
 
 /// Every set of facts the phase differential compares: sync stopped, running
 /// and cooling; the last pass none, blocked at a slot or offline; and the
-/// pause, the setting to move files only on unmetered networks, the network
-/// and a self-replacement's write pause each on or off, over every upload of
-/// `phase_uploads`.
-fn phase_cases() -> Vec<(Facts, TransferHolds)> {
+/// pause, the setting to move files only on unmetered networks, the network, a
+/// self-replacement's write pause and the device being offline each on or off,
+/// over every upload of `phase_uploads`.
+pub(crate) fn phase_cases() -> Vec<(Facts, TransferHolds)> {
     let cooling = RetrySync::Started { cooling_until: Some(UNIX_EPOCH + Duration::from_secs(60)) };
     let blocked = Some(LastPass::Blocked { slot: slot(7), reason: key_unavailable(), error: None });
     let mut cases = Vec::new();
     for sync in [RetrySync::Stopped, RetrySync::Started { cooling_until: None }, cooling] {
         for last in [None, blocked.clone(), offline()] {
-            for bits in 0..16_u8 {
+            for bits in 0..32_u8 {
                 let facts = Facts {
                     sync,
                     last: last.clone(),
@@ -875,6 +892,7 @@ fn phase_cases() -> Vec<(Facts, TransferHolds)> {
                     unmetered_only: bits & 2 != 0,
                     metered: bits & 4 != 0,
                     keys_changing: bits & 8 != 0,
+                    offline: bits & 16 != 0,
                 };
                 cases.push((facts, holds));
             }

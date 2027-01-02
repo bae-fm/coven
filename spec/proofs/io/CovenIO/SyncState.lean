@@ -213,6 +213,8 @@ inductive Reason
   | fileOriginal
   | originalMissing
   | originalChanged
+  /-- A move to this device can't write one of its copies (§17.3). -/
+  | copy
   /-- The app's migration can't run over an audience's landed rows (§18.3). -/
   | rebuildFailed
   | failed (failure : Local)
@@ -245,7 +247,7 @@ def Reason.state : Reason → Option State
   | .removed _ => some .removed
   | .memberKeysReplaced => some .needsReset
   | .refused | .fileLost | .fileSource | .fileOriginal | .originalMissing | .originalChanged
-  | .rebuildFailed =>
+  | .copy | .rebuildFailed =>
       some .failed
   | .failed l => if l = .shutdown then none else some .failed
   | .cleanup _ c => c.state
@@ -396,8 +398,9 @@ inductive Moved
 
 /-- What the state is computed from. `last`, `lastSynced`, `records`, the
 queues and the settings survive reopening; `passing`, `moved` and an
-upload's moving are this process's, and so is `metered`, which the process
-reads from the platform as the store opens and whenever the network changes.
+upload's moving are this process's, and so are `metered` and `offline`, which
+the process reads from the platform as the store opens and whenever the network
+changes.
 The state reads the bound uploads and not the pause, the network or the
 self-replacement pause, which only a trailing upload waits for (`Transfers`). -/
 structure Facts where
@@ -421,6 +424,8 @@ structure Facts where
   /-- The platform says the device's network is metered, or failed to
   answer after the store opened, so it may be. -/
   metered : Bool
+  /-- The platform says that the device can't reach storage (§6.7). -/
+  offline : Bool
   /-- A self-replacement of this member's keys pauses writes (§12.3). -/
   keysChanging : Bool
   /-- The first write in the send queue is recorded as waiting for a key this
@@ -1093,8 +1098,9 @@ inductive Event
   networks on or off. -/
   | settings (running cooling paused unmeteredOnly : Bool)
   /-- The platform says the device's network is now metered, or not, or
-  fails to answer, which counts as metered. -/
-  | network (metered : Bool)
+  fails to answer, which counts as metered, and whether the device can reach
+  storage. -/
+  | network (metered offline : Bool)
   /-- A self-replacement of this member's keys starts or ends its write
   pause (§12.3). -/
   | keysChanging (changing : Bool)
@@ -1133,7 +1139,7 @@ def step (f : Facts) : Event → Option Facts
                       | some now => some (later f.lastSynced now) }
   | .halt p => some { f with passing := false, moved := none, last := .failed p, running := false }
   | .settings r c p m => some { f with running := r, cooling := c, paused := p, unmeteredOnly := m }
-  | .network m => some { f with metered := m }
+  | .network m o => some { f with metered := m, offline := o }
   | .keysChanging c => some { f with keysChanging := c }
   | .backoff b => some { f with passRetrying := b }
   | .reopen =>
@@ -1435,9 +1441,9 @@ theorem one_retry (f : Facts) (fail : Failure) (answered : Bool)
 /-! ## The network -/
 
 /-- A change of network never changes which state shows, only what a
-waiting trailing upload waits for: the state doesn't read it. -/
-theorem network_keeps_state (f : Facts) (m : Bool) :
-    (step f (.network m)).map state = some (state f) := by
+waiting transfer waits for: the state doesn't read it. -/
+theorem network_keeps_state (f : Facts) (m o : Bool) :
+    (step f (.network m o)).map state = some (state f) := by
   simp only [step, Option.map_some, Option.some.injEq]
   exact state_view rfl
 
@@ -1503,7 +1509,7 @@ namespace Examples
 
 def connected : Facts :=
   ⟨.connected, .synced, false, none, [], false, [], true, false, false, false, false, false,
-    false, false, some 100, false⟩
+    false, false, false, some 100, false⟩
 
 /-- A cover a write holds back, which the write waits for. -/
 def cover (progress : Progress) : Upload := ⟨progress, true, false, none⟩

@@ -1,11 +1,12 @@
-//! `_coven_sync_state` and `_coven_upload_phase`, the SQL functions the
-//! `coven_sync_state` and `coven_upload_phases` views call over the facts
-//! they read (§17.9, §19.1, api.md E4).
+//! `_coven_sync_state`, `_coven_upload_phase` and `_coven_download_phase`, the
+//! SQL functions the `coven_sync_state`, `coven_upload_phases` and
+//! `coven_download_phases` views call over the facts they read (§17.8, §17.9,
+//! §19.1, api.md E4).
 //!
-//! The sync state and each upload's phase are SQL functions so that an app's
+//! The sync state and each transfer's phase are SQL functions so that an app's
 //! screen reads them in its own live query, joined to its own rows, and the
 //! query runs again whenever a fact they read changes. The computations stay
-//! sync's Rust code (`Facts::state` and `upload_phase` in coven-sync), which
+//! sync's Rust code (`Facts::state` and `upload_phase.rs` in coven-sync), which
 //! is the one definition of each: the Lean model's differential tests check
 //! them, and `uploads()` gives each upload the same phase. Sync gives them to
 //! the database as `SyncFunctions`, and the database registers them on every
@@ -17,7 +18,7 @@ use std::sync::Arc;
 use sqlive::rusqlite::functions::{Context, FunctionFlags};
 use sqlive::Setup;
 
-use crate::sql::sync_facts::{SyncFacts, UploadPhaseFacts};
+use crate::sql::sync_facts::{DownloadPhaseFacts, SyncFacts, UploadPhaseFacts};
 use coven_database_base::DbError;
 
 /// The sync state function's name, which only `coven_sync_state` calls.
@@ -25,6 +26,10 @@ pub const STATE: &str = "_coven_sync_state";
 
 /// The upload phase function's name, which only `coven_upload_phases` calls.
 pub const UPLOAD_PHASE: &str = "_coven_upload_phase";
+
+/// The download phase function's name, which only `coven_download_phases`
+/// calls.
+pub const DOWNLOAD_PHASE: &str = "_coven_download_phase";
 
 /// The sync state as `coven_sync_state` shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,35 +73,73 @@ impl UploadPhaseRow {
     }
 }
 
+/// One download's phase as `coven_download_phases` shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadPhaseRow {
+    /// This process downloads its files now.
+    Downloading,
+    /// It waits, for the wait this kind names in snake case: `queued`,
+    /// `paused` and the rest.
+    Waiting(&'static str),
+    /// The computer that keeps the store can't read one of its originals, as
+    /// the pending record at this position in `coven_pending` says.
+    OriginalUnavailable(i64),
+    /// It has failed, and the pending record at this position in
+    /// `coven_pending` says why.
+    Failed(i64),
+}
+
+impl DownloadPhaseRow {
+    /// The row's columns, as `UploadPhaseRow::columns` gives an upload's.
+    pub fn columns(self) -> (&'static str, Option<&'static str>, Option<i64>) {
+        match self {
+            Self::Downloading => ("downloading", None, None),
+            Self::Waiting(wait) => ("waiting", Some(wait), None),
+            Self::OriginalUnavailable(pending) => ("original_unavailable", None, Some(pending)),
+            Self::Failed(pending) => ("failed", None, Some(pending)),
+        }
+    }
+}
+
 type ComputeState = dyn Fn(&Context<'_>) -> Result<SyncStateRow, DbError> + Send + Sync;
 
 type ComputePhase = dyn Fn(&Context<'_>) -> Result<UploadPhaseRow, DbError> + Send + Sync;
 
-/// Sync's computations of the sync state from its facts (`SyncFacts`) and of
-/// an upload's phase from its own (`UploadPhaseFacts`), which the database
-/// registers as `_coven_sync_state` and `_coven_upload_phase`. Clones share
-/// them.
+type ComputeDownloadPhase = dyn Fn(&Context<'_>) -> Result<DownloadPhaseRow, DbError> + Send + Sync;
+
+/// Sync's computations of the sync state from its facts (`SyncFacts`), of an
+/// upload's phase from its own (`UploadPhaseFacts`) and of a download's from
+/// its own (`DownloadPhaseFacts`), which the database registers as
+/// `_coven_sync_state`, `_coven_upload_phase` and `_coven_download_phase`.
+/// Clones share them.
 #[derive(Clone)]
 pub struct SyncFunctions {
     /// The computation of `coven_sync_state`.
     pub state: Arc<ComputeState>,
     /// The computation of an upload's phase.
     pub upload_phase: Arc<ComputePhase>,
+    /// The computation of a download's phase.
+    pub download_phase: Arc<ComputeDownloadPhase>,
 }
 
 impl SyncFunctions {
     /// The functions that decode their arguments as the facts, with the
-    /// pending records as `P`, and compute the state with `state` and an
-    /// upload's phase with `upload_phase`. Each computation must read only
+    /// pending records as `P`, and compute the state with `state`, an
+    /// upload's phase with `upload_phase` and a download's with
+    /// `download_phase`. Each computation must read only
     /// its facts and return at once: SQLite calls it inside a read, and coven
     /// runs a live query again only when a table the query reads changes.
     pub fn new<P: coven_database_base::PendingValue + Clone>(
         state: fn(SyncFacts<P>) -> Result<SyncStateRow, DbError>,
         upload_phase: fn(UploadPhaseFacts<P>) -> Result<UploadPhaseRow, DbError>,
+        download_phase: fn(DownloadPhaseFacts) -> Result<DownloadPhaseRow, DbError>,
     ) -> Self {
         Self {
             state: Arc::new(move |context| state(SyncFacts::decode(context)?)),
             upload_phase: Arc::new(move |context| upload_phase(UploadPhaseFacts::decode(context)?)),
+            download_phase: Arc::new(move |context| {
+                download_phase(DownloadPhaseFacts::decode(context)?)
+            }),
         }
     }
 
@@ -125,21 +168,40 @@ impl SyncFunctions {
             },
         )?;
         let upload_phase = Arc::clone(&self.upload_phase);
-        setup.scalar_function(
+        register_phase(
+            setup,
             UPLOAD_PHASE,
             crate::sql::sync_facts::UPLOAD_PHASE_FACTS,
-            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_INNOCUOUS,
-            move |call| {
-                let (phase, wait, pending) = upload_phase(call.context())
-                    .map_err(|error| sqlive::rusqlite::Error::UserFunctionError(Box::new(error)))?
-                    .columns();
-                Ok(serde_json::json!({
-                    "phase": phase,
-                    "wait": wait,
-                    "pending": pending,
-                })
-                .to_string())
-            },
+            move |call| Ok(upload_phase(call)?.columns()),
+        )?;
+        let download_phase = Arc::clone(&self.download_phase);
+        register_phase(
+            setup,
+            DOWNLOAD_PHASE,
+            crate::sql::sync_facts::DOWNLOAD_PHASE_FACTS,
+            move |call| Ok(download_phase(call)?.columns()),
         )
     }
+}
+
+/// Register the function `name` of `facts` values, which gives a transfer's
+/// phase, its wait and the record that it names as `columns` computes them.
+fn register_phase(
+    setup: &Setup<'_, coven_database_base::app_policy::CovenPolicy>,
+    name: &'static str,
+    facts: i32,
+    columns: impl Fn(&Context<'_>) -> Result<(&'static str, Option<&'static str>, Option<i64>), DbError>
+        + Send
+        + 'static,
+) -> sqlive::rusqlite::Result<()> {
+    setup.scalar_function(
+        name,
+        facts,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_INNOCUOUS,
+        move |call| {
+            let (phase, wait, pending) = columns(call.context())
+                .map_err(|error| sqlive::rusqlite::Error::UserFunctionError(Box::new(error)))?;
+            Ok(serde_json::json!({ "phase": phase, "wait": wait, "pending": pending }).to_string())
+        },
+    )
 }

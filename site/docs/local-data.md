@@ -580,6 +580,11 @@ tables like these, so the list stays one query over the database:
 | `coven_network` | store, always exactly one row | `usable`, `metered`, `unmetered_only` |
 | `coven_sync_state` | store, always exactly one row | `state`, `last_synced`, `pending`, `detail` |
 | `coven_upload_queue` (a table) | file waiting in this device's upload queue | `file`, `position`, `stored` |
+| `coven_downloads` (a table) | download the app asked for that hasn't finished | `id`, `name`, `kind`, `position`, `state`, `file`, `folder` |
+| `coven_download_phases` | download the app asked for that hasn't finished | `name`, `kind`, `position`, `phase`, `wait`, `at`, `file`, `pending`, `files`, `size` |
+| `coven_download_pause` | store, always exactly one row | `paused` |
+| `coven_downloading` | file this process is downloading whole now | `file` |
+| `coven_transfers` | upload or download asked for since its kind was last idle | `kind`, `name`, `finished` |
 | `coven_pins` (a table) | file this device keeps pinned | `file` |
 | `coven_pin_requests` (a table) | file a switch to the cloud asked this device to keep whole, not yet pinned | `file` |
 | `coven_moves` (a table) | file of a move to the cloud still moving or failed | `move`, `state`, `file` |
@@ -663,7 +668,10 @@ once storage has the upload's bytes, while the file waits for the rest of its
 move, so a trigger declared `AFTER UPDATE OF stored` hears that the file's own
 bytes are there.
 
-`coven_pin_requests` and `coven_moves` are tables for the same reason. A
+`coven_downloads`, `coven_pin_requests` and `coven_moves` are tables for the
+same reason. A trigger on `coven_downloads` keeps each download's kind, place
+and state in the app's own table, so a list of albums can sort and filter by
+them. A
 trigger on `coven_pin_requests` follows each file still to be kept whole after
 its switch to the cloud. One on `coven_moves` follows each file of a move as
 the move starts, as it fails, which is when the app can offer to cancel it,

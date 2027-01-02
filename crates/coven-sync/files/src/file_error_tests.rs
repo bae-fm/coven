@@ -48,7 +48,7 @@ fn upload_failures_keep_native_storage_causes_from_reads_and_writes() {
     }
 }
 
-/// A panic in a file read's or a device-only copy's work is the call's bug,
+/// A panic in a file read's or a move's work is a bug,
 /// whichever error first carried it, not a disk, lock, database or storage
 /// failure.
 #[test]
@@ -70,12 +70,11 @@ fn a_bug_in_file_work_is_the_calls_bug() {
     let path = CopyPathError::from(FileError::Bug(bug.clone()));
     assert!(matches!(&path, CopyPathError::Bug(found) if *found == bug));
     let copies = [
-        crate::DeviceOnlyError::from(path),
-        crate::DeviceOnlyError::from(DbError::Bug(bug.clone())),
-        crate::DeviceOnlyError::from(FileError::Bug(bug.clone())),
+        DownloadError::from(path),
+        DownloadError::from(DbError::Bug(bug.clone())),
+        DownloadError::from(FileError::Bug(bug.clone())),
     ];
     for copy in copies {
-        assert!(matches!(&copy, crate::DeviceOnlyError::Bug(found) if *found == bug), "{copy:?}");
         assert_eq!(copy.bug(), Some(&bug));
     }
 }

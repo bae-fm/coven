@@ -8,7 +8,7 @@ use crate::{
 use coven_database::DbError;
 use coven_storage::Storage;
 use std::sync::Arc;
-use tokio::sync::{watch, Notify};
+use tokio::sync::watch;
 
 /// What the file layer's storage is. A reader goes ahead when it is
 /// connected, waits while a connection is coming, and fails at once when
@@ -95,7 +95,7 @@ impl<M: FilesMode> FilesInner<M> {
         loop {
             // Registered before the state is read: a close between them
             // still wakes this wait.
-            let closing = self.hold_wake.notified();
+            let closing = self.closes.notified();
             tokio::pin!(closing);
             closing.as_mut().enable();
             self.check_open()?;
@@ -128,7 +128,7 @@ pub(super) fn connected(state: StorageState) -> Result<Arc<dyn Storage>, FileRea
 }
 
 impl<M: FilesMode> Files<M> {
-    /// Follow how many reads and pins wait for a coming connection now, for a
+    /// Follow how many reads wait for a coming connection now, for a
     /// test that goes on once one waits.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn reads_awaiting_connection(&self) -> watch::Receiver<usize> {
@@ -138,15 +138,12 @@ impl<M: FilesMode> Files<M> {
 
 impl Files {
     /// Note that a connection attempt is running: until the returned guard
-    /// drops, reads and pins that need storage wait for it rather than fail.
-    /// The guard drops when the attempt ends, connected or not, and a store
-    /// with no storage then reads as released.
+    /// drops, reads and downloads that need storage wait for it rather than
+    /// fail. The guard drops when the attempt ends, connected or not, and a
+    /// store with no storage then reads as released.
     pub fn expect_connection(&self) -> ConnectionComing {
         self.inner.storage.send_modify(|slot| slot.attempting = true);
-        ConnectionComing {
-            storage: self.inner.storage.clone(),
-            upload_wake: self.inner.upload_wake.clone(),
-        }
+        ConnectionComing { storage: self.inner.storage.clone() }
     }
 }
 
@@ -160,19 +157,16 @@ impl Files {
 }
 
 /// A connection attempt's mark on the file layer's storage: while it lives,
-/// a connection is coming (§17.7). As it drops, the upload worker runs again:
-/// a pin coven keeps that the attempt held is then tried, and records why when
-/// there is no storage (§17.8).
+/// a connection is coming (§17.7). As it drops, the download worker, which
+/// follows the storage's state, runs again: a download that the attempt held
+/// then goes on, or fails when no storage is set up (§17.8).
 #[must_use = "the connection is expected only while this lives"]
 pub struct ConnectionComing {
     storage: watch::Sender<StorageSlot>,
-    upload_wake: Arc<Notify>,
 }
 
 impl Drop for ConnectionComing {
     fn drop(&mut self) {
         self.storage.send_if_modified(|slot| std::mem::take(&mut slot.attempting));
-        // After the state changed, so the run this wakes reads it.
-        self.upload_wake.notify_one();
     }
 }

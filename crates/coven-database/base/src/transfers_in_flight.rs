@@ -206,7 +206,7 @@ impl InFlight {
             attempt
         };
         self.shared.changed.send_replace(());
-        Transferring { owner: self.clone(), object, attempt, end: TransferEnd::Dropped }
+        Transferring { owner: self.clone(), object, attempt, end: TransferEnd::Held }
     }
 
     /// Hear how far each file in flight has got: all of them first, then
@@ -269,8 +269,8 @@ impl InFlight {
 }
 
 /// One attempt to transfer a stored object. Its worker ends it as its
-/// transfer ended; dropping it otherwise, as a cancelled attempt does, ends
-/// it as dropped.
+/// transfer ended; dropping it otherwise, as a stopped attempt does, ends it
+/// as held.
 pub struct Transferring {
     owner: InFlight,
     object: ObjectId,

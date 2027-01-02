@@ -1,5 +1,6 @@
 //! The device's network as this process last heard of it (§4, §6.7, §17.9):
-//! whether it has a usable network, and whether that network is metered.
+//! whether it has a usable network, whether that network is metered, and
+//! whether it is on any network, usable or not.
 //! Nothing about it is stored in the database: each open store's watch of the
 //! network tells it, from the moment the store opens, and it is the one row
 //! of `_coven_network` (`memory_facts.rs`). The row exists from the start, so
@@ -9,7 +10,7 @@
 //! snapshot saw it, and a change runs again each live query that reads what
 //! changed.
 
-use coven_foundation::network_watch::NetworkState;
+use coven_foundation::network_watch::{NetworkKind, NetworkState};
 use sqlive::{HostTables, SqlValue};
 
 /// The network as one open store last heard of it: one per open store, whose
@@ -20,7 +21,8 @@ pub struct NetworkFacts {
 }
 
 impl NetworkFacts {
-    /// Nothing heard yet: no usable network known, and none metered.
+    /// Nothing heard yet: no usable network known, none metered, and nothing
+    /// that says the device is on no network.
     pub fn new(tables: HostTables) -> Self {
         let facts = Self { tables };
         facts.set(NetworkState::UNKNOWN);
@@ -34,7 +36,12 @@ impl NetworkFacts {
         self.tables.change(|rows| {
             rows.put(
                 "_coven_network",
-                vec![SqlValue::Integer(1), usable, SqlValue::Integer(network.metered.into())],
+                vec![
+                    SqlValue::Integer(1),
+                    usable,
+                    SqlValue::Integer(network.metered.into()),
+                    SqlValue::Integer((network.kind != NetworkKind::None).into()),
+                ],
             );
         });
     }

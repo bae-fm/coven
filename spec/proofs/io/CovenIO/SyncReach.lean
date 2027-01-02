@@ -278,7 +278,7 @@ namespace Reached
 /-- A device connected and synced, with sync running. -/
 def start : Facts :=
   ⟨.connected, .synced, false, none, [], false, [], true, false, false, false, false, false,
-    false, false, none, false⟩
+    false, false, false, none, false⟩
 
 def upload (retrying bound : Bool) : Upload := ⟨.queued, bound, retrying, none⟩
 

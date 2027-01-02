@@ -8,6 +8,7 @@
 
 use coven_database::test_support::count;
 use coven_database::test_support::files::{complete_uploads, has_record, owned_paths};
+use coven_database::test_support::moves::move_here;
 use coven_database::test_support::{records, MadeStores, TestStore};
 use coven_database::{FileCandidate, StoreDatabase};
 use coven_database_base::{DbError, FileColumn, Place, Provenance, RowIdentity, SyncedTable};
@@ -246,129 +247,11 @@ async fn track_store(
     (store, db, track)
 }
 
-/// Make `track`, stored at `location`, device-only on this device: write a
-/// copy of its bytes and switch the file to it, in a write not yet
-/// published.
-async fn make_device_only(
-    db: &coven_database::StoreDatabase,
-    track: FileId,
-    location: coven_database_base::FileLocation,
-) {
+/// Make `track` device-only on this device: write a copy of its bytes and
+/// switch the file to it, in a write not yet published.
+async fn make_device_only(db: &coven_database::StoreDatabase, track: FileId) {
     let music = tempfile::tempdir().unwrap();
-    let prepared = prepare_device_only(db, track, location, music.path()).await;
-    db.write(move |sql| sql.make_device_only(prepared)).await.unwrap();
-}
-
-/// Place the track's copy and prepare its switch into one write.
-async fn prepare_device_only(
-    db: &coven_database::StoreDatabase,
-    track: FileId,
-    location: coven_database_base::FileLocation,
-    music: &std::path::Path,
-) -> coven_database::PreparedDeviceOnly {
-    let owner = coven_database::FileDatabase::new(db.clone());
-    let path = music.join("track.flac");
-    let reservation = owner
-        .record_copies(vec![coven_database_domains::FolderCopy {
-            file: track,
-            path: path.clone(),
-            temporary: music.join(".coven-1.download"),
-            folders: vec![],
-        }])
-        .await
-        .unwrap();
-    std::fs::write(&path, b"track").unwrap();
-    owner
-        .place_copy(
-            &coven_foundation::files::CopyFolder::open(
-                music.to_owned(),
-                coven_foundation::task::HeardBugs::shared(),
-            )
-            .await
-            .unwrap()
-            .observe(&path)
-            .await
-            .unwrap(),
-        )
-        .await
-        .unwrap();
-    let mut hashes = coven_database_base::FileHasher::new();
-    hashes.update(b"track");
-    // The test wrote the copy itself, outside any batch.
-    let flushed =
-        coven_foundation::files::FlushBatch::new(coven_foundation::task::HeardBugs::shared())
-            .flush()
-            .await
-            .unwrap();
-    owner
-        .prepared_device_only(
-            reservation,
-            vec![coven_database_transactions::DeviceOnlyCopy {
-                file: track,
-                location,
-                path,
-                hashes: hashes.finish(),
-            }],
-            flushed,
-        )
-        .unwrap()
-}
-
-/// A new open can place another copy at the same path. A write from that
-/// open refuses the earlier preparation and leaves its own copy there.
-#[tokio::test]
-async fn a_device_only_switch_refuses_an_earlier_opens_reservation_at_the_same_path() {
-    let music = tempfile::tempdir().unwrap();
-    let (store, db, (file, location)) = track_store().await;
-    let earlier = prepare_device_only(&db, file, location.clone(), music.path()).await;
-    db.close().await.unwrap();
-
-    let db = open(&store, Provenance::UserProvided).await;
-    let current = prepare_device_only(&db, file, location, music.path()).await;
-    let error = db.write(move |sql| sql.make_device_only(earlier)).await.unwrap_err();
-    assert!(matches!(error, DbError::PreparedElsewhere));
-    db.write(move |sql| sql.make_device_only(current)).await.unwrap();
-    assert_eq!(
-        record(&db, file).place,
-        coven_database_base::file_location::Place::DeviceOnly(store.device())
-    );
-    db.close().await.unwrap();
-}
-
-/// When a write rolls back two device-only switches, it releases them in
-/// one observable change.
-#[tokio::test]
-async fn a_failed_device_only_write_releases_its_copy_reservations_together() {
-    let (_store, db, (file, location)) = track_store().await;
-    let other = share_into(&db, 2, CIRCLE, file).await;
-    let first_folder = tempfile::tempdir().unwrap();
-    let second_folder = tempfile::tempdir().unwrap();
-    let first = prepare_device_only(&db, file, location.clone(), first_folder.path()).await;
-    let second = prepare_device_only(&db, other, location, second_folder.path()).await;
-    let count_placed = coven_database::test_utils::LiveSql::of(
-        "SELECT count(*) FROM coven_device_only_placed",
-        |row| row.get::<_, i64>(0),
-    );
-    let mut placed: coven_database_base::LiveQuery<_, DbError> = db.subscribe(count_placed.one());
-    assert_eq!(placed.next_inline().await.unwrap().unwrap(), 2);
-    let notices = db.collect_commit_notices();
-    let error = db
-        .write(move |sql| {
-            sql.make_device_only(first)?;
-            sql.make_device_only(second)?;
-            Err::<(), _>(DbError::NotInCloud { file })
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(error, DbError::NotInCloud { file: refused } if refused == file));
-    assert_eq!(notices.pending_notices_for("_coven_reserved_copies"), 1);
-    assert!(placed.is_marked_for_rerun());
-    let counted = db.read(|sql| {
-        let sql_text = "SELECT count(*) FROM coven_device_only_placed";
-        Ok::<_, DbError>(sql.query_row(sql_text, [], |row| row.get::<_, i64>(0))?)
-    });
-    assert_eq!(counted.await.unwrap(), 0);
-    db.close().await.unwrap();
+    assert!(move_here(db, "track", track, b"track", music.path()).await.unwrap());
 }
 
 /// Ana makes the store's track device-only on her laptop. Gifts' file over
@@ -380,7 +263,7 @@ async fn making_the_store_file_device_only_leaves_the_circles_stored() {
     let (store, db, (track, location)) = track_store().await;
     let copy = share_into(&db, 2, CIRCLE, track).await;
     coven_database::test_support::publish(&db).await.unwrap();
-    make_device_only(&db, track, location.clone()).await;
+    make_device_only(&db, track).await;
     coven_database::test_support::publish(&db).await.unwrap();
     assert_eq!(
         record(&db, track).place,
@@ -410,7 +293,7 @@ async fn making_the_store_file_device_only_leaves_the_circles_stored() {
 async fn a_switch_off_stored_bytes_keeps_them_until_it_is_published() {
     let (store, db, (track, location)) = track_store().await;
     coven_database::test_support::publish(&db).await.unwrap();
-    make_device_only(&db, track, location.clone()).await;
+    make_device_only(&db, track).await;
     let switch = records(&db).pop().unwrap();
     assert!(switch.parts[0].rows.iter().all(|row| row.old.is_empty()));
     assert!(!unprotected(&db, store.device()).await.contains(&location.object()));

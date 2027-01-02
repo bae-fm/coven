@@ -78,8 +78,8 @@ async fn a_close_keeps_the_confirmed_parts_of_an_upload_it_ends() {
     handle.close().await.unwrap();
 }
 
-/// A close returns though a pin's download and a read are never answered,
-/// and each fails as the store closes.
+/// A close returns though a pin's download and a read are never answered: the
+/// read fails as the store closes, and the pin stays in the queue.
 #[tokio::test]
 async fn a_close_ends_a_pins_download_and_a_read_never_answered() {
     let (_root, _, memory, handle) = paused_store(1024 * 1024, PART).await;
@@ -95,20 +95,20 @@ async fn a_close_ends_a_pins_download_and_a_read_never_answered() {
     let before = memory.request_count();
     let lease = FileLease::for_test().await;
     let read = handle.read_file(&played, &lease);
-    let pin = handle.pin(std::slice::from_ref(&pinned));
-    tokio::pin!(read, pin);
+    let mut ends = handle.subscribe_download_ends().unwrap();
+    handle.pin("sunset", &[pinned.id()]).await.unwrap();
+    tokio::pin!(read);
     tokio::select! {
         biased;
         read = &mut read => panic!("read: {:?}", read.map(|bytes| bytes.len())),
-        pin = &mut pin => panic!("pin: {pin:?}"),
         asked = within(requests.wait_for(|count| *count >= before + 2)) => {
             asked.expect("both download").expect("the provider counts its requests");
         }
     }
-    let (closed, pin, read) =
-        within(async { tokio::join!(handle.close(), pin, read) }).await.expect("the close returns");
+    let (closed, read) =
+        within(async { tokio::join!(handle.close(), read) }).await.expect("the close returns");
     closed.unwrap();
-    assert!(matches!(pin, Err(FileReadError::Database(DbError::StoreClosed))), "{pin:?}");
+    assert_eq!(within(ends.next()).await.unwrap(), None, "the pin neither finished nor failed");
     assert!(
         matches!(read, Err(FileReadError::Database(DbError::StoreClosed))),
         "{:?}",

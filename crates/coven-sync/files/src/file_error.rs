@@ -2,7 +2,7 @@
 
 use coven_database::{DbError, LocalFileError};
 use coven_foundation::{
-    files::{FileError, OriginalProblem, StoreLockError},
+    files::{CopyPathError, FileError, OriginalProblem, StoreLockError},
     id_source::{DeviceId, FileId},
 };
 use coven_storage::StorageError;
@@ -37,12 +37,9 @@ pub enum FileReadError {
         /// What is wrong with the original.
         problem: OriginalProblem,
     },
-    /// The file is only on one device, and nothing waits for it (§17.2). A
-    /// read, a device-only call's download among them, returns it only for
-    /// a file on another device: this device keeps the bytes of every file
-    /// whose record keeps it here (§17.7, §17.11). A pin returns it for a
-    /// file on any one device, this one included while it uploads, since
-    /// only stored bytes are kept (§17.8).
+    /// The file is only on one device, and nothing waits for it (§17.2). A read returns
+    /// it only for a file on another device: this device keeps the bytes of every file
+    /// whose record keeps it here (§17.7, §17.11).
     #[error("file {file} is only on device {device:?}")]
     DeviceOnly {
         /// The file.
@@ -235,6 +232,53 @@ pub(crate) enum TransferError {
     /// Reading, storing or checking bytes failed.
     #[error(transparent)]
     File(#[from] FileReadError),
+}
+
+/// A download's run failed (§17.8), on one file or as a whole.
+#[derive(Debug)]
+pub(crate) struct FileFault {
+    /// The file it failed on, when one file's work failed.
+    pub(crate) file: Option<FileId>,
+    pub(crate) error: DownloadError,
+}
+
+impl FileFault {
+    pub(crate) fn of(file: Option<FileId>, error: impl Into<DownloadError>) -> Self {
+        Self { file, error: error.into() }
+    }
+}
+
+/// Why a download's run failed.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum DownloadError {
+    /// Reading, checking or keeping a file's bytes failed, or the write that
+    /// finishes the download did.
+    #[error(transparent)]
+    Transfer(TransferError),
+    /// A move can't write a copy where the app named it (§17.3).
+    #[error(transparent)]
+    Copy(CopyPathError),
+}
+
+impl<E: Into<TransferError>> From<E> for DownloadError {
+    fn from(error: E) -> Self {
+        Self::Transfer(error.into())
+    }
+}
+
+impl From<CopyPathError> for DownloadError {
+    fn from(error: CopyPathError) -> Self {
+        Self::Copy(error)
+    }
+}
+
+impl coven_foundation::task::CarriesBug for DownloadError {
+    fn bug(&self) -> Option<&coven_foundation::task::Bug> {
+        match self {
+            Self::Transfer(error) => error.bug(),
+            Self::Copy(error) => error.bug(),
+        }
+    }
 }
 
 impl coven_foundation::task::CarriesBug for TransferError {

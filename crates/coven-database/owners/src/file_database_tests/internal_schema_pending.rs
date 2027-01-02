@@ -3,7 +3,7 @@ use crate::test_support::files::{
 };
 use crate::test_support::TestStore;
 use crate::{FileDatabase, StoreDatabase};
-use coven_database_base::{BuildId, DbError, FileWork, MoveId, PendingValue, Provenance};
+use coven_database_base::{BuildId, DbError, DownloadId, MoveId, PendingValue, Provenance};
 use coven_database_transactions::Migration;
 use coven_foundation::id_source::{DeviceId, FileId, ObjectId};
 use serde::{Deserialize, Serialize};
@@ -44,11 +44,14 @@ impl PendingValue for Record {
     fn operation(&self) -> Option<coven_database_base::OperationId> {
         None
     }
-    fn object(&self) -> Option<(FileWork, DeviceId, ObjectId)> {
+    fn object(&self) -> Option<(DeviceId, ObjectId)> {
         match self.about {
-            About::Upload(device, object) => Some((FileWork::Upload, device, object)),
+            About::Upload(device, object) => Some((device, object)),
             About::Move(_) => None,
         }
+    }
+    fn download_of(&self) -> Option<DownloadId> {
+        None
     }
     fn move_of(&self) -> Option<MoveId> {
         match self.about {

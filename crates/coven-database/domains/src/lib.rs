@@ -12,12 +12,15 @@ pub mod store;
 #[cfg(any(test, feature = "test-utils"))]
 #[doc(hidden)]
 pub mod test_support;
+pub use files::file_downloads::{
+    Download, DownloadFailure, DownloadKind, DownloadState, DownloadWork,
+};
 pub use files::file_pins::PinRequest;
 pub use files::file_queue::{
     FileUpload, UnsentWork, UploadCompletion, UploadProgress, UploadQueueState,
 };
 pub use files::file_ref::{FilePlace, FileRef, LocalFileError, LocalFileStream, Located};
-pub use files::folder_copies::{CopyDownload, FolderCopy};
+pub use files::folder_copies::{FolderCopy, MadeCopy, PlacedCopy};
 pub use files::prepared_pin::PreparedPin;
 pub use history::authorship::HeaderEvidence;
 pub use history::forget_records::Writers;
@@ -42,8 +45,9 @@ pub use sql::fills::FillCheckError;
 pub use sql::sql_functions::{Determinism, FunctionArguments, SqlFunctions};
 pub use sql::sql_read::SqlRead;
 pub use sql::sync_facts::{
-    QueueFacts, SyncFacts, TransferHolds, UploadFacts, UploadPhaseFacts, UploadRecords,
+    DownloadPhaseFacts, QueueFacts, SyncFacts, TransferHolds, UploadFacts, UploadPhaseFacts,
+    UploadRecords,
 };
-pub use sql::sync_functions::{SyncFunctions, SyncStateRow, UploadPhaseRow};
+pub use sql::sync_functions::{DownloadPhaseRow, SyncFunctions, SyncStateRow, UploadPhaseRow};
 pub use store::members::{Circle, CircleMemberInfo, DeviceInfo, MemberInfo};
 pub use store::prerequisite_rows::PrerequisiteRows;

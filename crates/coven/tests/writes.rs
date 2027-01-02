@@ -74,16 +74,8 @@ async fn making_the_store_file_device_only_leaves_the_circles_readable() {
     let object = location.path(ana.store);
 
     let music = tempfile::tempdir().unwrap();
-    carol
-        .handle
-        .make_device_only(
-            music.path(),
-            vec![(track, RelativePath::new(["track.flac"]).unwrap())],
-            &tokio::sync::watch::channel(false).1,
-            |_| {},
-        )
-        .await
-        .unwrap();
+    let copies = vec![(track, RelativePath::new(["track.flac"]).unwrap())];
+    move_here(&carol.handle, music.path(), copies).await.unwrap();
     network.sync(1).await;
     network.sync(0).await;
     assert_eq!(
@@ -491,15 +483,8 @@ async fn a_switch_holds_the_bytes_until_its_device_writes_again() {
     network.sync(1).await;
     let object = stored_object(ana, track).await;
     let music = tempfile::tempdir().unwrap();
-    ben.handle
-        .make_device_only(
-            music.path(),
-            vec![(track, RelativePath::new(["track.flac"]).unwrap())],
-            &tokio::sync::watch::channel(false).1,
-            |_| {},
-        )
-        .await
-        .unwrap();
+    let copies = vec![(track, RelativePath::new(["track.flac"]).unwrap())];
+    move_here(&ben.handle, music.path(), copies).await.unwrap();
     network.sync(1).await;
     pass_history(&network, &[0, 1]).await;
     assert!(

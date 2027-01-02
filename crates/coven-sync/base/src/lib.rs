@@ -72,9 +72,9 @@ pub use pairing_types::{AddDevice, AddDeviceEnd, AddDeviceId, AddDeviceRequest, 
 pub use parks::Parks;
 pub use pass_owed::{LoopPlan, PassOwes};
 pub use pending::{
-    FileMissingReason, FileSourceFailure, KeyHolder, LocalFailure, NamedDevice, PendingReason,
-    PendingRecord, PendingSubject, Prerequisite, ProviderAccessAction, ReplacingDevice,
-    RequiredUpdate, Retry,
+    CopyProblem, FileMissingReason, FileSourceFailure, KeyHolder, LocalFailure, NamedDevice,
+    PendingReason, PendingRecord, PendingSubject, Prerequisite, ProviderAccessAction,
+    ReplacingDevice, RequiredUpdate, Retry,
 };
 pub use refusal::Refusal;
 pub use retry_waits::{
@@ -89,7 +89,7 @@ pub use sync_status::{
     record_location, record_read_only_location, sync_status, ResetReason, SyncActivity, SyncCause,
     SyncState, SyncStatus, SyncWait,
 };
-pub use upload_phase::{sync_functions, UploadPhase, UploadWait};
+pub use upload_phase::{sync_functions, TransferWait, UploadPhase};
 
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_support;

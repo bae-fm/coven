@@ -445,7 +445,6 @@ impl DatabaseInner {
                 self.access.device,
                 self.ids.as_ref(),
                 &self.staging,
-                &self.facts,
                 &self.before_commit,
             );
             let result =
@@ -499,17 +498,15 @@ impl DatabaseInner {
 }
 
 /// The removals the write that just ran under `writer` released, chosen
-/// against the staging names and a snapshot of the copy reservations (Appendix C.3).
+/// against the staging names and the copies a running move holds (Appendix C.3).
 fn released(
     writer: &StoreSql,
     call: &StoreCall<'_>,
     inner: &DatabaseInner,
 ) -> coven_database_domains::files::file_removals::Chosen {
     inner.staging.with_names(|active| {
-        inner.facts.with_reserved_copies(|copies| {
-            coven_database_domains::files::file_removals::choose(writer, call, active, &|path| {
-                copies.contains_key(path)
-            })
+        inner.facts.with_held_copies(|held| {
+            coven_database_domains::files::file_removals::choose(writer, call, active, held)
         })
     })
 }
@@ -747,7 +744,6 @@ impl StoreDatabase {
                 // decided: a write that rolled back leaves their bytes to the
                 // removals its cleanup chooses.
                 inner.release_file_reservations(&files.take_brought());
-                inner.facts.release_copies(&files.take_held_copies());
                 #[cfg(any(test, feature = "test-utils"))]
                 call.write_checkpoint(
                     coven_database_base::store_call::WriteCheckpoint::StagingReleased,

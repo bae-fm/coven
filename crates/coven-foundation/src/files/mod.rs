@@ -69,7 +69,9 @@ pub use flush_batch::measurement::staged_batch_cost;
 #[cfg(any(test, feature = "test-utils"))]
 pub use flush_batch::FlushHook;
 pub use flush_batch::{FlushBatch, Flushed};
-pub use folder_copy::{CopyFolder, CopyPathError, CopyPlan, CopyWriter, MadeFolder, RecordedCopy};
+pub use folder_copy::{
+    CopyFolder, CopyPathError, CopyPlan, CopyWriter, MadeFolder, PlacedFile, RecordedCopy,
+};
 pub use kept_storage::{
     KeptEntry, KeptFile, KeptFiles, KeptStorage, KeptStorageError, KeptStorageSize, Publication,
 };

@@ -26,8 +26,9 @@ pub(super) enum Attempted {
     /// A hold stopped the attempt, and nothing failed: the upload stays
     /// queued.
     Held,
-    /// Sync stopping or a connection change stopped the attempt at a part,
-    /// and nothing failed: the upload stays queued, not yet tried to its end.
+    /// Sync stopping, a connection change or the device going offline stopped
+    /// the attempt at a part, and nothing failed: the upload stays queued, not
+    /// yet tried to its end.
     Interrupted,
 }
 
@@ -173,7 +174,8 @@ struct FileTransfer<'a> {
     total: u64,
     /// This attempt's progress: how many of the object's bytes it has moved.
     meter: TransferMeter,
-    /// Sync stopping or a connection change told the upload to stop.
+    /// What stops every transfer told the upload to stop
+    /// (`transfers_interrupted`).
     interrupted: AtomicBool,
 }
 impl FileTransfer<'_> {
@@ -239,8 +241,8 @@ impl crate::recorded_upload::UploadSource for FileTransfer<'_> {
         self.owner.spare_connection(super::file_upload_pool::Lane::of(self.item))
     }
     fn keep_going(&self) -> bool {
-        // Sync stopping and a connection change stop either lane (§17.9).
-        if !self.owner.waits.started() || self.owner.connection_changing() {
+        // What stops every transfer stops either lane (§17.9).
+        if self.owner.transfers_interrupted() {
             self.interrupted.store(true, Ordering::Release);
             return false;
         }

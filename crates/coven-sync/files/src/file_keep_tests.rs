@@ -139,17 +139,9 @@ async fn making_a_kept_file_device_only_here_ends_its_request() {
     assert_eq!(keep_records(&f).await.len(), 1);
     f.storage.set_online(true);
     let music = tempfile::tempdir().unwrap();
-    let prepared = f
-        .files
-        .prepare_device_only(
-            music.path(),
-            vec![(file, coven_foundation::files::RelativePath::new(["song.flac"]).unwrap())],
-            &tokio::sync::watch::channel(false).1,
-            tokio::sync::watch::channel(None).0,
-        )
-        .await
-        .unwrap();
-    f.database.write(move |sql| sql.make_device_only(prepared)).await.unwrap();
+    f.ask_move("song", music.path(), &[(file, "song.flac")]).await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
+    assert!(f.download("song").await.is_none(), "the move finished");
     assert!(f.files.inner.database.pin_requests().await.unwrap().is_empty());
     assert!(keep_records(&f).await.is_empty());
     assert!(!pinned(&f, file).await);
@@ -231,17 +223,9 @@ fn latest_reached<T: Copy + PartialOrd>(start: T, add: impl Fn(T, Duration) -> O
 /// request, then move it back to the cloud kept here, which records another.
 async fn device_only_and_back(f: &Fixture, file: FileId) {
     let music = tempfile::tempdir().unwrap();
-    let prepared = f
-        .files
-        .prepare_device_only(
-            music.path(),
-            vec![(file, coven_foundation::files::RelativePath::new(["song.flac"]).unwrap())],
-            &tokio::sync::watch::channel(false).1,
-            tokio::sync::watch::channel(None).0,
-        )
-        .await
-        .unwrap();
-    f.database.write(move |sql| sql.make_device_only(prepared)).await.unwrap();
+    f.ask_move("song", music.path(), &[(file, "song.flac")]).await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
+    assert!(f.download("song").await.is_none(), "the move finished");
     assert!(f.files.inner.database.pin_requests().await.unwrap().is_empty());
     f.database
         .write(move |sql| {
@@ -522,13 +506,13 @@ async fn a_network_report_and_the_persons_retry_end_a_kept_pins_wait() {
     };
     // No provider response: a network report ends the wait.
     f.storage.set_online(false);
-    f.files.inner.keep_pinned().await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
     assert_eq!(wait(&f).await.unwrap().wait, Duration::from_secs(1));
     f.storage.set_online(true);
-    f.files.inner.keep_pinned().await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
     assert!(!pinned(&f, file).await);
     f.files.inner.waits.report_network();
-    f.files.inner.keep_pinned().await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
     assert!(pinned(&f, file).await);
 
     // A provider's answer decides the wait: a report leaves it, and the
@@ -543,14 +527,14 @@ async fn a_network_report_and_the_persons_retry_end_a_kept_pins_wait() {
             ..coven_storage::test_utils::Faults::none()
         })
         .await;
-    f.files.inner.keep_pinned().await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
     let answered = wait(&f).await.unwrap();
     f.files.inner.waits.report_network();
-    f.files.inner.keep_pinned().await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
     assert_eq!(wait(&f).await.unwrap(), answered);
     assert!(!pinned(&f, other).await);
     f.files.inner.waits.retry_requested().await.unwrap();
-    f.files.inner.keep_pinned().await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
     assert!(pinned(&f, other).await);
     f.close().await;
 }

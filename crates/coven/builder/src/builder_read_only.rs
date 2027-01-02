@@ -110,7 +110,6 @@ impl CovenBuilder {
             ids,
             transfers,
             files,
-            clock,
             coven_foundation::network_watch::NetworkWatch::unwatched().view(),
         );
         Ok(CovenReadHandle::new(database, files))

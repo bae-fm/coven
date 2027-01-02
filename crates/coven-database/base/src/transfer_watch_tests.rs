@@ -63,8 +63,8 @@ async fn a_reader_hears_each_file_whose_progress_moved() {
     );
 }
 
-/// A reader hears how each file's transfer ended: finished, failed, held,
-/// or dropped by whatever moved its bytes. A file that ended and started
+/// A reader hears how each file's transfer ended: finished, failed or held,
+/// as one is that whatever moved its bytes drops. A file that ended and started
 /// again between two reads is heard ending, then moving.
 #[tokio::test]
 async fn a_reader_hears_how_each_transfer_ended() {
@@ -90,7 +90,7 @@ async fn a_reader_hears_how_each_transfer_ended() {
             TransferChange::Removed { file: file(1), end: TransferEnd::Finished },
             TransferChange::Removed { file: file(2), end: TransferEnd::Failed },
             TransferChange::Removed { file: file(3), end: TransferEnd::Held },
-            TransferChange::Removed { file: file(4), end: TransferEnd::Dropped },
+            TransferChange::Removed { file: file(4), end: TransferEnd::Held },
             TransferChange::Removed { file: file(5), end: TransferEnd::Failed },
             TransferChange::Updated { file: file(5), progress: progress(0, 100) },
         ]
@@ -98,7 +98,7 @@ async fn a_reader_hears_how_each_transfer_ended() {
     drop(again);
     assert_eq!(
         next(&mut watch).await,
-        [TransferChange::Removed { file: file(5), end: TransferEnd::Dropped }]
+        [TransferChange::Removed { file: file(5), end: TransferEnd::Held }]
     );
 }
 

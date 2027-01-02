@@ -6,8 +6,8 @@ use super::*;
 use coven_foundation::clock::HANG_GUARD;
 use coven_foundation::files::FileLease;
 use coven_storage::test_utils::MemoryRequest;
+use coven_sync_base::TransferWait;
 use coven_sync_base::UploadPhase;
-use coven_sync_base::UploadWait;
 use std::num::NonZeroUsize;
 use tokio::sync::Semaphore;
 
@@ -89,8 +89,8 @@ async fn uploads_queued_during_an_upload_fill_every_free_slot() {
             (UploadPhase::Uploading, None),
             (UploadPhase::Uploading, None),
             (UploadPhase::Uploading, None),
-            (UploadPhase::Waiting(UploadWait::Queued), None),
-            (UploadPhase::Waiting(UploadWait::Queued), None),
+            (UploadPhase::Waiting(TransferWait::Queued), None),
+            (UploadPhase::Waiting(TransferWait::Queued), None),
         ]
     );
     // The first finishes; the oldest file queued meanwhile starts at once.

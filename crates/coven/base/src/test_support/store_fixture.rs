@@ -264,7 +264,6 @@ impl ClosedStore {
             self.ids.clone(),
             transfers.clone(),
             FileBudget::for_test(),
-            clock.clone(),
             network.view(),
         );
         let reach =

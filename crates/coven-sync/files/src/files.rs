@@ -2,20 +2,22 @@
 
 #[path = "file_cache.rs"]
 mod file_cache;
-#[path = "file_cache_retry.rs"]
-mod file_cache_retry;
-#[path = "file_device_only.rs"]
-mod file_device_only;
+#[path = "file_downloads.rs"]
+mod file_downloads;
 #[path = "file_error.rs"]
 mod file_error;
 #[path = "file_failure.rs"]
 mod file_failure;
 #[path = "file_keep.rs"]
 mod file_keep;
+#[path = "file_move.rs"]
+mod file_move;
 #[path = "file_originals.rs"]
 mod file_originals;
 #[path = "file_read.rs"]
 mod file_read;
+#[path = "file_read_settling.rs"]
+mod file_read_settling;
 #[path = "file_status.rs"]
 mod file_status;
 #[path = "file_storage.rs"]
@@ -47,7 +49,7 @@ use coven_kept_objects::KeptObjects;
 use coven_storage::Storage;
 use coven_sync_base::upload_phase::held_on_metered;
 use coven_sync_base::SyncError;
-pub use file_device_only::{DeviceOnlyError, DeviceOnlyStep};
+pub use file_downloads::{DownloadEnd, DownloadEnded, DownloadEnds};
 pub use file_error::FileReadError;
 pub use file_originals::UnavailableOriginal;
 pub use file_read::{FileRangeStream, FileStream, ReadProgress};
@@ -87,8 +89,9 @@ impl FilesMode for ReadOnly {
 /// Owns storage, database file operations and the device's file area
 /// (Appendix F.3), for the store's writer or a read-only handle
 /// (`Files<ReadOnly>`), which only reads files and keeps its cache. The
-/// writer's starts one commit-driven worker, for uploads and pins; no sync
-/// loop or timer is created. Call `close` before closing the database.
+/// writer's starts two commit-driven workers, one for uploads and one for
+/// downloads; no sync loop is created. Call `close` before closing the
+/// database.
 pub struct Files<M: FilesMode = Writer> {
     inner: Arc<FilesInner<M>>,
     worker: Arc<FileWorker>,
@@ -135,24 +138,18 @@ struct FilesInner<M: FilesMode = Writer> {
     /// Reopening creates a new connection and permits one attempt again.
     change_waits: Mutex<BTreeMap<coven_database::RetrySubject, ChangesSeen>>,
     ids: IdSourceRef,
-    /// Paces the progress a long call reports.
-    clock: coven_foundation::clock::ClockRef,
     /// The mode's upload state: the writer's copies of the upload settings,
     /// and nothing for a read-only handle.
     uploads: M::Uploads,
     /// The persisted setting to move files only on unmetered networks, as
-    /// of the last upload run or app change; parts and pins' downloads
-    /// check it, with the network, between requests (§17.9).
+    /// of the last upload run or app change; an upload's parts check it, with
+    /// the network, between requests (§17.9).
     unmetered_only: AtomicBool,
     /// The device's network, as the store's watch says it is (§6.7).
     network: coven_foundation::network_watch::NetworkView,
-    /// Wakes a pin's download waiting for the network as the setting
-    /// changes or the store closes.
-    hold_wake: Notify,
-    /// How many pins' downloads wait for the network now, for a test.
-    #[cfg(test)]
-    pub(crate) held_downloads: tokio::sync::watch::Sender<usize>,
-    /// How many reads and pins wait for a coming connection now, for a test.
+    /// Wakes a read waiting for a coming connection as the files close.
+    closes: Notify,
+    /// How many reads wait for a coming connection now, for a test.
     #[cfg(any(test, feature = "test-utils"))]
     reads_awaiting_connection: tokio::sync::watch::Sender<usize>,
     /// How many reads have found another read of the same stored bytes
@@ -164,6 +161,9 @@ struct FilesInner<M: FilesMode = Writer> {
     /// Each time the upload worker has taken everything that can wake it
     /// and waits.
     upload_parks: coven_sync_base::Parks,
+    /// What the download worker shares with the calls on this owner; a
+    /// read-only handle runs none.
+    downloads: file_downloads::DownloadWorker,
     /// One upload run at a time.
     drain: tokio::sync::Mutex<()>,
     /// App retries waiting for an upload run to serve them.
@@ -173,14 +173,14 @@ struct FilesInner<M: FilesMode = Writer> {
     /// fails with it (E15).
     worker_ended: std::sync::OnceLock<file_upload_pool::WorkerEnd>,
     /// Connection changes waiting for the transfers under way to stop; while
-    /// any waits, no upload starts, each upload in flight stops at its next
-    /// part, and the download of a pin coven keeps stops (§17.9).
+    /// any waits, no transfer starts, each upload in flight stops at its next
+    /// part, and the running download stops (§17.9).
     changing: watch::Sender<usize>,
     cache: tokio::sync::RwLock<()>,
     reads: Mutex<FileReadLocks>,
     transfers: Arc<TransferBudget>,
     /// The installation's places for open files: coven's own work leases
-    /// from it (an upload, a device-only call), and every file stream takes a
+    /// from it (an upload, a move to this device), and every file stream takes a
     /// place of the lease its caller gives (§17.3).
     files: FileBudget,
     pins: tokio::sync::Mutex<()>,
@@ -190,17 +190,17 @@ struct FilesInner<M: FilesMode = Writer> {
     /// between the run's check and what it does.
     #[cfg(test)]
     blocked_end_gate: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
-    /// Holds a device-only call at the place a test names: where a copy's
+    /// Holds a move to this device at the place a test names: where a copy's
     /// bytes were just appended, or where a copy is renamed to its path and
     /// not yet recorded placed. It says it got there, then waits to be
     /// resumed.
     #[cfg(test)]
-    device_only_gate: Mutex<Option<file_device_only::DeviceOnlyGate>>,
+    move_gate: Mutex<Option<file_move::MoveGate>>,
 }
 struct FileWorker {
     stop: watch::Sender<bool>,
-    /// The writer's upload worker and its check of the person's originals
-    /// (§20.3), until the owner closes; a read-only handle runs none.
+    /// The writer's upload and download workers and its check of the person's
+    /// originals (§20.3), until the owner closes; a read-only handle runs none.
     tasks: tokio::sync::Mutex<Vec<coven_foundation::task::OwnedTask>>,
 }
 impl FileWorker {
@@ -229,7 +229,6 @@ impl Files<ReadOnly> {
         ids: IdSourceRef,
         transfers: Arc<TransferBudget>,
         files: FileBudget,
-        clock: coven_foundation::clock::ClockRef,
         network: coven_foundation::network_watch::NetworkView,
     ) -> Self {
         let inner = Arc::new(FilesInner::new(
@@ -242,7 +241,6 @@ impl Files<ReadOnly> {
             ids,
             transfers,
             files,
-            clock,
             network,
             (),
         ));
@@ -264,7 +262,6 @@ impl<M: FilesMode> FilesInner<M> {
         ids: IdSourceRef,
         transfers: Arc<TransferBudget>,
         files: FileBudget,
-        clock: coven_foundation::clock::ClockRef,
         network: coven_foundation::network_watch::NetworkView,
         uploads: M::Uploads,
     ) -> Self {
@@ -278,19 +275,17 @@ impl<M: FilesMode> FilesInner<M> {
             waits,
             change_waits: Mutex::new(BTreeMap::new()),
             ids,
-            clock,
             uploads,
             unmetered_only: AtomicBool::new(false),
             network,
-            hold_wake: Notify::new(),
-            #[cfg(test)]
-            held_downloads: tokio::sync::watch::channel(0).0,
+            closes: Notify::new(),
             #[cfg(any(test, feature = "test-utils"))]
             reads_awaiting_connection: tokio::sync::watch::channel(0).0,
             #[cfg(test)]
             shared_reads: tokio::sync::watch::channel(0).0,
             upload_wake: Arc::new(Notify::new()),
             upload_parks: coven_sync_base::Parks::new(),
+            downloads: file_downloads::DownloadWorker::new(),
             drain: tokio::sync::Mutex::new(()),
             app_retries: Mutex::new(Vec::new()),
             worker_ended: std::sync::OnceLock::new(),
@@ -304,7 +299,7 @@ impl<M: FilesMode> FilesInner<M> {
             #[cfg(test)]
             blocked_end_gate: Mutex::new(None),
             #[cfg(test)]
-            device_only_gate: Mutex::new(None),
+            move_gate: Mutex::new(None),
         }
     }
 }
@@ -316,8 +311,7 @@ impl<M: FilesMode> Files<M> {
     /// of a file stream still open.
     pub async fn close(&self) {
         self.inner.closed.store(true, Ordering::Release);
-        // A pin's download waiting for the network fails as the store closes.
-        self.inner.hold_wake.notify_waiters();
+        self.inner.closes.notify_waiters();
         self.worker.stop.send_replace(true);
         self.worker.ended().await;
         self.inner.objects.close();
@@ -325,6 +319,7 @@ impl<M: FilesMode> Files<M> {
         let _pins = self.inner.pins.lock().await;
         let _cache = self.inner.cache.write().await;
         lock_unpoisoned(&self.inner.app_retries).clear();
+        self.inner.downloads.close();
         self.inner.storage.send_modify(|slot| slot.close());
     }
 }
@@ -338,8 +333,8 @@ impl Files {
         self.inner.upload_parks.parked_from_now()
     }
 
-    /// Compose the writer's file owner and start its upload worker.
-    /// Storage may be absent while uploads wait.
+    /// Compose the writer's file owner and start its upload and download
+    /// workers. Storage may be absent while transfers wait.
     pub fn new(
         database: FileDatabase,
         directory: StoreDir,
@@ -350,10 +345,10 @@ impl Files {
         ids: IdSourceRef,
         transfers: Arc<TransferBudget>,
         files: FileBudget,
-        clock: coven_foundation::clock::ClockRef,
         network: coven_foundation::network_watch::NetworkView,
     ) -> Self {
         let uploads_changes = database.queued_work_changes();
+        let downloads_changes = database.download_work_changes();
         let (stop, _) = watch::channel(false);
         let inner = Arc::new(FilesInner::new(
             database,
@@ -365,7 +360,6 @@ impl Files {
             ids,
             transfers,
             files,
-            clock,
             network,
             UploadSettings::new(),
         ));
@@ -384,13 +378,29 @@ impl Files {
                 }
             },
         );
+        let owner = Arc::downgrade(&inner);
+        let downloads = coven_foundation::task::spawn_owned(
+            "the download worker",
+            inner.database.bugs().clone(),
+            file_downloads::download_worker(
+                Arc::downgrade(&inner),
+                stop.subscribe(),
+                downloads_changes,
+            ),
+            |bug| async move {
+                if let Some(owner) = owner.upgrade() {
+                    owner.waits.halt_after_panic(bug, owner.database.bugs().as_ref()).await;
+                }
+            },
+        );
         let originals = coven_foundation::task::spawn_owned(
             "the check of the originals",
             inner.database.bugs().clone(),
             file_originals::check_originals(Arc::downgrade(&inner), stop.subscribe()),
             |_| async {},
         );
-        let worker = FileWorker { stop, tasks: tokio::sync::Mutex::new(vec![uploads, originals]) };
+        let tasks = tokio::sync::Mutex::new(vec![uploads, downloads, originals]);
+        let worker = FileWorker { stop, tasks };
         Self { inner, worker: Arc::new(worker) }
     }
     /// The limits shared by this handle's transfer consumers.
@@ -444,9 +454,9 @@ impl Files {
     /// Persist the setting to move files only on unmetered networks, as a
     /// step of `sql`'s write (§17.9): while the network is metered, a running
     /// trailing upload stops between confirmed parts, as a pause stops it,
-    /// and pins' downloads wait before their next request to storage. Bound
-    /// uploads run on. Once the write commits, and before it returns, the
-    /// uploads and downloads take the new setting, as they take a pause.
+    /// and a pin's download stops. Bound uploads run on. Once the write
+    /// commits, and before it returns, the uploads take the new setting, as
+    /// they take a pause; the download worker hears the commit.
     pub fn set_unmetered_only(
         &self,
         sql: &coven_database::SqlContext<'_, '_>,
@@ -461,17 +471,15 @@ impl Files {
             drop(change);
             if !unmetered_only {
                 inner.upload_wake.notify_one();
-                inner.hold_wake.notify_waiters();
             }
         });
         Ok(())
     }
 
     /// Stop transfers before verifying and committing a connection change:
-    /// uploads at their next part, and the download of a pin coven keeps at
-    /// once, each to go on afterwards from what it recorded; other reads and
-    /// a pin the app prepares finish. No upload starts meanwhile. A failed
-    /// setup leaves the current connection installed.
+    /// uploads at their next part, and the running download at once, each to go
+    /// on afterwards from what it recorded; reads finish. No transfer starts
+    /// meanwhile. A failed setup leaves the current connection installed.
     pub async fn set_storage(
         &self,
         storage: Option<Arc<dyn Storage>>,
@@ -518,9 +526,8 @@ impl Drop for ConnectionChange<'_> {
 
 /// The upload worker: runs uploads whenever queued work, a changed
 /// prerequisite or a due retry may let one start, while sync is started
-/// (§17.4, §17.9). A run keeps the
-/// upload limit's number in flight until none can start. After each run it
-/// makes the pins coven keeps that may be made (§17.8).
+/// (§17.4, §17.9). A run keeps the upload limit's number in flight until none
+/// can start.
 async fn upload_worker(
     owner: std::sync::Weak<FilesInner>,
     stopping: watch::Receiver<bool>,
@@ -546,15 +553,16 @@ async fn serve_uploads(
     let parks = first.upload_parks.clone();
     let _running = parks.running();
     let wake = first.upload_wake.clone();
-    // Pins coven keeps resume as the store opens (§17.8).
+    // Uploads left at the last close go on as the store opens.
     wake.notify_one();
     let mut sending = first.send.watch();
     let mut syncing = first.waits.syncing();
     let mut reports = first.waits.network_reports();
     // New credentials, a new connection or a start of sync let a held upload
-    // or pin go (§6.7).
+    // go (§6.7).
     let mut actions = first.waits.app_actions_watch();
-    // The network turning unmetered lets held uploads and pins go (§17.9).
+    // A network, or the network turning unmetered, lets held uploads go
+    // (§6.7, §17.9).
     let mut network = first.network.clone();
     drop(first);
     // The earliest due upload retry, armed after each run (§6.7).
@@ -585,22 +593,18 @@ async fn serve_uploads(
         let owner = owner.upgrade()?;
         let run = async {
             match owner.drain_uploads().await {
-                Ok(_) => (),
+                Ok(_) => Ok(()),
                 Err(SyncError::NoStorage) => {
                     tracing::debug!("file uploads waiting for storage");
+                    Ok(())
                 }
                 Err(SyncError::Storage(error))
                     if error.failure() == coven_storage::StorageFailure::CatchUpRequired =>
                 {
                     tracing::debug!("file uploads waiting for a completed catch-up");
+                    Ok(())
                 }
-                Err(SyncError::Database(DbError::StoreClosed)) => (),
-                Err(error) => show_worker_failure(&owner, error).await?,
-            }
-            // The switches a run made can ask for pins; a paused queue or no
-            // storage holds no pin made from coven's copy.
-            match owner.keep_pinned().await {
-                Ok(()) | Err(SyncError::Database(DbError::StoreClosed)) => Ok(()),
+                Err(SyncError::Database(DbError::StoreClosed)) => Ok(()),
                 Err(error) => show_worker_failure(&owner, error).await,
             }
         };
@@ -634,7 +638,7 @@ async fn serve_uploads(
     }
 }
 
-/// A failure of the upload worker's own work, which no caller hears: a bug
+/// A failure of a worker's own work, which no caller hears: a bug
 /// goes to the store's bug sink, and any other failure is written as how
 /// the last pass ended, so the sync state says the queue is failing (§19.1)
 /// rather than only the log. A failed write of that has failed the store's
@@ -730,32 +734,6 @@ impl<M: FilesMode> FilesInner<M> {
             && self.network.current().metered
             && held_on_metered(bound)
     }
-    /// Whether a pin's download waits for the network now (§17.8).
-    pub(crate) fn downloads_held(&self) -> bool {
-        self.metered_holds(false)
-    }
-    /// Wait until no metered network holds a pin's download: the network
-    /// turns unmetered, or the setting goes off. Fails once the store
-    /// closes.
-    pub(crate) async fn until_downloads_unheld(&self) -> Result<(), DbError> {
-        let mut network = self.network.clone();
-        loop {
-            let woken = self.hold_wake.notified();
-            tokio::pin!(woken);
-            woken.as_mut().enable();
-            self.check_open()?;
-            network.read();
-            if !self.downloads_held() {
-                return Ok(());
-            }
-            #[cfg(test)]
-            let _held = Waiting::new(&self.held_downloads);
-            tokio::select! {
-                () = woken => {}
-                () = network.changed() => {}
-            }
-        }
-    }
     pub(crate) async fn trim(&self, namespace: &str) {
         if let Err(error) = self.database.trim_cache(namespace).await {
             // Space reclamation is ancillary to a successful read (§17.8),
@@ -764,21 +742,8 @@ impl<M: FilesMode> FilesInner<M> {
         }
     }
 }
-impl FilesInner {
-    /// Take the persisted setting to move files only on unmetered networks
-    /// as this owner's copy, as an upload run does for both settings: a pin
-    /// prepared as the store opens holds as the setting says, before any
-    /// upload run has read it.
-    pub(crate) async fn read_unmetered_only(&self) -> Result<(), DbError> {
-        let _change = self.lock_hold_change().await;
-        let unmetered_only = self.database.unmetered_only().await?;
-        self.unmetered_only.store(unmetered_only, Ordering::Release);
-        Ok(())
-    }
-}
-/// A wait counted in a test's count of such waits while it waits: a pin's
-/// download waiting for the network, or a read or a pin for a coming
-/// connection.
+/// A read's wait for a coming connection, counted in a test's count of such
+/// waits while it waits.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) struct Waiting<'a>(&'a tokio::sync::watch::Sender<usize>);
 

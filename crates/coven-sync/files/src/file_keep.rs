@@ -1,11 +1,12 @@
 //! The pins coven keeps itself (§17.8): files a switch to the cloud asked
-//! this device to keep whole. Unlike the app's own pin, nothing calls again
-//! for one, so coven makes it, resuming after a restart, and its failures
-//! retry under the shared backoff (§6.7). An app file's cache copy is made
-//! from coven's own copy, checked against the hashes its staging recorded,
-//! with no request to storage; if that fails, its failure is recorded against
-//! the file and the pin downloads from storage, as it does for a user's file. A user's original is never read for the cache.
+//! this device to keep whole. The download worker makes them beside the app's
+//! downloads, under the same waits. An app file's cache copy is made from
+//! coven's own copy, checked against the hashes its staging recorded, with no
+//! request to storage; if that fails, its failure is recorded against the file
+//! and the pin downloads from storage, as it does for a user's file. A user's
+//! original is never read for the cache.
 
+use super::file_downloads::Ran;
 use super::file_error::{FileReadError, TransferError};
 use super::file_failure::{stored, FileFailure};
 use crate::files::{ChangesSeen, FilesInner};
@@ -19,29 +20,12 @@ use coven_storage::ObjectPath;
 use coven_sync_base::{PendingReason, Prerequisite, Retry, SyncError};
 use std::sync::Arc;
 
-/// What one attempt at a pin coven keeps came to.
-enum Kept {
-    /// The pin is made, in the write that ended its request.
-    Made,
-    /// A metered network the app keeps files off, or a connection that is
-    /// coming, held its download (§17.8), or a connection change stopped it:
-    /// nothing was made, and nothing failed.
-    Held,
-    /// Its request ended in a write since it was read, by the app's unpin or
-    /// the file leaving: nothing was made.
-    Ended,
-}
-
 impl FilesInner {
     /// Make each pin coven keeps whose wait is over and whose failure waits
-    /// for no change.
+    /// for no change. Nothing holds one that is made from coven's copy; one
+    /// that must download waits as the app's pins do, but for the app's pause
+    /// (§17.8).
     pub(super) async fn keep_pinned(self: &Arc<Self>) -> Result<(), SyncError> {
-        // The upload worker owns these waits: a report it has not acted on
-        // ends them before they are judged (§6.7).
-        self.waits.end_reported_waits(coven_sync_base::NetworkOwner::Uploads).await?;
-        // The persisted setting governs whether a metered network holds
-        // their downloads (§17.8).
-        self.read_unmetered_only().await?;
         let requests = self.database.pin_requests().await?;
         // A wait names its request, whose id is never reused, so one this
         // session keeps for a request ended since names nothing any more.
@@ -50,6 +34,13 @@ impl FilesInner {
             let subject = RetrySubject::Pin(request.id);
             if !self.waits.due(subject, request.retry.as_ref()) || !self.change_due(subject) {
                 continue;
+            }
+            if request.copy.is_none() {
+                let (holds, _) = self.database.download_holds(None).await?;
+                let blocked = self.blocked().is_some() && !self.no_storage(&holds);
+                if blocked || self.held(&holds, None) {
+                    continue;
+                }
             }
             let file = match self.database.file_ref(request.file).await {
                 Ok(file) => file,
@@ -64,23 +55,21 @@ impl FilesInner {
             let _pins = self.pins.lock().await;
             self.check_open()?;
             let seen = self.changes_seen();
-            let outcome = match self.pin_kept(&file, &request, true, seen).await {
+            let outcome = match self.pin_kept(&file, &request, seen).await {
                 // The copy already kept was evicted before the pin's write:
                 // the file is kept again from its bytes.
                 Err(TransferError::File(FileReadError::Database(DbError::PinChanged {
                     ..
-                }))) => self.pin_kept(&file, &request, false, seen).await,
+                }))) => self.pin_kept(&file, &request, seen).await,
                 outcome => outcome,
             };
             match outcome {
                 // The write making the pin ended its request, or a write
-                // since the read above did.
-                Ok(Kept::Made | Kept::Ended) => self.ended_here(&request),
-                // A metered network the app keeps files off, a connection
-                // that is coming or a connection change holds it; the upload
-                // worker runs again as the network or the setting changes, or
-                // the attempt or the change ends (§17.8).
-                Ok(Kept::Held) => {}
+                // since the read above did, by the app's unpin or the file
+                // leaving.
+                Ok(Ran::Finished) => self.ended_here(&request),
+                // What holds it wakes the worker as it ends.
+                Ok(Ran::Stopped) => {}
                 // The file left the bytes while they downloaded: the write
                 // taking it off them ended the request, and nothing was kept.
                 Err(TransferError::File(FileReadError::Database(DbError::NoLongerStored {
@@ -92,30 +81,31 @@ impl FilesInner {
         Ok(())
     }
 
-    /// Prepare the file's pin, from a whole copy already kept if `kept`
-    /// finds one, and otherwise from its cache copy made here, then make it
-    /// in one write that ends its request too, if the request still waits.
+    /// Prepare the file's pin, from a whole copy already kept, or else from
+    /// its cache copy made here, then make it in one write that ends its
+    /// request too, if the request still waits. Stopped when something held
+    /// its download (`until_held`).
     async fn pin_kept(
         self: &Arc<Self>,
         file: &FileRef,
         request: &PinRequest,
-        kept: bool,
         seen: ChangesSeen,
-    ) -> Result<Kept, TransferError> {
-        let prepared = if kept && self.database.kept(file).await? {
+    ) -> Result<Ran, TransferError> {
+        let prepared = if self.database.kept(file).await? {
             self.database.prepared_pin(Vec::new(), vec![file.clone()])?
         } else {
             let Some(copy) = self.keep(file, request, seen).await? else {
-                return Ok(Kept::Held);
+                return Ok(Ran::Stopped);
             };
             self.database.prepared_pin(vec![copy], Vec::new())?
         };
-        Ok(if self.database.keep(prepared, request.id).await? { Kept::Made } else { Kept::Ended })
+        self.database.keep(prepared, request.id).await?;
+        Ok(Ran::Finished)
     }
 
     /// Make the cache copy: from coven's copy while the request keeps one,
-    /// or else downloaded; `None` when a metered network or a connection that
-    /// is coming held the download, or a connection change stopped it.
+    /// or else downloaded; `None` when something held the download, whose
+    /// bytes stay for the next try.
     async fn keep(
         self: &Arc<Self>,
         file: &FileRef,
@@ -140,14 +130,19 @@ impl FilesInner {
                 }
             }
         }
-        // A connection change, a stop of sync among them, waits for the pins'
-        // lock this holds: the download stops where it is, keeping the bytes
-        // it wrote, and the worker goes on with it once the change ends.
-        let mut changing = self.changing.subscribe();
-        tokio::select! {
+        let (holds, _) = self.database.download_holds(None).await?;
+        if self.no_storage(&holds) {
+            return Err(FileReadError::NoStorage.into());
+        }
+        let downloaded = tokio::select! {
             biased;
-            Ok(_) = changing.wait_for(|changing| *changing > 0) => Ok(None),
+            held = self.until_held(None) => return Ok(held.map(|()| None)?),
             downloaded = self.download_whole(file.clone()) => downloaded,
+        };
+        match downloaded {
+            Ok(copy) => Ok(Some(copy)),
+            Err(error) if self.held_back(&error) => Ok(None),
+            Err(error) => Err(error),
         }
     }
 

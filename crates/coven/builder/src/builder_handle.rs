@@ -31,7 +31,6 @@ impl OpeningOwners {
             self.ids.clone(),
             self.transfers.clone(),
             self.files.clone(),
-            self.clock.clone(),
             self.network.view(),
         );
         let network =

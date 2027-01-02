@@ -50,18 +50,19 @@ pub use coven_database::test_utils::{
 pub use coven_database::{
     named_params, params, prepare_user_file, sqlite_error_is_disk, types, unix_seconds_and_nanos,
     Binding, Both, BulkSqlContext, ChangeOp, ChangeSource, ColumnChange, CommitSql,
-    CompiledStatement, CovenRead, CovenSchemaError, DbError, Determinism, FileColumn, FileLocation,
-    FilePlace, FileRef, FileSource, FunctionArguments, HostTableRows, Joining, JoiningWrite,
-    LiveQuery, LiveQueryCause, LiveQueryClosed, LiveQueryRequests, LiveQueryRevision, LiveReads,
-    LoadStep, Lost, LostCell, LostValue, Maybe, Migration, MigrationContext, MigrationError, Mode,
-    MoveFile, MoveId, Namespace, OldWrites, OpenStep, Params, PassProgress, PassProgressWatch,
-    PendingRead, Place, PreparedDeviceOnly, PreparedPin, PreparedUserFile, Provenance, QueryMark,
-    ReadAs, ReadOnly, ReaderWaits, ReconfigurableLiveQuery, ReconfigurableLiveQueryEvent,
-    RemovalRule, Replacement, Row, RowAuthorizationFailure, RowChange, RowIdentity, RowKey,
-    SchemaError, SnapshotError, SqlRead, SqlReadContext, SqlWrite, SqliteError, SqliteResult,
-    StagedFiles, SyncedTable, TemporaryDirectoryError, ToSql, TransferChange, TransferEnd,
-    TransferProgress, TransferWatch, UnsentWork, UserFile, WaitedCount, Waiting, WriteBatch,
-    WriteFailure, WriteId, WritePermission, WriteWait, Writer, BOUND_FILE_LIMIT,
+    CompiledStatement, CovenRead, CovenSchemaError, DbError, Determinism, DownloadId, DownloadKind,
+    FileColumn, FileLocation, FilePlace, FileRef, FileSource, FunctionArguments, HostTableRows,
+    Joining, JoiningWrite, LiveQuery, LiveQueryCause, LiveQueryClosed, LiveQueryRequests,
+    LiveQueryRevision, LiveReads, LoadStep, Lost, LostCell, LostValue, Maybe, Migration,
+    MigrationContext, MigrationError, Mode, MoveFile, MoveId, Namespace, OldWrites, OpenStep,
+    Params, PassProgress, PassProgressWatch, PendingRead, Place, PreparedUserFile, Provenance,
+    QueryMark, ReadAs, ReadOnly, ReaderWaits, ReconfigurableLiveQuery,
+    ReconfigurableLiveQueryEvent, RemovalRule, Replacement, Row, RowAuthorizationFailure,
+    RowChange, RowIdentity, RowKey, SchemaError, SnapshotError, SqlRead, SqlReadContext, SqlWrite,
+    SqliteError, SqliteResult, StagedFiles, SyncedTable, TemporaryDirectoryError, ToSql,
+    TransferChange, TransferEnd, TransferProgress, TransferWatch, UnsentWork, UserFile,
+    WaitedCount, Waiting, WriteBatch, WriteFailure, WriteId, WritePermission, WriteWait, Writer,
+    BOUND_FILE_LIMIT,
 };
 pub use coven_database::{
     CompiledSchema, SchemaDiffers, UndecodableFootprint, UnusableFingerprint,
@@ -113,9 +114,9 @@ pub use coven_foundation::files::{
     assert_no_open_files_under, copy_tree, files_under, open_files_under,
 };
 pub use coven_foundation::files::{
-    path_bytes, path_from_bytes, path_text, write_atomic, BootstrapDirectoryError, CopyPathError,
-    DeletionStep, DeviceReset, DirectoryCreationError, FileBudget, FileError, FileLease, FileLock,
-    FileName, FileNameError, LeasePlace, LeaseTooLarge, LeasedFile, LockMode, OriginalProblem,
+    path_bytes, path_from_bytes, path_text, write_atomic, BootstrapDirectoryError, DeletionStep,
+    DeviceReset, DirectoryCreationError, FileBudget, FileError, FileLease, FileLock, FileName,
+    FileNameError, LeasePlace, LeaseTooLarge, LeasedFile, LockMode, OriginalProblem,
     PathBytesError, RelativePath, RelativePathError, ReplacedBy, SettingsError, StoreDir,
     StoreLockError,
 };
@@ -179,8 +180,8 @@ pub use coven_sync::{
     ChangeOutcome, FreshChangeOutcome, InviteOutcome, ListedOutcome, StorageSetupOutcome,
 };
 pub use coven_sync::{
-    Circle, CircleMemberInfo, CutOffRefusal, DamagedObject, DeviceIdEvidence, DeviceInfo,
-    DeviceState, DeviceStop, EntryTarget, FileMissingReason, FileSourceFailure, Invite,
+    Circle, CircleMemberInfo, CopyProblem, CutOffRefusal, DamagedObject, DeviceIdEvidence,
+    DeviceInfo, DeviceState, DeviceStop, EntryTarget, FileMissingReason, FileSourceFailure, Invite,
     InviteAccess, InviteLifetime, InviteStage, Invitee, JoinRequest, LastPass, LocalFailure,
     MemberInfo, NamedDevice, OperationError, OperationId, OperationKind, OperationRejection,
     PassFailure, PendingReason, PendingRecord, PendingSubject, Prerequisite, ProviderAccessAction,
@@ -189,10 +190,10 @@ pub use coven_sync::{
     SyncOftenGuard, SyncState, SyncStatus, SyncWait, UndoCause, WriteCutoff,
 };
 pub use coven_sync::{
-    DeviceOnlyError, DeviceOnlyStep, DrainOutcome, FileRangeStream, FileReadError, FileStatus,
-    FileStream, FilesMode, OriginalProblemWatch, PinProgress, QueuedUpload, ReadProgress,
-    TransferLimits, UnavailableOriginal, UploadPhase, UploadProgress, UploadQueue, UploadSettings,
-    UploadWait,
+    DownloadEnd, DownloadEnded, DownloadEnds, DrainOutcome, FileRangeStream, FileReadError,
+    FileStatus, FileStream, FilesMode, OriginalProblemWatch, PinProgress, QueuedUpload,
+    ReadProgress, TransferLimits, TransferWait, UnavailableOriginal, UploadPhase, UploadProgress,
+    UploadQueue, UploadSettings,
 };
 
 #[cfg(any(test, doctest))]

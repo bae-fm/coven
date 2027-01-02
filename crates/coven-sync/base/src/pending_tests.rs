@@ -1,6 +1,6 @@
 use super::*;
 use coven_database::test_utils::BUILD;
-use coven_database::WriteCutoff;
+use coven_database::{DownloadId, WriteCutoff};
 use coven_foundation::files::OriginalProblem;
 use coven_merge::slot;
 use coven_storage::{ComputerStop, ComputerStopKind, OAuthAccess, RetainedAccessReason};
@@ -135,24 +135,27 @@ fn local_failures_retry_slots_and_passes_as_they_clear() {
     }
 }
 
-/// An upload retries by itself as its failure clears; a download only on the
-/// app's next read or pin, which its call's failure tells it to make (E5).
+/// An upload and a download retry by themselves what clears by itself. A download
+/// waits for the app over this device's disk, which trying again can't free
+/// (§17.8).
 #[test]
-fn uploads_retry_by_themselves_and_downloads_on_the_apps_next_call() {
+fn a_download_retries_what_an_upload_does_except_over_its_disk() {
     let (device, object) = (DeviceId(1), ObjectId(uuid::Uuid::from_u128(1)));
     let upload = PendingSubject::Upload { device, object };
-    let download = PendingSubject::Download { device, object };
+    let download = PendingSubject::Download { id: DownloadId(1) };
     let storage =
         |failure| PendingReason::Storage { provider: CloudProvider::S3, failure, answered: false };
     for (reason, uploads, downloads) in [
-        (storage(StorageFailure::Network), Retry::Automatic, Retry::AppAction),
-        (storage(StorageFailure::QuotaExceeded), Retry::Automatic, Retry::AppAction),
+        (storage(StorageFailure::Network), Retry::Automatic, Retry::Automatic),
+        (storage(StorageFailure::RateLimited), Retry::Automatic, Retry::Automatic),
+        (storage(StorageFailure::Corrupted), Retry::Automatic, Retry::Automatic),
         (storage(StorageFailure::File), Retry::Automatic, Retry::AppAction),
         (storage(StorageFailure::Authentication), Retry::AppAction, Retry::AppAction),
         (storage(StorageFailure::Protocol), Retry::Never, Retry::Never),
+        (PendingReason::Failed(LocalFailure::DiskFull), Retry::Automatic, Retry::AppAction),
+        (PendingReason::Failed(LocalFailure::DiskDenied), Retry::Automatic, Retry::AppAction),
         (PendingReason::Failed(LocalFailure::DiskOther), Retry::Automatic, Retry::AppAction),
-        (PendingReason::Waits(Prerequisite::SequenceCatchUp), Retry::Automatic, Retry::AppAction),
-        (PendingReason::Waits(Prerequisite::Floor), Retry::Automatic, Retry::AppAction),
+        (PendingReason::Waits(Prerequisite::SequenceCatchUp), Retry::Automatic, Retry::Automatic),
         (PendingReason::NoStorage, Retry::AppAction, Retry::AppAction),
         (
             PendingReason::FileUnavailable(FileMissingReason::Lost),
@@ -169,7 +172,6 @@ fn uploads_retry_by_themselves_and_downloads_on_the_apps_next_call() {
         let downloaded = PendingRecord::new(download.clone(), reason);
         assert_eq!(uploaded.retry(), uploads, "{uploaded:?}");
         assert_eq!(downloaded.retry(), downloads, "{downloaded:?}");
-        assert!(!downloaded.can_retry(BUILD, BUILD, 1));
     }
     let source = PendingReason::FileUnavailable(FileMissingReason::Source(
         crate::FileSourceFailure::Missing,
@@ -177,24 +179,21 @@ fn uploads_retry_by_themselves_and_downloads_on_the_apps_next_call() {
     assert_eq!(PendingRecord::new(upload, source).retry(), Retry::Automatic);
 }
 
-/// A pin's call returns what is wrong with the person's original, and the app's
-/// next pin or read tries again, whatever it was.
-fn a_pin_waits_for_the_app_when_its_original_is_unavailable(problem: OriginalProblem) {
+/// A download waits for an original that the computer keeping the store can't
+/// read, whatever is wrong with it (§20.3).
+fn a_download_waits_for_an_original(problem: OriginalProblem) {
     let reason = PendingReason::FileUnavailable(FileMissingReason::Original(problem));
-    let pin = PendingSubject::Download {
-        device: DeviceId(1),
-        object: ObjectId(uuid::Uuid::from_u128(1)),
-    };
-    assert_eq!(PendingRecord::new(pin, reason).retry(), Retry::AppAction);
+    let download = PendingSubject::Download { id: DownloadId(1) };
+    assert_eq!(PendingRecord::new(download, reason).retry(), Retry::Automatic);
 }
 
 coven_foundation::test_cases! {
     test;
-    a_pin_waits_for_the_app_when_its_original_is_unavailable;
-    a_pin_of_a_missing_original_waits_for_the_app(OriginalProblem::Missing);
-    a_pin_of_a_changed_original_waits_for_the_app(OriginalProblem::Changed);
-    a_pin_of_an_original_without_permission_waits_for_the_app(OriginalProblem::PermissionDenied);
-    a_pin_of_an_unreadable_original_waits_for_the_app(OriginalProblem::Unreadable);
+    a_download_waits_for_an_original;
+    a_download_waits_for_a_missing_original(OriginalProblem::Missing);
+    a_download_waits_for_a_changed_original(OriginalProblem::Changed);
+    a_download_waits_for_permission_to_an_original(OriginalProblem::PermissionDenied);
+    a_download_waits_for_an_unreadable_original(OriginalProblem::Unreadable);
 }
 
 #[test]
@@ -220,7 +219,7 @@ fn pending_subjects_keep_their_variant_and_snapshot_order() {
         snapshot(Audience::Circle(CircleId(Uuid::from_u128(1))), 1, 9),
         snapshot(Audience::Circle(CircleId(Uuid::from_u128(2))), 1, 1),
         PendingSubject::Upload { device: DeviceId(1), object: ObjectId(Uuid::from_u128(1)) },
-        PendingSubject::Download { device: DeviceId(1), object: ObjectId(Uuid::from_u128(1)) },
+        PendingSubject::Download { id: DownloadId(1) },
         PendingSubject::Operation { id: OperationId(1), kind: OperationKind::CreateStore },
         PendingSubject::Retention { path: ObjectPath::floor(StoreId(Uuid::from_u128(1))) },
         PendingSubject::Audience(Audience::Store),

@@ -33,21 +33,17 @@ async fn only_a_member_who_may_change_every_referencing_row_may() {
     let refused = |device: &Device, file: FileId| {
         let handle = device.handle.clone();
         let folder = music.path().to_owned();
-        async move {
-            handle
-                .make_device_only(&folder, vec![(file, path("track.flac"))], &uncancelled(), |_| {})
-                .await
-        }
+        async move { move_here(&handle, &folder, vec![(file, path("track.flac"))]).await }
     };
     assert!(matches!(
         refused(carol, ana_track).await,
-        Err(DeviceOnlyError::Database(DbError::NotOwner { table, owner, .. }))
+        Err(NotDownloaded::Refused(CovenError::Database(DbError::NotOwner { table, owner, .. })))
             if table == "owned_tracks" && owner == anas
     ));
     // Ana is an admin, and gets no exception.
     assert!(matches!(
         refused(ana, carol_track).await,
-        Err(DeviceOnlyError::Database(DbError::NotOwner { owner, .. })) if owner == carols
+        Err(NotDownloaded::Refused(CovenError::Database(DbError::NotOwner { owner, .. }))) if owner == carols
     ));
     assert!(names(music.path()).is_empty(), "nothing was downloaded");
     // Ana's row naming Carol's file too refuses Carol, until it goes.
@@ -62,7 +58,7 @@ async fn only_a_member_who_may_change_every_referencing_row_may() {
     network.sync(1).await;
     assert!(matches!(
         refused(carol, carol_track).await,
-        Err(DeviceOnlyError::Database(DbError::NotOwner { owner, .. })) if owner == anas
+        Err(NotDownloaded::Refused(CovenError::Database(DbError::NotOwner { owner, .. }))) if owner == anas
     ));
     ana.handle
         .write(|sql| {
@@ -76,15 +72,7 @@ async fn only_a_member_who_may_change_every_referencing_row_may() {
     refused(carol, carol_track).await.unwrap();
     // Ana may make her own track device-only, wherever it was uploaded from.
     let anas_music = tempfile::tempdir().unwrap();
-    ana.handle
-        .make_device_only(
-            anas_music.path(),
-            vec![(ana_track, path("mine.flac"))],
-            &uncancelled(),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    move_here(&ana.handle, anas_music.path(), vec![(ana_track, path("mine.flac"))]).await.unwrap();
     assert_eq!(std::fs::read(anas_music.path().join("mine.flac")).unwrap(), vec![3; 500]);
     network.close().await;
 }
@@ -147,11 +135,7 @@ async fn a_lost_value_under_an_old_name_asks_no_permission_for_its_file() {
         "{lost:?}"
     );
     let music = tempfile::tempdir().unwrap();
-    carol
-        .handle
-        .make_device_only(music.path(), vec![(track, path("track.flac"))], &uncancelled(), |_| {})
-        .await
-        .unwrap();
+    move_here(&carol.handle, music.path(), vec![(track, path("track.flac"))]).await.unwrap();
     assert_eq!(std::fs::read(music.path().join("track.flac")).unwrap(), vec![3; 500]);
     network.close().await;
 }
@@ -191,13 +175,11 @@ async fn only_a_member_of_the_files_circle_may() {
     let call = |file: FileId, name: &'static str| {
         let handle = carol.handle.clone();
         let folder = music.path().to_owned();
-        async move {
-            handle.make_device_only(&folder, vec![(file, path(name))], &uncancelled(), |_| {}).await
-        }
+        async move { move_here(&handle, &folder, vec![(file, path(name))]).await }
     };
     assert!(matches!(
         call(one, "one.flac").await,
-        Err(DeviceOnlyError::Database(DbError::FileAbsent { file })) if file == one
+        Err(NotDownloaded::Refused(CovenError::Database(DbError::FileAbsent { file }))) if file == one
     ));
     let carols = member(carol).await;
     ana.handle.circles().add_member(gifts, &carols).await.unwrap();
@@ -217,7 +199,7 @@ async fn only_a_member_of_the_files_circle_may() {
     );
     assert!(matches!(
         call(two, "two.flac").await,
-        Err(DeviceOnlyError::Database(DbError::NotInCircle(circle))) if circle == gifts
+        Err(NotDownloaded::Refused(CovenError::Database(DbError::NotInCircle(circle)))) if circle == gifts
     ));
     assert_eq!(names(music.path()), ["one.flac"], "nothing more was downloaded");
     network.close().await;

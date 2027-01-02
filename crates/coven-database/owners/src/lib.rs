@@ -17,7 +17,7 @@ pub(crate) mod tests;
 mod write;
 pub use cache_progress::PinProgress;
 pub use database::file_database::{
-    CacheReservation, CopyReservation, FileDatabase, LocalEvidence, PreparedDeviceOnly,
+    CacheReservation, CopiesWriting, DownloadHolds, FileDatabase, LocalEvidence,
 };
 pub use database::file_retention::FileCandidate;
 #[cfg(any(test, feature = "test-utils"))]

@@ -73,11 +73,11 @@ impl PendingValue for Record {
     }
     fn object(
         &self,
-    ) -> Option<(
-        coven_database_base::FileWork,
-        coven_foundation::id_source::DeviceId,
-        coven_foundation::id_source::ObjectId,
-    )> {
+    ) -> Option<(coven_foundation::id_source::DeviceId, coven_foundation::id_source::ObjectId)>
+    {
+        None
+    }
+    fn download_of(&self) -> Option<coven_database_base::DownloadId> {
         None
     }
     fn operation(&self) -> Option<OperationId> {

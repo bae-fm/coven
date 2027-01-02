@@ -78,6 +78,25 @@ impl NetworkState {
     /// The state where the platform can't tell.
     pub const UNKNOWN: Self =
         Self { usable: None, metered: false, kind: NetworkKind::Other, joined: 0, networks: 0 };
+
+    /// Whether the device is offline for a store's transfers (`offline`).
+    pub fn offline(&self, own_computer: bool) -> bool {
+        offline(self.usable, self.kind != NetworkKind::None, own_computer)
+    }
+}
+
+/// Whether the platform says that the device can't reach a store's storage,
+/// so no transfer tries (§6.7): it has no usable network (`usable`). The
+/// computer that keeps a store (`own_computer`) can answer on a network the
+/// platform calls unusable, as when the router lost its line, so there only a
+/// device on no network (`on_network`) is offline. A platform that can't tell
+/// holds nothing back.
+pub fn offline(usable: Option<bool>, on_network: bool, own_computer: bool) -> bool {
+    if own_computer {
+        !on_network
+    } else {
+        usable == Some(false)
+    }
 }
 
 /// The network that the device is on, as the platform describes it.

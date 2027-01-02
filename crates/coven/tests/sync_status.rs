@@ -97,7 +97,7 @@ async fn a_paused_photo_never_holds_the_state_and_waits_in_its_phase() {
     let photo = stage(ana, "photos", "beach", vec![7; 4096]).await;
     wait_for_sent(&ana.handle).await;
     state(ana, |state| *state == SyncState::Synced).await;
-    assert_eq!(phases(ana).await, [UploadPhase::Waiting(UploadWait::Paused)]);
+    assert_eq!(phases(ana).await, [UploadPhase::Waiting(TransferWait::Paused)]);
     assert!(!file_stored(ana, photo).await);
     ana.handle.set_uploads_paused(false).await.unwrap();
     wait_for_uploads(ana).await;
@@ -126,7 +126,7 @@ async fn a_photo_waits_for_an_unmetered_network_and_a_cover_does_not() {
     unsent.wait_for(|work| work.files == 1).await;
     assert!(file_stored(ben, cover).await);
     state(ben, |state| *state == SyncState::Synced).await;
-    assert_eq!(phases(ben).await, [UploadPhase::Waiting(UploadWait::Metered)]);
+    assert_eq!(phases(ben).await, [UploadPhase::Waiting(TransferWait::Metered)]);
     let shown: (bool, bool, bool, bool) = ben
         .handle
         .read(move |sql| {
@@ -162,7 +162,7 @@ async fn a_photo_waits_while_coven_cannot_tell_the_network() {
     let photo = stage(ben, "photos", "beach", vec![7; 4096]).await;
     wait_for_sent(&ben.handle).await;
     state(ben, |state| *state == SyncState::Synced).await;
-    assert_eq!(phases(ben).await, [UploadPhase::Waiting(UploadWait::Metered)]);
+    assert_eq!(phases(ben).await, [UploadPhase::Waiting(TransferWait::Metered)]);
     let shown: (Option<bool>, bool) = ben
         .handle
         .read(|sql| {

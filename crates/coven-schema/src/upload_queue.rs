@@ -25,7 +25,8 @@ pub(crate) const TABLE: &str = "CREATE TABLE coven_upload_queue (
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX _coven_upload_queue_position ON coven_upload_queue(position,stored);";
 
-/// The triggers keeping the table to the uploads' files and their state.
+/// The triggers keeping the table to the uploads' files and their state, and
+/// listing each upload's file among the transfers (`file_downloads_schema.rs`).
 pub(crate) const TRIGGERS: &str =
     "CREATE TRIGGER _coven_upload_queue_queued AFTER INSERT ON _coven_upload_files BEGIN
         INSERT INTO coven_upload_queue(file,position,stored)
@@ -38,4 +39,12 @@ pub(crate) const TRIGGERS: &str =
     END;
     CREATE TRIGGER _coven_upload_queue_ended AFTER DELETE ON _coven_upload_files BEGIN
         DELETE FROM coven_upload_queue WHERE file=OLD.file;
+    END;
+    CREATE TRIGGER _coven_upload_transfers_begun AFTER INSERT ON _coven_upload_files
+    WHEN NOT EXISTS(SELECT 1 FROM _coven_upload_files WHERE file!=NEW.file) BEGIN
+        DELETE FROM _coven_transfers WHERE kind='upload' AND name!=NEW.file;
+    END;
+    CREATE TRIGGER _coven_upload_transfers_queued AFTER INSERT ON _coven_upload_files BEGIN
+        INSERT INTO _coven_transfers(kind,name) VALUES('upload',NEW.file)
+        ON CONFLICT(kind,name) DO UPDATE SET finished=0;
     END;";

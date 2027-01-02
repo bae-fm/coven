@@ -74,35 +74,50 @@ coven::write!(KeepAlbumOffline(album: String), r#"
     UPDATE albums SET offline = 1 WHERE id = :album
 "#);
 
-let files = vec![handle.file_ref(track_file).await?];
-let prepared = handle.prepare_pin(&files).await?; // downloads; pins nothing
 handle.write(move |sql| {
-    sql.pin(prepared)?; // every file whole on this device, as this write commits
+    sql.pin(&album, &track_files)?; // asks; coven downloads and pins them together
     sql.run(&KeepAlbumOfflineParams { album })?;
     Ok::<_, CovenError>(())
 }).await?;
 ```
 
-Preparing assembles a complete cache file from the chunks already cached and
-the ones it fetches, checks it against the record's content hash, and syncs it
-to disk; the write's `pin` step keeps it, so the pin and the app's own rows
-change together. `handle.pin(&files)` prepares and commits in a write of its
-own. A prepared pin no write commits keeps nothing, and a cancelled or crashed
-prepare leaves no half-downloaded file exempt from eviction. Only stored files are pinned: pinning a file still on
-one device only, this one included while it uploads, fails with
-`FileReadError::DeviceOnly`, and the app pins it once it is stored.
+`pin` asks for a *download*, a group of files under a name the app gives, here
+the album's id. Coven does the rest while sync is started. It runs one download
+at a time in the order asked, and keeps the queue across restarts. For each file
+it puts a complete cache file together from the chunks already cached and the
+ones it fetches, checks it against the record's content hash, and syncs it to
+disk. Then one write pins every file of the download, so an album is never
+offline in part. `handle.pin(&album, &files)` asks in a write of its own. Only
+stored files are pinned: asking to pin a file still on one device only, this one
+included while it uploads, fails with `DbError::NotInCloud`, and the app pins it
+once it is stored.
 
-While the app moves files only on unmetered networks (`set_unmetered_only`,
-[Files](/docs/files)), preparing on a metered network waits before it asks
-storage for bytes, until the network is unmetered or the setting goes off;
-dropping the call cancels it. Reads don't wait: a song that isn't pinned
-still streams.
+A download whose connection drops waits, and goes on from the bytes it has. So
+does one that storage answered with an error that passes, such as a 503, on the
+schedule that uploads use. While the platform says that the device is offline,
+coven asks for nothing and waits for the network. While the app moves files only
+on unmetered networks (`set_unmetered_only`, [Files](/docs/files)), a pin waits
+on a metered one. Reads don't wait: a song that isn't pinned still streams. A
+download fails only when trying again can't help: a full disk, no access to
+storage, a file that storage lost, or a store with no storage connected.
 
-While coven is connecting to storage, preparing waits for the connection
-before it asks storage for bytes. It fails with `FileReadError::NoStorage` if
-the attempt ends without one, and dropping the call cancels it. An attempt that
-keeps backing off, as on a device opened with no network, keeps the call
-waiting. A file already kept whole is prepared at once.
+The app shows its downloads from two views and a table ([Coven's state in
+SQL](/docs/local-data#coven-s-state-in-sql)). `coven_download_phases` says what
+each download is doing and what it waits for, `coven_download_pause` whether the
+app paused them, and the table `coven_downloads` can have local triggers. The
+steps that change a download are parts of the app's write too:
+
+- `set_downloads_paused(true)` stops the running download at once, keeping its
+  bytes and its place. The setting lasts across restarts.
+- `cancel_download(name)` ends a download and removes the bytes it fetched.
+- `retry_download(name)` tries one download again, and
+  `retry_failed_downloads()` each one that failed, from the bytes they have.
+- `pin` or `make_device_only` under a name already in the queue changes that
+  download at its place.
+
+`handle.subscribe_download_ends()` tells the app once as each download finishes
+or fails, and `handle.subscribe_download_transfers()` how many bytes of each file
+have arrived.
 
 To keep a file here as it goes to the cloud, stage it with
 `Place::CloudKeptHere`, or move it with
@@ -130,7 +145,7 @@ follow it
 `handle.local_bytes()` reads what a store takes on the device: for each
 declared namespace its budget, the bytes of its cached chunks and headers
 (`cached`, which the budget counts) and of its pinned files (`pinned`, which it
-doesn't); the partial downloads stopped pins left (`pinning`); the store's own
+doesn't); the partial downloads of files still to be pinned (`pinning`); the store's own
 files (`library`); and, while a reset's old installation is still there, its
 size (`before_reset`, removed by `handle.delete_discarded_devices(on_progress)`,
 which tells `on_progress` how many files have gone).

@@ -201,12 +201,30 @@ impl RetryWaits {
     /// from `previous`, and `T` is persisted with `W` before waiting.
     pub fn next(&self, previous: Option<&RetryWait>) -> Result<RetryWait, SyncError> {
         let failures = previous.map_or(0, |wait| wait.failures).saturating_add(1);
-        let wait = retry_delay(failures - 1);
+        self.ending_in(failures, retry_delay(failures - 1))
+    }
+
+    /// The wait after `failures` failures in a row, over once `wait` has
+    /// passed from now.
+    fn ending_in(&self, failures: u32, wait: Duration) -> Result<RetryWait, SyncError> {
         let not_before = self.clock.now().checked_add(wait).ok_or_else(|| {
             StorageFailure::InvalidConfiguration
                 .with_source("clock cannot represent a retry deadline")
         })?;
         Ok(RetryWait { failures, not_before, wait })
+    }
+
+    /// The next wait of a download for an original that the computer keeping
+    /// the store could not read (§20.3): one minute after the first failure,
+    /// twice as long after each that follows, and never more than an hour. A
+    /// person puts an original back in minutes or days, not seconds, and each
+    /// try wakes their computer's disk.
+    pub fn next_for_original(&self, previous: Option<&RetryWait>) -> Result<RetryWait, SyncError> {
+        const LONGEST: Duration = Duration::from_secs(60 * 60);
+        let failures = previous.map_or(0, |wait| wait.failures).saturating_add(1);
+        let minutes = 1u64.checked_shl(failures - 1).unwrap_or(u64::MAX);
+        let wait = Duration::from_secs(minutes.saturating_mul(60)).min(LONGEST);
+        self.ending_in(failures, wait)
     }
 
     /// Enforce a persisted wait monotonically from now, by the restart rule:

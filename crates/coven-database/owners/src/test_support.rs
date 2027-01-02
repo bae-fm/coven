@@ -15,6 +15,7 @@ pub mod lean_effects;
 pub mod library;
 pub mod migration_kinds;
 pub mod migrations;
+pub mod moves;
 pub mod pending;
 pub mod pictures;
 mod remote;

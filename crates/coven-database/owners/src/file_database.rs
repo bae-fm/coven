@@ -405,27 +405,6 @@ impl FileDatabase {
             })
             .await
     }
-    /// Record this device's first unmet condition for the stored bytes a
-    /// pin downloads, replacing an earlier reason. It keeps no wait: only the
-    /// app's next pin or read tries again (§17.7).
-    pub async fn fail_download<P: coven_database_base::PendingValue>(
-        &self,
-        record: P,
-    ) -> Result<(), DbError> {
-        self.database.record_pending(record).await
-    }
-    /// Clear only conditions the completed download actually checked. The
-    /// predicate and deletion share the pending transaction.
-    pub async fn clear_download_pending<P: coven_database_base::PendingValue>(
-        &self,
-        subject: P::Subject,
-        checked: impl Fn(&P) -> bool + Send + 'static,
-    ) -> Result<(), DbError>
-    where
-        P::Subject: Send + 'static,
-    {
-        self.database.clear_checked::<P>(subject, checked).await
-    }
     /// Clear only conditions the completed local read actually checked. The
     /// predicate and deletion share the pending transaction. Any queued
     /// upload wait ends with it; return the upload subject so the caller can
@@ -784,7 +763,7 @@ impl CacheReservation {
     }
 }
 /// What a reservation holds while its bytes are still written, a pin's
-/// whole cache file or a device-only call's copies: the lease closing the
+/// whole cache file or a move's copies: the lease closing the
 /// store waits for, and the open store, so that once its last handle drops
 /// the store stays closing, and a reopen waits, until the writing ends.
 /// Opening removes recorded bytes, and would delete bytes this writer still
@@ -925,7 +904,11 @@ mod prepared_pin;
 
 #[path = "file_database_copies.rs"]
 pub(crate) mod copies;
-pub use copies::{CopyReservation, PreparedDeviceOnly};
+pub use copies::CopiesWriting;
+
+#[path = "file_database_downloads.rs"]
+mod downloads;
+pub use downloads::DownloadHolds;
 
 #[cfg(test)]
 #[path = "file_database_tests.rs"]

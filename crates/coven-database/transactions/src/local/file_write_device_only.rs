@@ -1,10 +1,10 @@
-//! Making cloud files device-only on this device (§17.3): who may, and the
-//! write that switches every file of one call to this device, its copy
-//! becoming the original this device records.
+//! Making cloud files device-only on this device (§17.3): who may, and, once
+//! the write that switches them applied, each copy becoming the original
+//! this device records (`file_write_downloads.rs` switches them).
 
 use super::FileWrite;
 use coven_database_base::file_hashes::FileHashes;
-use coven_database_base::file_location::{FileLocation, Place};
+use coven_database_base::file_location::Place;
 use coven_database_base::file_table::Record;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_call::StoreCall;
@@ -14,16 +14,14 @@ use coven_foundation::id_source::{DeviceId, FileId};
 use coven_merge::RowId;
 use std::path::PathBuf;
 
-/// A cloud file to make device-only here: its id, the stored bytes its copy
-/// was downloaded from, the copy's path, which becomes the original this
-/// device records, and the hashes of the bytes written to it, which a later
-/// move to the cloud checks the copy against (§17.3).
+/// A cloud file that a write makes device-only here: its id, its copy's path,
+/// which becomes the original this device records, and the hashes of the bytes
+/// written to it, which a later move to the cloud checks the copy against
+/// (§17.3).
 #[derive(Debug)]
 pub struct DeviceOnlyCopy {
     /// The file.
     pub file: FileId,
-    /// The stored bytes the copy holds.
-    pub location: FileLocation,
     /// The copy, placed in its final path.
     pub path: PathBuf,
     /// The content hash and chunk hashes of the bytes written to the copy.
@@ -81,38 +79,6 @@ pub fn permitted(
 }
 
 impl FileWrite<'_> {
-    /// Switch a prepared call's files to their copies in this write. `names`
-    /// must reserve every copy in this store (`PreparedElsewhere`); the
-    /// reservation is let go once the write has decided.
-    pub fn make_prepared_device_only(
-        &self,
-        names: &coven_database_domains::files::folder_copies::CopyNames,
-        copies: Vec<DeviceOnlyCopy>,
-    ) -> Result<(), DbError> {
-        if !self.files.facts.with_reserved_copies(|reserved| names.held_in(reserved)) {
-            return Err(DbError::PreparedElsewhere);
-        }
-        self.files.held_copies.borrow_mut().push(names.take_paths());
-        self.make_device_only(copies)
-    }
-
-    /// Switch each file to this device only, off the stored bytes its copy
-    /// was downloaded from, in this write (§17.3). Each must still be
-    /// permitted, and still stored there: a file another device's switch
-    /// took off them meanwhile is `NotInCloud`.
-    pub fn make_device_only(&self, copies: Vec<DeviceOnlyCopy>) -> Result<(), DbError> {
-        let db = self.database;
-        for copy in copies {
-            let record = permitted(db, self.call, self.files.schema, self.files.device, copy.file)?;
-            if record.place != Place::Cloud(copy.location.clone()) {
-                return Err(DbError::NotInCloud { file: copy.file });
-            }
-            coven_database_base::file_table::device_only(db, copy.file, self.files.device)?;
-            self.files.local.borrow_mut().push(copy);
-        }
-        Ok(())
-    }
-
     /// Once the write applied, record each copy it switched as its file's
     /// original here, with the size and modification time the copy had when
     /// it was placed and the hashes of the bytes written to it, and keep the

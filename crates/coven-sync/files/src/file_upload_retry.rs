@@ -4,7 +4,7 @@
 //! connection or a start of sync. A catch-up
 //! wait is woken by the sequence state; a provider cooldown holds the whole queue.
 
-use crate::files::{FilesInner, StorageState};
+use crate::files::FilesInner;
 use coven_database::{FileUpload, RetrySubject};
 use coven_sync_base::{PendingReason, PendingRecord, Retry};
 use std::collections::BTreeSet;
@@ -24,28 +24,21 @@ impl FilesInner {
     /// When the upload worker must next run without other wakes: the
     /// earliest due upload retry, or the end of a provider cooldown holding
     /// the queue. While trailing uploads are held, only the retries of
-    /// `bound`, the bound uploads, wake it (§17.4, §17.9). Resuming, connecting and a completed
-    /// catch-up wake it themselves.
+    /// `bound`, the bound uploads, wake it (§17.4, §17.9). Resuming,
+    /// connecting, a network and a completed catch-up wake it themselves.
     pub(crate) fn next_upload_retry(
         &self,
         bound: &BTreeSet<i64>,
     ) -> Option<coven_sync_base::retry_waits::Wake> {
-        let connected =
-            matches!(self.storage_state(), StorageState::Connected(_)) && self.send.files_allowed();
+        let open = !self.transfers_interrupted() && self.send.files_allowed();
         let held = self.trailing_held();
-        // A pin coven keeps waits for its own retry, uploads held or not.
-        let wake = self.waits.next_wake(|subject| match subject {
-            RetrySubject::Pin(_) => true,
-            RetrySubject::Upload(id) => connected && (!held || bound.contains(id)),
-            RetrySubject::Operation(_)
-            | RetrySubject::Audience(_)
-            | RetrySubject::Join
-            | RetrySubject::Sync
-            | RetrySubject::Provider => false,
-        });
-        if !connected || (held && bound.is_empty()) {
-            return wake;
+        if !open || (held && bound.is_empty()) {
+            return None;
         }
-        wake.or_else(|| self.waits.cooldown_wake())
+        self.waits
+            .next_wake(|subject| {
+                matches!(subject, RetrySubject::Upload(id) if !held || bound.contains(id))
+            })
+            .or_else(|| self.waits.cooldown_wake())
     }
 }

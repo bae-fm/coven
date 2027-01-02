@@ -13,10 +13,10 @@ impl FilesInner {
     /// A session already complete needs no abort. A session that does
     /// not read, or a failed abort, is the
     /// upload's failure, recorded and retried as an attempt's is. Without
-    /// storage, or while sync is stopped, nothing is aborted, and those
-    /// uploads stay queued.
+    /// storage, or while sync is stopped or the device is offline, nothing is
+    /// aborted, and those uploads stay queued.
     pub(super) async fn end_abandoned_sessions(&self) -> Result<(), SyncError> {
-        if !self.waits.started() {
+        if !self.waits.started() || self.offline() {
             return Ok(());
         }
         // One read for every abort below, before they take the storage.

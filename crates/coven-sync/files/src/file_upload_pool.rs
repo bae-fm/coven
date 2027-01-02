@@ -44,6 +44,9 @@ pub enum DrainOutcome {
     Metered,
     /// Sync is stopped: no upload was tried (§17.4).
     NotSyncing,
+    /// The platform says that the device can't reach storage: no upload was
+    /// tried (§6.7).
+    Offline,
 }
 
 /// An app's early retry, waiting for its answer. A run takes it when it
@@ -139,9 +142,10 @@ impl Lane {
     }
 }
 
-/// Why no upload may start now.
+/// Why no transfer may start now: what holds uploads holds downloads too, but
+/// for `Held`.
 #[derive(Clone, Copy, Debug)]
-enum Blocked {
+pub(super) enum Blocked {
     Closed,
     /// Sync is stopped, which stops both lanes (§17.4).
     NotSyncing,
@@ -153,11 +157,18 @@ enum Blocked {
     CatchUp,
     /// The provider asked every consumer to wait this long (§6.7).
     Cooling(Duration),
+    /// The platform says that the device can't reach storage (§6.7).
+    Offline,
     /// A connection change waits for the uploads in flight to end.
     Changing,
 }
 
 impl Blocked {
+    /// Whether a provider's cooldown blocks, which a timer ends.
+    pub(super) fn cooling(self) -> bool {
+        matches!(self, Self::Cooling(_))
+    }
+
     /// What an app retry learns; `None` keeps it for the run after a
     /// connection change, which serves it on the new connection.
     fn retry_answer(self) -> Option<Result<DrainOutcome, SyncError>> {
@@ -169,6 +180,7 @@ impl Blocked {
             Self::Held(TrailingHold::Metered) => Ok(DrainOutcome::Metered),
             // As for an app write (§12.3).
             Self::Held(TrailingHold::MemberKeysChanging) => Err(DbError::MemberKeysChanging.into()),
+            Self::Offline => Ok(DrainOutcome::Offline),
             Self::CatchUp => Err(StorageFailure::CatchUpRequired.into()),
             // An app retry overrides ordinary backoff, never a provider cooldown.
             Self::Cooling(remaining) => Err(StorageFailure::RateLimited
@@ -342,8 +354,8 @@ impl FilesInner {
         }
     }
 
-    /// Why no upload may start now, from the owner's current state.
-    fn blocked(&self) -> Option<Blocked> {
+    /// Why no transfer may start now, from the owner's current state.
+    pub(super) fn blocked(&self) -> Option<Blocked> {
         if self.check_open().is_err() {
             Some(Blocked::Closed)
         } else if !self.waits.started() {
@@ -352,6 +364,8 @@ impl FilesInner {
             Some(Blocked::NoStorage)
         } else if self.connection_changing() {
             Some(Blocked::Changing)
+        } else if self.offline() {
+            Some(Blocked::Offline)
         } else if !self.send.files_allowed() {
             Some(Blocked::CatchUp)
         } else {

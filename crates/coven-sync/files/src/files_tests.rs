@@ -169,7 +169,6 @@ impl Fixture {
             waits,
             ids.clone(),
             transfers,
-            clock.clone(),
             watched(&network),
         )
         .await;
@@ -228,7 +227,6 @@ impl Fixture {
             waits,
             self.ids.clone(),
             transfers,
-            self.clock.clone(),
             watched(&self.network),
         )
         .await;
@@ -382,15 +380,13 @@ impl Fixture {
             |r| r.get::<_, coven_sync_base::PendingRecord>(0),
         ))
     }
-    /// The pending subjects of this device's upload and downloads of a
-    /// file's bytes.
-    async fn subjects(&self, file: &FileRef) -> [coven_sync_base::PendingSubject; 2] {
+    /// The pending subject of this device's upload of a file's bytes.
+    async fn upload_subject(&self, file: &FileRef) -> coven_sync_base::PendingSubject {
         let location = self.location(file).await;
-        let (device, object) = (location.uploader(), location.object());
-        [
-            coven_sync_base::PendingSubject::Upload { device, object },
-            coven_sync_base::PendingSubject::Download { device, object },
-        ]
+        coven_sync_base::PendingSubject::Upload {
+            device: location.uploader(),
+            object: location.object(),
+        }
     }
     /// This device's pending reasons about its moves, in subject order.
     async fn move_reasons(&self) -> Vec<coven_sync_base::PendingReason> {
@@ -405,7 +401,7 @@ impl Fixture {
     }
     /// This device's pending reason about one of its queued files.
     async fn upload_reason(&self, file: &FileRef) -> Option<coven_sync_base::PendingReason> {
-        let [subject, _] = self.subjects(file).await;
+        let subject = self.upload_subject(file).await;
         self.database
             .pending::<coven_sync_base::PendingRecord>()
             .await
@@ -414,16 +410,16 @@ impl Fixture {
             .find(|record| record.subject == subject)
             .map(|record| record.reason)
     }
-    /// The text of the error the pending record about the file's bytes
+    /// The text of the error that the pending record about the file's upload
     /// keeps as its cause, if any.
     async fn file_cause(&self, file: &FileRef) -> Option<String> {
-        let subjects = self.subjects(file).await;
+        let subject = self.upload_subject(file).await;
         self.database
             .pending::<coven_sync_base::PendingRecord>()
             .await
             .unwrap()
             .into_iter()
-            .find(|record| subjects.contains(&record.subject))
+            .find(|record| record.subject == subject)
             .and_then(|record| record.cause)
     }
     /// The path of a stored file.
@@ -570,13 +566,12 @@ async fn budgets_pins_eviction_and_second_device_reads() {
         second.ids.clone(),
         second.files.inner.transfers.clone(),
         coven_foundation::files::FileBudget::for_test(),
-        second.clock.clone(),
         coven_foundation::network_watch::NetworkWatch::unwatched().view(),
     );
     let ref2 = second.database.file_ref(file.id()).await.unwrap();
     assert_eq!(files.read_file(&ref2, &FileLease::for_test().await).await.unwrap(), bytes);
     f.database.write(|sql| sql.set_cache_budget("files", 1)).await.unwrap();
-    f.files.pin(std::slice::from_ref(&file)).await.unwrap();
+    f.pin(&file).await.unwrap();
     assert_eq!(f.database.files_pinned(vec![file.id()]).await.unwrap(), vec![Some(true)]);
     let progress = f.database.pin_progress(vec![file.clone()]).await.unwrap();
     assert_eq!(progress.files_completed, 1);
@@ -600,6 +595,9 @@ async fn budgets_pins_eviction_and_second_device_reads() {
 
 #[path = "file_upload_abandoned_tests.rs"]
 mod abandoned_tests;
+#[path = "files_tests/asked_downloads.rs"]
+mod asked_downloads;
+use asked_downloads::{asked, connect};
 #[path = "files_tests/made_stores.rs"]
 mod made_stores;
 use made_stores::MadeStores;
@@ -608,10 +606,12 @@ mod viewed_queue;
 use viewed_queue::{queue_of, queue_row, viewed_queue, ViewedQueue, QUEUE};
 #[path = "file_cache_tests.rs"]
 mod cache;
-#[path = "file_device_only_tests.rs"]
-mod device_only;
+#[path = "file_downloads_tests.rs"]
+mod downloads;
 #[path = "file_keep_tests.rs"]
 mod keep;
+#[path = "file_move_tests.rs"]
+mod moves;
 #[path = "file_read_partial_tests.rs"]
 mod partial_pin;
 #[path = "file_read_tests.rs"]
@@ -660,51 +660,22 @@ async fn whole_reads_and_pins_check_the_records_hash_after_authenticating_chunks
         }
         coven_sync_base::test_support::apply_write(&b.database, write).await.unwrap();
     }
-    let files = Files::new(
-        FileDatabase::new(b.database.clone()),
-        b.directory.clone(),
-        coven_kept_objects::KeptObjects::new(
-            b.database.kept_storage().unwrap(),
-            coven_foundation::files::FileBudget::for_test(),
-        ),
-        Some(Arc::new(a.storage.with_transfers(b.files.inner.transfers.clone()))),
-        b.send.clone(),
-        b.files.inner.waits.clone(),
-        b.ids.clone(),
-        b.files.inner.transfers.clone(),
-        coven_foundation::files::FileBudget::for_test(),
-        b.clock.clone(),
-        coven_foundation::network_watch::NetworkWatch::unwatched().view(),
-    );
+    connect(&b, &a).await;
     let file = b.database.file_ref(uploaded.id()).await.unwrap();
-    let stream = files.open_file_stream(&file, &FileLease::for_test().await).await.unwrap();
+    let stream = b.files.open_file_stream(&file, &FileLease::for_test().await).await.unwrap();
     assert_eq!(stream.read_at(23, 1).await.unwrap(), vec![73]);
     assert!(matches!(
-        files.read_file(&file, &FileLease::for_test().await).await,
+        b.files.read_file(&file, &FileLease::for_test().await).await,
         Err(FileReadError::Integrity { .. })
     ));
     // The read's caller has the refusal; only a pin's is recorded.
     assert!(b.database.pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
-    assert!(matches!(
-        files.pin(std::slice::from_ref(&file)).await,
-        Err(FileReadError::Integrity { .. })
-    ));
-    let records = b.database.pending::<coven_sync_base::PendingRecord>().await.unwrap();
-    assert!(matches!(
-        records.as_slice(),
-        [coven_sync_base::PendingRecord {
-            reason: coven_sync_base::PendingReason::Refused(coven_sync_base::Refusal::ContentHash),
-            ..
-        }]
-    ));
-    assert_eq!(stream.read_at(23, 1).await.unwrap(), vec![73]);
+    let refused = b.pin(&file).await.unwrap_err();
     assert_eq!(
-        b.database.pending::<coven_sync_base::PendingRecord>().await.unwrap(),
-        records,
-        "a verified range cannot settle a whole-file hash refusal"
+        refused.reason,
+        coven_sync_base::PendingReason::Refused(coven_sync_base::Refusal::ContentHash)
     );
     assert_eq!(b.database.files_pinned(vec![file.id()]).await.unwrap(), vec![Some(false)]);
-    files.close().await;
     b.close().await;
     a.close().await;
 }
@@ -791,10 +762,7 @@ async fn a_file_is_on_its_device_until_its_upload_completes(provenance: Provenan
         b.files.read_file(&remote, &FileLease::for_test().await).await,
         Err(FileReadError::DeviceOnly { .. })
     ));
-    assert!(matches!(
-        b.files.pin(std::slice::from_ref(&remote)).await,
-        Err(FileReadError::DeviceOnly { .. })
-    ));
+    assert!(matches!(b.ask_pin(&remote).await, Err(coven_database::DbError::NotInCloud { .. })));
     assert!(b.files.inner.database.uploads().await.unwrap().is_empty());
     let mut uploads = a.subscribe_queue();
     a.files.set_storage(Some(a.storage.clone()), std::future::ready(Ok(()))).await.unwrap();
@@ -826,7 +794,7 @@ async fn a_file_is_on_its_device_until_its_upload_completes(provenance: Provenan
         b"content"
     );
     assert!(b.files.inner.database.uploads().await.unwrap().is_empty());
-    b.files.pin(std::slice::from_ref(&uploaded)).await.unwrap();
+    b.pin(&uploaded).await.unwrap();
     let id = uploaded.id();
     b.database.write(move |sql| sql.unpin(&[id])).await.unwrap();
     let id = uploaded.id();
@@ -922,7 +890,6 @@ async fn paused_files(
     waits: Arc<coven_sync_base::RetryWaits>,
     ids: IdSourceRef,
     transfers: Arc<coven_storage::TransferBudget>,
-    clock: ClockRef,
     network: coven_foundation::network_watch::NetworkView,
 ) -> Files {
     database.write(|sql| sql.set_uploads_paused(true)).await.unwrap();
@@ -939,7 +906,6 @@ async fn paused_files(
         ids,
         transfers,
         coven_foundation::files::FileBudget::for_test(),
-        clock,
         network,
     );
     // The owner's own copy of the setting, which parts check between sends.

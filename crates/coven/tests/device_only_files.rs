@@ -6,10 +6,10 @@
 #![cfg(feature = "test-utils")]
 use coven::*;
 use coven_builder::test_support::*;
+use coven_foundation::clock::within;
 use coven_storage::ObjectPath;
 use coven_storage::Storage;
 use std::path::Path;
-use tokio::sync::watch;
 
 #[path = "support/device_only.rs"]
 mod device_only;
@@ -48,7 +48,7 @@ async fn copies_land_and_every_file_switches_in_one_write() {
     network.sync(1).await;
     let stored = [ana.handle.file_ref(one).await.unwrap(), ana.handle.file_ref(two).await.unwrap()];
     assert_eq!(read_source(ana, one).await.as_deref(), Some("stored"));
-    ana.handle.pin(&stored[..1]).await.unwrap();
+    pin(&ana.handle, &[one]).await.unwrap();
     assert_eq!(
         ana.handle.read_file(&stored[1], &coven::FileLease::for_test().await).await.unwrap(),
         vec![2; 3000]
@@ -66,19 +66,16 @@ async fn copies_land_and_every_file_switches_in_one_write() {
     let (entered, entering) = tokio::sync::oneshot::channel();
     let (release, released) = tokio::sync::oneshot::channel();
     carol.storage.hold_next_read(ObjectPath::floor(carol.store), entered, released).await;
-    carol
-        .handle
-        .make_device_only(
-            music.path(),
-            vec![
-                (one, path("Album Title/01 First Track.flac")),
-                (two, path("Album Title/02 Second Track.flac")),
-            ],
-            &uncancelled(),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    move_here(
+        &carol.handle,
+        music.path(),
+        vec![
+            (one, path("Album Title/01 First Track.flac")),
+            (two, path("Album Title/02 Second Track.flac")),
+        ],
+    )
+    .await
+    .unwrap();
     entering.await.unwrap();
     let album = music.path().join("Album Title");
     assert_eq!(
@@ -208,14 +205,7 @@ async fn a_name_that_isnt_utf8_travels_as_the_text_that_shows_it() {
         .await
         .unwrap();
     let music = tempfile::tempdir().unwrap();
-    carol
-        .handle
-        .make_device_only(
-            music.path(),
-            vec![(file, RelativePath::new([synced]).unwrap())],
-            &uncancelled(),
-            |_| {},
-        )
+    move_here(&carol.handle, music.path(), vec![(file, RelativePath::new([synced]).unwrap())])
         .await
         .unwrap();
     assert_eq!(names(music.path()), ["Caf＼xE9.flac"]);
@@ -251,11 +241,7 @@ async fn each_synced_name_lands_as_a_name_valid_everywhere() {
     let music = tempfile::tempdir().unwrap();
     let album = |name| RelativePath::new(["Artist/Name", "Album Title...", name]).unwrap();
     let files = tracks.iter().map(|&(file, synced, ..)| (file, album(synced)));
-    carol
-        .handle
-        .make_device_only(music.path(), files.collect(), &uncancelled(), |_| {})
-        .await
-        .unwrap();
+    move_here(&carol.handle, music.path(), files.collect()).await.unwrap();
     assert_eq!(names(music.path()), ["Artist／Name"]);
     let folder = music.path().join("Artist／Name").join("Album Title..．");
     let written: Vec<&str> = tracks.iter().map(|&(_, _, local, _)| local).collect();
@@ -314,53 +300,58 @@ async fn refused_paths_and_files_leave_the_folder_alone() {
     let call = |files: Vec<(FileId, RelativePath)>| {
         let handle = carol.handle.clone();
         let folder = music.path().to_owned();
-        async move { handle.make_device_only(&folder, files, &uncancelled(), |_| {}).await }
+        async move { move_here(&handle, &folder, files).await }
     };
-    assert!(matches!(
-        call(vec![(track, path("taken.flac"))]).await,
-        Err(DeviceOnlyError::Path(CopyPathError::Exists(taken)))
-            if taken == music.path().join("taken.flac")
-    ));
+    // What is wrong with a copy's path, and the path its record names.
+    let refused = |result: Result<(), NotDownloaded>| match result {
+        Err(NotDownloaded::Failed(PendingRecord {
+            reason: PendingReason::Copy { path, problem },
+            ..
+        })) => (path, problem),
+        result => panic!("the move: {result:?}"),
+    };
+    assert_eq!(
+        refused(call(vec![(track, path("taken.flac"))]).await),
+        (music.path().join("taken.flac"), CopyProblem::Taken)
+    );
     assert_eq!(std::fs::read(music.path().join("taken.flac")).unwrap(), b"the person's");
     #[cfg(unix)]
     {
         let elsewhere = tempfile::tempdir().unwrap();
         std::os::unix::fs::symlink(elsewhere.path(), music.path().join("linked")).unwrap();
-        assert!(matches!(
-            call(vec![(track, path("linked/track.flac"))]).await,
-            Err(DeviceOnlyError::Path(CopyPathError::Link(link)))
-                if link == music.path().join("linked")
-        ));
+        assert_eq!(
+            refused(call(vec![(track, path("linked/track.flac"))]).await),
+            (music.path().join("linked"), CopyProblem::Link)
+        );
         assert!(names(elsewhere.path()).is_empty());
         std::fs::remove_file(music.path().join("linked")).unwrap();
     }
     assert!(matches!(
         call(vec![(cover, path("cover.jpg"))]).await,
-        Err(DeviceOnlyError::Database(DbError::NamespaceKind { namespace, .. }))
+        Err(NotDownloaded::Refused(CovenError::Database(DbError::NamespaceKind { namespace, .. })))
             if namespace == "files"
     ));
     assert!(matches!(
         call(vec![(local, path("local.flac"))]).await,
-        Err(DeviceOnlyError::Database(DbError::NotInCloud { file })) if file == local
+        Err(NotDownloaded::Refused(CovenError::Database(DbError::NotInCloud { file })))
+            if file == local
     ));
     assert!(matches!(
         call(vec![(track, path("a.flac")), (track, path("b.flac"))]).await,
-        Err(DeviceOnlyError::RepeatedFile { file }) if file == track
+        Err(NotDownloaded::Refused(CovenError::Database(DbError::RepeatedFile { file })))
+            if file == track
     ));
     // Two paths that differ only in case are one name on the default macOS
     // and Windows volumes: refused before anything is made, on every volume.
-    assert!(matches!(
-        call(vec![(track, path("Album/Track.flac")), (other, path("album/track.flac"))]).await,
-        Err(DeviceOnlyError::Path(CopyPathError::Clash { path, other }))
-            if path == self::path("album") && other == self::path("Album")
-    ));
+    let clashing = vec![(track, path("Album/Track.flac")), (other, path("album/track.flac"))];
+    assert_eq!(refused(call(clashing).await).1, CopyProblem::Clash);
     assert_eq!(names(music.path()), before);
     assert!(matches!(carol.handle.file_ref(track).await.unwrap().place(), FilePlace::Cloud { .. }));
     network.close().await;
 }
 
 /// A failed download, or a cancel while one waits for bytes, removes every
-/// copy the call made, the ones already whole included, and every folder it
+/// copy the move made, the ones already whole included, and every folder it
 /// made; a folder that was there stays. No file switches.
 #[tokio::test]
 async fn a_failure_or_cancel_before_the_switch_leaves_nothing() {
@@ -392,98 +383,58 @@ async fn a_failure_or_cancel_before_the_switch_leaves_nothing() {
     let size = carol.storage.status(&damaged).await.unwrap().unwrap().size;
     let original = carol.storage.read(&damaged).await.unwrap();
     carol.storage.corrupt_byte(&damaged, size as usize - 1).await.unwrap();
-    assert!(matches!(
-        carol
-            .handle
-            .make_device_only(music.path(), files(), &uncancelled(), |_| {})
-            .await,
-        Err(DeviceOnlyError::Download { file, error: FileReadError::Integrity { .. } })
-            if file == two
-    ));
+    let failed = move_here(&carol.handle, music.path(), files()).await;
+    assert!(
+        matches!(
+            failed,
+            Err(NotDownloaded::Failed(PendingRecord {
+                reason: PendingReason::Refused(Refusal::Decryption { .. }),
+                ..
+            }))
+        ),
+        "{failed:?}"
+    );
+    let failed_on: Option<FileId> = carol
+        .handle
+        .read(|sql| {
+            Ok::<_, CovenError>(sql.query_row(
+                "SELECT file FROM coven_download_phases",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(failed_on, Some(two));
     unswitched().await;
     carol.storage.delete(&damaged).await.unwrap();
     carol.storage.create(&damaged, &original).await.unwrap();
     // A cancel while the second track's bytes are on their way.
     let (entered, entering) = tokio::sync::oneshot::channel();
-    let (resume, resumed) = tokio::sync::oneshot::channel();
+    let (_resume, resumed) = tokio::sync::oneshot::channel();
     carol.storage.hold_body_at(damaged.clone(), 70_000, entered, resumed).await;
-    let (stop, cancel) = watch::channel(false);
-    let call = {
-        let handle = carol.handle.clone();
-        let folder = music.path().to_owned();
-        let files = files();
-        tokio::spawn(async move { handle.make_device_only(&folder, files, &cancel, |_| {}).await })
-    };
-    entering.await.unwrap();
-    stop.send(true).unwrap();
-    assert!(matches!(call.await.unwrap(), Err(DeviceOnlyError::Cancelled)));
-    drop(resume);
+    let mut transfers = carol.handle.subscribe_download_transfers();
+    carol.handle.make_device_only("move", music.path(), files()).await.unwrap();
+    within(entering).await.unwrap().unwrap();
+    assert!(carol.handle.write(|sql| sql.cancel_download("move")).await.unwrap());
+    within(async {
+        while !transfers
+            .next()
+            .await
+            .unwrap()
+            .iter()
+            .any(|change| matches!(change, TransferChange::Removed { file, .. } if *file == two))
+        {
+        }
+    })
+    .await
+    .unwrap();
+    // The run that held the copies ends before the next download runs.
+    pin(&carol.handle, &[one]).await.unwrap();
     unswitched().await;
-    // The app drops the call's future while bytes are on their way: the
-    // copies stay recorded, and the store's next write removes them.
-    let (entered, entering) = tokio::sync::oneshot::channel();
-    let (resume, resumed) = tokio::sync::oneshot::channel();
-    carol.storage.hold_body_at(damaged.clone(), 70_000, entered, resumed).await;
-    let call = {
-        let handle = carol.handle.clone();
-        let folder = music.path().to_owned();
-        let files = files();
-        tokio::spawn(async move {
-            handle.make_device_only(&folder, files, &uncancelled(), |_| {}).await
-        })
-    };
-    entering.await.unwrap();
-    call.abort();
-    assert!(call.await.unwrap_err().is_cancelled());
-    drop(resume);
-    assert!(!names(&music.path().join("Existing").join("New Album")).is_empty());
-    carol
-        .handle
-        .write(|sql| {
-            sql.execute("INSERT INTO tracks(id) VALUES('next')", [])?;
-            Ok::<_, CovenError>(())
-        })
-        .await
-        .unwrap();
-    unswitched().await;
-    // With nothing in the way, the same call succeeds.
-    carol.handle.make_device_only(music.path(), files(), &uncancelled(), |_| {}).await.unwrap();
+    // With nothing in the way, the same move finishes.
+    move_here(&carol.handle, music.path(), files()).await.unwrap();
     assert_eq!(names(&music.path().join("Existing").join("New Album")), ["one.flac", "two.flac"]);
-    network.close().await;
-}
-
-/// A download that panics fails the call with the bug, and the call removes
-/// every copy and folder it made before it returns, as any failure does,
-/// with no later write needed. No file switches.
-#[tokio::test]
-async fn a_download_that_panics_returns_the_bug_and_leaves_nothing() {
-    let network = household().await;
-    let (ana, carol) = (&network.devices[0], &network.devices[1]);
-    let originals = tempfile::tempdir().unwrap();
-    let one = import(ana, "tracks", "one", originals.path(), vec![6; 2000]).await;
-    let two = import(ana, "tracks", "two", originals.path(), vec![7; 2000]).await;
-    network.sync(0).await;
-    network.sync(1).await;
-    let music = tempfile::tempdir().unwrap();
-    let mut faults = coven_storage::test_utils::Faults::none();
-    faults.read_panics.insert(stored_path(carol.store, &carol.handle.file_ref(two).await.unwrap()));
-    carol.storage.set_faults(faults).await;
-    let files = vec![(one, path("New Album/one.flac")), (two, path("New Album/two.flac"))];
-    let result =
-        carol.handle.prepare_device_only(music.path(), files, &uncancelled(), |_| {}).await;
-    let Err(error) = result else {
-        panic!("a download that panicked prepared the switch");
-    };
-    let bug = coven_foundation::task::CarriesBug::bug(&error)
-        .unwrap_or_else(|| panic!("the call's error carries no bug: {error:?}"));
-    assert!(bug.message.starts_with("a read of"), "{bug:?}");
-    assert!(names(music.path()).is_empty(), "the call left {:?}", names(music.path()));
-    for file in [one, two] {
-        assert!(matches!(
-            carol.handle.file_ref(file).await.unwrap().place(),
-            FilePlace::Cloud { .. }
-        ));
-    }
     network.close().await;
 }
 
@@ -503,31 +454,26 @@ async fn two_devices_at_once_the_later_write_wins_and_the_losing_copy_goes() {
     network.sync(0).await;
     network.sync(1).await;
     let anas_music = tempfile::tempdir().unwrap();
-    ana.handle
-        .make_device_only(
-            anas_music.path(),
-            vec![
-                (one, path("Album/one.flac")),
-                (two, path("Edited/two.flac")),
-                (three, path("Edited/three.flac")),
-            ],
-            &uncancelled(),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    move_here(
+        &ana.handle,
+        anas_music.path(),
+        vec![
+            (one, path("Album/one.flac")),
+            (two, path("Edited/two.flac")),
+            (three, path("Edited/three.flac")),
+        ],
+    )
+    .await
+    .unwrap();
     network.clock.set(network.clock.now() + std::time::Duration::from_secs(10));
     let carols_music = tempfile::tempdir().unwrap();
-    carol
-        .handle
-        .make_device_only(
-            carols_music.path(),
-            vec![(one, path("one.flac")), (two, path("two.flac")), (three, path("three.flac"))],
-            &uncancelled(),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    move_here(
+        &carol.handle,
+        carols_music.path(),
+        vec![(one, path("one.flac")), (two, path("two.flac")), (three, path("three.flac"))],
+    )
+    .await
+    .unwrap();
     // Ana edits one of her copies before Carol's switch arrives.
     let edited = anas_music.path().join("Edited").join("two.flac");
     std::fs::write(&edited, b"Ana's edit").unwrap();
@@ -582,8 +528,9 @@ async fn two_devices_at_once_the_later_write_wins_and_the_losing_copy_goes() {
 async fn a_switch_ends_a_request_to_keep_the_file_and_the_keeping_in_flight() {
     let network = household().await;
     let (ana, carol) = (&network.devices[0], &network.devices[1]);
-    ana.handle.set_uploads_paused(true).await.unwrap();
     let originals = tempfile::tempdir().unwrap();
+    let other = import(ana, "tracks", "other", originals.path(), vec![13; 300]).await;
+    ana.handle.set_uploads_paused(true).await.unwrap();
     let track = stage(
         ana,
         "kept",
@@ -616,11 +563,7 @@ async fn a_switch_ends_a_request_to_keep_the_file_and_the_keeping_in_flight() {
     network.sync(0).await;
     network.sync(1).await;
     let music = tempfile::tempdir().unwrap();
-    carol
-        .handle
-        .make_device_only(music.path(), vec![(track, path("kept.flac"))], &uncancelled(), |_| {})
-        .await
-        .unwrap();
+    move_here(&carol.handle, music.path(), vec![(track, path("kept.flac"))]).await.unwrap();
     network.sync(1).await;
     network.sync(0).await;
     assert_eq!(
@@ -640,9 +583,10 @@ async fn a_switch_ends_a_request_to_keep_the_file_and_the_keeping_in_flight() {
         }
     }
     // The download's end is not the keeping's: that ends in the write
-    // refusing its copy, whose bytes go as it decides. Pins are prepared
-    // one at a time, so the app's own waits for it.
-    drop(ana.handle.prepare_pin(&[]).await.unwrap());
+    // refusing its copy, whose bytes go as it decides. Downloads run one at a
+    // time, so the app's own pin waits for it.
+    pin(&ana.handle, &[other]).await.unwrap();
+    ana.handle.unpin(&[other]).await.unwrap();
     assert_eq!(ana.handle.files_pinned(&[track]).await.unwrap(), [Some(false)]);
     assert_eq!(cached(ana), 0, "the download keeps no bytes no record names");
     assert!(ana
@@ -655,104 +599,42 @@ async fn a_switch_ends_a_request_to_keep_the_file_and_the_keeping_in_flight() {
     network.close().await;
 }
 
-/// Carol prepares two of Ana's tracks, hearing each one's download and how
-/// far the call has come, then switches them in her own write beside a row
-/// of hers. Before that, a write that switches them and deletes the row
-/// naming one is refused: the copy would name no file (§17.3).
+/// Carol asks for a track of Ana's in the write that changes a row of hers,
+/// and the track's row goes before its bytes come: no file is left to switch,
+/// so the move fails and leaves no copy (§17.3).
 #[tokio::test]
-async fn a_prepared_switch_reports_its_bytes_and_commits_in_the_apps_write() {
+async fn a_move_whose_file_goes_meanwhile_fails() {
     let network = household().await;
     let (ana, carol) = (&network.devices[0], &network.devices[1]);
     let originals = tempfile::tempdir().unwrap();
-    let one = import(ana, "tracks", "one", originals.path(), vec![1; 100_000]).await;
-    let two = import(ana, "tracks", "two", originals.path(), vec![2; 3000]).await;
+    let track = import(ana, "tracks", "one", originals.path(), vec![1; 100_000]).await;
     network.sync(0).await;
     network.sync(1).await;
     let music = tempfile::tempdir().unwrap();
-    let files = vec![(one, path("01.flac")), (two, path("02.flac"))];
-    let reports = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let cancel = uncancelled();
-    let prepare = |files| {
-        let heard = reports.clone();
-        carol.handle.prepare_device_only(music.path(), files, &cancel, move |report| {
-            heard.lock().unwrap().push(report)
-        })
-    };
-    let prepared = prepare(files.clone()).await.unwrap();
-    let heard = std::mem::take(&mut *reports.lock().unwrap());
-    let whole = |file: FileId, size: u64| {
-        heard.iter().any(|report| {
-            matches!(report.step, DeviceOnlyStep::Downloading { file: f, all: 103_000, .. } if f == file)
-                && report.done == size
-                && report.total == size
-        })
-    };
-    assert!(whole(one, 100_000) && whole(two, 3000), "{heard:?}");
-    let last = heard.last().unwrap();
-    let DeviceOnlyStep::Downloading { before, all, .. } = last.step;
-    assert_eq!(before + last.done, all, "the last report covers every byte");
-    let refused = carol
-        .handle
-        .write(move |sql| {
-            sql.execute("DELETE FROM tracks WHERE id='two'", [])?;
-            sql.make_device_only(prepared)?;
-            Ok(())
-        })
-        .await;
-    assert!(
-        matches!(refused, Err(CovenError::Database(DbError::DeviceOnlyUnreferenced { file })) if file == two),
-        "{refused:?}"
-    );
-    assert!(names(music.path()).is_empty(), "the refused write's copies go");
-    let prepared = prepare(files).await.unwrap();
+    let folder = music.path().to_owned();
+    let ends = carol.handle.subscribe_download_ends().unwrap();
     carol
         .handle
         .write(move |sql| {
+            sql.set_downloads_paused(true)?;
             sql.execute("INSERT INTO covers(id) VALUES('made local')", [])?;
-            sql.make_device_only(prepared)?;
+            sql.make_device_only("album", &folder, vec![(track, path("Album/01.flac"))])?;
             Ok::<_, CovenError>(())
         })
         .await
         .unwrap();
-    let device = carol.handle.device_id();
-    for file in [one, two] {
-        assert_eq!(
-            carol.handle.file_ref(file).await.unwrap().place(),
-            FilePlace::DeviceOnly { device }
-        );
-    }
-    assert_eq!(names(music.path()), ["01.flac", "02.flac"]);
-    network.close().await;
-}
-
-/// A prepared switch no write commits keeps nothing: abandoned, its copies
-/// go at once; dropped, the next write removes them (§17.3).
-#[tokio::test]
-async fn an_uncommitted_switch_keeps_no_copy() {
-    let network = household().await;
-    let (ana, carol) = (&network.devices[0], &network.devices[1]);
-    let originals = tempfile::tempdir().unwrap();
-    let one = import(ana, "tracks", "one", originals.path(), vec![1; 3000]).await;
-    network.sync(0).await;
-    network.sync(1).await;
-    let music = tempfile::tempdir().unwrap();
-    let cancel = uncancelled();
-    let prepare = || {
-        carol.handle.prepare_device_only(
-            music.path(),
-            vec![(one, path("Album/01.flac"))],
-            &cancel,
-            |_| {},
-        )
-    };
-    let prepared = prepare().await.unwrap();
-    assert_eq!(names(&music.path().join("Album")), ["01.flac"]);
-    prepared.abandon().await.unwrap();
+    download_reaches(&carol.handle, "album", "waiting", Some("paused")).await;
+    carol
+        .handle
+        .write(|sql| {
+            sql.execute("DELETE FROM tracks WHERE id='one'", [])?;
+            sql.set_downloads_paused(false)?;
+            Ok::<_, CovenError>(())
+        })
+        .await
+        .unwrap();
+    let failed = download_ended(ends, "album").await.unwrap_err();
+    assert_eq!(failed.reason, PendingReason::FileUnavailable(FileMissingReason::NotStored));
     assert!(names(music.path()).is_empty());
-    drop(prepare().await.unwrap());
-    assert_eq!(names(&music.path().join("Album")), ["01.flac"]);
-    carol.handle.write(|_| Ok::<_, CovenError>(())).await.unwrap();
-    assert!(names(music.path()).is_empty());
-    assert!(matches!(carol.handle.file_ref(one).await.unwrap().place(), FilePlace::Cloud { .. }));
     network.close().await;
 }
