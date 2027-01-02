@@ -224,13 +224,17 @@ impl FileStaging {
                         inner.staging.reserve(chosen.names.iter().cloned());
                         Ok::<_, E>(Ok((chosen, value)))
                     }
-                    Err(error) => Ok(Err((error, super::released(writer, call, inner)))),
+                    Err(error) => {
+                        Ok(Err((error, inner.removing(super::released(writer, call, inner)))))
+                    }
                 }
             })?;
             // A refused batch's recorded names go once the writer is free.
             match prepared {
                 Ok((chosen, value)) => (chosen, value, inner.staging.clone()),
-                Err((error, chosen)) => return inner.finish_removals(Err(error), chosen),
+                Err((error, (chosen, _copies))) => {
+                    return inner.finish_removals(Err(error), chosen)
+                }
             }
         };
         Ok((
@@ -441,11 +445,11 @@ impl FileStaging {
         let inner = slot.as_ref().expect("staging holds close guard");
         inner.release_file_reservations(&self.names);
         self.names.clear();
-        let chosen = inner
-            .access
-            .with_writer(|writer, call| Ok::<_, DbError>(super::released(writer, call, inner)));
+        let chosen = inner.access.with_writer(|writer, call| {
+            Ok::<_, DbError>(inner.removing(super::released(writer, call, inner)))
+        });
         let failures = match chosen {
-            Ok(chosen) => inner.remove_chosen(chosen),
+            Ok((chosen, _copies)) => inner.remove_chosen(chosen),
             Err(cleanup) => vec![cleanup],
         };
         let _lease = self.lease.take();

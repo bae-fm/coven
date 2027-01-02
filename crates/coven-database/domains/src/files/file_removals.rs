@@ -34,6 +34,7 @@ use coven_foundation::files::{
 };
 use coven_foundation::id_source::{canonical_uuid, DeviceId, ObjectId};
 use std::borrow::Cow;
+use std::time::SystemTime;
 
 /// The removals to perform, or the failure choosing them.
 pub type Chosen = Result<Vec<Released>, DbError>;
@@ -81,17 +82,20 @@ fn copies(db: &StoreSql, held: &BTreeSet<String>) -> Chosen {
     let mut folders = BTreeSet::new();
     let mut released = Vec::new();
     for (path, temporary, state, size, modified_at) in &rows {
-        let copy = match (state.as_str(), size, modified_at) {
-            ("writing", None, None) => RecordedCopy::writing(temporary.into()),
-            ("placed" | "lost", Some(size), Some(modified_at)) => RecordedCopy::placed(
-                temporary.into(),
-                path.into(),
+        let placed = match (state.as_str(), size, modified_at) {
+            ("writing", None, None) => None,
+            ("placed" | "lost", Some(size), Some(modified_at)) => Some((
                 u64::try_from(*size).map_err(|_| DbError::DamagedDatabase)?,
                 coven_database_base::user_file::decode_time(modified_at)?,
-            ),
+            )),
             _ => return Err(DbError::DamagedDatabase),
         };
-        released.push(Released::Copy { path: path.clone(), state: state.clone(), copy });
+        released.push(Released::Copy {
+            path: path.clone(),
+            state: state.clone(),
+            temporary: temporary.clone(),
+            placed,
+        });
         for folder in db.query(
             "SELECT folder FROM _coven_copy_folders WHERE copy=?1 AND made=1",
             [path],
@@ -188,8 +192,10 @@ pub enum Released {
         path: String,
         /// The state its record was chosen in.
         state: String,
-        /// The copy as that record says it is.
-        copy: RecordedCopy,
+        /// Its temporary name.
+        temporary: String,
+        /// Its size and modification time at its path, once it is placed.
+        placed: Option<(u64, SystemTime)>,
     },
     /// A folder coven made for copies that are all going.
     Folder(String),
@@ -246,7 +252,13 @@ pub fn remove_bytes(
                     }
                 }
             }
-            Released::Copy { copy, .. } => copy.remove(),
+            Released::Copy { path, temporary, placed, .. } => match *placed {
+                None => RecordedCopy::writing(temporary.into()),
+                Some((size, modified_at)) => {
+                    RecordedCopy::placed(temporary.into(), path.into(), size, modified_at)
+                }
+            }
+            .remove(),
             Released::Folder(folder) => MadeFolder::at(folder.into()).remove(),
         };
         match result {

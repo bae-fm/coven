@@ -148,12 +148,12 @@ impl<'write> CovenWrite<'write> {
     /// what each file lacks while sync is started and then pins them all in
     /// one write, so none is pinned before the rest. The download waits in
     /// `coven_download_phases` until then, across restarts, in the order
-    /// asked. Each file must be stored: one on one device only, this one
-    /// included while it uploads, fails with `NotInCloud`, one named twice
-    /// with `RepeatedFile`, and on the computer that keeps the store each
-    /// fails with `StoredHere`. Asking again under a name changes that
-    /// download at its place: a pin or a move that waits or failed becomes
-    /// this pin, and a queued one stays as it is.
+    /// asked. A file named twice fails the call with `RepeatedFile`, and on the
+    /// computer that keeps the store each file does with `StoredHere`. A file on
+    /// one device only when the download runs, this one included while it
+    /// uploads, fails the download with `FileUnavailable(NotStored)`. Asking
+    /// again under a name changes that download at its place: a pin or a move
+    /// that waits or failed becomes this pin, and a queued one stays as it is.
     pub fn pin(&self, download: &str, files: &[FileId]) -> Result<(), DbError> {
         self.sql.ask_download(download, &DownloadWork::Pin(files.to_vec()))
     }
@@ -165,10 +165,11 @@ impl<'write> CovenWrite<'write> {
     /// becoming the original this device records. The download waits as
     /// `pin`'s does and goes on from the bytes its copies have; one that fails
     /// or is cancelled removes its copies, and the folders it made for them.
-    /// Each file must be stored (`NotInCloud`), and the member must be in its
-    /// audience and may change every row that references it. Asking again under
-    /// a name changes that download at its place: a pin, or a move that waits or
-    /// failed, becomes this move, and a queued move stays as it is.
+    /// A file that isn't stored when the download runs fails the download, and
+    /// so does one whose audience the member isn't in, or that a row references
+    /// that the member may not change. Asking again under a name changes that
+    /// download at its place: a pin, or a move that waits or failed, becomes this
+    /// move, and a queued move stays as it is.
     pub fn make_device_only(
         &self,
         download: &str,

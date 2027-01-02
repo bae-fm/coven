@@ -90,12 +90,6 @@ async fn a_file_staged_on_this_device_only_reads_here_and_nowhere_else() {
         b.files.read_file(&remote, &FileLease::for_test().await).await,
         Err(FileReadError::DeviceOnly { device: d, .. }) if d == device
     ));
-    for (fixture, file) in [(&a, &file), (&b, &remote)] {
-        assert!(matches!(
-            fixture.ask_pin(file).await,
-            Err(coven_database::DbError::NotInCloud { .. })
-        ));
-    }
     assert!(b.database.pending::<coven_sync_base::PendingRecord>().await.unwrap().is_empty());
     b.close().await;
     a.close().await;

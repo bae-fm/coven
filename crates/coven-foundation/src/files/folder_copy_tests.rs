@@ -278,7 +278,20 @@ async fn a_copy_appears_at_its_path_only_whole() {
     // A folder already there is someone else's: the call didn't make it.
     assert!(!chosen.create_folder(album.clone()).await.unwrap());
     fs::write(root.path().join("file"), b"not a folder").unwrap();
-    assert!(chosen.create_folder(root.path().join("file")).await.is_err());
+    let file = root.path().join("file");
+    assert!(matches!(
+        chosen.create_folder(file.clone()).await,
+        Err(CopyPathError::NotAFolder(path)) if path == file
+    ));
+    assert!(matches!(
+        chosen.create_copy(file.join("track.flac")).await,
+        Err(CopyPathError::NotAFolder(path)) if path == file
+    ));
+    let gone = root.path().join("gone");
+    assert!(matches!(
+        chosen.create_folder(gone.join("album")).await,
+        Err(CopyPathError::NotAFolder(path)) if path == gone
+    ));
     let temporary = album.join(".coven-1.download");
     let path = album.join("track.flac");
     let mut writer = chosen.create_copy(temporary.clone()).await.unwrap();
@@ -355,8 +368,15 @@ async fn a_folder_swapped_for_a_link_after_planning_redirects_nothing() {
     assert_eq!(plan.folders, vec![music.join("album").join("new")]);
     fs::remove_dir(music.join("album")).unwrap();
     std::os::unix::fs::symlink(&elsewhere, music.join("album")).unwrap();
-    assert!(chosen.create_folder(plan.folders[0].clone()).await.is_err());
-    assert!(chosen.create_copy(music.join("album").join(".coven-1.download")).await.is_err());
+    let album = music.join("album");
+    assert!(matches!(
+        chosen.create_folder(plan.folders[0].clone()).await,
+        Err(CopyPathError::Link(path)) if path == album
+    ));
+    assert!(matches!(
+        chosen.create_copy(album.join(".coven-1.download")).await,
+        Err(CopyPathError::Link(path)) if path == album
+    ));
     assert!(fs::read_dir(&elsewhere).unwrap().next().is_none());
     // A writer opened before the swap renames within the folder it opened.
     fs::remove_file(music.join("album")).unwrap();

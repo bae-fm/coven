@@ -189,7 +189,10 @@ pub enum LocalFailure {
     /// Local file access failed because the operating system refused this
     /// process the file or folder, or the volume is read-only.
     DiskDenied,
-    /// Local file access failed for a reason that is neither: the file is
+    /// Local file access failed because the volume, such as a FAT32 one, can't
+    /// have a file of this size.
+    FileTooLarge,
+    /// Local file access failed for a reason that is none of these: the file is
     /// gone, the device failed, or the cause names no operating system
     /// error.
     DiskOther,
@@ -247,7 +250,8 @@ impl LocalFailure {
 
     /// The disk failure `error` is, read from the operating system error
     /// first in its chain of causes: a full disk or spent quota, a refusal
-    /// of access or a read-only volume, or anything else.
+    /// of access or a read-only volume, a file too large for its volume, or
+    /// anything else.
     pub fn of_disk(error: &(dyn std::error::Error + 'static)) -> Self {
         let mut current = Some(error);
         while let Some(cause) = current {
@@ -258,6 +262,7 @@ impl LocalFailure {
                     }
                     std::io::ErrorKind::PermissionDenied
                     | std::io::ErrorKind::ReadOnlyFilesystem => Self::DiskDenied,
+                    std::io::ErrorKind::FileTooLarge => Self::FileTooLarge,
                     _ => Self::DiskOther,
                 };
             }
@@ -477,11 +482,14 @@ impl PendingRecord {
                 PendingSubject::Download { .. },
                 PendingReason::FileUnavailable(FileMissingReason::Original(_)),
             ) => Retry::Automatic,
-            // Trying again can't make room on the disk or open a folder that
-            // refuses: the person does, and asks again (§17.8).
+            // Trying again can't make room on the disk, open a folder that
+            // refuses or make the volume take a larger file: the person does,
+            // and asks again (§17.8).
             (
                 PendingSubject::Download { .. },
-                PendingReason::Failed(LocalFailure::DiskFull | LocalFailure::DiskDenied),
+                PendingReason::Failed(
+                    LocalFailure::DiskFull | LocalFailure::DiskDenied | LocalFailure::FileTooLarge,
+                ),
             ) => Retry::AppAction,
             (subject, reason)
                 if matches!(
@@ -612,6 +620,7 @@ impl PendingReason {
                 LocalFailure::Database
                 | LocalFailure::DiskFull
                 | LocalFailure::DiskDenied
+                | LocalFailure::FileTooLarge
                 | LocalFailure::DiskOther
                 | LocalFailure::KeyCustody
                 | LocalFailure::Shutdown

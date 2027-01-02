@@ -90,9 +90,9 @@ it puts a complete cache file together from the chunks already cached and the
 ones it fetches, checks it against the record's content hash, and syncs it to
 disk. Then one write pins every file of the download, so an album is never
 offline in part. `handle.pin(&album, &files)` asks in a write of its own. Only
-stored files are pinned: asking to pin a file still on one device only, this one
-included while it uploads, fails with `DbError::NotInCloud`, and the app pins it
-once it is stored.
+stored files are pinned: the pin of a file still on one device only as the pin
+runs, this one included while it uploads, fails, and the app retries it once the
+file is stored.
 
 A download whose connection drops waits, and goes on from the bytes it has. So
 does one that storage answered with an error that passes, such as a 503, on the
@@ -186,9 +186,10 @@ download holds back none of the others.
 | `Storage { .. }` | the provider refuses the sign-in or the permission | fails |
 | `NoStorage` | no storage connected, and none coming | fails |
 | `FileUnavailable(Lost)` | storage confirms nothing at the path the record names | fails |
-| `FileUnavailable(NotStored)` | the file left the cloud, or its record went | fails |
+| `FileUnavailable(NotStored)` | the file isn't in the cloud, or its record went | fails |
 | `FileUnavailable(Original(..))` | the computer that keeps the store can't read the person's original | waits for it, and the next download goes on |
 | `Refused(Decryption)`, `Refused(ContentHash)` | a complete chunk or the whole file failed its check | fails |
 | `Copy { path, problem }` | a move to this device can't write a copy at the path the app named | fails |
 | `Failed(DiskFull)`, `Failed(DiskDenied)` | the disk is full, or refuses coven a folder or a file | fails |
+| `Failed(FileTooLarge)` | the volume can't have a file of this size | fails |
 | `Failed(DiskOther)` | the disk failed in another way | tries again by itself |

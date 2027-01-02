@@ -2,6 +2,7 @@
 
 use super::file_downloads::Ran;
 use super::file_error::{FileFault, TransferError};
+use super::file_failure::stored;
 use crate::{
     files::{Files, FilesInner},
     FileReadError,
@@ -66,6 +67,7 @@ impl FilesInner {
             .map(|file| async move {
                 let id = file.id();
                 let prepared = async {
+                    stored(&file)?;
                     if self.database.kept(&file).await? {
                         return Ok::<_, TransferError>(PreparedFile::Kept(file));
                     }

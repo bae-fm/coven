@@ -356,12 +356,12 @@ handle
   volumes hold them as one name. The record names the path. Coven finds each of
   these before it downloads a byte.
 - The member must be in each file's audience, and may change every row
-  referencing it: another member's row of an `owner_only` table refuses the
-  call with `DbError::NotOwner`, an admin's call included. A member removed
-  from a file's circle keeps its record and is refused with
-  `DbError::NotInCircle`; one never in the circle has no record of the file,
-  so it is `DbError::FileAbsent`. A file on one device only fails with
-  `DbError::NotInCloud`, and an app file with `DbError::NamespaceKind`.
+  referencing it: another member's row of an `owner_only` table fails the
+  download with `Rejected(NotAllowed)`, an admin's included, and so does a file
+  of a circle that the member left. A member never in the circle has no record of
+  the file, so the call fails with `DbError::FileAbsent`. A file on one device
+  only when the download runs fails it with `FileUnavailable(NotStored)`, and an
+  app file fails the call with `DbError::NamespaceKind`.
 - A move that a lost connection, a pause or a restart stopped goes on from the
   bytes its copies have. One that fails or is cancelled removes every copy and
   folder it made, and no file switches; a folder that was there, or that someone

@@ -13,7 +13,9 @@ use coven_foundation::files::FileError;
 use coven_foundation::id_source::FileId;
 use coven_storage::test_utils::{Faults, MemoryRequest};
 use coven_storage::{CloudProvider, StorageFailure};
-use coven_sync_base::{LocalFailure, PendingReason, PendingRecord, PendingSubject, Retry};
+use coven_sync_base::{
+    FileMissingReason, LocalFailure, PendingReason, PendingRecord, PendingSubject, Retry,
+};
 
 /// The size of a request to storage, which a download moves in steps of.
 const REQUEST: usize = 1024 * 1024;
@@ -409,6 +411,36 @@ async fn an_unreadable_original_waits_and_lets_the_next_download_go_on() {
     f.close().await;
 }
 
+/// A file that isn't in the cloud is asked for and queues as any other, and its
+/// run fails: storage has no bytes of it.
+async fn a_file_not_in_the_cloud_fails_its_download(kind: DownloadKind) {
+    let f = Fixture::new(Provenance::UserProvided).await;
+    f.files.stop_background_for_counts().await;
+    let file = f.original("song", b"on this device only").await;
+    let folder = tempfile::tempdir().unwrap();
+    match kind {
+        DownloadKind::Pin => ask_group(&f, "album", &[&file]).await,
+        DownloadKind::Move => {
+            f.ask_move("album", folder.path(), &[(file.id(), "track")]).await.unwrap();
+        }
+    }
+    let (queued, _) = f.download("album").await.unwrap();
+    assert_eq!(queued.state, DownloadState::Queued);
+    f.files.inner.run_downloads().await.unwrap();
+    let (failed, record) = f.download("album").await.unwrap();
+    assert_eq!(failed.state, DownloadState::Failed);
+    let reason = record.unwrap().reason;
+    assert_eq!(reason, PendingReason::FileUnavailable(FileMissingReason::NotStored));
+    f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_file_not_in_the_cloud_fails_its_download;
+    a_file_not_in_the_cloud_fails_its_pin(DownloadKind::Pin);
+    a_file_not_in_the_cloud_fails_its_move(DownloadKind::Move);
+}
+
 /// The disk has no room for a download's bytes: the download fails, its end is
 /// told, and no schedule tries it again until the app does.
 #[tokio::test]
@@ -544,6 +576,44 @@ async fn only_a_failed_move_becomes_a_pin() {
         f.download_queue().await,
         queue(&[("album", "pin", "queued"), ("next", "pin", "queued")])
     );
+    f.close().await;
+}
+
+/// A download that the app asks for as the other kind keeps its row among the
+/// transfers of the kind it was, unfinished.
+#[tokio::test]
+async fn a_pin_asked_to_move_stays_unfinished_among_the_pins() {
+    let f = Fixture::new(Provenance::UserProvided).await;
+    let file = stored(&f, "first", &[5; CHUNK]).await;
+    f.files.stop_background_for_counts().await;
+    ask_group(&f, "album", &[&file]).await;
+    let folder = tempfile::tempdir().unwrap();
+    f.ask_move("album", folder.path(), &[(file.id(), "track")]).await.unwrap();
+    f.files.inner.run_downloads().await.unwrap();
+    assert!(f.download_queue().await.is_empty());
+    assert_eq!(pins(&f).await, [("album".to_owned(), false)]);
+    f.close().await;
+}
+
+/// A download that failed is asked for again before its run has told its end:
+/// it is queued anew, in a row of transfers that begins anew, and doesn't count
+/// as running.
+#[tokio::test]
+async fn a_failed_download_is_asked_again_before_its_end_is_told() {
+    let f = Fixture::new(Provenance::AppProvided).await;
+    let (kept, lost) =
+        (f.uploaded("kept", vec![5; CHUNK]).await, f.uploaded("lost", vec![6; CHUNK]).await);
+    f.files.stop_background_for_counts().await;
+    f.storage.delete(&f.path(&lost)).await.unwrap();
+    ask_group(&f, "one", &[&kept]).await;
+    ask_group(&f, "two", &[&lost]).await;
+    f.files.inner.run_downloads().await.unwrap();
+    let (failed, _) = f.download("two").await.unwrap();
+    assert_eq!(failed.state, DownloadState::Failed);
+    let _telling = f.files.inner.database.running_download(failed.id).unwrap();
+    ask_group(&f, "two", &[&lost]).await;
+    assert_eq!(f.download_queue().await, queue(&[("two", "pin", "queued")]));
+    assert_eq!(pins(&f).await, [("two".to_owned(), false)]);
     f.close().await;
 }
 

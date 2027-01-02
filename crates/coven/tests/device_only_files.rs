@@ -333,8 +333,10 @@ async fn refused_paths_and_files_leave_the_folder_alone() {
     ));
     assert!(matches!(
         call(vec![(local, path("local.flac"))]).await,
-        Err(NotDownloaded::Refused(CovenError::Database(DbError::NotInCloud { file })))
-            if file == local
+        Err(NotDownloaded::Failed(PendingRecord {
+            reason: PendingReason::FileUnavailable(FileMissingReason::NotStored),
+            ..
+        }))
     ));
     assert!(matches!(
         call(vec![(track, path("a.flac")), (track, path("b.flac"))]).await,

@@ -751,7 +751,8 @@ is done. So coven keeps a row for each transfer asked for since the transfers
 of its kind were last idle, and whether it finished: an upload by its file, and
 a pin or a move to this device by its download's name. Ben's app joins the
 names to its albums, and counts the rows and the finished ones among them. A
-download that failed or was cancelled keeps its row and hasn't finished. The
+download that failed or was cancelled keeps its row and hasn't finished, and so
+does a pin that the app asked to move to this device instead, or the reverse. The
 rows stay once the work is done, and go when new work of their kind begins
 after the kind was idle: Ben asks for a fourth album the next day, and his app
 shows "Pinning 1 of 1".
@@ -10318,9 +10319,11 @@ Ben's laptop.
   a few letters differently still can't lose a file: the second copy's
   rename never replaces what is there, and the move fails whole.
 - **A refused path fails the move.** Each refusal above comes as the move first
-  runs, before any byte is downloaded. Trying again can't clear one, so the
-  download fails, and its record names the path and what is wrong there
-  (`Copy { path, problem }`, §19.1). Ben moves what is in the way and retries.
+  runs, before any byte is downloaded. A later run finds the folders again, and
+  one that something else replaced, or that is gone, refuses its copies too.
+  Trying again can't clear one, so the download fails, and its record names the
+  path and what is wrong there (`Copy { path, problem }`, §19.1). Ben moves what
+  is in the way and retries.
 - **Writes stay in the folder.** Coven opens the folder once, and on Unix makes every folder,
   copy and rename relative to that open folder, one name at a time, never
   following a link: a folder swapped for a link after the check still sends
@@ -10369,22 +10372,25 @@ Ben's laptop.
   reach only its members, so Carol, never in Gifts, has no record of its
   files, and naming one is `FileAbsent`, as for any file she never received.
   Ben, removed from Gifts, keeps the records he had (§15.8), and naming one
-  is `NotInCircle` (§15.6). The member must also be able to change every row
+  fails the move. The member must also be able to change every row
   referencing the file: a row of an `owner_only` table another member
-  created refuses the move (`NotOwner`, §9.6), and so does a row of an
-  `admin_only` table when the member isn't an admin (`NotAdmin`). It isn't
+  created refuses the move (§9.6), and so does a row of an
+  `admin_only` table when the member isn't an admin. It isn't
   tied to the device that uploaded the file, and an admin gets no exception
   on an owned row, as with any change. A frozen lost value that names the file
   is no row, and any member may dismiss it (§18.7), so coven asks no
   permission for it.
-  Coven checks in the write that asks for the move, as it first runs, and
-  again in the write that switches. A member who lost the right in between has
-  the move fail with `Rejected(NotAllowed)`.
+  Coven checks each time the move runs, before it downloads a byte, and again
+  in the write that switches. A move that the member may not make fails with
+  `Rejected(NotAllowed)`. The write that asks doesn't check: a move waits in the
+  queue, and what the member may do can change before it runs.
 - **Only cloud files, of a user namespace.** A file on one device only has no
-  stored bytes to download (`NotInCloud`). An app file is kept in coven's own
-  copy, never in the person's folder, so its namespace refuses the call
-  (`NamespaceKind`). A file that leaves the cloud, or whose record goes, after
-  the app asked fails the move with `FileUnavailable(NotStored)`.
+  stored bytes to download. The move of a file that isn't in the cloud as it
+  runs, or whose record went, fails with `FileUnavailable(NotStored)`. Ben asks
+  for an album while Ana's laptop still uploads its last track: if the track is
+  stored before the move's turn comes, the move brings it with the rest. An app
+  file is kept in coven's own copy, never in the person's folder, so its
+  namespace refuses the call (`NamespaceKind`).
 - **Not on the computer that keeps the store.** It has each stored file already,
   as the person's original or in its storage folder (§20.3), and a download would
   make a second copy. The write that asks fails with `StoredHere`.
@@ -10821,13 +10827,14 @@ retries it (§17.9).
 | a fetch's bytes fail their check, and a second fetch returns other bytes | the `Storage` category `Corrupted` | tries again by itself (§19.1) |
 | the provider refuses the credentials or the permission | the provider's `Storage` category | fails; the app retries it once the person cleared it |
 | storage confirms nothing at the path the record names | `FileUnavailable(Lost)` | fails |
-| the file left the cloud, or its record went | `FileUnavailable(NotStored)` | fails |
+| the file isn't in the cloud, or its record went | `FileUnavailable(NotStored)` | fails |
 | the computer that keeps the store can't read its person's original (§20.3) | `FileUnavailable(Original)`, with `Missing`, `Changed`, `PermissionDenied` or `Unreadable` | waits for the original, and lets the ones behind it go on |
 | a complete chunk fails authentication, and a second fetch returns the same bytes | `Refused(Decryption)` | fails |
 | authenticated bytes disagree with the record's content hash | `Refused(ContentHash)` | fails |
 | a move can't write a copy at the path the app named (§17.3) | `Copy { path, problem }` | fails |
 | this member may not switch the file to this device (§17.3) | `Rejected(NotAllowed)` | fails |
 | the disk is full, or refuses coven a folder or a file | `Failed(DiskFull)`, `Failed(DiskDenied)` | fails; trying again makes no room and opens no folder |
+| the volume can't have a file of this size, as a FAT32 one can't past 4 GB | `Failed(FileTooLarge)` | fails |
 | the disk fails in another way | `Failed(DiskOther)`, or the `Storage` category `File` | tries again by itself |
 | the database fails | `Failed(DiskFull)` when SQLite found the disk full, else `Failed(Database)` | fails on a full disk, else tries again by itself |
 
@@ -11087,10 +11094,11 @@ after the app released it, and track 7 would go on downloading.
   publishes it pinned, replacing the separate cached chunks in one step. A
   partial copy is no cache entry: no read finds it, and nothing exempts a cached
   chunk because of it.
-- Only stored bytes are kept. Asking to pin a file on one device only, this one
-  included while it uploads, fails with `NotInCloud`, on every device; the app
-  pins it once it is stored. Without this rule a device would hold a pin it
-  could never fill, or a pin the upload's completion would have to carry.
+- Only stored bytes are kept. A pin of a file that is on one device only as the
+  pin runs, this one included while it uploads, fails with
+  `FileUnavailable(NotStored)`, on every device; the app retries it once the file
+  is stored. Without this rule a device would hold a pin it could never fill, or
+  a pin the upload's completion would have to carry.
 - A pin belongs to the file, not to a row. `coven_pins` (§4) lists the pinned
   files, so a file two rows reference is pinned once.
 - The computer that keeps the store pins nothing: each stored file is there
@@ -19432,7 +19440,7 @@ maps them are with each provider in Appendix E.
 | `DbError::UserFileChanged` | a move's original no longer has its recorded path, size and modification time | §17.3 |
 | `DbError::MoveUnknown`, `DbError::MoveFinished` | a cancel names a move this device never made, or one that finished | §17.3 |
 | `DbError::MoveBound` | a cancel names a bound file's move, whose upload holds a write | §17.4 |
-| `DbError::NotInCloud` | a pin or a move to this device names a file on one device only, or another device's switch took the file off its stored bytes before the move's last write, which fails the move with `FileUnavailable(NotStored)` | §17.3, §17.8 |
+| `DbError::NotInCloud` | a file of a move to this device is on one device only as the move runs, or another device's switch took the file off its stored bytes before the move's last write: the move fails with `FileUnavailable(NotStored)` | §17.3 |
 | `DbError::DeviceOnlyUnreferenced` | a move to this device would switch a file that no row references any more | §17.3 |
 | `DbError::CopyPathTaken` | another move to this device is writing a copy at the same path, which fails the later one with `Copy { path, Taken }` | §17.3 |
 | `DbError::NoLongerStored` | a download finished after the file's record went, or a switch took it off the stored bytes the download fetched; the cache keeps none of them | §17.8 |
@@ -19477,7 +19485,7 @@ the constraint or foreign key (§9, §15.1, §15.2, Appendix A).
 | `Original { path, failure }` | a move's original is missing, and the move waits for it, or changed, and the move failed | §17.3 |
 | `Copy { path, problem }` | a move to this device can't write a copy where the app named it: something on the way isn't a folder (`NotAFolder`) or is a symbolic link (`Link`), something is there already (`Taken`), two paths are one on some volume (`Clash`), or the folder's path isn't valid Unicode (`NotUnicode`) | §17.3 |
 | `Refused(Decryption)`, `Refused(ContentHash)` | a complete chunk failed authentication; authenticated bytes disagree with the content hash | §17.7 |
-| `Failed(DiskFull)`, `Failed(DiskDenied)`, `Failed(DiskOther)`, `Failed(Database)` | writing the local cache or a move's copy failed; the database failed, with `DiskFull` when SQLite found the disk full | §17.7 |
+| `Failed(DiskFull)`, `Failed(DiskDenied)`, `Failed(FileTooLarge)`, `Failed(DiskOther)`, `Failed(Database)` | writing the local cache or a move's copy failed; the database failed, with `DiskFull` when SQLite found the disk full | §17.7 |
 | `Failed(LocalFailure::Database)` | a database failure other than a full disk, with its cause on the call: `DbError::DamagedDatabase` for a damaged database | §19.1 |
 | `Failed(LocalFailure::Shutdown)` | the runtime shut down and dropped the work, which the next process runs again | api.md E15 |
 | `Failed(LocalFailure::Bug)` | coven's own code broke its rule or panicked; the work retries under backoff and fails again until the bug is fixed | api.md E15 |

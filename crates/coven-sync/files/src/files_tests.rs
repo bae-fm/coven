@@ -762,7 +762,6 @@ async fn a_file_is_on_its_device_until_its_upload_completes(provenance: Provenan
         b.files.read_file(&remote, &FileLease::for_test().await).await,
         Err(FileReadError::DeviceOnly { .. })
     ));
-    assert!(matches!(b.ask_pin(&remote).await, Err(coven_database::DbError::NotInCloud { .. })));
     assert!(b.files.inner.database.uploads().await.unwrap().is_empty());
     let mut uploads = a.subscribe_queue();
     a.files.set_storage(Some(a.storage.clone()), std::future::ready(Ok(()))).await.unwrap();

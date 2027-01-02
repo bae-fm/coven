@@ -126,6 +126,7 @@ fn local_name(failure: LocalFailure) -> &'static str {
         LocalFailure::Database => "database",
         LocalFailure::DiskFull => "diskFull",
         LocalFailure::DiskDenied => "diskDenied",
+        LocalFailure::FileTooLarge => "fileTooLarge",
         LocalFailure::DiskOther => "diskOther",
         LocalFailure::KeyCustody => "keyCustody",
         LocalFailure::Crypto => "crypto",
@@ -275,6 +276,7 @@ fn reasons() -> Vec<PendingReason> {
     reasons.extend(
         [
             LocalFailure::Database,
+            LocalFailure::FileTooLarge,
             LocalFailure::DiskOther,
             LocalFailure::KeyCustody,
             LocalFailure::Crypto,

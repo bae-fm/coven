@@ -136,14 +136,19 @@ pub fn asked(db: &StoreSql, id: DownloadId) -> Result<bool, DbError> {
 }
 
 /// Whether `download` waits for its turn or runs, and so needs nothing from
-/// an app that asks for it again. A run keeps the state that the last try left.
+/// an app that asks for it again. A run keeps the state that the last try left,
+/// and one that failed is over, though its row says that it runs until its end
+/// is told.
 fn on_its_way(db: &StoreSql, download: &Download) -> Result<bool, DbError> {
-    Ok(download.state == DownloadState::Queued
-        || db.query_row(
+    Ok(match download.state {
+        DownloadState::Queued => true,
+        DownloadState::Failed => false,
+        DownloadState::Retrying | DownloadState::OriginalUnavailable => db.query_row(
             "SELECT EXISTS(SELECT 1 FROM _coven_running_download WHERE download=?1)",
             [download.id],
             |r| r.get(0),
-        )?)
+        )?,
+    })
 }
 
 type Row = (DownloadId, String, DownloadKind, DownloadState, Option<Vec<u8>>);
@@ -237,13 +242,10 @@ pub fn ask_move(
     add(db, name, position, work, records, busy)
 }
 
-/// Delete `download`'s row, and with it its files, record and wait, and its
-/// place among the transfers, and return its position.
+/// Delete `download`'s row, and with it its files, record and wait, and return
+/// its position. Its row among the transfers stays, unfinished, as a cancelled
+/// download's does.
 fn take_out(db: &StoreSql, download: &Download) -> Result<i64, DbError> {
-    db.execute(
-        "DELETE FROM _coven_transfers WHERE kind=?1 AND name=?2 AND NOT finished",
-        (download.work.kind(), &download.name),
-    )?;
     db.query("DELETE FROM coven_downloads WHERE id=?1 RETURNING position", [download.id], |r| {
         r.get(0)
     })?
@@ -472,7 +474,8 @@ fn busy(db: &StoreSql, kind: DownloadKind) -> Result<bool, DbError> {
         "SELECT EXISTS(SELECT 1 FROM coven_downloads
              WHERE kind=?1 AND state IN ('queued','retrying'))
          OR EXISTS(SELECT 1 FROM _coven_running_download AS r
-             CROSS JOIN coven_downloads AS d ON d.id=r.download WHERE d.kind=?1)",
+             CROSS JOIN coven_downloads AS d ON d.id=r.download
+             WHERE d.kind=?1 AND d.state!='failed')",
         [kind],
         |r| r.get(0),
     )?)
@@ -547,7 +550,7 @@ pub fn scan_reason(file: &str, template: &str, relation: &str) -> Option<&'stati
         ) => Some("this computer keeping the store ends every download"),
         (
             "domains/src/files/file_downloads.rs",
-            "SELECT EXISTS(SELECT 1 FROM coven_downloads WHERE kind=?1 AND state IN ('queued','retrying')) OR EXISTS(SELECT 1 FROM _coven_running_download AS r CROSS JOIN coven_downloads AS d ON d.id=r.download WHERE d.kind=?1)",
+            "SELECT EXISTS(SELECT 1 FROM coven_downloads WHERE kind=?1 AND state IN ('queued','retrying')) OR EXISTS(SELECT 1 FROM _coven_running_download AS r CROSS JOIN coven_downloads AS d ON d.id=r.download WHERE d.kind=?1 AND d.state!='failed')",
             "r",
         ) => Some("the process runs at most one download"),
         (

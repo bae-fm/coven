@@ -154,13 +154,14 @@ impl CopyFolder {
     /// Make the folder at `path`, a path of a plan, and sync the folder
     /// holding it. True when this call made it; false when a folder was
     /// there already, made by someone else, which the call never removes.
-    pub async fn create_folder(&self, path: PathBuf) -> Result<bool, FileError> {
+    /// Something else there, or a link, refuses it, as in a plan.
+    pub async fn create_folder(&self, path: PathBuf) -> Result<bool, CopyPathError> {
         let folder = self.clone_handle();
         blocking("make folder", &self.bugs, move || folder.make_folder(&path)).await
     }
 
     /// Start a copy's bytes at `temporary`, a new file in its final folder.
-    pub async fn create_copy(&self, temporary: PathBuf) -> Result<CopyWriter, FileError> {
+    pub async fn create_copy(&self, temporary: PathBuf) -> Result<CopyWriter, CopyPathError> {
         let folder = self.clone_handle();
         blocking("create copy", &self.bugs, move || folder.make_copy(temporary)).await
     }
@@ -168,7 +169,7 @@ impl CopyFolder {
     /// Open the copy an earlier run wrote at `path`, a path below the folder,
     /// at its first byte: read to its end, it is ready for the bytes after.
     /// None when nothing is there.
-    pub async fn open_copy(&self, path: PathBuf) -> Result<Option<CopyWriter>, FileError> {
+    pub async fn open_copy(&self, path: PathBuf) -> Result<Option<CopyWriter>, CopyPathError> {
         let folder = self.clone_handle();
         blocking("open copy", &self.bugs, move || folder.find_copy(path)).await
     }
@@ -179,19 +180,19 @@ impl CopyFolder {
         &self,
         path: PathBuf,
         mut batch: FlushBatch,
-    ) -> Result<FlushBatch, FileError> {
+    ) -> Result<FlushBatch, CopyPathError> {
         let folder = self.clone_handle();
         blocking("inspect copy folder", &self.bugs, move || {
-            let at = |source: io::Error| FileError::at("inspect copy folder", &path, source);
             #[cfg(unix)]
             {
-                let (parent, _) = folder.opened_parent(&path).map_err(at)?;
+                let at = |source: io::Error| FileError::at("inspect copy folder", &path, source);
+                let (parent, _) = folder.opened_parent(&path)?;
                 let holding = path.parent().unwrap_or(&folder.path).to_owned();
                 batch.add(BatchFolder::held(holding, Arc::new(parent), None).map_err(at)?);
             }
             #[cfg(windows)]
             {
-                folder.check_below(&path).map_err(at)?;
+                folder.check_below(&path)?;
                 batch.add();
             }
             Ok(batch)
@@ -203,7 +204,7 @@ impl CopyFolder {
     /// its bytes: its size and modification time, which a rename keeps, for
     /// the original it becomes.
     pub async fn observe(&self, path: &Path) -> Result<ObservedFile, ObservationError> {
-        self.names(path).map_err(|source| FileError::at("observe copy", path, source))?;
+        self.names(path)?;
         observe_metadata(path).await
     }
 
@@ -228,64 +229,76 @@ impl CopyFolder {
     }
 
     /// The names below the folder leading to `path`.
-    fn names<'a>(&self, path: &'a Path) -> io::Result<Vec<&'a std::ffi::OsStr>> {
+    fn names<'a>(&self, path: &'a Path) -> Result<Vec<&'a std::ffi::OsStr>, FileError> {
+        let outside = |what| {
+            FileError::at("name a copy", path, io::Error::new(io::ErrorKind::InvalidInput, what))
+        };
         let names: Vec<_> = path
             .strip_prefix(&self.path)
-            .map_err(|_outside| io::Error::new(io::ErrorKind::InvalidInput, "outside the folder"))?
+            .map_err(|_outside| outside("outside the folder"))?
             .iter()
             .collect();
         if names.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "the folder itself"));
+            return Err(outside("the folder itself"));
         }
         Ok(names)
     }
 
     /// The folder holding `path`, opened one name at a time from the
-    /// folder's handle without following a link, and `path`'s own name.
+    /// folder's handle without following a link, and `path`'s own name. What is
+    /// on the way and is no folder any more, or is gone, refuses the path.
     #[cfg(unix)]
     fn parent<'a>(
         &self,
         path: &'a Path,
-    ) -> io::Result<(Option<rustix::fd::OwnedFd>, &'a std::ffi::OsStr)> {
+    ) -> Result<(Option<rustix::fd::OwnedFd>, &'a std::ffi::OsStr), CopyPathError> {
         use rustix::fd::AsFd;
         use rustix::fs::{Mode, OFlags};
         let names = self.names(path)?;
         let (last, folders) = names.split_last().expect("a path below the folder names something");
         let mut opened: Option<rustix::fd::OwnedFd> = None;
+        let mut here = self.path.clone();
         for name in folders {
+            here.push(name);
             let at = opened.as_ref().map_or(self.handle.as_fd(), |fd| fd.as_fd());
-            opened = Some(rustix::fs::openat(
+            let next = rustix::fs::openat(
                 at,
                 *name,
                 OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY | OFlags::CLOEXEC,
                 Mode::empty(),
-            )?);
+            )
+            .or_else(|errno| match on_the_way(&here)? {
+                OnTheWay::Folder => Err(FileError::at("open folder", &here, errno.into()).into()),
+                OnTheWay::Absent => Err(CopyPathError::NotAFolder(here.clone())),
+            })?;
+            opened = Some(next);
         }
         Ok((opened, last))
     }
 
     #[cfg(unix)]
-    fn make_folder(&self, path: &Path) -> Result<bool, FileError> {
+    fn make_folder(&self, path: &Path) -> Result<bool, CopyPathError> {
         use rustix::fd::AsFd;
-        use rustix::fs::{AtFlags, FileType, Mode};
+        use rustix::fs::Mode;
         let at = |source: io::Error| FileError::at("create folder", path, source);
-        let (opened, name) = self.parent(path).map_err(at)?;
+        let (opened, name) = self.parent(path)?;
         let parent = opened.as_ref().map_or(self.handle.as_fd(), |fd| fd.as_fd());
         match rustix::fs::mkdirat(parent, name, Mode::from(0o777)) {
             Ok(()) => {
                 rustix::fs::fsync(parent).map_err(|errno| at(errno.into()))?;
                 Ok(true)
             }
-            Err(rustix::io::Errno::EXIST) => {
-                let stat = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)
-                    .map_err(|errno| at(errno.into()))?;
-                if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
-                    Ok(false)
-                } else {
-                    Err(at(rustix::io::Errno::EXIST.into()))
-                }
-            }
-            Err(errno) => Err(at(errno.into())),
+            Err(errno @ rustix::io::Errno::EXIST) => self.made_by_another(path, errno.into()),
+            Err(errno) => Err(at(errno.into()).into()),
+        }
+    }
+
+    /// The system refused to make a folder at `path`, with `exists`, since
+    /// something is there: a folder that someone else made is not the call's.
+    fn made_by_another(&self, path: &Path, exists: io::Error) -> Result<bool, CopyPathError> {
+        match on_the_way(path)? {
+            OnTheWay::Folder => Ok(false),
+            OnTheWay::Absent => Err(FileError::at("create folder", path, exists).into()),
         }
     }
 
@@ -295,36 +308,42 @@ impl CopyFolder {
     fn opened_parent<'a>(
         &self,
         path: &'a Path,
-    ) -> io::Result<(rustix::fd::OwnedFd, &'a std::ffi::OsStr)> {
+    ) -> Result<(rustix::fd::OwnedFd, &'a std::ffi::OsStr), CopyPathError> {
         use rustix::fd::AsFd;
         let (opened, name) = self.parent(path)?;
         let parent = match opened {
             Some(opened) => opened,
-            None => rustix::io::fcntl_dupfd_cloexec(self.handle.as_fd(), 0)?,
+            None => rustix::io::fcntl_dupfd_cloexec(self.handle.as_fd(), 0)
+                .map_err(|errno| FileError::at("open folder", &self.path, errno.into()))?,
         };
         Ok((parent, name))
     }
 
     #[cfg(unix)]
-    fn make_copy(&self, temporary: PathBuf) -> Result<CopyWriter, FileError> {
+    fn make_copy(&self, temporary: PathBuf) -> Result<CopyWriter, CopyPathError> {
         use rustix::fs::OFlags;
-        self.writer(&temporary, OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL)
-            .map_err(|source| FileError::at("create copy", &temporary, source))
+        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL;
+        let opened = self.writer(&temporary, flags)?;
+        Ok(opened.map_err(|source| FileError::at("create copy", &temporary, source))?)
     }
 
     #[cfg(unix)]
-    fn find_copy(&self, path: PathBuf) -> Result<Option<CopyWriter>, FileError> {
-        match self.writer(&path, rustix::fs::OFlags::RDWR) {
+    fn find_copy(&self, path: PathBuf) -> Result<Option<CopyWriter>, CopyPathError> {
+        match self.writer(&path, rustix::fs::OFlags::RDWR)? {
             Ok(writer) => Ok(Some(writer)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(source) => Err(FileError::at("open copy", &path, source)),
+            Err(source) => Err(FileError::at("open copy", &path, source).into()),
         }
     }
 
     /// The writer of the copy at `path`, opened as `flags` say and never
-    /// through a link.
+    /// through a link, or why the system didn't open it.
     #[cfg(unix)]
-    fn writer(&self, path: &Path, flags: rustix::fs::OFlags) -> io::Result<CopyWriter> {
+    fn writer(
+        &self,
+        path: &Path,
+        flags: rustix::fs::OFlags,
+    ) -> Result<io::Result<CopyWriter>, CopyPathError> {
         use rustix::fd::AsFd;
         use rustix::fs::{Mode, OFlags};
         let (parent, name) = self.opened_parent(path)?;
@@ -333,72 +352,64 @@ impl CopyFolder {
             name,
             flags | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::from(0o666),
-        )?;
-        Ok(CopyWriter {
+        );
+        Ok(file.map_err(io::Error::from).map(|file| CopyWriter {
             file: Arc::new(tokio::sync::Mutex::new(fs::File::from(file))),
             path: path.to_owned(),
             parent: Arc::new(parent),
             name: name.to_owned(),
             bugs: self.bugs.clone(),
-        })
+        }))
     }
 
     /// Each folder between this one and `path` must still be a folder, and
     /// not a link, just before a write by path.
     #[cfg(windows)]
-    fn check_below(&self, path: &Path) -> io::Result<()> {
+    fn check_below(&self, path: &Path) -> Result<(), CopyPathError> {
         let names = self.names(path)?;
         let mut below = self.path.clone();
         for name in &names[..names.len() - 1] {
             below.push(name);
-            let metadata = fs::symlink_metadata(&below)?;
-            if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a folder"));
+            match on_the_way(&below)? {
+                OnTheWay::Folder => {}
+                OnTheWay::Absent => return Err(CopyPathError::NotAFolder(below)),
             }
         }
         Ok(())
     }
 
     #[cfg(windows)]
-    fn make_folder(&self, path: &Path) -> Result<bool, FileError> {
+    fn make_folder(&self, path: &Path) -> Result<bool, CopyPathError> {
         let at = |source: io::Error| FileError::at("create folder", path, source);
-        self.check_below(path).map_err(at)?;
+        self.check_below(path)?;
         match fs::create_dir(path) {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                let metadata = fs::symlink_metadata(path).map_err(at)?;
-                if metadata.is_dir() && !metadata.file_type().is_symlink() {
-                    Ok(false)
-                } else {
-                    Err(at(error))
-                }
+                self.made_by_another(path, error)
             }
-            Err(error) => Err(at(error)),
+            Err(error) => Err(at(error).into()),
         }
     }
 
     #[cfg(windows)]
-    fn make_copy(&self, temporary: PathBuf) -> Result<CopyWriter, FileError> {
+    fn make_copy(&self, temporary: PathBuf) -> Result<CopyWriter, CopyPathError> {
         let at = |source: io::Error| FileError::at("create copy", &temporary, source);
-        self.check_below(&temporary).map_err(at)?;
+        self.check_below(&temporary)?;
         let file = create_new(&temporary).map_err(at)?;
         Ok(self.writer(temporary, file))
     }
 
     #[cfg(windows)]
-    fn find_copy(&self, path: PathBuf) -> Result<Option<CopyWriter>, FileError> {
+    fn find_copy(&self, path: PathBuf) -> Result<Option<CopyWriter>, CopyPathError> {
         let at = |source: io::Error| FileError::at("open copy", &path, source);
-        let missing = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
-        match self.check_below(&path) {
-            Ok(()) => {}
-            Err(error) if missing(&error) => return Ok(None),
-            Err(error) => return Err(at(error)),
-        }
+        self.check_below(&path)?;
         match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_file() => {}
-            Ok(_) => return Err(at(io::Error::new(io::ErrorKind::InvalidInput, "not a file"))),
-            Err(error) if missing(&error) => return Ok(None),
-            Err(error) => return Err(at(error)),
+            Ok(_) => {
+                return Err(at(io::Error::new(io::ErrorKind::InvalidInput, "not a file")).into())
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(at(error).into()),
         }
         let file = owned_options().read(true).open(&path).map_err(at)?;
         Ok(Some(self.writer(path, file)))
@@ -453,16 +464,9 @@ fn plan(folder: &Path, paths: &[RelativePath]) -> Result<CopyPlan, CopyPathError
                 None => {}
             }
             named.insert(key.clone(), Named::Folder(here));
-            match fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.file_type().is_symlink() => {
-                    return Err(CopyPathError::Link(path))
-                }
-                Ok(metadata) if metadata.is_dir() => {}
-                Ok(_) => return Err(CopyPathError::NotAFolder(path)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    plan.folders.push(path.clone());
-                }
-                Err(source) => return Err(FileError::at("inspect folder", &path, source).into()),
+            match on_the_way(&path)? {
+                OnTheWay::Folder => {}
+                OnTheWay::Absent => plan.folders.push(path.clone()),
             }
         }
         let local = local_name(last);
@@ -480,6 +484,26 @@ fn plan(folder: &Path, paths: &[RelativePath]) -> Result<CopyPlan, CopyPathError
         plan.files.push(path);
     }
     Ok(plan)
+}
+
+/// What is at a path that a copy's path passes through.
+enum OnTheWay {
+    Folder,
+    Absent,
+}
+
+/// What is at `path`, where a folder is on the way to a copy: a link, or
+/// something that is no folder, refuses the copy's path.
+fn on_the_way(path: &Path) -> Result<OnTheWay, CopyPathError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(CopyPathError::Link(path.to_owned()))
+        }
+        Ok(metadata) if metadata.is_dir() => Ok(OnTheWay::Folder),
+        Ok(_) => Err(CopyPathError::NotAFolder(path.to_owned())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(OnTheWay::Absent),
+        Err(source) => Err(FileError::at("inspect folder", path, source).into()),
+    }
 }
 
 /// A path a plan names, as the app named it, as a folder on the way to a
@@ -597,7 +621,7 @@ impl WrittenCopy {
     /// it is whole under its final name or not there. The copy counts in
     /// `batch`, whose flush syncs the folder and makes the copy durable before
     /// the commit that keeps it.
-    pub async fn place(self, path: &Path, batch: &mut FlushBatch) -> Result<(), FileError> {
+    pub async fn place(self, path: &Path, batch: &mut FlushBatch) -> Result<(), CopyPathError> {
         let to = path.to_owned();
         #[cfg(unix)]
         {
@@ -627,10 +651,9 @@ impl WrittenCopy {
         {
             let (folder, from) = (self.folder.clone_handle(), self.path.clone());
             blocking("rename copy", &self.bugs, move || {
-                folder
-                    .check_below(&to)
-                    .map_err(|source| FileError::at("rename copy", &to, source))?;
-                rename_new(&from, &to).map_err(|source| FileError::at("rename copy", &to, source))
+                folder.check_below(&to)?;
+                rename_new(&from, &to)
+                    .map_err(|source| FileError::at("rename copy", &to, source).into())
             })
             .await?;
             batch.add();

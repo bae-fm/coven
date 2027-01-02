@@ -3,18 +3,18 @@
 //! whose files it pins or switches to this device together (§17.3).
 
 use super::{device_only::permitted, DeviceOnlyCopy, FileWrite};
-use coven_database_base::file_location::Place;
 use coven_database_base::file_table::Record;
-use coven_database_base::{DbError, DownloadId};
+use coven_database_base::{DbError, DownloadId, Provenance};
 use coven_database_domains::files::{file_downloads, folder_copies};
 use coven_database_domains::DownloadWork;
-use coven_foundation::id_source::FileId;
 
 impl FileWrite<'_> {
-    /// Ask for the download `name` of these files (§17.8). Each must be in
-    /// the cloud (`NotInCloud`) and named once (`RepeatedFile`), and for a
-    /// move one that this device may switch to itself (`permitted`). The
+    /// Ask for the download `name` of these files (§17.8). Each must have a
+    /// record here (`FileAbsent`) and be named once (`RepeatedFile`), and each
+    /// file of a move must be in a user namespace (`NamespaceKind`). The
     /// computer that keeps the store has them already (`StoredHere`, §20.3).
+    /// Whether each is in the cloud, and whether the member may switch it, can
+    /// change before the download runs, so its run checks that.
     pub fn ask_download(&self, name: &str, work: &DownloadWork) -> Result<(), DbError> {
         let db = self.database;
         let mut records: Vec<Record> = Vec::new();
@@ -22,27 +22,17 @@ impl FileWrite<'_> {
             if records.iter().any(|record| record.id == file) {
                 return Err(DbError::RepeatedFile { file });
             }
-            records.push(match work {
-                DownloadWork::Pin(_) => self.pinnable(file)?,
-                DownloadWork::Move { .. } => {
-                    permitted(db, self.call, self.files.schema, self.files.device, file)?
-                }
-            });
+            let record = Record::read(db, file)?.ok_or(DbError::FileAbsent { file })?;
+            coven_database_base::keeping::refuse(db, file)?;
+            if let DownloadWork::Move { .. } = work {
+                self.files.schema.namespace_of(&record.namespace, Provenance::UserProvided)?;
+            }
+            records.push(record);
         }
         match work {
             DownloadWork::Pin(_) => file_downloads::ask_pin(db, name, &records),
             DownloadWork::Move { .. } => file_downloads::ask_move(db, name, work, &records),
         }
-    }
-
-    /// The record of `file`, which a pin keeps whole: one in the cloud.
-    fn pinnable(&self, file: FileId) -> Result<Record, DbError> {
-        let record = Record::read(self.database, file)?.ok_or(DbError::FileAbsent { file })?;
-        coven_database_base::keeping::refuse(self.database, file)?;
-        if !matches!(record.place, Place::Cloud(_)) {
-            return Err(DbError::NotInCloud { file });
-        }
-        Ok(record)
     }
 
     /// Cancel the download `name`, and return whether there was one.

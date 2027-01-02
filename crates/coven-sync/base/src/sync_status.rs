@@ -461,6 +461,7 @@ impl PendingReason {
                 LocalFailure::Database
                 | LocalFailure::DiskFull
                 | LocalFailure::DiskDenied
+                | LocalFailure::FileTooLarge
                 | LocalFailure::DiskOther
                 | LocalFailure::KeyCustody
                 | LocalFailure::Crypto

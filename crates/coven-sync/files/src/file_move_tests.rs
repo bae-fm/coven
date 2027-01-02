@@ -8,7 +8,7 @@ use coven_database::{DbError, DownloadState};
 use coven_foundation::clock::within;
 use coven_foundation::id_source::FileId;
 use coven_storage::test_utils::MemoryRequest;
-use coven_sync_base::{PendingReason, PendingRecord};
+use coven_sync_base::{CopyProblem, PendingReason, PendingRecord};
 
 /// The size of a request to storage, which a download moves in steps of.
 const REQUEST: usize = 1024 * 1024;
@@ -244,6 +244,28 @@ async fn a_move_fails_over_a_file_that_is_there_and_leaves_it() {
     assert!(f.database.write(move |sql| files.retry_download(&sql, "album")).await.unwrap());
     f.files.inner.run_downloads().await.unwrap();
     assert!(is_here(&f, file.id()).await);
+    f.close().await;
+}
+
+/// Something that is no folder takes the place of a folder that a stopped move
+/// made: the move fails and names it, since no try can go past it.
+#[tokio::test]
+async fn a_stopped_move_fails_where_its_folder_is_no_folder_any_more() {
+    let (f, file, music) = stored_track(&track()).await;
+    f.ask_move("album", music.path(), &[(file.id(), "Album/song.flac")]).await.unwrap();
+    f.stopped_at(&file, REQUEST as u64 + 1, f.set_downloads_paused(true)).await;
+    let album = music.path().join("Album");
+    std::fs::remove_dir_all(&album).unwrap();
+    std::fs::write(&album, b"someone else's").unwrap();
+    f.set_downloads_paused(false).await;
+    f.files.inner.run_downloads().await.unwrap();
+    let (download, record) = f.download("album").await.unwrap();
+    assert_eq!(download.state, DownloadState::Failed);
+    assert_eq!(
+        record.unwrap().reason,
+        PendingReason::Copy { path: album.clone(), problem: CopyProblem::NotAFolder }
+    );
+    assert_eq!(std::fs::read(&album).unwrap(), b"someone else's");
     f.close().await;
 }
 

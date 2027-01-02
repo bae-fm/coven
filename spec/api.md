@@ -2039,8 +2039,9 @@ pub enum DbError {
     /// The move is a bound file's: its upload holds a write until the file
     /// is stored, so it can't be cancelled (§17.4).
     MoveBound { id: MoveId },
-    /// The file to pin or to bring back to this device is on one device only
-    /// already, so storage holds no bytes of it to download (§17.3, §17.8).
+    /// The file to bring back to this device is on one device only already, so
+    /// storage holds no bytes of it to download. The move's run meets it and
+    /// fails with `FileUnavailable(NotStored)` (§17.3).
     NotInCloud { file: FileId },
     /// No record here names the stored bytes a file reference was taken
     /// over any more: the record went, or a switch took it off them, while
@@ -7118,8 +7119,8 @@ pub enum SyncError {
     Database(DbError),
     /// A local invariant or resource failed: the database refusing sync's
     /// own requests (`Database`), local files, directories or the store lock
-    /// (`DiskFull`, `DiskDenied` or `DiskOther`, read from the operating
-    /// system error in the cause's chain), a database call of a rebuild or a
+    /// (`DiskFull`, `DiskDenied`, `FileTooLarge` or `DiskOther`, read from the
+    /// operating system error in the cause's chain), a database call of a rebuild or a
     /// file read (`DiskFull` when SQLite found the disk full, else
     /// `Database`), or the operation worker stopping on its journal
     /// (`Operation`). The public category is also recorded as
@@ -7309,6 +7310,9 @@ pub enum LocalFailure {
     /// ...because the operating system refused this process the file or
     /// folder, or the volume is read-only.
     DiskDenied,
+    /// ...because the volume, such as a FAT32 one, can't have a file of this
+    /// size.
+    FileTooLarge,
     /// ...for any other reason, including a cause that names no operating
     /// system error.
     DiskOther,
@@ -8856,8 +8860,8 @@ while let Some(changes) = watch.next().await {
   `FileReadError::DeviceOnly`, and its status is `DeviceOnly`. A read of a
   file on this device only never fails with `DeviceOnly`, since this device
   keeps the file's bytes while its record keeps the file here
-  ([§17.11](coven.md#1711-what-a-device-keeps-about-files)). Asking to pin a
-  file on one device only, this one included, fails with `NotInCloud`, since a
+  ([§17.11](coven.md#1711-what-a-device-keeps-about-files)). A pin
+  of a file on one device only, this one included, fails as it runs, since a
   pin keeps only stored bytes ([§17.8](coven.md#178-cache-and-pinning)). A file a bound
   reference names reaches other devices already stored, with the row naming
   it, so only its uploader sees it on one device only
@@ -8921,12 +8925,12 @@ impl CovenWrite<'_> {
     /// what each file lacks while sync is started and then pins them all in
     /// one write, so none is pinned before the rest. The download waits in
     /// `coven_download_phases` until then, across restarts, in the order
-    /// asked. Each file must be stored: one on one device only, this one
-    /// included while it uploads, fails with `NotInCloud`, one named twice
-    /// with `RepeatedFile`, and on the computer that keeps the store each
-    /// fails with `StoredHere`. Asking again under a name changes that
-    /// download at its place: a pin or a move that waits or failed becomes
-    /// this pin, and a queued one stays as it is.
+    /// asked. A file named twice fails the call with `RepeatedFile`, and on the
+    /// computer that keeps the store each file does with `StoredHere`. A file on
+    /// one device only when the download runs, this one included while it
+    /// uploads, fails the download with `FileUnavailable(NotStored)`. Asking
+    /// again under a name changes that download at its place: a pin or a move
+    /// that waits or failed becomes this pin, and a queued one stays as it is.
     pub fn pin(&self, download: &str, files: &[FileId]) -> Result<(), DbError>;
 
     /// Asks for stored files to come back to this device only, as the
@@ -8937,14 +8941,16 @@ impl CovenWrite<'_> {
     /// rule, the same on every platform, makes it valid on any volume. The
     /// download waits as `pin`'s does and goes on from the bytes its copies
     /// have; one that fails or is cancelled removes its copies, and the folders
-    /// it made for them. Each file must be stored, in a user namespace
-    /// (`NotInCloud`, `NamespaceKind`), and the member must be in its audience
-    /// and may change every row that references it (`NotInCircle`, `NotOwner`,
-    /// `NotAdmin`). Asking again under a name changes that download at its
-    /// place: a pin, or a move that waits or failed, becomes this move, and a
-    /// queued move stays as it is. Each run takes one place of the app's
-    /// `FileBudget` (E1) before it reads or makes anything, and reads each file
-    /// in it in turn; its copies' writers are outside the budget.
+    /// it made for them. Each file must be in a user namespace
+    /// (`NamespaceKind`). A file that isn't stored when the download runs fails
+    /// the download with `FileUnavailable(NotStored)`, and one whose audience
+    /// the member isn't in, or that a row references that the member may not
+    /// change, with `Rejected(NotAllowed)`. Asking again under a name changes
+    /// that download at its place: a pin, or a move that waits or failed,
+    /// becomes this move, and a queued move stays as it is. Each run takes one
+    /// place of the app's `FileBudget` (E1) before it reads or makes anything,
+    /// and reads each file in it in turn; its copies' writers are outside the
+    /// budget.
     pub fn make_device_only(
         &self,
         download: &str,

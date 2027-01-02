@@ -531,13 +531,9 @@ async fn uploaded_files_pins_and_read_only_ranges_use_the_composed_owner() {
     let absent = FileId(uuid::Uuid::from_u128(1));
     let files = [absent, staged, staged];
     // A file this device has no record of has no answer; one still uploading
-    // isn't pinned, and can't be.
+    // isn't pinned.
     assert_eq!(handle.files_pinned(&files).await.unwrap(), vec![None, Some(false), Some(false)]);
     assert!(handle.files_pinned(&[]).await.unwrap().is_empty());
-    assert!(matches!(
-        handle.pin("pin", &[staged]).await,
-        Err(CovenError::Database(DbError::NotInCloud { file })) if file == staged
-    ));
     handle.set_uploads_paused(false).await.unwrap();
     handle.retry_uploads_now().await.unwrap();
     let file = handle.file_ref(staged).await.unwrap();

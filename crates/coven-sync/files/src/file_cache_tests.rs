@@ -8,6 +8,7 @@ async fn lease() -> FileLease {
     FileLease::for_test().await
 }
 use coven_storage::StorageFailure;
+use coven_sync_base::{FileMissingReason, PendingReason};
 
 #[tokio::test]
 async fn local_reads_settle_only_the_source_condition_they_checked() {
@@ -25,7 +26,7 @@ async fn local_reads_settle_only_the_source_condition_they_checked() {
     assert!(file_records(&f).await.is_empty());
     assert_eq!(
         f.move_reasons().await,
-        [coven_sync_base::PendingReason::Original {
+        [PendingReason::Original {
             path: source.clone(),
             failure: coven_sync_base::FileSourceFailure::Missing
         }]
@@ -44,13 +45,9 @@ async fn local_reads_settle_only_the_source_condition_they_checked() {
     let failed_upload = file_records(&f).await;
     assert!(matches!(
         failed_upload.as_slice(),
-        [coven_sync_base::PendingReason::Storage { failure: StorageFailure::Network, .. }]
+        [PendingReason::Storage { failure: StorageFailure::Network, .. }]
     ));
     assert_eq!(f.files.read_file(&file, &lease().await).await.unwrap(), b"kept original");
-    assert!(matches!(
-        f.ask_pin(&file).await,
-        Err(DbError::NotInCloud { file: refused }) if refused == file.id()
-    ));
     assert_eq!(file_records(&f).await, failed_upload);
     assert_eq!(f.queue().await.files.len(), 1);
     f.close().await;
@@ -78,7 +75,7 @@ async fn an_original_whose_name_isnt_utf8_is_read_and_uploaded() {
     ));
     assert_eq!(
         f.move_reasons().await,
-        [coven_sync_base::PendingReason::Original {
+        [PendingReason::Original {
             path: source.clone(),
             failure: coven_sync_base::FileSourceFailure::Missing
         }]
@@ -148,7 +145,7 @@ async fn a_failed_read_records_nothing_and_a_failed_pins_record_outlasts_reads()
     let failed = f.pin(&file).await.unwrap_err();
     assert!(matches!(
         failed.reason,
-        coven_sync_base::PendingReason::Storage { failure: StorageFailure::Network, .. }
+        PendingReason::Storage { failure: StorageFailure::Network, .. }
     ));
     assert_eq!(failed.retry(), coven_sync_base::Retry::Automatic);
     assert!(failed.cause.is_some(), "nobody waits for the pin, so its record keeps the error");
@@ -194,7 +191,7 @@ async fn an_authentication_failure_refuses_the_bytes_a_pin_downloads() {
     let refused = f.pin(&file).await.unwrap_err();
     assert!(matches!(
         refused.reason,
-        coven_sync_base::PendingReason::Refused(coven_sync_base::Refusal::Decryption { .. })
+        PendingReason::Refused(coven_sync_base::Refusal::Decryption { .. })
     ));
     assert_eq!(refused.retry(), coven_sync_base::Retry::AfterUpdate);
     f.close().await;
@@ -227,10 +224,7 @@ async fn a_byte_changed_on_the_way_is_fetched_again(at: u64) {
     garble(&pinned).await;
     let changed = f.pin(&pinned).await.unwrap_err();
     assert!(
-        matches!(
-            changed.reason,
-            coven_sync_base::PendingReason::Storage { failure: StorageFailure::Corrupted, .. }
-        ),
+        matches!(changed.reason, PendingReason::Storage { failure: StorageFailure::Corrupted, .. }),
         "{changed:?}"
     );
     assert_eq!(changed.retry(), coven_sync_base::Retry::Automatic);
@@ -274,9 +268,9 @@ mod metered;
 #[path = "file_read_settling_tests.rs"]
 mod retries;
 
-/// A file still uploading is on this device only, so pinning it is refused,
-/// as on every other device; stored, it pins, and reading it then needs no
-/// request (§17.8, E8).
+/// A file still uploading is on this device only, so its pin fails, as on every
+/// other device; stored, it pins, and reading it then needs no request (§17.8,
+/// E8).
 async fn a_file_is_pinned_only_once_stored(original: bool) {
     let provenance = match original {
         false => Provenance::AppProvided,
@@ -288,10 +282,10 @@ async fn a_file_is_pinned_only_once_stored(original: bool) {
         false => f.attach("files", "kept", bytes.clone()).await,
         true => f.original("kept", &bytes).await,
     };
-    assert!(matches!(
-        f.ask_pin(&queued).await,
-        Err(DbError::NotInCloud { file }) if file == queued.id()
-    ));
+    assert_eq!(
+        f.pin(&queued).await.unwrap_err().reason,
+        PendingReason::FileUnavailable(FileMissingReason::NotStored)
+    );
     let pinned = || f.database.files_pinned(vec![queued.id()]);
     assert_eq!(pinned().await.unwrap(), [Some(false)]);
     f.drain().await;

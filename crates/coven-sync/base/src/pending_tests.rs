@@ -154,6 +154,7 @@ fn a_download_retries_what_an_upload_does_except_over_its_disk() {
         (storage(StorageFailure::Protocol), Retry::Never, Retry::Never),
         (PendingReason::Failed(LocalFailure::DiskFull), Retry::Automatic, Retry::AppAction),
         (PendingReason::Failed(LocalFailure::DiskDenied), Retry::Automatic, Retry::AppAction),
+        (PendingReason::Failed(LocalFailure::FileTooLarge), Retry::Automatic, Retry::AppAction),
         (PendingReason::Failed(LocalFailure::DiskOther), Retry::Automatic, Retry::Automatic),
         (PendingReason::Waits(Prerequisite::SequenceCatchUp), Retry::Automatic, Retry::Automatic),
         (PendingReason::NoStorage, Retry::AppAction, Retry::AppAction),

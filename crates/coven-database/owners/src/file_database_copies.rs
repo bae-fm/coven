@@ -48,7 +48,7 @@ impl FileDatabase {
     /// plans its copies then, and so finds none of those that the move before
     /// it made, nor a folder that is about to go.
     pub async fn copies_removed(&self) {
-        self.database.facts.copy_removals().done().await;
+        self.database.facts.copies_removed().await;
     }
 
     /// The copies that earlier runs of the move `download` recorded, by path,

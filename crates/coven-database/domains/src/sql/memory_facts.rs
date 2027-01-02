@@ -22,7 +22,7 @@ use coven_database_base::store_failure::StoreHandle;
 use coven_database_base::sync_run_facts::{self, SyncRun, SyncRunFacts};
 use coven_database_base::transfers_in_flight::TransfersInFlight;
 use coven_database_base::{DbError, DownloadId};
-use coven_foundation::counted::UnderWay;
+use coven_foundation::counted::{UnderWay, Working};
 use sqlive::{HostTables, Setup, SqlValue};
 use std::collections::BTreeSet;
 
@@ -98,11 +98,16 @@ impl ProcessFacts {
         self.copies.with(read)
     }
 
-    /// The removals of copies, and of the folders made for them, under way.
-    /// One begins under the writer that chose it, and ends once the copies'
-    /// records are gone.
-    pub fn copy_removals(&self) -> &UnderWay {
-        &self.removals
+    /// Count a removal of copies, and of the folders made for them, as under
+    /// way until the returned guard drops. One begins under the writer that
+    /// chose it, and ends once the copies' records are gone.
+    pub fn begin_copy_removal(&self) -> Working {
+        self.removals.begin()
+    }
+
+    /// Resolves once no removal of copies is under way.
+    pub async fn copies_removed(&self) {
+        self.removals.done().await;
     }
 
     /// Say that this process runs the download `id`, until the returned guard

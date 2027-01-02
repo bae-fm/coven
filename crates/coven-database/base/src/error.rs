@@ -748,8 +748,8 @@ pub enum DbError {
         /// The move.
         id: crate::MoveId,
     },
-    /// The file to pin or to bring back to this device is on one device only
-    /// already, so storage holds no bytes of it to download (§17.3, §17.8).
+    /// The file to bring back to this device is on one device only already, so
+    /// storage holds no bytes of it to download (§17.3).
     #[error("file {file} is not in the cloud")]
     NotInCloud {
         /// The file.

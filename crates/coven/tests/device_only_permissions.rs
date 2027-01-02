@@ -12,14 +12,24 @@ async fn member(device: &Device) -> MemberId {
     device.handle.members().await.unwrap().into_iter().find(|member| member.is_self).unwrap().id
 }
 
+/// Whether a move failed because the member may not switch its file.
+fn not_allowed(moved: Result<(), NotDownloaded>) -> bool {
+    matches!(
+        moved,
+        Err(NotDownloaded::Failed(PendingRecord {
+            reason: PendingReason::Rejected(OperationRejection::NotAllowed),
+            ..
+        }))
+    )
+}
+
 /// The owner rule decides who may: a row of an `owner_only` table another
-/// member created refuses the call, an admin included, and every row
+/// member created fails the move, an admin's included, and every row
 /// referencing the file counts.
 #[tokio::test]
 async fn only_a_member_who_may_change_every_referencing_row_may() {
     let network = household().await;
     let (ana, carol) = (&network.devices[0], &network.devices[1]);
-    let (anas, carols) = (member(ana).await, member(carol).await);
     let originals = tempfile::tempdir().unwrap();
     let ana_track = import(ana, "owned_tracks", "ana", originals.path(), vec![3; 500]).await;
     network.sync(0).await;
@@ -30,23 +40,16 @@ async fn only_a_member_who_may_change_every_referencing_row_may() {
     network.sync(0).await;
     network.sync(1).await;
     let music = tempfile::tempdir().unwrap();
-    let refused = |device: &Device, file: FileId| {
+    let moved = |device: &Device, file: FileId| {
         let handle = device.handle.clone();
         let folder = music.path().to_owned();
         async move { move_here(&handle, &folder, vec![(file, path("track.flac"))]).await }
     };
-    assert!(matches!(
-        refused(carol, ana_track).await,
-        Err(NotDownloaded::Refused(CovenError::Database(DbError::NotOwner { table, owner, .. })))
-            if table == "owned_tracks" && owner == anas
-    ));
+    assert!(not_allowed(moved(carol, ana_track).await));
     // Ana is an admin, and gets no exception.
-    assert!(matches!(
-        refused(ana, carol_track).await,
-        Err(NotDownloaded::Refused(CovenError::Database(DbError::NotOwner { owner, .. }))) if owner == carols
-    ));
+    assert!(not_allowed(moved(ana, carol_track).await));
     assert!(names(music.path()).is_empty(), "nothing was downloaded");
-    // Ana's row naming Carol's file too refuses Carol, until it goes.
+    // Ana's row naming Carol's file too fails Carol's move, until it goes.
     ana.handle
         .write(move |sql| {
             sql.execute("INSERT INTO owned_tracks(id,file) VALUES('also',?1)", [carol_track])?;
@@ -56,10 +59,7 @@ async fn only_a_member_who_may_change_every_referencing_row_may() {
         .unwrap();
     network.sync(0).await;
     network.sync(1).await;
-    assert!(matches!(
-        refused(carol, carol_track).await,
-        Err(NotDownloaded::Refused(CovenError::Database(DbError::NotOwner { owner, .. }))) if owner == anas
-    ));
+    assert!(not_allowed(moved(carol, carol_track).await));
     ana.handle
         .write(|sql| {
             sql.execute("DELETE FROM owned_tracks WHERE id='also'", [])?;
@@ -69,7 +69,7 @@ async fn only_a_member_who_may_change_every_referencing_row_may() {
         .unwrap();
     network.sync(0).await;
     network.sync(1).await;
-    refused(carol, carol_track).await.unwrap();
+    moved(carol, carol_track).await.unwrap();
     // Ana may make her own track device-only, wherever it was uploaded from.
     let anas_music = tempfile::tempdir().unwrap();
     move_here(&ana.handle, anas_music.path(), vec![(ana_track, path("mine.flac"))]).await.unwrap();
@@ -144,7 +144,7 @@ async fn a_lost_value_under_an_old_name_asks_no_permission_for_its_file() {
 /// records reach only its members, so Carol, outside Gifts, has no record
 /// of its track: it is `FileAbsent` to her, as a file she never received.
 /// Once in Gifts she may. Removed from it, she keeps the records she had
-/// (§15.8), and the call is refused with `NotInCircle`.
+/// (§15.8), and her move fails.
 #[tokio::test]
 async fn only_a_member_of_the_files_circle_may() {
     let network = household().await;
@@ -197,10 +197,7 @@ async fn only_a_member_of_the_files_circle_may() {
         matches!(carol.handle.file_ref(two).await.unwrap().place(), FilePlace::Cloud { .. }),
         "Carol keeps the records she had"
     );
-    assert!(matches!(
-        call(two, "two.flac").await,
-        Err(NotDownloaded::Refused(CovenError::Database(DbError::NotInCircle(circle)))) if circle == gifts
-    ));
+    assert!(not_allowed(call(two, "two.flac").await));
     assert_eq!(names(music.path()), ["one.flac"], "nothing more was downloaded");
     network.close().await;
 }

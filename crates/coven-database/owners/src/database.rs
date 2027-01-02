@@ -64,6 +64,7 @@ use coven_database_base::store_failure::StoreHandle;
 use coven_database_base::write_failure::Hosted;
 use coven_database_base::{DbError, SyncedTable};
 use coven_database_base::{LiveQuery, LostValue};
+use coven_database_domains::files::file_removals::{choose, Chosen, Released};
 use coven_database_transactions::{Migration, MigrationOutcome};
 use sqlive::Setup;
 
@@ -288,10 +289,7 @@ impl<L> DatabaseAccess<L> {
     /// Remove released files' bytes now that the writer is free, then forget
     /// their records under it (§21.2, Appendix C.3). `chosen` is what the writer
     /// that recorded them chose.
-    fn remove_released(
-        &self,
-        chosen: coven_database_domains::files::file_removals::Chosen,
-    ) -> Vec<DbError> {
+    fn remove_released(&self, chosen: Chosen) -> Vec<DbError> {
         let released = match chosen {
             Ok(released) => released,
             Err(error) => return vec![error],
@@ -456,11 +454,11 @@ impl DatabaseInner {
                 self.access.observer.error::<DbError>(),
                 Some(sqlive::Error::Host(StoreFailure::Rollback))
             );
-            let chosen = usable.then(|| released(writer, call, self));
+            let chosen = usable.then(|| self.removing(released(writer, call, self)));
             Ok::<_, E>((result, chosen, files.take_committed()))
         })?;
         let result = match chosen {
-            Some(chosen) => self.finish_removals(result, chosen),
+            Some((chosen, _copies)) => self.finish_removals(result, chosen),
             None => result,
         };
         // A write that returns success has committed.
@@ -470,9 +468,19 @@ impl DatabaseInner {
         result
     }
 
+    /// `chosen`, and when copies are among it, a count of their removal as
+    /// under way, which the caller begins under the writer that chose it and
+    /// drops once it ran the removals.
+    fn removing(&self, chosen: Chosen) -> (Chosen, Option<coven_foundation::counted::Working>) {
+        let copies = chosen.as_ref().is_ok_and(|chosen| {
+            chosen.iter().any(|released| matches!(released, Released::Copy { .. }))
+        });
+        (chosen, copies.then(|| self.facts.begin_copy_removal()))
+    }
+
     /// Remove what `chosen` names, after the writer that chose it is
     /// released (§21.2, Appendix C.3).
-    fn remove_chosen(&self, chosen: Releasing) -> Vec<DbError> {
+    fn remove_chosen(&self, chosen: Chosen) -> Vec<DbError> {
         #[cfg(any(test, feature = "test-utils"))]
         {
             let gate = lock_unpoisoned(&self.removal_gate).clone();
@@ -480,8 +488,6 @@ impl DatabaseInner {
                 gate();
             }
         }
-        // The copies' removal is under way until their records are gone.
-        let Releasing { chosen, _copies } = chosen;
         self.access.remove_released(chosen)
     }
 
@@ -490,7 +496,7 @@ impl DatabaseInner {
     fn finish_removals<R, E: coven_database_base::WriteFailure>(
         &self,
         result: Result<R, E>,
-        chosen: Releasing,
+        chosen: Chosen,
     ) -> Result<R, E> {
         coven_database_base::write_failure::after_cleanup(result, self.remove_chosen(chosen))
     }
@@ -498,22 +504,10 @@ impl DatabaseInner {
 
 /// The removals the write that just ran under `writer` released, chosen
 /// against the staging names and the copies a running move holds (Appendix C.3).
-fn released(writer: &StoreSql, call: &StoreCall<'_>, inner: &DatabaseInner) -> Releasing {
-    use coven_database_domains::files::file_removals::{choose, Released};
-    let chosen = inner.staging.with_names(|active| {
+fn released(writer: &StoreSql, call: &StoreCall<'_>, inner: &DatabaseInner) -> Chosen {
+    inner.staging.with_names(|active| {
         inner.facts.with_held_copies(|held| choose(writer, call, active, held))
-    });
-    let copies = chosen.as_ref().is_ok_and(|chosen| {
-        chosen.iter().any(|released| matches!(released, Released::Copy { .. }))
-    });
-    Releasing { chosen, _copies: copies.then(|| inner.facts.copy_removals().begin()) }
-}
-
-/// What a write released, to remove once the writer is free.
-struct Releasing {
-    chosen: coven_database_domains::files::file_removals::Chosen,
-    /// Counts the removal as under way, when copies are among what goes.
-    _copies: Option<coven_foundation::counted::Working>,
+    })
 }
 
 impl<M: Mode> StoreDatabase<M> {

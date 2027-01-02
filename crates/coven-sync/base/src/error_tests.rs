@@ -167,6 +167,7 @@ fn a_full_disk_is_told_from_a_refused_file_and_from_any_other_disk_failure() {
         (K::QuotaExceeded, crate::LocalFailure::DiskFull),
         (K::PermissionDenied, crate::LocalFailure::DiskDenied),
         (K::ReadOnlyFilesystem, crate::LocalFailure::DiskDenied),
+        (K::FileTooLarge, crate::LocalFailure::FileTooLarge),
         (K::NotFound, crate::LocalFailure::DiskOther),
     ] {
         assert_eq!(crate::LocalFailure::of_disk(&file(kind)), expected, "{kind:?}");
