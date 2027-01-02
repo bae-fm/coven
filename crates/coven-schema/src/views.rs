@@ -289,13 +289,11 @@ pub(crate) const SCHEMA: &str = concat!(
         CROSS JOIN _coven_stored_files AS f ON f.device=d.device AND f.object=d.object;",
     // The download the app asked for that this process runs now, by its name:
     // one row at most, which a read finds without working out what each other
-    // download is doing, as `coven_download_phases` does. A failed one is over,
-    // though its row in memory stays until its end is told.
+    // download is doing, as `coven_download_phases` does.
     "CREATE VIEW coven_running_download(name) AS
         SELECT d.name
         FROM _coven_running_download AS c
-        CROSS JOIN coven_downloads AS d ON d.id=c.download
-        WHERE d.state!='failed';",
+        CROSS JOIN coven_downloads AS d ON d.id=c.download;",
     // Each namespace's cache on this device, in bytes (§17.8): its budget,
     // its chunks and headers (`cached`), which the budget counts, its
     // pinned whole copies (`pinned`), which it doesn't, and the partial

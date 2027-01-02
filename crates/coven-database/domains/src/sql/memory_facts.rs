@@ -17,6 +17,7 @@ use crate::files::folder_copies::{CopiesHeld, HeldCopies};
 use coven_database_base::app_host_tables::{AppHostTables, HostTableRows};
 use coven_database_base::network_facts::NetworkFacts;
 use coven_database_base::pass_progress::PassReports;
+use coven_database_base::pending::state_transaction_with_host_rows;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::store_failure::StoreHandle;
 use coven_database_base::sync_run_facts::{self, SyncRun, SyncRunFacts};
@@ -110,8 +111,8 @@ impl ProcessFacts {
         self.removals.done().await;
     }
 
-    /// Say that this process runs the download `id`, until the returned guard
-    /// drops.
+    /// Say that this process runs the download `id`, until the commit that
+    /// saves what its run left (`end_run_with`) or the returned guard's drop.
     pub fn running_download(&self, id: DownloadId) -> RunningDownload {
         self.tables.change(|rows| rows.put(RUNNING, vec![SqlValue::Integer(id.0)]));
         RunningDownload { tables: self.tables.clone(), id }
@@ -147,7 +148,7 @@ impl ProcessFacts {
 const RUNNING: &str = "_coven_running_download";
 
 /// One run of a download, which `coven_download_phases` shows as running
-/// until this drops.
+/// until the commit that saves what the run left, or until this drops.
 pub struct RunningDownload {
     tables: HostTables,
     id: DownloadId,
@@ -155,8 +156,24 @@ pub struct RunningDownload {
 
 impl Drop for RunningDownload {
     fn drop(&mut self) {
-        self.tables.change(|rows| rows.delete(RUNNING, &[SqlValue::Integer(self.id.0)]));
+        self.tables.change(|rows| stop_showing(rows, self.id));
     }
+}
+
+/// No download `id` runs here any more.
+fn stop_showing(rows: &mut sqlive::HostRows<'_>, id: DownloadId) {
+    rows.delete(RUNNING, &[SqlValue::Integer(id.0)]);
+}
+
+/// Save with `save`, in a transaction on `writer`, what a run of the download
+/// `id` left. The run ends in the transaction's commit, so each read sees the
+/// download either running or as the run left it.
+pub fn end_run_with<T>(
+    writer: &mut StoreSql,
+    id: DownloadId,
+    save: impl FnOnce(&StoreSql) -> Result<T, DbError>,
+) -> Result<T, DbError> {
+    state_transaction_with_host_rows(writer, save, |rows| stop_showing(rows, id))
 }
 
 /// Change the sync `facts`' process runs with `change`, in the commit of the

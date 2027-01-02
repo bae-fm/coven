@@ -389,21 +389,46 @@ async fn the_download_that_runs_is_named_while_it_runs() {
     f.close().await;
 }
 
-/// A download that failed no longer runs, though coven has not yet told its
-/// end (§4).
-#[tokio::test]
-async fn a_failed_download_does_not_run_before_its_end_is_told() {
+/// A run that fails ends in the commit that records what it left: from then on
+/// each read has the download as the run left it, though its end is not told
+/// yet (§4).
+async fn a_failed_run_ends_with_its_record(error: FileReadError, phase: &str) {
     let f = Fixture::new(Provenance::AppProvided).await;
-    let lost = f.uploaded("lost", vec![5; CHUNK]).await;
+    let file = f.uploaded("song", vec![5; CHUNK]).await;
     f.files.stop_background_for_counts().await;
-    f.storage.delete(&f.path(&lost)).await.unwrap();
-    ask_group(&f, "album", &[&lost]).await;
-    f.files.inner.run_downloads().await.unwrap();
-    let (failed, _) = f.download("album").await.unwrap();
-    assert_eq!(failed.state, DownloadState::Failed);
-    let _telling = f.files.inner.database.running_download(failed.id).unwrap();
+    ask_group(&f, "album", &[&file]).await;
+    let _telling = failed_while_it_runs(&f, "album", error).await;
     assert!(running(&f).await.is_empty());
+    let [(shown, _)] = f.download_phases().await.try_into().unwrap();
+    assert_eq!(shown, phase);
     f.close().await;
+}
+
+coven_foundation::test_cases! {
+    tokio::test;
+    a_failed_run_ends_with_its_record;
+    a_run_that_waits_for_its_next_try_ends_with_its_record(
+        StorageFailure::Network.with_source("no answer").into(), "waiting");
+    a_run_that_met_an_unreadable_original_ends_with_its_record(
+        FileReadError::OriginalUnavailable {
+            id: "song".to_owned(),
+            device: coven_foundation::id_source::DeviceId(7),
+            problem: coven_foundation::files::OriginalProblem::Missing,
+        },
+        "original_unavailable");
+    a_run_that_trying_again_cannot_help_ends_with_its_record(FileReadError::NoStorage, "failed");
+}
+
+/// Run the download `name` and fail the run with `error`, and give the run's
+/// guard, as the worker has it until it told the download's end.
+async fn failed_while_it_runs(f: &Fixture, name: &str, error: FileReadError) -> impl Drop {
+    let (download, _) = f.download(name).await.unwrap();
+    let inner = &f.files.inner;
+    let run = inner.database.running_download(download.id).unwrap();
+    assert_eq!(running(f).await, [name]);
+    let reports = inner.waits.network_reported();
+    inner.download_failed(&download, FileFault::of(None, error), reports).await.unwrap();
+    run
 }
 
 /// The names that `coven_running_download` lists.
@@ -654,13 +679,11 @@ async fn a_failed_download_is_asked_again_before_its_end_is_told() {
     let (kept, lost) =
         (f.uploaded("kept", vec![5; CHUNK]).await, f.uploaded("lost", vec![6; CHUNK]).await);
     f.files.stop_background_for_counts().await;
-    f.storage.delete(&f.path(&lost)).await.unwrap();
     ask_group(&f, "one", &[&kept]).await;
     ask_group(&f, "two", &[&lost]).await;
-    f.files.inner.run_downloads().await.unwrap();
-    let (failed, _) = f.download("two").await.unwrap();
-    assert_eq!(failed.state, DownloadState::Failed);
-    let _telling = f.files.inner.database.running_download(failed.id).unwrap();
+    assert!(f.database.write(|sql| sql.cancel_download("one")).await.unwrap());
+    assert_eq!(pins(&f).await, [("one".to_owned(), false), ("two".to_owned(), false)]);
+    let _telling = failed_while_it_runs(&f, "two", FileReadError::NoStorage).await;
     ask_group(&f, "two", &[&lost]).await;
     assert_eq!(f.download_queue().await, queue(&[("two", "pin", "queued")]));
     assert_eq!(pins(&f).await, [("two".to_owned(), false)]);

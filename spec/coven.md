@@ -746,8 +746,9 @@ albums shows which one downloads and which ones wait or failed, and a download's
 `coven_running_download` names that one, from the table in memory,
 `_coven_running_download`, that the phase reads too. The view has one row at
 most, so a read that only asks which download runs finds the row without
-computing what each other download is doing. A failed download has no row. A live
-query of the view runs again as a download starts or ends.
+computing what each other download is doing. A run that fails ends in the commit
+that records what it left, so each read sees the download either running or as
+the run left it. A live query of the view runs again as a download starts or ends.
 
 `coven_device_only_placed` lists each file whose copy a move to this device has
 placed at its final path, until the write that switches the move's files, or

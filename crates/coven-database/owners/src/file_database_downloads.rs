@@ -6,7 +6,7 @@ use super::FileDatabase;
 use coven_database_base::sqlite::StoreSql;
 use coven_database_base::{DatabaseChanges, DbError, DownloadId};
 use coven_database_domains::files::{file_downloads, file_queue};
-use coven_database_domains::sql::memory_facts::RunningDownload;
+use coven_database_domains::sql::memory_facts::{end_run_with, RunningDownload};
 use coven_database_domains::{Download, DownloadFailure, PreparedPin};
 use coven_foundation::files::Flushed;
 
@@ -72,13 +72,14 @@ impl FileDatabase {
     }
 
     /// Say that this process runs the download `id`, which
-    /// `coven_download_phases` shows until the guard drops.
+    /// `coven_download_phases` shows until `fail_download` records how the run
+    /// failed or the guard drops.
     pub fn running_download(&self, id: DownloadId) -> Result<RunningDownload, DbError> {
         Ok(self.database.facts.running_download(id))
     }
 
-    /// Record what a failed run of the download `id` left, and return whether
-    /// the app still asks for it. The copies of a move that failed go, with
+    /// Record what a failed run of the download `id` left, which ends the run,
+    /// and return whether the app still asks for it. The copies of a move that failed go, with
     /// the folders made for them.
     pub async fn fail_download<P: coven_database_base::PendingValue>(
         &self,
@@ -88,9 +89,7 @@ impl FileDatabase {
         self.database
             .call(move |inner| {
                 inner.with_files("fail a download", |writer, call, _| {
-                    coven_database_base::pending::state_transaction(writer, |db| {
-                        file_downloads::fail(db, call, id, &failure)
-                    })
+                    end_run_with(writer, id, |db| file_downloads::fail(db, call, id, &failure))
                 })
             })
             .await
